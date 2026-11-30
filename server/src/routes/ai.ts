@@ -147,17 +147,27 @@ aiRouter.post("/chat", async (req, res) => {
 
   try {
     // Each provider owns its own image-turn model policy now (see resolveChatModel /
-    // LlmProvider.resolveVisionModel) -- today that's anthropic's "never override" and
-    // Ollama-family's "OLLAMA_VISION_MODEL, falling back to the regular LLM_MODEL". No
-    // provider returns `unsupported` yet (that's a future provider's seam, e.g. Groq,
-    // #82), so this throw is unreachable today -- but it exists so that when one does,
-    // this turn fails loudly with its `reason` as a clear error rather than silently
-    // falling back to `undefined` and sending the image to a model that can't see it.
-    // #82 owns giving that case its own clean status code/response shape; for now it
-    // rides the catch block below like any other chat failure (502).
+    // LlmProvider.resolveVisionModel) -- today that's anthropic's "never override",
+    // Ollama-family's "OLLAMA_VISION_MODEL, falling back to the regular LLM_MODEL", and
+    // groq's "GROQ_VISION_MODEL, or decline outright" (#82). A declining resolution is a
+    // client-fixable config gap (set the vision-model env var), not an upstream failure,
+    // so it gets its own clear 400 naming the `reason` -- the same shape as this route's
+    // other 400s above -- rather than riding the generic chat-failure catch block to a 502.
+    // Resolved inside this try (like every provider call below) so both branches stay
+    // consistent with the rest of this handler: an unexpected throw from a provider's own
+    // resolveVisionModel() lands on the generic 502 path below instead of escaping the
+    // handler uncaught, and the decline itself still gets logged like every other
+    // chat-unavailable/failure path in this handler (missing config, missing credentials,
+    // upstream failure).
     const chatModelResolution = resolveChatModel(provider, messages);
     if ("unsupported" in chatModelResolution) {
-      throw new Error(chatModelResolution.reason);
+      writeAuditLog({
+        eventType: "error",
+        summary: `chat rejected: ${chatModelResolution.reason}`,
+        detail: { error: chatModelResolution.reason, stage: "chat" },
+        model: provider.name,
+      });
+      return res.status(400).json({ error: chatModelResolution.reason });
     }
     const modelOverride = chatModelResolution.model;
 

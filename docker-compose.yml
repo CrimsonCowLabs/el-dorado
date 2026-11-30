@@ -17,6 +17,10 @@ services:
       # Vision-capable model used only for image-bearing turns under ollama-cloud
       # (#29) — distinct from LLM_MODEL, which may be text-only.
       - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      # Vision-capable model used only for image-bearing turns under groq (#82) --
+      # distinct from LLM_MODEL, which isn't vision-capable for Groq's text models.
+      - GROQ_VISION_MODEL=${GROQ_VISION_MODEL:-}
       - API_KEY=${API_KEY:-}
       - API_HOST=0.0.0.0 # safe: still only published to 127.0.0.1 above
       - WEB_ORIGIN=${WEB_ORIGIN:-http://localhost:3000}

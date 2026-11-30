@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { activeProvider, LlmConfigError, resolveChatModel } from "./index.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
+import { groqProvider } from "./groq.js";
 import type { ChatMessage, LlmProvider } from "./types.js";
 
 describe("activeProvider", () => {
@@ -26,12 +27,18 @@ describe("activeProvider", () => {
     expect(activeProvider()).toBe(ollamaSelfHostedProvider);
   });
 
-  it("throws LlmConfigError naming all three valid providers for an unrecognized key", () => {
+  it('resolves LLM_PROVIDER="groq" to the groqProvider', () => {
+    process.env.LLM_PROVIDER = "groq";
+    expect(activeProvider()).toBe(groqProvider);
+  });
+
+  it("throws LlmConfigError naming all four valid providers for an unrecognized key", () => {
     process.env.LLM_PROVIDER = "bogus";
     expect(() => activeProvider()).toThrow(LlmConfigError);
     expect(() => activeProvider()).toThrow(/"anthropic"/);
     expect(() => activeProvider()).toThrow(/"ollama-cloud"/);
     expect(() => activeProvider()).toThrow(/"ollama"/);
+    expect(() => activeProvider()).toThrow(/"groq"/);
   });
 });
 
@@ -40,6 +47,7 @@ describe("resolveChatModel", () => {
 
   beforeEach(() => {
     delete process.env.OLLAMA_VISION_MODEL;
+    delete process.env.GROQ_VISION_MODEL;
     delete process.env.LLM_MODEL;
   });
 
@@ -66,8 +74,9 @@ describe("resolveChatModel", () => {
   /** A test double proving the seam can express a THIRD policy -- distinct from both
    * anthropic's "never override" and ollama-family's "fall back to LLM_MODEL": decline
    * outright rather than silently falling back to a model that can't see the image.
-   * No real provider implements this yet (that's #82/Groq's job); this double exists to
-   * prove resolveChatModel surfaces it correctly end-to-end. */
+   * groqProvider now implements this policy for real (see its own dedicated tests
+   * below and in groq.test.ts); this double exists to prove resolveChatModel surfaces
+   * the policy correctly end-to-end independent of any one provider's implementation. */
   const decliningProvider: LlmProvider = {
     name: "test-declining",
     hasCredentials: () => true,
@@ -131,5 +140,17 @@ describe("resolveChatModel", () => {
       unsupported: true,
       reason: "test-declining has no vision model configured",
     });
+  });
+
+  it("returns GROQ_VISION_MODEL for an image-bearing turn under groq when it's set", () => {
+    process.env.GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+    expect(resolveChatModel(groqProvider, withImage)).toEqual({ model: "qwen/qwen3.8-27b" });
+  });
+
+  it("declines an image-bearing turn under groq when GROQ_VISION_MODEL is unset, instead of falling back to LLM_MODEL", () => {
+    process.env.LLM_MODEL = "openai/gpt-oss-120b";
+    const result = resolveChatModel(groqProvider, withImage);
+    expect(result).toMatchObject({ unsupported: true });
+    expect((result as { reason: string }).reason).toMatch(/GROQ_VISION_MODEL/);
   });
 });

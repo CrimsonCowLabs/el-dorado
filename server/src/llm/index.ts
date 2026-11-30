@@ -1,5 +1,6 @@
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
+import { groqProvider } from "./groq.js";
 import type { ChatMessage, LlmProvider, VisionModelResolution } from "./types.js";
 import { LlmConfigError, messageHasImage } from "./types.js";
 
@@ -9,6 +10,7 @@ const PROVIDERS: Record<string, LlmProvider> = {
   anthropic: anthropicProvider,
   "ollama-cloud": ollamaProvider,
   ollama: ollamaSelfHostedProvider,
+  groq: groqProvider,
 };
 
 /** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
@@ -17,7 +19,7 @@ export function activeProvider(): LlmProvider {
   const provider = PROVIDERS[key];
   if (!provider) {
     throw new LlmConfigError(
-      `Unrecognized LLM_PROVIDER "${key}". Expected "anthropic", "ollama-cloud", or "ollama".`
+      `Unrecognized LLM_PROVIDER "${key}". Expected "anthropic", "ollama-cloud", "ollama", or "groq".`
     );
   }
   return provider;
