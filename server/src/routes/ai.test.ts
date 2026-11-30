@@ -102,6 +102,8 @@ describe("POST /api/ai/chat", () => {
     delete process.env.LLM_PROVIDER;
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.OLLAMA_API_KEY;
+    delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_VISION_MODEL;
     delete process.env.LLM_MODEL;
   });
 
@@ -565,6 +567,60 @@ describe("POST /api/ai/chat", () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect((res.json as any).mock.calls[0][0].error).toMatch(/image\/bmp/);
+    });
+
+    it("400s an image-bearing turn under groq with a clear message naming GROQ_VISION_MODEL, when it's unset, and logs the rejection to the Audit Log", async () => {
+      process.env.LLM_PROVIDER = "groq";
+      process.env.GROQ_API_KEY = "test-key";
+      process.env.LLM_MODEL = "openai/gpt-oss-120b";
+      delete process.env.GROQ_VISION_MODEL;
+      const fetchMock = fakeFetch(200, { choices: [{ message: { content: "should never be called" } }] });
+      vi.stubGlobal("fetch", fetchMock);
+      const { db } = await import("../db.js");
+      const handler = getHandler("/chat");
+      const req = {
+        body: { messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }] },
+      } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      const errorMessage = (res.json as any).mock.calls[0][0].error;
+      expect(errorMessage).toMatch(/GROQ_VISION_MODEL/);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Matches every other chat-unavailable/failure path in this handler (missing
+      // config, missing credentials, upstream failure) in also recording the rejection
+      // to the Audit Log, not just returning it to the caller.
+      const row = db.prepare("SELECT detail FROM audit_log WHERE event_type = 'error' ORDER BY id DESC LIMIT 1").get() as {
+        detail: string;
+      };
+      const detail = JSON.parse(row.detail);
+      expect(detail.error).toBe(errorMessage);
+      expect(detail.stage).toBe("chat");
+    });
+
+    it("routes an image-bearing turn under groq to GROQ_VISION_MODEL when it's set", async () => {
+      process.env.LLM_PROVIDER = "groq";
+      process.env.GROQ_API_KEY = "test-key";
+      process.env.LLM_MODEL = "openai/gpt-oss-120b";
+      process.env.GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+      const fetchMock = fakeFetch(200, { choices: [{ message: { content: "that's a chart of AAPL" } }] });
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = getHandler("/chat");
+      const req = {
+        body: { messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }] },
+      } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.status).not.toHaveBeenCalledWith(400);
+      expect(res.status).not.toHaveBeenCalledWith(503);
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(body.model).toBe("qwen/qwen3.8-27b");
+      delete process.env.GROQ_VISION_MODEL;
     });
 
     it("routes an image-bearing turn under ollama-cloud to OLLAMA_VISION_MODEL, not LLM_MODEL", async () => {

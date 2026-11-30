@@ -132,7 +132,7 @@ That's it — no `.env` file required to get a fully working terminal.
 
 ### Optional: AI assistant
 
-The AI chat assistant is powered by a pluggable **LLM Provider** — Anthropic Claude (the default), Ollama Cloud, or a self-hosted Ollama server. Pick one via `LLM_PROVIDER`; the chat UI and behavior are identical either way.
+The AI chat assistant is powered by a pluggable **LLM Provider** — Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, or Groq. Pick one via `LLM_PROVIDER`; the chat UI and behavior are identical either way.
 
 ```bash
 # Anthropic (default — LLM_PROVIDER can be left unset)
@@ -155,18 +155,27 @@ export OLLAMA_BASE_URL=http://localhost:11434
 npm run dev
 ```
 
+```bash
+# Groq — OpenAI-compatible chat-completions API
+export LLM_PROVIDER=groq
+export GROQ_API_KEY=gsk_...
+npm run dev
+```
+
 | Env var | Applies to | Default |
 |---|---|---|
 | `LLM_PROVIDER` | both | `anthropic` |
 | `ANTHROPIC_API_KEY` | `anthropic` | — |
 | `OLLAMA_API_KEY` | `ollama-cloud` | — |
 | `OLLAMA_BASE_URL` | `ollama-cloud`, `ollama` | `https://ollama.com` for `ollama-cloud`; **required** (no default) for `ollama` |
-| `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) |
+| `GROQ_API_KEY` | `groq` | — |
+| `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) / `openai/gpt-oss-120b` (Groq) |
 | `OLLAMA_VISION_MODEL` | `ollama-cloud`, `ollama`, only when a chat turn has an image attached | falls back to `LLM_MODEL` |
+| `GROQ_VISION_MODEL` | `groq`, only when a chat turn has an image attached | none — image attachments are declined with a clear error until this is set |
 
 Without credentials for the active provider, everything else still works — the AI widget just shows a friendly "unavailable" message instead of failing.
 
-You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to the regular `LLM_MODEL` instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
+You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to the regular `LLM_MODEL` instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. Under `LLM_PROVIDER=groq`, an image-bearing turn requires `GROQ_VISION_MODEL` (e.g. a Qwen vision model) to be set explicitly — Groq's default text model isn't vision-capable, so there's no safe fallback, and the request is rejected with a clear 400 naming `GROQ_VISION_MODEL` rather than silently sending the image somewhere that can't see it. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
 
 One more knob, standard for the Anthropic SDK and picked up automatically:
 
