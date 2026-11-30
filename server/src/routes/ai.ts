@@ -145,12 +145,22 @@ aiRouter.post("/chat", async (req, res) => {
     return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
   }
 
-  // An image-bearing turn under a non-anthropic (Ollama-family) provider routes to
-  // OLLAMA_VISION_MODEL if set, falling back to the regular LLM_MODEL otherwise --
-  // see resolveChatModel.
-  const modelOverride = resolveChatModel(provider, messages);
-
   try {
+    // Each provider owns its own image-turn model policy now (see resolveChatModel /
+    // LlmProvider.resolveVisionModel) -- today that's anthropic's "never override" and
+    // Ollama-family's "OLLAMA_VISION_MODEL, falling back to the regular LLM_MODEL". No
+    // provider returns `unsupported` yet (that's a future provider's seam, e.g. Groq,
+    // #82), so this throw is unreachable today -- but it exists so that when one does,
+    // this turn fails loudly with its `reason` as a clear error rather than silently
+    // falling back to `undefined` and sending the image to a model that can't see it.
+    // #82 owns giving that case its own clean status code/response shape; for now it
+    // rides the catch block below like any other chat failure (502).
+    const chatModelResolution = resolveChatModel(provider, messages);
+    if ("unsupported" in chatModelResolution) {
+      throw new Error(chatModelResolution.reason);
+    }
+    const modelOverride = chatModelResolution.model;
+
     // Persists every image part in the incoming history to disk under DATA_DIR/images
     // (idempotent/content-addressed -- see imageStore.ts) and converts it to an
     // `image-ref`, then rehydrates an image back to raw bytes for the provider call

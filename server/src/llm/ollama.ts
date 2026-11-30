@@ -1,4 +1,4 @@
-import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef } from "./types.js";
+import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef, VisionModelResolution } from "./types.js";
 import { LlmConfigError, withContext } from "./types.js";
 
 const DEFAULT_MODEL = "gpt-oss:120b";
@@ -151,6 +151,18 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
 
     isAuthError(err: unknown): boolean {
       return err instanceof OllamaHttpError && (err.status === 401 || err.status === 403);
+    },
+
+    // Many Ollama models already handle both text and vision in one model, so an
+    // image-bearing turn's missing OLLAMA_VISION_MODEL falls back to the regular
+    // LLM_MODEL rather than declining. Deliberately stops at LLM_MODEL (not
+    // DEFAULT_MODEL) -- `{ model: undefined }` means "no override", which leaves the
+    // rest of chat()'s own `model || process.env.LLM_MODEL || DEFAULT_MODEL` chain as
+    // the single place that resolves the final default, so the two can't drift apart.
+    // Identical for both ollama-cloud and the self-hosted `ollama` provider
+    // (config.useAuth doesn't affect this policy).
+    resolveVisionModel(): VisionModelResolution {
+      return { model: process.env.OLLAMA_VISION_MODEL || process.env.LLM_MODEL };
     },
   };
 }
