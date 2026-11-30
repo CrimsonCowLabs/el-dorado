@@ -1,6 +1,6 @@
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
-import type { ChatMessage, LlmProvider } from "./types.js";
+import type { ChatMessage, LlmProvider, VisionModelResolution } from "./types.js";
 import { LlmConfigError, messageHasImage } from "./types.js";
 
 export * from "./types.js";
@@ -24,22 +24,21 @@ export function activeProvider(): LlmProvider {
 }
 
 /**
- * Picks the model override for one chat turn, if any (see LlmChatRequest.model).
- * `anthropic`'s Claude models are natively multimodal, so an image-bearing turn there
- * just uses the regular model (undefined -- no override). Every other (Ollama-family --
- * currently `ollama-cloud`, see #77 for an upcoming self-hosted `ollama` provider)
- * provider's regular `LLM_MODEL` may be a text-only model, so an image-bearing turn
- * there prefers a vision-capable model named via `OLLAMA_VISION_MODEL`, falling back to
- * `LLM_MODEL` when that's unset (many Ollama models already handle both text and
- * vision) -- see ollama.ts's own `model || process.env.LLM_MODEL || DEFAULT_MODEL`
- * chain, which this mirrors. Checked by name (`!== "anthropic"`) rather than an
- * allowlist of Ollama-family names, so a future provider in that family is covered
- * with zero changes here.
+ * Picks the model override for one chat turn, if any (see LlmChatRequest.model), by
+ * dispatching to the active provider's own vision-model policy (`LlmProvider.resolveVisionModel`)
+ * rather than a single hardcoded "anthropic vs. everyone else" branch. A text-only turn never
+ * needs a vision model at all, so that policy is never even consulted for one. For an
+ * image-bearing turn:
+ * - A provider that omits `resolveVisionModel` entirely (anthropic -- natively multimodal)
+ *   gets no override.
+ * - A provider that defines it (every Ollama-family provider, today) gets whatever that
+ *   policy returns, verbatim -- including `{ unsupported: true, reason }` for a future
+ *   provider (e.g. Groq, #82) that declines rather than falling back to a text-only model.
  */
-export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[]): string | undefined {
-  if (provider.name === "anthropic") return undefined;
-  if (!messages.some(messageHasImage)) return undefined;
-  return process.env.OLLAMA_VISION_MODEL || process.env.LLM_MODEL;
+export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[]): VisionModelResolution {
+  if (!messages.some(messageHasImage)) return { model: undefined };
+  if (!provider.resolveVisionModel) return { model: undefined };
+  return provider.resolveVisionModel();
 }
 
 /** Whether the active provider is configured and ready to serve requests — used by /api/status. */

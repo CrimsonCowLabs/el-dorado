@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { activeProvider, LlmConfigError, resolveChatModel } from "./index.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
-import type { ChatMessage } from "./types.js";
+import type { ChatMessage, LlmProvider } from "./types.js";
 
 describe("activeProvider", () => {
   const ORIGINAL_ENV = { ...process.env };
@@ -52,33 +52,68 @@ describe("resolveChatModel", () => {
     { role: "user", content: [{ type: "text", text: "what is this?" }, { type: "image", mimeType: "image/png", data: "aGVsbG8=" }] },
   ];
 
-  it("returns undefined for a text-only turn regardless of provider", () => {
-    expect(resolveChatModel(anthropicProvider, textOnly)).toBeUndefined();
-    expect(resolveChatModel(ollamaProvider, textOnly)).toBeUndefined();
+  /** A minimal provider with no `resolveVisionModel` at all -- same shape as anthropic's
+   * "natively multimodal, nothing to resolve" case, but under a name that isn't
+   * "anthropic", to prove the dispatch is no longer a name-based check. */
+  const noPolicyProvider: LlmProvider = {
+    name: "test-no-policy",
+    hasCredentials: () => true,
+    missingCredentialHint: () => "",
+    chat: async () => ({ text: "", refused: false }),
+    isAuthError: () => false,
+  };
+
+  /** A test double proving the seam can express a THIRD policy -- distinct from both
+   * anthropic's "never override" and ollama-family's "fall back to LLM_MODEL": decline
+   * outright rather than silently falling back to a model that can't see the image.
+   * No real provider implements this yet (that's #82/Groq's job); this double exists to
+   * prove resolveChatModel surfaces it correctly end-to-end. */
+  const decliningProvider: LlmProvider = {
+    name: "test-declining",
+    hasCredentials: () => true,
+    missingCredentialHint: () => "",
+    chat: async () => ({ text: "", refused: false }),
+    isAuthError: () => false,
+    resolveVisionModel: () => ({ unsupported: true, reason: "test-declining has no vision model configured" }),
+  };
+
+  it("returns no override for a text-only turn regardless of provider", () => {
+    expect(resolveChatModel(anthropicProvider, textOnly)).toEqual({ model: undefined });
+    expect(resolveChatModel(ollamaProvider, textOnly)).toEqual({ model: undefined });
   });
 
-  it("returns undefined for an image-bearing turn under anthropic (Claude is natively multimodal)", () => {
-    expect(resolveChatModel(anthropicProvider, withImage)).toBeUndefined();
+  it("returns no override for a text-only turn even under a provider whose vision policy would decline", () => {
+    // The decline policy must only ever be consulted for an image-bearing turn -- a
+    // text-only turn never needs a vision model in the first place.
+    expect(resolveChatModel(decliningProvider, textOnly)).toEqual({ model: undefined });
+  });
+
+  it("returns no override for an image-bearing turn under anthropic (Claude is natively multimodal)", () => {
+    expect(resolveChatModel(anthropicProvider, withImage)).toEqual({ model: undefined });
+  });
+
+  it("returns no override for an image-bearing turn under any provider that omits resolveVisionModel entirely", () => {
+    expect(resolveChatModel(noPolicyProvider, withImage)).toEqual({ model: undefined });
   });
 
   it("returns OLLAMA_VISION_MODEL for an image-bearing turn under ollama-cloud when it's set", () => {
     process.env.OLLAMA_VISION_MODEL = "llama3.2-vision";
-    expect(resolveChatModel(ollamaProvider, withImage)).toBe("llama3.2-vision");
+    expect(resolveChatModel(ollamaProvider, withImage)).toEqual({ model: "llama3.2-vision" });
   });
 
   it("falls back to LLM_MODEL for an image-bearing turn under ollama-cloud when OLLAMA_VISION_MODEL is unset", () => {
     process.env.LLM_MODEL = "qwen2.5vl";
-    expect(resolveChatModel(ollamaProvider, withImage)).toBe("qwen2.5vl");
+    expect(resolveChatModel(ollamaProvider, withImage)).toEqual({ model: "qwen2.5vl" });
   });
 
   it("prefers OLLAMA_VISION_MODEL over LLM_MODEL when both are set for an image-bearing turn", () => {
     process.env.OLLAMA_VISION_MODEL = "llama3.2-vision";
     process.env.LLM_MODEL = "qwen2.5vl";
-    expect(resolveChatModel(ollamaProvider, withImage)).toBe("llama3.2-vision");
+    expect(resolveChatModel(ollamaProvider, withImage)).toEqual({ model: "llama3.2-vision" });
   });
 
-  it("returns undefined for an image-bearing turn when neither OLLAMA_VISION_MODEL nor LLM_MODEL is set", () => {
-    expect(resolveChatModel(ollamaProvider, withImage)).toBeUndefined();
+  it("returns no override for an image-bearing turn when neither OLLAMA_VISION_MODEL nor LLM_MODEL is set", () => {
+    expect(resolveChatModel(ollamaProvider, withImage)).toEqual({ model: undefined });
   });
 
   it("does not require OLLAMA_VISION_MODEL for an ollama-cloud turn with no image", () => {
@@ -87,6 +122,14 @@ describe("resolveChatModel", () => {
 
   it("applies the same LLM_MODEL fallback to the self-hosted ollama provider too, not just ollama-cloud by name", () => {
     process.env.LLM_MODEL = "qwen2.5vl";
-    expect(resolveChatModel(ollamaSelfHostedProvider, withImage)).toBe("qwen2.5vl");
+    expect(resolveChatModel(ollamaSelfHostedProvider, withImage)).toEqual({ model: "qwen2.5vl" });
+  });
+
+  it("surfaces a provider's decline policy distinctly for an image-bearing turn, instead of falling back to LLM_MODEL", () => {
+    process.env.LLM_MODEL = "some-text-only-model";
+    expect(resolveChatModel(decliningProvider, withImage)).toEqual({
+      unsupported: true,
+      reason: "test-declining has no vision model configured",
+    });
   });
 });

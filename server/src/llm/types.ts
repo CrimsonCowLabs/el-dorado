@@ -186,6 +186,19 @@ export interface LlmChatResponse {
 }
 
 /**
+ * Result of a provider's own vision-model policy for one image-bearing turn (see
+ * `LlmProvider.resolveVisionModel` and llm/index.ts's `resolveChatModel`):
+ * - `{ model: "some-model" }` — use this model instead of the provider's regular one.
+ * - `{ model: undefined }` — no override; the turn is fine on the provider's regular model
+ *   (e.g. an Ollama-family provider whose vision env var is unset but whose regular
+ *   `LLM_MODEL` already handles images).
+ * - `{ unsupported: true, reason }` — decline outright rather than guess: this image-bearing
+ *   turn cannot be served right now (e.g. a text-only `LLM_MODEL` with no vision-capable
+ *   fallback). `reason` is safe to surface to the caller as-is.
+ */
+export type VisionModelResolution = { model?: string } | { unsupported: true; reason: string };
+
+/**
  * A named backend for AI chat completion (see CONTEXT.md's "LLM Provider").
  * Deliberately distinct from `server/src/providers/` (market-data providers) —
  * an unrelated concept in an unrelated domain.
@@ -203,6 +216,18 @@ export interface LlmProvider {
    * by guessing from error message text.
    */
   isAuthError(err: unknown): boolean;
+  /**
+   * This provider's policy for resolving the model to use on an image-bearing turn.
+   * Called by llm/index.ts's `resolveChatModel` only when the current turn actually
+   * carries an image — never for a text-only turn. Omit this entirely for a provider
+   * that's always natively multimodal (e.g. anthropic): its regular model already
+   * handles images, so there's nothing to resolve and no override is ever needed.
+   * Every Ollama-family provider defines this (prefers `OLLAMA_VISION_MODEL`, falling
+   * back to the regular `LLM_MODEL`); a future provider whose regular model can't see
+   * images at all (e.g. Groq, #82) would return `{ unsupported: true, reason }` here
+   * instead of falling back to a model that can't read the image.
+   */
+  resolveVisionModel?(): VisionModelResolution;
 }
 
 /** An unrecognized LLM_PROVIDER value, or another provider-level config problem (e.g. a
