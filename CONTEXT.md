@@ -21,8 +21,11 @@ A named backend for AI chat completion (`anthropic` or `ollama-cloud`), each wit
 _Avoid_: "Provider" alone — collides with the unrelated market-data providers in `server/src/providers/` (Binance, CoinGecko, Yahoo, Nasdaq, etc.), which are a different concept in a different domain.
 
 **Active Provider**:
-The single LLM Provider currently selected via the `LLM_PROVIDER` env var. Exactly one is active at a time — there is no fallback between providers and no runtime/UI selection.
+The single LLM Provider currently selected via the `LLM_PROVIDER` env var. Exactly one is active at a time, and there is no runtime/UI selection. It can still hand a single in-flight request off to a Fallback Provider (see below) when it rate-limits that request — that's a per-request escape hatch, not a second Active Provider or a persistent switch.
 _Avoid_: "Default provider" (ambiguous with the unset-env-var fallback to `anthropic`).
+
+**Fallback Provider**:
+The LLM Provider named by the optional `FALLBACK_LLM_PROVIDER` env var, used to transparently retry one chat request when the Active Provider's `chat()` call fails with a rate limit (HTTP 429) it recognizes as such (`LlmProvider.isRateLimitError`). Unset by default, meaning no fallback behavior at all — this is strictly opt-in, not a second provider competing with the Active Provider. The decision is made once per request: once a request has fallen back, every remaining round of that same request's Tool Call loop keeps using the Fallback Provider, never reverting to the Active Provider mid-request; if the Fallback Provider's own call also fails, that failure is returned as-is, with no second hop.
 
 **Vision Model**:
 The model an image-bearing chat turn is routed to under the `ollama-cloud` Active Provider, named by the separate `OLLAMA_VISION_MODEL` env var when set, falling back to the regular `LLM_MODEL` when it's unset (rather than erroring — many Ollama models already handle both text and vision). Exactly one LLM Provider is ever active (see Active Provider); this is a second model used within that same active provider's own request, not a second provider or a runtime switch.

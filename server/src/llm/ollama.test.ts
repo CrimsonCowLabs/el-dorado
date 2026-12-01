@@ -20,6 +20,7 @@ describe("ollamaProvider", () => {
     process.env.OLLAMA_API_KEY = "test-ollama-key";
     delete process.env.OLLAMA_BASE_URL;
     delete process.env.LLM_MODEL;
+    delete process.env.OLLAMA_MODEL;
   });
 
   afterEach(() => {
@@ -213,6 +214,18 @@ describe("ollamaProvider", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.model).toBe("vision-model");
   });
+
+  it("prefers OLLAMA_MODEL over LLM_MODEL when both are set (#85)", async () => {
+    process.env.OLLAMA_MODEL = "llama3.1";
+    process.env.LLM_MODEL = "should-be-ignored";
+    const fetchMock = mockFetchOnce(200, { message: { content: "ok" } });
+
+    await ollamaProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe("llama3.1");
+    delete process.env.OLLAMA_MODEL;
+  });
 });
 
 describe("ollamaSelfHostedProvider", () => {
@@ -222,6 +235,7 @@ describe("ollamaSelfHostedProvider", () => {
     delete process.env.OLLAMA_API_KEY;
     process.env.OLLAMA_BASE_URL = "http://localhost:11434";
     delete process.env.LLM_MODEL;
+    delete process.env.OLLAMA_MODEL;
   });
 
   afterEach(() => {
@@ -271,6 +285,32 @@ describe("ollamaSelfHostedProvider", () => {
       ollamaSelfHostedProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] })
     ).rejects.toThrow(/OLLAMA_BASE_URL/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("prefers OLLAMA_MODEL over LLM_MODEL for the self-hosted provider too (#85) -- needed when ollama is only a fallback for a provider whose model lives in LLM_MODEL", async () => {
+    process.env.OLLAMA_MODEL = "llama3.1";
+    process.env.LLM_MODEL = "openai/gpt-oss-120b"; // e.g. Groq's model id, when ollama is only the fallback
+    const fetchMock = mockFetchOnce(200, { message: { content: "ok" } });
+
+    await ollamaSelfHostedProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe("llama3.1");
+    delete process.env.OLLAMA_MODEL;
+  });
+
+  it("resolveVisionModel chain is OLLAMA_VISION_MODEL || OLLAMA_MODEL || LLM_MODEL (#85)", () => {
+    process.env.LLM_MODEL = "text-only-fallback";
+    expect(ollamaSelfHostedProvider.resolveVisionModel?.()).toEqual({ model: "text-only-fallback" });
+
+    process.env.OLLAMA_MODEL = "llama3.1";
+    expect(ollamaSelfHostedProvider.resolveVisionModel?.()).toEqual({ model: "llama3.1" });
+
+    process.env.OLLAMA_VISION_MODEL = "llama3.2-vision";
+    expect(ollamaSelfHostedProvider.resolveVisionModel?.()).toEqual({ model: "llama3.2-vision" });
+
+    delete process.env.OLLAMA_VISION_MODEL;
+    delete process.env.OLLAMA_MODEL;
   });
 
   it("still does native tool-calling and response parsing identically to ollama-cloud", async () => {

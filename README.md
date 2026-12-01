@@ -162,6 +162,17 @@ export GROQ_API_KEY=gsk_...
 npm run dev
 ```
 
+```bash
+# Optional: fall back to a self-hosted Ollama server when the active provider
+# (Groq here) rate-limits a chat request -- see FALLBACK_LLM_PROVIDER below.
+export LLM_PROVIDER=groq
+export GROQ_API_KEY=gsk_...
+export FALLBACK_LLM_PROVIDER=ollama
+export OLLAMA_BASE_URL=http://localhost:11434
+export OLLAMA_MODEL=llama3.1
+npm run dev
+```
+
 | Env var | Applies to | Default |
 |---|---|---|
 | `LLM_PROVIDER` | both | `anthropic` |
@@ -170,12 +181,18 @@ npm run dev
 | `OLLAMA_BASE_URL` | `ollama-cloud`, `ollama` | `https://ollama.com` for `ollama-cloud`; **required** (no default) for `ollama` |
 | `GROQ_API_KEY` | `groq` | — |
 | `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) / `openai/gpt-oss-120b` (Groq) |
-| `OLLAMA_VISION_MODEL` | `ollama-cloud`, `ollama`, only when a chat turn has an image attached | falls back to `LLM_MODEL` |
+| `OLLAMA_VISION_MODEL` | `ollama-cloud`, `ollama`, only when a chat turn has an image attached | falls back to `OLLAMA_MODEL`, then `LLM_MODEL` |
 | `GROQ_VISION_MODEL` | `groq`, only when a chat turn has an image attached | none — image attachments are declined with a clear error until this is set |
+| `FALLBACK_LLM_PROVIDER` | both, only when the active provider's chat request is rate-limited (HTTP 429) | unset — no fallback behavior at all |
+| `OLLAMA_MODEL` | `ollama-cloud`, `ollama` | falls back to `LLM_MODEL`; checked *before* it, so this provider still resolves a model of its own when it's only serving as `FALLBACK_LLM_PROVIDER` for some other active provider |
 
 Without credentials for the active provider, everything else still works — the AI widget just shows a friendly "unavailable" message instead of failing.
 
-You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to the regular `LLM_MODEL` instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. Under `LLM_PROVIDER=groq`, an image-bearing turn requires `GROQ_VISION_MODEL` (e.g. a Qwen vision model) to be set explicitly — Groq's default text model isn't vision-capable, so there's no safe fallback, and the request is rejected with a clear 400 naming `GROQ_VISION_MODEL` rather than silently sending the image somewhere that can't see it. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
+#### Rate-limit fallback
+
+Set `FALLBACK_LLM_PROVIDER` to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it).
+
+You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to `OLLAMA_MODEL`, then the regular `LLM_MODEL`, instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. Under `LLM_PROVIDER=groq`, an image-bearing turn requires `GROQ_VISION_MODEL` (e.g. a Qwen vision model) to be set explicitly — Groq's default text model isn't vision-capable, so there's no safe fallback, and the request is rejected with a clear 400 naming `GROQ_VISION_MODEL` rather than silently sending the image somewhere that can't see it. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
 
 One more knob, standard for the Anthropic SDK and picked up automatically:
 

@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { activeProvider, LlmConfigError, resolveChatModel } from "../llm/index.js";
-import type { ChatMessage, ToolCall } from "../llm/types.js";
+import { activeProvider, chatWithFallback, LlmConfigError, resolveChatModel } from "../llm/index.js";
+import type { ChatMessage, LlmChatResponse, LlmProvider, ToolCall } from "../llm/types.js";
 import { textOf, validateChatMessages } from "../llm/types.js";
 import { toAuditMessages } from "../llm/auditImages.js";
 import { capLiveImages } from "../llm/imageHistoryCap.js";
@@ -126,7 +126,7 @@ aiRouter.post("/chat", async (req, res) => {
     return res.status(400).json({ error: imageError });
   }
 
-  let provider;
+  let provider: LlmProvider;
   try {
     provider = activeProvider();
   } catch (err) {
@@ -144,6 +144,13 @@ aiRouter.post("/chat", async (req, res) => {
     });
     return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
   }
+
+  // Tracks which provider is actually serving this request (#85): starts as the primary
+  // `provider` above and only ever becomes FALLBACK_LLM_PROVIDER's provider, once, via
+  // callProvider below -- never back to the primary, and never a second fallback hop.
+  // Declared here (rather than inside the try block) so the catch block at the bottom can
+  // also see whichever provider most recently actually ran, for accurate error attribution.
+  let currentProvider: LlmProvider = provider;
 
   try {
     // Each provider owns its own image-turn model policy now (see resolveChatModel /
@@ -169,7 +176,57 @@ aiRouter.post("/chat", async (req, res) => {
       });
       return res.status(400).json({ error: chatModelResolution.reason });
     }
-    const modelOverride = chatModelResolution.model;
+    // Resolves a provider's model override from scratch (vs. the chatModelResolution/
+    // modelOverride computed above for `provider` specifically) so callProvider below can
+    // get the right override for WHICHEVER provider ends up actually serving each call --
+    // the primary initially, or the fallback for the rest of the request once triggered
+    // (#85). Pure function of `messages` (the original incoming turn) and env vars, so
+    // recomputing it for `provider` again here is deterministic and never throws (already
+    // proven not to be "unsupported" by the check above).
+    function resolveModelOverrideOrThrow(p: LlmProvider): string | undefined {
+      const resolution = resolveChatModel(p, messages);
+      if ("unsupported" in resolution) throw new Error(resolution.reason);
+      return resolution.model;
+    }
+
+    type ProviderCallBase = { system: string; messages: ChatMessage[]; context?: unknown; tools?: typeof TOOLS };
+
+    // Calls whichever provider is actually serving this request (#85): `provider` (the
+    // primary) until/unless its chat() call rate-limits and FALLBACK_LLM_PROVIDER is
+    // configured, in which case every call for the REST of this request goes straight to
+    // that same fallback instance instead -- one hop, decided once, never re-attempting the
+    // primary mid-request. See llm/index.ts's chatWithFallback for the one-hop retry itself;
+    // this wrapper is what makes the decision sticky across this request's whole
+    // tool-calling loop and keeps each call's `model` override provider-specific.
+    async function callProvider(base: ProviderCallBase): Promise<LlmChatResponse> {
+      if (currentProvider !== provider) {
+        return currentProvider.chat({ ...base, model: resolveModelOverrideOrThrow(currentProvider) });
+      }
+      const result = await chatWithFallback(
+        provider,
+        { ...base, model: resolveModelOverrideOrThrow(provider) },
+        (fallback) => ({ ...base, model: resolveModelOverrideOrThrow(fallback) }),
+        {
+          // Flips currentProvider to the fallback the instant an attempt begins, not only
+          // once it succeeds (code-review catch): buildFallbackRequest above can itself
+          // throw (e.g. the fallback's own vision-model policy declines), and that failure
+          // must still be attributed to the fallback, not the primary, in the catch block
+          // and Audit Log below.
+          onFallbackAttempt: (fallback) => {
+            currentProvider = fallback;
+          },
+        }
+      );
+      if (result.usedFallback) {
+        writeAuditLog({
+          eventType: "fallback",
+          summary: `${provider.name} was rate-limited; this request fell back to provider "${currentProvider.name}"`,
+          detail: { from: provider.name, to: currentProvider.name },
+          model: currentProvider.name,
+        });
+      }
+      return result.response;
+    }
 
     // Persists every image part in the incoming history to disk under DATA_DIR/images
     // (idempotent/content-addressed -- see imageStore.ts) and converts it to an
@@ -192,7 +249,7 @@ aiRouter.post("/chat", async (req, res) => {
       totalOutputTokens += usage.outputTokens;
     }
 
-    let response = await provider.chat({ system: SYSTEM, messages: currentMessages, context, tools: TOOLS, model: modelOverride });
+    let response = await callProvider({ system: SYSTEM, messages: currentMessages, context, tools: TOOLS });
     accumulateUsage(response.usage);
 
     for (let round = 0; round < MAX_TOOL_ROUNDS && response.toolCalls && response.toolCalls.length > 0; round++) {
@@ -223,13 +280,12 @@ aiRouter.post("/chat", async (req, res) => {
       ];
 
       const isLastRound = round === MAX_TOOL_ROUNDS - 1;
-      response = await provider.chat({
+      response = await callProvider({
         // On the forced final round, append an explicit instruction that tools are no
         // longer available and a plain-text answer is required now (#70) -- see
         // FINAL_ROUND_INSTRUCTION above for why this is needed beyond just omitting `tools`.
         system: isLastRound ? `${SYSTEM}${FINAL_ROUND_INSTRUCTION}` : SYSTEM,
         messages: currentMessages,
-        model: modelOverride,
         // `context` is only sent on the initial call — the model already has it from
         // round 1, and withContext() would otherwise re-prepend the same JSON blob on
         // every follow-up call, multiplying token usage by the number of tool rounds.
@@ -266,7 +322,10 @@ aiRouter.post("/chat", async (req, res) => {
         response: rawText,
         ...(unusableFinalAnswer ? { userFacingFallback: userFacingText } : {}),
       },
-      model: provider.name,
+      // Names whichever provider actually served this request (#85) -- the primary unless
+      // a rate-limit fallback fired partway through, in which case this is the fallback's
+      // name, matching the "fallback" audit event logged by callProvider above.
+      model: currentProvider.name,
       ...(sawUsage ? { inputTokens: totalInputTokens, outputTokens: totalOutputTokens } : {}),
     });
 
@@ -274,19 +333,23 @@ aiRouter.post("/chat", async (req, res) => {
   } catch (err) {
     // A present-but-invalid/revoked key surfaces as an upstream auth error here
     // (missing keys are already caught by hasCredentials() above) — report it
-    // the same actionable way as a missing key, not as a raw upstream 502.
-    if (provider.isAuthError(err)) {
-      const detail = provider.missingCredentialHint();
+    // the same actionable way as a missing key, not as a raw upstream 502. Checked against
+    // currentProvider (#85), not the primary `provider`: once a fallback has taken over this
+    // request, an error from here on is the FALLBACK's own failure (chatWithFallback already
+    // surfaces that verbatim, never the original rate limit), so it must be classified and
+    // logged against the provider that actually threw it.
+    if (currentProvider.isAuthError(err)) {
+      const detail = currentProvider.missingCredentialHint();
       writeAuditLog({
         eventType: "error",
         summary: `chat unavailable: ${detail}`,
         detail: { error: detail, stage: "chat" },
-        model: provider.name,
+        model: currentProvider.name,
       });
       return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
     }
     const msg = err instanceof Error ? err.message : String(err);
-    writeAuditLog({ eventType: "error", summary: `chat failed: ${truncate(msg)}`, detail: { error: msg, stage: "chat" }, model: provider.name });
+    writeAuditLog({ eventType: "error", summary: `chat failed: ${truncate(msg)}`, detail: { error: msg, stage: "chat" }, model: currentProvider.name });
     res.status(502).json({ error: msg });
   }
 });

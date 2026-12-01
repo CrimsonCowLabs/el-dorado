@@ -40,6 +40,32 @@ const PENDING_ACTION_COLUMNS: Array<{ name: string; ddl: string }> = [
 // server/src/schemas/creditSpread.ts and the POST /:id/credit-spreads route).
 const SPREAD_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "spread_id", ddl: "spread_id TEXT" }];
 
+// Shared by audit_log's own CREATE TABLE below and its CHECK-constraint-widening
+// migration further down (#85), so the two copies of this table's shape -- and its two
+// append-only triggers -- can't drift apart from one another (a code-review catch on an
+// earlier draft of this migration, which duplicated both verbatim).
+const AUDIT_LOG_EVENT_TYPES = "'chat','tool_call','pending_action','memory_write','error','fallback'";
+const AUDIT_LOG_COLUMNS_DDL = `
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  event_type TEXT NOT NULL CHECK (event_type IN (${AUDIT_LOG_EVENT_TYPES})),
+  summary TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER
+`;
+const AUDIT_LOG_TRIGGERS_DDL = `
+CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+`;
+
 // Created before the transactions table/migration below because
 // pending_action_id (added to transactions by the migration loop further
 // down) references this table by FK.
@@ -93,25 +119,42 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 -- triggers below enforce that at the DB layer, not just by omitting UPDATE/
 -- DELETE routes. The detail column is a JSON blob whose shape varies per
 -- event_type, documented at each write site (see server/src/audit.ts).
-CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  event_type TEXT NOT NULL CHECK (event_type IN ('chat','tool_call','pending_action','memory_write','error')),
-  summary TEXT NOT NULL,
-  detail TEXT NOT NULL,
-  model TEXT,
-  input_tokens INTEGER,
-  output_tokens INTEGER
-);
-CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
-BEGIN
-  SELECT RAISE(ABORT, 'audit_log is append-only');
-END;
-CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
-BEGIN
-  SELECT RAISE(ABORT, 'audit_log is append-only');
-END;
+CREATE TABLE IF NOT EXISTS audit_log (${AUDIT_LOG_COLUMNS_DDL});
+${AUDIT_LOG_TRIGGERS_DDL}
 `);
+
+// Migration for a pre-#85 audit_log table: its event_type CHECK constraint predates the
+// "fallback" event type (see audit.ts), and SQLite has no ALTER TABLE for widening a CHECK
+// in place (unlike the ADD COLUMN migration below, which SQLite does support directly) --
+// the standard SQLite workaround is to rename the old table aside, create a fresh one with
+// the updated CHECK, copy every row across unchanged, then drop the old one. Detected by
+// sniffing the table's own stored CREATE TABLE SQL for the new value, so this is a no-op
+// (never runs this block) on a DB that was just created fresh by the CREATE TABLE IF NOT
+// EXISTS above, or one that already went through this migration before.
+const auditLogSql = (
+  db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'audit_log'").get() as
+    | { sql: string }
+    | undefined
+)?.sql;
+if (auditLogSql && !auditLogSql.includes("'fallback'")) {
+  // Wrapped in one transaction (a code-review catch on an earlier draft, which ran this as
+  // several unguarded statements) so a crash partway through can never strand rows in
+  // audit_log_pre_fallback_migration while a fresh, empty audit_log (which would already
+  // satisfy the sniff check above and so never retry the migration) exists alongside it --
+  // on any failure, SQLite rolls the whole rename/create/copy/drop back to the original
+  // table untouched, so the next startup's sniff check above correctly retries it.
+  db.transaction(() => {
+    db.exec(`
+      ALTER TABLE audit_log RENAME TO audit_log_pre_fallback_migration;
+      CREATE TABLE audit_log (${AUDIT_LOG_COLUMNS_DDL});
+      INSERT INTO audit_log (id, created_at, event_type, summary, detail, model, input_tokens, output_tokens)
+        SELECT id, created_at, event_type, summary, detail, model, input_tokens, output_tokens
+        FROM audit_log_pre_fallback_migration;
+      DROP TABLE audit_log_pre_fallback_migration;
+      ${AUDIT_LOG_TRIGGERS_DDL}
+    `);
+  })();
+}
 
 // Migration for pre-existing DBs created before the option-position / Pending
 // Action provenance columns above existed: this file is the only migration

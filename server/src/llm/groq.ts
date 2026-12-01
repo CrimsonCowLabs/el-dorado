@@ -114,6 +114,14 @@ export const groqProvider: LlmProvider = {
     return err instanceof GroqHttpError && (err.status === 401 || err.status === 403);
   },
 
+  // Classifies a 429 from Groq's API as rate-limiting -- see LlmProvider.isRateLimitError
+  // in types.ts and llm/index.ts's chatWithFallback (#85), which uses this to decide
+  // whether an in-flight chat request should retry against FALLBACK_LLM_PROVIDER instead
+  // of failing. Other providers (anthropic, ollama, ollama-cloud) don't implement this.
+  isRateLimitError(err: unknown): boolean {
+    return err instanceof GroqHttpError && err.status === 429;
+  },
+
   // Unlike the Ollama-family providers, Groq's regular text model (DEFAULT_MODEL,
   // openai/gpt-oss-120b) is not vision-capable, so an unset GROQ_VISION_MODEL must decline
   // outright rather than silently falling back to LLM_MODEL -- that's the entire point of
