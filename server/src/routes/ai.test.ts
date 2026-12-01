@@ -700,4 +700,194 @@ describe("POST /api/ai/chat", () => {
       expect(row.detail).not.toContain("aGVsbG8=");
     });
   });
+
+  describe("LLM provider fallback (#85)", () => {
+    // Routes a groq (primary) call to a 429, and any ollama (fallback, self-hosted at
+    // OLLAMA_BASE_URL=http://localhost:11434) call per `ollamaResponses` (one JSON body per
+    // round-trip, last one repeating); anything else (news RSS, etc.) gets a generic body.
+    function mockGroqRateLimitedOllamaFallbackFetch(ollamaResponses: unknown[]) {
+      let call = 0;
+      return vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("api.groq.com")) {
+          return Promise.resolve({
+            ok: false,
+            status: 429,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({ error: { message: "rate limited" } }),
+            text: async () => "rate limited",
+          });
+        }
+        if (String(url).includes("localhost:11434")) {
+          const body = ollamaResponses[Math.min(call, ollamaResponses.length - 1)];
+          call++;
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => body,
+            text: async () => JSON.stringify(body),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/xml" }),
+          json: async () => ({}),
+          text: async () => rssXml([{ title: "Example headline", link: "https://example.com/a" }]),
+        });
+      });
+    }
+
+    function enableGroqPrimaryWithOllamaFallback() {
+      process.env.LLM_PROVIDER = "groq";
+      process.env.GROQ_API_KEY = "test-key";
+      process.env.FALLBACK_LLM_PROVIDER = "ollama";
+      process.env.OLLAMA_BASE_URL = "http://localhost:11434";
+    }
+
+    it("retries against FALLBACK_LLM_PROVIDER when the active provider's chat() call rate-limits, returning a normal response", async () => {
+      enableGroqPrimaryWithOllamaFallback();
+      const fetchMock = mockGroqRateLimitedOllamaFallbackFetch([{ message: { content: "fallback answer" } }]);
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = getHandler("/chat");
+      const req = { body: { messages: [{ role: "user", content: "hi" }] } } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.json).toHaveBeenCalledWith({ text: "fallback answer" });
+      expect(res.status).not.toHaveBeenCalledWith(502);
+      const groqCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.groq.com"));
+      const ollamaCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("localhost:11434"));
+      expect(groqCalls).toHaveLength(1);
+      expect(ollamaCalls).toHaveLength(1);
+    });
+
+    it("keeps using the fallback for every subsequent round of the same request's tool-calling loop once triggered, never re-attempting the primary", async () => {
+      enableGroqPrimaryWithOllamaFallback();
+      const fetchMock = mockGroqRateLimitedOllamaFallbackFetch([
+        {
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: [{ id: "call_1", function: { name: "search_news", arguments: { symbol: "AAPL" } } }],
+          },
+        },
+        { message: { role: "assistant", content: "AAPL news looks stable." } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = getHandler("/chat");
+      const req = { body: { messages: [{ role: "user", content: "What's the latest on AAPL?" }] } } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.json).toHaveBeenCalledWith({
+        text: "AAPL news looks stable.",
+        toolCalls: [{ name: "search_news", arguments: { symbol: "AAPL" } }],
+      });
+      // Exactly one groq call (the one that 429'd) -- the request never re-attempts the
+      // primary mid-request, even across multiple tool-calling rounds.
+      const groqCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.groq.com"));
+      expect(groqCalls).toHaveLength(1);
+      const ollamaCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("localhost:11434"));
+      expect(ollamaCalls).toHaveLength(2);
+    });
+
+    it("writes a 'fallback' audit log event, distinct from 'error', when the fallback successfully serves the request", async () => {
+      enableGroqPrimaryWithOllamaFallback();
+      const fetchMock = mockGroqRateLimitedOllamaFallbackFetch([{ message: { content: "fallback answer" } }]);
+      vi.stubGlobal("fetch", fetchMock);
+      const { db } = await import("../db.js");
+      const handler = getHandler("/chat");
+      const req = { body: { messages: [{ role: "user", content: "hi" }] } } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      const row = db
+        .prepare("SELECT event_type, summary, detail, model FROM audit_log WHERE event_type = 'fallback' ORDER BY id DESC LIMIT 1")
+        .get() as { event_type: string; summary: string; detail: string; model: string } | undefined;
+      expect(row).toBeTruthy();
+      expect(row?.model).toBe("ollama");
+      const detail = JSON.parse(row!.detail);
+      expect(detail.from).toBe("groq");
+      expect(detail.to).toBe("ollama");
+    });
+
+    it("surfaces the fallback's own error, not the original rate-limit error, when the fallback's chat() call also fails -- one hop only", async () => {
+      enableGroqPrimaryWithOllamaFallback();
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("api.groq.com")) {
+          return Promise.resolve({
+            ok: false,
+            status: 429,
+            headers: new Headers(),
+            json: async () => ({}),
+            text: async () => "rate limited",
+          });
+        }
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          headers: new Headers(),
+          json: async () => ({}),
+          text: async () => "ollama boom",
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = getHandler("/chat");
+      const req = { body: { messages: [{ role: "user", content: "hi" }] } } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.status).toHaveBeenCalledWith(502);
+      const errorMessage = (res.json as any).mock.calls[0][0].error;
+      expect(errorMessage).toMatch(/ollama boom/);
+      expect(errorMessage).not.toMatch(/429/);
+      // No further fallback attempt beyond the one hop -- exactly one call to each.
+      const groqCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.groq.com"));
+      const ollamaCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("localhost:11434"));
+      expect(groqCalls).toHaveLength(1);
+      expect(ollamaCalls).toHaveLength(1);
+    });
+
+    it("surfaces the original 429 as a normal upstream failure when FALLBACK_LLM_PROVIDER is unset, unchanged from current behavior", async () => {
+      process.env.LLM_PROVIDER = "groq";
+      process.env.GROQ_API_KEY = "test-key";
+      delete process.env.FALLBACK_LLM_PROVIDER;
+      vi.stubGlobal("fetch", fakeFetch(429, "rate limited"));
+      const handler = getHandler("/chat");
+      const req = { body: { messages: [{ role: "user", content: "hi" }] } } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.status).toHaveBeenCalledWith(502);
+      expect((res.json as any).mock.calls[0][0].error).toMatch(/429/);
+    });
+
+    it("resolves the fallback provider's own vision model for an image-bearing turn that fell back, not the primary's", async () => {
+      enableGroqPrimaryWithOllamaFallback();
+      process.env.GROQ_VISION_MODEL = "qwen/qwen3.8-27b";
+      process.env.OLLAMA_VISION_MODEL = "llama3.2-vision";
+      const fetchMock = mockGroqRateLimitedOllamaFallbackFetch([{ message: { content: "that is a chart" } }]);
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = getHandler("/chat");
+      const IMAGE_PART = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
+      const req = {
+        body: { messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }] },
+      } as unknown as Request;
+      const res = fakeRes();
+
+      await handler(req, res, () => {});
+
+      expect(res.status).not.toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ text: "that is a chart" });
+      const ollamaCall = fetchMock.mock.calls.find((c: any) => String(c[0]).includes("localhost:11434"));
+      const body = JSON.parse(ollamaCall[1].body);
+      expect(body.model).toBe("llama3.2-vision");
+    });
+  });
 });

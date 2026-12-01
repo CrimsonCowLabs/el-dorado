@@ -284,6 +284,20 @@ describe("groqProvider", () => {
     ).rejects.toSatisfy((err: unknown) => !groqProvider.isAuthError(err));
   });
 
+  it("isRateLimitError is true for a 429 GroqHttpError, false for other statuses and non-Groq errors (#85)", async () => {
+    mockFetchOnce(429, "rate limited");
+    await expect(
+      groqProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] })
+    ).rejects.toSatisfy((err: unknown) => groqProvider.isRateLimitError?.(err) === true);
+
+    mockFetchOnce(500, "boom");
+    await expect(
+      groqProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] })
+    ).rejects.toSatisfy((err: unknown) => groqProvider.isRateLimitError?.(err) === false);
+
+    expect(groqProvider.isRateLimitError?.(new Error("429 but not a GroqHttpError"))).toBe(false);
+  });
+
   describe("resolveVisionModel", () => {
     it("returns GROQ_VISION_MODEL when set", () => {
       process.env.GROQ_VISION_MODEL = "qwen/qwen3.8-27b";

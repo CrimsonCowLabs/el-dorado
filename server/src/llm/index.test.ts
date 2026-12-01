@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { activeProvider, LlmConfigError, resolveChatModel } from "./index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { activeProvider, chatWithFallback, fallbackProvider, LlmConfigError, resolveChatModel } from "./index.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
 import { groqProvider } from "./groq.js";
-import type { ChatMessage, LlmProvider } from "./types.js";
+import type { ChatMessage, LlmChatRequest, LlmProvider } from "./types.js";
 
 describe("activeProvider", () => {
   const ORIGINAL_ENV = { ...process.env };
@@ -152,5 +152,216 @@ describe("resolveChatModel", () => {
     const result = resolveChatModel(groqProvider, withImage);
     expect(result).toMatchObject({ unsupported: true });
     expect((result as { reason: string }).reason).toMatch(/GROQ_VISION_MODEL/);
+  });
+});
+
+describe("fallbackProvider (#85)", () => {
+  const ORIGINAL_ENV = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it("returns undefined when FALLBACK_LLM_PROVIDER is unset -- no fallback behavior by default", () => {
+    delete process.env.FALLBACK_LLM_PROVIDER;
+    expect(fallbackProvider()).toBeUndefined();
+  });
+
+  it('resolves FALLBACK_LLM_PROVIDER="ollama" to the self-hosted ollamaSelfHostedProvider', () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    expect(fallbackProvider()).toBe(ollamaSelfHostedProvider);
+  });
+
+  it("throws LlmConfigError for an unrecognized FALLBACK_LLM_PROVIDER value, rather than silently disabling fallback", () => {
+    process.env.FALLBACK_LLM_PROVIDER = "bogus";
+    expect(() => fallbackProvider()).toThrow(LlmConfigError);
+    expect(() => fallbackProvider()).toThrow(/bogus/);
+  });
+});
+
+describe("chatWithFallback (#85)", () => {
+  const ORIGINAL_ENV = { ...process.env };
+
+  const baseRequest: LlmChatRequest = { system: "sys", messages: [{ role: "user", content: "hi" }] };
+
+  /** Minimal LlmProvider test double -- `chat` and `isRateLimitError` are swapped per test. */
+  function makeProvider(name: string, overrides: Partial<LlmProvider> = {}): LlmProvider {
+    return {
+      name,
+      hasCredentials: () => true,
+      missingCredentialHint: () => "",
+      chat: vi.fn(),
+      isAuthError: () => false,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    delete process.env.FALLBACK_LLM_PROVIDER;
+  });
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it("returns the primary's response untouched on success, never consulting FALLBACK_LLM_PROVIDER", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    const primary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
+    const buildFallbackRequest = vi.fn();
+
+    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest);
+
+    expect(result).toEqual({ response: { text: "ok", refused: false }, provider: primary, usedFallback: false });
+    expect(buildFallbackRequest).not.toHaveBeenCalled();
+  });
+
+  it("retries against the given fallback when the primary throws a rate-limit error, building the retry request via buildFallbackRequest rather than reusing the primary's request verbatim", async () => {
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: (err) => err === rateLimitErr,
+    });
+    const fallbackRequest: LlmChatRequest = { ...baseRequest, model: "fallback-model" };
+    const fallback = makeProvider("stub-fallback", {
+      chat: vi.fn().mockResolvedValue({ text: "fallback answer", refused: false }),
+    });
+    const buildFallbackRequest = vi.fn().mockReturnValue(fallbackRequest);
+
+    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest, { fallback });
+
+    expect(buildFallbackRequest).toHaveBeenCalledWith(fallback);
+    expect(fallback.chat).toHaveBeenCalledWith(fallbackRequest);
+    expect(result).toEqual({ response: { text: "fallback answer", refused: false }, provider: fallback, usedFallback: true });
+  });
+
+  it("resolves the fallback from FALLBACK_LLM_PROVIDER when no explicit fallback is passed", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    process.env.OLLAMA_BASE_URL = "http://localhost:11434";
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: () => true,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ message: { content: "fallback answer" } }),
+        text: async () => "",
+      })
+    );
+
+    const result = await chatWithFallback(primary, baseRequest, () => baseRequest);
+
+    expect(result.usedFallback).toBe(true);
+    expect(result.provider).toBe(ollamaSelfHostedProvider);
+    expect(result.response).toEqual({ text: "fallback answer", refused: false });
+    vi.unstubAllGlobals();
+  });
+
+  it("rethrows the original error when the primary fails with something other than a rate limit, even with a fallback configured", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    const otherErr = new Error("boom");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(otherErr),
+      isRateLimitError: () => false,
+    });
+    const fallback = makeProvider("stub-fallback");
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { fallback })).rejects.toBe(otherErr);
+    expect(fallback.chat).not.toHaveBeenCalled();
+  });
+
+  it("rethrows the original rate-limit error when no fallback is configured", async () => {
+    delete process.env.FALLBACK_LLM_PROVIDER;
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: () => true,
+    });
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toBe(rateLimitErr);
+  });
+
+  it("rethrows the original error when the primary has no isRateLimitError implementation at all", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    const err = new Error("429-shaped but unclassified");
+    const primary = makeProvider("primary", { chat: vi.fn().mockRejectedValue(err) });
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toBe(err);
+  });
+
+  it("surfaces the FALLBACK's own error, not the original rate-limit error, when the fallback's chat() call also fails -- one hop only", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: () => true,
+    });
+    const fallbackErr = new Error("fallback also failed");
+    const fallback = makeProvider("stub-fallback", { chat: vi.fn().mockRejectedValue(fallbackErr) });
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { fallback })).rejects.toBe(fallbackErr);
+  });
+
+  it("never evaluates FALLBACK_LLM_PROVIDER when the primary succeeds, even if it's invalid (code review: was a default-parameter value, evaluated unconditionally on every call)", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "totally-bogus-provider-name";
+    const primary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).resolves.toEqual({
+      response: { text: "ok", refused: false },
+      provider: primary,
+      usedFallback: false,
+    });
+  });
+
+  it("surfaces the FALLBACK_LLM_PROVIDER config error only once the primary actually rate-limits, not before", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "totally-bogus-provider-name";
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: () => true,
+    });
+
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toThrow(LlmConfigError);
+  });
+
+  it("calls onFallbackAttempt the instant a fallback attempt begins, before buildFallbackRequest runs, so the caller's attribution updates even if buildFallbackRequest itself throws", async () => {
+    const rateLimitErr = new Error("429");
+    const primary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(rateLimitErr),
+      isRateLimitError: () => true,
+    });
+    const fallback = makeProvider("stub-fallback");
+    const buildFailure = new Error("fallback declines this turn");
+    const buildFallbackRequest = vi.fn().mockImplementation(() => {
+      throw buildFailure;
+    });
+    const onFallbackAttempt = vi.fn();
+
+    await expect(
+      chatWithFallback(primary, baseRequest, buildFallbackRequest, { fallback, onFallbackAttempt })
+    ).rejects.toBe(buildFailure);
+
+    expect(onFallbackAttempt).toHaveBeenCalledWith(fallback);
+    expect(fallback.chat).not.toHaveBeenCalled();
+  });
+
+  it("does not call onFallbackAttempt when the primary succeeds or when no fallback ends up being attempted", async () => {
+    const onFallbackAttempt = vi.fn();
+    const successfulPrimary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
+    await chatWithFallback(successfulPrimary, baseRequest, () => baseRequest, { onFallbackAttempt });
+    expect(onFallbackAttempt).not.toHaveBeenCalled();
+
+    const otherErr = new Error("boom");
+    const failingPrimary = makeProvider("primary", {
+      chat: vi.fn().mockRejectedValue(otherErr),
+      isRateLimitError: () => false,
+    });
+    await expect(
+      chatWithFallback(failingPrimary, baseRequest, () => baseRequest, { onFallbackAttempt })
+    ).rejects.toBe(otherErr);
+    expect(onFallbackAttempt).not.toHaveBeenCalled();
   });
 });

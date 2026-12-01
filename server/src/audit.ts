@@ -12,7 +12,11 @@
 // layer, including against the user.
 import { db } from "./db.js";
 
-export type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error";
+// "fallback" (#85) is written when FALLBACK_LLM_PROVIDER successfully served a chat
+// request after the active provider's own chat() call rate-limited (see
+// llm/index.ts's chatWithFallback and routes/ai.ts's chat handler) -- distinct from
+// "error" (used on every failure path, including when the fallback's OWN call fails).
+export type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "fallback";
 
 export type WriteAuditLogInput = {
   eventType: AuditEventType;

@@ -217,6 +217,17 @@ export interface LlmProvider {
    */
   isAuthError(err: unknown): boolean;
   /**
+   * Whether an error thrown by chat() means this provider rate-limited the request (HTTP
+   * 429 or equivalent) — decides whether llm/index.ts's chatWithFallback (#85) retries the
+   * same request against FALLBACK_LLM_PROVIDER instead of failing outright. Checked against
+   * the provider's own typed error shape, not by guessing from error message text, same as
+   * isAuthError above. Optional, mirroring resolveVisionModel below: only groq implements
+   * this today (see its own typed HTTP error); anthropic, ollama, and ollama-cloud don't
+   * need to, and omitting it here means an error from one of them is never treated as a
+   * rate limit, so FALLBACK_LLM_PROVIDER has no effect when one of them is active.
+   */
+  isRateLimitError?(err: unknown): boolean;
+  /**
    * This provider's policy for resolving the model to use on an image-bearing turn.
    * Called by llm/index.ts's `resolveChatModel` only when the current turn actually
    * carries an image — never for a text-only turn. Omit this entirely for a provider

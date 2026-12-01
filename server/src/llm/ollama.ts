@@ -115,7 +115,12 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
           ...(config.useAuth ? { Authorization: `Bearer ${process.env.OLLAMA_API_KEY}` } : {}),
         },
         body: JSON.stringify({
-          model: model || process.env.LLM_MODEL || DEFAULT_MODEL,
+          // OLLAMA_MODEL is checked ahead of the shared LLM_MODEL (#85): when this provider
+          // is only acting as FALLBACK_LLM_PROVIDER for some other active provider (e.g.
+          // groq), LLM_MODEL holds THAT provider's model id, not a valid Ollama model name,
+          // so a dedicated env var is needed here. Shared by both ollama-cloud and the
+          // self-hosted ollama provider, same as every other env lookup in this function.
+          model: model || process.env.OLLAMA_MODEL || process.env.LLM_MODEL || DEFAULT_MODEL,
           messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toOllamaMessage)],
           stream: false,
           ...(tools && tools.length > 0 ? { tools: tools.map(toOllamaTool) } : {}),
@@ -162,7 +167,10 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
     // Identical for both ollama-cloud and the self-hosted `ollama` provider
     // (config.useAuth doesn't affect this policy).
     resolveVisionModel(): VisionModelResolution {
-      return { model: process.env.OLLAMA_VISION_MODEL || process.env.LLM_MODEL };
+      // OLLAMA_MODEL slots in between OLLAMA_VISION_MODEL and LLM_MODEL (#85), mirroring
+      // the same reasoning as the chat() model chain above: LLM_MODEL may hold some other
+      // active provider's model id when this provider is only serving as a fallback.
+      return { model: process.env.OLLAMA_VISION_MODEL || process.env.OLLAMA_MODEL || process.env.LLM_MODEL };
     },
   };
 }

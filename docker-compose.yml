@@ -14,6 +14,10 @@ services:
       - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
       - LLM_MODEL=${LLM_MODEL:-}
+      # Checked before LLM_MODEL (#85) -- needed when this provider is only acting as
+      # FALLBACK_LLM_PROVIDER below for some other active provider, since LLM_MODEL then
+      # holds THAT provider's model id, not a valid Ollama model name.
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-}
       # Vision-capable model used only for image-bearing turns under ollama-cloud
       # (#29) — distinct from LLM_MODEL, which may be text-only.
       - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-}
@@ -21,6 +25,9 @@ services:
       # Vision-capable model used only for image-bearing turns under groq (#82) --
       # distinct from LLM_MODEL, which isn't vision-capable for Groq's text models.
       - GROQ_VISION_MODEL=${GROQ_VISION_MODEL:-}
+      # Names another LLM_PROVIDER key to transparently retry a chat request against when
+      # the active provider rate-limits (#85) -- unset by default (no fallback at all).
+      - FALLBACK_LLM_PROVIDER=${FALLBACK_LLM_PROVIDER:-}
       - API_KEY=${API_KEY:-}
       - API_HOST=0.0.0.0 # safe: still only published to 127.0.0.1 above
       - WEB_ORIGIN=${WEB_ORIGIN:-http://localhost:3000}
