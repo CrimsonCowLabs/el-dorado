@@ -21,6 +21,7 @@ const ITEMS: Array<{ type: WidgetType; label: string; key: string }> = [
   { type: "recap", label: "MARKET RECAP", key: "" },
   { type: "memory", label: "MEMORY", key: "" },
   { type: "audit-log", label: "AUDIT LOG", key: "" },
+  { type: "credit-spread-scan", label: "SPREAD SCANNER", key: "" },
 ];
 
 export default function Sidebar() {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isWithinDteWindow, findCreditSpreadCandidates, type ScannableRow } from "./creditSpreadScanner.js";
+import {
+  isWithinDteWindow,
+  findCreditSpreadCandidates,
+  excludeHeldPositions,
+  heldPairKey,
+  type ScannableRow,
+} from "./creditSpreadScanner.js";
 
 describe("isWithinDteWindow", () => {
   const asOf = new Date("2026-01-01T00:00:00Z");
@@ -162,5 +168,37 @@ describe("findCreditSpreadCandidates", () => {
     const candidates = findCreditSpreadCandidates(rows, "call", "2026-02-15");
 
     expect(candidates).toHaveLength(0);
+  });
+});
+
+describe("excludeHeldPositions (issue #90: skip ticker/expiration pairs with an open Credit Spread Position)", () => {
+  function candidate(symbol: string, expiration: string) {
+    return { symbol, expiration } as { symbol: string; expiration: string };
+  }
+
+  it("drops a candidate whose (symbol, expiration) pair is held", () => {
+    const candidates = [candidate("AAPL", "2026-02-15"), candidate("MSFT", "2026-02-15")];
+    const held = new Set([heldPairKey("AAPL", "2026-02-15")]);
+
+    const result = excludeHeldPositions(candidates, held);
+
+    expect(result).toEqual([candidate("MSFT", "2026-02-15")]);
+  });
+
+  it("keeps a different expiration on the same symbol a position is held on (pair-level, not whole-ticker)", () => {
+    const candidates = [candidate("AAPL", "2026-02-15"), candidate("AAPL", "2026-03-20")];
+    const held = new Set([heldPairKey("AAPL", "2026-02-15")]);
+
+    const result = excludeHeldPositions(candidates, held);
+
+    expect(result).toEqual([candidate("AAPL", "2026-03-20")]);
+  });
+
+  it("returns every candidate unchanged when the held-pairs set is empty", () => {
+    const candidates = [candidate("AAPL", "2026-02-15"), candidate("MSFT", "2026-03-20")];
+
+    const result = excludeHeldPositions(candidates, new Set());
+
+    expect(result).toEqual(candidates);
   });
 });

@@ -10,13 +10,14 @@ import type { Request, Response } from "express";
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let portfolioRouter: (typeof import("./portfolio.js"))["portfolioRouter"];
+let heldCreditSpreadPairs: (typeof import("./portfolio.js"))["heldCreditSpreadPairs"];
 let portfolioId: number;
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "bloomber-portfolio-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
-  ({ portfolioRouter } = await import("./portfolio.js"));
+  ({ portfolioRouter, heldCreditSpreadPairs } = await import("./portfolio.js"));
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number };
   portfolioId = portfolio.id;
 });
@@ -672,5 +673,141 @@ describe("GET /:id/positions aggregates credit spreads (issue #52)", () => {
     // using each leg's unchanged average price: (5-2)*100*1 = 300.
     expect(entry.netCredit).toBeCloseTo(300, 5);
     expect(entry.maxRisk).toBeCloseTo(700, 5);
+  });
+});
+
+describe("heldCreditSpreadPairs (issue #90: skip-set for the bulk universe scan)", () => {
+  function spreadBody(overrides: Record<string, unknown> = {}) {
+    return {
+      symbol: "held",
+      option_type: "CALL",
+      expiration: "2026-11-20",
+      quantity: 1,
+      executed_at: "2026-07-01T00:00:00Z",
+      short_strike: 100,
+      short_price: 5,
+      long_strike: 110,
+      long_price: 2,
+      ...overrides,
+    };
+  }
+
+  it("includes an open credit spread's (symbol, expiration) pair from every portfolio, not just one", async () => {
+    const postPortfolio = getHandler("/", "post");
+    const spreadHandler = getHandler("/:id/credit-spreads", "post");
+
+    const secondRes = fakeRes();
+    await postPortfolio(
+      { body: { name: `second-${Date.now()}` } } as unknown as Request,
+      secondRes,
+      () => {}
+    );
+    const secondId = (secondRes.json as any).mock.calls[0][0].id as number;
+
+    await spreadHandler(
+      { params: { id: String(portfolioId) }, body: spreadBody({ symbol: "helda" }) } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+    await spreadHandler(
+      {
+        params: { id: String(secondId) },
+        body: spreadBody({ symbol: "heldb", expiration: "2026-12-18" }),
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+
+    const pairs = heldCreditSpreadPairs();
+
+    expect(pairs.has("HELDA:2026-11-20")).toBe(true);
+    expect(pairs.has("HELDB:2026-12-18")).toBe(true);
+  });
+
+  it("does not include a plain single-leg OPTION position (only CREDIT_SPREAD positions count)", async () => {
+    const postHandler = getHandler("/:id/transactions", "post");
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "notaspread",
+          side: "BUY",
+          quantity: 1,
+          price: 1,
+          executed_at: "2026-07-01T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 100,
+          expiration: "2026-10-16",
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+
+    const pairs = heldCreditSpreadPairs();
+
+    expect(pairs.has("NOTASPREAD:2026-10-16")).toBe(false);
+  });
+
+  it("does not include a fully-closed credit spread (quantity 0), even though it still appears in positions for its realized P&L", async () => {
+    const spreadHandlerPost = getHandler("/:id/credit-spreads", "post");
+    const postHandler = getHandler("/:id/transactions", "post");
+
+    const spreadRes = fakeRes();
+    await spreadHandlerPost(
+      { params: { id: String(portfolioId) }, body: spreadBody({ symbol: "closedspread" }) } as unknown as Request,
+      spreadRes,
+      () => {}
+    );
+    const created = (spreadRes.json as any).mock.calls[0][0];
+
+    // Close the short leg (buy back strike 100) at a gain.
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "closedspread",
+          side: "BUY",
+          quantity: 1,
+          price: 1,
+          executed_at: "2026-07-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 100,
+          expiration: "2026-11-20",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+    // Close the long leg (sell strike 110) at a loss -- net realized P&L is
+    // nonzero, so the position still appears in GET /:id/positions (quantity
+    // 0), per the "quantity>0||realizedPnl!==0" filter above. It must NOT be
+    // in the held set: the user holds nothing here anymore.
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "closedspread",
+          side: "SELL",
+          quantity: 1,
+          price: 1,
+          executed_at: "2026-07-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 110,
+          expiration: "2026-11-20",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+
+    const pairs = heldCreditSpreadPairs();
+
+    expect(pairs.has("CLOSEDSPREAD:2026-11-20")).toBe(false);
   });
 });
