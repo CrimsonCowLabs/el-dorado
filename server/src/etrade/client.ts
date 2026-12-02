@@ -1,0 +1,152 @@
+import { buildAuthorizationHeader } from "./oauth1.js";
+
+// E*TRADE's sandbox API host (ADR-free convention note: configurable rather than
+// hardcoded so switching to production later -- https://api.etrade.com -- is a config
+// change, not a code change). See .env.example.
+const DEFAULT_BASE_URL = "https://apisb.etrade.com";
+// E*TRADE's hosted OAuth authorization page -- always a production host, even for a
+// sandbox consumer key/token pair (confirmed against E*TRADE's own docs and multiple
+// third-party integration writeups; see this module's accompanying research notes).
+const DEFAULT_AUTHORIZE_URL = "https://us.etrade.com/e/t/etws/authorize";
+
+function baseUrl(): string {
+  return (process.env.ETRADE_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+}
+
+function authorizeBaseUrl(): string {
+  return process.env.ETRADE_AUTHORIZE_URL ?? DEFAULT_AUTHORIZE_URL;
+}
+
+/** Thrown when E*TRADE's API responds with a non-2xx status, or with a 2xx body
+ * that's missing fields this client requires (e.g. a request_token response with
+ * no oauth_token). `status` is the HTTP status E*TRADE returned, or 502 for the
+ * latter "malformed success body" case. */
+export class EtradeApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = "EtradeApiError";
+  }
+}
+
+/**
+ * Signs and sends one GET request against E*TRADE's API. Every OAuth 1.0a endpoint
+ * E*TRADE documents (request_token, access_token, revoke_access_token) is GET with
+ * every oauth_* parameter carried in the `Authorization` header -- confirmed against
+ * E*TRADE's own sandbox API docs (apisb.etrade.com/docs/api/authorization/*), which
+ * list GET for all three despite OAuth 1.0a's token endpoints commonly being POST
+ * elsewhere. No request body or query string is ever needed for these calls.
+ */
+async function etradeGet(
+  url: string,
+  options: { token?: string; tokenSecret?: string; extraOAuthParams?: Record<string, string>; headers?: Record<string, string> } = {}
+): Promise<Response> {
+  const consumerKey = process.env.ETRADE_CONSUMER_KEY ?? "";
+  const consumerSecret = process.env.ETRADE_CONSUMER_SECRET ?? "";
+  const authorization = buildAuthorizationHeader({
+    method: "GET",
+    url,
+    consumerKey,
+    consumerSecret,
+    token: options.token,
+    tokenSecret: options.tokenSecret,
+    extraOAuthParams: options.extraOAuthParams,
+  });
+  const res = await fetch(url, { method: "GET", headers: { Authorization: authorization, ...options.headers } });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new EtradeApiError(res.status, `E*TRADE request to ${url} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+  }
+  return res;
+}
+
+export interface EtradeRequestToken {
+  token: string;
+  tokenSecret: string;
+}
+
+/** Step 1 of the OAuth 1.0a "out-of-band" flow: obtains a request token. `oauth_callback`
+ * is always "oob" -- E*TRADE shows the user a verification code on its own hosted page
+ * rather than redirecting back to a callback URL, which this issue's UI pastes back in. */
+export async function getRequestToken(): Promise<EtradeRequestToken> {
+  const url = `${baseUrl()}/oauth/request_token`;
+  const res = await etradeGet(url, { extraOAuthParams: { oauth_callback: "oob" } });
+  const body = new URLSearchParams(await res.text());
+  const token = body.get("oauth_token");
+  const tokenSecret = body.get("oauth_token_secret");
+  if (!token || !tokenSecret) {
+    throw new EtradeApiError(502, "E*TRADE request_token response is missing oauth_token/oauth_token_secret");
+  }
+  return { token, tokenSecret };
+}
+
+/** Step 2: the URL the user's browser must navigate to directly (this server never
+ * calls it) to see E*TRADE's hosted authorization page and out-of-band verification code. */
+export function buildAuthorizeUrl(requestToken: string): string {
+  const key = encodeURIComponent(process.env.ETRADE_CONSUMER_KEY ?? "");
+  return `${authorizeBaseUrl()}?key=${key}&token=${encodeURIComponent(requestToken)}`;
+}
+
+export interface EtradeAccessToken {
+  token: string;
+  tokenSecret: string;
+}
+
+/** Step 3: exchanges the request token plus the user-supplied verifier for a
+ * long-lived access token. */
+export async function getAccessToken(
+  requestToken: string,
+  requestTokenSecret: string,
+  verifier: string
+): Promise<EtradeAccessToken> {
+  const url = `${baseUrl()}/oauth/access_token`;
+  const res = await etradeGet(url, {
+    token: requestToken,
+    tokenSecret: requestTokenSecret,
+    extraOAuthParams: { oauth_verifier: verifier },
+  });
+  const body = new URLSearchParams(await res.text());
+  const token = body.get("oauth_token");
+  const tokenSecret = body.get("oauth_token_secret");
+  if (!token || !tokenSecret) {
+    throw new EtradeApiError(502, "E*TRADE access_token response is missing oauth_token/oauth_token_secret");
+  }
+  return { token, tokenSecret };
+}
+
+/** Revokes an access token with E*TRADE. Callers should still clear the local link
+ * even if this throws -- see routes/etrade.ts's disconnect handler. */
+export async function revokeAccessToken(accessToken: string, accessTokenSecret: string): Promise<void> {
+  const url = `${baseUrl()}/oauth/revoke_access_token`;
+  await etradeGet(url, { token: accessToken, tokenSecret: accessTokenSecret });
+}
+
+export interface EtradeAccount {
+  accountId: string;
+  accountIdKey: string;
+  accountDesc?: string;
+}
+
+/** E*TRADE's AccountListResponse can return `Account` as a single object (one
+ * account) or an array (multiple) -- normalized to an array here regardless. */
+function normalizeAccounts(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") return [raw];
+  return [];
+}
+
+/** Step 4 (same callback round-trip as the access-token exchange -- see
+ * routes/etrade.ts's POST /callback): lists the accounts linked to this access token,
+ * so a concrete `accountIdKey` can be stored as "the linked account identifier" the
+ * acceptance criteria require. If more than one account comes back, the caller (the
+ * /callback route) picks the first -- no multi-account picker in this ticket. */
+export async function listAccounts(accessToken: string, accessTokenSecret: string): Promise<EtradeAccount[]> {
+  const url = `${baseUrl()}/v1/accounts/list`;
+  const res = await etradeGet(url, { token: accessToken, tokenSecret: accessTokenSecret, headers: { Accept: "application/json" } });
+  const data = (await res.json()) as any;
+  const raw = normalizeAccounts(data?.AccountListResponse?.Accounts?.Account);
+  return raw.map((a: any) => ({
+    accountId: String(a.accountId),
+    accountIdKey: String(a.accountIdKey),
+    accountDesc: typeof a.accountDesc === "string" ? a.accountDesc : undefined,
+  }));
+}

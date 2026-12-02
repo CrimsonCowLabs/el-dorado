@@ -7,6 +7,7 @@ import { pendingActionsRouter } from "./routes/pendingActions.js";
 import { auditLogRouter } from "./routes/auditLog.js";
 import { aiRouter } from "./routes/ai.js";
 import { imagesRouter } from "./routes/images.js";
+import { etradeRouter } from "./routes/etrade.js";
 import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
@@ -80,6 +81,10 @@ app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)
 // live images, so normal use never approaches the cost /api/ai's limit guards against.
 app.use("/api/images", requireApiKey, imagesRouter);
+// Issue #3: E*TRADE OAuth 1.0a connect/disconnect. Same unrated requireApiKey mount as
+// portfolioRouter above -- this is server-stored brokerage link state, not the public,
+// keyless /api market surface, so no extra rate limiter is needed.
+app.use("/api/brokerage/etrade", requireApiKey, etradeRouter);
 
 app.get("/api/status", (_req, res) => {
   res.json({

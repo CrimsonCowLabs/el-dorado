@@ -121,6 +121,26 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 -- event_type, documented at each write site (see server/src/audit.ts).
 CREATE TABLE IF NOT EXISTS audit_log (${AUDIT_LOG_COLUMNS_DDL});
 ${AUDIT_LOG_TRIGGERS_DDL}
+-- A Brokerage Link (issue #3): the server-side record of one brokerage's OAuth 1.0a
+-- connection -- 'etrade' is the only provider today, so this is keyed by provider
+-- rather than a fake autoincrement id (naturally one row per provider, no multi-account
+-- support in scope). 'pending' means a request token was issued and the user hasn't yet
+-- pasted back their out-of-band verification code; 'connected' means the full handshake
+-- (including fetching the linked account's accountIdKey via listAccounts) succeeded.
+-- Disconnecting deletes the row outright (see routes/etrade.ts) rather than leaving a
+-- 'disconnected' row around -- nothing in this ticket needs disconnect history. No
+-- encryption at rest, matching every other plaintext column in this file (transactions,
+-- audit_log, etc) -- not a new regression.
+CREATE TABLE IF NOT EXISTS brokerage_links (
+  provider TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('pending','connected')),
+  request_token TEXT,
+  request_token_secret TEXT,
+  access_token TEXT,
+  access_token_secret TEXT,
+  account_id_key TEXT,
+  updated_at TEXT NOT NULL
+);
 `);
 
 // Migration for a pre-#85 audit_log table: its event_type CHECK constraint predates the
