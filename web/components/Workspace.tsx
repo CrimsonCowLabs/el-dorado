@@ -25,6 +25,7 @@ import RecapWidget from "./widgets/RecapWidget";
 import MemoryWidget from "./widgets/MemoryWidget";
 import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
+import EtradeConnectionWidget from "./widgets/EtradeConnectionWidget";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
 const Grid = WidthProvider(GridLayout);
@@ -50,6 +51,7 @@ function WidgetBody({ widget }: { widget: WidgetInstance }) {
     case "memory": return <MemoryWidget />;
     case "pending-actions": return <PendingActionsWidget />;
     case "audit-log": return <AuditLogWidget />;
+    case "etrade": return <EtradeConnectionWidget />;
   }
 }
 
