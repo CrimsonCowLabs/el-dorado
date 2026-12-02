@@ -15,6 +15,7 @@ import * as econcalendar from "../providers/econcalendar.js";
 import * as finra from "../providers/finra.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as finnhub from "../providers/finnhub.js";
+import { annotateChainWithDelta } from "../optionGreeks.js";
 
 export const marketRouter = Router();
 
@@ -444,11 +445,17 @@ marketRouter.get("/econ-calendar", async (req, res) => {
 
 // ---- options ----
 
+// Fallback risk-free rate for Black-Scholes delta when FRED is briefly
+// unavailable (riskFreeRate() returns null) -- a reasonable recent 3-month
+// T-bill level, so option delta can still be computed rather than failing
+// the whole chain request.
+const DEFAULT_RISK_FREE_RATE = 0.04;
+
 // Exported so the AI assistant's get_option_chain Tool Call (llm/marketTools.ts) can
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol
 // lookup, instead of re-implementing it -- same reuse pattern as getQuotes above.
 export async function getOptionChain(symbol: string, expiry?: string): Promise<nasdaq.NasdaqChain> {
-  return cached(`options:${symbol}:${expiry ?? "front"}`, 60_000, () =>
+  const chain = await cached(`options:${symbol}:${expiry ?? "front"}`, 60_000, () =>
     withFallback([
       ["nasdaq", () => nasdaq.optionChain(symbol, expiry)],
       [
@@ -467,6 +474,8 @@ export async function getOptionChain(symbol: string, expiry?: string): Promise<n
       ],
     ])
   );
+  const riskFreeRate = (await fred.riskFreeRate().catch(() => null)) ?? DEFAULT_RISK_FREE_RATE;
+  return annotateChainWithDelta(chain, riskFreeRate);
 }
 
 marketRouter.get("/options/:symbol", async (req, res) => {
