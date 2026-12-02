@@ -486,7 +486,12 @@ export function heldCreditSpreadPairs(): Set<string> {
   const pairs = new Set<string>();
   for (const id of portfolioIds) {
     for (const position of computePositions(id)) {
+      // computePositions deliberately keeps a fully-closed spread (quantity 0)
+      // around when it has nonzero realized P&L, so gain/loss isn't hidden --
+      // but that means it's not actually "held" anymore and must not block the
+      // scanner from re-surfacing that ticker/expiration.
       if (position.instrumentType !== "CREDIT_SPREAD" || position.expiration === null) continue;
+      if (position.quantity <= 0) continue;
       pairs.add(heldPairKey(position.symbol, position.expiration));
     }
   }

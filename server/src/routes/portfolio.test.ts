@@ -749,4 +749,65 @@ describe("heldCreditSpreadPairs (issue #90: skip-set for the bulk universe scan)
 
     expect(pairs.has("NOTASPREAD:2026-10-16")).toBe(false);
   });
+
+  it("does not include a fully-closed credit spread (quantity 0), even though it still appears in positions for its realized P&L", async () => {
+    const spreadHandlerPost = getHandler("/:id/credit-spreads", "post");
+    const postHandler = getHandler("/:id/transactions", "post");
+
+    const spreadRes = fakeRes();
+    await spreadHandlerPost(
+      { params: { id: String(portfolioId) }, body: spreadBody({ symbol: "closedspread" }) } as unknown as Request,
+      spreadRes,
+      () => {}
+    );
+    const created = (spreadRes.json as any).mock.calls[0][0];
+
+    // Close the short leg (buy back strike 100) at a gain.
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "closedspread",
+          side: "BUY",
+          quantity: 1,
+          price: 1,
+          executed_at: "2026-07-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 100,
+          expiration: "2026-11-20",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+    // Close the long leg (sell strike 110) at a loss -- net realized P&L is
+    // nonzero, so the position still appears in GET /:id/positions (quantity
+    // 0), per the "quantity>0||realizedPnl!==0" filter above. It must NOT be
+    // in the held set: the user holds nothing here anymore.
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "closedspread",
+          side: "SELL",
+          quantity: 1,
+          price: 1,
+          executed_at: "2026-07-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 110,
+          expiration: "2026-11-20",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+
+    const pairs = heldCreditSpreadPairs();
+
+    expect(pairs.has("CLOSEDSPREAD:2026-11-20")).toBe(false);
+  });
 });
