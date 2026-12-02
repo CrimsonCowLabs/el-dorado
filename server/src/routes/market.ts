@@ -16,7 +16,16 @@ import * as finra from "../providers/finra.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as finnhub from "../providers/finnhub.js";
 import { annotateChainWithDelta } from "../optionGreeks.js";
-import { findCreditSpreadCandidates, isWithinDteWindow } from "../creditSpreadScanner.js";
+import {
+  findCreditSpreadCandidates,
+  isWithinDteWindow,
+  excludeHeldPositions,
+  type CreditSpreadCandidate,
+} from "../creditSpreadScanner.js";
+import { mapWithConcurrency } from "../concurrency.js";
+import { requireApiKey } from "../auth.js";
+import { heldCreditSpreadPairs } from "./portfolio.js";
+import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 
 export const marketRouter = Router();
 
@@ -493,65 +502,138 @@ marketRouter.get("/options/:symbol", async (req, res) => {
   }
 });
 
-// ---- credit-spread candidate scanner (issue #89) ----
+// ---- credit-spread candidate scanner (issue #89, bulk universe scan issue #90) ----
 // Same long cache TTL as /calendar's earningsCalendar() call, for the same
 // reason: a public, keyless, best-effort lookup we don't want to hammer.
 const EARNINGS_CACHE_TTL = 3_600_000;
 
+export type Candidate = CreditSpreadCandidate & { symbol: string };
+
+/**
+ * Scans one symbol for credit-spread candidates across every qualifying
+ * (30-45 DTE) expiration: fetches the front chain + earnings concurrently,
+ * fetches each qualifying expiration's chain (reusing the already-fetched
+ * front chain when it's also a qualifying date), guards against the
+ * yahoo-fallback expiry-mismatch gap, excludes a genuinely-upcoming earnings
+ * date, then calls findCreditSpreadCandidates for calls and puts per
+ * expiration. Exported (issue #90) so both the single-ticker route below and
+ * the bulk universe-scan route share this one implementation instead of the
+ * bulk route re-running it over HTTP per ticker.
+ */
+export async function scanSymbolForCandidates(symbol: string): Promise<Candidate[]> {
+  const asOf = new Date();
+  // frontChain (for expirationDates) and the earnings lookup are independent --
+  // fetch them concurrently rather than awaiting frontChain before even starting
+  // the earnings request.
+  const [frontChain, earnings] = await Promise.all([
+    getOptionChain(symbol),
+    cached(`earnings:${symbol}`, EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol])),
+  ]);
+  const qualifyingDates = frontChain.expirationDates.filter((d) => isWithinDteWindow(d, asOf));
+
+  const chains = await Promise.all(
+    qualifyingDates.map(async (date) => {
+      // Reuse the already-fetched front-month chain when it's also one of the
+      // qualifying dates, instead of re-requesting identical data from the
+      // provider under a second cache key (getOptionChain caches "front" and a
+      // specific date separately, so without this they'd double-fetch).
+      const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date);
+      // Guards against the known yahoo-fallback gap where getOptionChain
+      // ignores the requested expiry and always returns front-month data
+      // (see getOptionChain's yahoo branch) -- looping over several
+      // target dates during a nasdaq outage would otherwise get the same
+      // (wrong) expiration back every time and silently mislabel it.
+      if (chain.selectedDate !== date) {
+        console.warn(
+          `[market] credit-spread-candidates: ${symbol} requested expiry ${date} but got ${chain.selectedDate}; skipping`
+        );
+        return null;
+      }
+      return chain;
+    })
+  );
+
+  const nowUnixSeconds = Math.floor(asOf.getTime() / 1000);
+  const nextEarningsDate = earnings[0]?.nextEarningsDate ?? null;
+
+  return chains
+    .filter((c): c is nasdaq.NasdaqChain => c !== null)
+    .flatMap((chain) => {
+      const expiration = chain.selectedDate as string;
+      // Exclude the whole expiration when a known, still-upcoming earnings date
+      // falls before it. A null, past, or already-elapsed "next earnings date"
+      // (e.g. a stale value TradingView hasn't rolled forward yet) never excludes.
+      if (nextEarningsDate !== null && nextEarningsDate > nowUnixSeconds) {
+        const expiryUnixSeconds = Math.floor(new Date(`${expiration}T00:00:00Z`).getTime() / 1000);
+        if (nextEarningsDate < expiryUnixSeconds) return [];
+      }
+      const calls = findCreditSpreadCandidates(chain.calls, "call", expiration);
+      const puts = findCreditSpreadCandidates(chain.puts, "put", expiration);
+      return [...calls, ...puts].map((c) => ({ symbol, ...c }));
+    });
+}
+
 marketRouter.get("/options/:symbol/credit-spread-candidates", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   try {
-    const asOf = new Date();
-    // frontChain (for expirationDates) and the earnings lookup are independent --
-    // fetch them concurrently rather than awaiting frontChain before even starting
-    // the earnings request.
-    const [frontChain, earnings] = await Promise.all([
-      getOptionChain(symbol),
-      cached(`earnings:${symbol}`, EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol])),
-    ]);
-    const qualifyingDates = frontChain.expirationDates.filter((d) => isWithinDteWindow(d, asOf));
+    const candidates = await scanSymbolForCandidates(symbol);
+    res.json(candidates);
+  } catch (err) {
+    fail(req, res, err);
+  }
+});
 
-    const chains = await Promise.all(
-      qualifyingDates.map(async (date) => {
-        // Reuse the already-fetched front-month chain when it's also one of the
-        // qualifying dates, instead of re-requesting identical data from the
-        // provider under a second cache key (getOptionChain caches "front" and a
-        // specific date separately, so without this they'd double-fetch).
-        const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date);
-        // Guards against the known yahoo-fallback gap where getOptionChain
-        // ignores the requested expiry and always returns front-month data
-        // (see getOptionChain's yahoo branch) -- looping over several
-        // target dates during a nasdaq outage would otherwise get the same
-        // (wrong) expiration back every time and silently mislabel it.
-        if (chain.selectedDate !== date) {
-          console.warn(
-            `[market] credit-spread-candidates: ${symbol} requested expiry ${date} but got ${chain.selectedDate}; skipping`
-          );
-          return null;
-        }
-        return chain;
-      })
-    );
+// Worker-pool size for the bulk universe scan below: high enough to get
+// through ~500 tickers in reasonable time, low enough not to hammer the
+// nasdaq/yahoo providers (each ticker's scan is itself 1-3 of their calls).
+// No concurrency-limiting library is installed; mapWithConcurrency
+// (concurrency.ts) is this repo's own small worker-pool helper for exactly
+// this kind of fan-out, already used/tested elsewhere.
+const UNIVERSE_SCAN_CONCURRENCY = 8;
 
-    const nowUnixSeconds = Math.floor(asOf.getTime() / 1000);
-    const nextEarningsDate = earnings[0]?.nextEarningsDate ?? null;
+/**
+ * Scans every ticker in `tickers` for credit-spread candidates (via
+ * `scanOne`, which defaults to the real scanSymbolForCandidates -- overridable
+ * so tests can exercise aggregation/failure-isolation without mocking
+ * providers), aggregates the results, and filters out any candidate on a
+ * (symbol, expiration) pair in `heldPairs` (see portfolio.ts's
+ * heldCreditSpreadPairs). A single ticker's scan failing (delisted, no
+ * options chain, provider error, etc.) is expected to happen routinely
+ * across 500+ symbols -- caught and skipped here so it can never fail the
+ * whole batch. Runs in-process with a bounded worker pool (see
+ * UNIVERSE_SCAN_CONCURRENCY) rather than 500+ HTTP self-requests.
+ */
+export async function scanUniverse(
+  tickers: string[],
+  heldPairs: ReadonlySet<string>,
+  scanOne: (symbol: string) => Promise<Candidate[]> = scanSymbolForCandidates,
+  concurrency = UNIVERSE_SCAN_CONCURRENCY
+): Promise<Candidate[]> {
+  const perTicker = await mapWithConcurrency(tickers, concurrency, async (symbol) => {
+    try {
+      return await scanOne(symbol);
+    } catch (err) {
+      console.warn(
+        `[market] credit-spread-candidates (bulk): ${symbol} failed, skipping`,
+        err instanceof Error ? err.message : err
+      );
+      return [];
+    }
+  });
+  const all = perTicker.flat();
+  return excludeHeldPositions(all, heldPairs).sort((a, b) => b.creditToWidthRatio - a.creditToWidthRatio);
+}
 
-    const candidates = chains
-      .filter((c): c is nasdaq.NasdaqChain => c !== null)
-      .flatMap((chain) => {
-        const expiration = chain.selectedDate as string;
-        // Exclude the whole expiration when a known, still-upcoming earnings date
-        // falls before it. A null, past, or already-elapsed "next earnings date"
-        // (e.g. a stale value TradingView hasn't rolled forward yet) never excludes.
-        if (nextEarningsDate !== null && nextEarningsDate > nowUnixSeconds) {
-          const expiryUnixSeconds = Math.floor(new Date(`${expiration}T00:00:00Z`).getTime() / 1000);
-          if (nextEarningsDate < expiryUnixSeconds) return [];
-        }
-        const calls = findCreditSpreadCandidates(chain.calls, "call", expiration);
-        const puts = findCreditSpreadCandidates(chain.puts, "put", expiration);
-        return [...calls, ...puts].map((c) => ({ symbol, ...c }));
-      });
-
+// Bulk/universe version of the credit-spread scanner above (issue #90): scans
+// every ticker in the manually-maintained S&P 500 + Nasdaq 100 universe file
+// (server/src/data/sp500-nasdaq100.json) instead of one symbol. Touches
+// portfolio/DB data (heldCreditSpreadPairs) so, unlike the rest of this
+// keyless marketRouter, it requires the API key -- applied per-route here
+// rather than on the whole router, which stays keyless for every other route.
+marketRouter.get("/credit-spread-candidates", requireApiKey, async (req, res) => {
+  try {
+    const heldPairs = heldCreditSpreadPairs();
+    const candidates = await scanUniverse(universe.tickers, heldPairs);
     res.json(candidates);
   } catch (err) {
     fail(req, res, err);

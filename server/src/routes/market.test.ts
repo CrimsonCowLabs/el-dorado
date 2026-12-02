@@ -1,9 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-import { marketRouter, missingTodaysBar, marketLikelyOpenedToday, appendTodaysBar } from "./market.js";
+import {
+  marketRouter,
+  missingTodaysBar,
+  marketLikelyOpenedToday,
+  appendTodaysBar,
+  scanUniverse,
+  type Candidate,
+} from "./market.js";
 import * as cacheModule from "../cache.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
 import * as tradingviewModule from "../providers/tradingview.js";
+import { requireApiKey } from "../auth.js";
+
+// issue #90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
+// queries the real sqlite db -- mocked here so the market.test.ts route-level tests
+// below never touch a db, matching marketTools.test.ts's existing vi.mock pattern for
+// cross-route-file reuse (see that file's own comment on why: it isolates this file's
+// tests to the one seam they actually exercise).
+const { heldCreditSpreadPairsMock } = vi.hoisted(() => ({
+  heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
+}));
+vi.mock("./portfolio.js", () => ({ heldCreditSpreadPairs: heldCreditSpreadPairsMock }));
 
 function fakeRes(): Response {
   return {
@@ -588,6 +606,143 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     expect(candidates).toHaveLength(0);
     expect(warnSpy).toHaveBeenCalled();
   });
+});
+
+// Pure orchestration over a caller-supplied `scanOne` (issue #90): keeps these tests
+// independent of the nasdaq/tradingview provider mocking the single-ticker describe
+// block above needs, since the behavior under test here -- aggregation, per-ticker
+// failure isolation, and skip-set filtering -- doesn't depend on what scanOne does
+// internally. The real route (tested separately below) passes the real
+// scanSymbolForCandidates as scanOne's default.
+describe("scanUniverse (issue #90: bulk universe scan orchestration)", () => {
+  function candidate(symbol: string, expiration: string, creditToWidthRatio = 0.2): Candidate {
+    return {
+      symbol,
+      side: "call",
+      expiration,
+      shortStrike: 100,
+      longStrike: 110,
+      longTargetDelta: 0.13,
+      width: 10,
+      credit: 10 * creditToWidthRatio,
+      creditToWidthRatio,
+      shortDelta: 0.18,
+      longDelta: 0.13,
+    };
+  }
+
+  it("aggregates candidates returned across every ticker", async () => {
+    const scanOne = vi.fn(async (symbol: string) => [candidate(symbol, "2026-02-15")]);
+
+    const result = await scanUniverse(["AAA", "BBB", "CCC"], new Set(), scanOne);
+
+    expect(result.map((c) => c.symbol).sort()).toEqual(["AAA", "BBB", "CCC"]);
+  });
+
+  it("isolates one ticker's thrown error from the rest of the batch instead of failing it", async () => {
+    const scanOne = vi.fn(async (symbol: string) => {
+      if (symbol === "BAD") throw new Error("provider down");
+      return [candidate(symbol, "2026-02-15")];
+    });
+
+    const result = await scanUniverse(["AAA", "BAD", "CCC"], new Set(), scanOne);
+
+    expect(result.map((c) => c.symbol).sort()).toEqual(["AAA", "CCC"]);
+  });
+
+  it("filters out a candidate whose (symbol, expiration) pair is already held, pair-level not whole-ticker", async () => {
+    const scanOne = vi.fn(async (symbol: string) => [
+      candidate(symbol, "2026-02-15"),
+      candidate(symbol, "2026-03-20"),
+    ]);
+    const held = new Set(["AAA:2026-02-15"]);
+
+    const result = await scanUniverse(["AAA"], held, scanOne);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].expiration).toBe("2026-03-20");
+  });
+
+  it("sorts the aggregated candidates by creditToWidthRatio descending", async () => {
+    const scanOne = vi.fn(async (symbol: string) => [
+      candidate(symbol, "2026-02-15", symbol === "LOW" ? 0.1 : 0.3),
+    ]);
+
+    const result = await scanUniverse(["LOW", "HIGH"], new Set(), scanOne);
+
+    expect(result.map((c) => c.symbol)).toEqual(["HIGH", "LOW"]);
+  });
+});
+
+describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    heldCreditSpreadPairsMock.mockReset().mockReturnValue(new Set());
+  });
+
+  it("is gated by requireApiKey as per-route middleware (not applied to the whole router)", () => {
+    const layer = (marketRouter as any).stack.find((l: any) => l.route?.path === "/credit-spread-candidates");
+    expect(layer).toBeTruthy();
+    expect(layer.route.stack).toHaveLength(2);
+    expect(layer.route.stack[0].handle).toBe(requireApiKey);
+  });
+
+  it("scans the real universe, skips a failing ticker, and excludes a held pair, end to end", async () => {
+    // fred.riskFreeRate() is the only real fetch in this flow -- fail it so
+    // getOptionChain falls back to its default risk-free rate (same trick the
+    // single-ticker describe block above uses via stubFailingFetch()).
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    const dateIn = new Date(Date.now() + 38 * 86_400_000).toISOString().slice(0, 10);
+    const row = (strike: number, bid: number, ask: number) => ({
+      strike,
+      lastPrice: bid,
+      bid,
+      ask,
+      volume: 10,
+      openInterest: 300,
+      inTheMoney: false,
+      delta: null,
+      impliedVolatility: 0.5,
+    });
+    const callsIn = [row(118, 3.95, 4.05), row(122, 0.95, 1.05), row(128, 0.47, 0.53)];
+    const putsIn = [row(88, 3.95, 4.05), row(84, 0.95, 1.05), row(82, 0.47, 0.53)];
+
+    vi.spyOn(nasdaqModule, "optionChain").mockImplementation(async (symbol: string, expiry?: string) => {
+      if (symbol === "AAPL") throw new Error("provider outage for this one ticker");
+      return {
+        symbol,
+        underlyingPrice: 100,
+        expirationDates: [dateIn],
+        selectedDate: expiry ?? dateIn,
+        calls: callsIn,
+        puts: putsIn,
+      } as any;
+    });
+    vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([
+      { symbol: "X", nextEarningsDate: null, lastEarningsDate: null, epsForecast: null },
+    ]);
+    // MSFT already has an open Credit Spread Position at this exact expiration/side's
+    // short+long strikes -- its candidates at dateIn must be filtered out, while a
+    // different symbol's candidates at the same date survive.
+    heldCreditSpreadPairsMock.mockReturnValue(new Set([`MSFT:${dateIn}`]));
+
+    const layer = (marketRouter as any).stack.find((l: any) => l.route?.path === "/credit-spread-candidates");
+    const handler = layer.route.stack[1].handle as (req: Request, res: Response, next: () => void) => unknown;
+    const req = { query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).not.toHaveBeenCalled();
+    const [candidates] = (res.json as any).mock.calls[0] as [Candidate[]];
+    expect(candidates.length).toBeGreaterThan(0);
+    // AAPL's provider error must not fail the whole scan, nor appear in results.
+    expect(candidates.some((c) => c.symbol === "AAPL")).toBe(false);
+    // MSFT's held pair is excluded, but other symbols at the same expiration survive.
+    expect(candidates.some((c) => c.symbol === "MSFT")).toBe(false);
+    expect(candidates.some((c) => c.symbol === "GOOGL")).toBe(true);
+  }, 20_000);
 });
 
 describe("GET /crypto/orderbook/:symbol", () => {
