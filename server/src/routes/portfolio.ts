@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "../db.js";
 import { txSchema } from "../schemas/transaction.js";
 import { creditSpreadRequestSchema, validateCreditSpreadLegs } from "../schemas/creditSpread.js";
+import { heldPairKey } from "../creditSpreadScanner.js";
 
 export const portfolioRouter = Router();
 
@@ -242,17 +243,54 @@ function classifySpreadGroup(group: TxRow[]): { shortStrike: number; longStrike:
   return { shortStrike: shortLeg.strike, longStrike: longLeg.strike };
 }
 
+export type SingleLegPosition = {
+  symbol: string;
+  instrumentType: string;
+  optionType: string | null;
+  strike: number | null;
+  expiration: string | null;
+  quantity: number;
+  avgCost: number;
+  realizedPnl: number;
+  multiplier: number;
+};
+
+export type CreditSpreadPosition = {
+  symbol: string;
+  instrumentType: "CREDIT_SPREAD";
+  optionType: string | null;
+  expiration: string | null;
+  shortStrike: number;
+  longStrike: number;
+  quantity: number;
+  shortQuantity: number;
+  longQuantity: number;
+  netCredit: number;
+  maxRisk: number;
+  realizedPnl: number;
+  multiplier: number;
+};
+
+export type Position = SingleLegPosition | CreditSpreadPosition;
+
 /**
  * Aggregated positions with average cost and realized PnL (FIFO-free,
  * average-cost method). Transactions sharing a `spread_id` (ADR-0004, issue
  * #52) are folded Leg-by-Leg and combined into one `CREDIT_SPREAD` entry
  * instead of surfacing as two unrelated OPTION positions; a null `spread_id`
  * continues to use the original composite-key fold below, unchanged.
+ *
+ * Exported (issue #90) so the bulk credit-spread-candidate scan
+ * (heldCreditSpreadPairs below, and ultimately routes/market.ts) can reuse
+ * this exact computation across every portfolio instead of re-deriving
+ * positions from raw Transactions a second time -- same reuse pattern as
+ * getOptionChain/getQuotes being exported from routes/market.ts for
+ * llm/marketTools.ts.
  */
-portfolioRouter.get("/:id/positions", (req, res) => {
+export function computePositions(portfolioId: number | string): Position[] {
   const txs = db
     .prepare("SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY executed_at, id")
-    .all(req.params.id) as TxRow[];
+    .all(portfolioId) as TxRow[];
 
   // First pass: group by spread_id and classify each group's shape, so the
   // main loop below can decide per-transaction, in one pass, whether to fold
@@ -424,5 +462,33 @@ portfolioRouter.get("/:id/positions", (req, res) => {
     // P&L still appears (quantity 0) so that gain/loss isn't hidden.
     .filter((p) => p.quantity > 0 || p.realizedPnl !== 0);
 
-  res.json([...singleLegPositions, ...spreadPositions]);
+  return [...singleLegPositions, ...spreadPositions];
+}
+
+portfolioRouter.get("/:id/positions", (req, res) => {
+  res.json(computePositions(req.params.id));
 });
+
+/**
+ * Open Credit Spread Positions across *every* portfolio, as a skip-set of
+ * "symbol:expiration" pairs (see creditSpreadScanner.ts's heldPairKey) --
+ * issue #90's bulk universe scan must not re-surface a candidate on a
+ * ticker/expiration the user already holds a Credit Spread Position on.
+ * There is no single default-portfolio guarantee (db.ts only seeds one named
+ * "Main" if none exist at all -- the app fully supports multiple
+ * portfolios), so this queries every portfolio id and reuses
+ * computePositions for each rather than assuming one portfolio.
+ */
+export function heldCreditSpreadPairs(): Set<string> {
+  const portfolioIds = (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map(
+    (p) => p.id
+  );
+  const pairs = new Set<string>();
+  for (const id of portfolioIds) {
+    for (const position of computePositions(id)) {
+      if (position.instrumentType !== "CREDIT_SPREAD" || position.expiration === null) continue;
+      pairs.add(heldPairKey(position.symbol, position.expiration));
+    }
+  }
+  return pairs;
+}
