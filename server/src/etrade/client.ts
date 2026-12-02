@@ -1,5 +1,11 @@
 import { buildAuthorizationHeader } from "./oauth1.js";
 
+// Matches the FETCH_TIMEOUT_MS convention used by every other outbound-provider
+// module (binance.ts, coingecko.ts, fred.ts, ...) -- without it, a hung E*TRADE
+// sandbox host would hang the Express handler (POST /connect, /callback,
+// /disconnect) indefinitely instead of failing fast.
+const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
+
 // E*TRADE's sandbox API host (ADR-free convention note: configurable rather than
 // hardcoded so switching to production later -- https://api.etrade.com -- is a config
 // change, not a code change). See .env.example.
@@ -51,7 +57,11 @@ async function etradeGet(
     tokenSecret: options.tokenSecret,
     extraOAuthParams: options.extraOAuthParams,
   });
-  const res = await fetch(url, { method: "GET", headers: { Authorization: authorization, ...options.headers } });
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Authorization: authorization, ...options.headers },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
     throw new EtradeApiError(res.status, `E*TRADE request to ${url} failed (${res.status})${detail ? `: ${detail}` : ""}`);

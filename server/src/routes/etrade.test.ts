@@ -154,6 +154,22 @@ describe("POST /connect", () => {
 
     expect(res.status).toHaveBeenCalledWith(502);
   });
+
+  it("409s instead of overwriting an already-connected link, so the old access token is never silently orphaned at E*TRADE", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    const handler = getHandler("/connect", "post");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(getRequestTokenMock).not.toHaveBeenCalled();
+    const row = db.prepare("SELECT * FROM brokerage_links WHERE provider = 'etrade'").get() as any;
+    expect(row.status).toBe("connected");
+    expect(row.access_token).toBe("at");
+  });
 });
 
 describe("POST /callback", () => {

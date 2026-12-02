@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
 import {
   etradeConnectionClass,
@@ -16,6 +16,12 @@ export default function EtradeConnectionWidget() {
   const qc = useQueryClient();
   const [verifier, setVerifier] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  // Opened synchronously inside the click handler, before the POST /connect round
+  // trip -- a window.open() called later, inside onSuccess, falls outside the
+  // browser's synchronous user-activation window and gets silently popup-blocked
+  // (Safari in particular). Redirect this already-open tab once the authorize URL
+  // comes back instead of opening a fresh one then.
+  const authorizePopupRef = useRef<Window | null>(null);
 
   const {
     data: status,
@@ -32,11 +38,24 @@ export default function EtradeConnectionWidget() {
     mutationFn: () => apiPost<{ authorizeUrl: string }>("/api/brokerage/etrade/connect", {}),
     onSuccess: (data) => {
       setActionError(null);
-      window.open(data.authorizeUrl, "_blank");
+      const popup = authorizePopupRef.current;
+      if (popup && !popup.closed) {
+        popup.location.href = data.authorizeUrl;
+      } else {
+        window.open(data.authorizeUrl, "_blank");
+      }
       invalidateStatus();
     },
-    onError: (err: Error) => setActionError(err.message),
+    onError: (err: Error) => {
+      authorizePopupRef.current?.close();
+      setActionError(err.message);
+    },
   });
+
+  const startConnect = () => {
+    authorizePopupRef.current = window.open("", "_blank");
+    connectMutation.mutate();
+  };
 
   const callbackMutation = useMutation({
     mutationFn: (code: string) => apiPost<{ connected: boolean; accountIdKey: string }>("/api/brokerage/etrade/callback", { verifier: code }),
@@ -81,7 +100,7 @@ export default function EtradeConnectionWidget() {
         <button
           className="border border-[var(--amber-dim)] px-2 py-1 self-start"
           disabled={connectMutation.isPending}
-          onClick={() => connectMutation.mutate()}
+          onClick={startConnect}
         >
           {connectMutation.isPending ? "Starting…" : "Connect E*TRADE"}
         </button>
@@ -110,7 +129,7 @@ export default function EtradeConnectionWidget() {
           <button
             className="dim self-start underline"
             disabled={connectMutation.isPending}
-            onClick={() => connectMutation.mutate()}
+            onClick={startConnect}
           >
             Lost the tab? Reopen the authorization page
           </button>

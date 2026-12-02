@@ -64,6 +64,10 @@ etradeRouter.post("/connect", async (_req, res) => {
   if (!hasEtradeCredentials()) {
     return res.status(400).json({ error: missingEtradeCredentialHint() });
   }
+  const existing = getLink();
+  if (existing?.status === "connected") {
+    return res.status(409).json({ error: "Already connected to E*TRADE. Disconnect first before reconnecting." });
+  }
   try {
     const { token, tokenSecret } = await getRequestToken();
     upsertPending.run({ provider: PROVIDER, request_token: token, request_token_secret: tokenSecret });
