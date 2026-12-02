@@ -904,6 +904,19 @@ describe("GET /:id/positions/evaluate-credit-spread (issue #92)", () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
+  it("400s when shortStrike is an empty string, rather than parsing it as 0", async () => {
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalspy", expiration: "2026-12-29", shortStrike: "", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
   it("404s when no credit spread position matches the symbol/expiration/strikes", async () => {
     const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
     const req = {

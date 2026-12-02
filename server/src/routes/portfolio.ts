@@ -486,8 +486,12 @@ portfolioRouter.get("/:id/positions", (req, res) => {
 portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) => {
   const symbol = typeof req.query.symbol === "string" ? req.query.symbol.toUpperCase() : null;
   const expiration = typeof req.query.expiration === "string" ? req.query.expiration : null;
-  const shortStrike = typeof req.query.shortStrike === "string" ? Number(req.query.shortStrike) : NaN;
-  const longStrike = typeof req.query.longStrike === "string" ? Number(req.query.longStrike) : NaN;
+  // An empty string must not parse as NaN's opposite: Number("") is 0, not
+  // NaN, so an explicit emptiness check is needed before the numeric parse.
+  const shortStrike =
+    typeof req.query.shortStrike === "string" && req.query.shortStrike.trim() !== "" ? Number(req.query.shortStrike) : NaN;
+  const longStrike =
+    typeof req.query.longStrike === "string" && req.query.longStrike.trim() !== "" ? Number(req.query.longStrike) : NaN;
 
   if (!symbol) return res.status(400).json({ error: "symbol is required" });
   if (!expiration) return res.status(400).json({ error: "expiration is required" });
