@@ -304,4 +304,31 @@ describe("runManagementEvaluationSweep", () => {
 
     await expect(runManagementEvaluationSweep()).resolves.toBeUndefined();
   });
+
+  it("fetches a shared symbol+expiration's chain only once, even across multiple open positions", async () => {
+    // Two different spreads on the same underlying+expiration (e.g. two
+    // strikes on the same SPY 2026-12-29 chain, held in different
+    // portfolios) must not each trigger their own redundant provider fetch.
+    const first = fakePosition({ shortStrike: 450, longStrike: 460 });
+    const second = fakePosition({ shortStrike: 440, longStrike: 430 });
+    allOpenCreditSpreadPositionsMock.mockReturnValue([
+      { portfolioId: 1, position: first },
+      { portfolioId: 2, position: second },
+    ]);
+    getOptionChainMock.mockResolvedValue(
+      fakeChain("2026-12-29", [
+        optionRow({ strike: 430, bid: 0.2, ask: 0.3, delta: 0.03, inTheMoney: false }),
+        optionRow({ strike: 440, bid: 0.5, ask: 0.6, delta: 0.06, inTheMoney: false }),
+        optionRow({ strike: 450, bid: 0.9, ask: 1.1, delta: 0.08, inTheMoney: false }),
+        optionRow({ strike: 460, bid: 0.4, ask: 0.6, delta: 0.04, inTheMoney: false }),
+      ])
+    );
+
+    await runManagementEvaluationSweep();
+
+    expect(getOptionChainMock).toHaveBeenCalledTimes(1);
+    const entries = readLatestManagementEval();
+    expect(entries).toHaveLength(2);
+    expect(entries.every((e) => e.result?.ok)).toBe(true);
+  });
 });

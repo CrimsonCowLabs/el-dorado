@@ -173,12 +173,30 @@ export async function runManagementEvaluationSweep(): Promise<void> {
     return;
   }
 
+  // Multiple open positions can share the same underlying+expiration (e.g.
+  // two strikes on the same SPY expiration, or the same spread held across
+  // portfolios) -- getOptionChain's own cache only writes after its fetch
+  // resolves, so without this, concurrent mapWithConcurrency workers in the
+  // same sweep would each issue a redundant provider fetch for identical
+  // data. Memoize the in-flight promise per symbol+expiration for the
+  // duration of this one sweep.
+  const chainFetches = new Map<string, Promise<Awaited<ReturnType<typeof getOptionChain>>>>();
+  function fetchChainOnce(symbol: string, expiration: string) {
+    const key = `${symbol}|${expiration}`;
+    let promise = chainFetches.get(key);
+    if (!promise) {
+      promise = getOptionChain(symbol, expiration);
+      chainFetches.set(key, promise);
+    }
+    return promise;
+  }
+
   const outcomes: ManagementEvalOutcome[] = await mapWithConcurrency(
     openPositions,
     MANAGEMENT_EVAL_CONCURRENCY,
     async ({ portfolioId, position }): Promise<ManagementEvalOutcome> => {
       try {
-        const chain = await getOptionChain(position.symbol, position.expiration as string);
+        const chain = await fetchChainOnce(position.symbol, position.expiration as string);
         // Same "did we actually get the requested expiry" guard as the
         // evaluate-credit-spread route -- the yahoo fallback path ignores
         // the requested expiry and always returns front-month data, which
