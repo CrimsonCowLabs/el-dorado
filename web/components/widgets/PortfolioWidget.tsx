@@ -6,6 +6,7 @@ import { apiGet, apiPost, apiDelete, fmt, pctClass, type Quote } from "../../lib
 import { symbolsParam } from "../../lib/symbol";
 import { validateCreditSpreadForm, type CreditSpreadFormInput } from "../../lib/creditSpread";
 import { computeCreditSpreadPnl } from "../../lib/creditSpreadPnl";
+import { recommendationClass, recommendationLabel } from "../../lib/creditSpreadRecommendation";
 import { useTerminal } from "../../store/terminal";
 
 type Portfolio = { id: number; name: string };
@@ -56,6 +57,21 @@ type Tx = {
 // Mirrors the shape of GET /api/options/:symbol (see OptionsWidget.tsx) — only
 // the fields a position's mark-to-market lookup needs.
 type OptionChain = { calls: Array<{ strike: number | null; lastPrice: number | null }>; puts: Array<{ strike: number | null; lastPrice: number | null }> };
+// Mirrors the success shape of GET /:id/positions/evaluate-credit-spread
+// (issue #92, server/src/creditSpreadManagement.ts's
+// EvaluateCreditSpreadPositionResult's `ok: true` branch). On failure the
+// server returns a 4xx/502 with `{ error }`, which apiGet surfaces as a
+// thrown Error instead — see the per-row isError handling below.
+type EvaluateCreditSpreadResult = {
+  ok: true;
+  recommendation: "CLOSE" | "ROLL" | "LET_EXPIRE" | "HOLD";
+  currentCostToClose: number;
+  unrealizedPnl: number;
+  pctMaxProfitCaptured: number;
+  shortLegDelta: number;
+  shortLegInTheMoney: boolean;
+  daysToExpiration: number;
+};
 
 const emptyForm = {
   symbol: "",
@@ -150,6 +166,35 @@ export default function PortfolioWidget() {
   function chainFor(symbol: string, expiration: string | null): OptionChain | undefined {
     const idx = optionChainKeys.indexOf(`${symbol}|${expiration}`);
     return optionChainResults[idx]?.data;
+  }
+
+  // Issue #93: one evaluate-credit-spread call per open (quantity > 0)
+  // CREDIT_SPREAD position with a known expiration, mirroring the chainFor/
+  // useQueries pattern above exactly (one query per position rather than a
+  // single batched call — #92's endpoint only takes one spread at a time).
+  // refetchInterval matches this file's other live-data queries (quotes,
+  // option chains) — there's no manual refresh control in this widget, so
+  // "refreshed on demand" is satisfied the same way those already are.
+  const openCreditSpreads = positions.filter(
+    (p): p is CreditSpreadPosition => p.instrumentType === "CREDIT_SPREAD" && p.quantity > 0 && p.expiration !== null
+  );
+  const evaluationResults = useQueries({
+    queries: openCreditSpreads.map((p) => ({
+      queryKey: ["evaluate-credit-spread", pid, p.symbol, p.expiration, p.shortStrike, p.longStrike],
+      queryFn: () =>
+        apiGet<EvaluateCreditSpreadResult>(
+          `/api/portfolios/${pid}/positions/evaluate-credit-spread?symbol=${encodeURIComponent(p.symbol)}&expiration=${encodeURIComponent(p.expiration as string)}&shortStrike=${p.shortStrike}&longStrike=${p.longStrike}`
+        ),
+      enabled: !!pid,
+      refetchInterval: 30_000,
+    })),
+  });
+
+  function evaluationFor(symbol: string, expiration: string | null, shortStrike: number, longStrike: number) {
+    const idx = openCreditSpreads.findIndex(
+      (p) => p.symbol === symbol && p.expiration === expiration && p.shortStrike === shortStrike && p.longStrike === longStrike
+    );
+    return evaluationResults[idx];
   }
 
   function priceAtStrike(chain: OptionChain | undefined, optionType: "CALL" | "PUT" | null, strike: number): number | null {
@@ -365,7 +410,7 @@ export default function PortfolioWidget() {
       {!showTx ? (
         <table className="data-table">
           <thead>
-            <tr><th>Sym</th><th>Type</th><th>Qty</th><th>Avg Cost</th><th>Last</th><th>Mkt Val</th><th>Unrl PnL</th><th>Rlzd PnL</th></tr>
+            <tr><th>Sym</th><th>Type</th><th>Qty</th><th>Avg Cost</th><th>Last</th><th>Mkt Val</th><th>Unrl PnL</th><th>Rlzd PnL</th><th>Action</th></tr>
           </thead>
           <tbody>
             {positions.map((p) => {
@@ -380,6 +425,17 @@ export default function PortfolioWidget() {
                 const pnl = creditSpreadPnlFor(p);
                 const sideLabel = p.optionType === "PUT" ? "Put" : "Call";
                 const typeLabel = `$${p.shortStrike}/${p.longStrike} ${sideLabel} Credit Spread exp ${p.expiration}`;
+                // Issue #93: only open (quantity > 0) spreads with a known
+                // expiration are evaluated at all (see openCreditSpreads
+                // above). A closed spread can still appear here (the server
+                // keeps a fully-closed, quantity-0 spread row around so its
+                // realized P&L isn't hidden — see computePositions' filter
+                // in routes/portfolio.ts) with no matching evaluation query;
+                // isOpenSpread below renders those the same inapplicable
+                // "N/A" placeholder as a single-leg row, not a perpetual
+                // "Evaluating…".
+                const isOpenSpread = p.quantity > 0 && p.expiration !== null;
+                const evaluation = isOpenSpread ? evaluationFor(p.symbol, p.expiration, p.shortStrike, p.longStrike) : undefined;
                 return (
                   <tr
                     key={`${p.symbol}-CREDIT_SPREAD-${p.optionType ?? ""}-${p.shortStrike}-${p.longStrike}-${p.expiration ?? ""}`}
@@ -393,6 +449,25 @@ export default function PortfolioWidget() {
                     <td>{fmt(pnl.marketValue)}</td>
                     <td className={pctClass(pnl.unrealizedPnl)}>{fmt(pnl.unrealizedPnl)}</td>
                     <td className={pctClass(p.realizedPnl)}>{fmt(p.realizedPnl)}</td>
+                    <td>
+                      {!isOpenSpread ? (
+                        <span className="dim">—</span>
+                      ) : !evaluation || evaluation.isLoading ? (
+                        <span className="dim">Evaluating…</span>
+                      ) : evaluation.isError ? (
+                        <span className="down" title={(evaluation.error as Error).message}>
+                          Couldn&apos;t evaluate
+                        </span>
+                      ) : (
+                        <span className={recommendationClass(evaluation.data!.recommendation)}>
+                          {recommendationLabel(evaluation.data!.recommendation)}
+                          <span className="dim">
+                            {" "}
+                            ({fmt(evaluation.data!.pctMaxProfitCaptured * 100, 0)}% captured, {evaluation.data!.daysToExpiration}d)
+                          </span>
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 );
               }
@@ -416,6 +491,7 @@ export default function PortfolioWidget() {
                   <td>{fmt(mv)}</td>
                   <td className={pctClass(upnl)}>{fmt(upnl)}</td>
                   <td className={pctClass(p.realizedPnl)}>{fmt(p.realizedPnl)}</td>
+                  <td className="dim">—</td>
                 </tr>
               );
             })}
