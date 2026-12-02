@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { marketRouter, missingTodaysBar, marketLikelyOpenedToday, appendTodaysBar } from "./market.js";
 import * as cacheModule from "../cache.js";
+import * as nasdaqModule from "../providers/nasdaq.js";
+import * as tradingviewModule from "../providers/tradingview.js";
 
 function fakeRes(): Response {
   return {
@@ -377,6 +379,214 @@ describe("GET /options/:symbol", () => {
     const [response] = (res.json as any).mock.calls[0];
     expect(response.calls[0].delta).not.toBeNull();
     expect(typeof response.calls[0].delta).toBe("number");
+  });
+});
+
+describe("GET /options/:symbol/credit-spread-candidates", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function futureDate(days: number): string {
+    return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  }
+
+  // Each row carries its own impliedVolatility, so annotateChainWithDelta (run
+  // by getOptionChain) derives delta from (strike, vol, time) via Black-Scholes
+  // rather than solving it from price -- which frees bid/ask here to be chosen
+  // purely for exercising the liquidity/credit-width filters, independent of
+  // the delta those strikes actually land on.
+  function row(strike: number, bid: number, ask: number, openInterest = 300) {
+    return {
+      strike,
+      lastPrice: bid,
+      bid,
+      ask,
+      volume: 10,
+      openInterest,
+      inTheMoney: false,
+      delta: null,
+      impliedVolatility: 0.5,
+    };
+  }
+
+  // Builds an optionChain mock that always returns `calls`/`puts` for
+  // whichever expiry is requested, with `expirationDates` fixed to `dates` --
+  // mirroring real nasdaq.optionChain's "one call = one expiration, but the
+  // full dates list always comes back" behavior (see providers/nasdaq.ts).
+  function mockOptionChain(dates: string[], calls: any[], puts: any[], selectedDateOverride?: string) {
+    return vi.spyOn(nasdaqModule, "optionChain").mockImplementation(async (symbol: string, expiry?: string) => {
+      const selected = selectedDateOverride ?? (expiry ?? dates[0]);
+      return {
+        symbol,
+        underlyingPrice: 100,
+        expirationDates: dates,
+        selectedDate: selected,
+        calls,
+        puts,
+      } as any;
+    });
+  }
+
+  function mockEarnings(nextEarningsDate: number | null) {
+    return vi
+      .spyOn(tradingviewModule, "earningsCalendar")
+      .mockResolvedValue([{ symbol: "X", nextEarningsDate, lastEarningsDate: null, epsForecast: null }]);
+  }
+
+  function stubFailingFetch() {
+    // Only fred.riskFreeRate() goes through real fetch in this flow (nasdaq
+    // and tradingview calls are spied directly above); fail it so
+    // getOptionChain falls back to its default risk-free rate.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+  }
+
+  // At spot=100, vol=0.5 (impliedVolatility above), ~38 DTE: strike 118 is the
+  // call nearest 18delta (~0.179), with 122 nearest 13delta (~0.130) and 128
+  // nearest 8delta (~0.077); strike 88 is the put nearest 18delta (~-0.184),
+  // with 84 nearest 13delta (~-0.118) and 82 nearest 8delta (~-0.091). Bid/ask
+  // are chosen only to clear the liquidity and credit/width filters.
+  const callsIn = [row(118, 3.95, 4.05), row(122, 0.95, 1.05), row(128, 0.47, 0.53)];
+  const putsIn = [row(88, 3.95, 4.05), row(84, 0.95, 1.05), row(82, 0.47, 0.53)];
+
+  it("returns both put- and call-credit candidates for both the 13delta and 8delta variant at a qualifying expiration", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38); // inside the 30-45 DTE window
+    mockOptionChain([dateIn], callsIn, putsIn);
+    mockEarnings(null);
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANHAPPY" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates).toHaveLength(4);
+    expect(candidates.filter((c: any) => c.side === "call")).toHaveLength(2);
+    expect(candidates.filter((c: any) => c.side === "put")).toHaveLength(2);
+    expect(candidates.filter((c: any) => c.longTargetDelta === 0.13)).toHaveLength(2);
+    expect(candidates.filter((c: any) => c.longTargetDelta === 0.08)).toHaveLength(2);
+    for (const c of candidates) {
+      expect(c.symbol).toBe("CSCANHAPPY");
+      expect(c.expiration).toBe(dateIn);
+    }
+  });
+
+  it("only scans expirations inside the 30-45 DTE window, skipping ones outside it", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    const dateOut = futureDate(10); // too soon -- outside the window
+    const spy = mockOptionChain([dateIn, dateOut], callsIn, putsIn);
+    mockEarnings(null);
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANDTE" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    // dateOut must never be requested from the provider at all. dateIn happens to
+    // be the mocked front-month expiration here, so it's served from the same
+    // front-chain fetch rather than a second request for that exact date (see the
+    // front-chain-reuse optimization in the route) -- assert on the response
+    // content instead of the exact provider call args for dateIn.
+    const requestedExpiries = spy.mock.calls.map((c) => c[1]);
+    expect(requestedExpiries).not.toContain(dateOut);
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((c: any) => c.expiration === dateIn)).toBe(true);
+  });
+
+  it("excludes a candidate's whole expiration when the next known earnings date falls before it", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    mockOptionChain([dateIn], callsIn, putsIn);
+    // Earnings five days from now -- before the 38-DTE expiration.
+    mockEarnings(Math.floor((Date.now() + 5 * 86_400_000) / 1000));
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANEARNINGS" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("does not exclude on an unknown (null) next earnings date", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    mockOptionChain([dateIn], callsIn, putsIn);
+    mockEarnings(null);
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANNOEARN" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates.length).toBeGreaterThan(0);
+  });
+
+  it("does not exclude on a stale next-earnings-date that's already in the past", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    mockOptionChain([dateIn], callsIn, putsIn);
+    // Earnings five days ago -- a stale "next" earnings date the provider hasn't
+    // rolled forward yet. It must not be treated as upcoming and block every
+    // future expiration.
+    mockEarnings(Math.floor((Date.now() - 5 * 86_400_000) / 1000));
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANSTALEEARN" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates.length).toBeGreaterThan(0);
+  });
+
+  it("reuses the front-month chain instead of re-fetching when it's also a qualifying expiration", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    const spy = mockOptionChain([dateIn], callsIn, putsIn);
+    mockEarnings(null);
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANREUSE" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    // Exactly one provider call: the front-month fetch. Since dateIn is the same
+    // expiration as the front chain, it must be reused rather than fetched again.
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips (without throwing) an expiration whose returned chain doesn't match the requested expiry", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    // selectedDateOverride simulates the known yahoo-fallback gap: whatever
+    // expiry is requested, the chain comes back labeled with a different date.
+    mockOptionChain([dateIn], callsIn, putsIn, futureDate(40));
+    mockEarnings(null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANMISMATCH" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates).toHaveLength(0);
+    expect(warnSpy).toHaveBeenCalled();
   });
 });
 
