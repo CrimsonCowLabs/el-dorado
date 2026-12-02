@@ -110,12 +110,12 @@ describe("findCreditSpreadCandidates", () => {
     expect(candidates).toHaveLength(0);
   });
 
-  it("excludes a candidate whose net credit is below 1/3 of the spread width", () => {
+  it("excludes a candidate whose net credit is below the minimum credit/width ratio", () => {
     const rows: ScannableRow[] = [
       row(115, 0.18, 2.05, 2.15), // short, mid 2.10
       // long mid 2.00 -> credit 0.10 over width 3 => ratio ~0.033, well under MIN_CREDIT_WIDTH_RATIO
       row(118, 0.13, 1.95, 2.05),
-      row(121, 0.08, 0.085, 0.095), // long for 8delta still clears the ratio (credit 2.01 / width 6)
+      row(121, 0.08, 0.085, 0.095), // long for 8delta still clears the ratio (credit 2.01 / width 6 = ~0.335)
     ];
 
     const candidates = findCreditSpreadCandidates(rows, "call", "2026-02-15");

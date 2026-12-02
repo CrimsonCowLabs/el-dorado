@@ -54,8 +54,13 @@ export const MIN_OPEN_INTEREST = 100;
 /** Maximum bid-ask spread, as a fraction of the mid price, allowed on each leg. */
 export const MAX_BID_ASK_SPREAD_PCT = 0.15;
 
-/** Minimum net credit as a fraction of spread width (~1:3 reward/risk floor for a credit spread). */
-export const MIN_CREDIT_WIDTH_RATIO = 1 / 3;
+/**
+ * Minimum net credit as a fraction of spread width. For verticals built at these
+ * target deltas (18/13/8), the credit/width ratio is roughly bounded by the average
+ * of the two legs' deltas (~0.1-0.15) -- a 1:3 floor would reject nearly every real
+ * candidate, so this is set near the realistic ceiling for this delta range instead.
+ */
+export const MIN_CREDIT_WIDTH_RATIO = 0.1;
 
 export type ScannableRow = {
   strike: number | null;
