@@ -302,11 +302,21 @@ function utcDateString(d: Date): string {
   return d.toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
+/** Minutes since midnight on the current ET wall-clock day (e.g. 570 = 09:30
+ * ET). Extracted so callers that need an ET minutes-of-day figure (the
+ * scheduler's hourly/after-close management-eval predicates, issue #94)
+ * don't each reimplement this same `toLocaleString` + `getHours`/`getMinutes`
+ * conversion a third time -- same small-justified-prefactor pattern as
+ * creditSpreadScanner.ts's `daysToExpiration` extraction (issue #92). */
+export function etMinutesSinceMidnight(now: Date): number {
+  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+  return ny.getHours() * 60 + ny.getMinutes();
+}
+
 export function marketLikelyOpenedToday(now: Date): boolean {
   const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
   const day = ny.getDay();
-  const mins = ny.getHours() * 60 + ny.getMinutes();
-  return day >= 1 && day <= 5 && mins >= 570; // Mon-Fri, past 09:30 ET
+  return day >= 1 && day <= 5 && etMinutesSinceMidnight(now) >= 570; // Mon-Fri, past 09:30 ET
 }
 
 export function missingTodaysBar(candles: yahoo.Candle[], now: Date): boolean {

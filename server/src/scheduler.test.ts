@@ -1,27 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheStore } from "./cache.js";
 import { UNIVERSE_SCAN_CACHE_KEY, readLatestUniverseScan } from "./universeScanCache.js";
+import { MANAGEMENT_EVAL_CACHE_KEY, readLatestManagementEval } from "./managementEvalCache.js";
+import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
+import type { CreditSpreadPosition } from "./routes/portfolio.js";
 
-const { scanUniverseMock, heldCreditSpreadPairsMock } = vi.hoisted(() => ({
-  scanUniverseMock: vi.fn(),
-  heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
-}));
+const { scanUniverseMock, heldCreditSpreadPairsMock, allOpenCreditSpreadPositionsMock, getOptionChainMock } = vi.hoisted(
+  () => ({
+    scanUniverseMock: vi.fn(),
+    heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
+    allOpenCreditSpreadPositionsMock: vi.fn(() => [] as Array<{ portfolioId: number; position: CreditSpreadPosition }>),
+    getOptionChainMock: vi.fn(),
+  })
+);
 
-// Partial-mock routes/market.js: only scanUniverse is swapped out (it's the
-// provider-hitting step runDailyUniverseScan's tests below want to control),
-// everything else (marketLikelyOpenedToday, the Express router, etc.) stays
-// real -- shouldRunDailyScan's tests below exercise the real
-// marketLikelyOpenedToday.
+// Partial-mock routes/market.js: scanUniverse and getOptionChain are swapped
+// out (the provider-hitting steps this file's tests want to control),
+// everything else (marketLikelyOpenedToday, etMinutesSinceMidnight, the
+// Express router, etc.) stays real -- shouldRunDailyScan's tests below
+// exercise the real marketLikelyOpenedToday.
 vi.mock("./routes/market.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./routes/market.js")>();
-  return { ...actual, scanUniverse: scanUniverseMock };
+  return { ...actual, scanUniverse: scanUniverseMock, getOptionChain: getOptionChainMock };
 });
-// heldCreditSpreadPairs touches the real sqlite db (see routes/market.test.ts's
-// identical reasoning for mocking this same function) -- mocked out so this
-// file's tests never touch a db.
-vi.mock("./routes/portfolio.js", () => ({ heldCreditSpreadPairs: heldCreditSpreadPairsMock }));
+// heldCreditSpreadPairs/allOpenCreditSpreadPositions touch the real sqlite db
+// (see routes/market.test.ts's identical reasoning for mocking this same
+// function) -- mocked out so this file's tests never touch a db.
+vi.mock("./routes/portfolio.js", () => ({
+  heldCreditSpreadPairs: heldCreditSpreadPairsMock,
+  allOpenCreditSpreadPositions: allOpenCreditSpreadPositionsMock,
+}));
 
-import { runDailyUniverseScan, shouldRunDailyScan } from "./scheduler.js";
+import {
+  runDailyUniverseScan,
+  runManagementEvaluationSweep,
+  shouldRunAfterCloseManagementEval,
+  shouldRunDailyScan,
+  shouldRunIntradayManagementEval,
+} from "./scheduler.js";
 
 // All times below are expressed in UTC but chosen so the America/New_York
 // wall-clock conversion lands on the ET time described in each comment.
@@ -102,5 +118,217 @@ describe("runDailyUniverseScan", () => {
     expect(entry.candidates).toEqual([]);
     expect(entry.scannedAt).toBeNull();
     expect(entry.lastError).toMatchObject({ message: "provider outage" });
+  });
+});
+
+// Issue #94: scheduled re-evaluation of every open Credit Spread Position,
+// once an hour during market hours plus once more shortly after close.
+describe("shouldRunIntradayManagementEval", () => {
+  it("is false before the post-open delay has elapsed (09:34 ET)", () => {
+    const now = new Date("2026-12-01T14:34:00Z"); // 09:34 ET, Mon
+    expect(shouldRunIntradayManagementEval(now, null)).toBe(false);
+  });
+
+  it("is true once the post-open delay has elapsed (09:35 ET) and it's never run before", () => {
+    const now = new Date("2026-12-01T14:35:00Z"); // 09:35 ET, Mon
+    expect(shouldRunIntradayManagementEval(now, null)).toBe(true);
+  });
+
+  it("is false when the hourly interval hasn't elapsed since the last run (29 minutes ago)", () => {
+    const now = new Date("2026-12-01T19:00:00Z"); // 14:00 ET, Mon
+    const lastRunAt = new Date("2026-12-01T18:31:00Z"); // 13:31 ET, Mon -- 29 min ago
+    expect(shouldRunIntradayManagementEval(now, lastRunAt)).toBe(false);
+  });
+
+  it("is true once the hourly interval has elapsed since the last run (61 minutes ago)", () => {
+    const now = new Date("2026-12-01T19:00:00Z"); // 14:00 ET, Mon
+    const lastRunAt = new Date("2026-12-01T17:59:00Z"); // 12:59 ET, Mon -- 61 min ago
+    expect(shouldRunIntradayManagementEval(now, lastRunAt)).toBe(true);
+  });
+
+  it("is false after market close (16:01 ET), even with no prior run today", () => {
+    const now = new Date("2026-12-01T21:01:00Z"); // 16:01 ET, Mon
+    expect(shouldRunIntradayManagementEval(now, null)).toBe(false);
+  });
+
+  it("is false on a weekend even during would-be market hours", () => {
+    const now = new Date("2026-12-06T19:00:00Z"); // 14:00 ET, Sat
+    expect(shouldRunIntradayManagementEval(now, null)).toBe(false);
+  });
+});
+
+describe("shouldRunAfterCloseManagementEval", () => {
+  it("is false before the after-close delay has elapsed (16:05 ET)", () => {
+    const now = new Date("2026-12-01T21:05:00Z"); // 16:05 ET, Mon
+    expect(shouldRunAfterCloseManagementEval(now, null)).toBe(false);
+  });
+
+  it("is true once the after-close delay has elapsed (16:10 ET) and it hasn't run today", () => {
+    const now = new Date("2026-12-01T21:10:00Z"); // 16:10 ET, Mon
+    expect(shouldRunAfterCloseManagementEval(now, null)).toBe(true);
+  });
+
+  it("is false if already run for today's ET calendar date, no matter how much later it is checked again", () => {
+    const now = new Date("2026-12-01T23:00:00Z"); // 18:00 ET, Mon
+    expect(shouldRunAfterCloseManagementEval(now, "2026-12-01")).toBe(false);
+  });
+
+  it("is true again once the ET calendar date has rolled over to a new weekday", () => {
+    const now = new Date("2026-12-02T21:15:00Z"); // 16:15 ET, Tue
+    expect(shouldRunAfterCloseManagementEval(now, "2026-12-01")).toBe(true);
+  });
+
+  it("is false on a weekend even well past the after-close delay", () => {
+    const now = new Date("2026-12-06T23:00:00Z"); // 18:00 ET, Sat
+    expect(shouldRunAfterCloseManagementEval(now, null)).toBe(false);
+  });
+});
+
+describe("runManagementEvaluationSweep", () => {
+  function fakePosition(overrides: Partial<CreditSpreadPosition> = {}): CreditSpreadPosition {
+    return {
+      symbol: "SPY",
+      instrumentType: "CREDIT_SPREAD",
+      optionType: "CALL",
+      expiration: "2026-12-29",
+      shortStrike: 450,
+      longStrike: 460,
+      quantity: 2,
+      shortQuantity: 2,
+      longQuantity: 2,
+      netCredit: 400,
+      maxRisk: 1600,
+      realizedPnl: 0,
+      multiplier: 100,
+      ...overrides,
+    };
+  }
+
+  function optionRow(overrides: Partial<NasdaqOptionRow> = {}): NasdaqOptionRow {
+    return {
+      strike: 0,
+      lastPrice: null,
+      bid: null,
+      ask: null,
+      volume: null,
+      openInterest: null,
+      inTheMoney: false,
+      delta: null,
+      ...overrides,
+    };
+  }
+
+  function fakeChain(selectedDate: string, calls: NasdaqOptionRow[]): NasdaqChain {
+    return {
+      symbol: "SWEEPSPY",
+      underlyingPrice: 440,
+      expirationDates: [selectedDate],
+      selectedDate,
+      calls,
+      puts: [],
+    };
+  }
+
+  beforeEach(() => {
+    cacheStore(MANAGEMENT_EVAL_CACHE_KEY, undefined, 1);
+    allOpenCreditSpreadPositionsMock.mockReset().mockReturnValue([]);
+    getOptionChainMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("evaluates every open position and writes fresh results to the cache", async () => {
+    const position = fakePosition();
+    allOpenCreditSpreadPositionsMock.mockReturnValue([{ portfolioId: 1, position }]);
+    getOptionChainMock.mockResolvedValueOnce(
+      fakeChain("2026-12-29", [
+        optionRow({ strike: 450, bid: 0.9, ask: 1.1, delta: 0.08, inTheMoney: false }),
+        optionRow({ strike: 460, bid: 0.4, ask: 0.6, delta: 0.04, inTheMoney: false }),
+      ])
+    );
+
+    await runManagementEvaluationSweep();
+
+    const entries = readLatestManagementEval();
+    expect(entries).toHaveLength(1);
+    expect(entries[0].portfolioId).toBe(1);
+    expect(entries[0].result?.ok).toBe(true);
+    expect(entries[0].evaluatedAt).toBeTruthy();
+    expect(entries[0].lastError).toBeNull();
+  });
+
+  it("isolates one position's chain-fetch failure from the rest of the sweep", async () => {
+    const goodPosition = fakePosition({ symbol: "GOOD" });
+    const badPosition = fakePosition({ symbol: "BAD" });
+    allOpenCreditSpreadPositionsMock.mockReturnValue([
+      { portfolioId: 1, position: goodPosition },
+      { portfolioId: 1, position: badPosition },
+    ]);
+    getOptionChainMock.mockImplementation(async (symbol: string) => {
+      if (symbol === "BAD") throw new Error("provider outage");
+      return fakeChain("2026-12-29", [
+        optionRow({ strike: 450, bid: 0.9, ask: 1.1, delta: 0.08, inTheMoney: false }),
+        optionRow({ strike: 460, bid: 0.4, ask: 0.6, delta: 0.04, inTheMoney: false }),
+      ]);
+    });
+
+    await expect(runManagementEvaluationSweep()).resolves.toBeUndefined();
+
+    const entries = readLatestManagementEval();
+    const good = entries.find((e) => e.symbol === "GOOD");
+    const bad = entries.find((e) => e.symbol === "BAD");
+    expect(good?.result?.ok).toBe(true);
+    expect(good?.lastError).toBeNull();
+    expect(bad?.result).toBeNull();
+    expect(bad?.lastError).toMatchObject({ message: "provider outage" });
+  });
+
+  it("treats a chain-provider expiry mismatch as a per-position failure, not a whole-sweep failure", async () => {
+    const position = fakePosition();
+    allOpenCreditSpreadPositionsMock.mockReturnValue([{ portfolioId: 1, position }]);
+    getOptionChainMock.mockResolvedValueOnce(fakeChain("2026-11-20", []));
+
+    await runManagementEvaluationSweep();
+
+    const entries = readLatestManagementEval();
+    expect(entries[0].result).toBeNull();
+    expect(entries[0].lastError?.message).toMatch(/expiration/i);
+  });
+
+  it("never throws even if enumerating open positions itself throws", async () => {
+    allOpenCreditSpreadPositionsMock.mockImplementation(() => {
+      throw new Error("db error");
+    });
+
+    await expect(runManagementEvaluationSweep()).resolves.toBeUndefined();
+  });
+
+  it("fetches a shared symbol+expiration's chain only once, even across multiple open positions", async () => {
+    // Two different spreads on the same underlying+expiration (e.g. two
+    // strikes on the same SPY 2026-12-29 chain, held in different
+    // portfolios) must not each trigger their own redundant provider fetch.
+    const first = fakePosition({ shortStrike: 450, longStrike: 460 });
+    const second = fakePosition({ shortStrike: 440, longStrike: 430 });
+    allOpenCreditSpreadPositionsMock.mockReturnValue([
+      { portfolioId: 1, position: first },
+      { portfolioId: 2, position: second },
+    ]);
+    getOptionChainMock.mockResolvedValue(
+      fakeChain("2026-12-29", [
+        optionRow({ strike: 430, bid: 0.2, ask: 0.3, delta: 0.03, inTheMoney: false }),
+        optionRow({ strike: 440, bid: 0.5, ask: 0.6, delta: 0.06, inTheMoney: false }),
+        optionRow({ strike: 450, bid: 0.9, ask: 1.1, delta: 0.08, inTheMoney: false }),
+        optionRow({ strike: 460, bid: 0.4, ask: 0.6, delta: 0.04, inTheMoney: false }),
+      ])
+    );
+
+    await runManagementEvaluationSweep();
+
+    expect(getOptionChainMock).toHaveBeenCalledTimes(1);
+    const entries = readLatestManagementEval();
+    expect(entries).toHaveLength(2);
+    expect(entries.every((e) => e.result?.ok)).toBe(true);
   });
 });

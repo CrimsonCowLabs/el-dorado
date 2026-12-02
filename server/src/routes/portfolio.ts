@@ -540,30 +540,54 @@ portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) =>
 });
 
 /**
+ * Every currently-open Credit Spread Position across *every* portfolio,
+ * paired with the portfolio id it belongs to. Extracted out of
+ * heldCreditSpreadPairs (below) so issue #94's scheduled management-eval
+ * sweep can reuse this exact "enumerate every portfolio, computePositions
+ * each, filter to open CREDIT_SPREAD positions with a non-null expiration"
+ * loop instead of re-deriving it a third time (heldCreditSpreadPairs was
+ * already the second copy, ported from routes/market.ts's original inline
+ * version -- see that function's own history).
+ */
+export function allOpenCreditSpreadPositions(): Array<{ portfolioId: number; position: CreditSpreadPosition }> {
+  const portfolioIds = (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map(
+    (p) => p.id
+  );
+  const result: Array<{ portfolioId: number; position: CreditSpreadPosition }> = [];
+  for (const id of portfolioIds) {
+    for (const position of computePositions(id)) {
+      // computePositions deliberately keeps a fully-closed spread (quantity 0)
+      // around when it has nonzero realized P&L, so gain/loss isn't hidden --
+      // but that means it's not actually "held" anymore and must not block the
+      // scanner from re-surfacing that ticker/expiration, nor be re-evaluated
+      // by the scheduled sweep.
+      if (position.instrumentType !== "CREDIT_SPREAD" || position.expiration === null) continue;
+      if (position.quantity <= 0) continue;
+      // instrumentType on the shared Position union is typed as plain
+      // `string` on SingleLegPosition (not a literal), so the check above
+      // alone doesn't let TS narrow the union down to CreditSpreadPosition --
+      // same cast-after-runtime-check pattern as the evaluate-credit-spread
+      // route handler above.
+      result.push({ portfolioId: id, position: position as CreditSpreadPosition });
+    }
+  }
+  return result;
+}
+
+/**
  * Open Credit Spread Positions across *every* portfolio, as a skip-set of
  * "symbol:expiration" pairs (see creditSpreadScanner.ts's heldPairKey) --
  * issue #90's bulk universe scan must not re-surface a candidate on a
  * ticker/expiration the user already holds a Credit Spread Position on.
  * There is no single default-portfolio guarantee (db.ts only seeds one named
  * "Main" if none exist at all -- the app fully supports multiple
- * portfolios), so this queries every portfolio id and reuses
- * computePositions for each rather than assuming one portfolio.
+ * portfolios), so this reuses allOpenCreditSpreadPositions rather than
+ * assuming one portfolio.
  */
 export function heldCreditSpreadPairs(): Set<string> {
-  const portfolioIds = (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map(
-    (p) => p.id
-  );
   const pairs = new Set<string>();
-  for (const id of portfolioIds) {
-    for (const position of computePositions(id)) {
-      // computePositions deliberately keeps a fully-closed spread (quantity 0)
-      // around when it has nonzero realized P&L, so gain/loss isn't hidden --
-      // but that means it's not actually "held" anymore and must not block the
-      // scanner from re-surfacing that ticker/expiration.
-      if (position.instrumentType !== "CREDIT_SPREAD" || position.expiration === null) continue;
-      if (position.quantity <= 0) continue;
-      pairs.add(heldPairKey(position.symbol, position.expiration));
-    }
+  for (const { position } of allOpenCreditSpreadPositions()) {
+    pairs.add(heldPairKey(position.symbol, position.expiration as string));
   }
   return pairs;
 }
