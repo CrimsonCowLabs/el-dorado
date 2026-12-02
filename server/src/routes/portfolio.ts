@@ -5,6 +5,8 @@ import { db } from "../db.js";
 import { txSchema } from "../schemas/transaction.js";
 import { creditSpreadRequestSchema, validateCreditSpreadLegs } from "../schemas/creditSpread.js";
 import { heldPairKey } from "../creditSpreadScanner.js";
+import { getOptionChain } from "./market.js";
+import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 
 export const portfolioRouter = Router();
 
@@ -467,6 +469,70 @@ export function computePositions(portfolioId: number | string): Position[] {
 
 portfolioRouter.get("/:id/positions", (req, res) => {
   res.json(computePositions(req.params.id));
+});
+
+/**
+ * GET /:id/positions/evaluate-credit-spread (issue #92): evaluates one open
+ * Credit Spread Position against roll/close/expire rules, using live option
+ * prices and #88's delta calculation. There's no stored position id
+ * (computePositions recomputes positions fresh from Transactions every
+ * call -- see that function's own doc comment), so the caller identifies
+ * which spread it means via symbol/expiration/shortStrike/longStrike, the
+ * same natural key classifySpreadGroup/heldCreditSpreadPairs already use.
+ * Query params only (no request body for a GET), parsed manually rather
+ * than with zod -- this router never validates query/path params with zod,
+ * only POST bodies (see txSchema/creditSpreadRequestSchema above).
+ */
+portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) => {
+  const symbol = typeof req.query.symbol === "string" ? req.query.symbol.toUpperCase() : null;
+  const expiration = typeof req.query.expiration === "string" ? req.query.expiration : null;
+  const shortStrike = typeof req.query.shortStrike === "string" ? Number(req.query.shortStrike) : NaN;
+  const longStrike = typeof req.query.longStrike === "string" ? Number(req.query.longStrike) : NaN;
+
+  if (!symbol) return res.status(400).json({ error: "symbol is required" });
+  if (!expiration) return res.status(400).json({ error: "expiration is required" });
+  if (isNaN(shortStrike)) return res.status(400).json({ error: "shortStrike is required and must be numeric" });
+  if (isNaN(longStrike)) return res.status(400).json({ error: "longStrike is required and must be numeric" });
+
+  // instrumentType on the shared Position union is typed as plain `string`
+  // on SingleLegPosition (not a literal), so an `instrumentType ===
+  // "CREDIT_SPREAD"` check alone doesn't let TS narrow the union down to
+  // CreditSpreadPosition -- cast explicitly after confirming it at runtime.
+  const position = computePositions(req.params.id).find((p) => {
+    if (p.instrumentType !== "CREDIT_SPREAD") return false;
+    const spread = p as CreditSpreadPosition;
+    return (
+      spread.symbol === symbol &&
+      spread.expiration === expiration &&
+      spread.shortStrike === shortStrike &&
+      spread.longStrike === longStrike
+    );
+  }) as CreditSpreadPosition | undefined;
+  if (!position) {
+    return res.status(404).json({ error: "no credit spread position matches symbol/expiration/shortStrike/longStrike" });
+  }
+  if (position.quantity <= 0) {
+    return res.status(404).json({ error: "credit spread position is not currently open (quantity <= 0)" });
+  }
+
+  try {
+    const chain = await getOptionChain(symbol, expiration);
+    // Same "did we actually get the requested expiry" guard as
+    // scanSymbolForCandidates in routes/market.ts -- the yahoo fallback
+    // path ignores the requested expiry and always returns front-month
+    // data, which would silently evaluate the wrong expiration's chain.
+    if (chain.selectedDate !== expiration) {
+      return res.status(502).json({
+        error: `option chain provider returned expiration ${chain.selectedDate} instead of the requested ${expiration}`,
+      });
+    }
+
+    const result = evaluateCreditSpreadPosition(position, chain);
+    if (!result.ok) return res.status(502).json({ error: result.error });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "failed to evaluate credit spread position" });
+  }
 });
 
 /**

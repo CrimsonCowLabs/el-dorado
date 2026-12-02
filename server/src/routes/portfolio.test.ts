@@ -3,6 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import type { NasdaqChain, NasdaqOptionRow } from "../providers/nasdaq.js";
+
+// GET /:id/positions/evaluate-credit-spread (issue #92) calls into
+// routes/market.js's getOptionChain for live option data -- mocked here so
+// these route-level tests never make a real network/provider call, matching
+// market.test.ts's own vi.mock("./portfolio.js", ...) pattern for
+// cross-route-file reuse (see that file's comment on why).
+const { getOptionChainMock } = vi.hoisted(() => ({
+  getOptionChainMock: vi.fn(),
+}));
+vi.mock("./market.js", () => ({ getOptionChain: getOptionChainMock }));
 
 // db.ts reads DATA_DIR at import time and opens a real sqlite file there, so
 // point it at a throwaway directory instead of the app's real data/ folder,
@@ -809,5 +820,226 @@ describe("heldCreditSpreadPairs (issue #90: skip-set for the bulk universe scan)
     const pairs = heldCreditSpreadPairs();
 
     expect(pairs.has("CLOSEDSPREAD:2026-11-20")).toBe(false);
+  });
+});
+
+describe("GET /:id/positions/evaluate-credit-spread (issue #92)", () => {
+  function optionRow(overrides: Partial<NasdaqOptionRow> = {}): NasdaqOptionRow {
+    return {
+      strike: 0,
+      lastPrice: null,
+      bid: null,
+      ask: null,
+      volume: null,
+      openInterest: null,
+      inTheMoney: false,
+      delta: null,
+      ...overrides,
+    };
+  }
+
+  function fakeChain(selectedDate: string, calls: NasdaqOptionRow[]): NasdaqChain {
+    return {
+      symbol: "EVALSPY",
+      underlyingPrice: 440,
+      expirationDates: [selectedDate],
+      selectedDate,
+      calls,
+      puts: [],
+    };
+  }
+
+  async function openSpread(symbol: string, overrides: Record<string, unknown> = {}) {
+    const spreadHandler = getHandler("/:id/credit-spreads", "post");
+    const res = fakeRes();
+    await spreadHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol,
+          option_type: "CALL",
+          expiration: "2026-12-29",
+          quantity: 2,
+          executed_at: "2026-09-01T00:00:00Z",
+          short_strike: 450,
+          short_price: 5,
+          long_strike: 460,
+          long_price: 2,
+          ...overrides,
+        },
+      } as unknown as Request,
+      res,
+      () => {}
+    );
+    return (res.json as any).mock.calls[0][0];
+  }
+
+  beforeAll(() => {
+    getOptionChainMock.mockReset();
+  });
+
+  it("400s when a required query param is missing", async () => {
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalspy", expiration: "2026-12-29", shortStrike: "450" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it("400s when shortStrike is not numeric", async () => {
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalspy", expiration: "2026-12-29", shortStrike: "abc", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it("404s when no credit spread position matches the symbol/expiration/strikes", async () => {
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "nosuchspread", expiration: "2026-12-29", shortStrike: "450", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it("404s when the matched spread is fully closed (quantity <= 0)", async () => {
+    const postHandler = getHandler("/:id/transactions", "post");
+    const created = await openSpread("evalclosed");
+    // Buy back the entire short leg and sell the entire long leg so the
+    // paired remaining quantity drops to 0 (fully closed).
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "evalclosed",
+          side: "BUY",
+          quantity: 2,
+          price: 1,
+          executed_at: "2026-09-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 450,
+          expiration: "2026-12-29",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+    await postHandler(
+      {
+        params: { id: String(portfolioId) },
+        body: {
+          symbol: "evalclosed",
+          side: "SELL",
+          quantity: 2,
+          price: 1,
+          executed_at: "2026-09-02T00:00:00Z",
+          instrument_type: "OPTION",
+          option_type: "CALL",
+          strike: 460,
+          expiration: "2026-12-29",
+          spread_id: created.spread_id,
+        },
+      } as unknown as Request,
+      fakeRes(),
+      () => {}
+    );
+
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalclosed", expiration: "2026-12-29", shortStrike: "450", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it("502s when the option chain provider returns a different expiration than requested", async () => {
+    await openSpread("evalmismatch");
+    getOptionChainMock.mockResolvedValueOnce(fakeChain("2026-11-20", []));
+
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalmismatch", expiration: "2026-12-29", shortStrike: "450", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+  });
+
+  it("502s when the matched leg's strike isn't listed in the chain", async () => {
+    await openSpread("evalnoleg");
+    getOptionChainMock.mockResolvedValueOnce(
+      fakeChain("2026-12-29", [optionRow({ strike: 450, bid: 0.5, ask: 0.6, delta: 0.1 })])
+    );
+
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalnoleg", expiration: "2026-12-29", shortStrike: "450", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+  });
+
+  it("returns current spread value, % of max profit captured, short-leg delta, and a CLOSE recommendation", async () => {
+    await openSpread("evalclose");
+    // Entry: short @5, long @2 -> netCredit = (5-2)*100*2 = 600.
+    // Live: short mid 1.0, long mid 0.5 -> cost to close = (1.0-0.5)*100*2 = 100.
+    // unrealizedPnl = 600-100 = 500, pct captured = 500/600 = 0.833 -> CLOSE.
+    getOptionChainMock.mockResolvedValueOnce(
+      fakeChain("2026-12-29", [
+        optionRow({ strike: 450, bid: 0.9, ask: 1.1, delta: 0.08, inTheMoney: false }),
+        optionRow({ strike: 460, bid: 0.4, ask: 0.6, delta: 0.04, inTheMoney: false }),
+      ])
+    );
+
+    const handler = getHandler("/:id/positions/evaluate-credit-spread", "get");
+    const req = {
+      params: { id: String(portfolioId) },
+      query: { symbol: "evalclose", expiration: "2026-12-29", shortStrike: "450", longStrike: "460" },
+    } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.status).not.toHaveBeenCalledWith(400);
+    expect(res.status).not.toHaveBeenCalledWith(404);
+    expect(res.status).not.toHaveBeenCalledWith(502);
+    const body = (res.json as any).mock.calls[0][0];
+    expect(body.ok).toBe(true);
+    expect(body.currentCostToClose).toBeCloseTo(100, 5);
+    expect(body.unrealizedPnl).toBeCloseTo(500, 5);
+    expect(body.pctMaxProfitCaptured).toBeCloseTo(500 / 600, 5);
+    expect(body.shortLegDelta).toBeCloseTo(0.08, 5);
+    expect(body.recommendation).toBe("CLOSE");
+
+    // Called with the uppercased symbol and the requested expiration.
+    expect(getOptionChainMock).toHaveBeenCalledWith("EVALCLOSE", "2026-12-29");
   });
 });
