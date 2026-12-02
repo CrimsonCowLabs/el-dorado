@@ -215,7 +215,7 @@ function yearsToExpiry(selectedDate: string | null, asOf: Date): number | null {
 }
 
 /** Mid of bid/ask when both present, else lastPrice. `null` if none are usable. */
-function midOrLastPrice(row: { bid: number | null; ask: number | null; lastPrice: number | null }): number | null {
+export function midOrLastPrice(row: { bid: number | null; ask: number | null; lastPrice: number | null }): number | null {
   if (row.bid !== null && row.ask !== null && row.bid > 0 && row.ask > 0) {
     return (row.bid + row.ask) / 2;
   }
