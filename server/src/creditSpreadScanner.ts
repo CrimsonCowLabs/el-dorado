@@ -175,3 +175,23 @@ export function findCreditSpreadCandidates(
   }
   return candidates;
 }
+
+// ---- universe-scan skip-set filtering (issue #90) ----
+// Pure, no IO: given a candidate list (already carrying `symbol`, from the
+// orchestration layer -- see routes/market.ts's scanSymbolForCandidates) and
+// a set of "symbol:expiration" pairs the caller already holds an open
+// Credit Spread Position on (see routes/portfolio.ts's heldCreditSpreadPairs),
+// drops exactly those pairs. Deliberately pair-level, not whole-ticker: a
+// different expiration on a ticker you hold a spread on is still scanned.
+
+/** Builds the `heldPairs` set's key for one (symbol, expiration) pair. */
+export function heldPairKey(symbol: string, expiration: string): string {
+  return `${symbol}:${expiration}`;
+}
+
+export function excludeHeldPositions<T extends { symbol: string; expiration: string }>(
+  candidates: T[],
+  heldPairs: ReadonlySet<string>
+): T[] {
+  return candidates.filter((c) => !heldPairs.has(heldPairKey(c.symbol, c.expiration)));
+}
