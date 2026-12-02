@@ -16,6 +16,7 @@ import CryptoWidget from "./widgets/CryptoWidget";
 import MacroWidget from "./widgets/MacroWidget";
 import OptionsWidget from "./widgets/OptionsWidget";
 import PortfolioWidget from "./widgets/PortfolioWidget";
+import CreditSpreadScanWidget from "./widgets/CreditSpreadScanWidget";
 import AiWidget from "./widgets/AiWidget";
 import CalendarWidget from "./widgets/CalendarWidget";
 import InsiderWidget from "./widgets/InsiderWidget";
@@ -40,6 +41,7 @@ function WidgetBody({ widget }: { widget: WidgetInstance }) {
     case "macro": return <MacroWidget />;
     case "options": return <OptionsWidget widget={widget} />;
     case "portfolio": return <PortfolioWidget />;
+    case "credit-spread-scan": return <CreditSpreadScanWidget />;
     case "ai": return <AiWidget />;
     case "calendar": return <CalendarWidget />;
     case "insider": return <InsiderWidget widget={widget} />;
@@ -103,6 +105,7 @@ const TITLES: Record<string, string> = {
   macro: "Macro / Indexes", options: "Option Chain", portfolio: "Portfolio", ai: "AI Assistant",
   calendar: "Calendar", insider: "Insider Transactions", tv: "Live TV", recap: "Market Recap",
   memory: "Memory",
+  "credit-spread-scan": "Credit Spread Scanner",
   "pending-actions": "Pending Actions",
   "audit-log": "Audit Log",
 };
