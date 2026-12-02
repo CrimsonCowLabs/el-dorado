@@ -11,7 +11,7 @@ import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
-import { startDailyUniverseScan } from "./scheduler.js";
+import { startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
 
 const app = express();
 
@@ -105,3 +105,12 @@ app.listen(PORT, HOST, () => {
 // logic and universeScanCache.ts for where its results are read from (the
 // new keyless GET /api/credit-spread-candidates/latest route).
 startDailyUniverseScan();
+
+// Issue #94: re-evaluates every open Credit Spread Position once an hour
+// during market hours, plus once more shortly after close, reusing #91's
+// scheduling infrastructure. Server-only for now: see scheduler.ts and
+// managementEvalCache.ts for the scheduling/caching logic -- no HTTP route
+// reads this cache yet, since #93's PortfolioWidget already fetches each
+// open credit spread's evaluation live on mount (30s refetchInterval),
+// which is always at least as fresh as this hourly cache.
+startManagementEvalScheduler();
