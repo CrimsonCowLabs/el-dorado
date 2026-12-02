@@ -12,6 +12,7 @@ import * as cacheModule from "../cache.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
 import * as tradingviewModule from "../providers/tradingview.js";
 import { requireApiKey } from "../auth.js";
+import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 
 // issue #90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
 // queries the real sqlite db -- mocked here so the market.test.ts route-level tests
@@ -743,6 +744,50 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", 
     expect(candidates.some((c) => c.symbol === "MSFT")).toBe(false);
     expect(candidates.some((c) => c.symbol === "GOOGL")).toBe(true);
   }, 20_000);
+});
+
+describe("GET /credit-spread-candidates/latest (scheduled-scan read route, issue #91)", () => {
+  afterEach(() => {
+    // Reset the shared cache entry so these tests don't leak state into each
+    // other or into other describe blocks in this file.
+    cacheModule.cacheStore(UNIVERSE_SCAN_CACHE_KEY, undefined, 1);
+  });
+
+  it("is keyless (not gated by requireApiKey), unlike the live bulk-scan route above", () => {
+    const layer = (marketRouter as any).stack.find(
+      (l: any) => l.route?.path === "/credit-spread-candidates/latest"
+    );
+    expect(layer).toBeTruthy();
+    expect(layer.route.stack).toHaveLength(1);
+    expect(layer.route.stack[0].handle).not.toBe(requireApiKey);
+  });
+
+  it("returns an empty 'no scan yet' shape before any scheduled run has written to the cache", async () => {
+    const handler = getHandler("/credit-spread-candidates/latest");
+    const req = {} as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.json).toHaveBeenCalledWith({ candidates: [], scannedAt: null, lastError: null });
+  });
+
+  it("returns whatever the scheduler last wrote into the shared cache entry", async () => {
+    const entry = {
+      candidates: [{ symbol: "AAPL" }],
+      scannedAt: "2026-12-01T14:35:00.000Z",
+      lastError: null,
+    };
+    cacheModule.cacheStore(UNIVERSE_SCAN_CACHE_KEY, entry, 60_000);
+
+    const handler = getHandler("/credit-spread-candidates/latest");
+    const req = {} as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.json).toHaveBeenCalledWith(entry);
+  });
 });
 
 describe("GET /crypto/orderbook/:symbol", () => {

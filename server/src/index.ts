@@ -11,6 +11,7 @@ import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
+import { startDailyUniverseScan } from "./scheduler.js";
 
 const app = express();
 
@@ -97,3 +98,10 @@ const HOST = process.env.API_HOST ?? "127.0.0.1";
 app.listen(PORT, HOST, () => {
   console.log(`OpenTerminal API listening on http://${HOST}:${PORT}`);
 });
+
+// Issue #91: runs #3/#90's universe scan once a day, shortly after market
+// open, so the dashboard panel reflects a scheduled run's results without
+// requiring a manual "Scan now" click. See scheduler.ts for the scheduling
+// logic and universeScanCache.ts for where its results are read from (the
+// new keyless GET /api/credit-spread-candidates/latest route).
+startDailyUniverseScan();
