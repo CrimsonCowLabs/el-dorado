@@ -25,6 +25,7 @@ import {
 import { mapWithConcurrency } from "../concurrency.js";
 import { requireApiKey } from "../auth.js";
 import { heldCreditSpreadPairs } from "./portfolio.js";
+import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 
 export const marketRouter = Router();
@@ -638,6 +639,19 @@ marketRouter.get("/credit-spread-candidates", requireApiKey, async (req, res) =>
   } catch (err) {
     fail(req, res, err);
   }
+});
+
+// Read-only companion to the live bulk-scan route above (issue #91): instead
+// of re-running the ~500-ticker scan on every request, this reads whatever
+// the daily scheduled scan (server/src/scheduler.ts) last wrote into the
+// shared cache entry (see universeScanCache.ts). A cheap local cache read
+// rather than a provider-hitting operation, so unlike the route above it
+// stays keyless, matching the rest of this router. Before the first
+// scheduled run has ever completed (e.g. right after a fresh server start),
+// readLatestUniverseScan() returns an empty "no scan yet" shape rather than
+// throwing or 404ing.
+marketRouter.get("/credit-spread-candidates/latest", (_req, res) => {
+  res.json(readLatestUniverseScan());
 });
 
 // ---- crypto ----
