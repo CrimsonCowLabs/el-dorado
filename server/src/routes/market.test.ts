@@ -300,6 +300,86 @@ describe("GET /history/:symbol cache TTL", () => {
   });
 });
 
+describe("GET /options/:symbol", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // ~45 days out (not a fixed calendar date) so the implied-vol solve always
+  // sees a plausible, in-range time-to-expiry regardless of when this runs.
+  const nearExpiry = new Date(Date.now() + 45 * 86_400_000).toISOString().slice(0, 10);
+
+  function mockOptionChainFetch() {
+    return vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api.nasdaq.com/api/autocomplete")) {
+        return Promise.resolve({ ok: true, json: async () => ({ data: [] }) });
+      }
+      if (url.includes("api.nasdaq.com/api/quote") && url.includes("option-chain")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            data: {
+              lastTrade: "$100.00",
+              table: {
+                rows: [
+                  {
+                    strike: "100.00",
+                    expiryDate: nearExpiry,
+                    c_Last: "10.00", c_Bid: "9.80", c_Ask: "10.20", c_Volume: "5", c_Openinterest: "50", c_colour: "",
+                    p_Last: "8.00", p_Bid: "7.80", p_Ask: "8.20", p_Volume: "3", p_Openinterest: "30", p_colour: "",
+                  },
+                ],
+              },
+            },
+          }),
+        });
+      }
+      if (url.includes("fred.stlouisfed.org")) {
+        return Promise.resolve({ ok: true, text: async () => "DATE,DGS3MO\n2024-01-01,5.25\n" });
+      }
+      return Promise.resolve({ ok: false, status: 404 });
+    });
+  }
+
+  it("annotates every call/put row with a locally computed delta", async () => {
+    vi.stubGlobal("fetch", mockOptionChainFetch());
+    const handler = getHandler("/options/:symbol");
+    const req = { params: { symbol: "DELTATEST" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        calls: [expect.objectContaining({ strike: 100, delta: expect.any(Number) })],
+        puts: [expect.objectContaining({ strike: 100, delta: expect.any(Number) })],
+      })
+    );
+    const [response] = (res.json as any).mock.calls[0];
+    expect(response.calls[0].delta).toBeGreaterThan(0);
+    expect(response.calls[0].delta).toBeLessThanOrEqual(1);
+    expect(response.puts[0].delta).toBeLessThan(0);
+    expect(response.puts[0].delta).toBeGreaterThanOrEqual(-1);
+  });
+
+  it("falls back to a default risk-free rate (still annotating delta) when FRED is unavailable", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("fred.stlouisfed.org")) return Promise.resolve({ ok: false, status: 503 });
+      return mockOptionChainFetch()(url);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const handler = getHandler("/options/:symbol");
+    const req = { params: { symbol: "DELTATESTNOFRED" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [response] = (res.json as any).mock.calls[0];
+    expect(response.calls[0].delta).not.toBeNull();
+    expect(typeof response.calls[0].delta).toBe("number");
+  });
+});
+
 describe("GET /crypto/orderbook/:symbol", () => {
   it("rejects a symbol outside the supported crypto whitelist with 400, before touching the network", async () => {
     const handler = getHandler("/crypto/orderbook/:symbol");

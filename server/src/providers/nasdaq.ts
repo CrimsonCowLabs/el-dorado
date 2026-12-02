@@ -219,6 +219,9 @@ export type NasdaqOptionRow = {
   volume: number | null;
   openInterest: number | null;
   inTheMoney: boolean;
+  // Filled in downstream by annotateChainWithDelta (see optionGreeks.ts) —
+  // Nasdaq's API doesn't return delta, so this starts null here.
+  delta: number | null;
 };
 
 export type NasdaqChain = {
@@ -252,11 +255,11 @@ export async function optionChain(symbol: string, expiry?: string): Promise<Nasd
     const strike = num(r.strike);
     calls.push({
       strike, lastPrice: num(r.c_Last), bid: num(r.c_Bid), ask: num(r.c_Ask),
-      volume: num(r.c_Volume), openInterest: num(r.c_Openinterest), inTheMoney: !!r.c_colour,
+      volume: num(r.c_Volume), openInterest: num(r.c_Openinterest), inTheMoney: !!r.c_colour, delta: null,
     });
     puts.push({
       strike, lastPrice: num(r.p_Last), bid: num(r.p_Bid), ask: num(r.p_Ask),
-      volume: num(r.p_Volume), openInterest: num(r.p_Openinterest), inTheMoney: !!r.p_colour,
+      volume: num(r.p_Volume), openInterest: num(r.p_Openinterest), inTheMoney: !!r.p_colour, delta: null,
     });
   }
 
