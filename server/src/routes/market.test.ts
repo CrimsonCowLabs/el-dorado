@@ -487,9 +487,17 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
 
     await handler(req, res, () => {});
 
+    // dateOut must never be requested from the provider at all. dateIn happens to
+    // be the mocked front-month expiration here, so it's served from the same
+    // front-chain fetch rather than a second request for that exact date (see the
+    // front-chain-reuse optimization in the route) -- assert on the response
+    // content instead of the exact provider call args for dateIn.
     const requestedExpiries = spy.mock.calls.map((c) => c[1]);
-    expect(requestedExpiries).toContain(dateIn);
     expect(requestedExpiries).not.toContain(dateOut);
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((c: any) => c.expiration === dateIn)).toBe(true);
   });
 
   it("excludes a candidate's whole expiration when the next known earnings date falls before it", async () => {
@@ -523,6 +531,42 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
 
     const [candidates] = (res.json as any).mock.calls[0];
     expect(candidates.length).toBeGreaterThan(0);
+  });
+
+  it("does not exclude on a stale next-earnings-date that's already in the past", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    mockOptionChain([dateIn], callsIn, putsIn);
+    // Earnings five days ago -- a stale "next" earnings date the provider hasn't
+    // rolled forward yet. It must not be treated as upcoming and block every
+    // future expiration.
+    mockEarnings(Math.floor((Date.now() - 5 * 86_400_000) / 1000));
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANSTALEEARN" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    const [candidates] = (res.json as any).mock.calls[0];
+    expect(candidates.length).toBeGreaterThan(0);
+  });
+
+  it("reuses the front-month chain instead of re-fetching when it's also a qualifying expiration", async () => {
+    stubFailingFetch();
+    const dateIn = futureDate(38);
+    const spy = mockOptionChain([dateIn], callsIn, putsIn);
+    mockEarnings(null);
+
+    const handler = getHandler("/options/:symbol/credit-spread-candidates");
+    const req = { params: { symbol: "CSCANREUSE" }, query: {} } as unknown as Request;
+    const res = fakeRes();
+
+    await handler(req, res, () => {});
+
+    // Exactly one provider call: the front-month fetch. Since dateIn is the same
+    // expiration as the front chain, it must be reused rather than fetched again.
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("skips (without throwing) an expiration whose returned chain doesn't match the requested expiry", async () => {
