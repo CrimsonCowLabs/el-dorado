@@ -6,7 +6,7 @@ import { apiGet, fmt, pctClass } from "../../lib/api";
 import { useTerminal } from "../../store/terminal";
 
 // Mirrors the Candidate shape routes/market.ts's GET
-// /api/market/credit-spread-candidates returns (issue #90): the same
+// /api/credit-spread-candidates returns (issue #90): the same
 // per-candidate shape the existing single-ticker
 // GET /options/:symbol/credit-spread-candidates already returns, aggregated
 // across the whole S&P 500 + Nasdaq 100 universe and filtered to exclude any
@@ -29,7 +29,7 @@ function variantLabel(longTargetDelta: number): string {
   return longTargetDelta === 0.13 ? "Wide (13Δ)" : "Narrow (8Δ)";
 }
 
-// Shape of GET /api/market/credit-spread-candidates/latest (issue #91): the
+// Shape of GET /api/credit-spread-candidates/latest (issue #91): the
 // daily scheduled scan's last result, read from the server's cache rather
 // than re-running the ~500-ticker scan on every page load. `lastError` is
 // set when the most recent scheduled attempt failed -- the candidates (and
@@ -58,7 +58,7 @@ export default function CreditSpreadScanWidget() {
   // on the server, not a live provider-hitting scan.
   const latest = useQuery({
     queryKey: ["credit-spread-candidates", "latest"],
-    queryFn: () => apiGet<LatestScan>("/api/market/credit-spread-candidates/latest"),
+    queryFn: () => apiGet<LatestScan>("/api/credit-spread-candidates/latest"),
     refetchInterval: 60_000,
   });
 
@@ -68,7 +68,7 @@ export default function CreditSpreadScanWidget() {
   // and provider-heavy to run automatically on mount or on an interval; this
   // is the on-demand live rescan, separate from the scheduled one above.
   const scan = useMutation({
-    mutationFn: () => apiGet<Candidate[]>("/api/market/credit-spread-candidates"),
+    mutationFn: () => apiGet<Candidate[]>("/api/credit-spread-candidates"),
     onSuccess: (data) => setResults(data),
   });
 

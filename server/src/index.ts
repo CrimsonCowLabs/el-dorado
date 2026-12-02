@@ -103,5 +103,5 @@ app.listen(PORT, HOST, () => {
 // open, so the dashboard panel reflects a scheduled run's results without
 // requiring a manual "Scan now" click. See scheduler.ts for the scheduling
 // logic and universeScanCache.ts for where its results are read from (the
-// new keyless GET /api/market/credit-spread-candidates/latest route).
+// new keyless GET /api/credit-spread-candidates/latest route).
 startDailyUniverseScan();
