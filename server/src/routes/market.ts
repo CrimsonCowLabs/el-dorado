@@ -455,26 +455,29 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol
 // lookup, instead of re-implementing it -- same reuse pattern as getQuotes above.
 export async function getOptionChain(symbol: string, expiry?: string): Promise<nasdaq.NasdaqChain> {
-  const chain = await cached(`options:${symbol}:${expiry ?? "front"}`, 60_000, () =>
-    withFallback([
-      ["nasdaq", () => nasdaq.optionChain(symbol, expiry)],
-      [
-        "yahoo",
-        async () => {
-          const y = await yahoo.options(symbol);
-          return {
-            symbol: y.symbol,
-            underlyingPrice: y.underlyingPrice,
-            expirationDates: y.expirationDates.map((d: number) => new Date(d * 1000).toISOString().slice(0, 10)),
-            selectedDate: y.selectedDate ? new Date(y.selectedDate * 1000).toISOString().slice(0, 10) : null,
-            calls: y.calls,
-            puts: y.puts,
-          };
-        },
-      ],
-    ])
-  );
-  const riskFreeRate = (await fred.riskFreeRate().catch(() => null)) ?? DEFAULT_RISK_FREE_RATE;
+  const [chain, fetchedRate] = await Promise.all([
+    cached(`options:${symbol}:${expiry ?? "front"}`, 60_000, () =>
+      withFallback([
+        ["nasdaq", () => nasdaq.optionChain(symbol, expiry)],
+        [
+          "yahoo",
+          async () => {
+            const y = await yahoo.options(symbol);
+            return {
+              symbol: y.symbol,
+              underlyingPrice: y.underlyingPrice,
+              expirationDates: y.expirationDates.map((d: number) => new Date(d * 1000).toISOString().slice(0, 10)),
+              selectedDate: y.selectedDate ? new Date(y.selectedDate * 1000).toISOString().slice(0, 10) : null,
+              calls: y.calls,
+              puts: y.puts,
+            };
+          },
+        ],
+      ])
+    ),
+    fred.riskFreeRate().catch(() => null),
+  ]);
+  const riskFreeRate = fetchedRate ?? DEFAULT_RISK_FREE_RATE;
   return annotateChainWithDelta(chain, riskFreeRate);
 }
 
