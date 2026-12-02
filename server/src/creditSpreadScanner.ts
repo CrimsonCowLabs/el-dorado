@@ -21,16 +21,31 @@ function utcMidnight(d: Date): number {
 }
 
 /**
+ * Days to expiration (calendar days, UTC-midnight-truncated) between `asOf`
+ * and `expirationDate` (a "YYYY-MM-DD" string). Pure and clock-injectable so
+ * it's unit-testable without mocking Date.now(). Returns `NaN` (rather than
+ * throwing) for an unparseable date -- callers that need a boolean should
+ * check `isNaN` explicitly or use `isWithinDteWindow` below.
+ *
+ * Exported so creditSpreadManagement.ts (issue #92) can reuse this exact
+ * date math for its own "final week" check instead of a second inline
+ * reimplementation of the same UTC-midnight day-difference logic.
+ */
+export function daysToExpiration(expirationDate: string, asOf: Date = new Date()): number {
+  const expiry = new Date(`${expirationDate}T00:00:00Z`);
+  if (isNaN(expiry.getTime())) return NaN;
+  return Math.round((utcMidnight(expiry) - utcMidnight(asOf)) / DAY_MS);
+}
+
+/**
  * Whether `expirationDate` (a "YYYY-MM-DD" string) falls between MIN_DTE and
  * MAX_DTE calendar days (inclusive) after `asOf`. Pure and clock-injectable
  * so it's unit-testable without mocking Date.now(). Returns `false` (rather
  * than throwing) for an unparseable date.
  */
 export function isWithinDteWindow(expirationDate: string, asOf: Date = new Date()): boolean {
-  const expiry = new Date(`${expirationDate}T00:00:00Z`);
-  if (isNaN(expiry.getTime())) return false;
-  const dte = Math.round((utcMidnight(expiry) - utcMidnight(asOf)) / DAY_MS);
-  return dte >= MIN_DTE && dte <= MAX_DTE;
+  const dte = daysToExpiration(expirationDate, asOf);
+  return !isNaN(dte) && dte >= MIN_DTE && dte <= MAX_DTE;
 }
 
 // ---- candidate scanning ----
