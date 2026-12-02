@@ -16,6 +16,7 @@ import * as finra from "../providers/finra.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as finnhub from "../providers/finnhub.js";
 import { annotateChainWithDelta } from "../optionGreeks.js";
+import { findCreditSpreadCandidates, isWithinDteWindow } from "../creditSpreadScanner.js";
 
 export const marketRouter = Router();
 
@@ -487,6 +488,62 @@ marketRouter.get("/options/:symbol", async (req, res) => {
   try {
     const data = await getOptionChain(symbol, expiry);
     res.json(data);
+  } catch (err) {
+    fail(req, res, err);
+  }
+});
+
+// ---- credit-spread candidate scanner (issue #89) ----
+// Same long cache TTL as /calendar's earningsCalendar() call, for the same
+// reason: a public, keyless, best-effort lookup we don't want to hammer.
+const EARNINGS_CACHE_TTL = 3_600_000;
+
+marketRouter.get("/options/:symbol/credit-spread-candidates", async (req, res) => {
+  const symbol = req.params.symbol.toUpperCase();
+  try {
+    const asOf = new Date();
+    const frontChain = await getOptionChain(symbol);
+    const qualifyingDates = frontChain.expirationDates.filter((d) => isWithinDteWindow(d, asOf));
+
+    const [chains, earnings] = await Promise.all([
+      Promise.all(
+        qualifyingDates.map(async (date) => {
+          const chain = await getOptionChain(symbol, date);
+          // Guards against the known yahoo-fallback gap where getOptionChain
+          // ignores the requested expiry and always returns front-month data
+          // (see getOptionChain's yahoo branch) -- looping over several
+          // target dates during a nasdaq outage would otherwise get the same
+          // (wrong) expiration back every time and silently mislabel it.
+          if (chain.selectedDate !== date) {
+            console.warn(
+              `[market] credit-spread-candidates: ${symbol} requested expiry ${date} but got ${chain.selectedDate}; skipping`
+            );
+            return null;
+          }
+          return chain;
+        })
+      ),
+      cached(`earnings:${symbol}`, EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol])),
+    ]);
+
+    const nextEarningsDate = earnings[0]?.nextEarningsDate ?? null;
+
+    const candidates = chains
+      .filter((c): c is nasdaq.NasdaqChain => c !== null)
+      .flatMap((chain) => {
+        const expiration = chain.selectedDate as string;
+        // Exclude the whole expiration when a known earnings date falls
+        // before it -- an unknown (null) next earnings date never excludes.
+        if (nextEarningsDate !== null) {
+          const expiryUnixSeconds = Math.floor(new Date(`${expiration}T00:00:00Z`).getTime() / 1000);
+          if (nextEarningsDate < expiryUnixSeconds) return [];
+        }
+        const calls = findCreditSpreadCandidates(chain.calls, "call", expiration);
+        const puts = findCreditSpreadCandidates(chain.puts, "put", expiration);
+        return [...calls, ...puts].map((c) => ({ symbol, ...c }));
+      });
+
+    res.json(candidates);
   } catch (err) {
     fail(req, res, err);
   }
