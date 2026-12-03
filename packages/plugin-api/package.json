@@ -1,0 +1,35 @@
+{
+  "name": "@openterminal/plugin-api",
+  "version": "1.0.0",
+  "description": "The OpenTerminal Plugin API: the version constant and types a plugin builds against, plus the config and version check the core's loaders share.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./loader": {
+      "types": "./loader.d.ts",
+      "default": "./loader.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "loader.js",
+    "loader.d.ts"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "peerDependencies": {
+    "@types/react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
+  }
+}

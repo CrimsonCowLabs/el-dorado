@@ -1,7 +1,12 @@
 {
   "name": "openterminal",
   "private": true,
-  "workspaces": ["server", "web"],
+  "workspaces": [
+    "packages/*",
+    "server",
+    "web",
+    "plugins/*"
+  ],
   "overrides": {
     "qs": "^6.16.0"
   },

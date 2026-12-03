@@ -1,0 +1,151 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { PLUGIN_API_VERSION } from "./index.js";
+import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig } from "./loader.js";
+
+describe("PLUGIN_API_VERSION", () => {
+  it("starts at 1.0.0", () => {
+    expect(PLUGIN_API_VERSION).toBe("1.0.0");
+  });
+});
+
+describe("parsePluginsConfig", () => {
+  it("treats a missing config as no plugins", () => {
+    expect(parsePluginsConfig(undefined, "openterminal.config.json")).toEqual({ plugins: [] });
+  });
+
+  it("accepts an empty plugins list", () => {
+    expect(parsePluginsConfig('{ "plugins": [] }', "openterminal.config.json")).toEqual({ plugins: [] });
+  });
+
+  it("treats an object without a plugins key as no plugins", () => {
+    expect(parsePluginsConfig("{}", "openterminal.config.json")).toEqual({ plugins: [] });
+  });
+
+  it("returns the listed package names in order", () => {
+    const text = JSON.stringify({ plugins: ["@openterminal/plugin-example", "openterminal-plugin-foo"] });
+    expect(parsePluginsConfig(text, "x.json")).toEqual({
+      plugins: ["@openterminal/plugin-example", "openterminal-plugin-foo"],
+    });
+  });
+
+  it("throws, naming the file, on JSON that doesn't parse", () => {
+    expect(() => parsePluginsConfig("{ plugins: [", "/repo/openterminal.config.json")).toThrow(
+      /\/repo\/openterminal\.config\.json.*not valid JSON/
+    );
+  });
+
+  it("throws when the top level isn't an object", () => {
+    expect(() => parsePluginsConfig("[]", "x.json")).toThrow(/x\.json.*must be a JSON object/);
+  });
+
+  it("throws when plugins isn't an array of package names", () => {
+    expect(() => parsePluginsConfig('{ "plugins": "foo" }', "x.json")).toThrow(/"plugins" must be an array/);
+    expect(() => parsePluginsConfig('{ "plugins": [1] }', "x.json")).toThrow(/"plugins\[0\]" must be an npm package name/);
+    expect(() => parsePluginsConfig('{ "plugins": ["Not A Name"] }', "x.json")).toThrow(/npm package name/);
+  });
+
+  it("throws on a package listed twice", () => {
+    expect(() => parsePluginsConfig('{ "plugins": ["a", "a"] }', "x.json")).toThrow(/"a" is listed more than once/);
+  });
+
+  // A typo like "plugin" would otherwise silently load nothing.
+  it("throws on an unknown top-level key", () => {
+    expect(() => parsePluginsConfig('{ "plugin": ["a"] }', "x.json")).toThrow(/unknown key "plugin"/);
+  });
+});
+
+describe("readPluginsConfig", () => {
+  const dir = mkdtempSync(join(tmpdir(), "openterminal-plugin-config-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("treats a missing file as no plugins", () => {
+    expect(readPluginsConfig(join(dir, "nope.json"))).toEqual({ plugins: [] });
+  });
+
+  it("reads and parses an existing file", () => {
+    const file = join(dir, "openterminal.config.json");
+    writeFileSync(file, JSON.stringify({ plugins: ["a"] }));
+    expect(readPluginsConfig(file)).toEqual({ plugins: ["a"] });
+  });
+});
+
+describe("checkPluginManifest", () => {
+  it("accepts a plugin targeting the core's major version", () => {
+    expect(checkPluginManifest("p", { openterminal: { id: "example", pluginApi: 1 } })).toEqual({ ok: true, id: "example" });
+  });
+
+  it("refuses a mismatched major with one line naming the plugin and both versions", () => {
+    const result = checkPluginManifest("@acme/plugin-x", { openterminal: { id: "x", pluginApi: 2 } });
+    expect(result).toEqual({
+      ok: false,
+      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.0.0',
+    });
+  });
+
+  it("refuses a plugin with no pluginApi declaration, naming the core's version", () => {
+    const result = checkPluginManifest("p", { name: "p" });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/^\[plugins\] Skipping plugin "p": /);
+    expect(result.message).toMatch(/does not declare .*openterminal\.pluginApi/);
+    expect(result.message).toContain("pluginApi 1.0.0");
+    expect(result.message).not.toContain("\n");
+  });
+
+  it("refuses a pluginApi that isn't a whole major version number", () => {
+    for (const pluginApi of ["1", 1.5, -1, null]) {
+      const result = checkPluginManifest("p", { openterminal: { id: "x", pluginApi } });
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  it("refuses a missing or unusable id, since it becomes the route prefix", () => {
+    expect(checkPluginManifest("p", { openterminal: { pluginApi: 1 } }).ok).toBe(false);
+    expect(checkPluginManifest("p", { openterminal: { id: "../x", pluginApi: 1 } }).ok).toBe(false);
+    expect(checkPluginManifest("p", { openterminal: { id: "Has Caps", pluginApi: 1 } }).ok).toBe(false);
+  });
+});
+
+describe("planPlugins", () => {
+  const packages = {
+    good: { name: "good", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js", "./web": "./w.js" } },
+    webOnly: { name: "webOnly", openterminal: { id: "web-only", pluginApi: 1 }, exports: { "./web": "./w.js" } },
+    future: { name: "future", openterminal: { id: "future", pluginApi: 2 }, exports: { "./server": "./s.js" } },
+    sameId: { name: "sameId", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js" } },
+  };
+  /** @param {string} name */
+  const read = (name) => /** @type {Record<string, unknown>} */ (packages)[name] ?? null;
+
+  it("accepts compatible plugins in config order, noting which entries each has", () => {
+    expect(planPlugins(["good", "webOnly"], read)).toEqual({
+      accepted: [
+        { name: "good", id: "good", hasServer: true, hasWeb: true },
+        { name: "webOnly", id: "web-only", hasServer: false, hasWeb: true },
+      ],
+      skipped: [],
+    });
+  });
+
+  it("skips a mismatched plugin with one line and keeps the rest", () => {
+    const plan = planPlugins(["future", "good"], read);
+    expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
+    expect(plan.skipped).toEqual([
+      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.0.0' },
+    ]);
+  });
+
+  it("skips a package that isn't installed", () => {
+    const plan = planPlugins(["missing"], read);
+    expect(plan.accepted).toEqual([]);
+    expect(plan.skipped[0].message).toMatch(/^\[plugins\] Skipping plugin "missing": .*not installed/);
+  });
+
+  it("skips a second plugin claiming an id that's already taken", () => {
+    const plan = planPlugins(["good", "sameId"], read);
+    expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
+    expect(plan.skipped[0].message).toMatch(/"sameId": its id "good" is already used by "good"/);
+  });
+});
