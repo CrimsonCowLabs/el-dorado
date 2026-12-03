@@ -1,0 +1,78 @@
+---
+status: accepted
+---
+
+# Price Bars live in their own SQLite file behind a narrow store interface, not in DuckDB
+
+Epic #156 makes **Price Bars** durable: the price-history service (`server/src/priceHistory.ts`, #157) will serve a Chart Window as a slice of stored bars instead of refetching a provider series every time the user switches windows (#158 is the first slice). That needs a storage engine for roughly 600 universe symbols × full daily history (about 6M rows), plus intraday Bar Intervals for a few symbols. The candidates were **SQLite**, which the server already uses through better-sqlite3 for `terminal.db` and `cache.db`, and **DuckDB**, a columnar engine built for analytics. We chose SQLite, in a new file of its own, behind a small synchronous store interface. The workload is dominated by one-symbol chart reads and small appends, and SQLite is 10–1000× faster at those. DuckDB only wins the cross-universe scans, and those can be served well enough from SQLite by reading per symbol. DuckDB would also add about 97 MB of native library to the image and about 6× the memory.
+
+## Benchmark
+
+The script is `server/scripts/bench-price-bars.mjs`; its header explains how to re-run it, including how to add DuckDB from a throwaway folder (DuckDB is not a dependency of this repo). It writes the same seeded synthetic data to each engine: 600 symbols × 10,000 daily bars, plus 20 symbols with 5m (60 sessions), 15m (60 sessions) and 1h (500 sessions) bars, for 6,194,800 rows. Both engines get the same table: `price_bars(symbol, interval, time, open, high, low, close, volume)` with primary key `(symbol, interval, time)`; in SQLite it is `WITHOUT ROWID`, in WAL mode with `synchronous = NORMAL`, the same as `cache.db`. Each engine runs in its own child process.
+
+Run on 2026-12-03: Node v22.23.1, Linux 7.0.0-43-generic, 12th Gen Intel i7-1260P (16 threads), 15 GiB RAM, NVMe SSD. better-sqlite3 13.0.3 (SQLite), @duckdb/node-api 2.0.1-r.1 (DuckDB). Times are p50 / p95.
+
+| Operation | SQLite | DuckDB |
+|---|---|---|
+| Bulk load 6.19M rows | 12.3 s | 10.6 s |
+| File size after load / after the run below | 410 / 410 MB | 588 / 967 MB |
+| Peak RSS of the benchmark process | 147 MB | 874 MB |
+| Chart read: one symbol, 1d, last 365 days (365 rows) ×2000 | 0.104 / 0.125 ms | 1.41 / 2.41 ms |
+| Chart read: one symbol, 1d, full history (9,999 rows) ×300 | 2.93 / 4.83 ms | 4.95 / 6.78 ms |
+| Chart read: one symbol, 5m, last session (78 rows) ×2000 | 0.023 / 0.028 ms | 1.14 / 1.92 ms |
+| Latest stored bar time ×2000 | 0.002 / 0.005 ms | 0.99 / 1.32 ms |
+| Upsert 3 bars in one transaction (rewrite today's bar, add two) ×1000 | 0.011 / 0.014 ms | 21.97 / 24.74 ms |
+| Scan: last 20 closes for every symbol, one SQL window query | 386 / 390 ms | 22.0 / 39.2 ms |
+| Scan: same, as 600 per-symbol `ORDER BY time DESC LIMIT 20` reads | 6.4 / 8.3 ms | — |
+| Scan: close above 200-day SMA, one SQL window query | 402 / 407 ms | 13.0 / 13.9 ms |
+| Scan: same, as 600 per-symbol 200-close reads plus a JS average | 27.8 / 28.4 ms | — |
+| Scan: min/max/avg/sum over all ~6M daily rows, grouped by symbol | 733 / 741 ms | 16.2 / 18.2 ms |
+
+How to read it:
+
+- **Chart reads and appends, the primary workload, favour SQLite by a wide margin.** A 1Y slice is about 0.1 ms in SQLite and 1.4 ms in DuckDB. An upsert of a few bars is 0.01 ms against 22 ms, because each small DuckDB commit pays for its write-ahead log and its primary-key index.
+- **DuckDB wins the cross-universe scans, as expected, by 18–45× when both engines run the same SQL.** But the screener-style scans don't need to be one SQL query: reading the last N bars for each of the 600 symbols through the primary key takes SQLite 6–28 ms, which is as fast as DuckDB or faster. Only a scan over *all* of history (the last row) has no per-symbol shortcut, and there SQLite takes about 0.7 s.
+- **DuckDB's file grew from 588 MB to 967 MB** over 1,000 small upserts and a checkpoint. Frequent small writes are the pattern this store will see all day.
+
+## Constraints weighed
+
+- **Image size and native dependencies.** better-sqlite3 is already in the production image (its linux-x64 binary is 2.2 MB; the installed package is 27 MB because it ships prebuilds for every platform and the SQLite source). `@duckdb/node-api` would add about 97 MB unpacked on linux-x64 (`libduckdb.so` 96.5 MB, plus a 0.5 MB addon and 1.9 MB of JS), measured with `du` after `npm install` in a throwaway folder. It ships one prebuilt package per platform, so `node:22-slim` (glibc) is covered.
+- **Synchronous vs asynchronous API.** better-sqlite3 is synchronous, like `db.ts` and `cachePersistence.ts`. `@duckdb/node-api` is promise-only. `getHistory` is already async, so DuckDB wouldn't break the service, but every store call and test would become async for no benefit to this workload. A synchronous call blocks the event loop. That's fine at 0.1–5 ms per chart read, but it is why a full-history scan (about 0.7 s) must not run in the request path on SQLite. See the switch triggers below.
+- **File locking.** SQLite in WAL mode allows one writer and many readers, including readers in other processes (the `sqlite3` CLI, a second dev server during a `tsx watch` restart). DuckDB takes an exclusive lock on its file for any read-write process, so a second process can't even open it to read.
+- **Safe reset.** Both engines keep the whole store in one file plus a WAL. A file of its own makes deleting it a cache reset, just as deleting `cache.db` is today.
+- **Where the bars live.** They get a file of their own, `DATA_DIR/price-bars.db`, not `terminal.db` or `cache.db`. `terminal.db` holds user data (Transactions, Memory Entries, the Audit Log) that must never be reset with market data, and bulk loads shouldn't hold its write lock. `cache.db` is a JSON key-value store that prunes itself to 10,000 rows and 7 days on open, which would evict whole bar series.
+
+## Considered options
+
+- **DuckDB as the store.** Rejected for the numbers and constraints above: it is slower on the hot path, larger, async-only, exclusively locked, and its file bloats under small writes. Its one advantage is analytics the app doesn't run yet.
+- **SQLite for the store, with DuckDB attached read-only for analytics** (DuckDB's `sqlite` extension can query a SQLite file in place). This keeps the write path on SQLite and adds columnar scans only if they're needed. It isn't needed today, so it is the first thing to try if a switch trigger fires, not something to build now.
+- **Bars in `terminal.db` or `cache.db`.** Rejected; see "Where the bars live".
+
+## The store interface
+
+The price-history service owns the Chart Window → Bar Interval mapping, the provider fallback, and freshness. The store only knows bars. It is synchronous and works in UTC epoch seconds, the same `time` unit the existing `Candle` type uses:
+
+```ts
+type BarInterval = "5m" | "15m" | "1h" | "1d" | "1wk" | "1mo";
+type PriceBar = { time: number; open: number; high: number; low: number; close: number; volume: number }; // = Candle
+
+interface PriceBarStore {
+  /** Stored bars for one symbol and interval with from <= time < to, oldest first; [] if none. */
+  getBars(symbol: string, interval: BarInterval, from: number, to: number): PriceBar[];
+  /** Insert or replace bars by (symbol, interval, time), all in one transaction.
+   * Replacing is what lets today's still-forming bar be rewritten. */
+  upsertBars(symbol: string, interval: BarInterval, bars: PriceBar[]): void;
+  /** Time of the newest stored bar for this symbol and interval, or null if none. */
+  latestBarTime(symbol: string, interval: BarInterval): number | null;
+  close(): void;
+}
+```
+
+`getHistory(symbol, window)` maps the window to a Bar Interval and a start time, calls `getBars`, and falls through to the providers on a miss or when the stored series is stale. It saves what it fetched with `upsertBars`. Incremental refresh later asks `latestBarTime` and fetches only bars after it. Symbols are stored upper-cased, the same way `getHistory` normalizes them today. Deleting `price-bars.db` must always leave a valid, empty store.
+
+## Consequences
+
+- #158 adds `price-bars.db` and a better-sqlite3 implementation of `PriceBarStore`, opened next to `cache.db` in `server/src/index.ts`. No new dependency.
+- Whole-history, cross-universe queries are slow on SQLite (about 0.7 s for 6M rows) and block the event loop while they run. Screeners should read the last N bars per symbol, which is fast. Anything that really needs all of history should run off the request path, for example in the scheduler.
+- #158's freshness rule ("stored series older than the history TTL") depends on when the series was *fetched*, which `latestBarTime` can't tell on weekends and holidays. If #158 needs it, it adds a fetched-at record per (symbol, interval) to the same file, rather than widening `getBars`.
+- **What would trigger a switch.** Revisit this ADR if a cross-universe analytic over full history (or over more than a few hundred bars per symbol) becomes a user-facing, request-path feature with a latency budget that per-symbol reads can't meet, or if the universe or history grows by about 10× so that per-symbol loops stop being fast. The first step is then DuckDB attached read-only to `price-bars.db` for those queries, keeping writes on SQLite. Moving the store wholesale is the second step, and it touches only the `PriceBarStore` implementation.

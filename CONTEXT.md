@@ -59,3 +59,15 @@ The generic surface a Plugin builds against: registries for widgets, AI tools an
 **License Key**:
 The bearer token for a paid Plugin's hosted API, read only from the `OPENTERMINAL_LICENSE_KEY` env var on the server. The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is not implemented yet (#146).
 _Avoid_: "API key" — that's `API_KEY`, the core's own key for its non-public routes, which is unrelated.
+
+**Price Bar**:
+One OHLCV bar (open, high, low, close, volume) for one symbol at one Bar Interval, keyed by that bar's start time. Price Bars are history and are kept durably, so a stored series can be sliced again for another Chart Window without refetching it; the newest bar of a series may still be forming and is rewritten until its interval closes. It differs from the quote cache, which holds only each symbol's latest quote (a single current price with day stats, not a bar) for about a second and keeps it past a restart only as a stale fallback. Decided in ADR-0009.
+_Avoid_: "candle" in prose (`Candle` is the existing code type for one), "quote"
+
+**Bar Interval**:
+The time span one Price Bar covers: 5m, 15m, 1h, 1d, 1wk or 1mo. A series of Price Bars is stored and fetched at one Bar Interval, so symbol, Bar Interval and bar time together identify a Price Bar. It differs from the quote cache, which has no interval at all, since a quote is one point in time rather than a span. Cache TTLs (about a second for a quote, seconds for a chart) are freshness settings, not Bar Intervals.
+_Avoid_: "resolution", "timeframe", "range"
+
+**Chart Window**:
+The user-facing span a chart shows: 1D, 5D, 1M, 6M, YTD, 1Y, 5Y or MAX. Each Chart Window maps to one Bar Interval (1D at 5m, 5D at 15m, 1M at 1h, 6M/YTD/1Y at 1d, 5Y at 1wk, MAX at 1mo), so several Chart Windows can be slices of the same stored series. It is a view, never stored. The quote cache knows nothing about Chart Windows; the price-history service's short-lived per-window cache does, but a Chart Window is still not a storage key for Price Bars.
+_Avoid_: "range" (the chart route's `range` query parameter carries a Chart Window), "period"
