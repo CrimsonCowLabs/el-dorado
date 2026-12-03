@@ -54,10 +54,19 @@ function release(): void {
   waiters.shift()?.();
 }
 
+// Once the whole UA pool has drawn 403s, the block is on this IP, not a UA
+// string. Back off (30s, 60s, ... capped at 5m) instead of re-probing on every
+// poll, which only prolongs the block and burns a full UA-rotation per call.
+let cooldownUntil = 0;
+let consecutive403s = 0;
+
 async function nfetch(url: string): Promise<any> {
   // Bounded by the UA pool size: each pass either returns, throws, or rotates
   // to a not-yet-tried UA and loops, so this can run at most uaOrder.length times.
   for (;;) {
+    if (Date.now() < cooldownUntil) {
+      throw new Error("nasdaq blocked (cooling down after 403s)");
+    }
     // Captured before the request so a concurrent rotation (several in-flight
     // requests can 403 off the same blocked UA at once, since MAX_CONCURRENT
     // allows multiple requests in flight, including the two quote() fires per
@@ -79,9 +88,12 @@ async function nfetch(url: string): Promise<any> {
           // just retry with whatever UA is now current. Only rotate when
           // this request is the first to see that `usedUA` is blocked.
           if (UA !== usedUA || rotateUserAgent()) continue;
+          consecutive403s++;
+          cooldownUntil = Date.now() + Math.min(30_000 * consecutive403s, 5 * 60_000);
         }
         throw new Error(`nasdaq ${res.status} for ${url}`);
       }
+      consecutive403s = 0;
       const json = await res.json();
       if (!json?.data) throw new Error(`nasdaq: no data in response for ${url}`);
       return json.data;

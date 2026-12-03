@@ -38,17 +38,23 @@ export async function tracked<T>(provider: string, fn: () => Promise<T>): Promis
   }
 }
 
-/** Try each provider in order; return the first success. */
+/**
+ * Try each provider in order; return the first success. When every provider
+ * fails, the thrown error names each one's failure: logging only the last
+ * provider's error hid which upstream was actually the problem (e.g. Yahoo
+ * cooling down behind a "finnhub 403" log line).
+ */
 export async function withFallback<T>(attempts: Array<[string, () => Promise<T>]>): Promise<T> {
-  let lastErr: unknown = new Error("no providers configured");
+  if (attempts.length === 0) throw new Error("no providers configured");
+  const errors: string[] = [];
   for (const [name, fn] of attempts) {
     try {
       return await tracked(name, fn);
     } catch (err) {
-      lastErr = err;
+      errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  throw lastErr;
+  throw new Error(errors.join(" | "));
 }
 
 export function allStats(): ProviderStats[] {

@@ -111,8 +111,16 @@ const MIN_SPACING_MS = 150;
 let active = 0;
 let nextSlotAt = 0;
 const waiters: Array<() => void> = [];
-let cooldownUntil = 0;
-let consecutive429s = 0;
+// Cooldown state is tracked per endpoint bucket, not per provider: Yahoo
+// throttles its crumb-gated v7 endpoints (quote, options) far harder than the
+// keyless v8 chart endpoint. With one shared cooldown, a 429 from polling
+// /options or /quotes locked every chart out for up to 5 minutes even while
+// the chart endpoint was answering 200 for the same IP.
+type Bucket = "crumb" | "public";
+const cooldown: Record<Bucket, { until: number; consecutive429s: number }> = {
+  crumb: { until: 0, consecutive429s: 0 },
+  public: { until: 0, consecutive429s: 0 },
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -136,8 +144,9 @@ function release(): void {
 async function yfetch(url: string, withCrumb = false): Promise<any> {
   // Bounded by the UA pool size: each pass either returns, throws, or rotates
   // to a not-yet-tried UA and loops, so this can run at most uaOrder.length times.
+  const cd = cooldown[withCrumb ? "crumb" : "public"];
   for (;;) {
-    if (Date.now() < cooldownUntil) {
+    if (Date.now() < cd.until) {
       throw new Error("yahoo rate-limited (cooling down)");
     }
     const headers: Record<string, string> = { "User-Agent": UA, Accept: "application/json" };
@@ -153,16 +162,16 @@ async function yfetch(url: string, withCrumb = false): Promise<any> {
       if (!res.ok) {
         if (res.status === 429) {
           if (rotateUserAgent()) {
-            consecutive429s = 0;
+            cd.consecutive429s = 0;
             continue; // retry immediately with the freshly-rotated UA
           }
-          consecutive429s++;
-          cooldownUntil = Date.now() + Math.min(30_000 * consecutive429s, 5 * 60_000);
+          cd.consecutive429s++;
+          cd.until = Date.now() + Math.min(30_000 * cd.consecutive429s, 5 * 60_000);
         }
         if (withCrumb && (res.status === 401 || res.status === 403)) session = null;
         throw new Error(`yahoo ${res.status} for ${url}`);
       }
-      consecutive429s = 0;
+      cd.consecutive429s = 0;
       return res.json();
     } finally {
       release();
