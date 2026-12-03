@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "postinstall": "node scripts/generate-plugin-entries.mjs",
+    "predev": "node scripts/generate-plugin-entries.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/generate-plugin-entries.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "pretest": "node scripts/generate-plugin-entries.mjs",
     "test": "vitest run"
   },
   "dependencies": {

@@ -1,0 +1,94 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { generateWebPlugins } from "./generate-plugin-entries.mjs";
+
+// The generator is the web half of the plugin loader: at build time it reads the plugins
+// config, refuses incompatible plugins (so their code never enters the bundle) and writes
+// the module that imports every accepted plugin's web entry.
+let dir: string;
+
+function installPackage(name: string, pkg: Record<string, unknown>) {
+  const pkgDir = join(dir, "node_modules", name);
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name, ...pkg }));
+}
+
+function run(config: unknown) {
+  const configPath = join(dir, "openterminal.config.json");
+  if (config !== undefined) writeFileSync(configPath, typeof config === "string" ? config : JSON.stringify(config));
+  const log = vi.fn<(line: string) => void>();
+  const result = generateWebPlugins({ configPath, outDir: join(dir, "generated"), fromDir: dir, log });
+  const module = readFileSync(join(dir, "generated", "webPlugins.ts"), "utf8");
+  const transpile = JSON.parse(readFileSync(join(dir, "generated", "webPlugins.json"), "utf8")).transpilePackages;
+  return { result, log, module, transpile };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "openterminal-webplugins-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("generateWebPlugins", () => {
+  it("with no config file, writes a module that lists no plugins and imports nothing", () => {
+    const { module, log, transpile } = run(undefined);
+    expect(module).toContain("export const webPlugins: GeneratedWebPlugin[] = [];");
+    expect(module).not.toMatch(/^import (?!type)/m);
+    expect(transpile).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("with an empty plugins list, writes the same empty module", () => {
+    const empty = run(undefined).module;
+    expect(run({ plugins: [] }).module).toBe(empty);
+  });
+
+  it("imports each compatible plugin's web entry, in config order", () => {
+    installPackage("@acme/one", { openterminal: { id: "one", pluginApi: 1 }, exports: { "./web": "./web.js" } });
+    installPackage("two", { openterminal: { id: "two", pluginApi: 1 }, exports: { "./web": "./web.js", "./server": "./s.js" } });
+    const { module, log, transpile } = run({ plugins: ["@acme/one", "two"] });
+
+    expect(module).toContain('import entry0 from "@acme/one/web";');
+    expect(module).toContain('import entry1 from "two/web";');
+    expect(module).toContain('{ name: "@acme/one", id: "one", entry: entry0 },');
+    expect(module).toContain('{ name: "two", id: "two", entry: entry1 },');
+    expect(transpile).toEqual(["@acme/one", "two"]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("skips a plugin built for another pluginApi major with one log line, leaving it out of the bundle", () => {
+    installPackage("future", { openterminal: { id: "future", pluginApi: 2 }, exports: { "./web": "./web.js" } });
+    installPackage("ok", { openterminal: { id: "ok", pluginApi: 1 }, exports: { "./web": "./web.js" } });
+    const { module, log } = run({ plugins: ["future", "ok"] });
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.0.0');
+    expect(module).not.toContain("future");
+    expect(module).toContain('"ok/web"');
+  });
+
+  it("skips a plugin that doesn't declare its pluginApi major", () => {
+    installPackage("undeclared", { exports: { "./web": "./web.js" } });
+    const { module, log } = run({ plugins: ["undeclared"] });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(module).not.toContain("undeclared/web");
+  });
+
+  it("imports nothing for a server-only plugin", () => {
+    installPackage("serveronly", { openterminal: { id: "serveronly", pluginApi: 1 }, exports: { "./server": "./s.js" } });
+    const { module, log } = run({ plugins: ["serveronly"] });
+    expect(module).not.toContain("serveronly");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("throws on a malformed config so the build stops loudly", () => {
+    expect(() => run("{ not json")).toThrow(/openterminal\.config\.json is not valid JSON/);
+  });
+
+  // Rewriting an identical file would make `next dev` see a change and reload for nothing.
+  it("doesn't rewrite the module when nothing changed", () => {
+    expect(run({ plugins: [] }).result.changed).toBe(true);
+    expect(run({ plugins: [] }).result.changed).toBe(false);
+  });
+});
