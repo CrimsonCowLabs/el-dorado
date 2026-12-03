@@ -30,3 +30,111 @@ describe("etrade client", () => {
     }
   });
 });
+
+describe("getPortfolio", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.ETRADE_CONSUMER_KEY;
+    delete process.env.ETRADE_CONSUMER_SECRET;
+  });
+
+  function jsonResponse(body: unknown): Response {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    } as unknown as Response;
+  }
+
+  it("normalizes a single-page response whose Position comes back as a bare object (not an array) into a one-element array", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        PortfolioResponse: {
+          AccountPortfolio: {
+            totalPages: 1,
+            Position: {
+              Product: { symbol: "AAPL" },
+              quantity: 10,
+              pricePaid: 150.5,
+              marketValue: 1800,
+              totalGain: 300,
+              totalGainPct: 20,
+            },
+          },
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const positions = await getPortfolio("at", "ats", "key-1");
+
+    expect(positions).toEqual([
+      { symbol: "AAPL", quantity: 10, pricePaid: 150.5, marketValue: 1800, totalGain: 300, totalGainPct: 20 },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("accumulates positions across every page a multi-page response claims", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn((url: string) => {
+      const pageNumber = new URL(url).searchParams.get("pageNumber") ?? "1";
+      return Promise.resolve(
+        jsonResponse({
+          PortfolioResponse: {
+            AccountPortfolio: {
+              totalPages: 3,
+              Position: [
+                {
+                  Product: { symbol: `SYM${pageNumber}A` },
+                  quantity: 1,
+                  pricePaid: 1,
+                  marketValue: 1,
+                },
+                {
+                  Product: { symbol: `SYM${pageNumber}B` },
+                  quantity: 2,
+                  pricePaid: 2,
+                  marketValue: 2,
+                },
+              ],
+            },
+          },
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const positions = await getPortfolio("at", "ats", "key-1");
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(positions.map((p) => p.symbol)).toEqual(["SYM1A", "SYM1B", "SYM2A", "SYM2B", "SYM3A", "SYM3B"]);
+  });
+
+  it("stops after a hard cap of 10 pages even when the response always claims more pages remain", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        PortfolioResponse: {
+          AccountPortfolio: {
+            totalPages: 999,
+            Position: { Product: { symbol: "AAPL" }, quantity: 1, pricePaid: 1, marketValue: 1 },
+          },
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const positions = await getPortfolio("at", "ats", "key-1");
+
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(10);
+    expect(positions.length).toBeLessThanOrEqual(10);
+  });
+});

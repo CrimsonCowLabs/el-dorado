@@ -7,21 +7,39 @@ import type { Request, Response } from "express";
 // Route-level tests mock etrade/client.ts (the thin fetch-wrapping module), not raw
 // fetch -- per this issue's brief, following portfolio.test.ts's own vi.mock pattern
 // for isolating a route file to the one seam it actually exercises.
-const { getRequestTokenMock, getAccessTokenMock, listAccountsMock, revokeAccessTokenMock, buildAuthorizeUrlMock } = vi.hoisted(
-  () => ({
+const {
+  getRequestTokenMock,
+  getAccessTokenMock,
+  listAccountsMock,
+  revokeAccessTokenMock,
+  buildAuthorizeUrlMock,
+  getPortfolioMock,
+  EtradeApiErrorMock,
+} = vi.hoisted(() => {
+  class EtradeApiErrorMock extends Error {
+    constructor(readonly status: number, message: string) {
+      super(message);
+      this.name = "EtradeApiError";
+    }
+  }
+  return {
     getRequestTokenMock: vi.fn(),
     getAccessTokenMock: vi.fn(),
     listAccountsMock: vi.fn(),
     revokeAccessTokenMock: vi.fn(),
     buildAuthorizeUrlMock: vi.fn((token: string) => `https://us.etrade.com/e/t/etws/authorize?key=ck&token=${token}`),
-  })
-);
+    getPortfolioMock: vi.fn(),
+    EtradeApiErrorMock,
+  };
+});
 vi.mock("../etrade/client.js", () => ({
   getRequestToken: getRequestTokenMock,
   getAccessToken: getAccessTokenMock,
   listAccounts: listAccountsMock,
   revokeAccessToken: revokeAccessTokenMock,
   buildAuthorizeUrl: buildAuthorizeUrlMock,
+  getPortfolio: getPortfolioMock,
+  EtradeApiError: EtradeApiErrorMock,
 }));
 
 // db.ts reads DATA_DIR at import time and opens a real sqlite file there, so point it
@@ -313,5 +331,99 @@ describe("POST /disconnect", () => {
     expect(body(res)).toEqual({ connected: false });
     const row = db.prepare("SELECT * FROM brokerage_links WHERE provider = 'etrade'").get();
     expect(row).toBeUndefined();
+  });
+});
+
+describe("GET /positions", () => {
+  it("short-circuits to not_connected without ever calling getPortfolio", async () => {
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "not_connected" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits to pending without ever calling getPortfolio", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, request_token, request_token_secret, updated_at) VALUES ('etrade', 'pending', 'rt', 'rts', datetime('now'))"
+    ).run();
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "pending" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits to expired (past the daily ET expiry) without ever calling getPortfolio", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', '2020-01-01 12:00:00')"
+    ).run();
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "expired" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the positions array for a successful connected call", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    const positions = [{ symbol: "AAPL", quantity: 10, pricePaid: 150, marketValue: 1800, totalGain: 300, totalGainPct: 20 }];
+    getPortfolioMock.mockResolvedValue(positions);
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(getPortfolioMock).toHaveBeenCalledWith("at", "ats", "abc123");
+    expect(body(res)).toEqual({ configured: true, status: "connected", accountIdKey: "abc123", positions });
+  });
+
+  it("maps a 401 EtradeApiError from getPortfolio to {configured, status: 'expired'}, not a 502", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new EtradeApiErrorMock(401, "unauthorized"));
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(res.status).not.toHaveBeenCalledWith(502);
+    expect(body(res)).toEqual({ configured: true, status: "expired" });
+  });
+
+  it("502s with an error field for any other thrown error", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new Error("boom"));
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(body(res).error).toMatch(/Failed to load E\*TRADE positions/);
+  });
+
+  it("502s with an error field for a non-401 EtradeApiError too", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new EtradeApiErrorMock(500, "server error"));
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
   });
 });
