@@ -580,6 +580,78 @@ const EARNINGS_CACHE_TTL = 3_600_000;
 
 export type Candidate = CreditSpreadCandidate & { symbol: string };
 
+/** Resolves one symbol's earnings, in the per-symbol `earnings:${symbol}` cache's shape. */
+export type EarningsLookup = (symbol: string) => Promise<tradingview.EarningsInfo[]>;
+
+const earningsCacheKey = (symbol: string) => `earnings:${symbol}`;
+
+/** One TradingView request per uncached symbol -- the single-symbol route's lookup. */
+const lookupEarningsOneByOne: EarningsLookup = (symbol) =>
+  cached(earningsCacheKey(symbol), EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol]));
+
+// Symbols per TradingView earnings request in the universe scan (issue #127).
+// earningsCalendar queries each symbol under three exchange prefixes, so a
+// chunk of 100 is a 300-ticker scanner request -- the size the issue asked for,
+// turning a ~500-ticker universe into 5 requests while keeping each request
+// (and what one failed request costs) modest.
+const EARNINGS_CHUNK_SIZE = 100;
+
+/**
+ * Looks up earnings for every ticker in `tickers` up front, in chunked
+ * TradingView requests (issue #127) instead of one request per ticker, and
+ * returns a lookup over the results. Tickers already in the per-symbol
+ * earnings cache aren't re-requested; every fetched result is written back to
+ * that cache, so later single-symbol lookups are cache hits. A symbol missing
+ * from a successful response has no known upcoming earnings (nulls), as in
+ * earningsCalendar itself.
+ *
+ * A failed chunk doesn't fail the scan: its tickers fall back to their
+ * last-known (stale) cached value if there is one, and otherwise their lookup
+ * rejects -- so scanSymbolForCandidates rejects and scanUniverse skips that
+ * ticker, exactly as a failed per-ticker lookup did before batching.
+ */
+export async function lookupUniverseEarnings(tickers: string[]): Promise<EarningsLookup> {
+  const found = new Map<string, tradingview.EarningsInfo[]>();
+  const failed = new Map<string, unknown>();
+  const uncached: string[] = [];
+  for (const symbol of new Set(tickers)) {
+    const hit = cacheGet<tradingview.EarningsInfo[]>(earningsCacheKey(symbol));
+    if (hit !== undefined) found.set(symbol, hit);
+    else uncached.push(symbol);
+  }
+
+  for (let i = 0; i < uncached.length; i += EARNINGS_CHUNK_SIZE) {
+    const chunk = uncached.slice(i, i + EARNINGS_CHUNK_SIZE);
+    try {
+      const results = await tradingview.earningsCalendar(chunk);
+      const bySymbol = new Map(results.map((r) => [r.symbol, r]));
+      for (const symbol of chunk) {
+        const info = bySymbol.get(symbol) ?? { symbol, nextEarningsDate: null, lastEarningsDate: null, epsForecast: null };
+        cacheStore(earningsCacheKey(symbol), [info], EARNINGS_CACHE_TTL);
+        found.set(symbol, [info]);
+      }
+    } catch (err) {
+      console.warn(
+        `[market] credit-spread-candidates (bulk): earnings lookup failed for ${chunk.length} tickers (${chunk[0]}..${chunk[chunk.length - 1]})`,
+        err instanceof Error ? err.message : err
+      );
+      for (const symbol of chunk) {
+        const stale = staleGet<tradingview.EarningsInfo[]>(earningsCacheKey(symbol));
+        if (stale !== undefined) found.set(symbol, stale);
+        else failed.set(symbol, err);
+      }
+    }
+  }
+
+  return async (symbol) => {
+    const info = found.get(symbol);
+    if (info !== undefined) return info;
+    if (failed.has(symbol)) throw failed.get(symbol);
+    // Not part of the batch: look it up on its own.
+    return lookupEarningsOneByOne(symbol);
+  };
+}
+
 /**
  * Scans one symbol for credit-spread candidates across every qualifying
  * (30-45 DTE) expiration: fetches the front chain + earnings concurrently,
@@ -589,17 +661,20 @@ export type Candidate = CreditSpreadCandidate & { symbol: string };
  * date, then calls findCreditSpreadCandidates for calls and puts per
  * expiration. Exported (issue #90) so both the single-ticker route below and
  * the bulk universe-scan route share this one implementation instead of the
- * bulk route re-running it over HTTP per ticker.
+ * bulk route re-running it over HTTP per ticker. `lookupEarnings` defaults to
+ * a per-symbol cached lookup; the universe scan passes its batched one (see
+ * lookupUniverseEarnings). A rejected earnings lookup rejects the whole scan
+ * for this symbol rather than scanning without the earnings exclusion.
  */
-export async function scanSymbolForCandidates(symbol: string): Promise<Candidate[]> {
+export async function scanSymbolForCandidates(
+  symbol: string,
+  lookupEarnings: EarningsLookup = lookupEarningsOneByOne
+): Promise<Candidate[]> {
   const asOf = new Date();
   // frontChain (for expirationDates) and the earnings lookup are independent --
   // fetch them concurrently rather than awaiting frontChain before even starting
   // the earnings request.
-  const [frontChain, earnings] = await Promise.all([
-    getOptionChain(symbol),
-    cached(`earnings:${symbol}`, EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol])),
-  ]);
+  const [frontChain, earnings] = await Promise.all([getOptionChain(symbol), lookupEarnings(symbol)]);
   const qualifyingDates = frontChain.expirationDates.filter((d) => isWithinDteWindow(d, asOf));
 
   const chains = await Promise.all(
@@ -655,8 +730,8 @@ marketRouter.get("/options/:symbol/credit-spread-candidates", async (req, res) =
 
 // Worker-pool size for the bulk universe scan below: high enough to get
 // through ~500 tickers in reasonable time, low enough not to hammer the
-// nasdaq/yahoo providers (each ticker's scan is one option-chain call plus an
-// earnings lookup).
+// nasdaq/yahoo providers (each ticker's scan is one option-chain call; its
+// earnings come from the scan's up-front batched lookup).
 // No concurrency-limiting library is installed; mapWithConcurrency
 // (concurrency.ts) is this repo's own small worker-pool helper for exactly
 // this kind of fan-out, already used/tested elsewhere.
@@ -672,17 +747,20 @@ const UNIVERSE_SCAN_CONCURRENCY = 8;
  * options chain, provider error, etc.) is expected to happen routinely
  * across 500+ symbols -- caught and skipped here so it can never fail the
  * whole batch. Runs in-process with a bounded worker pool (see
- * UNIVERSE_SCAN_CONCURRENCY) rather than 500+ HTTP self-requests.
+ * UNIVERSE_SCAN_CONCURRENCY) rather than 500+ HTTP self-requests. Earnings
+ * for the whole universe are looked up first, in chunks (issue #127), and
+ * handed to each `scanOne` call.
  */
 export async function scanUniverse(
   tickers: string[],
   heldPairs: ReadonlySet<string>,
-  scanOne: (symbol: string) => Promise<Candidate[]> = scanSymbolForCandidates,
+  scanOne: (symbol: string, lookupEarnings: EarningsLookup) => Promise<Candidate[]> = scanSymbolForCandidates,
   concurrency = UNIVERSE_SCAN_CONCURRENCY
 ): Promise<Candidate[]> {
+  const lookupEarnings = await lookupUniverseEarnings(tickers);
   const perTicker = await mapWithConcurrency(tickers, concurrency, async (symbol) => {
     try {
-      return await scanOne(symbol);
+      return await scanOne(symbol, lookupEarnings);
     } catch (err) {
       console.warn(
         `[market] credit-spread-candidates (bulk): ${symbol} failed, skipping`,
