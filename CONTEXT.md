@@ -48,3 +48,14 @@ The model named by `OLLAMA_VISION_MODEL`, used only under `LLM_PROVIDER=ollama-c
 
 **Stored Image**:
 An image attached to a chat turn, saved once to disk under `DATA_DIR/images` and referenced from then on by its content-addressed id (never re-embedded or re-sent as raw bytes). Chat history and the Audit Log's `chat`/`tool_call` entries reference a Stored Image by that id; raw image bytes are never written to the Audit Log. Only the most recent image-bearing turn (capped, like the recent-transactions snapshot auto-injected as chat context) is ever resent to an LLM Provider — an older turn's Stored Image is represented to the model as a text placeholder naming its id instead.
+
+**Plugin**:
+An npm package that extends OpenTerminal through the Plugin API: a server entry that registers server routes and AI tools, and a web entry that registers widgets. It is registered at build time through the `plugins` config, never loaded at runtime. A paid Plugin's client package is itself MIT and only calls a hosted API with the License Key; the paid value lives in that hosted API, not in the package. Decided in ADR-0008; the loader is not implemented yet (#145).
+_Avoid_: "Provider". An LLM Provider is an AI chat backend, and the market-data providers in `server/src/providers/` (Binance, Yahoo, Nasdaq, etc.) are data sources. Neither is a Plugin. A Plugin may call either one, but it isn't one.
+
+**Plugin API**:
+The generic surface a Plugin builds against: registries for widgets, AI tools and server routes, plus the core's client for calling a hosted API. It is versioned by its own `pluginApi` semver, separate from the app version. The core refuses a Plugin built for a different major version, logs one line, and keeps running. It contains no licensing code. Decided in ADR-0008; the registries and loader are not implemented yet (#143–#145).
+
+**License Key**:
+The bearer token for a paid Plugin's hosted API, read only from the `OPENTERMINAL_LICENSE_KEY` env var on the server. The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is not implemented yet (#146).
+_Avoid_: "API key" — that's `API_KEY`, the core's own key for its non-public routes, which is unrelated.
