@@ -26,8 +26,6 @@ const MENU = [
   { type: "memory", label: "MEMORY", key: undefined },
   { type: "audit-log", label: "AUDIT LOG", key: undefined },
   { type: "credit-spread-scan", label: "SPREAD SCANNER", key: undefined },
-  { type: "etrade", label: "E*TRADE", key: undefined },
-  { type: "etrade-positions", label: "E*TRADE POSITIONS", key: undefined },
   { type: "congress-trades", label: "CONGRESS TRADES", key: undefined },
 ];
 
@@ -40,8 +38,6 @@ const TITLES: Record<string, string> = {
   "credit-spread-scan": "Credit Spread Scanner",
   "pending-actions": "Pending Actions",
   "audit-log": "Audit Log",
-  etrade: "E*TRADE",
-  "etrade-positions": "Linked Positions",
   "congress-trades": "Congress Trades",
 };
 
@@ -67,8 +63,6 @@ const SIZES: Record<string, { w: number; h: number }> = {
   "pending-actions": { w: 6, h: 9 },
   "audit-log": { w: 7, h: 10 },
   "credit-spread-scan": { w: 12, h: 10 },
-  etrade: { w: 5, h: 7 },
-  "etrade-positions": { w: 7, h: 8 },
   "congress-trades": { w: 8, h: 10 },
 };
 

@@ -73,21 +73,6 @@ type EvaluateCreditSpreadResult = {
   daysToExpiration: number;
 };
 
-// Mirrors the response shape of GET /api/brokerage/etrade/reconcile-position
-// (issue #95): a reconciliation-only check of whether an open Credit Spread
-// Position's two Legs still both appear among the linked E*TRADE account's
-// live positions (#4) -- never used to compute credit/P&L/the recommended
-// action itself, those stay on OpenTerminal's own ledger. `matches` is only
-// present when `status === "connected"`; every other status means the check
-// was skipped (not connected / still pending / token expired), which must
-// render as a quiet, non-alarming state rather than a false "doesn't match."
-type ReconcilePositionResult = {
-  configured: boolean;
-  status: "not_connected" | "pending" | "connected" | "expired";
-  matches?: boolean;
-  truncated?: boolean;
-};
-
 const emptyForm = {
   symbol: "",
   side: "BUY",
@@ -109,57 +94,6 @@ const emptySpreadForm: CreditSpreadFormInput = {
   longStrike: "",
   longPrice: "",
 };
-
-// Issue #95's display rule, kept as its own small component (not inlined in the big
-// CREDIT_SPREAD row branch below) since it has several genuinely distinct states to
-// keep straight:
-//   - still loading / no query yet -> render nothing (quiet; the Action cell already
-//     shows "Evaluating…"/the recommendation on its own schedule)
-//   - query failed (502, etc.) -> quiet, dim, title-only note -- distinct from the
-//     real mismatch flag, not alarming
-//   - connected && matches === false -> the actual flag text, styled "down" (this
-//     app's existing warning convention -- see creditSpreadRecommendation.ts's ROLL)
-//   - connected && matches === true -> nothing (acceptance criteria: a matching
-//     position shows no flag)
-//   - not_connected / pending / expired -> explicitly NOT the mismatch flag (the
-//     ticket's "skipped with a clear state" requirement) -- a quiet dim note,
-//     visible via title on hover, not shown as alarming inline text
-function EtradeReconcileFlag({ reconcile }: { reconcile: { isLoading: boolean; isError: boolean; error: unknown; data?: ReconcilePositionResult } | undefined }) {
-  if (!reconcile || reconcile.isLoading) return null;
-  if (reconcile.isError) {
-    return (
-      <span className="dim" title={(reconcile.error as Error).message}>
-        {" "}
-        (E*TRADE check unavailable)
-      </span>
-    );
-  }
-  const result = reconcile.data;
-  if (!result || result.status !== "connected") {
-    return (
-      <span className="dim" title="E*TRADE reconciliation skipped: not connected, pending, or the connection has expired.">
-        {" "}
-        (E*TRADE check skipped)
-      </span>
-    );
-  }
-  if (result.matches) return null;
-  // A truncated fetch (the linked account has more pages of positions than the server
-  // fetches) means a missing leg might just be on a page that was never fetched, not
-  // actually gone -- showing the full mismatch flag here would be a false alarm this
-  // app has no way to rule out, so it's downgraded to the same quiet skip styling.
-  if (result.truncated) {
-    return (
-      <span className="dim" title="E*TRADE reconciliation inconclusive: this account has more positions than could be fetched.">
-        {" "}
-        (E*TRADE check inconclusive)
-      </span>
-    );
-  }
-  return (
-    <div className="down">doesn&apos;t match E*TRADE — check for a manual close/assignment/expiration</div>
-  );
-}
 
 export default function PortfolioWidget() {
   const qc = useQueryClient();
@@ -256,35 +190,6 @@ export default function PortfolioWidget() {
       (p) => p.symbol === symbol && p.expiration === expiration && p.shortStrike === shortStrike && p.longStrike === longStrike
     );
     return evaluationResults[idx];
-  }
-
-  // Issue #95: a sibling per-position query next to evaluationResults above --
-  // same isOpenSpread gate (openCreditSpreads), same per-position identification --
-  // hitting the new reconcile-position endpoint instead of evaluate-credit-spread.
-  // Kept as its own useQueries block (not folded into evaluationResults) since it's
-  // an independent E*TRADE-only concern: a failure or non-connected status here must
-  // never block or alter the recommended-action evaluation above.
-  const reconcileResults = useQueries({
-    queries: openCreditSpreads.map((p) => ({
-      queryKey: ["etrade-reconcile", pid, p.symbol, p.expiration, p.shortStrike, p.longStrike],
-      queryFn: () =>
-        apiGet<ReconcilePositionResult>(
-          `/api/brokerage/etrade/reconcile-position?symbol=${encodeURIComponent(p.symbol)}&expiration=${encodeURIComponent(p.expiration as string)}&shortStrike=${p.shortStrike}&longStrike=${p.longStrike}&optionType=${encodeURIComponent(p.optionType ?? "")}`
-        ),
-      // p.optionType is typed CALL | PUT | null -- a null here would always 400 server-side
-      // (optionType is a required param), surfacing as the alarming-looking "(E*TRADE check
-      // unavailable)" error state rather than the quiet "skipped" one. Disabling the query
-      // entirely for that case keeps it in the same quiet-skip bucket as not_connected/pending.
-      enabled: !!pid && p.optionType !== null,
-      refetchInterval: 30_000,
-    })),
-  });
-
-  function reconcileFor(symbol: string, expiration: string | null, shortStrike: number, longStrike: number) {
-    const idx = openCreditSpreads.findIndex(
-      (p) => p.symbol === symbol && p.expiration === expiration && p.shortStrike === shortStrike && p.longStrike === longStrike
-    );
-    return reconcileResults[idx];
   }
 
   function priceAtStrike(chain: OptionChain | undefined, optionType: "CALL" | "PUT" | null, strike: number): number | null {
@@ -526,7 +431,6 @@ export default function PortfolioWidget() {
                 // "Evaluating…".
                 const isOpenSpread = p.quantity > 0 && p.expiration !== null;
                 const evaluation = isOpenSpread ? evaluationFor(p.symbol, p.expiration, p.shortStrike, p.longStrike) : undefined;
-                const reconcile = isOpenSpread ? reconcileFor(p.symbol, p.expiration, p.shortStrike, p.longStrike) : undefined;
                 return (
                   <tr
                     key={`${p.symbol}-CREDIT_SPREAD-${p.optionType ?? ""}-${p.shortStrike}-${p.longStrike}-${p.expiration ?? ""}`}
@@ -558,7 +462,6 @@ export default function PortfolioWidget() {
                           </span>
                         </span>
                       )}
-                      {isOpenSpread && <EtradeReconcileFlag reconcile={reconcile} />}
                     </td>
                   </tr>
                 );
