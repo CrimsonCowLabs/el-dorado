@@ -1,0 +1,25 @@
+// The server's one shared AI tool registry, with every built-in tool registered on load.
+// The chat route reads its tool list and dispatches Tool Calls from here; the plugin loader
+// (#145) will register plugin tools into this same instance after the built-ins.
+import { createAiToolRegistry } from "./toolRegistry.js";
+import { NEWS_SEARCH_TOOL, runNewsSearchTool } from "./tools.js";
+import { MEMORY_WRITE_TOOL, runWriteMemoryTool, MEMORY_SEARCH_TOOL, runSearchMemoryTool } from "./memoryTools.js";
+import {
+  PROPOSE_TRANSACTION_TOOL,
+  runProposeTransactionTool,
+  GET_TRANSACTION_HISTORY_TOOL,
+  runGetTransactionHistoryTool,
+} from "./transactionTools.js";
+import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
+
+export const aiToolRegistry = createAiToolRegistry();
+
+// Registration order is the order the model sees the tools in every chat request; it
+// matches the hand-kept list this replaced (#144), so don't reorder casually.
+aiToolRegistry.register({ def: NEWS_SEARCH_TOOL, run: runNewsSearchTool });
+aiToolRegistry.register({ def: GET_QUOTE_TOOL, run: runGetQuoteTool });
+aiToolRegistry.register({ def: GET_OPTION_CHAIN_TOOL, run: runGetOptionChainTool });
+aiToolRegistry.register({ def: MEMORY_WRITE_TOOL, run: runWriteMemoryTool });
+aiToolRegistry.register({ def: MEMORY_SEARCH_TOOL, run: runSearchMemoryTool });
+aiToolRegistry.register({ def: PROPOSE_TRANSACTION_TOOL, run: runProposeTransactionTool });
+aiToolRegistry.register({ def: GET_TRANSACTION_HISTORY_TOOL, run: runGetTransactionHistoryTool });
