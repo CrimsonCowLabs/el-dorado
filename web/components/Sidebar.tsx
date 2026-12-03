@@ -24,6 +24,7 @@ const ITEMS: Array<{ type: WidgetType; label: string; key: string }> = [
   { type: "credit-spread-scan", label: "SPREAD SCANNER", key: "" },
   { type: "etrade", label: "E*TRADE", key: "" },
   { type: "etrade-positions", label: "E*TRADE POSITIONS", key: "" },
+  { type: "congress-trades", label: "CONGRESS TRADES", key: "" },
 ];
 
 export default function Sidebar() {

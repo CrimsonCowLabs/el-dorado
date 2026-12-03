@@ -1,3 +1,5 @@
+import { compareNullableNumeric } from "./sortComparators";
+
 export type WatchlistSortKey = "symbol" | "price" | "changePercent" | "volume";
 
 export type WatchlistRow = {
@@ -18,18 +20,7 @@ function compareNumeric(
   key: "price" | "changePercent" | "volume",
   dir: "asc" | "desc"
 ): number {
-  const av = a[key];
-  const bv = b[key];
-  const aMissing = av === null || av === undefined;
-  const bMissing = bv === null || bv === undefined;
-
-  // Missing values always sort to the end, regardless of direction.
-  if (aMissing && bMissing) return 0;
-  if (aMissing) return 1;
-  if (bMissing) return -1;
-
-  const cmp = av - bv;
-  return dir === "asc" ? cmp : -cmp;
+  return compareNullableNumeric(a[key], b[key], dir);
 }
 
 // Generic in the row type (constrained to WatchlistRow's shape) so callers can
