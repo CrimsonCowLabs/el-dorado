@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { dataDir } from "./db.js";
 import { setCachePersistence } from "./cache.js";
 import { openSqliteCachePersistence } from "./cachePersistence.js";
+import { openPriceBarStore } from "./priceBarStore.js";
+import { setPriceBarStore } from "./priceHistory.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
@@ -26,11 +28,17 @@ import { buildInfo, versionHandler } from "./buildInfo.js";
 const cachePersistence = openSqliteCachePersistence(join(dataDir, "cache.db"));
 setCachePersistence(cachePersistence);
 
+// Durable Price Bars (data/price-bars.db; safe to delete, ADR-0009): the
+// daily chart windows are served as slices of a stored series.
+const priceBarStore = openPriceBarStore(join(dataDir, "price-bars.db"));
+setPriceBarStore(priceBarStore);
+
 // Flush the cache on shutdown. Node as PID 1 (Docker) has no default SIGTERM
 // handling, so without this `docker stop` waits 10s and SIGKILLs us.
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     cachePersistence.close();
+    priceBarStore.close();
     process.exit(0);
   });
 }

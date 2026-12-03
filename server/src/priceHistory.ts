@@ -6,14 +6,20 @@ import * as nasdaq from "./providers/nasdaq.js";
 import * as fred from "./providers/fred.js";
 import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
+import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
 
 /**
  * The price-history service (issue #157): the one place that turns a symbol
  * and a Chart Window into candles. Both the chart (`GET /history/:symbol`)
  * and earnings history (`GET /earnings-history/:symbol`) get their candles
- * here, so neither builds its own provider chain, and the durable Price Bar
- * store (epic #156) can later sit behind `getHistory` without either caller
- * changing.
+ * here, so neither builds its own provider chain.
+ *
+ * With a Price Bar store attached (ADR-0009, issue #158), the daily Chart
+ * Windows (6M, YTD, 1Y) are served as slices of one stored 1d series per
+ * symbol: a miss fetches that series once through the provider chain and
+ * saves it, so switching between those windows makes no upstream call and
+ * the bars survive a restart. Crypto, VIX and the other windows still go
+ * straight to their providers.
  */
 
 export type Candle = yahoo.Candle;
@@ -42,6 +48,18 @@ export type PriceHistorySources = {
   vix: CandleSource;
   /** Patches a synthetic "today" bar onto Nasdaq's end-of-day daily series. */
   appendTodaysBar: (symbol: string, candles: Candle[]) => Promise<Candle[]>;
+};
+
+export type PriceHistoryOptions = {
+  /** The durable Price Bar store, or a getter for one (the live service's
+   * store is attached at boot, after this module loads). Without one, every
+   * window goes straight to the providers. */
+  store?: PriceBarStore | (() => PriceBarStore | undefined);
+  /** How long a stored daily series counts as fresh after it was fetched;
+   * older, the whole series is refetched. Defaults to the history TTL. */
+  dailySeriesTtlMs?: number;
+  /** Clock, for tests. */
+  now?: () => Date;
 };
 
 export type PriceHistoryService = {
@@ -203,6 +221,59 @@ export async function appendTodaysBar(
   }
 }
 
+// ---- daily Chart Windows served from the Price Bar store ----
+
+/** Chart Windows served as slices of the stored 1d series. */
+const DAILY_STORE_WINDOWS = new Set(["6M", "YTD", "1Y"]);
+
+/** The window asked of providers when fetching the series the daily windows
+ * slice: the longest of them, so one fetch covers all three. Stooq ignores
+ * it and returns its full daily series, which is just as good. */
+const DAILY_SERIES_FETCH_WINDOW = "1Y";
+
+/** Far enough ahead that "to now" includes today's still-forming bar. */
+const OPEN_ENDED = Number.MAX_SAFE_INTEGER;
+
+export function isDailyStoreWindow(window: ChartWindow): boolean {
+  return DAILY_STORE_WINDOWS.has(window);
+}
+
+/** Today's calendar date on the ET wall clock, which is what the trading day
+ * (and so "year to date") is keyed to. */
+function etCalendarDate(now: Date): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(now);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+  return { year: get("year"), month: get("month") - 1, day: get("day") };
+}
+
+/** The first bar time (UTC epoch seconds) a daily Chart Window shows: 6M is
+ * six calendar months back, 1Y twelve, YTD January 1st (so its first bar is
+ * the year's first trading day). Daily bars are keyed to UTC midnight. */
+export function dailyWindowStart(window: ChartWindow, now: Date): number {
+  const { year, month, day } = etCalendarDate(now);
+  const ms =
+    window === "YTD"
+      ? Date.UTC(year, 0, 1)
+      : window === "1Y"
+      ? Date.UTC(year - 1, month, day)
+      : Date.UTC(year, month - 6, day); // 6M
+  return ms / 1000;
+}
+
+/** Keys a daily bar to UTC midnight of its date. Providers disagree on the
+ * time of day (Nasdaq and Stooq use midnight, Yahoo the session open), and a
+ * stored series is refetched from whichever provider answers, so without
+ * this one trading day could be stored twice. */
+function toDailyBar(c: Candle): PriceBar {
+  const day = Math.floor(c.time / 86_400) * 86_400;
+  return { time: day, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume ?? 0 };
+}
+
 // ---- the service ----
 
 const liveSources: PriceHistorySources = {
@@ -216,7 +287,17 @@ const liveSources: PriceHistorySources = {
   appendTodaysBar: (symbol, candles) => appendTodaysBar(symbol, candles),
 };
 
-export function createPriceHistoryService(sources: PriceHistorySources = liveSources): PriceHistoryService {
+export function createPriceHistoryService(
+  sources: PriceHistorySources = liveSources,
+  options: PriceHistoryOptions = {}
+): PriceHistoryService {
+  const storeOption = options.store;
+  const getStore = typeof storeOption === "function" ? storeOption : () => storeOption;
+  const dailySeriesTtlMs = options.dailySeriesTtlMs ?? HISTORY_TTL;
+  const now = options.now ?? (() => new Date());
+  // One fetch of a symbol's daily series at a time, however many windows ask.
+  const dailyFetches = new Map<string, Promise<PriceBar[]>>();
+
   function equityProviders(symbol: string, window: ChartWindow): Array<[string, () => Promise<Candle[]>]> {
     const intraday = isIntradayWindow(window);
     const nasdaqAttempt: [string, () => Promise<Candle[]>] = [
@@ -239,20 +320,73 @@ export function createPriceHistoryService(sources: PriceHistorySources = liveSou
       : [nasdaqAttempt, yahooAttempt, stooqAttempt, finnhubAttempt];
   }
 
+  /** Fetches the symbol's whole daily series through the provider chain and
+   * saves it. Returns what was fetched, as daily bars, so a store write
+   * failure still leaves something to slice. */
+  function fetchDailySeries(symbol: string, store: PriceBarStore): Promise<PriceBar[]> {
+    const pending = dailyFetches.get(symbol);
+    if (pending) return pending;
+    const p = (async () => {
+      const fetchedAt = now().getTime();
+      const candles = await withFallback(equityProviders(symbol, DAILY_SERIES_FETCH_WINDOW));
+      const bars = candles.map(toDailyBar);
+      if (bars.length > 0) {
+        try {
+          store.upsertBars(symbol, "1d", bars);
+          store.recordFetch(symbol, "1d", fetchedAt);
+        } catch (err) {
+          console.error("[price-bars] save failed:", err instanceof Error ? err.message : err);
+        }
+      }
+      return bars;
+    })();
+    dailyFetches.set(symbol, p);
+    p.then(
+      () => dailyFetches.delete(symbol),
+      () => dailyFetches.delete(symbol)
+    );
+    return p;
+  }
+
+  async function dailyWindowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<Candle[]> {
+    const from = dailyWindowStart(window, now());
+    const fetchedAt = store.fetchedAt(symbol, "1d");
+    if (fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs) {
+      return store.getBars(symbol, "1d", from, OPEN_ENDED);
+    }
+    const fetched = await fetchDailySeries(symbol, store);
+    const stored = store.getBars(symbol, "1d", from, OPEN_ENDED);
+    if (stored.length > 0 || fetched.length === 0) return stored;
+    // The save failed: slice what was fetched instead.
+    const byTime = new Map(fetched.filter((b) => b.time >= from).map((b) => [b.time, b]));
+    return [...byTime.values()].sort((a, b) => a.time - b.time);
+  }
+
   return {
     getHistory(rawSymbol, window) {
       const symbol = rawSymbol.toUpperCase();
       const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
-      return cached(`history:${symbol}:${window}`, ttl, () =>
-        binance.CRYPTO_SYMBOLS.has(symbol)
-          ? sources.binance(symbol, window)
-          : isVix(symbol)
-          ? sources.vix(symbol, window)
-          : withFallback(equityProviders(symbol, window))
-      );
+      return cached(`history:${symbol}:${window}`, ttl, () => {
+        if (binance.CRYPTO_SYMBOLS.has(symbol)) return sources.binance(symbol, window);
+        if (isVix(symbol)) return sources.vix(symbol, window);
+        const store = getStore();
+        if (store && isDailyStoreWindow(window)) return dailyWindowFromStore(symbol, window, store);
+        return withFallback(equityProviders(symbol, window));
+      });
     },
   };
 }
 
+let liveStore: PriceBarStore | undefined;
+
+/** Attaches the durable Price Bar store to the process-wide service; called
+ * once at boot (index.ts). Until then, and in tests that don't attach one,
+ * the live service goes straight to the providers. */
+export function setPriceBarStore(store: PriceBarStore | undefined): void {
+  liveStore = store;
+}
+
 /** The process-wide price-history service, backed by the live providers. */
-export const priceHistory: PriceHistoryService = createPriceHistoryService();
+export const priceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
+  store: () => liveStore,
+});
