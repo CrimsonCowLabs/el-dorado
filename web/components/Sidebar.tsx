@@ -1,31 +1,8 @@
 "use client";
 
-import { useTerminal, type WidgetType } from "../store/terminal";
-
-const ITEMS: Array<{ type: WidgetType; label: string; key: string }> = [
-  { type: "chart", label: "CHART", key: "⌥1" },
-  { type: "quote", label: "QUOTE", key: "⌥2" },
-  { type: "news", label: "NEWS", key: "⌥3" },
-  { type: "screener", label: "SCREENER", key: "⌥4" },
-  { type: "heatmap", label: "HEATMAP", key: "⌥5" },
-  { type: "crypto", label: "CRYPTO", key: "⌥6" },
-  { type: "options", label: "OPTIONS", key: "⌥7" },
-  { type: "portfolio", label: "PORTFOLIO", key: "⌥8" },
-  { type: "ai", label: "AI ASSIST", key: "⌥9" },
-  { type: "pending-actions", label: "PENDING", key: "" },
-  { type: "watchlist", label: "WATCHLIST", key: "" },
-  { type: "macro", label: "MACRO", key: "" },
-  { type: "calendar", label: "CALENDAR", key: "" },
-  { type: "insider", label: "INSIDER", key: "" },
-  { type: "tv", label: "LIVE TV", key: "" },
-  { type: "recap", label: "MARKET RECAP", key: "" },
-  { type: "memory", label: "MEMORY", key: "" },
-  { type: "audit-log", label: "AUDIT LOG", key: "" },
-  { type: "credit-spread-scan", label: "SPREAD SCANNER", key: "" },
-  { type: "etrade", label: "E*TRADE", key: "" },
-  { type: "etrade-positions", label: "E*TRADE POSITIONS", key: "" },
-  { type: "congress-trades", label: "CONGRESS TRADES", key: "" },
-];
+import { useTerminal } from "../store/terminal";
+import { listWidgets } from "../lib/widgetRegistry";
+import "./builtinWidgets";
 
 export default function Sidebar() {
   const addWidget = useTerminal((s) => s.addWidget);
@@ -36,14 +13,15 @@ export default function Sidebar() {
       <div className="dim px-2 py-1 text-[10px] uppercase tracking-wider border-b border-[var(--border)]">
         Add widget
       </div>
-      {ITEMS.map((item) => (
+      {/* Registration order is the menu order (see builtinWidgets). */}
+      {listWidgets().map((def) => (
         <button
-          key={item.type}
-          onClick={() => addWidget(item.type)}
+          key={def.type}
+          onClick={() => addWidget(def.type)}
           className="text-left px-2 py-1.5 text-[11px] hover:bg-[#1a1a1a] hover:text-[var(--amber)] flex justify-between"
         >
-          <span>{item.label}</span>
-          <span className="dim text-[9px]">{item.key}</span>
+          <span>{def.menuLabel}</span>
+          <span className="dim text-[9px]">{def.shortcut ? `⌥${def.shortcut}` : ""}</span>
         </button>
       ))}
       <div className="mt-auto border-t border-[var(--border)]">

@@ -6,6 +6,8 @@ import Sidebar from "./Sidebar";
 import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
 import { useTerminal } from "../store/terminal";
+import { listWidgets } from "../lib/widgetRegistry";
+import "./builtinWidgets";
 
 export default function Terminal() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
@@ -19,21 +21,12 @@ export default function Terminal() {
         return;
       }
       if (e.altKey) {
-        const map: Record<string, () => void> = {
-          "1": () => addWidget("chart"),
-          "2": () => addWidget("quote"),
-          "3": () => addWidget("news"),
-          "4": () => addWidget("screener"),
-          "5": () => addWidget("heatmap"),
-          "6": () => addWidget("crypto"),
-          "7": () => addWidget("options"),
-          "8": () => addWidget("portfolio"),
-          "9": () => addWidget("ai"),
-        };
-        const fn = map[e.key];
-        if (fn) {
+        // Alt+<key> shortcuts come from the registry so the handler and the ⌥ hints
+        // in the add-widget menu can't drift apart.
+        const def = listWidgets().find((d) => d.shortcut === e.key);
+        if (def) {
           e.preventDefault();
-          fn();
+          addWidget(def.type);
         }
       }
     };

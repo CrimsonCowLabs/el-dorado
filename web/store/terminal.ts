@@ -3,30 +3,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { normalizeSymbol } from "../lib/symbol";
+import { getWidget } from "../lib/widgetRegistry";
 
-export type WidgetType =
-  | "quote"
-  | "chart"
-  | "watchlist"
-  | "news"
-  | "heatmap"
-  | "screener"
-  | "crypto"
-  | "macro"
-  | "options"
-  | "portfolio"
-  | "ai"
-  | "calendar"
-  | "insider"
-  | "tv"
-  | "recap"
-  | "memory"
-  | "pending-actions"
-  | "audit-log"
-  | "credit-spread-scan"
-  | "etrade"
-  | "etrade-positions"
-  | "congress-trades";
+// Any type id the widget registry knows, built-in or (from #145) a plugin's. It's an open
+// string rather than a union because the registry, not this file, decides which exist, and
+// a persisted workspace may hold a type that is no longer registered (Workspace renders a
+// placeholder for those).
+export type WidgetType = string;
 
 export type WidgetInstance = {
   id: string;
@@ -71,30 +54,9 @@ const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "w-macro", x: 7, y: 12, w: 5, h: 7 },
 ];
 
-const SIZE_BY_TYPE: Record<WidgetType, { w: number; h: number }> = {
-  quote: { w: 5, h: 6 },
-  chart: { w: 7, h: 12 },
-  watchlist: { w: 4, h: 7 },
-  news: { w: 5, h: 8 },
-  heatmap: { w: 7, h: 10 },
-  screener: { w: 12, h: 9 },
-  crypto: { w: 6, h: 9 },
-  macro: { w: 5, h: 7 },
-  options: { w: 12, h: 9 },
-  portfolio: { w: 7, h: 8 },
-  ai: { w: 5, h: 10 },
-  calendar: { w: 12, h: 11 },
-  insider: { w: 7, h: 9 },
-  tv: { w: 6, h: 11 },
-  recap: { w: 5, h: 12 },
-  memory: { w: 5, h: 8 },
-  "pending-actions": { w: 6, h: 9 },
-  "audit-log": { w: 7, h: 10 },
-  "credit-spread-scan": { w: 12, h: 10 },
-  etrade: { w: 5, h: 7 },
-  "etrade-positions": { w: 7, h: 8 },
-  "congress-trades": { w: 8, h: 10 },
-};
+// Only reached for a type nothing registered, which the add-widget menu can't offer; it
+// keeps addWidget total rather than writing a layout item with no size.
+const FALLBACK_SIZE = { w: 6, h: 8 };
 
 export const useTerminal = create<TerminalState>()(
   persist(
@@ -112,7 +74,7 @@ export const useTerminal = create<TerminalState>()(
       addWidget: (type, symbol) =>
         set((st) => {
           const id = `w-${type}-${Date.now()}`;
-          const size = SIZE_BY_TYPE[type];
+          const size = getWidget(type)?.defaultSize ?? FALLBACK_SIZE;
           const maxY = st.layout.reduce((m, l) => Math.max(m, l.y + l.h), 0);
           return {
             widgets: [...st.widgets, { id, type, symbol, linked: !symbol }],

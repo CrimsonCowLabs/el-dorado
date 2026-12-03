@@ -1,0 +1,66 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { WidgetInstance } from "../store/terminal";
+
+// Issue #143: replacing the closed WidgetType union with the registry must not touch the
+// persisted workspace. This rehydrates a blob in the exact shape the store wrote before the
+// change (zustand persist, key "openterminal-workspace", version 0) and checks every widget
+// comes back as it was, including one whose type is no longer registered. That every
+// built-in type still resolves in the registry is covered by builtinWidgets.test.tsx.
+
+const BUILT_IN_TYPES = [
+  "quote", "chart", "watchlist", "news", "heatmap", "screener", "crypto", "macro", "options",
+  "portfolio", "ai", "calendar", "insider", "tv", "recap", "memory", "pending-actions",
+  "audit-log", "credit-spread-scan", "etrade", "etrade-positions", "congress-trades",
+];
+
+const savedWidgets: WidgetInstance[] = [
+  ...BUILT_IN_TYPES.map((type, n) => ({ id: `w-${type}-${n}`, type, linked: n % 2 === 0, symbol: n % 2 ? "MSFT" : undefined })),
+  // A type from a plugin that's since been dropped from the build: it must survive
+  // rehydration untouched so the user sees the placeholder and can remove it.
+  { id: "w-gone-1", type: "removed-plugin-widget", linked: true },
+];
+
+const savedState = {
+  state: {
+    activeSymbol: "NVDA",
+    widgets: savedWidgets,
+    layout: savedWidgets.map((w, n) => ({ i: w.id, x: 0, y: n * 4, w: 4, h: 4 })),
+    watchlist: ["AAPL", "NVDA"],
+    commandOpen: false,
+  },
+  version: 0,
+};
+
+// zustand persist reads window.localStorage when the store is created, and this suite runs
+// in node, so a minimal in-memory one has to exist before the store module is first
+// imported (hence the dynamic import below). Only window.localStorage is stubbed, and it's
+// removed afterwards, so nothing else mistakes node for a browser.
+const memory = new Map<string, string>();
+const g = globalThis as { window?: unknown };
+beforeAll(() => {
+  const localStorage = {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => void memory.set(k, v),
+    removeItem: (k: string) => void memory.delete(k),
+    clear: () => memory.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+  g.window = { localStorage };
+  memory.set("openterminal-workspace", JSON.stringify(savedState));
+});
+afterAll(() => {
+  delete g.window;
+});
+
+describe("persisted workspace from before the widget registry", () => {
+  it("restores every widget intact", async () => {
+    const { useTerminal } = await import("../store/terminal");
+    await useTerminal.persist.rehydrate();
+    const st = useTerminal.getState();
+    // JSON drops undefined symbols, so compare against the round-tripped blob.
+    expect(st.widgets).toEqual(JSON.parse(JSON.stringify(savedWidgets)));
+    expect(st.layout).toEqual(savedState.state.layout);
+    expect(st.activeSymbol).toBe("NVDA");
+  });
+});

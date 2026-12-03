@@ -6,58 +6,12 @@ import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { normalizeSymbol } from "../lib/symbol";
 import { useTerminal, type WidgetInstance } from "../store/terminal";
-import QuoteWidget from "./widgets/QuoteWidget";
-import ChartWidget from "./widgets/ChartWidget";
-import WatchlistWidget from "./widgets/WatchlistWidget";
-import NewsWidget from "./widgets/NewsWidget";
-import HeatmapWidget from "./widgets/HeatmapWidget";
-import ScreenerWidget from "./widgets/ScreenerWidget";
-import CryptoWidget from "./widgets/CryptoWidget";
-import MacroWidget from "./widgets/MacroWidget";
-import OptionsWidget from "./widgets/OptionsWidget";
-import PortfolioWidget from "./widgets/PortfolioWidget";
-import CreditSpreadScanWidget from "./widgets/CreditSpreadScanWidget";
-import AiWidget from "./widgets/AiWidget";
-import CalendarWidget from "./widgets/CalendarWidget";
-import InsiderWidget from "./widgets/InsiderWidget";
-import TvWidget from "./widgets/TvWidget";
-import RecapWidget from "./widgets/RecapWidget";
-import MemoryWidget from "./widgets/MemoryWidget";
-import PendingActionsWidget from "./widgets/PendingActionsWidget";
-import AuditLogWidget from "./widgets/AuditLogWidget";
-import EtradeConnectionWidget from "./widgets/EtradeConnectionWidget";
-import EtradePositionsWidget from "./widgets/EtradePositionsWidget";
-import CongressTradesWidget from "./widgets/CongressTradesWidget";
+import "./builtinWidgets";
+import { getWidget } from "../lib/widgetRegistry";
+import WidgetBody, { widgetTitle } from "./WidgetBody";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
 const Grid = WidthProvider(GridLayout);
-
-function WidgetBody({ widget }: { widget: WidgetInstance }) {
-  switch (widget.type) {
-    case "quote": return <QuoteWidget widget={widget} />;
-    case "chart": return <ChartWidget widget={widget} />;
-    case "watchlist": return <WatchlistWidget />;
-    case "news": return <NewsWidget widget={widget} />;
-    case "heatmap": return <HeatmapWidget />;
-    case "screener": return <ScreenerWidget />;
-    case "crypto": return <CryptoWidget />;
-    case "macro": return <MacroWidget />;
-    case "options": return <OptionsWidget widget={widget} />;
-    case "portfolio": return <PortfolioWidget />;
-    case "credit-spread-scan": return <CreditSpreadScanWidget />;
-    case "ai": return <AiWidget />;
-    case "calendar": return <CalendarWidget />;
-    case "insider": return <InsiderWidget widget={widget} />;
-    case "tv": return <TvWidget />;
-    case "recap": return <RecapWidget />;
-    case "memory": return <MemoryWidget />;
-    case "pending-actions": return <PendingActionsWidget />;
-    case "audit-log": return <AuditLogWidget />;
-    case "etrade": return <EtradeConnectionWidget />;
-    case "etrade-positions": return <EtradePositionsWidget />;
-    case "congress-trades": return <CongressTradesWidget widget={widget} />;
-  }
-}
 
 function SymbolTag({ widget, activeSymbol }: { widget: WidgetInstance; activeSymbol: string }) {
   const setWidgetSymbol = useTerminal((s) => s.setWidgetSymbol);
@@ -105,20 +59,6 @@ function SymbolTag({ widget, activeSymbol }: { widget: WidgetInstance; activeSym
   );
 }
 
-const TITLES: Record<string, string> = {
-  quote: "Quote", chart: "Chart", watchlist: "Watchlist", news: "News",
-  heatmap: "Heatmap", screener: "Screener", crypto: "Crypto",
-  macro: "Macro / Indexes", options: "Option Chain", portfolio: "Portfolio", ai: "AI Assistant",
-  calendar: "Calendar", insider: "Insider Transactions", tv: "Live TV", recap: "Market Recap",
-  memory: "Memory",
-  "credit-spread-scan": "Credit Spread Scanner",
-  "pending-actions": "Pending Actions",
-  "audit-log": "Audit Log",
-  etrade: "E*TRADE",
-  "etrade-positions": "Linked Positions",
-  "congress-trades": "Congress Trades",
-};
-
 export default function Workspace() {
   const widgets = useTerminal((s) => s.widgets);
   const layout = useTerminal((s) => s.layout);
@@ -126,12 +66,6 @@ export default function Workspace() {
   const removeWidget = useTerminal((s) => s.removeWidget);
   const toggleLinked = useTerminal((s) => s.toggleLinked);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
-
-  // Issue #114 adds congress-trades to this set: the widget is genuinely
-  // symbol-aware now (a ticker-filtered symbol mode alongside #113's
-  // global-only feed), so it gets the same SymbolTag/link-to-active-symbol
-  // treatment as the other symbol-aware widgets.
-  const symbolAware = new Set(["quote", "chart", "news", "options", "insider", "congress-trades"]);
 
   return (
     <Grid
@@ -143,42 +77,47 @@ export default function Workspace() {
       draggableHandle=".panel-title"
       onLayoutChange={(l) => setLayout(l.map(({ i, x, y, w, h }) => ({ i, x, y, w, h })))}
     >
-      {widgets.map((w) => (
-        <div key={w.id}>
-          <div className="terminal-panel">
-            <div className="panel-title">
-              <span>
-                {TITLES[w.type]}
-                {symbolAware.has(w.type) && <SymbolTag widget={w} activeSymbol={activeSymbol} />}
-              </span>
-              <span className="flex gap-2 items-center">
-                {symbolAware.has(w.type) && (
+      {widgets.map((w) => {
+        // Unregistered types (see WidgetBody) are treated as not symbol-aware, so only
+        // the remove button shows on their placeholder panel.
+        const symbolAware = getWidget(w.type)?.symbolAware ?? false;
+        return (
+          <div key={w.id}>
+            <div className="terminal-panel">
+              <div className="panel-title">
+                <span>
+                  {widgetTitle(w.type)}
+                  {symbolAware && <SymbolTag widget={w} activeSymbol={activeSymbol} />}
+                </span>
+                <span className="flex gap-2 items-center">
+                  {symbolAware && (
+                    <button
+                      title={w.linked ? "Linked to active symbol (click to unlink)" : "Unlinked (click to link)"}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => toggleLinked(w.id)}
+                      className={w.linked ? "text-[var(--amber)]" : "dim"}
+                    >
+                      ⛓
+                    </button>
+                  )}
                   <button
-                    title={w.linked ? "Linked to active symbol (click to unlink)" : "Unlinked (click to link)"}
                     onMouseDown={(e) => e.stopPropagation()}
-                    onClick={() => toggleLinked(w.id)}
-                    className={w.linked ? "text-[var(--amber)]" : "dim"}
+                    onClick={() => removeWidget(w.id)}
+                    className="dim hover:text-[var(--down)]"
                   >
-                    ⛓
+                    ✕
                   </button>
-                )}
-                <button
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => removeWidget(w.id)}
-                  className="dim hover:text-[var(--down)]"
-                >
-                  ✕
-                </button>
-              </span>
-            </div>
-            <div className="flex-1 overflow-auto min-h-0">
-              <WidgetErrorBoundary name={TITLES[w.type]}>
-                <WidgetBody widget={w} />
-              </WidgetErrorBoundary>
+                </span>
+              </div>
+              <div className="flex-1 overflow-auto min-h-0">
+                <WidgetErrorBoundary name={widgetTitle(w.type)}>
+                  <WidgetBody widget={w} />
+                </WidgetErrorBoundary>
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </Grid>
   );
 }
