@@ -1,6 +1,11 @@
 import { etMinutesSinceMidnight, getOptionChain, marketLikelyOpenedToday, scanUniverse } from "./routes/market.js";
 import { allOpenCreditSpreadPositions, heldCreditSpreadPairs } from "./routes/portfolio.js";
-import { writeUniverseScanFailure, writeUniverseScanSuccess } from "./universeScanCache.js";
+import {
+  readLatestUniverseScan,
+  writeUniverseScanFailure,
+  writeUniverseScanSuccess,
+  type UniverseScanCacheEntry,
+} from "./universeScanCache.js";
 import { writeManagementEvalSweepResults, type ManagementEvalOutcome } from "./managementEvalCache.js";
 import { writeCongressTradesSyncFailure, writeCongressTradesSyncSuccess } from "./congressTradesSyncCache.js";
 import { evaluateCreditSpreadPosition } from "./creditSpreadManagement.js";
@@ -82,20 +87,50 @@ export async function runDailyUniverseScan(): Promise<void> {
 }
 
 /**
+ * Issue #128: the ET date key of the most recent scan *attempt* recorded in
+ * the universe-scan cache entry -- the later of its last success
+ * (`scannedAt`) and its last failure (`lastError.attemptedAt`) -- or null if
+ * neither exists. Used to seed startDailyUniverseScan's dedup state, since
+ * the cache entry (persisted across restarts, see cachePersistence.ts) is
+ * the only record of whether today's scan already ran.
+ *
+ * A failure counts as "ran today" on purpose: a restart after today's run
+ * failed does NOT retry. The in-process scheduler already guarantees a
+ * persistent failure retries at most once per day (it sets lastRunDateKey
+ * before the scan starts), and seeding from the failure keeps that
+ * guarantee across restarts -- otherwise a crash loop or repeated restarts
+ * during a provider outage would each fire another ~500-ticker burst at the
+ * provider that is already failing. `lastError` stays visible on the
+ * `/latest` route, and the next ET day runs normally.
+ */
+function lastScanAttemptDateKey(entry: UniverseScanCacheEntry): string | null {
+  const times = [entry.scannedAt, entry.lastError?.attemptedAt]
+    .filter((t): t is string => typeof t === "string")
+    .map((t) => new Date(t).getTime())
+    .filter((ms) => Number.isFinite(ms));
+  if (times.length === 0) return null;
+  return etDateKey(new Date(Math.max(...times)));
+}
+
+/**
  * Starts the in-process daily-scan scheduler: ticks every `intervalMs`
  * (default 60s, cheap to check) and runs the scan once it's past the
  * delayed market-open time and hasn't already run for today's ET calendar
  * date. `.unref()`'d like rateLimit.ts's sweep, so it never keeps the
  * process alive on its own.
  *
- * Known limitation: `lastRunDateKey` is in-memory only, not persisted. A
- * server restart forgets it, so a restart shortly after today's run could
- * in principle trigger a second run the same day -- no precedent for
- * persisting this kind of state exists in this repo today, and the issue
- * doesn't call for it, so this is accepted rather than solved here.
+ * `lastRunDateKey` lives in memory, but is seeded at start from the cached
+ * scan result (issue #128, see lastScanAttemptDateKey), so a restart after
+ * today's run -- successful or failed -- doesn't run it again. That relies on
+ * the cache persisting across restarts (index.ts wires setCachePersistence
+ * before starting this); without it, a restart still re-runs the scan.
+ * Two restarts can still re-run it, by design or accepted: one mid-scan
+ * (nothing is recorded until the scan finishes, so it runs again), and a hard
+ * kill (SIGKILL/OOM) within cachePersistence.ts's ~2s write-flush window
+ * after the scan finishes.
  */
 export function startDailyUniverseScan(intervalMs = 60_000): NodeJS.Timeout {
-  let lastRunDateKey: string | null = null;
+  let lastRunDateKey: string | null = lastScanAttemptDateKey(readLatestUniverseScan());
   const timer = setInterval(() => {
     const now = new Date();
     if (!shouldRunDailyScan(now, lastRunDateKey)) return;
@@ -240,10 +275,11 @@ export async function runManagementEvaluationSweep(): Promise<void> {
  * predicates are true simultaneously (e.g. right at the after-close delay
  * boundary, in principle). `.unref()`'d the same way.
  *
- * Known limitation: like startDailyUniverseScan's lastRunDateKey, both
- * `lastIntradayRunAt` and `lastAfterCloseRunDateKey` are in-memory only --
- * not persisted across a restart. Same accepted, documented tradeoff as the
- * existing scheduler; not solved here either.
+ * Known limitation: both `lastIntradayRunAt` and `lastAfterCloseRunDateKey`
+ * are in-memory only -- not persisted across a restart, so a restart re-runs
+ * the sweep on its first in-window tick. Accepted: the sweep is small (one
+ * chain fetch per open position). Unlike startDailyUniverseScan (issue #128),
+ * it isn't seeded from its cache.
  */
 export function startManagementEvalScheduler(intervalMs = 60_000): NodeJS.Timeout {
   let lastIntradayRunAt: Date | null = null;
@@ -324,11 +360,10 @@ export async function runCongressTradesSync(): Promise<void> {
  * other schedulers in this file, so it never keeps the process alive on its
  * own.
  *
- * Known limitation: like startDailyUniverseScan's lastRunDateKey,
- * `lastRunDateKey` here is in-memory only, not persisted -- a server
- * restart forgets it, so a restart shortly after today's run could in
- * principle trigger a second (harmless, self-deduping) run the same day.
- * Same accepted, documented tradeoff as the rest of this file.
+ * Known limitation: `lastRunDateKey` here is in-memory only, not persisted
+ * (unlike startDailyUniverseScan's, which issue #128 seeds from its cache) --
+ * a server restart forgets it, so a restart shortly after today's run could
+ * trigger a second (harmless, self-deduping) run the same day.
  */
 export function startCongressTradesSync(intervalMs = 60_000): NodeJS.Timeout {
   let lastRunDateKey: string | null = null;
