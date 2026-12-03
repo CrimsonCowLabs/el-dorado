@@ -110,6 +110,33 @@ describe("price bar store", () => {
     b.close();
   });
 
+  it("replaces every bar in a range with the given ones, leaving bars outside it", () => {
+    const store = openPriceBarStore(":memory:");
+    store.upsertBars("AAPL", "5m", [bar(100), bar(200), bar(250), bar(300), bar(400)]);
+    store.upsertBars("AAPL", "1h", [bar(200)]);
+
+    // 250 is not in the new bars, so it is gone; 300 is rewritten.
+    store.replaceBars("AAPL", "5m", 200, 400, [bar(200, 2), bar(300, 3)]);
+
+    expect(store.getBars("AAPL", "5m", 0, 1000)).toEqual([bar(100), bar(200, 2), bar(300, 3), bar(400)]);
+    expect(store.getBars("AAPL", "1h", 0, 1000)).toEqual([bar(200)]);
+    store.close();
+  });
+
+  it("deletes the bars of one symbol and interval older than a time", () => {
+    const store = openPriceBarStore(":memory:");
+    store.upsertBars("aapl", "5m", [bar(100), bar(200), bar(300)]);
+    store.upsertBars("AAPL", "1h", [bar(100)]);
+    store.upsertBars("MSFT", "5m", [bar(100)]);
+
+    expect(store.deleteBarsBefore("aapl", "5m", 300)).toBe(2);
+
+    expect(store.getBars("AAPL", "5m", 0, 1000)).toEqual([bar(300)]);
+    expect(store.getBars("AAPL", "1h", 0, 1000)).toEqual([bar(100)]);
+    expect(store.getBars("MSFT", "5m", 0, 1000)).toEqual([bar(100)]);
+    store.close();
+  });
+
   it("works in memory", () => {
     const store = openPriceBarStore(":memory:");
     store.upsertBars("AAPL", "1d", [bar(100)]);

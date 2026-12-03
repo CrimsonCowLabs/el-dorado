@@ -235,7 +235,9 @@ describe("GET /history/:symbol", () => {
     expect(urls.some((u) => u.includes("api.nasdaq.com"))).toBe(false);
   });
 
-  it("falls back to Nasdaq's daily-only data when Yahoo fails outright for an intraday range", async () => {
+  // Issue #161: an intraday range is never filled with daily bars, so with
+  // Yahoo down (and no Finnhub key) 1D is an error, not Nasdaq's daily data.
+  it("does not fall back to Nasdaq's daily-only data when Yahoo fails outright for an intraday range", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("query1.finance.yahoo.com")) return Promise.resolve({ ok: false, status: 503 });
       if (url.includes("api.nasdaq.com/api/autocomplete")) {
@@ -258,7 +260,9 @@ describe("GET /history/:symbol", () => {
 
     await handler(req, res, () => {});
 
-    expect(res.json).toHaveBeenCalledWith([expect.objectContaining({ close: 1.5, volume: 100 })]);
+    expect(res.status).toHaveBeenCalledWith(502);
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes("api.nasdaq.com"))).toBe(false);
   });
 
   it("keeps Nasdaq first for daily/weekly/monthly ranges (e.g. 6M), unaffected by the intraday fix", async () => {

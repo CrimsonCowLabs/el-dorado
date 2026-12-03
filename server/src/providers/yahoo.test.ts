@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // before the module is imported.
 process.env.PROVIDER_FETCH_TIMEOUT_MS = "50";
 
-const { dailyHistory, history, quotes } = await import("./yahoo.js");
+const { dailyHistory, history, intradayHistory, quotes } = await import("./yahoo.js");
 
 /** A fetch mock that never resolves on its own — only rejects once the caller's AbortSignal fires. */
 function mockHangingFetch() {
@@ -73,5 +73,43 @@ describe("yahoo dailyHistory", () => {
     expect(url.searchParams.get("interval")).toBe("1d");
     expect(url.searchParams.has("range")).toBe(false);
     expect(candles).toEqual([{ time: 1700000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
+  });
+});
+
+describe("yahoo intradayHistory", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mockChart() {
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ chart: { result: [{ timestamp: [], indicators: { quote: [{}] } }] } }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("asks for an explicit period at the given interval", async () => {
+    const fetchMock = mockChart();
+
+    await intradayHistory("AAPL", "5m", 1699500000, 1699600000);
+
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.searchParams.get("period1")).toBe("1699500000");
+    expect(url.searchParams.get("period2")).toBe("1699600000");
+    expect(url.searchParams.get("interval")).toBe("5m");
+    expect(url.searchParams.has("range")).toBe(false);
+  });
+
+  it("runs an open-ended period past now, so the forming bar is inside it", async () => {
+    const fetchMock = mockChart();
+
+    await intradayHistory("AAPL", "1h", 1699500000);
+
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.searchParams.get("interval")).toBe("1h");
+    expect(Number(url.searchParams.get("period2"))).toBeGreaterThan(Date.now() / 1000);
   });
 });

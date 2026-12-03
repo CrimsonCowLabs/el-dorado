@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dailyHistory, history, quote } from "./finnhub.js";
+import { dailyHistory, history, intradayHistory, quote } from "./finnhub.js";
 
 const ORIGINAL_KEY = process.env.FINNHUB_API_KEY;
 
@@ -89,6 +89,18 @@ describe("finnhub provider", () => {
     const url = new URL(fetchMock.mock.calls[0][0] as string);
     expect(url.searchParams.get("resolution")).toBe("D");
     expect(url.searchParams.get("from")).toBe("1699500000");
+  });
+
+  it.each([
+    ["5m", "5"],
+    ["1h", "60"],
+  ] as const)("intradayHistory asks for %s candles as resolution %s over the given range", async (interval, resolution) => {
+    const fetchMock = mockFetchOnce({ s: "ok", t: [1700000000], o: [1], h: [2], l: [0.5], c: [1.5], v: [10] });
+    await intradayHistory("AAPL", interval, 1699500000, 1699600000);
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.searchParams.get("resolution")).toBe(resolution);
+    expect(url.searchParams.get("from")).toBe("1699500000");
+    expect(url.searchParams.get("to")).toBe("1699600000");
   });
 
   it("throws on Finnhub's own no_data signal", async () => {

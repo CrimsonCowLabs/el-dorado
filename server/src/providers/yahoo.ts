@@ -272,6 +272,22 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
   return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=1d`);
 }
 
+/** Intraday bars at `interval` ("5m" or "1h") from `fromSec` up to `toSec`
+ * (UTC epoch seconds; open-ended reaches past now, so the still-forming bar
+ * is included), asked as an explicit period1/period2 range. Yahoo serves 5m
+ * bars for about the last 60 days and 1h bars for about 730. Note Yahoo also
+ * appends its latest live point (stamped at the last trade time) even when
+ * it falls outside the period; callers keep only the bars in their range. */
+export async function intradayHistory(
+  symbol: string,
+  interval: "5m" | "1h",
+  fromSec: number,
+  toSec?: number
+): Promise<Candle[]> {
+  const period2 = toSec ?? Math.floor(Date.now() / 1000) + 86_400;
+  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${Math.floor(period2)}&interval=${interval}`);
+}
+
 async function chart(symbol: string, query: string): Promise<Candle[]> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     symbol

@@ -13,6 +13,7 @@ import {
   CORRECTION_DAYS,
   aggregateBars,
   isDailyRange,
+  isIntradayRange,
 } from "./priceHistory.js";
 
 // Each test uses its own symbol: the service caches per symbol and window in
@@ -54,16 +55,27 @@ function sources(overrides: Partial<PriceHistorySources> = {}) {
 }
 
 describe("price-history service: provider order per window", () => {
-  it.each(["1D", "5D"])("tries yahoo, nasdaq, stooq, finnhub in that order for intraday window %s", async (window) => {
+  // Nasdaq and Stooq serve daily bars only, so (issue #161) an intraday
+  // window never asks them, store or no store.
+  it.each(["1D", "5D", "1M"])("tries only yahoo, then finnhub, for intraday window %s", async (window) => {
     const { sources: s, calls } = sources();
     const service = createPriceHistoryService(s);
 
     await expect(service.getHistory(`ORDERINTRA${window}`, window)).rejects.toThrow();
 
-    expect(calls).toEqual(["yahoo", "nasdaq", "stooq", "finnhub"]);
+    expect(calls).toEqual(["yahoo", "finnhub"]);
   });
 
-  it.each(["1M", "6M", "YTD", "1Y", "5Y", "MAX"])(
+  it("refuses an intraday-window answer spaced like daily bars", async () => {
+    const daily = [0, 1, 2].map((d) => ({ ...bar(1), time: 1_800_000_000 + d * 86_400 }));
+    const { sources: s } = sources({ yahoo: async () => daily });
+
+    await expect(createPriceHistoryService(s).getHistory("DAILYINTRA", "1D")).rejects.toThrow(
+      "yahoo returned daily bars"
+    );
+  });
+
+  it.each(["6M", "YTD", "1Y", "5Y", "MAX"])(
     "tries nasdaq, yahoo, stooq, finnhub in that order for daily window %s",
     async (window) => {
       const { sources: s, calls } = sources();
@@ -101,14 +113,6 @@ describe("price-history service: Nasdaq's synthetic today bar", () => {
 
     await expect(service.getHistory("TODAYDAILY", "1Y")).resolves.toEqual([bar(1), bar(999)]);
     expect(s.appendTodaysBar).toHaveBeenCalledWith("TODAYDAILY", [bar(1)]);
-  });
-
-  it("leaves Nasdaq's intraday-window result unpatched", async () => {
-    const { sources: s } = sources({ nasdaq: async () => [bar(1)] });
-    const service = createPriceHistoryService(s);
-
-    await expect(service.getHistory("TODAYINTRA", "1D")).resolves.toEqual([bar(1)]);
-    expect(s.appendTodaysBar).not.toHaveBeenCalled();
   });
 
   it("does not patch other providers' results", async () => {
@@ -343,15 +347,6 @@ describe("price-history service: daily windows from the Price Bar store", () => 
 
     await expect(service(s).getHistory("FAILSTORE", "6M")).rejects.toThrow("nasdaq down");
     expect(store.fetchedAt("FAILSTORE", "1d")).toBeNull();
-  });
-
-  it.each(["1D", "5D", "1M"])("leaves window %s on the providers, not the store", async (window) => {
-    const { sources: s } = storeSources({ yahoo: async () => [bar(1)], nasdaq: async () => [bar(1)] });
-    const symbol = `OTHER${window}`;
-
-    await expect(service(s).getHistory(symbol, window)).resolves.toEqual([bar(1)]);
-    expect(store.fetchedAt(symbol, "1d")).toBeNull();
-    expect(store.latestBarTime(symbol, "1d")).toBeNull();
   });
 
   it("leaves crypto and VIX on their own sources", async () => {
@@ -618,6 +613,23 @@ describe("aggregateBars", () => {
     ]);
   });
 
+  it("builds 15-minute bars from 5-minute ones, starting on clock quarters (09:30 ET = 14:30 UTC in December)", () => {
+    const at = (hhmm: string, close: number): Candle => ({
+      time: Date.parse(`2026-12-03T${hhmm}:00Z`) / 1000,
+      open: close,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: 10,
+    });
+    const bars = [at("14:30", 1), at("14:35", 2), at("14:40", 3), at("14:45", 4), at("14:55", 5)];
+
+    expect(aggregateBars(bars, "15m")).toEqual([
+      { time: Date.parse("2026-12-03T14:30:00Z") / 1000, open: 1, high: 4, low: 0, close: 3, volume: 30 },
+      { time: Date.parse("2026-12-03T14:45:00Z") / 1000, open: 4, high: 6, low: 3, close: 5, volume: 20 },
+    ]);
+  });
+
   it("handles a year boundary", () => {
     const bars = [d("2025-12-31", 1, 1, 1, 1, 1), d("2026-01-02", 2, 2, 2, 2, 1)];
     // Wed Dec 31 and Fri Jan 2 are the same Monday-start week.
@@ -748,5 +760,262 @@ describe("price-history service: 5Y and MAX from the stored daily series", () =>
   it("throws when a backfill fails with nothing stored", async () => {
     const { sources: s } = sources();
     await expect(service(s).getHistory("AGGNONE", "5Y")).rejects.toThrow("nasdaq down");
+  });
+});
+
+// ---- intraday windows from stored 5m and 1h bars (issue #161) ----
+
+describe("price-history service: intraday windows from the Price Bar store", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const NOW_S = NOW.getTime() / 1000; // Thu 2026-12-03 15:00 UTC, 10:00 ET
+  const MIN = 60;
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const HOLIDAYS = ["2026-11-26"]; // Thanksgiving
+
+  /** Weekday session bars (14:30-21:00 UTC, December's 09:30-16:00 ET) from
+   * `fromDay` up to `until` (exclusive): 5m bars, or 1h bars on the half
+   * hour as Yahoo stamps them. Each bar's open and close are its time, so
+   * tests can tell which bar ended up where. */
+  function session(interval: "5m" | "1h", fromDay: string, until: number): Candle[] {
+    const step = interval === "5m" ? 5 * MIN : 60 * MIN;
+    const out: Candle[] = [];
+    for (let day = utc(fromDay); day < until; day += DAY) {
+      const wd = new Date(day * 1000).getUTCDay();
+      if (wd === 0 || wd === 6 || HOLIDAYS.includes(isoDay(day))) continue;
+      for (let t = day + 14.5 * 3600; t < day + 21 * 3600 && t < until; t += step) {
+        out.push({ time: t, open: t, high: t + 1, low: t - 1, close: t, volume: 1 });
+      }
+    }
+    return out;
+  }
+
+  /** An intraday source that honours range requests, serving the bars that
+   * exist by `clock()`; it refuses anything else. */
+  const intradaySource =
+    (clock: () => Date = () => NOW): EquityCandleSource =>
+    async (_symbol, req) => {
+      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      const all = session(req.interval, "2026-10-01", clock().getTime() / 1000);
+      return all.filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
+    };
+
+  const svc = (s: PriceHistorySources, now: () => Date = () => NOW) => createPriceHistoryService(s, { store, now });
+
+  /** One request with the memory cache cleared first, so the store decides. */
+  async function fresh(service: ReturnType<typeof svc>, symbol: string, window: string) {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return service.getHistory(symbol, window);
+  }
+
+  it("serves 1D as the latest session's 5m bars from one range request, and stores them", async () => {
+    const { sources: s, calls } = sources({ yahoo: intradaySource() });
+
+    const bars = await fresh(svc(s), "INTRA1D", "1D");
+
+    expect(calls).toEqual(["yahoo"]);
+    expect(s.yahoo).toHaveBeenCalledWith("INTRA1D", { interval: "5m", from: NOW_S - 4 * DAY });
+    // Today's session so far: 14:30 through 14:55.
+    expect(bars.map((b) => b.time)).toEqual([0, 5, 10, 15, 20, 25].map((m) => at("2026-12-03T14:30:00Z") + m * MIN));
+    expect(store.latestBarTime("INTRA1D", "5m")).toBe(at("2026-12-03T14:55:00Z"));
+    expect(store.fetchedAt("INTRA1D", "5m")).toBe(NOW.getTime());
+  });
+
+  it("serves 5D after 1D from the stored 5m bars plus one fetch of only the missing older part", async () => {
+    const { sources: s, calls } = sources({ yahoo: intradaySource() });
+    const service = svc(s);
+
+    await fresh(service, "INTRA5D", "1D");
+    const fiveDay = await fresh(service, "INTRA5D", "5D");
+
+    expect(calls).toEqual(["yahoo", "yahoo"]);
+    expect(s.yahoo).toHaveBeenLastCalledWith("INTRA5D", {
+      interval: "5m",
+      from: NOW_S - 10 * DAY,
+      to: NOW_S - 4 * DAY,
+    });
+    // The last five sessions (Thanksgiving skipped), as 15m bars on clock quarters.
+    const days = [...new Set(fiveDay.map((b) => isoDay(b.time)))];
+    expect(days).toEqual(["2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]);
+    expect(fiveDay.every((b) => b.time % (15 * MIN) === 0)).toBe(true);
+    expect(fiveDay.filter((b) => isoDay(b.time) === "2026-12-02")).toHaveLength(26);
+    // Each 15m bar is built from its three 5m bars: first open, last close.
+    expect(fiveDay[0]).toMatchObject({
+      time: at("2026-11-27T14:30:00Z"),
+      open: at("2026-11-27T14:30:00Z"),
+      close: at("2026-11-27T14:40:00Z"),
+      volume: 3,
+    });
+
+    // Both windows are now served from the store.
+    await fresh(service, "INTRA5D", "5D");
+    await fresh(service, "INTRA5D", "1D");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("fetches 1D and 5D asked at once with one request each, never the same part twice", async () => {
+    const { sources: s, calls } = sources({ yahoo: intradaySource() });
+    const service = svc(s);
+
+    await Promise.all([
+      service.getHistory("INTRACONC", "1D"),
+      service.getHistory("INTRACONC", "1D"),
+      service.getHistory("INTRACONC", "5D"),
+    ]);
+
+    expect(calls).toEqual(["yahoo", "yahoo"]);
+    expect(s.yahoo).toHaveBeenLastCalledWith("INTRACONC", {
+      interval: "5m",
+      from: NOW_S - 10 * DAY,
+      to: NOW_S - 4 * DAY,
+    });
+  });
+
+  it("polls 1D by fetching only the bars since shortly before the newest stored one", async () => {
+    let now = NOW;
+    const { sources: s, calls } = sources({ yahoo: intradaySource(() => now) });
+    const service = svc(s, () => now);
+    await fresh(service, "INTRAPOLL", "1D");
+
+    // Within the 5s TTL: served from the store.
+    now = new Date(NOW.getTime() + 3_000);
+    await fresh(service, "INTRAPOLL", "1D");
+    expect(calls).toEqual(["yahoo"]);
+
+    // A new 5m bar later: only the recent range is asked for.
+    now = new Date(NOW.getTime() + 4 * MIN * 1000); // the 15:00 bar has started forming
+    const bars = await fresh(service, "INTRAPOLL", "1D");
+
+    expect(calls).toEqual(["yahoo", "yahoo"]);
+    expect(s.yahoo).toHaveBeenLastCalledWith("INTRAPOLL", {
+      interval: "5m",
+      from: at("2026-12-03T14:55:00Z") - 6 * 5 * MIN,
+    });
+    expect(bars.at(-1)!.time).toBe(at("2026-12-03T15:00:00Z"));
+    expect(bars).toHaveLength(7);
+    expect(store.fetchedAt("INTRAPOLL", "5m")).toBe(now.getTime());
+  });
+
+  it("replaces the forming bar and Yahoo's off-grid live point with the settled bars", async () => {
+    let live = true;
+    const settled = intradaySource();
+    // Yahoo appends its latest trade as a point of its own, stamped off the grid.
+    const livePoint = { time: at("2026-12-03T14:57:13Z"), open: 7, high: 7, low: 7, close: 7, volume: 0 };
+    const yahoo: EquityCandleSource = async (symbol, req) => {
+      const bars = await settled(symbol, req);
+      return live ? [...bars, livePoint] : bars;
+    };
+    let now = NOW;
+    const { sources: s } = sources({ yahoo });
+    const service = svc(s, () => now);
+
+    const during = await fresh(service, "INTRALIVE", "1D");
+    expect(during.at(-1)).toMatchObject({ time: at("2026-12-03T14:55:00Z"), close: 7 });
+    expect(during).toHaveLength(6);
+
+    live = false;
+    now = new Date(NOW.getTime() + 6_000);
+    const after = await fresh(service, "INTRALIVE", "1D");
+    expect(after.at(-1)).toMatchObject({ time: at("2026-12-03T14:55:00Z"), close: at("2026-12-03T14:55:00Z") });
+    expect(store.getBars("INTRALIVE", "5m", 0, Infinity).every((b) => b.time % 300 === 0)).toBe(true);
+  });
+
+  it("serves 1M from stored 1h bars from one calendar month back, refreshed after the history TTL", async () => {
+    let now = NOW;
+    const { sources: s, calls } = sources({ yahoo: intradaySource(() => now) });
+    const service = svc(s, () => now);
+
+    const month = await fresh(service, "INTRA1M", "1M");
+
+    expect(s.yahoo).toHaveBeenCalledWith("INTRA1M", { interval: "1h", from: utc("2026-11-03") });
+    expect(month[0].time).toBe(at("2026-11-03T14:30:00Z"));
+    expect(month.filter((b) => isoDay(b.time) === "2026-12-02")).toHaveLength(7);
+    expect(store.latestBarTime("INTRA1M", "1h")).toBe(at("2026-12-03T14:30:00Z"));
+
+    now = new Date(NOW.getTime() + 10_000);
+    await fresh(service, "INTRA1M", "1M");
+    expect(calls).toEqual(["yahoo"]);
+
+    now = new Date(NOW.getTime() + 21_000);
+    await fresh(service, "INTRA1M", "1M");
+    expect(s.yahoo).toHaveBeenLastCalledWith("INTRA1M", {
+      interval: "1h",
+      from: at("2026-12-03T14:30:00Z") - 6 * 3600,
+    });
+  });
+
+  describe("never fills an intraday interval from a daily-only source", () => {
+    const daily = ranged(dailySeries("2026-10-01", "2026-12-03"));
+    // Yahoo's own daily bars, stamped at the session open, from a source asked for intraday ones.
+    const dailyAnswer: EquityCandleSource = async () => dailySeries("2026-11-20", "2026-12-03", 14.5 * 3600);
+
+    it.each(["1D", "5D", "1M"])("never asks Nasdaq or Stooq for %s, even when the intraday sources fail", async (window) => {
+      const symbol = `NODAILY${window}`;
+      const { sources: s, calls } = sources({ nasdaq: daily, stooq: daily });
+
+      await expect(fresh(svc(s), symbol, window)).rejects.toThrow();
+
+      expect(calls).toEqual(["yahoo", "finnhub"]);
+      expect(store.latestBarTime(symbol, "5m")).toBeNull();
+      expect(store.latestBarTime(symbol, "1h")).toBeNull();
+    });
+
+    it("refuses daily-spaced bars from an intraday source and moves on to the next", async () => {
+      const { sources: s, calls } = sources({ yahoo: dailyAnswer, finnhub: intradaySource() });
+
+      const bars = await fresh(svc(s), "DAILYSPACED", "1D");
+
+      expect(calls).toEqual(["yahoo", "finnhub"]);
+      expect(bars).toHaveLength(6);
+      const expected = session("5m", "2026-10-01", NOW_S).filter((c) => c.time >= NOW_S - 4 * DAY);
+      expect(store.getBars("DAILYSPACED", "5m", 0, Infinity)).toEqual(expected);
+    });
+
+    it("stores nothing when the only answer is daily-spaced", async () => {
+      const { sources: s } = sources({ yahoo: dailyAnswer });
+
+      await expect(fresh(svc(s), "DAILYONLY", "5D")).rejects.toThrow("yahoo returned daily bars");
+      expect(store.latestBarTime("DAILYONLY", "5m")).toBeNull();
+    });
+  });
+
+  it("prunes stored intraday bars older than any window reads", async () => {
+    store.upsertBars("INTRAPRUNE", "5m", session("5m", "2026-11-02", NOW_S - 60 * MIN));
+    store.recordCoveredFrom("INTRAPRUNE", "5m", utc("2026-11-02"));
+    store.recordFetch("INTRAPRUNE", "5m", NOW.getTime() - 60_000);
+    store.upsertBars("INTRAPRUNE", "1h", session("1h", "2026-10-01", NOW_S - 60 * MIN));
+    store.recordCoveredFrom("INTRAPRUNE", "1h", utc("2026-10-01"));
+    store.recordFetch("INTRAPRUNE", "1h", NOW.getTime() - 60_000);
+    const { sources: s } = sources({ yahoo: intradaySource() });
+    const service = svc(s);
+
+    await fresh(service, "INTRAPRUNE", "1D");
+    await fresh(service, "INTRAPRUNE", "1M");
+
+    // 5m is kept back to 5D's start (10 days), 1h back to 1M's (a calendar month).
+    expect(store.getBars("INTRAPRUNE", "5m", 0, NOW_S - 10 * DAY)).toEqual([]);
+    expect(store.getBars("INTRAPRUNE", "5m", NOW_S - 10 * DAY, NOW_S).length).toBeGreaterThan(400);
+    expect(store.coveredFrom("INTRAPRUNE", "5m")).toBe(NOW_S - 10 * DAY);
+    expect(store.getBars("INTRAPRUNE", "1h", 0, utc("2026-11-03"))).toEqual([]);
+    expect(store.getBars("INTRAPRUNE", "1h", utc("2026-11-03"), NOW_S).length).toBeGreaterThan(100);
+    expect(store.coveredFrom("INTRAPRUNE", "1h")).toBe(utc("2026-11-03"));
+  });
+
+  it("serves the stored bars, without an error, when every intraday source fails during a refresh", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fresh(svc(sources({ yahoo: intradaySource() }).sources), "INTRAFAIL", "1D");
+
+    const later = new Date(NOW.getTime() + 60_000);
+    const bars = await fresh(svc(sources().sources, () => later), "INTRAFAIL", "1D");
+
+    expect(bars).toHaveLength(6);
+    // Not marked fresh, so the next poll tries again.
+    expect(store.fetchedAt("INTRAFAIL", "5m")).toBe(NOW.getTime());
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

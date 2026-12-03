@@ -20,6 +20,16 @@ export interface PriceBarStore {
   /** Insert or replace bars by (symbol, interval, time), all in one transaction.
    * Replacing is what lets today's still-forming bar be rewritten. */
   upsertBars(symbol: string, interval: BarInterval, bars: PriceBar[]): void;
+  /** Replace every stored bar with from <= time < to by `bars`, in one
+   * transaction: a stored bar in the range that `bars` lacks is deleted.
+   * An intraday refresh uses this so the provider's answer for the range it
+   * covered is the whole truth (a provider's off-grid live point, or bars at
+   * another provider's alignment, don't linger). `bars` outside the range
+   * are ignored. */
+  replaceBars(symbol: string, interval: BarInterval, from: number, to: number, bars: PriceBar[]): void;
+  /** Delete this symbol's bars at this interval with time < `before`;
+   * returns how many were deleted. Intraday series are pruned with this. */
+  deleteBarsBefore(symbol: string, interval: BarInterval, before: number): number;
   /** Time of the newest stored bar for this symbol and interval, or null if none. */
   latestBarTime(symbol: string, interval: BarInterval): number | null;
   /** When this symbol's series at this interval was last fetched from upstream
@@ -97,9 +107,19 @@ export function openPriceBarStore(file: string): PriceBarStore {
 
   const key = (symbol: string) => symbol.toUpperCase();
 
-  const upsertAll = db.transaction((symbol: string, interval: BarInterval, bars: PriceBar[]) => {
+  const deleteRange = db.prepare("DELETE FROM price_bars WHERE symbol = ? AND interval = ? AND time >= ? AND time < ?");
+  const deleteBefore = db.prepare("DELETE FROM price_bars WHERE symbol = ? AND interval = ? AND time < ?");
+
+  const writeBars = (symbol: string, interval: BarInterval, bars: PriceBar[]) => {
     for (const b of bars) upsertBar.run(symbol, interval, b.time, b.open, b.high, b.low, b.close, b.volume ?? 0);
-  });
+  };
+  const upsertAll = db.transaction(writeBars);
+  const replaceRange = db.transaction(
+    (symbol: string, interval: BarInterval, from: number, to: number, bars: PriceBar[]) => {
+      deleteRange.run(symbol, interval, from, to);
+      writeBars(symbol, interval, bars.filter((b) => b.time >= from && b.time < to));
+    }
+  );
 
   return {
     getBars(symbol, interval, from, to) {
@@ -107,6 +127,12 @@ export function openPriceBarStore(file: string): PriceBarStore {
     },
     upsertBars(symbol, interval, bars) {
       if (bars.length > 0) upsertAll(key(symbol), interval, bars);
+    },
+    replaceBars(symbol, interval, from, to, bars) {
+      replaceRange(key(symbol), interval, from, to, bars);
+    },
+    deleteBarsBefore(symbol, interval, before) {
+      return deleteBefore.run(key(symbol), interval, before).changes;
     },
     latestBarTime(symbol, interval) {
       const row = selectLatest.get(key(symbol), interval) as { t: number | null } | undefined;
