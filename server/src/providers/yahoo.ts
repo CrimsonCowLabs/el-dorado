@@ -260,9 +260,22 @@ export async function quoteFromChart(symbol: string): Promise<Quote> {
 // ---- history ----
 
 export async function history(symbol: string, range: string, interval: string): Promise<Candle[]> {
+  return chart(symbol, `range=${range}&interval=${interval}`);
+}
+
+/** Daily bars from `fromSec` (UTC epoch seconds) through today, asked as an
+ * explicit period1/period2 range. Includes today's still-forming bar while
+ * the market is open. */
+export async function dailyHistory(symbol: string, fromSec: number): Promise<Candle[]> {
+  // A day past now, so today's bar is inside the range.
+  const period2 = Math.floor(Date.now() / 1000) + 86_400;
+  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=1d`);
+}
+
+async function chart(symbol: string, query: string): Promise<Candle[]> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     symbol
-  )}?range=${range}&interval=${interval}&includePrePost=false`;
+  )}?${query}&includePrePost=false`;
   const json = await yfetch(url);
   const result = json?.chart?.result?.[0];
   if (!result) throw new Error("yahoo: no chart data for " + symbol);

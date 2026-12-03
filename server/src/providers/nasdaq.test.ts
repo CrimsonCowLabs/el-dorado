@@ -154,3 +154,31 @@ describe("nasdaq provider User-Agent rotation", () => {
     expect(results.every((r) => r.status === "fulfilled")).toBe(true);
   });
 });
+
+describe("nasdaq dailyHistory", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks the chart endpoint for the range from the given date through today", async () => {
+    vi.resetModules(); // a module with no cooldown left over from the tests above
+    const { dailyHistory } = await import("./nasdaq.js");
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: url.includes("/chart")
+          ? { chart: [{ x: 1700000000000, z: { open: "1", high: "2", low: "0.5", close: "1.5", volume: "10" } }] }
+          : [],
+      }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const candles = await dailyHistory("RANGEX", Date.parse("2026-11-25T00:00:00Z") / 1000);
+
+    const chartUrl = new URL(fetchMock.mock.calls.map((c) => c[0]).find((u) => u.includes("/chart"))!);
+    expect(chartUrl.searchParams.get("fromdate")).toBe("2026-11-25");
+    expect(chartUrl.searchParams.get("todate")).toBe(new Date().toISOString().slice(0, 10));
+    expect(candles).toEqual([{ time: 1700000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
+  });
+});

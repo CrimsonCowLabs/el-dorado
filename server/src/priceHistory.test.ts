@@ -7,8 +7,11 @@ import { openPriceBarStore, type PriceBarStore } from "./priceBarStore.js";
 import {
   createPriceHistoryService,
   type Candle,
-  type CandleSource,
+  type CandleRequest,
+  type EquityCandleSource,
   type PriceHistorySources,
+  CORRECTION_DAYS,
+  isDailyRange,
 } from "./priceHistory.js";
 
 // Each test uses its own symbol: the service caches per symbol and window in
@@ -16,15 +19,16 @@ import {
 
 const bar = (close: number): Candle => ({ time: close, open: close, high: close, low: close, close, volume: 0 });
 
-const failing = (name: string): CandleSource => vi.fn(async () => Promise.reject(new Error(`${name} down`)));
+const failing = (name: string): EquityCandleSource =>
+  vi.fn(async () => Promise.reject(new Error(`${name} down`)));
 
 /** Sources that all fail, recording call order; override the ones a test needs. */
 function sources(overrides: Partial<PriceHistorySources> = {}) {
   const calls: string[] = [];
-  const track = (name: string, src: CandleSource): CandleSource =>
-    vi.fn(async (symbol: string, window: string) => {
+  const track = <R,>(name: string, src: (symbol: string, request: R) => Promise<Candle[]>) =>
+    vi.fn(async (symbol: string, request: R) => {
       calls.push(name);
-      return src(symbol, window);
+      return src(symbol, request);
     });
   const base: PriceHistorySources = {
     nasdaq: failing("nasdaq"),
@@ -187,6 +191,13 @@ function dailySeries(from: string, to: string, offsetSec = 0, holidays: string[]
   return out;
 }
 
+/** A source serving `series`, honouring a daily range the way the live
+ * range-capable providers do (bars from `dailyFrom` on). */
+const ranged =
+  (series: Candle[]): EquityCandleSource =>
+  async (_symbol, request) =>
+    isDailyRange(request) ? series.filter((c) => c.time >= request.dailyFrom) : series;
+
 describe("price-history service: daily windows from the Price Bar store", () => {
   let dir: string;
   let file: string;
@@ -201,10 +212,11 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Sources where Nasdaq serves a year of daily bars; `calls` counts upstream fetches. */
+  /** Sources where Nasdaq serves a year of daily bars, today's included (so
+   * no separate today-bar fetch is needed); `calls` counts upstream fetches. */
   function storeSources(overrides: Partial<PriceHistorySources> = {}) {
     return sources({
-      nasdaq: async () => dailySeries("2025-11-28", "2026-12-02"),
+      nasdaq: ranged(dailySeries("2025-11-28", "2026-12-03")),
       appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => candles),
       ...overrides,
     });
@@ -222,7 +234,8 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     const oneYear = await svc.getHistory("ONEFETCH", "1Y");
 
     expect(calls).toEqual(["nasdaq"]);
-    expect(s.nasdaq).toHaveBeenCalledWith("ONEFETCH", "1Y");
+    // Nothing stored yet: a full fetch, 400 days back.
+    expect(s.nasdaq).toHaveBeenCalledWith("ONEFETCH", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
     expect(sixMonths.length).toBeGreaterThan(100);
     expect(ytd.length).toBeGreaterThan(sixMonths.length);
     expect(oneYear.length).toBeGreaterThan(ytd.length);
@@ -248,7 +261,7 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     expect((await days("YTD"))[0]).toBe("2026-01-02");
     // 12 months back is Wed 2025-12-03.
     expect((await days("1Y"))[0]).toBe("2025-12-03");
-    expect((await days("6M")).at(-1)).toBe("2026-12-02");
+    expect((await days("6M")).at(-1)).toBe("2026-12-03");
   });
 
   it("keys daily bars to UTC midnight, whatever time of day the provider stamps", async () => {
@@ -273,7 +286,8 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     const oneYear = await svc.getHistory("STOOQFULL", "1Y");
     const sixMonths = await svc.getHistory("STOOQFULL", "6M");
 
-    expect(calls).toEqual(["nasdaq", "yahoo", "stooq"]);
+    // Stooq is end-of-day, so Yahoo and then Finnhub are asked for today's bar.
+    expect(calls).toEqual(["nasdaq", "yahoo", "stooq", "yahoo", "finnhub"]);
     expect(isoDay(oneYear[0].time)).toBe("2025-12-03");
     expect(isoDay(sixMonths[0].time)).toBe("2026-06-03");
   });
@@ -294,7 +308,7 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     expect(second.calls).toEqual([]);
   });
 
-  it("refetches the whole series once the stored one is older than the history TTL", async () => {
+  it("refreshes only the recent bars once the stored series is older than the history TTL", async () => {
     let now = NOW;
     const { sources: s, calls } = storeSources();
     const svc = service(s, () => now);
@@ -305,6 +319,8 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     await svc.getHistory("STALE", "6M");
 
     expect(calls).toEqual(["nasdaq", "nasdaq"]);
+    // The newest stored bar is today's, so the refresh starts CORRECTION_DAYS before it.
+    expect(s.nasdaq).toHaveBeenLastCalledWith("STALE", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
     expect(store.fetchedAt("STALE", "1d")).toBe(now.getTime());
   });
 
@@ -345,5 +361,195 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     await expect(svc.getHistory("^VIX", "6M")).resolves.toEqual([bar(4)]);
     expect(calls).toEqual(["binance", "vix"]);
     expect(store.fetchedAt("SOL", "1d")).toBeNull();
+  });
+});
+
+// ---- incremental refresh of the stored daily series (issue #159) ----
+
+describe("price-history service: incremental refresh of the stored daily series", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const TODAY = utc("2026-12-03");
+  const YESTERDAY = utc("2026-12-02");
+
+  /** Stores a year of daily bars through yesterday, fetched a minute before NOW: stale. */
+  function seed(symbol: string) {
+    store.upsertBars(symbol, "1d", dailySeries("2025-11-28", "2026-12-02"));
+    store.recordFetch(symbol, "1d", NOW.getTime() - 60_000);
+  }
+
+  /** A bar for one day with a given close. */
+  const dayBar = (time: number, close: number): Candle => ({ time, open: 1, high: close + 1, low: 0.5, close, volume: 10 });
+
+  const stored = (symbol: string, time: number) => store.getBars(symbol, "1d", time, time + 1)[0];
+
+  /** One refresh at `at`: the memory cache is cleared first, so the store decides. */
+  async function refresh(s: PriceHistorySources, symbol: string, at: Date) {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return createPriceHistoryService(s, { store, now: () => at }).getHistory(symbol, "6M");
+  }
+
+  it("asks the provider only for the bars since a few days before the last stored bar", async () => {
+    seed("INCRANGE");
+    const { sources: s, calls } = sources({
+      nasdaq: ranged([...dailySeries("2025-11-28", "2026-12-02"), dayBar(TODAY, 7)]),
+    });
+
+    const bars = await refresh(s, "INCRANGE", NOW);
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(s.nasdaq).toHaveBeenCalledTimes(1);
+    expect(s.nasdaq).toHaveBeenCalledWith("INCRANGE", { dailyFrom: YESTERDAY - CORRECTION_DAYS * DAY });
+    expect(bars.at(-1)).toMatchObject({ time: TODAY, close: 7 });
+    expect(store.latestBarTime("INCRANGE", "1d")).toBe(TODAY);
+    expect(store.fetchedAt("INCRANGE", "1d")).toBe(NOW.getTime());
+  });
+
+  it("replaces recent stored bars inside the correction window, and leaves older ones alone", async () => {
+    seed("INCFIX");
+    const fixedDay = utc("2026-11-30");
+    const olderDay = utc("2026-11-20");
+    // A provider that ignores the range (as Stooq does) and revises every close.
+    const revised = dailySeries("2025-11-28", "2026-12-03").map((c) => ({ ...c, close: 9 }));
+    const { sources: s } = sources({ nasdaq: async () => revised });
+
+    await refresh(s, "INCFIX", NOW);
+
+    expect(stored("INCFIX", fixedDay).close).toBe(9);
+    expect(stored("INCFIX", olderDay).close).toBe(1.5);
+  });
+
+  it("updates today's bar from a live provider on each refresh during market hours", async () => {
+    seed("INCLIVE");
+    let price = 10;
+    const yahoo = vi.fn(async (_s: string, req: CandleRequest) => {
+      if (!isDailyRange(req)) throw new Error("expected a daily range");
+      return [dayBar(TODAY + 14.5 * 3600, price)]; // Yahoo stamps the session open
+    });
+    // Nasdaq is end-of-day: no bar for today during the session.
+    const { sources: s } = sources({ nasdaq: ranged(dailySeries("2025-11-28", "2026-12-02")), yahoo });
+
+    await refresh(s, "INCLIVE", NOW);
+    expect(yahoo).toHaveBeenCalledWith("INCLIVE", { dailyFrom: TODAY });
+    expect(stored("INCLIVE", TODAY).close).toBe(10);
+
+    price = 11;
+    const later = await refresh(s, "INCLIVE", new Date(NOW.getTime() + 21_000));
+    expect(stored("INCLIVE", TODAY).close).toBe(11);
+    expect(later.at(-1)).toMatchObject({ time: TODAY, close: 11 });
+    expect(s.appendTodaysBar).not.toHaveBeenCalled();
+  });
+
+  it("ends up with the final daily bar once the session is over", async () => {
+    seed("INCFINAL");
+    let nasdaqSeries = dailySeries("2025-11-28", "2026-12-02");
+    const { sources: s } = sources({
+      nasdaq: (symbol, req) => ranged(nasdaqSeries)(symbol, req),
+      yahoo: ranged([dayBar(TODAY, 10)]),
+    });
+    await refresh(s, "INCFINAL", NOW);
+    expect(stored("INCFINAL", TODAY).close).toBe(10);
+
+    // After the close Nasdaq posts the final bar, which replaces the in-progress one.
+    nasdaqSeries = [...nasdaqSeries, dayBar(TODAY, 12)];
+    await refresh(s, "INCFINAL", new Date("2026-12-03T22:00:00Z"));
+    expect(stored("INCFINAL", TODAY)).toMatchObject({ close: 12, high: 13 });
+    expect(store.getBars("INCFINAL", "1d", TODAY, TODAY + 7 * DAY)).toHaveLength(1);
+  });
+
+  describe("when no provider returns today's bar", () => {
+    const nasdaqToYesterday = ranged(dailySeries("2025-11-28", "2026-12-02"));
+
+    it("falls back to the quote-built bar only when the live providers fail", async () => {
+      seed("INCQUOTE");
+      const { sources: s, calls } = sources({
+        nasdaq: nasdaqToYesterday,
+        appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => [...candles, dayBar(TODAY, 20)]),
+      });
+
+      const bars = await refresh(s, "INCQUOTE", NOW);
+
+      expect(calls).toEqual(["nasdaq", "yahoo", "finnhub"]);
+      expect(s.appendTodaysBar).toHaveBeenCalledTimes(1);
+      expect(stored("INCQUOTE", TODAY).close).toBe(20);
+      expect(bars.at(-1)).toMatchObject({ time: TODAY, close: 20 });
+    });
+
+    it("stores no today bar when a live provider answers without one (a market holiday)", async () => {
+      seed("INCHOLIDAY");
+      const { sources: s } = sources({ nasdaq: nasdaqToYesterday, yahoo: async () => [] });
+
+      const bars = await refresh(s, "INCHOLIDAY", NOW);
+
+      expect(s.appendTodaysBar).not.toHaveBeenCalled();
+      expect(store.latestBarTime("INCHOLIDAY", "1d")).toBe(YESTERDAY);
+      expect(bars.at(-1)!.time).toBe(YESTERDAY);
+    });
+
+    it("still serves the series when the quote fallback has nothing either", async () => {
+      seed("INCNOQUOTE");
+      const { sources: s } = sources({
+        nasdaq: nasdaqToYesterday,
+        appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => candles),
+      });
+
+      const bars = await refresh(s, "INCNOQUOTE", NOW);
+
+      expect(bars.at(-1)!.time).toBe(YESTERDAY);
+      expect(store.fetchedAt("INCNOQUOTE", "1d")).toBe(NOW.getTime());
+    });
+
+    it("rejects a quote-built bar stamped for another day", async () => {
+      seed("INCWRONGDAY");
+      const { sources: s } = sources({
+        nasdaq: nasdaqToYesterday,
+        appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => [...candles, dayBar(TODAY + DAY, 20)]),
+      });
+
+      await refresh(s, "INCWRONGDAY", NOW);
+
+      expect(store.latestBarTime("INCWRONGDAY", "1d")).toBe(YESTERDAY);
+    });
+  });
+
+  it("asks for no today bar before the market opens", async () => {
+    const preOpen = new Date("2026-12-03T13:00:00Z"); // 08:00 ET
+    seed("INCPREOPEN");
+    store.recordFetch("INCPREOPEN", "1d", preOpen.getTime() - 60_000);
+    const { sources: s, calls } = sources({ nasdaq: ranged(dailySeries("2025-11-28", "2026-12-02")) });
+
+    await refresh(s, "INCPREOPEN", preOpen);
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(s.appendTodaysBar).not.toHaveBeenCalled();
+  });
+
+  it("serves the stored bars, without an error, when every provider fails during an incremental refresh", async () => {
+    seed("INCFAIL");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sources: s } = sources();
+
+    const bars = await refresh(s, "INCFAIL", NOW);
+
+    expect(bars.length).toBeGreaterThan(100);
+    expect(bars.at(-1)!.time).toBe(YESTERDAY);
+    // Not marked fresh, so the next request after the cache expires tries again.
+    expect(store.fetchedAt("INCFAIL", "1d")).toBe(NOW.getTime() - 60_000);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("does a full fetch when the stored bars are older than a full fetch reaches", async () => {
+    store.upsertBars("INCOLD", "1d", dailySeries("2024-01-02", "2024-06-28"));
+    store.recordFetch("INCOLD", "1d", NOW.getTime() - 60_000);
+    const { sources: s } = sources({ nasdaq: ranged(dailySeries("2025-11-28", "2026-12-03")) });
+
+    await refresh(s, "INCOLD", NOW);
+
+    expect(s.nasdaq).toHaveBeenCalledWith("INCOLD", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
   });
 });

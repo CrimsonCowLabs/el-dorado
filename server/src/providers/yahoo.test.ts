@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // before the module is imported.
 process.env.PROVIDER_FETCH_TIMEOUT_MS = "50";
 
-const { history, quotes } = await import("./yahoo.js");
+const { dailyHistory, history, quotes } = await import("./yahoo.js");
 
 /** A fetch mock that never resolves on its own — only rejects once the caller's AbortSignal fires. */
 function mockHangingFetch() {
@@ -43,5 +43,35 @@ describe("yahoo provider fetch timeout", () => {
     const start = Date.now();
     await expect(quotes(["AAPL"])).rejects.toThrow();
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe("yahoo dailyHistory", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for an explicit daily period starting at the given time", async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        chart: {
+          result: [
+            { timestamp: [1700000000], indicators: { quote: [{ open: [1], high: [2], low: [0.5], close: [1.5], volume: [10] }] } },
+          ],
+        },
+      }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const candles = await dailyHistory("AAPL", 1699500000);
+
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.searchParams.get("period1")).toBe("1699500000");
+    expect(Number(url.searchParams.get("period2"))).toBeGreaterThan(Date.now() / 1000);
+    expect(url.searchParams.get("interval")).toBe("1d");
+    expect(url.searchParams.has("range")).toBe(false);
+    expect(candles).toEqual([{ time: 1700000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
   });
 });

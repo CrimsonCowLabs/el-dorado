@@ -204,7 +204,17 @@ const RANGE_DAYS: Record<string, number> = {
 export async function history(symbol: string, rangeKey: string): Promise<Candle[]> {
   const days = RANGE_DAYS[rangeKey] ?? 190;
   const to = new Date();
-  const from = new Date(to.getTime() - days * 86_400_000);
+  return chartBetween(symbol, new Date(to.getTime() - days * 86_400_000), to);
+}
+
+/** Daily bars from `fromSec` (UTC epoch seconds) through today. Nasdaq's
+ * chart endpoint takes a from/to date, so this asks for exactly that range.
+ * It is an end-of-day feed: today's bar is missing until Nasdaq posts it. */
+export async function dailyHistory(symbol: string, fromSec: number): Promise<Candle[]> {
+  return chartBetween(symbol, new Date(fromSec * 1000), new Date());
+}
+
+async function chartBetween(symbol: string, from: Date, to: Date): Promise<Candle[]> {
   const assetclass = await resolveAssetClass(symbol);
   const data = await nfetch(
     `https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/chart?assetclass=${assetclass}&fromdate=${fmtDate(from)}&todate=${fmtDate(to)}`

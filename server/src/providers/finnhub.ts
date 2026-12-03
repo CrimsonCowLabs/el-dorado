@@ -78,10 +78,18 @@ function finnhubRange(rangeKey: string): { resolution: string; fromSeconds: numb
 }
 
 export async function history(symbol: string, rangeKey: string): Promise<Candle[]> {
-  const key = requireApiKey();
   const { resolution, fromSeconds } = finnhubRange(rangeKey);
   const to = Math.floor(Date.now() / 1000);
-  const from = to - fromSeconds;
+  return candles(symbol, resolution, to - fromSeconds, to);
+}
+
+/** Daily bars from `fromSec` (UTC epoch seconds) through now. */
+export async function dailyHistory(symbol: string, fromSec: number): Promise<Candle[]> {
+  return candles(symbol, "D", Math.floor(fromSec), Math.floor(Date.now() / 1000));
+}
+
+async function candles(symbol: string, resolution: string, from: number, to: number): Promise<Candle[]> {
+  const key = requireApiKey();
   const url =
     `https://finnhub.io/api/v1/stock/candle?symbol=${encodeURIComponent(symbol)}` +
     `&resolution=${encodeURIComponent(resolution)}&from=${from}&to=${to}&token=${encodeURIComponent(key)}`;
@@ -91,9 +99,9 @@ export async function history(symbol: string, rangeKey: string): Promise<Candle[
   if (!d || d.s !== "ok" || !d.t?.length || !d.o?.length || !d.h?.length || !d.l?.length || !d.c?.length) {
     throw new Error(`finnhub: no candle data for ${symbol} (${d?.s ?? "unknown"})`);
   }
-  const candles: Candle[] = [];
+  const out: Candle[] = [];
   for (let i = 0; i < d.t.length; i++) {
-    candles.push({
+    out.push({
       time: d.t[i],
       open: d.o[i],
       high: d.h[i],
@@ -102,5 +110,5 @@ export async function history(symbol: string, rangeKey: string): Promise<Candle[
       volume: d.v?.[i] ?? 0,
     });
   }
-  return candles;
+  return out;
 }

@@ -1,5 +1,5 @@
 import { cached, cacheGet, cacheStore } from "./cache.js";
-import { withFallback } from "./providers/registry.js";
+import { tracked, withFallback } from "./providers/registry.js";
 import * as yahoo from "./providers/yahoo.js";
 import * as stooq from "./providers/stooq.js";
 import * as nasdaq from "./providers/nasdaq.js";
@@ -18,8 +18,10 @@ import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
  * Windows (6M, YTD, 1Y) are served as slices of one stored 1d series per
  * symbol: a miss fetches that series once through the provider chain and
  * saves it, so switching between those windows makes no upstream call and
- * the bars survive a restart. Crypto, VIX and the other windows still go
- * straight to their providers.
+ * the bars survive a restart. Once a series is stored, a stale one is
+ * refreshed incrementally (#159): only the bars since the last stored one
+ * (plus a few before it, for corrections) and today's bar are fetched.
+ * Crypto, VIX and the other windows still go straight to their providers.
  */
 
 export type Candle = yahoo.Candle;
@@ -32,21 +34,41 @@ export type Candle = yahoo.Candle;
  */
 export type ChartWindow = string;
 
+/**
+ * A request for daily bars from `dailyFrom` (UTC epoch seconds) through
+ * today, including today's still-forming bar if the provider has one. The
+ * stored daily series is refreshed with these, so a refresh asks only for
+ * the recent bars instead of a whole Chart Window (issue #159).
+ */
+export type DailyRange = { dailyFrom: number };
+
+/** What an equity source can be asked for: a Chart Window, or a daily range. */
+export type CandleRequest = ChartWindow | DailyRange;
+
 /** One upstream fetch of a symbol's candles for a Chart Window. */
 export type CandleSource = (symbol: string, window: ChartWindow) => Promise<Candle[]>;
+
+/** One upstream fetch of an equity's candles for a Chart Window or a daily range. */
+export type EquityCandleSource = (symbol: string, request: CandleRequest) => Promise<Candle[]>;
+
+export function isDailyRange(request: CandleRequest): request is DailyRange {
+  return typeof request === "object" && request !== null;
+}
 
 /** The upstreams the service draws on. Injectable so tests (and, later, a
  * Price Bar store) can swap them without touching the routing rules. */
 export type PriceHistorySources = {
-  nasdaq: CandleSource;
-  yahoo: CandleSource;
-  stooq: CandleSource;
-  finnhub: CandleSource;
+  nasdaq: EquityCandleSource;
+  yahoo: EquityCandleSource;
+  stooq: EquityCandleSource;
+  finnhub: EquityCandleSource;
   /** Crypto symbols (see binance.CRYPTO_SYMBOLS). */
   binance: CandleSource;
   /** VIX, served from FRED's daily close. */
   vix: CandleSource;
-  /** Patches a synthetic "today" bar onto Nasdaq's end-of-day daily series. */
+  /** Patches a synthetic "today" bar, built from Nasdaq's quote, onto an
+   * end-of-day daily series. For the stored daily series this is only the
+   * last resort, when no provider returns a real bar for today. */
   appendTodaysBar: (symbol: string, candles: Candle[]) => Promise<Candle[]>;
 };
 
@@ -56,7 +78,7 @@ export type PriceHistoryOptions = {
    * window goes straight to the providers. */
   store?: PriceBarStore | (() => PriceBarStore | undefined);
   /** How long a stored daily series counts as fresh after it was fetched;
-   * older, the whole series is refetched. Defaults to the history TTL. */
+   * older, its recent bars are refetched. Defaults to the history TTL. */
   dailySeriesTtlMs?: number;
   /** Clock, for tests. */
   now?: () => Date;
@@ -226,10 +248,25 @@ export async function appendTodaysBar(
 /** Chart Windows served as slices of the stored 1d series. */
 const DAILY_STORE_WINDOWS = new Set(["6M", "YTD", "1Y"]);
 
-/** The window asked of providers when fetching the series the daily windows
- * slice: the longest of them, so one fetch covers all three. Stooq ignores
- * it and returns its full daily series, which is just as good. */
-const DAILY_SERIES_FETCH_WINDOW = "1Y";
+const DAY_SECONDS = 86_400;
+
+/** How far back the first fetch of a symbol's daily series reaches: enough
+ * for the longest daily window (1Y), with margin. Same as Nasdaq's 1Y span. */
+const FULL_SERIES_DAYS = 400;
+
+/** An incremental refresh re-fetches from this many calendar days before the
+ * newest stored bar, not just after it: about the last five sessions, so a
+ * late correction to a recent bar (a revised final close or volume) replaces
+ * the stored one. */
+export const CORRECTION_DAYS = 7;
+
+/** Providers whose daily range includes today's still-forming bar while the
+ * market is open, in the order they're asked when the provider that served
+ * the refresh (usually Nasdaq, an end-of-day feed) had no bar for today. */
+const TODAY_BAR_PROVIDERS = ["yahoo", "finnhub"] as const;
+
+type EquityProvider = "nasdaq" | "yahoo" | "stooq" | "finnhub";
+const DAILY_RANGE_PROVIDERS: EquityProvider[] = ["nasdaq", "yahoo", "stooq", "finnhub"];
 
 /** Far enough ahead that "to now" includes today's still-forming bar. */
 const OPEN_ENDED = Number.MAX_SAFE_INTEGER;
@@ -265,6 +302,12 @@ export function dailyWindowStart(window: ChartWindow, now: Date): number {
   return ms / 1000;
 }
 
+/** Today's daily bar time: UTC midnight of today's ET calendar date. */
+function todaysBarTime(now: Date): number {
+  const { year, month, day } = etCalendarDate(now);
+  return Date.UTC(year, month, day) / 1000;
+}
+
 /** Keys a daily bar to UTC midnight of its date. Providers disagree on the
  * time of day (Nasdaq and Stooq use midnight, Yahoo the session open), and a
  * stored series is refetched from whichever provider answers, so without
@@ -277,11 +320,21 @@ function toDailyBar(c: Candle): PriceBar {
 // ---- the service ----
 
 const liveSources: PriceHistorySources = {
-  nasdaq: (symbol, window) => nasdaq.history(symbol, window),
-  yahoo: (symbol, window) => yahoo.history(symbol, yahooRange(window).range, yahooRange(window).interval),
-  // Stooq has no window parameter: it always returns the full daily series.
-  stooq: (symbol) => stooq.history(symbol),
-  finnhub: (symbol, window) => finnhub.history(symbol, window),
+  nasdaq: (symbol, req) =>
+    isDailyRange(req) ? nasdaq.dailyHistory(symbol, req.dailyFrom) : nasdaq.history(symbol, req),
+  yahoo: (symbol, req) =>
+    isDailyRange(req)
+      ? yahoo.dailyHistory(symbol, req.dailyFrom)
+      : yahoo.history(symbol, yahooRange(req).range, yahooRange(req).interval),
+  // Stooq has no window or range parameter: it always returns the full daily
+  // series. For a daily range it is still fetched whole, and only the bars in
+  // the range are kept.
+  stooq: async (symbol, req) => {
+    const all = await stooq.history(symbol);
+    return isDailyRange(req) ? all.filter((c) => c.time >= req.dailyFrom) : all;
+  },
+  finnhub: (symbol, req) =>
+    isDailyRange(req) ? finnhub.dailyHistory(symbol, req.dailyFrom) : finnhub.history(symbol, req),
   binance: (symbol, window) => binance.history(symbol, window),
   vix: (_symbol, window) => vixHistory(window),
   appendTodaysBar: (symbol, candles) => appendTodaysBar(symbol, candles),
@@ -320,16 +373,90 @@ export function createPriceHistoryService(
       : [nasdaqAttempt, yahooAttempt, stooqAttempt, finnhubAttempt];
   }
 
-  /** Fetches the symbol's whole daily series through the provider chain and
-   * saves it. Returns what was fetched, as daily bars, so a store write
-   * failure still leaves something to slice. */
+  /** Where a refresh of the symbol's daily series starts. With nothing
+   * stored (or only bars older than a full fetch reaches) it's a full fetch;
+   * otherwise CORRECTION_DAYS before the newest stored bar. */
+  function refreshFrom(symbol: string, store: PriceBarStore): { from: number; incremental: boolean } {
+    const fullFrom = Math.floor(now().getTime() / 1000) - FULL_SERIES_DAYS * DAY_SECONDS;
+    const latest = store.latestBarTime(symbol, "1d");
+    if (latest === null) return { from: fullFrom, incremental: false };
+    return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), incremental: true };
+  }
+
+  /** Today's bar, when the provider that served a refresh had none: first a
+   * real bar from a provider whose daily range carries today's still-forming
+   * bar. Only when none of those could answer at all is one built from
+   * Nasdaq's quote, as a last resort. If one answered without a bar for
+   * today, there's no session today (a market holiday), and a quote-built
+   * bar would store a day that never traded. */
+  async function fetchTodaysBar(
+    symbol: string,
+    answeredBy: EquityProvider,
+    bars: PriceBar[],
+    today: number
+  ): Promise<PriceBar | null> {
+    let liveProviderAnswered = (TODAY_BAR_PROVIDERS as readonly string[]).includes(answeredBy);
+    for (const name of TODAY_BAR_PROVIDERS) {
+      if (name === answeredBy) continue;
+      try {
+        const candles = await tracked(name, () => sources[name](symbol, { dailyFrom: today }));
+        const bar = candles.map(toDailyBar).find((b) => b.time === today);
+        if (bar) return bar;
+        liveProviderAnswered = true;
+        break;
+      } catch {
+        // try the next one
+      }
+    }
+    if (liveProviderAnswered) return null;
+    try {
+      const patched = (await sources.appendTodaysBar(symbol, bars)).map(toDailyBar);
+      const last = patched[patched.length - 1];
+      return last && last.time === today ? last : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Refreshes the symbol's daily series through the provider chain and
+   * saves it: the whole series when nothing is stored, otherwise only the
+   * bars from refreshFrom() on, plus today's bar once the market has opened.
+   * Returns what was fetched, as daily bars, so a store write failure still
+   * leaves something to slice. A failed incremental refresh returns [] and
+   * leaves the stored bars to be served; a failed full fetch throws. */
   function fetchDailySeries(symbol: string, store: PriceBarStore): Promise<PriceBar[]> {
     const pending = dailyFetches.get(symbol);
     if (pending) return pending;
     const p = (async () => {
       const fetchedAt = now().getTime();
-      const candles = await withFallback(equityProviders(symbol, DAILY_SERIES_FETCH_WINDOW));
-      const bars = candles.map(toDailyBar);
+      const { from, incremental } = refreshFrom(symbol, store);
+      const range: DailyRange = { dailyFrom: from };
+      let answered: { name: EquityProvider; candles: Candle[] };
+      try {
+        answered = await withFallback(
+          DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<{ name: EquityProvider; candles: Candle[] }>] => [
+            name,
+            async () => ({ name, candles: await sources[name](symbol, range) }),
+          ])
+        );
+      } catch (err) {
+        if (!incremental) throw err;
+        console.warn(
+          `[price-bars] refresh of ${symbol} failed, serving stored bars:`,
+          err instanceof Error ? err.message : err
+        );
+        return [];
+      }
+      // Keyed by day, so a provider that ignores the range (or stamps a day
+      // twice) can't store anything before `from` or duplicate a day.
+      const byTime = new Map<number, PriceBar>();
+      for (const b of answered.candles.map(toDailyBar)) if (b.time >= from) byTime.set(b.time, b);
+      let bars = [...byTime.values()].sort((a, b) => a.time - b.time);
+      const today = todaysBarTime(now());
+      if (marketLikelyOpenedToday(now()) && !byTime.has(today)) {
+        const todayBar = await fetchTodaysBar(symbol, answered.name, bars, today);
+        if (todayBar) bars = [...bars, todayBar];
+      }
       if (bars.length > 0) {
         try {
           store.upsertBars(symbol, "1d", bars);
