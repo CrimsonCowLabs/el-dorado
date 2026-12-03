@@ -3,13 +3,64 @@
 // The example plugin's web entry. Registers one widget that calls the plugin's own server
 // route through the web app's normal /api proxy (which attaches the API key server-side).
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
+//
+// The route it calls is proxied through the core's hosted-API client (ADR-0008, #146), so
+// this widget's state carries not just loading/ok/error but the four classified "unavailable"
+// reasons the client can report, plus a deprecation notice -- see HostedApiFailureReason /
+// HostedApiResult in @openterminal/plugin-api.
 
 import { useCallback, useEffect, useState } from "react";
-import type { PluginWidgetInstance, WebPluginEntry } from "@openterminal/plugin-api";
+import type { HostedApiFailureReason, PluginWidgetInstance, WebPluginEntry } from "@openterminal/plugin-api";
 
 type Proverb = { topic: string; proverb: string; servedAt: string };
 
-type State = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; data: Proverb };
+/** The /proverb route's wire shape (server.js's `toResponse`): a classified reason on
+ * failure, hosted data plus its fields on success, `deprecated` on both. */
+type ProverbResponse =
+  | ({ status: "ok" } & Proverb & { deprecated: boolean })
+  | { status: HostedApiFailureReason; deprecated: boolean };
+
+export type State =
+  | { status: "loading" }
+  | { status: "ok"; data: Proverb; deprecated: boolean }
+  | { status: "unavailable"; reason: HostedApiFailureReason; deprecated: boolean }
+  // Anything that isn't one of the four classified reasons above: our own /api proxy
+  // unreachable, a malformed response, etc. Same "down"-styled fallback the original
+  // widget used for every failure, kept for failures the hosted-API client never produces.
+  | { status: "error"; message: string };
+
+const UNAVAILABLE_MESSAGE: Record<HostedApiFailureReason, string> = {
+  "missing-key": "Unavailable: no license key configured.",
+  "invalid-key": "Unavailable: license key rejected or expired.",
+  "rate-limited": "Unavailable: rate-limited by the hosted service, try again shortly.",
+  unreachable: "Unavailable: hosted service unreachable.",
+};
+
+/** The widget's presentation, given a `State` -- split out from the data-fetching shell
+ * below so it can be rendered directly in a test with no fetch/useEffect lifecycle to
+ * drive (see web.test.tsx). Pure and exported; owns no state of its own. */
+export function ProverbPanel({ state, onReload }: { state: State; onReload: () => void }) {
+  return (
+    <div className="p-2">
+      {state.status === "loading" && <div className="dim">Loading proverb…</div>}
+      {state.status === "unavailable" && <div className="down">{UNAVAILABLE_MESSAGE[state.reason]}</div>}
+      {state.status === "error" && <div className="down">Error: {state.message}</div>}
+      {state.status === "ok" && (
+        <>
+          <div className="dim text-[10px] uppercase">{state.data.topic}</div>
+          <div className="amber py-1">&ldquo;{state.data.proverb}&rdquo;</div>
+          <div className="dim text-[10px]">served {new Date(state.data.servedAt).toLocaleTimeString()} by the example plugin</div>
+        </>
+      )}
+      {"deprecated" in state && state.deprecated && (
+        <div className="dim text-[10px] mt-1">Please update the plugin: this hosted API is deprecated.</div>
+      )}
+      <button className="term-btn mt-1" onClick={onReload}>
+        ANOTHER
+      </button>
+    </div>
+  );
+}
 
 function makeProverbWidget(url: string) {
   return function ExampleProverbWidget(_props: { widget: PluginWidgetInstance }) {
@@ -19,9 +70,14 @@ function makeProverbWidget(url: string) {
       setState({ status: "loading" });
       try {
         const res = await fetch(url, { cache: "no-store" });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-        setState({ status: "ok", data: body as Proverb });
+        const body = (await res.json().catch(() => ({ status: "error" }))) as Partial<ProverbResponse>;
+        if (body.status === "ok") {
+          setState({ status: "ok", data: { topic: body.topic as string, proverb: body.proverb as string, servedAt: body.servedAt as string }, deprecated: Boolean(body.deprecated) });
+        } else if (body.status && body.status in UNAVAILABLE_MESSAGE) {
+          setState({ status: "unavailable", reason: body.status as HostedApiFailureReason, deprecated: Boolean(body.deprecated) });
+        } else {
+          setState({ status: "error", message: `HTTP ${res.status}` });
+        }
       } catch (err) {
         setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
       }
@@ -31,22 +87,7 @@ function makeProverbWidget(url: string) {
       void load();
     }, [load]);
 
-    return (
-      <div className="p-2">
-        {state.status === "loading" && <div className="dim">Loading proverb…</div>}
-        {state.status === "error" && <div className="down">Error: {state.message}</div>}
-        {state.status === "ok" && (
-          <>
-            <div className="dim text-[10px] uppercase">{state.data.topic}</div>
-            <div className="amber py-1">&ldquo;{state.data.proverb}&rdquo;</div>
-            <div className="dim text-[10px]">served {new Date(state.data.servedAt).toLocaleTimeString()} by the example plugin</div>
-          </>
-        )}
-        <button className="term-btn mt-1" onClick={() => void load()}>
-          ANOTHER
-        </button>
-      </div>
-    );
+    return <ProverbPanel state={state} onReload={() => void load()} />;
   };
 }
 

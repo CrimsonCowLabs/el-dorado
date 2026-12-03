@@ -192,4 +192,20 @@ describe("loadServerPlugins", () => {
     expect(importServerEntry).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
   });
+
+  it("gives each plugin's entry a working hostedApiClient scoped to its own plugin id (ADR-0008, #146)", async () => {
+    const seen: unknown[] = [];
+    const usesHostedClient: ServerPluginEntry = async (api) => {
+      delete process.env.OPENTERMINAL_LICENSE_KEY;
+      seen.push(await api.hostedApiClient("https://hosted.example.invalid").get("/thing"));
+    };
+    const { load } = setup({ licensed: { pkg: manifest("licensed"), entry: async () => ({ default: usesHostedClient }) } });
+    const result = await load(["licensed"]);
+    expect(result.loaded).toEqual(["licensed"]);
+    // No real licensing decision happens here (ADR-0008: the loader/registry stays generic) --
+    // this only proves the real hosted-API client (server/src/plugins/hostedApiClient.ts,
+    // tested on its own in hostedApiClient.test.ts) is actually reachable through the api
+    // object a plugin's entry is handed, not a stub.
+    expect(seen).toEqual([{ ok: false, reason: "missing-key", deprecated: false }]);
+  });
 });

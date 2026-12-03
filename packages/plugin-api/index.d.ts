@@ -50,6 +50,33 @@ export interface PluginAiTool {
 /** Any Express-compatible router or middleware, e.g. `express.Router()`. */
 export type PluginRouter = (req: any, res: any, next: (err?: any) => void) => void;
 
+/**
+ * Why a hosted-API call failed, for a widget to show as "unavailable: <reason>" (ADR-0008,
+ * #146). Deliberately just these four -- no entitlement-specific reasons -- because this
+ * client doesn't interpret the key or decide what it's allowed; the hosted API does, and
+ * everything it can say back collapses into one of these from the caller's point of view.
+ */
+export type HostedApiFailureReason = "missing-key" | "invalid-key" | "rate-limited" | "unreachable";
+
+/** The outcome of one `HostedApiClient.get` call. Never throws; every failure is one of
+ * the typed `HostedApiFailureReason`s above instead. */
+export type HostedApiResult<T> =
+  | { ok: true; data: T; deprecated: boolean }
+  | { ok: false; reason: HostedApiFailureReason; deprecated: boolean };
+
+/**
+ * A core-provided client for calling this plugin's own hosted API (ADR-0008, #146): attaches
+ * `OPENTERMINAL_LICENSE_KEY` as a bearer token (read on the server, never sent to or exposed
+ * in the browser), caches a successful response for a few hours, and purges this plugin's
+ * whole cache the moment the hosted API answers 401 or 403, so a lapsed subscription loses
+ * access immediately instead of serving stale premium data. Contains no licensing or
+ * entitlement logic itself -- it's a pass-through with a cache; the hosted API decides
+ * accept/reject.
+ */
+export interface HostedApiClient {
+  get<T = unknown>(path: string): Promise<HostedApiResult<T>>;
+}
+
 export interface ServerPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -62,6 +89,11 @@ export interface ServerPluginApi {
    * core's other non-public routes. At most one router per plugin.
    */
   registerRouter(router: PluginRouter): void;
+  /**
+   * Builds a `HostedApiClient` for calling this plugin's hosted API at `baseUrl` (ADR-0008,
+   * #146). See `HostedApiClient` above for what it does and doesn't do.
+   */
+  hostedApiClient(baseUrl: string): HostedApiClient;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

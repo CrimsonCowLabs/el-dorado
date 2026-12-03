@@ -10,6 +10,7 @@ import { Router, type RequestHandler } from "express";
 import { PLUGIN_ROUTE_PREFIX, type PluginAiTool, type PluginRouter, type ServerPluginApi } from "@openterminal/plugin-api";
 import { planPlugins } from "@openterminal/plugin-api/loader";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
+import { createHostedApiClient } from "./hostedApiClient.js";
 
 export interface LoadServerPluginsOptions {
   /** Package names from the plugins config, in load order. */
@@ -52,6 +53,9 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
       if (staged.router) throw new Error("a plugin can register only one router");
       staged.router = router;
     },
+    // ADR-0008/#146: the real cache-and-purge-and-classify client, scoped to this plugin's
+    // own id so a 401/403 from one plugin's hosted API never purges another plugin's cache.
+    hostedApiClient: (baseUrl: string) => createHostedApiClient(id, baseUrl),
   };
   await entry(api);
   return staged;
