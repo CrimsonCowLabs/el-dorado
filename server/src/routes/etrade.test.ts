@@ -455,3 +455,204 @@ describe("GET /positions", () => {
     expect(res.status).toHaveBeenCalledWith(502);
   });
 });
+
+describe("GET /reconcile-position", () => {
+  function reqWith(query: Record<string, string>): Request {
+    return { query } as unknown as Request;
+  }
+
+  const validQuery = { symbol: "AAPL", expiration: "2026-01-16", shortStrike: "150", longStrike: "145", optionType: "PUT" };
+
+  it("400s when symbol is missing", async () => {
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith({ ...validQuery, symbol: "" }), res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("400s when shortStrike is an empty string rather than parsing it as strike 0", async () => {
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith({ ...validQuery, shortStrike: "" }), res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).error).toMatch(/shortStrike/);
+  });
+
+  it("400s when optionType is missing or not exactly CALL/PUT", async () => {
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith({ ...validQuery, optionType: "BOTH" }), res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).error).toMatch(/optionType/);
+  });
+
+  it("short-circuits to not_connected without ever calling getPortfolio", async () => {
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "not_connected" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits to pending without ever calling getPortfolio", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, request_token, request_token_secret, updated_at) VALUES ('etrade', 'pending', 'rt', 'rts', datetime('now'))"
+    ).run();
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "pending" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits to expired (past the daily ET expiry) without ever calling getPortfolio", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', '2020-01-01 12:00:00')"
+    ).run();
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "expired" });
+    expect(getPortfolioMock).not.toHaveBeenCalled();
+  });
+
+  it("returns matches: true for a connected call where both legs have a matching E*TRADE position", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockResolvedValue({
+      positions: [
+        {
+          symbol: "AAPL",
+          quantity: 1,
+          pricePaid: 1,
+          marketValue: 1,
+          securityType: "OPTN",
+          callPut: "PUT",
+          strikePrice: 150,
+          expirationDate: "2026-01-16",
+          positionType: "SHORT",
+        },
+        {
+          symbol: "AAPL",
+          quantity: 1,
+          pricePaid: 1,
+          marketValue: 1,
+          securityType: "OPTN",
+          callPut: "PUT",
+          strikePrice: 145,
+          expirationDate: "2026-01-16",
+          positionType: "LONG",
+        },
+      ],
+      truncated: false,
+    });
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(getPortfolioMock).toHaveBeenCalledWith("at", "ats", "abc123");
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: true, truncated: false });
+  });
+
+  it("returns matches: false for a connected call where a leg is missing from E*TRADE's positions", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockResolvedValue({
+      positions: [
+        {
+          symbol: "AAPL",
+          quantity: 1,
+          pricePaid: 1,
+          marketValue: 1,
+          securityType: "OPTN",
+          callPut: "PUT",
+          strikePrice: 145,
+          expirationDate: "2026-01-16",
+          positionType: "LONG",
+        },
+      ],
+      truncated: false,
+    });
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: false, truncated: false });
+  });
+
+  it("passes through truncated: true from getPortfolio, so the UI can tell a mismatch apart from an inconclusive check", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockResolvedValue({ positions: [], truncated: true });
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: false, truncated: true });
+  });
+
+  it("maps a 401 EtradeApiError from getPortfolio to {configured, status: 'expired'}, and marks the local link expired", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new EtradeApiErrorMock(401, "unauthorized"));
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(res.status).not.toHaveBeenCalledWith(502);
+    expect(body(res)).toEqual({ configured: true, status: "expired" });
+
+    const statusHandler = getHandler("/status", "get");
+    const statusRes = fakeRes();
+    await statusHandler({} as Request, statusRes, () => {});
+    expect(body(statusRes)).toEqual({ configured: true, status: "expired" });
+  });
+
+  it("502s with an error field for any other thrown error", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new Error("boom"));
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(body(res).error).toMatch(/Failed to reconcile/);
+  });
+
+  it("502s with an error field for a non-401 EtradeApiError too", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new EtradeApiErrorMock(500, "server error"));
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+  });
+});
