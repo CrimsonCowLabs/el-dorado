@@ -1168,6 +1168,13 @@ export type CongressTradesFilter = {
   transactionType: "buy" | "sell" | null;
   from: string | null;
   to: string | null;
+  // Issue #114's symbol-scoped mode: uppercased to match the casing
+  // houseClerk.ts/senateefd.ts actually store ticker in (house's
+  // TICKER_SHAPE_RE requires uppercase; the Senate eFD site's Ticker column
+  // is rendered uppercase and senateefd.ts's extractTicker passes it through
+  // verbatim) -- normalizing here means a lowercase/mixed-case symbol from
+  // the client (e.g. useWidgetSymbol's active symbol) still matches.
+  ticker: string | null;
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1189,7 +1196,10 @@ export function parseCongressTradesFilter(query: Record<string, unknown>): Congr
   const toRaw = typeof query.to === "string" ? query.to : null;
   const to = toRaw && ISO_DATE_RE.test(toRaw) ? toRaw : null;
 
-  return { chamber, transactionType, from, to };
+  const tickerRaw = typeof query.ticker === "string" ? query.ticker.trim().toUpperCase() : null;
+  const ticker = tickerRaw ? tickerRaw : null;
+
+  return { chamber, transactionType, from, to, ticker };
 }
 
 /** Builds a parameterized SQL query from an already-validated filter --
@@ -1214,6 +1224,14 @@ export function buildCongressTradesQuery(filter: CongressTradesFilter): { sql: s
   if (filter.to) {
     clauses.push("disclosure_date <= ?");
     params.push(filter.to);
+  }
+  if (filter.ticker) {
+    // A null `ticker` column (unresolved/non-equity row) never equals a
+    // non-null bound parameter in SQL, so this clause naturally excludes
+    // those rows from symbol mode -- see issue #114's acceptance criteria
+    // and this file's "treats a mixed batch..." route test below.
+    clauses.push("ticker = ?");
+    params.push(filter.ticker);
   }
 
   const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";

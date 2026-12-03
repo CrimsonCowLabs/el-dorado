@@ -55,7 +55,7 @@ function WidgetBody({ widget }: { widget: WidgetInstance }) {
     case "audit-log": return <AuditLogWidget />;
     case "etrade": return <EtradeConnectionWidget />;
     case "etrade-positions": return <EtradePositionsWidget />;
-    case "congress-trades": return <CongressTradesWidget />;
+    case "congress-trades": return <CongressTradesWidget widget={widget} />;
   }
 }
 
@@ -127,7 +127,11 @@ export default function Workspace() {
   const toggleLinked = useTerminal((s) => s.toggleLinked);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
 
-  const symbolAware = new Set(["quote", "chart", "news", "options", "insider"]);
+  // Issue #114 adds congress-trades to this set: the widget is genuinely
+  // symbol-aware now (a ticker-filtered symbol mode alongside #113's
+  // global-only feed), so it gets the same SymbolTag/link-to-active-symbol
+  // treatment as the other symbol-aware widgets.
+  const symbolAware = new Set(["quote", "chart", "news", "options", "insider", "congress-trades"]);
 
   return (
     <Grid
