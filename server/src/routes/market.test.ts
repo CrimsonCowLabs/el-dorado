@@ -6,6 +6,7 @@ import {
   marketLikelyOpenedToday,
   appendTodaysBar,
   scanUniverse,
+  getQuotes,
   type Candidate,
 } from "./market.js";
 import * as cacheModule from "../cache.js";
@@ -994,5 +995,69 @@ describe("GET /recap", () => {
     expect(calledUrls.some((u) => u.includes("cnbc.com"))).toBe(true);
     expect(calledUrls.every((u) => !u.includes("feeds.finance.yahoo.com"))).toBe(true);
     expect(calledUrls.every((u) => !u.includes("nasdaq.com/feed/rssoutbound"))).toBe(true);
+  });
+});
+
+// Every quote consumer (watchlist, portfolio, macro, recap, live-price hooks,
+// the AI's get_quote tool) funnels through getQuotes. Concurrent requests for
+// overlapping symbols must share one upstream fetch per symbol, not one per
+// widget/endpoint.
+describe("getQuotes in-flight coalescing", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("fetches a symbol requested by two concurrent callers only once", async () => {
+    const quoteSpy = vi.spyOn(nasdaqModule, "quote").mockImplementation(async (symbol: string) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return { symbol, price: 1, pe: 1 } as any;
+    });
+    const [a, b] = await Promise.all([
+      getQuotes(["COALA", "COALSHARED"]),
+      getQuotes(["COALSHARED", "COALB"]),
+    ]);
+    expect(a.map((q) => q.symbol)).toEqual(["COALA", "COALSHARED"]);
+    expect(b.map((q) => q.symbol)).toEqual(["COALSHARED", "COALB"]);
+    const calls = quoteSpy.mock.calls.map((c) => c[0]);
+    expect(calls.filter((s) => s === "COALSHARED")).toHaveLength(1);
+    expect(calls.sort()).toEqual(["COALA", "COALB", "COALSHARED"]);
+  });
+
+  it("starts a fresh fetch once the earlier in-flight fetch has settled", async () => {
+    const quoteSpy = vi.spyOn(nasdaqModule, "quote").mockImplementation(async (symbol: string) => {
+      return { symbol, price: 1, pe: 1 } as any;
+    });
+    await getQuotes(["COALAGAIN"]);
+    await new Promise((r) => setTimeout(r, 1_100)); // past QUOTE_TTL
+    await getQuotes(["COALAGAIN"]);
+    expect(quoteSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The client QuoteHub batches many widgets' symbols into one /quotes call and
+// must map each result back to the symbol it asked for, even when a provider
+// reports a different symbol string (e.g. VIX resolves to "^VIX").
+describe("GET /quotes?keyed=1", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keys each quote by the requested symbol and omits unresolved ones", async () => {
+    vi.spyOn(nasdaqModule, "quote").mockImplementation(async (symbol: string) => {
+      if (symbol === "KEYEDMISSING") throw new Error("no such symbol");
+      return { symbol: symbol === "KEYEDALIAS" ? "^KEYEDALIAS" : symbol, price: 2, pe: 1 } as any;
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    const handler = getHandler("/quotes");
+    const res = fakeRes();
+    await handler(
+      { query: { symbols: "KEYEDONE,KEYEDALIAS,KEYEDMISSING", keyed: "1" } } as unknown as Request,
+      res,
+      () => {}
+    );
+    const body = (res.json as any).mock.calls[0][0];
+    expect(Object.keys(body).sort()).toEqual(["KEYEDALIAS", "KEYEDONE"]);
+    expect(body.KEYEDALIAS.symbol).toBe("^KEYEDALIAS");
+    vi.unstubAllGlobals();
   });
 });

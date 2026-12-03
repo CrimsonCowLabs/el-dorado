@@ -1,5 +1,51 @@
 type Entry = { value: unknown; expires: number };
 
+// Optional durable backing store (see cachePersistence.ts), so last-known
+// values survive a server restart. Memory stays the source of truth while the
+// process runs; the backend is consulted only on a memory miss. Never
+// configured in tests unless a test attaches one.
+export type PersistedEntry = Entry;
+export interface CachePersistence {
+  load(key: string): PersistedEntry | undefined;
+  /** May buffer: a cache write must never wait on disk. */
+  save(key: string, entry: PersistedEntry): void;
+}
+let persistence: CachePersistence | null = null;
+
+export function setCachePersistence(p: CachePersistence | null): void {
+  persistence = p;
+}
+
+// A failing disk must degrade to "no persistence", never fail a request.
+function persistLoad(key: string): PersistedEntry | undefined {
+  if (!persistence) return undefined;
+  try {
+    return persistence.load(key);
+  } catch {
+    return undefined;
+  }
+}
+function persistSave(key: string, entry: PersistedEntry): void {
+  if (!persistence) return;
+  try {
+    persistence.save(key, entry);
+  } catch {
+    // best effort
+  }
+}
+
+/** On a memory miss, pull the key's last persisted value into memory: into the
+ * fresh store if its TTL hasn't run out, and into the stale store either way. */
+function hydrate(key: string): Entry | undefined {
+  const row = persistLoad(key);
+  if (!row) return undefined;
+  staleSetMemory(key, row.value);
+  if (Date.now() > row.expires) return undefined;
+  store.set(key, row);
+  evictLru(store, MAX_STORE_ENTRIES);
+  return row;
+}
+
 // Caps the number of distinct keys each cache can hold. Keys are derived from
 // caller-controlled input (symbols, search queries, etc.), so without a cap a
 // remote caller could grow these maps without bound.
@@ -19,7 +65,7 @@ function evictLru<V>(map: Map<string, V>, max: number): void {
 const store = new Map<string, Entry>();
 
 export function cacheGet<T>(key: string): T | undefined {
-  const e = store.get(key);
+  const e = store.get(key) ?? (staleStore.has(key) ? undefined : hydrate(key));
   if (!e) return undefined;
   if (Date.now() > e.expires) {
     store.delete(key);
@@ -32,27 +78,40 @@ export function cacheGet<T>(key: string): T | undefined {
 }
 
 export function cacheSet(key: string, value: unknown, ttlMs: number): void {
+  const entry = { value, expires: Date.now() + ttlMs };
   store.delete(key);
-  store.set(key, { value, expires: Date.now() + ttlMs });
+  store.set(key, entry);
   evictLru(store, MAX_STORE_ENTRIES);
+  persistSave(key, entry);
 }
 
 // Stale entries are kept around so provider outages can fall back to last-known data.
 // Bounded and LRU-evicted for the same reason as `store` above.
 const staleStore = new Map<string, unknown>();
 
-export function staleSet(key: string, value: unknown): void {
+function staleSetMemory(key: string, value: unknown): void {
   staleStore.delete(key);
   staleStore.set(key, value);
   evictLru(staleStore, MAX_STALE_ENTRIES);
 }
 
+/** Records a last-known value with no fresh lifetime. */
+export function staleSet(key: string, value: unknown): void {
+  staleSetMemory(key, value);
+  persistSave(key, { value, expires: 0 });
+}
+
 export function staleGet<T>(key: string): T | undefined {
-  if (!staleStore.has(key)) return undefined;
+  if (!staleStore.has(key) && !hydrateStale(key)) return undefined;
   const value = staleStore.get(key) as T;
   staleStore.delete(key);
   staleStore.set(key, value);
   return value;
+}
+
+function hydrateStale(key: string): boolean {
+  if (store.has(key)) return false; // memory already authoritative for this key
+  return hydrate(key) !== undefined || staleStore.has(key);
 }
 
 // Concurrent misses for one key share a single loader call, so N open charts
@@ -81,7 +140,7 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
     try {
       const value = await fn();
       cacheSet(key, value, ttlMs);
-      staleSet(key, value);
+      staleSetMemory(key, value);
       return value;
     } catch (err) {
       const stale = staleGet<T>(key);
@@ -104,6 +163,6 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 
 export function cacheStore(key: string, value: unknown, ttlMs: number): void {
   cacheSet(key, value, ttlMs);
-  staleSet(key, value);
+  staleSetMemory(key, value);
 }
 

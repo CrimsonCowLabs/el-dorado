@@ -113,3 +113,82 @@ describe("cached() request coalescing and failure backoff", () => {
     }
   });
 });
+
+// A restart loses the in-memory cache; with a persistence backend attached,
+// last-known values must survive it so charts/quotes still have data when
+// providers are throttling right after a restart.
+describe("cache persistence across restarts", () => {
+  type Row = { value: unknown; expires: number };
+  function memoryBackend() {
+    const rows = new Map<string, Row>();
+    return {
+      rows,
+      load: vi.fn((key: string) => rows.get(key)),
+      save: vi.fn((key: string, row: Row) => void rows.set(key, row)),
+    };
+  }
+  async function freshCache(backend: ReturnType<typeof memoryBackend>) {
+    vi.resetModules();
+    const mod = await import("./cache.js");
+    mod.setCachePersistence(backend);
+    return mod;
+  }
+
+  it("serves a still-fresh value after restart without calling the loader", async () => {
+    const backend = memoryBackend();
+    const before = await freshCache(backend);
+    await before.cached("persist:fresh", 60_000, async () => "v1");
+
+    const after = await freshCache(backend);
+    const loader = vi.fn(async () => "v2");
+    await expect(after.cached("persist:fresh", 60_000, loader)).resolves.toBe("v1");
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it("re-fetches an expired value after restart but falls back to it if providers fail", async () => {
+    const backend = memoryBackend();
+    const before = await freshCache(backend);
+    await before.cached("persist:stale", 1, async () => "old");
+    await new Promise((r) => setTimeout(r, 5));
+
+    const after = await freshCache(backend);
+    const loader = vi.fn(async () => {
+      throw new Error("throttled");
+    });
+    await expect(after.cached("persist:stale", 1, loader)).resolves.toBe("old");
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("cacheStore() values (e.g. quotes) are readable via staleGet after restart", async () => {
+    const backend = memoryBackend();
+    const before = await freshCache(backend);
+    before.cacheStore("quote:AAPL", { price: 1 }, 1);
+    await new Promise((r) => setTimeout(r, 5));
+
+    const after = await freshCache(backend);
+    expect(after.cacheGet("quote:AAPL")).toBeUndefined();
+    expect(after.staleGet("quote:AAPL")).toEqual({ price: 1 });
+  });
+
+  it("keeps the fresh expiry when cacheStore() writes (staleSet must not clobber it)", async () => {
+    const backend = memoryBackend();
+    const before = await freshCache(backend);
+    before.cacheStore("persist:expiry", "x", 60_000);
+    expect(backend.rows.get("persist:expiry")!.expires).toBeGreaterThan(Date.now());
+  });
+
+  it("a backend that throws never breaks a request", async () => {
+    vi.resetModules();
+    const mod = await import("./cache.js");
+    mod.setCachePersistence({
+      load: () => {
+        throw new Error("disk gone");
+      },
+      save: () => {
+        throw new Error("disk gone");
+      },
+    });
+    await expect(mod.cached("persist:broken", 1000, async () => "ok")).resolves.toBe("ok");
+    expect(mod.cacheGet("persist:broken")).toBe("ok");
+  });
+});

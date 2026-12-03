@@ -139,11 +139,24 @@ async function vixHistory(rangeKey: string): Promise<yahoo.Candle[]> {
  * marketRouter's per-IP rate limit (see index.ts).
  */
 const FALLBACK_PER_SYMBOL_CAP = 20;
+// Symbols currently being fetched upstream, shared by every concurrent
+// getQuotes caller: the watchlist, portfolio, macro, recap and live-price
+// polls (plus other tabs) asking for the same symbol at once cost one
+// upstream fetch, not one per widget/endpoint.
+const quotesInflight = new Map<string, Promise<yahoo.Quote | undefined>>();
+
 // Exported so the AI assistant's get_quote Tool Call (llm/marketTools.ts) can reuse
 // this exact provider-fallback waterfall for a single on-demand symbol lookup, instead
 // of re-implementing it -- the same reuse pattern as tools.ts's search_news wrapping
 // providers/news.ts.
 export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
+  const bySymbol = await getQuotesBySymbol(symbols);
+  return symbols.map((s) => bySymbol.get(s)).filter((q): q is yahoo.Quote => q !== undefined);
+}
+
+/** Same as getQuotes, keyed by the symbol each quote was requested as
+ * (a provider may report a different symbol string, e.g. VIX -> ^VIX). */
+export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, yahoo.Quote>> {
   const fresh = new Map<string, yahoo.Quote>();
   const missing: string[] = [];
   for (const sym of symbols) {
@@ -151,8 +164,42 @@ export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
     if (hit) fresh.set(sym, hit);
     else missing.push(sym);
   }
-  if (missing.length === 0) return symbols.map((s) => fresh.get(s)!).filter(Boolean);
+  if (missing.length === 0) return fresh;
 
+  const waits = new Map<string, Promise<yahoo.Quote | undefined>>();
+  const toFetch: string[] = [];
+  for (const sym of new Set(missing)) {
+    const pending = quotesInflight.get(sym);
+    if (pending) waits.set(sym, pending);
+    else toFetch.push(sym);
+  }
+  if (toFetch.length > 0) {
+    const batch = fetchQuotesUpstream(toFetch);
+    for (const sym of toFetch) {
+      const p: Promise<yahoo.Quote | undefined> = batch
+        .then((m) => m.get(sym))
+        .catch(() => undefined)
+        .finally(() => {
+          if (quotesInflight.get(sym) === p) quotesInflight.delete(sym);
+        });
+      quotesInflight.set(sym, p);
+      waits.set(sym, p);
+    }
+  }
+  const fetched = new Map<string, yahoo.Quote | undefined>();
+  await Promise.all([...waits].map(async ([sym, p]) => fetched.set(sym, await p)));
+
+  const out = new Map<string, yahoo.Quote>();
+  for (const sym of symbols) {
+    const q = fresh.get(sym) ?? fetched.get(sym) ?? staleGet<yahoo.Quote>(`quote:${sym}`);
+    if (q) out.set(sym, q);
+  }
+  return out;
+}
+
+/** The provider waterfall for symbols with no fresh cached quote. Caches every
+ * quote it resolves; callers go through getQuotes so concurrent requests share it. */
+async function fetchQuotesUpstream(missing: string[]): Promise<Map<string, yahoo.Quote>> {
   const fetched = new Map<string, yahoo.Quote>();
   let remaining = missing;
 
@@ -244,13 +291,7 @@ export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
   }
 
   for (const [sym, q] of fetched) cacheStore(`quote:${sym}`, q, QUOTE_TTL);
-
-  const out: yahoo.Quote[] = [];
-  for (const sym of symbols) {
-    const q = fresh.get(sym) ?? fetched.get(sym) ?? staleGet<yahoo.Quote>(`quote:${sym}`);
-    if (q) out.push(q);
-  }
-  return out;
+  return fetched;
 }
 
 marketRouter.get("/quotes", async (req, res) => {
@@ -261,6 +302,13 @@ marketRouter.get("/quotes", async (req, res) => {
     .slice(0, 150);
   if (symbols.length === 0) return res.status(400).json({ error: "symbols required" });
   try {
+    // keyed=1 (used by the web QuoteHub's batched poll) returns
+    // { [requestedSymbol]: Quote } so a batch can be mapped back reliably.
+    if (req.query.keyed === "1") {
+      const bySymbol = await getQuotesBySymbol(symbols);
+      if (bySymbol.size === 0) throw new Error("no quotes from any provider");
+      return res.json(Object.fromEntries(bySymbol));
+    }
     const data = await getQuotes(symbols);
     if (data.length === 0) throw new Error("no quotes from any provider");
     res.json(data);
