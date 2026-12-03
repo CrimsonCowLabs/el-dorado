@@ -28,7 +28,7 @@ import { heldCreditSpreadPairs } from "./portfolio.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
-import { isVix, priceHistory } from "../priceHistory.js";
+import { isVix, priceHistory, type PriceHistoryService } from "../priceHistory.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
 // (issue #157); re-exported so existing importers (scheduler.ts) keep working.
@@ -1024,32 +1024,52 @@ marketRouter.get("/calendar", async (req, res) => {
 
 // ---- earnings history: forecast vs actual per quarter, plus next-day price move ----
 
+// How far before a report date the "day after earnings" move looks for its
+// first close (see earningsHistory).
+const EARNINGS_LOOKBACK_SECONDS = 3 * 86_400;
+
+/**
+ * Forecast vs actual per reported quarter, each with the next-day price move.
+ * The daily bars come from the price-history service as a date range reaching
+ * back to the oldest quarter (issue #163), so they are read from the stored
+ * daily series the charts share: with the series stored and fresh this makes
+ * no price fetch, and with nothing stored it fills the store for the charts.
+ * A date range rather than the 1Y window, because the oldest quarter Nasdaq
+ * lists can fall just before the 1Y window starts.
+ */
+export async function earningsHistory(
+  symbol: string,
+  service: Pick<PriceHistoryService, "getDailyHistory"> = priceHistory
+) {
+  const surprises = await nasdaq.earningsSurprise(symbol);
+  if (surprises.length === 0) return [];
+  const oldest = Math.min(...surprises.map((s) => s.dateReported));
+  const candles = await service.getDailyHistory(symbol, oldest - EARNINGS_LOOKBACK_SECONDS);
+  const sorted = [...candles].sort((a, b) => a.time - b.time);
+  // Nearest trading-day close on/after a given date, and the close of the
+  // trading day right after that — the "day after earnings" move.
+  const closeOnOrAfter = (unixSeconds: number) => {
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i].time >= unixSeconds - EARNINGS_LOOKBACK_SECONDS) return i;
+    }
+    return -1;
+  };
+  return surprises.map((s) => {
+    const idx = closeOnOrAfter(s.dateReported);
+    const dayAfterChangePercent =
+      idx >= 0 && idx + 1 < sorted.length
+        ? ((sorted[idx + 1].close - sorted[idx].close) / sorted[idx].close) * 100
+        : null;
+    return { ...s, dayAfterChangePercent };
+  });
+}
+
 marketRouter.get("/earnings-history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   try {
-    const data = await cached(`earnings-history:${symbol}`, 3_600_000, async () => {
-      const [surprises, candles] = await Promise.all([
-        nasdaq.earningsSurprise(symbol),
-        priceHistory.getHistory(symbol, "1Y"),
-      ]);
-      const sorted = [...candles].sort((a, b) => a.time - b.time);
-      // Nearest trading-day close on/after a given date, and the close of the
-      // trading day right after that — the "day after earnings" move.
-      const closeOnOrAfter = (unixSeconds: number) => {
-        for (let i = 0; i < sorted.length; i++) {
-          if (sorted[i].time >= unixSeconds - 3 * 86_400) return i;
-        }
-        return -1;
-      };
-      return surprises.map((s) => {
-        const idx = closeOnOrAfter(s.dateReported);
-        const dayAfterChangePercent =
-          idx >= 0 && idx + 1 < sorted.length
-            ? ((sorted[idx + 1].close - sorted[idx].close) / sorted[idx].close) * 100
-            : null;
-        return { ...s, dayAfterChangePercent };
-      });
-    });
+    // Kept for Nasdaq's earnings-surprise call, which changes once a quarter;
+    // the price bars behind it are the shared store's.
+    const data = await cached(`earnings-history:${symbol}`, 3_600_000, () => earningsHistory(symbol));
     res.json(data);
   } catch (err) {
     fail(req, res, err);

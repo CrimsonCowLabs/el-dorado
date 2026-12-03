@@ -9,13 +9,21 @@ import {
   scanSymbolForCandidates,
   getOptionChain,
   getQuotes,
+  earningsHistory,
   type Candidate,
 } from "./market.js";
 import * as cacheModule from "../cache.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
 import * as yahooModule from "../providers/yahoo.js";
 import * as tradingviewModule from "../providers/tradingview.js";
-import { priceHistory } from "../priceHistory.js";
+import {
+  priceHistory,
+  createPriceHistoryService,
+  isDailyRange,
+  type Candle,
+  type PriceHistorySources,
+} from "../priceHistory.js";
+import { openPriceBarStore, type PriceBarStore } from "../priceBarStore.js";
 import { requireApiKey } from "../auth.js";
 import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 
@@ -1401,13 +1409,13 @@ describe("GET /earnings-history/:symbol", () => {
     vi.restoreAllMocks();
   });
 
-  it("gets its candles from the price-history service's 1Y window", async () => {
+  it("reads daily bars from the price-history service back to the oldest quarter", async () => {
     const day = 86_400;
     const reported = Math.round(Date.UTC(2026, 6, 15) / 1000);
     vi.spyOn(nasdaqModule, "earningsSurprise").mockResolvedValue([
       { fiscalQtrEnd: "Jun 2026", dateReported: reported, eps: 1, consensusForecast: 0.9, surprisePercent: 11 },
     ]);
-    const getHistory = vi.spyOn(priceHistory, "getHistory").mockResolvedValue([
+    const getDailyHistory = vi.spyOn(priceHistory, "getDailyHistory").mockResolvedValue([
       { time: reported, open: 100, high: 100, low: 100, close: 100, volume: 0 },
       { time: reported + day, open: 110, high: 110, low: 110, close: 110, volume: 0 },
     ]);
@@ -1416,7 +1424,139 @@ describe("GET /earnings-history/:symbol", () => {
 
     await handler({ params: { symbol: "earnsvc" } } as unknown as Request, res, () => {});
 
-    expect(getHistory).toHaveBeenCalledWith("EARNSVC", "1Y");
+    expect(getDailyHistory).toHaveBeenCalledWith("EARNSVC", reported - 3 * day);
     expect(res.json).toHaveBeenCalledWith([expect.objectContaining({ dayAfterChangePercent: 10 })]);
+  });
+});
+
+// Issue #163: earnings history reads its daily bars from the shared Price Bar
+// store through the price-history service.
+describe("earningsHistory with the Price Bar store", () => {
+  const DAY = 86_400;
+  const NOW = new Date("2026-12-03T21:00:00Z");
+  const utc = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
+
+  /** Weekday bars with varying closes, from `from` through `to`. */
+  function fixtureSeries(from: string, to: string): Candle[] {
+    const out: Candle[] = [];
+    let i = 0;
+    for (let t = utc(from); t <= utc(to); t += DAY) {
+      const wd = new Date(t * 1000).getUTCDay();
+      if (wd === 0 || wd === 6) continue;
+      const close = 100 + ((i * 37) % 23) - i * 0.05;
+      i++;
+      out.push({ time: t, open: close, high: close + 1, low: close - 1, close, volume: 1000 });
+    }
+    return out;
+  }
+  const FIXTURE = fixtureSeries("2025-10-01", "2026-12-03");
+  // Four quarters inside the 1Y window, plus one reported just before it starts.
+  const REPORTED = ["2025-12-04", "2026-01-29", "2026-04-30", "2026-07-30", "2026-10-29"];
+
+  /** Equity sources where Nasdaq serves FIXTURE by range and the rest fail
+   * (or all fail); `calls` counts every upstream price-history call. */
+  function countingSources(up = true) {
+    const calls: string[] = [];
+    const fail = async () => {
+      throw new Error("down");
+    };
+    const count =
+      (name: string, src: (symbol: string, request: any) => Promise<Candle[]>) =>
+      (symbol: string, request: any) => {
+        calls.push(name);
+        return src(symbol, request);
+      };
+    const nasdaqSource = async (_s: string, r: any) =>
+      isDailyRange(r) ? FIXTURE.filter((c) => c.time >= r.dailyFrom) : FIXTURE;
+    const sources: PriceHistorySources = {
+      nasdaq: count("nasdaq", up ? nasdaqSource : fail),
+      yahoo: count("yahoo", fail),
+      stooq: count("stooq", fail),
+      finnhub: count("finnhub", fail),
+      binance: count("binance", fail),
+      vix: count("vix", fail),
+      appendTodaysBar: async (_s, candles) => candles,
+    };
+    return { sources, calls };
+  }
+
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+    vi.spyOn(nasdaqModule, "earningsSurprise").mockResolvedValue(
+      REPORTED.map((d) => ({ fiscalQtrEnd: d, dateReported: utc(d), eps: 1, consensusForecast: 1, surprisePercent: 0 }))
+    );
+  });
+  afterEach(() => {
+    store.close();
+    vi.restoreAllMocks();
+  });
+
+  const service = (sources: PriceHistorySources, now: () => Date = () => NOW) =>
+    createPriceHistoryService(sources, { store, now });
+  const moves = (rows: Array<{ dayAfterChangePercent: number | null }>) => rows.map((r) => r.dayAfterChangePercent);
+  const closeOn = (date: string) => FIXTURE.find((c) => c.time === utc(date))!.close;
+
+  it("keeps the next-day moves the 1Y-window implementation gave, and measures the oldest quarter from its own report", async () => {
+    const { sources } = countingSources();
+
+    const rows = await earningsHistory("EARNFIXTURE", service(sources));
+
+    // Captured from the implementation before #163 (1Y window) for the four
+    // quarters inside the window.
+    expect(moves(rows).slice(1)).toEqual([
+      -8.391284191006026, 14.746300211416493, -8.672735984666984, 15.312843029637765,
+    ]);
+    // The 1Y window started after 2025-12-04's report, so that quarter used
+    // to get the window's first two days (-8.477751756440279); it now gets
+    // the close three days before the report to the next close, like the rest.
+    expect(rows[0].dayAfterChangePercent).toBeCloseTo(
+      ((closeOn("2025-12-02") - closeOn("2025-12-01")) / closeOn("2025-12-01")) * 100,
+      10
+    );
+  });
+
+  it("makes no upstream price-history call when the symbol's daily bars are stored", async () => {
+    const { sources, calls } = countingSources();
+    const svc = service(sources);
+    await svc.getHistory("EARNSTORED", "1Y"); // the chart loads first
+    calls.length = 0;
+
+    const rows = await earningsHistory("EARNSTORED", svc);
+
+    expect(calls).toEqual([]);
+    expect(moves(rows).every((m) => typeof m === "number")).toBe(true);
+  });
+
+  it("fills the store when nothing is stored, so a chart opened afterwards is a cache hit", async () => {
+    const { sources, calls } = countingSources();
+    const svc = service(sources);
+
+    await earningsHistory("EARNFILL", svc);
+    expect(calls).toEqual(["nasdaq"]);
+    expect(store.latestBarTime("EARNFILL", "1d")).toBe(utc("2026-12-03"));
+    calls.length = 0;
+
+    const oneYear = await svc.getHistory("EARNFILL", "1Y");
+    const sixMonths = await svc.getHistory("EARNFILL", "6M");
+
+    expect(calls).toEqual([]);
+    expect(oneYear.length).toBeGreaterThan(sixMonths.length);
+    expect(sixMonths.length).toBeGreaterThan(100);
+  });
+
+  it("serves stored bars when every provider fails", async () => {
+    const { sources: upSources } = countingSources();
+    await service(upSources).getHistory("EARNDOWN", "1Y");
+    const { sources: downSources, calls } = countingSources(false);
+    const later = new Date(NOW.getTime() + 3_600_000); // the stored series is stale by now
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const rows = await earningsHistory("EARNDOWN", service(downSources, () => later));
+
+    expect(calls).toContain("nasdaq"); // a refresh was tried
+    expect(moves(rows).slice(1)).toEqual([
+      -8.391284191006026, 14.746300211416493, -8.672735984666984, 15.312843029637765,
+    ]);
   });
 });

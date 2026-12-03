@@ -126,6 +126,17 @@ export type PriceHistoryService = {
   getHistory(symbol: string, window: ChartWindow): Promise<Candle[]>;
   /** getHistory(), plus when the candles were fetched and whether they are stale. */
   getHistoryWithFreshness(symbol: string, window: ChartWindow): Promise<HistoryResult>;
+  /**
+   * Daily candles for `symbol` from `from` (UTC epoch seconds) through today,
+   * for readers that need a date range rather than a Chart Window (earnings
+   * history, issue #163). An equity's are read from the stored daily series,
+   * refreshed through the providers only when it is stale or missing, so
+   * they share bars (and fetches) with the 6M/YTD/1Y chart windows; when the
+   * refresh fails, the stored bars are served. The series reaches back
+   * about 400 days from its first fetch; older bars are not backfilled.
+   * Without a store, and for crypto and VIX, this is the 1Y window.
+   */
+  getDailyHistory(symbol: string, from: number): Promise<Candle[]>;
 };
 
 const HISTORY_TTL = 20_000;
@@ -748,6 +759,18 @@ export function createPriceHistoryService(
     const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
     const coveredFrom = store.coveredFrom(symbol, "1d");
     const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > from);
+    return dailyFromStore(symbol, from, store, backfill, shape);
+  }
+
+  /** The stored daily series from `from` on, refreshed first (a full-history
+   * backfill if `backfill`) unless it is fresh, then shaped. */
+  async function dailyFromStore(
+    symbol: string,
+    from: number,
+    store: PriceBarStore,
+    backfill: boolean,
+    shape: (daily: PriceBar[]) => PriceBar[] = (daily) => daily
+  ): Promise<HistoryResult> {
     const fetchedAt = store.fetchedAt(symbol, "1d");
     if (!backfill && fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs) {
       return { candles: shape(store.getBars(symbol, "1d", from, OPEN_ENDED)), asOf: fetchedAt, stale: false };
@@ -932,11 +955,23 @@ export function createPriceHistoryService(
     return outlived && !value.stale ? { ...value, stale: true } : value;
   }
 
+  async function getDailyHistory(rawSymbol: string, from: number): Promise<Candle[]> {
+    const symbol = rawSymbol.toUpperCase();
+    const store = getStore();
+    if (!store || binance.CRYPTO_SYMBOLS.has(symbol) || isVix(symbol)) {
+      return getHistoryWithFreshness(symbol, "1Y").then((r) => r.candles);
+    }
+    // Never a backfill: this reads as far back as the stored series reaches
+    // (a full fetch covers FULL_SERIES_DAYS), which is all the callers need.
+    return (await dailyFromStore(symbol, Math.floor(from), store, false)).candles;
+  }
+
   return {
     async getHistory(symbol, window) {
       return (await getHistoryWithFreshness(symbol, window)).candles;
     },
     getHistoryWithFreshness,
+    getDailyHistory,
   };
 }
 

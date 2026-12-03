@@ -175,6 +175,16 @@ describe("price-history service: failures and caching", () => {
     await service.getHistory("CACHEPER", "5D");
     expect(yahoo).toHaveBeenCalledTimes(2);
   });
+
+  it("serves a daily range as the 1Y window when there is no store", async () => {
+    const nasdaq = vi.fn(async () => [bar(7)]);
+    const { sources: s } = sources({ nasdaq, appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c) });
+
+    const candles = await createPriceHistoryService(s).getDailyHistory("NOSTORERANGE", 0);
+
+    expect(nasdaq).toHaveBeenCalledWith("NOSTORERANGE", "1Y");
+    expect(candles).toEqual([bar(7)]);
+  });
 });
 
 // ---- daily windows served from the Price Bar store (issue #158) ----
