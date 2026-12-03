@@ -26,8 +26,6 @@ import RecapWidget from "./widgets/RecapWidget";
 import MemoryWidget from "./widgets/MemoryWidget";
 import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
-import EtradeConnectionWidget from "./widgets/EtradeConnectionWidget";
-import EtradePositionsWidget from "./widgets/EtradePositionsWidget";
 import CongressTradesWidget from "./widgets/CongressTradesWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
@@ -49,8 +47,6 @@ registerWidget({ type: "recap", title: "Market Recap", menuLabel: "MARKET RECAP"
 registerWidget({ type: "memory", title: "Memory", menuLabel: "MEMORY", component: MemoryWidget, symbolAware: false, defaultSize: { w: 5, h: 8 } });
 registerWidget({ type: "audit-log", title: "Audit Log", menuLabel: "AUDIT LOG", component: AuditLogWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
 registerWidget({ type: "credit-spread-scan", title: "Credit Spread Scanner", menuLabel: "SPREAD SCANNER", component: CreditSpreadScanWidget, symbolAware: false, defaultSize: { w: 12, h: 10 } });
-registerWidget({ type: "etrade", title: "E*TRADE", menuLabel: "E*TRADE", component: EtradeConnectionWidget, symbolAware: false, defaultSize: { w: 5, h: 7 } });
-registerWidget({ type: "etrade-positions", title: "Linked Positions", menuLabel: "E*TRADE POSITIONS", component: EtradePositionsWidget, symbolAware: false, defaultSize: { w: 7, h: 8 } });
 // Issue #114: congress-trades is symbol-aware (a ticker-filtered mode alongside #113's
 // global-only feed), so it gets the SymbolTag/link-to-active-symbol title bar.
 registerWidget({ type: "congress-trades", title: "Congress Trades", menuLabel: "CONGRESS TRADES", component: CongressTradesWidget, symbolAware: true, defaultSize: { w: 8, h: 10 } });

@@ -10,7 +10,7 @@ import type { WidgetInstance } from "../store/terminal";
 const BUILT_IN_TYPES = [
   "quote", "chart", "watchlist", "news", "heatmap", "screener", "crypto", "macro", "options",
   "portfolio", "ai", "calendar", "insider", "tv", "recap", "memory", "pending-actions",
-  "audit-log", "credit-spread-scan", "etrade", "etrade-positions", "congress-trades",
+  "audit-log", "credit-spread-scan", "congress-trades",
 ];
 
 const savedWidgets: WidgetInstance[] = [
