@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
+import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { nyseMarketStatus } from "../lib/marketHours";
 import { useTerminal } from "../store/terminal";
 
@@ -38,6 +39,13 @@ export default function TopBar() {
     queryFn: () => apiGet<Status>("/api/status"),
     refetchInterval: 30_000,
   });
+  // Same cadence as /api/status, so a rebuilt-and-restarted API shows up without a reload.
+  const { data: apiBuild } = useQuery({
+    queryKey: ["version"],
+    queryFn: () => apiGet<BuildInfo>("/api/version"),
+    refetchInterval: 30_000,
+  });
+  const build = compareBuilds(webBuild(), apiBuild);
 
   const market = nyseMarketStatus();
   const healthy = status?.providers.filter((p) => p.ok > 0) ?? [];
@@ -63,6 +71,10 @@ export default function TopBar() {
           : "connecting…"}
       </span>
       <span className={status?.ai ? "up" : "dim"}>AI {status?.ai ? "●" : "○"}</span>
+      <span className={build.mismatch ? "down" : "dim"} title={build.title}>
+        {build.mismatch ? "⚠ " : ""}
+        {build.label}
+      </span>
     </header>
   );
 }

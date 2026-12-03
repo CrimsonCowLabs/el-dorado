@@ -18,6 +18,7 @@ import { setCachePersistence } from "./cache.js";
 import { openSqliteCachePersistence } from "./cachePersistence.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
+import { buildInfo, versionHandler } from "./buildInfo.js";
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
 // Attached before any route runs so the first requests after boot can serve
@@ -108,6 +109,10 @@ app.use("/api/images", requireApiKey, imagesRouter);
 // log line instead of stopping the server.
 mountPluginRoutes(app, (await loadConfiguredServerPlugins()).router);
 
+// Unauthenticated, like /api/status: which commit is running (#164), so a container that
+// was restarted but not rebuilt shows up as a stale SHA.
+app.get("/api/version", versionHandler(buildInfo));
+
 app.get("/api/status", (_req, res) => {
   res.json({
     ok: true,
@@ -123,7 +128,9 @@ const PORT = Number(process.env.API_PORT ?? 4000);
 // API_KEY + WEB_ORIGIN) to intentionally expose it beyond this machine.
 const HOST = process.env.API_HOST ?? "127.0.0.1";
 app.listen(PORT, HOST, () => {
-  console.log(`OpenTerminal API listening on http://${HOST}:${PORT}`);
+  console.log(
+    `OpenTerminal API ${buildInfo.sha} (built ${buildInfo.builtAt ?? "unknown"}) listening on http://${HOST}:${PORT}`
+  );
 });
 
 // Issue #91: runs #3/#90's universe scan once a day, shortly after market

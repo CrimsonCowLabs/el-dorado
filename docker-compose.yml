@@ -3,6 +3,11 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+      # Baked into the image and shown by GET /api/version and the web UI (#164). Leave
+      # unset: the build reads the SHA from .git. Set GIT_SHA only where that can't work,
+      # e.g. building from a git worktree or a source tarball.
+      args:
+        GIT_SHA: ${GIT_SHA:-}
     # Bound to localhost by default: only this machine can reach the API.
     # To expose it on your network/internet, bind wider here AND set API_KEY
     # below explicitly (otherwise a fresh key is generated per container).
@@ -48,6 +53,11 @@ services:
     build:
       context: .
       dockerfile: web/Dockerfile
+      # Baked into the image and shown by GET /api/version and the web UI (#164). Leave
+      # unset: the build reads the SHA from .git. Set GIT_SHA only where that can't work,
+      # e.g. building from a git worktree or a source tarball.
+      args:
+        GIT_SHA: ${GIT_SHA:-}
     ports:
       - "127.0.0.1:3000:3000"
     environment:

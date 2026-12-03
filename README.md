@@ -215,6 +215,23 @@ docker compose up --build
 
 Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
 
+### Updating
+
+After pulling new code, **rebuild** the images. Restarting the containers (`docker compose restart`, or `up -d` without `--build`) keeps running the old code:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+To check which commit is running:
+
+- `curl http://localhost:4000/api/version` returns `{"sha":"<commit>","builtAt":"<build time>"}`. The API also logs the SHA in its startup line (`docker compose logs api`).
+- The web UI shows its own short SHA at the right end of the top bar; hover it for both build times. If the web and API images were built from different commits, it turns red and shows both SHAs.
+- Compare the SHA with `git rev-parse HEAD`. If they differ, rebuild.
+
+The build reads the SHA from `.git`. If that isn't available (a git worktree, whose `.git` is a pointer outside the build context, or a source tarball), pass it in: `GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build`. Without either, and in a plain `npm run dev`, the SHA is `dev`.
+
 <br/>
 
 ## 🧩 Plugins
