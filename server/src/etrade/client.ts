@@ -136,9 +136,13 @@ export interface EtradeAccount {
   accountDesc?: string;
 }
 
-/** E*TRADE's AccountListResponse can return `Account` as a single object (one
- * account) or an array (multiple) -- normalized to an array here regardless. */
-function normalizeAccounts(raw: unknown): unknown[] {
+/** E*TRADE's JSON responses routinely return a one-item collection as a bare object
+ * instead of a one-element array (confirmed for AccountListResponse.Accounts.Account,
+ * and assumed to hold for PortfolioResponse.AccountPortfolio and its nested Position
+ * too, since E*TRADE's XML-derived JSON serialization applies the same rule
+ * everywhere) -- normalized to an array here regardless, so every caller can just map
+ * over the result without a special case for "exactly one." */
+function normalizeToArray(raw: unknown): unknown[] {
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === "object") return [raw];
   return [];
@@ -153,10 +157,84 @@ export async function listAccounts(accessToken: string, accessTokenSecret: strin
   const url = `${baseUrl()}/v1/accounts/list`;
   const res = await etradeGet(url, { token: accessToken, tokenSecret: accessTokenSecret, headers: { Accept: "application/json" } });
   const data = (await res.json()) as any;
-  const raw = normalizeAccounts(data?.AccountListResponse?.Accounts?.Account);
+  const raw = normalizeToArray(data?.AccountListResponse?.Accounts?.Account);
   return raw.map((a: any) => ({
     accountId: String(a.accountId),
     accountIdKey: String(a.accountIdKey),
     accountDesc: typeof a.accountDesc === "string" ? a.accountDesc : undefined,
   }));
+}
+
+export interface EtradePosition {
+  symbol: string;
+  quantity: number;
+  pricePaid: number;
+  marketValue: number;
+  totalGain?: number;
+  totalGainPct?: number;
+}
+
+function toEtradePosition(raw: any): EtradePosition {
+  const symbol =
+    (typeof raw?.Product?.symbol === "string" && raw.Product.symbol) ||
+    (typeof raw?.symbolDescription === "string" && raw.symbolDescription) ||
+    "";
+  return {
+    symbol,
+    quantity: Number(raw?.quantity),
+    pricePaid: Number(raw?.pricePaid),
+    marketValue: Number(raw?.marketValue),
+    totalGain: raw?.totalGain !== undefined ? Number(raw.totalGain) : undefined,
+    totalGainPct: raw?.totalGainPct !== undefined ? Number(raw.totalGainPct) : undefined,
+  };
+}
+
+// E*TRADE's portfolio endpoint paginates past a per-page cap (commonly cited as 50
+// positions/page elsewhere in third-party integration writeups -- not confirmed as
+// officially documented) via `totalPages` in the response body and a `pageNumber`
+// query param for subsequent pages. This cap stops the loop regardless of what
+// `totalPages` claims, so a malformed/unexpected response can't cause a runaway
+// fetch loop -- 10 pages * 50 is already far beyond a plausible retail account.
+const MAX_PORTFOLIO_PAGES = 10;
+
+export interface EtradePortfolio {
+  positions: EtradePosition[];
+  /** True when the account reported more pages than MAX_PORTFOLIO_PAGES let this
+   * function fetch -- callers must surface this rather than silently presenting a
+   * partial list as the complete one. */
+  truncated: boolean;
+}
+
+/** Fetches every page of the linked account's live E*TRADE positions (issue #4).
+ * Read-only passthrough -- doesn't touch this app's own manual portfolios/transactions
+ * tables (that's issue #5's job). */
+export async function getPortfolio(
+  accessToken: string,
+  accessTokenSecret: string,
+  accountIdKey: string
+): Promise<EtradePortfolio> {
+  const positions: EtradePosition[] = [];
+  let totalPages = 1;
+  let pageNumber = 1;
+  for (; pageNumber <= totalPages && pageNumber <= MAX_PORTFOLIO_PAGES; pageNumber++) {
+    const url = `${baseUrl()}/v1/accounts/${accountIdKey}/portfolio?pageNumber=${pageNumber}`;
+    const res = await etradeGet(url, { token: accessToken, tokenSecret: accessTokenSecret, headers: { Accept: "application/json" } });
+    const data = (await res.json()) as any;
+    const portfolio = normalizeToArray(data?.PortfolioResponse?.AccountPortfolio)[0] as any;
+    if (!portfolio) continue;
+    for (const rawPosition of normalizeToArray(portfolio.Position)) {
+      positions.push(toEtradePosition(rawPosition));
+    }
+    const claimedTotalPages = Number(portfolio.totalPages);
+    if (Number.isFinite(claimedTotalPages) && claimedTotalPages > totalPages) {
+      totalPages = claimedTotalPages;
+    }
+  }
+  const truncated = pageNumber <= totalPages;
+  if (truncated) {
+    console.warn(
+      `E*TRADE portfolio for account ${accountIdKey} reports ${totalPages} pages, more than the ${MAX_PORTFOLIO_PAGES}-page cap -- returning a truncated position list.`
+    );
+  }
+  return { positions, truncated };
 }

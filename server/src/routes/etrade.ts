@@ -4,7 +4,9 @@ import { db } from "../db.js";
 import { hasEtradeCredentials, missingEtradeCredentialHint } from "../etrade/credentials.js";
 import {
   buildAuthorizeUrl,
+  EtradeApiError,
   getAccessToken,
+  getPortfolio,
   getRequestToken,
   listAccounts,
   revokeAccessToken,
@@ -57,6 +59,15 @@ const markConnected = db.prepare(
 
 const deleteLink = db.prepare("DELETE FROM brokerage_links WHERE provider = ?");
 
+/** A live 401 from E*TRADE proves the stored token is already dead *today* -- not just
+ * "past midnight ET" (the only case `isPastEtradeDailyExpiry` otherwise detects). Without
+ * this, the link row would keep reading status='connected' with today's `updated_at`, so
+ * GET /status (and every future GET /positions call) would keep reporting "connected"
+ * until the next ET midnight, even though this request already proved otherwise. Forcing
+ * `updated_at` to an always-past sentinel reuses the existing date-comparison expiry check
+ * instead of adding a new DB column or status value. */
+const markExpiredNow = db.prepare("UPDATE brokerage_links SET updated_at = '1970-01-01 00:00:00' WHERE provider = ?");
+
 /** `updated_at` is stored via sqlite's `datetime('now')`, which is UTC but formatted
  * as "YYYY-MM-DD HH:MM:SS" with no "T"/timezone suffix -- `new Date(...)` on that raw
  * string parses as local time in Node, not UTC, silently shifting the ET-day
@@ -72,6 +83,18 @@ function parseSqliteUtcTimestamp(raw: string): Date {
  * E*TRADE, even though nothing in this app has tried to use it yet. */
 function isPastEtradeDailyExpiry(link: BrokerageLinkRow, now: Date): boolean {
   return etDateKey(parseSqliteUtcTimestamp(link.updated_at)) !== etDateKey(now);
+}
+
+/** Shared three-way branch behind both GET /status and GET /positions, so the two
+ * routes can never drift on what "connected" means. */
+function resolveLinkStatus(
+  link: BrokerageLinkRow | undefined,
+  now: Date
+): { status: "not_connected" | "pending" | "connected" | "expired"; accountIdKey?: string } {
+  if (!link) return { status: "not_connected" };
+  if (link.status !== "connected") return { status: "pending" };
+  if (isPastEtradeDailyExpiry(link, now)) return { status: "expired" };
+  return { status: "connected", accountIdKey: link.account_id_key ?? undefined };
 }
 
 /** POST /connect: issues an E*TRADE OAuth 1.0a request token and returns the
@@ -140,16 +163,37 @@ etradeRouter.post("/callback", async (req, res) => {
 etradeRouter.get("/status", (_req, res) => {
   const configured = hasEtradeCredentials();
   const link = getLink();
-  if (!link) {
-    return res.json({ configured, status: "not_connected" as const });
+  // JSON.stringify/res.json drops undefined-valued keys, so this produces the exact
+  // same {configured, status} shape as before for every non-connected case.
+  res.json({ configured, ...resolveLinkStatus(link, new Date()) });
+});
+
+/** GET /positions: read-only live passthrough to E*TRADE's portfolio endpoint for the
+ * linked account (issue #4) -- no caching, no feeding into this app's own manual
+ * portfolios/transactions tables (that's issue #5's job). Mirrors /status's philosophy
+ * of always 200ing for every "normal" non-connected state, and only 502ing for a
+ * genuine unexpected failure. */
+etradeRouter.get("/positions", async (_req, res) => {
+  const configured = hasEtradeCredentials();
+  const link = getLink();
+  const resolved = resolveLinkStatus(link, new Date());
+  if (resolved.status !== "connected") {
+    return res.json({ configured, status: resolved.status });
   }
-  if (link.status === "connected") {
-    if (isPastEtradeDailyExpiry(link, new Date())) {
-      return res.json({ configured, status: "expired" as const });
+  try {
+    const { positions, truncated } = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
+    res.json({ configured, status: "connected", accountIdKey: resolved.accountIdKey, positions, truncated });
+  } catch (err) {
+    // A live 401 means E*TRADE has already killed this token (the 2-hour idle timeout,
+    // most likely, since the daily midnight-ET expiry is already caught above by
+    // isPastEtradeDailyExpiry) -- remap to the same "expired" status the UI already
+    // knows how to show, rather than a generic failure.
+    if (err instanceof EtradeApiError && err.status === 401) {
+      markExpiredNow.run(PROVIDER);
+      return res.json({ configured, status: "expired" });
     }
-    return res.json({ configured, status: "connected" as const, accountIdKey: link.account_id_key ?? undefined });
+    res.status(502).json({ error: `Failed to load E*TRADE positions: ${(err as Error).message}` });
   }
-  res.json({ configured, status: "pending" as const });
 });
 
 /** POST /disconnect: idempotent. Attempts to revoke the token with E*TRADE, but always

@@ -23,6 +23,7 @@ const ITEMS: Array<{ type: WidgetType; label: string; key: string }> = [
   { type: "audit-log", label: "AUDIT LOG", key: "" },
   { type: "credit-spread-scan", label: "SPREAD SCANNER", key: "" },
   { type: "etrade", label: "E*TRADE", key: "" },
+  { type: "etrade-positions", label: "E*TRADE POSITIONS", key: "" },
 ];
 
 export default function Sidebar() {
