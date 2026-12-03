@@ -38,6 +38,10 @@ export function vwap(candles: Candle[]): Point[] {
 }
 
 export function rsi(candles: Candle[], period = 14): Point[] {
+  // Clamp to however many diffs are actually available so a thin window
+  // (fewer than `period` + 1 candles — e.g. early in a 1D session) still
+  // plots a best-effort line instead of going blank until it fills up.
+  const effPeriod = Math.max(1, Math.min(period, candles.length - 1));
   const out: Point[] = [];
   let avgGain = 0;
   let avgLoss = 0;
@@ -45,16 +49,16 @@ export function rsi(candles: Candle[], period = 14): Point[] {
     const diff = candles[i].close - candles[i - 1].close;
     const gain = Math.max(diff, 0);
     const loss = Math.max(-diff, 0);
-    if (i <= period) {
-      avgGain += gain / period;
-      avgLoss += loss / period;
-      if (i === period) {
+    if (i <= effPeriod) {
+      avgGain += gain / effPeriod;
+      avgLoss += loss / effPeriod;
+      if (i === effPeriod) {
         const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
         out.push({ time: candles[i].time, value: 100 - 100 / (1 + rs) });
       }
     } else {
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
+      avgGain = (avgGain * (effPeriod - 1) + gain) / effPeriod;
+      avgLoss = (avgLoss * (effPeriod - 1) + loss) / effPeriod;
       const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
       out.push({ time: candles[i].time, value: 100 - 100 / (1 + rs) });
     }
@@ -67,6 +71,11 @@ export function macd(candles: Candle[], fast = 12, slow = 26, signal = 9): {
   signal: Point[];
   histogram: Point[];
 } {
+  // Clamp fast/slow/signal to the available candle count so a thin window
+  // (fewer than `slow` candles — e.g. the first day of a 5D view) still
+  // plots a best-effort line instead of going blank until it fills up.
+  const effSlow = Math.max(1, Math.min(slow, candles.length));
+  const effFast = Math.max(1, Math.min(fast, Math.max(1, effSlow - 1)));
   const emaAll = (period: number): number[] => {
     const k = 2 / (period + 1);
     const vals: number[] = [];
@@ -77,10 +86,11 @@ export function macd(candles: Candle[], fast = 12, slow = 26, signal = 9): {
     }
     return vals;
   };
-  const fastE = emaAll(fast);
-  const slowE = emaAll(slow);
-  const macdLine: Point[] = candles.map((c, i) => ({ time: c.time, value: fastE[i] - slowE[i] })).slice(slow - 1);
-  const k = 2 / (signal + 1);
+  const fastE = emaAll(effFast);
+  const slowE = emaAll(effSlow);
+  const macdLine: Point[] = candles.map((c, i) => ({ time: c.time, value: fastE[i] - slowE[i] })).slice(effSlow - 1);
+  const effSignal = Math.max(1, Math.min(signal, macdLine.length));
+  const k = 2 / (effSignal + 1);
   let prev: number | null = null;
   const signalLine: Point[] = macdLine.map((p) => {
     prev = prev === null ? p.value : p.value * k + prev * (1 - k);
@@ -91,13 +101,17 @@ export function macd(candles: Candle[], fast = 12, slow = 26, signal = 9): {
 }
 
 export function bollinger(candles: Candle[], period = 20, mult = 2): { upper: Point[]; middle: Point[]; lower: Point[] } {
-  const middle = sma(candles, period);
+  // Clamp to the available candle count so a thin window (fewer than
+  // `period` candles — e.g. early in a 1D session) still plots a
+  // best-effort band instead of going blank until it fills up.
+  const effPeriod = Math.max(1, Math.min(period, candles.length));
+  const middle = sma(candles, effPeriod);
   const upper: Point[] = [];
   const lower: Point[] = [];
-  for (let i = period - 1; i < candles.length; i++) {
-    const slice = candles.slice(i - period + 1, i + 1);
-    const mean = middle[i - period + 1].value;
-    const variance = slice.reduce((acc, c) => acc + (c.close - mean) ** 2, 0) / period;
+  for (let i = effPeriod - 1; i < candles.length; i++) {
+    const slice = candles.slice(i - effPeriod + 1, i + 1);
+    const mean = middle[i - effPeriod + 1].value;
+    const variance = slice.reduce((acc, c) => acc + (c.close - mean) ** 2, 0) / effPeriod;
     const sd = Math.sqrt(variance);
     upper.push({ time: candles[i].time, value: mean + mult * sd });
     lower.push({ time: candles[i].time, value: mean - mult * sd });
