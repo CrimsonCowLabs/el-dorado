@@ -117,6 +117,18 @@ describe("GET /status", () => {
 
     expect(body(res)).toEqual({ configured: true, status: "connected", accountIdKey: "abc123" });
   });
+
+  it("reports expired (not connected) for a link last updated on a prior ET calendar day -- E*TRADE access tokens always die at midnight ET regardless of activity", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', '2020-01-01 12:00:00')"
+    ).run();
+    const handler = getHandler("/status", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "expired" });
+  });
 });
 
 describe("POST /connect", () => {
@@ -169,6 +181,22 @@ describe("POST /connect", () => {
     const row = db.prepare("SELECT * FROM brokerage_links WHERE provider = 'etrade'").get() as any;
     expect(row.status).toBe("connected");
     expect(row.access_token).toBe("at");
+  });
+
+  it("does not 409 when the existing 'connected' link has already crossed its daily ET expiry -- the old token is already dead, nothing to protect", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', '2020-01-01 12:00:00')"
+    ).run();
+    getRequestTokenMock.mockResolvedValue({ token: "req-token", tokenSecret: "req-secret" });
+    const handler = getHandler("/connect", "post");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(res.status).not.toHaveBeenCalledWith(409);
+    expect(getRequestTokenMock).toHaveBeenCalled();
+    const row = db.prepare("SELECT * FROM brokerage_links WHERE provider = 'etrade'").get() as any;
+    expect(row.status).toBe("pending");
   });
 });
 

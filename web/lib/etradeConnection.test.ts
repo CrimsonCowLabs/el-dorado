@@ -31,6 +31,11 @@ describe("resolveEtradeConnectionState", () => {
     const status: EtradeStatusResponse = { configured: true, status: "connected" };
     expect(resolveEtradeConnectionState(status)).toEqual({ kind: "connected", accountIdKey: "" });
   });
+
+  it("maps status: expired to expired when configured, even if the server still sent a stale accountIdKey", () => {
+    const status: EtradeStatusResponse = { configured: true, status: "expired", accountIdKey: "stale-key" };
+    expect(resolveEtradeConnectionState(status)).toEqual({ kind: "expired" });
+  });
 });
 
 describe("etradeConnectionLabel", () => {
@@ -39,6 +44,7 @@ describe("etradeConnectionLabel", () => {
     expect(etradeConnectionLabel({ kind: "not_connected" })).toBe("Not connected");
     expect(etradeConnectionLabel({ kind: "pending" })).toBe("Waiting for verification code");
     expect(etradeConnectionLabel({ kind: "connected", accountIdKey: "key-1" })).toBe("Connected");
+    expect(etradeConnectionLabel({ kind: "expired" })).toBe("Expired — reconnect needed");
   });
 });
 
@@ -47,8 +53,9 @@ describe("etradeConnectionClass", () => {
     expect(etradeConnectionClass({ kind: "connected", accountIdKey: "k" })).toBe("up");
   });
 
-  it("maps not_configured to 'down'", () => {
+  it("maps not_configured and expired to 'down'", () => {
     expect(etradeConnectionClass({ kind: "not_configured" })).toBe("down");
+    expect(etradeConnectionClass({ kind: "expired" })).toBe("down");
   });
 
   it("maps not_connected and pending to 'dim'", () => {

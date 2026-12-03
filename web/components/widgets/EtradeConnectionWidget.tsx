@@ -106,6 +106,21 @@ export default function EtradeConnectionWidget() {
         </button>
       )}
 
+      {view.kind === "expired" && (
+        <div className="flex flex-col gap-2">
+          <div className="dim">
+            E*TRADE access tokens expire every day at midnight ET, regardless of use — reconnect to continue.
+          </div>
+          <button
+            className="border border-[var(--amber-dim)] px-2 py-1 self-start"
+            disabled={connectMutation.isPending}
+            onClick={startConnect}
+          >
+            {connectMutation.isPending ? "Starting…" : "Reconnect E*TRADE"}
+          </button>
+        </div>
+      )}
+
       {view.kind === "pending" && (
         <div className="flex flex-col gap-2">
           <div className="dim">

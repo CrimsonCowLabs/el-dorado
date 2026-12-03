@@ -9,6 +9,7 @@ import {
   listAccounts,
   revokeAccessToken,
 } from "../etrade/client.js";
+import { etDateKey } from "../scheduler.js";
 
 export const etradeRouter = Router();
 
@@ -56,6 +57,23 @@ const markConnected = db.prepare(
 
 const deleteLink = db.prepare("DELETE FROM brokerage_links WHERE provider = ?");
 
+/** `updated_at` is stored via sqlite's `datetime('now')`, which is UTC but formatted
+ * as "YYYY-MM-DD HH:MM:SS" with no "T"/timezone suffix -- `new Date(...)` on that raw
+ * string parses as local time in Node, not UTC, silently shifting the ET-day
+ * comparison below by the server's own UTC offset. Make it an explicit UTC string first. */
+function parseSqliteUtcTimestamp(raw: string): Date {
+  return new Date(`${raw.replace(" ", "T")}Z`);
+}
+
+/** E*TRADE access tokens always expire at midnight US Eastern regardless of activity
+ * (a separate, unconditional expiry from the 2-hour idle timeout that #4/#5's own
+ * polling will need to handle via E*TRADE's Renew Access Token API) -- every link
+ * that's still marked 'connected' from a prior ET calendar day is already dead at
+ * E*TRADE, even though nothing in this app has tried to use it yet. */
+function isPastEtradeDailyExpiry(link: BrokerageLinkRow, now: Date): boolean {
+  return etDateKey(parseSqliteUtcTimestamp(link.updated_at)) !== etDateKey(now);
+}
+
 /** POST /connect: issues an E*TRADE OAuth 1.0a request token and returns the
  * authorize URL the frontend itself opens/navigates to -- this route never redirects
  * server-side, since the user's browser (not this server) must land on E*TRADE's
@@ -65,7 +83,7 @@ etradeRouter.post("/connect", async (_req, res) => {
     return res.status(400).json({ error: missingEtradeCredentialHint() });
   }
   const existing = getLink();
-  if (existing?.status === "connected") {
+  if (existing?.status === "connected" && !isPastEtradeDailyExpiry(existing, new Date())) {
     return res.status(409).json({ error: "Already connected to E*TRADE. Disconnect first before reconnecting." });
   }
   try {
@@ -126,6 +144,9 @@ etradeRouter.get("/status", (_req, res) => {
     return res.json({ configured, status: "not_connected" as const });
   }
   if (link.status === "connected") {
+    if (isPastEtradeDailyExpiry(link, new Date())) {
+      return res.json({ configured, status: "expired" as const });
+    }
     return res.json({ configured, status: "connected" as const, accountIdKey: link.account_id_key ?? undefined });
   }
   res.json({ configured, status: "pending" as const });

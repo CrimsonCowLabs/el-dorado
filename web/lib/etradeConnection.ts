@@ -5,7 +5,7 @@
 
 export type EtradeStatusResponse = {
   configured: boolean;
-  status: "not_connected" | "pending" | "connected";
+  status: "not_connected" | "pending" | "connected" | "expired";
   accountIdKey?: string;
 };
 
@@ -13,17 +13,25 @@ export type EtradeConnectionState =
   | { kind: "not_configured" }
   | { kind: "not_connected" }
   | { kind: "pending" }
-  | { kind: "connected"; accountIdKey: string };
+  | { kind: "connected"; accountIdKey: string }
+  | { kind: "expired" };
 
 /**
- * Maps the status response to one of four UI states. `configured: false` always wins
+ * Maps the status response to one of five UI states. `configured: false` always wins
  * (there's no point showing a "Connect" button the user can't use even if a stale
  * link row somehow exists), matching the acceptance criteria's "missing/invalid
  * consumer key or secret produces a clear 'not configured' error" for the UI side.
+ *
+ * `"expired"` is distinct from `"not_connected"`: E*TRADE access tokens always expire
+ * at midnight US Eastern regardless of activity, so a link connected on a prior day is
+ * guaranteed dead, not just possibly stale -- the server reports this explicitly
+ * (routes/etrade.ts's `isPastEtradeDailyExpiry`) rather than this app discovering it
+ * only when some other E*TRADE call eventually fails.
  */
 export function resolveEtradeConnectionState(status: EtradeStatusResponse): EtradeConnectionState {
   if (!status.configured) return { kind: "not_configured" };
   if (status.status === "connected") return { kind: "connected", accountIdKey: status.accountIdKey ?? "" };
+  if (status.status === "expired") return { kind: "expired" };
   if (status.status === "pending") return { kind: "pending" };
   return { kind: "not_connected" };
 }
@@ -39,6 +47,8 @@ export function etradeConnectionLabel(state: EtradeConnectionState): string {
       return "Waiting for verification code";
     case "connected":
       return "Connected";
+    case "expired":
+      return "Expired — reconnect needed";
   }
 }
 
@@ -46,6 +56,6 @@ export function etradeConnectionLabel(state: EtradeConnectionState): string {
  * signal-coloring convention (see lib/api.ts's pctClass). */
 export function etradeConnectionClass(state: EtradeConnectionState): "up" | "down" | "dim" {
   if (state.kind === "connected") return "up";
-  if (state.kind === "not_configured") return "down";
+  if (state.kind === "not_configured" || state.kind === "expired") return "down";
   return "dim";
 }
