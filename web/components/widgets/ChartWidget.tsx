@@ -13,9 +13,10 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { apiGet, fmt, fmtBig, type Candle } from "../../lib/api";
+import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { localCrosshairTimeFormatter, localTickMarkFormatter } from "../../lib/chartTime";
+import { asOfLabel, fetchHistory } from "../../lib/history";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
 import { nyseMarketStatus } from "../../lib/marketHours";
@@ -51,11 +52,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // in place as ticks come in, until the next history refetch replaces it.
   const lastMergedCandleRef = useRef<Candle | null>(null);
 
-  const { data: candles, error } = useQuery({
+  const { data: history, error } = useQuery({
     queryKey: ["history", symbol, range],
-    queryFn: () => apiGet<Candle[]>(`/api/history/${encodeURIComponent(symbol)}?range=${range}`),
+    queryFn: () => fetchHistory(symbol, range),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });
+  const candles = history?.candles;
+  // Shown while every provider is failing and stored bars are served instead
+  // (issue #162); the next fresh response hides it.
+  const asOf = asOfLabel(history);
 
   // Same fast-polled quote the quote widget uses, shared via the react-query
   // cache — only polled while on an intraday range (1D/5D), where live-ticking applies.
@@ -83,7 +88,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     range,
     marketOpen: nyseMarketStatus(new Date(nowTick)).open,
     quoteHasError: !!liveQuoteError,
-    historyHasError: !!error,
+    historyHasError: !!error || !!history?.stale,
     lastQuoteUpdatedAt: liveQuoteUpdatedAt || null,
     now: nowTick,
   });
@@ -332,8 +337,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             {ind}
           </button>
         ))}
+        {asOf && (
+          <span className="amber ml-auto self-center text-[11px] pr-1" title="Every data provider is failing; showing stored bars">
+            {asOf}
+          </span>
+        )}
         {freshness && (
-          <span className={`${freshnessLabel[freshness].className} ml-auto self-center text-[11px] pr-1`}>
+          <span className={`${freshnessLabel[freshness].className} ${asOf ? "" : "ml-auto "}self-center text-[11px] pr-1`}>
             {freshnessLabel[freshness].text}
           </span>
         )}

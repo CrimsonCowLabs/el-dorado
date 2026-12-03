@@ -292,12 +292,22 @@ marketRouter.get("/quotes", async (req, res) => {
 
 // ---- history / candles ----
 
+/** When the served candles were last fetched from a provider (ISO 8601). */
+export const HISTORY_AS_OF_HEADER = "X-Data-As-Of";
+/** "true" when the candles are older than the window's normal freshness:
+ * every provider failed and stored or last-known bars were served. */
+export const HISTORY_STALE_HEADER = "X-Data-Stale";
+
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const rangeKey = String(req.query.range ?? "6M");
   try {
-    const data = await priceHistory.getHistory(symbol, rangeKey);
+    const { candles: data, asOf, stale } = await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
     if (!Array.isArray(data) || data.length === 0) throw new Error("empty history from all providers");
+    // Freshness travels in headers so the body stays the bare candle array
+    // every existing caller reads (issue #162, ADR-0009).
+    if (asOf !== null) res.set(HISTORY_AS_OF_HEADER, new Date(asOf).toISOString());
+    res.set(HISTORY_STALE_HEADER, String(stale));
     res.json(data);
   } catch (err) {
     fail(req, res, err);

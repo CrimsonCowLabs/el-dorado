@@ -1019,3 +1019,124 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     warn.mockRestore();
   });
 });
+
+// ---- freshness of the served bars when every provider fails (issue #162) ----
+
+describe("price-history service: freshness of served bars", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const NOW_S = NOW.getTime() / 1000;
+  const FETCHED_AT = NOW.getTime() - 10 * 60_000; // ten minutes before NOW: stale for every series
+
+  /** Weekday session bars (14:30-21:00 UTC) every `step` seconds, before `until`. */
+  function intraday(step: number, fromDay: string, until: number): Candle[] {
+    const out: Candle[] = [];
+    for (let day = utc(fromDay); day < until; day += DAY) {
+      const wd = new Date(day * 1000).getUTCDay();
+      if (wd === 0 || wd === 6) continue;
+      for (let t = day + 14.5 * 3600; t < day + 21 * 3600 && t < until; t += step) {
+        out.push({ time: t, open: 1, high: 2, low: 0.5, close: 1.5, volume: 1 });
+      }
+    }
+    return out;
+  }
+
+  /** Stores every series the equity windows read, complete and fetched at FETCHED_AT. */
+  function seedAll(symbol: string) {
+    store.upsertBars(symbol, "1d", dailySeries("2020-01-01", "2026-12-02"));
+    store.recordFetch(symbol, "1d", FETCHED_AT);
+    store.recordCoveredFrom(symbol, "1d", 0);
+    store.upsertBars(symbol, "5m", intraday(300, "2026-11-23", NOW_S));
+    store.recordFetch(symbol, "5m", FETCHED_AT);
+    store.recordCoveredFrom(symbol, "5m", NOW_S - 10 * DAY);
+    store.upsertBars(symbol, "1h", intraday(3600, "2026-11-02", NOW_S));
+    store.recordFetch(symbol, "1h", FETCHED_AT);
+    store.recordCoveredFrom(symbol, "1h", utc("2026-11-03"));
+  }
+
+  const svc = (s: PriceHistorySources) => createPriceHistoryService(s, { store, now: () => NOW });
+
+  it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"])(
+    "serves the stored bars for %s, marked stale as of their last fetch, when every provider fails",
+    async (window) => {
+      seedAll(`ASOF${window}`);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { sources: s, calls } = sources();
+
+      const result = await svc(s).getHistoryWithFreshness(`ASOF${window}`, window);
+
+      expect(calls.length).toBeGreaterThan(0); // a refresh was tried, and failed
+      expect(result.candles.length).toBeGreaterThan(0);
+      expect(result.asOf).toBe(FETCHED_AT);
+      expect(result.stale).toBe(true);
+      warn.mockRestore();
+    }
+  );
+
+  it.each(["1D", "6M", "MAX"])("still throws for %s when every provider fails and nothing is stored", async (window) => {
+    await expect(svc(sources().sources).getHistoryWithFreshness(`ASOFNONE${window}`, window)).rejects.toThrow(
+      /down/
+    );
+  });
+
+  it("is fresh, as of the fetch just made, once a provider answers again", async () => {
+    seedAll("ASOFBACK");
+    const { sources: s } = sources({ nasdaq: ranged(dailySeries("2025-11-28", "2026-12-03")) });
+
+    const result = await svc(s).getHistoryWithFreshness("ASOFBACK", "6M");
+
+    expect(result).toMatchObject({ asOf: NOW.getTime(), stale: false });
+    expect(result.candles.at(-1)!.time).toBe(utc("2026-12-03"));
+  });
+
+  it("is fresh while the stored series is within its TTL, as of when it was fetched", async () => {
+    store.upsertBars("ASOFFRESH", "1d", dailySeries("2025-11-28", "2026-12-03"));
+    store.recordFetch("ASOFFRESH", "1d", NOW.getTime() - 5_000);
+    const { sources: s, calls } = sources();
+
+    const result = await svc(s).getHistoryWithFreshness("ASOFFRESH", "1Y");
+
+    expect(calls).toEqual([]);
+    expect(result).toMatchObject({ asOf: NOW.getTime() - 5_000, stale: false });
+  });
+
+  it("getHistory still returns the bare candles", async () => {
+    seedAll("ASOFCOMPAT");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const service = svc(sources().sources);
+
+    const candles = await service.getHistory("ASOFCOMPAT", "6M");
+
+    expect(Array.isArray(candles)).toBe(true);
+    expect(candles).toEqual((await service.getHistoryWithFreshness("ASOFCOMPAT", "6M")).candles);
+    warn.mockRestore();
+  });
+
+  it("marks provider-loaded candles (crypto) fresh, as of when they were loaded", async () => {
+    const { sources: s } = sources({ binance: async () => [bar(3)] });
+
+    await expect(svc(s).getHistoryWithFreshness("LTC", "1Y")).resolves.toEqual({
+      candles: [bar(3)],
+      asOf: NOW.getTime(),
+      stale: false,
+    });
+  });
+
+  it("marks a last-known value stale once it has outlived its freshness", async () => {
+    const { sources: s } = sources({ binance: async () => [bar(4)] });
+    let now = NOW;
+    const service = createPriceHistoryService(s, { now: () => now });
+    await service.getHistoryWithFreshness("DOGE", "1Y");
+
+    // Still in the memory cache (which runs on real time), but by the
+    // service's clock it was loaded an hour ago: it stood in for failed loads.
+    now = new Date(NOW.getTime() + 60 * 60_000);
+    const result = await service.getHistoryWithFreshness("DOGE", "1Y");
+
+    expect(result).toEqual({ candles: [bar(4)], asOf: NOW.getTime(), stale: true });
+  });
+});

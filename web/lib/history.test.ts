@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { asOfLabel, fetchHistory, readFreshness } from "./history";
+import { bollinger, macd, rsi, sma } from "./indicators";
+
+const DAY = 86_400;
+const storedBars = Array.from({ length: 80 }, (_, i) => {
+  const close = 100 + Math.sin(i / 4) * 8 + i * 0.1;
+  return { time: 1_780_000_000 + i * DAY, open: close - 1, high: close + 2, low: close - 2, close, volume: 1000 };
+});
+
+function stubFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status, headers }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("readFreshness", () => {
+  it("reads the as-of time and the stale flag", () => {
+    const headers = new Headers({ "X-Data-As-Of": "2026-12-03T14:50:00.000Z", "X-Data-Stale": "true" });
+    expect(readFreshness(headers)).toEqual({ asOf: Date.UTC(2026, 11, 3, 14, 50), stale: true });
+  });
+
+  it("treats missing or unreadable headers as unknown and not stale", () => {
+    expect(readFreshness(new Headers())).toEqual({ asOf: null, stale: false });
+    expect(readFreshness(new Headers({ "X-Data-As-Of": "soon" }))).toEqual({ asOf: null, stale: false });
+  });
+});
+
+describe("fetchHistory", () => {
+  it("returns stored bars with their freshness when every provider failed", async () => {
+    const fetchMock = stubFetch(200, storedBars, {
+      "content-type": "application/json",
+      "X-Data-As-Of": "2026-12-03T14:50:00.000Z",
+      "X-Data-Stale": "true",
+    });
+
+    const history = await fetchHistory("AAPL", "6M");
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/history/AAPL?range=6M");
+    expect(history).toEqual({ candles: storedBars, asOf: Date.UTC(2026, 11, 3, 14, 50), stale: true });
+  });
+
+  it("throws the server's error when nothing is stored", async () => {
+    stubFetch(502, { error: "All data providers are temporarily unavailable. Try again shortly." });
+
+    await expect(fetchHistory("NONE", "6M")).rejects.toThrow("All data providers are temporarily unavailable");
+  });
+
+  // Indicators run on whatever candles the response carries, stored or fresh.
+  it("feeds stored bars to the BOLL/RSI/MACD/SMA indicators", async () => {
+    stubFetch(200, storedBars, { "X-Data-As-Of": "2026-12-03T14:50:00.000Z", "X-Data-Stale": "true" });
+    const { candles } = await fetchHistory("AAPL", "1Y");
+
+    const boll = bollinger(candles);
+    const finite = (pts: { value: number }[]) => pts.length > 0 && pts.every((p) => Number.isFinite(p.value));
+    expect(finite(sma(candles, 20))).toBe(true);
+    expect(finite(rsi(candles))).toBe(true);
+    expect(finite(boll.upper) && finite(boll.middle) && finite(boll.lower)).toBe(true);
+    const m = macd(candles);
+    expect(finite(m.macd) && finite(m.signal) && finite(m.histogram)).toBe(true);
+  });
+});
+
+describe("asOfLabel", () => {
+  it("labels stale bars with their as-of time", () => {
+    expect(asOfLabel({ asOf: Date.UTC(2026, 11, 3, 14, 50), stale: true })).toMatch(/^AS OF Dec \d+, \d\d:\d\d$/);
+  });
+
+  it("is null for fresh bars, an unknown time, or no response", () => {
+    expect(asOfLabel({ asOf: Date.UTC(2026, 11, 3, 14, 50), stale: false })).toBeNull();
+    expect(asOfLabel({ asOf: null, stale: true })).toBeNull();
+    expect(asOfLabel(undefined)).toBeNull();
+  });
+});

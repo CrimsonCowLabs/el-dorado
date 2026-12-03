@@ -6,6 +6,9 @@ import { getApiKey } from "@/lib/api-key";
 // must never reach the browser, only travel server-to-server.
 const API_URL = process.env.API_URL ?? "http://localhost:4000";
 
+/** Upstream response headers passed through to the browser, besides content-type. */
+const RELAYED_RESPONSE_HEADERS = ["x-data-as-of", "x-data-stale"];
+
 async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   const url = `${API_URL}/api/${path.join("/")}${req.nextUrl.search}`;
   const apiKey = getApiKey();
@@ -29,10 +32,13 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   });
 
   const body = upstream.status === 204 ? null : await upstream.arrayBuffer();
-  return new NextResponse(body, {
-    status: upstream.status,
-    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
-  });
+  const responseHeaders = new Headers({ "content-type": upstream.headers.get("content-type") ?? "application/json" });
+  // Freshness of served history (issue #162); see web/lib/history.ts.
+  for (const name of RELAYED_RESPONSE_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value !== null) responseHeaders.set(name, value);
+  }
+  return new NextResponse(body, { status: upstream.status, headers: responseHeaders });
 }
 
 type RouteContext = { params: Promise<{ path: string[] }> };

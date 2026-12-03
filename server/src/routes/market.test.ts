@@ -33,6 +33,7 @@ function fakeRes(): Response {
   return {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    set: vi.fn().mockReturnThis(),
   } as unknown as Response;
 }
 
@@ -276,6 +277,64 @@ describe("GET /history/:symbol", () => {
     expect(res.json).toHaveBeenCalledWith([expect.objectContaining({ close: 1.5, volume: 100 })]);
     const urls = fetchMock.mock.calls.map((c) => String(c[0]));
     expect(urls.some((u) => u.includes("query1.finance.yahoo.com"))).toBe(false);
+  });
+});
+
+// Issue #162: freshness travels in headers, so the body stays a bare candle array.
+describe("GET /history/:symbol freshness headers", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const candle = { time: 1, open: 1, high: 1, low: 1, close: 1, volume: 0 };
+
+  it("returns stored bars with their as-of time and a stale flag when every provider failed", async () => {
+    const asOf = Date.UTC(2026, 11, 3, 14, 50);
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [candle], asOf, stale: true });
+    const res = fakeRes();
+
+    await getHandler("/history/:symbol")(
+      { params: { symbol: "asofstale" }, query: { range: "6M" } } as unknown as Request,
+      res,
+      () => {}
+    );
+
+    expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("ASOFSTALE", "6M");
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith([candle]);
+    expect(res.set).toHaveBeenCalledWith("X-Data-As-Of", "2026-12-03T14:50:00.000Z");
+    expect(res.set).toHaveBeenCalledWith("X-Data-Stale", "true");
+  });
+
+  it("marks fresh bars not stale", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [candle], asOf: 0, stale: false });
+    const res = fakeRes();
+
+    await getHandler("/history/:symbol")(
+      { params: { symbol: "asoffresh" }, query: { range: "1D" } } as unknown as Request,
+      res,
+      () => {}
+    );
+
+    expect(res.set).toHaveBeenCalledWith("X-Data-Stale", "false");
+    expect(res.json).toHaveBeenCalledWith([candle]);
+  });
+
+  it("still returns the providers-unavailable error when nothing is stored", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockRejectedValue(new Error("nasdaq: down | yahoo: down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = fakeRes();
+
+    await getHandler("/history/:symbol")(
+      { params: { symbol: "asofnone" }, query: { range: "6M" } } as unknown as Request,
+      res,
+      () => {}
+    );
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "All data providers are temporarily unavailable. Try again shortly.",
+    });
   });
 });
 

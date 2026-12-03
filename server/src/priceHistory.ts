@@ -106,13 +106,26 @@ export type PriceHistoryOptions = {
   now?: () => Date;
 };
 
+/**
+ * Candles plus how fresh they are (issue #162). `asOf` is when the bars were
+ * last fetched from a provider (epoch ms): for a store-served window, the
+ * series' recorded fetch time; otherwise when the candles were loaded. It is
+ * null only for a value cached before #162. `stale` says the bars are older
+ * than the window's normal freshness, because a refresh failed and stored
+ * (or last-known cached) bars were served instead.
+ */
+export type HistoryResult = { candles: Candle[]; asOf: number | null; stale: boolean };
+
 export type PriceHistoryService = {
   /**
    * Candles for `symbol` over `window`, cached per symbol and window. Throws
-   * an error naming each provider's failure when every provider fails. An
-   * empty result is returned as-is; callers decide whether that's an error.
+   * an error naming each provider's failure when every provider fails and
+   * nothing is stored. An empty result is returned as-is; callers decide
+   * whether that's an error.
    */
   getHistory(symbol: string, window: ChartWindow): Promise<Candle[]>;
+  /** getHistory(), plus when the candles were fetched and whether they are stale. */
+  getHistoryWithFreshness(symbol: string, window: ChartWindow): Promise<HistoryResult>;
 };
 
 const HISTORY_TTL = 20_000;
@@ -729,7 +742,7 @@ export function createPriceHistoryService(
    * start, sliced for 6M/YTD/1Y and aggregated for 5Y/MAX. 5Y and MAX need
    * the series complete back to their start; until the store records that
    * (coveredFrom), they backfill full history first. */
-  async function windowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<Candle[]> {
+  async function windowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<HistoryResult> {
     const from = storeWindowStart(window, now());
     const aggregate = AGGREGATED_STORE_WINDOWS[window];
     const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
@@ -737,14 +750,24 @@ export function createPriceHistoryService(
     const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > from);
     const fetchedAt = store.fetchedAt(symbol, "1d");
     if (!backfill && fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs) {
-      return shape(store.getBars(symbol, "1d", from, OPEN_ENDED));
+      return { candles: shape(store.getBars(symbol, "1d", from, OPEN_ENDED)), asOf: fetchedAt, stale: false };
     }
+    const fetchStartedAt = now().getTime();
     const fetched = await fetchDailySeries(symbol, store, backfill);
     const stored = store.getBars(symbol, "1d", from, OPEN_ENDED);
-    if (stored.length > 0 || fetched.length === 0) return shape(stored);
+    if (stored.length > 0 || fetched.length === 0) {
+      return { candles: shape(stored), ...storedFreshness(store.fetchedAt(symbol, "1d"), dailySeriesTtlMs) };
+    }
     // The save failed: slice what was fetched instead.
     const byTime = new Map(fetched.filter((b) => b.time >= from).map((b) => [b.time, b]));
-    return shape([...byTime.values()].sort((a, b) => a.time - b.time));
+    return { candles: shape([...byTime.values()].sort((a, b) => a.time - b.time)), asOf: fetchStartedAt, stale: false };
+  }
+
+  /** How fresh a stored series is once a refresh has been tried: stale when
+   * its last recorded fetch is older than its TTL, which after a refresh
+   * means the refresh failed and the stored bars are being served. */
+  function storedFreshness(fetchedAt: number | null, ttlMs: number): { asOf: number | null; stale: boolean } {
+    return { asOf: fetchedAt, stale: fetchedAt === null || now().getTime() - fetchedAt >= ttlMs };
   }
 
   /** What to fetch for a symbol's intraday series so a window starting at
@@ -855,31 +878,65 @@ export function createPriceHistoryService(
    * first if it is stale or doesn't reach back to the window's start, then
    * read from that start and shaped (1D's last session, 5D's last five as
    * 15m bars, 1M's 1h bars as stored). */
-  async function intradayWindowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<Candle[]> {
+  async function intradayWindowFromStore(
+    symbol: string,
+    window: ChartWindow,
+    store: PriceBarStore
+  ): Promise<HistoryResult> {
     const spec = INTRADAY_STORE_WINDOWS[window];
     const start = spec.start(now());
+    const fetchStartedAt = now().getTime();
     const fetched = intradayPlan(symbol, store, spec.interval, start)
       ? await fetchIntradaySeries(symbol, store, spec.interval, start)
       : [];
     const stored = store.getBars(symbol, spec.interval, start, OPEN_ENDED);
-    if (stored.length > 0 || fetched.length === 0) return spec.shape(stored);
+    if (stored.length > 0 || fetched.length === 0) {
+      const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
+      return { candles: spec.shape(stored), ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl) };
+    }
     // The save failed: shape what was fetched instead.
-    return spec.shape(fetched.filter((b) => b.time >= start));
+    return { candles: spec.shape(fetched.filter((b) => b.time >= start)), asOf: fetchStartedAt, stale: false };
+  }
+
+  /** How long a window's bars count as fresh after they were fetched: its
+   * stored series' TTL, or the memory cache's TTL for one not stored. */
+  function freshForMs(window: ChartWindow, store: PriceBarStore | undefined): number {
+    if (store && isStoreWindow(window)) return dailySeriesTtlMs;
+    if (store && isIntradayStoreWindow(window)) return INTRADAY_SERIES_TTL_MS[INTRADAY_STORE_WINDOWS[window].interval];
+    return isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
+  }
+
+  /** Candles loaded straight from a provider: fetched just now, so fresh. */
+  const loadedNow = async (candles: Promise<Candle[]>): Promise<HistoryResult> => {
+    const asOf = now().getTime();
+    return { candles: await candles, asOf, stale: false };
+  };
+
+  async function getHistoryWithFreshness(rawSymbol: string, window: ChartWindow): Promise<HistoryResult> {
+    const symbol = rawSymbol.toUpperCase();
+    const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
+    const store = getStore();
+    const value = await cached<HistoryResult | Candle[]>(`history:${symbol}:${window}`, ttl, () => {
+      if (binance.CRYPTO_SYMBOLS.has(symbol)) return loadedNow(sources.binance(symbol, window));
+      if (isVix(symbol)) return loadedNow(sources.vix(symbol, window));
+      if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
+      if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store);
+      return loadedNow(withFallback(equityProviders(symbol, window)));
+    });
+    // A value cached (and persisted) before #162 is a bare candle array.
+    if (Array.isArray(value)) return { candles: value, asOf: null, stale: false };
+    // The memory cache serves its last-known value when a load fails (crypto,
+    // VIX, no store), and a value can outlive its load by up to one cache TTL:
+    // older than that past its freshness, it was served in place of a failed load.
+    const outlived = value.asOf !== null && now().getTime() - value.asOf > freshForMs(window, store) + ttl;
+    return outlived && !value.stale ? { ...value, stale: true } : value;
   }
 
   return {
-    getHistory(rawSymbol, window) {
-      const symbol = rawSymbol.toUpperCase();
-      const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
-      return cached(`history:${symbol}:${window}`, ttl, () => {
-        if (binance.CRYPTO_SYMBOLS.has(symbol)) return sources.binance(symbol, window);
-        if (isVix(symbol)) return sources.vix(symbol, window);
-        const store = getStore();
-        if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
-        if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store);
-        return withFallback(equityProviders(symbol, window));
-      });
+    async getHistory(symbol, window) {
+      return (await getHistoryWithFreshness(symbol, window)).candles;
     },
+    getHistoryWithFreshness,
   };
 }
 
