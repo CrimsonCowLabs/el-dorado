@@ -141,6 +141,54 @@ export function ingestCongressTrades(trades: NormalizedCongressTrade[]): IngestR
   return { inserted, skipped };
 }
 
+/**
+ * House Clerk scan (houseClerk.ts's houseTrades) with Bargo's keyless House-filtered
+ * trades wired in as a fallback tier (#132, see ADR-0007), via the same withFallback/
+ * tracked registry pattern `routes/market.ts` already uses to compose its own provider
+ * chains. houseClerk.ts/bargo.ts stay unaware of each other -- this composition lives
+ * here, at the one call site, the same way market.ts (not yahoo.ts/stooq.ts themselves)
+ * owns its own fallback chains.
+ *
+ * Unlike finnhub.ts's FINNHUB_API_KEY-gated tier, this fallback needs no env var/signup
+ * to be in the chain: Bargo's keyless access (see bargo.ts's authHeaders()) always
+ * works, just at a lower rate limit than with a free BARGO_API_KEY.
+ *
+ * Bargo's free tier only covers the trailing ~3 months of disclosed trades (ADR-0007),
+ * so a from/to window for an old backfill year comes back as a clean 200 with zero rows,
+ * not a thrown error. That "nothing in range" case is treated as this fallback attempt
+ * failing too (rather than letting an old year silently look like "zero trades were
+ * disclosed that year") -- an accepted limitation (Bargo can't backfill), not a bug to
+ * work around further. When both the House Clerk scan and this fallback come up empty,
+ * withFallback's own aggregate error (naming both failures) propagates to the caller as
+ * a clean, logged failure instead of a crash or silently-wrong data.
+ */
+export async function houseTradesWithBargoFallback(year: number): Promise<NormalizedCongressTrade[]> {
+  try {
+    return await withFallback<NormalizedCongressTrade[]>([
+      ["house-clerk", () => houseTrades(year)],
+      [
+        "bargo-house",
+        async () => {
+          const trades = await fetchBargoTrades({
+            chamber: "house",
+            from: `${year}-01-01`,
+            to: `${year}-12-31`,
+          });
+          if (trades.length === 0) {
+            throw new Error(
+              `bargo-house: no house trades for ${year} (outside its ~3-month coverage window, or a genuinely quiet year)`
+            );
+          }
+          return trades;
+        },
+      ],
+    ]);
+  } catch (err) {
+    console.error(`[congressTradesIngest] house trades unavailable for ${year} from any provider:`, err);
+    throw err;
+  }
+}
+
 export type ChamberYearResult = { year: number; fetched: number } & IngestResult;
 export type BackfillResult = {
   house: ChamberYearResult[];
@@ -199,7 +247,7 @@ async function runCongressTradesIngest(
   const years = [currentYear - 1, currentYear];
 
   const [houseYearTrades, senateTrades] = await Promise.all([
-    Promise.all(years.map((year) => houseTrades(year))),
+    Promise.all(years.map((year) => houseTradesWithBargoFallback(year))),
     senateFetch(),
   ]);
 
@@ -224,7 +272,10 @@ async function runCongressTradesIngest(
  * (#112) actually calls on a recurring basis.
  *
  * House: houseClerk.ts's houseTrades(year) maps directly onto "one calendar year," so
- * this calls it once per year in the backfill window.
+ * this calls it once per year in the backfill window, via houseTradesWithBargoFallback
+ * (#132) rather than houseTrades directly -- backfill years are mostly outside Bargo's
+ * ~3-month coverage anyway, but on the current/prior year a House Clerk outage can still
+ * be masked by Bargo's fallback tier.
  *
  * Senate: always goes straight to senateefd.ts's fetchSenatePtrTradesSince, paging back
  * to `cutoffDate` -- never Bargo (ADR-0007: Bargo's free tier cannot serve anything past
@@ -244,7 +295,8 @@ export async function backfillCongressTrades(now: Date = new Date()): Promise<Ba
 
 /**
  * Daily-sync counterpart to backfillCongressTrades above (#131): identical House fetch
- * (current + prior year, via houseClerk.ts -- unchanged by this ticket), but Senate goes
+ * (current + prior year, via houseTradesWithBargoFallback -- unchanged by this ticket,
+ * its own Bargo fallback tier is #132), but Senate goes
  * through fetchSenateTradesForDailySync's Bargo-primary/senateefd.ts-fallback strategy
  * instead of the direct scraper exclusively. This is what scheduler.ts's
  * runCongressTradesSync calls for the recurring daily run (#112); backfillCongressTrades
