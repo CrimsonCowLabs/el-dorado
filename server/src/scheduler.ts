@@ -2,7 +2,9 @@ import { etMinutesSinceMidnight, getOptionChain, marketLikelyOpenedToday, scanUn
 import { allOpenCreditSpreadPositions, heldCreditSpreadPairs } from "./routes/portfolio.js";
 import { writeUniverseScanFailure, writeUniverseScanSuccess } from "./universeScanCache.js";
 import { writeManagementEvalSweepResults, type ManagementEvalOutcome } from "./managementEvalCache.js";
+import { writeCongressTradesSyncFailure, writeCongressTradesSyncSuccess } from "./congressTradesSyncCache.js";
 import { evaluateCreditSpreadPosition } from "./creditSpreadManagement.js";
+import { backfillCongressTrades } from "./congressTradesIngest.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import universe from "./data/sp500-nasdaq100.json" with { type: "json" };
 
@@ -259,6 +261,80 @@ export function startManagementEvalScheduler(intervalMs = 60_000): NodeJS.Timeou
       // just a backstop so a future change there can't crash this
       // interval's callback and silently stop the scheduler.
       console.error("[scheduler] unexpected error running management eval sweep", err);
+    });
+  }, intervalMs);
+  timer.unref();
+  return timer;
+}
+
+// ---- Issue #112: scheduled daily run of #111's congress-trades ingest ----
+
+/**
+ * Pure decision function: should the daily congress-trades ingest sync run
+ * right now? Unlike shouldRunDailyScan/shouldRunIntradayManagementEval/
+ * shouldRunAfterCloseManagementEval above, there is deliberately no
+ * market-hours (or any other time-of-day) gate here: congressional
+ * disclosure filings have nothing to do with market hours, and the STOCK
+ * Act's up-to-45-day disclosure lag means once a day is already more than
+ * frequent enough. The only thing that should gate this job is "hasn't
+ * already run today" -- reusing etDateKey for that calendar-day dedup, for
+ * consistency with the rest of this file, even though the timezone choice
+ * doesn't really matter for this use case.
+ */
+export function shouldRunCongressTradesSync(now: Date, lastRunDateKey: string | null): boolean {
+  return lastRunDateKey !== etDateKey(now);
+}
+
+/**
+ * Runs #111's backfillCongressTrades() and records the outcome in
+ * congressTradesSyncCache.ts. Never throws: a failure (e.g. the House
+ * Clerk or Senate EFD site being unreachable) is caught, logged, and
+ * recorded as `lastError` while preserving whatever result was last
+ * successfully synced, so a failed run is never silently dropped and never
+ * leaves stale data without indication. Re-running this daily (even after a
+ * prior successful run) is always safe and cheap-ish: backfillCongressTrades
+ * re-fetches the current+prior-year window every time and relies on
+ * congress_trades' own UNIQUE(dedup_key) constraint (via ingestCongressTrades'
+ * `INSERT OR IGNORE`) to silently no-op on anything already stored -- no
+ * smarter "only fetch what's new" mechanism is needed here.
+ */
+export async function runCongressTradesSync(): Promise<void> {
+  try {
+    const result = await backfillCongressTrades();
+    writeCongressTradesSyncSuccess(result);
+  } catch (err) {
+    console.error("[scheduler] daily congress-trades sync failed", err);
+    const message = err instanceof Error ? err.message : String(err);
+    writeCongressTradesSyncFailure(message);
+  }
+}
+
+/**
+ * Starts the in-process daily congress-trades-sync scheduler: ticks every
+ * `intervalMs` (default 60s, cheap to check) and runs the sync once it
+ * hasn't already run for today's ET calendar date. `.unref()`'d like the
+ * other schedulers in this file, so it never keeps the process alive on its
+ * own.
+ *
+ * Known limitation: like startDailyUniverseScan's lastRunDateKey,
+ * `lastRunDateKey` here is in-memory only, not persisted -- a server
+ * restart forgets it, so a restart shortly after today's run could in
+ * principle trigger a second (harmless, self-deduping) run the same day.
+ * Same accepted, documented tradeoff as the rest of this file.
+ */
+export function startCongressTradesSync(intervalMs = 60_000): NodeJS.Timeout {
+  let lastRunDateKey: string | null = null;
+  const timer = setInterval(() => {
+    const now = new Date();
+    if (!shouldRunCongressTradesSync(now, lastRunDateKey)) return;
+    // Updated synchronously, before the sync even starts -- same
+    // anti-double-fire/anti-retry-storm ordering as startDailyUniverseScan.
+    lastRunDateKey = etDateKey(now);
+    runCongressTradesSync().catch((err) => {
+      // runCongressTradesSync is written to never throw -- this is just a
+      // backstop so a future change there can't crash this interval's
+      // callback and silently stop the scheduler.
+      console.error("[scheduler] unexpected error running congress-trades sync", err);
     });
   }, intervalMs);
   timer.unref();

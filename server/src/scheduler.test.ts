@@ -2,17 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheStore } from "./cache.js";
 import { UNIVERSE_SCAN_CACHE_KEY, readLatestUniverseScan } from "./universeScanCache.js";
 import { MANAGEMENT_EVAL_CACHE_KEY, readLatestManagementEval } from "./managementEvalCache.js";
+import { CONGRESS_TRADES_SYNC_CACHE_KEY, readLatestCongressTradesSync } from "./congressTradesSyncCache.js";
 import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
 import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { BackfillResult } from "./congressTradesIngest.js";
 
-const { scanUniverseMock, heldCreditSpreadPairsMock, allOpenCreditSpreadPositionsMock, getOptionChainMock } = vi.hoisted(
-  () => ({
-    scanUniverseMock: vi.fn(),
-    heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
-    allOpenCreditSpreadPositionsMock: vi.fn(() => [] as Array<{ portfolioId: number; position: CreditSpreadPosition }>),
-    getOptionChainMock: vi.fn(),
-  })
-);
+const {
+  scanUniverseMock,
+  heldCreditSpreadPairsMock,
+  allOpenCreditSpreadPositionsMock,
+  getOptionChainMock,
+  backfillCongressTradesMock,
+} = vi.hoisted(() => ({
+  scanUniverseMock: vi.fn(),
+  heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
+  allOpenCreditSpreadPositionsMock: vi.fn(() => [] as Array<{ portfolioId: number; position: CreditSpreadPosition }>),
+  getOptionChainMock: vi.fn(),
+  backfillCongressTradesMock: vi.fn(),
+}));
+
+// backfillCongressTrades drives real network scanning (houseClerk.js/senateefd.js) and
+// real db persistence (via db.js, which opens a real sqlite file as an import-time side
+// effect) -- fully mocked here (no importOriginal, unlike the routes/market.js mock
+// below) so this file's tests never touch a db, and so runCongressTradesSync's own
+// tests exercise just its try/catch + cache-writing logic, not real ingestion
+// (congressTradesIngest.test.ts already covers that on its own).
+vi.mock("./congressTradesIngest.js", () => ({
+  backfillCongressTrades: backfillCongressTradesMock,
+}));
 
 // Partial-mock routes/market.js: scanUniverse and getOptionChain are swapped
 // out (the provider-hitting steps this file's tests want to control),
@@ -32,9 +49,11 @@ vi.mock("./routes/portfolio.js", () => ({
 }));
 
 import {
+  runCongressTradesSync,
   runDailyUniverseScan,
   runManagementEvaluationSweep,
   shouldRunAfterCloseManagementEval,
+  shouldRunCongressTradesSync,
   shouldRunDailyScan,
   shouldRunIntradayManagementEval,
 } from "./scheduler.js";
@@ -330,5 +349,90 @@ describe("runManagementEvaluationSweep", () => {
     const entries = readLatestManagementEval();
     expect(entries).toHaveLength(2);
     expect(entries.every((e) => e.result?.ok)).toBe(true);
+  });
+});
+
+// Issue #112: scheduled daily run of #111's congress-trades ingest pipeline.
+// Unlike shouldRunDailyScan/shouldRunIntradayManagementEval/
+// shouldRunAfterCloseManagementEval above, this has no market-hours gate --
+// congressional disclosure filings have nothing to do with market hours --
+// so the only thing that should gate it is "hasn't already run today."
+describe("shouldRunCongressTradesSync", () => {
+  it("is true when it hasn't run yet today, at any time of day", () => {
+    const now = new Date("2026-12-01T05:00:00Z"); // 00:00 ET, Mon -- well outside market hours
+    expect(shouldRunCongressTradesSync(now, null)).toBe(true);
+  });
+
+  it("is false if already run for today's ET calendar date, no matter how much later it is checked again", () => {
+    const now = new Date("2026-12-01T18:00:00Z"); // 13:00 ET, Mon
+    expect(shouldRunCongressTradesSync(now, "2026-12-01")).toBe(false);
+  });
+
+  it("is true again once the ET calendar date has rolled over", () => {
+    const now = new Date("2026-12-02T05:00:00Z"); // 00:00 ET, Tue
+    expect(shouldRunCongressTradesSync(now, "2026-12-01")).toBe(true);
+  });
+
+  it("is true on a weekend, unlike the market-hours-gated jobs above", () => {
+    const now = new Date("2026-12-06T18:00:00Z"); // 13:00 ET, Sat
+    expect(shouldRunCongressTradesSync(now, null)).toBe(true);
+  });
+});
+
+describe("runCongressTradesSync", () => {
+  function fakeBackfillResult(): BackfillResult {
+    return {
+      house: [
+        { year: 2025, fetched: 3, inserted: 3, skipped: 0 },
+        { year: 2026, fetched: 2, inserted: 2, skipped: 0 },
+      ],
+      senate: { fetched: 1, inserted: 1, skipped: 0 },
+    };
+  }
+
+  beforeEach(() => {
+    cacheStore(CONGRESS_TRADES_SYNC_CACHE_KEY, undefined, 1);
+    backfillCongressTradesMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("on success, stores the backfill result with a timestamp and a null lastError", async () => {
+    const result = fakeBackfillResult();
+    backfillCongressTradesMock.mockResolvedValueOnce(result);
+
+    await runCongressTradesSync();
+
+    const entry = readLatestCongressTradesSync();
+    expect(entry.lastResult).toEqual(result);
+    expect(entry.lastSuccessAt).not.toBeNull();
+    expect(entry.lastError).toBeNull();
+  });
+
+  it("on failure, keeps the previously cached good result and records lastError instead of discarding it", async () => {
+    const goodResult = fakeBackfillResult();
+    backfillCongressTradesMock.mockResolvedValueOnce(goodResult);
+    await runCongressTradesSync();
+
+    backfillCongressTradesMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
+    await runCongressTradesSync();
+
+    const entry = readLatestCongressTradesSync();
+    expect(entry.lastResult).toEqual(goodResult);
+    expect(entry.lastError).toMatchObject({ message: "house clerk site unreachable" });
+    expect(entry.lastError?.attemptedAt).toBeTruthy();
+  });
+
+  it("on failure with nothing previously cached, records lastError with a null lastResult and never throws", async () => {
+    backfillCongressTradesMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
+
+    await expect(runCongressTradesSync()).resolves.toBeUndefined();
+
+    const entry = readLatestCongressTradesSync();
+    expect(entry.lastResult).toBeNull();
+    expect(entry.lastSuccessAt).toBeNull();
+    expect(entry.lastError).toMatchObject({ message: "house clerk site unreachable" });
   });
 });

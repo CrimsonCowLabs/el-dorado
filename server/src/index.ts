@@ -12,7 +12,7 @@ import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
-import { startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
+import { startCongressTradesSync, startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
 import { join } from "node:path";
 import { dataDir } from "./db.js";
 import { setCachePersistence } from "./cache.js";
@@ -138,3 +138,11 @@ startDailyUniverseScan();
 // open credit spread's evaluation live on mount (30s refetchInterval),
 // which is always at least as fresh as this hourly cache.
 startManagementEvalScheduler();
+
+// Issue #112: runs #111's congress-trades ingest backfill once a day so new
+// disclosures get picked up without a manual trigger. No market-hours gate
+// (unlike the two schedulers above) -- see scheduler.ts's
+// shouldRunCongressTradesSync for why. See congressTradesSyncCache.ts for
+// where a failed run's status is recorded (no HTTP route reads it yet,
+// since #112 is server-only).
+startCongressTradesSync();
