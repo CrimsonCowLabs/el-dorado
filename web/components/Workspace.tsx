@@ -26,6 +26,7 @@ import MemoryWidget from "./widgets/MemoryWidget";
 import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
 import EtradeConnectionWidget from "./widgets/EtradeConnectionWidget";
+import EtradePositionsWidget from "./widgets/EtradePositionsWidget";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
 const Grid = WidthProvider(GridLayout);
@@ -52,6 +53,7 @@ function WidgetBody({ widget }: { widget: WidgetInstance }) {
     case "pending-actions": return <PendingActionsWidget />;
     case "audit-log": return <AuditLogWidget />;
     case "etrade": return <EtradeConnectionWidget />;
+    case "etrade-positions": return <EtradePositionsWidget />;
   }
 }
 
@@ -110,6 +112,8 @@ const TITLES: Record<string, string> = {
   "credit-spread-scan": "Credit Spread Scanner",
   "pending-actions": "Pending Actions",
   "audit-log": "Audit Log",
+  etrade: "E*TRADE",
+  "etrade-positions": "Linked Positions",
 };
 
 export default function Workspace() {

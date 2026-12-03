@@ -24,7 +24,8 @@ export type WidgetType =
   | "pending-actions"
   | "audit-log"
   | "credit-spread-scan"
-  | "etrade";
+  | "etrade"
+  | "etrade-positions";
 
 export type WidgetInstance = {
   id: string;
@@ -90,6 +91,7 @@ const SIZE_BY_TYPE: Record<WidgetType, { w: number; h: number }> = {
   "audit-log": { w: 7, h: 10 },
   "credit-spread-scan": { w: 12, h: 10 },
   etrade: { w: 5, h: 7 },
+  "etrade-positions": { w: 7, h: 8 },
 };
 
 export const useTerminal = create<TerminalState>()(
