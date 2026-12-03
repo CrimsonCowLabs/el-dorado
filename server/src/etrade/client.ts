@@ -172,11 +172,51 @@ export interface EtradePosition {
   marketValue: number;
   totalGain?: number;
   totalGainPct?: number;
+  // Option-position fields (issue #95's E*TRADE reconciliation check), all optional
+  // and parsed defensively below -- an equity Position simply won't have them.
+  // Confirmed against E*TRADE's own current Portfolio API docs
+  // (apisb.etrade.com/docs/api/account/api-portfolio-v1.html): Product.securityType
+  // is one of BOND/EQ/INDX/MF/MMF/OPTN/INVALID; Product.callPut is CALL/PUT;
+  // Product.strikePrice is numeric; Product.expiryYear/expiryMonth/expiryDay are the
+  // three separate int fields assembled into expirationDate below; Position.
+  // positionType is LONG/SHORT (shown in the docs' own sample response, not
+  // enumerated in its field table, but this is the only long/short field on
+  // Position -- not to be confused with the unrelated positionIndicator enum
+  // TYPE1/TYPE2/TYPE5/UNDEFINED, which has nothing to do with Credit Spread leg side).
+  securityType?: "EQ" | "OPTN" | string; // pass through whatever E*TRADE sends; don't throw on an unrecognized value
+  callPut?: "CALL" | "PUT";
+  strikePrice?: number;
+  /** Assembled "YYYY-MM-DD" from Product.expiryYear/expiryMonth/expiryDay (zero-padded), to
+   * match this app's own CreditSpreadPosition.expiration format -- undefined when those
+   * fields are absent (equities). */
+  expirationDate?: string;
+  positionType?: "LONG" | "SHORT";
+}
+
+/** Zero-pads a 1- or 2-digit month/day to "MM"/"DD" for the assembled expirationDate
+ * below -- E*TRADE's expiryMonth/expiryDay are plain ints (e.g. 1 for January), not
+ * already zero-padded, unlike this app's own "YYYY-MM-DD" CreditSpreadPosition.expiration
+ * convention. */
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** Builds the "YYYY-MM-DD" expirationDate field from Product's three separate expiry
+ * ints, or undefined if any of them is absent/non-numeric (e.g. an equity Position,
+ * which has no expiry fields at all) -- deliberately doesn't throw on a partial/missing
+ * triplet, per this module's "parse defensively, equities won't have these" convention. */
+function toExpirationDate(product: any): string | undefined {
+  const year = Number(product?.expiryYear);
+  const month = Number(product?.expiryMonth);
+  const day = Number(product?.expiryDay);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return undefined;
+  return `${year}-${pad2(month)}-${pad2(day)}`;
 }
 
 function toEtradePosition(raw: any): EtradePosition {
+  const product = raw?.Product;
   const symbol =
-    (typeof raw?.Product?.symbol === "string" && raw.Product.symbol) ||
+    (typeof product?.symbol === "string" && product.symbol) ||
     (typeof raw?.symbolDescription === "string" && raw.symbolDescription) ||
     "";
   return {
@@ -186,6 +226,11 @@ function toEtradePosition(raw: any): EtradePosition {
     marketValue: Number(raw?.marketValue),
     totalGain: raw?.totalGain !== undefined ? Number(raw.totalGain) : undefined,
     totalGainPct: raw?.totalGainPct !== undefined ? Number(raw.totalGainPct) : undefined,
+    securityType: typeof product?.securityType === "string" ? product.securityType : undefined,
+    callPut: product?.callPut === "CALL" || product?.callPut === "PUT" ? product.callPut : undefined,
+    strikePrice: product?.strikePrice !== undefined ? Number(product.strikePrice) : undefined,
+    expirationDate: toExpirationDate(product),
+    positionType: raw?.positionType === "LONG" || raw?.positionType === "SHORT" ? raw.positionType : undefined,
   };
 }
 

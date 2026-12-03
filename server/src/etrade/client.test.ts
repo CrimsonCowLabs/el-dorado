@@ -118,6 +118,123 @@ describe("getPortfolio", () => {
     expect(truncated).toBe(false);
   });
 
+  it("parses an option Position's securityType/callPut/strikePrice/expirationDate/positionType, zero-padding a single-digit month/day", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        PortfolioResponse: {
+          AccountPortfolio: {
+            totalPages: 1,
+            Position: {
+              Product: {
+                symbol: "AAPL",
+                securityType: "OPTN",
+                callPut: "CALL",
+                strikePrice: 150,
+                expiryYear: 2026,
+                expiryMonth: 1,
+                expiryDay: 16,
+              },
+              positionType: "SHORT",
+              quantity: 1,
+              pricePaid: 2.5,
+              marketValue: 250,
+            },
+          },
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const { positions } = await getPortfolio("at", "ats", "key-1");
+
+    expect(positions).toEqual([
+      {
+        symbol: "AAPL",
+        quantity: 1,
+        pricePaid: 2.5,
+        marketValue: 250,
+        totalGain: undefined,
+        totalGainPct: undefined,
+        securityType: "OPTN",
+        callPut: "CALL",
+        strikePrice: 150,
+        expirationDate: "2026-01-16",
+        positionType: "SHORT",
+      },
+    ]);
+  });
+
+  it("parses a double-digit month/day expiration without extra padding", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        PortfolioResponse: {
+          AccountPortfolio: {
+            totalPages: 1,
+            Position: {
+              Product: {
+                symbol: "AAPL",
+                securityType: "OPTN",
+                callPut: "PUT",
+                strikePrice: 100,
+                expiryYear: 2026,
+                expiryMonth: 12,
+                expiryDay: 25,
+              },
+              positionType: "LONG",
+              quantity: 1,
+              pricePaid: 2.5,
+              marketValue: 250,
+            },
+          },
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const { positions } = await getPortfolio("at", "ats", "key-1");
+
+    expect(positions[0].expirationDate).toBe("2026-12-25");
+  });
+
+  it("leaves every option-specific field undefined for an equity Position with no Product.callPut/strike/expiry fields, rather than throwing or producing garbage values", async () => {
+    process.env.ETRADE_CONSUMER_KEY = "ck";
+    process.env.ETRADE_CONSUMER_SECRET = "cs";
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        PortfolioResponse: {
+          AccountPortfolio: {
+            totalPages: 1,
+            Position: {
+              Product: { symbol: "AAPL", securityType: "EQ" },
+              quantity: 10,
+              pricePaid: 150.5,
+              marketValue: 1800,
+            },
+          },
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { getPortfolio } = await import("./client.js");
+
+    const { positions } = await getPortfolio("at", "ats", "key-1");
+
+    expect(positions[0]).toMatchObject({
+      symbol: "AAPL",
+      securityType: "EQ",
+      callPut: undefined,
+      strikePrice: undefined,
+      expirationDate: undefined,
+      positionType: undefined,
+    });
+  });
+
   it("stops after a hard cap of 10 pages and reports truncated: true when the response always claims more pages remain", async () => {
     process.env.ETRADE_CONSUMER_KEY = "ck";
     process.env.ETRADE_CONSUMER_SECRET = "cs";
