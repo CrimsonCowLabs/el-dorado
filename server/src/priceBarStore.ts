@@ -28,6 +28,15 @@ export interface PriceBarStore {
   fetchedAt(symbol: string, interval: BarInterval): number | null;
   /** Record that this symbol's series at this interval was fetched at `atMs` (epoch ms). */
   recordFetch(symbol: string, interval: BarInterval, atMs: number): void;
+  /** The earliest time (UTC epoch seconds) from which this symbol's stored
+   * series at this interval is known to be complete: the start of the last
+   * full fetch, 0 after a full-history backfill. Null if never recorded. A
+   * symbol may have no bars that old (it listed later); this records what
+   * was asked for, not the oldest bar, so a backfill is never repeated. */
+  coveredFrom(symbol: string, interval: BarInterval): number | null;
+  /** Record that this symbol's series at this interval is complete from `from`
+   * (UTC epoch seconds), replacing any earlier record. */
+  recordCoveredFrom(symbol: string, interval: BarInterval, from: number): void;
   close(): void;
 }
 
@@ -54,6 +63,12 @@ export function openPriceBarStore(file: string): PriceBarStore {
       fetched_at INTEGER NOT NULL,
       PRIMARY KEY (symbol, interval)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS series_coverage (
+      symbol TEXT NOT NULL,
+      interval TEXT NOT NULL,
+      covered_from INTEGER NOT NULL,
+      PRIMARY KEY (symbol, interval)
+    ) WITHOUT ROWID;
   `);
 
   const selectBars = db.prepare(
@@ -72,6 +87,12 @@ export function openPriceBarStore(file: string): PriceBarStore {
   const upsertFetchedAt = db.prepare(
     `INSERT INTO series_fetches (symbol, interval, fetched_at) VALUES (?, ?, ?)
      ON CONFLICT(symbol, interval) DO UPDATE SET fetched_at = excluded.fetched_at`
+  );
+
+  const selectCoveredFrom = db.prepare("SELECT covered_from FROM series_coverage WHERE symbol = ? AND interval = ?");
+  const upsertCoveredFrom = db.prepare(
+    `INSERT INTO series_coverage (symbol, interval, covered_from) VALUES (?, ?, ?)
+     ON CONFLICT(symbol, interval) DO UPDATE SET covered_from = excluded.covered_from`
   );
 
   const key = (symbol: string) => symbol.toUpperCase();
@@ -97,6 +118,13 @@ export function openPriceBarStore(file: string): PriceBarStore {
     },
     recordFetch(symbol, interval, atMs) {
       upsertFetchedAt.run(key(symbol), interval, Math.round(atMs));
+    },
+    coveredFrom(symbol, interval) {
+      const row = selectCoveredFrom.get(key(symbol), interval) as { covered_from: number } | undefined;
+      return row?.covered_from ?? null;
+    },
+    recordCoveredFrom(symbol, interval, from) {
+      upsertCoveredFrom.run(key(symbol), interval, Math.floor(from));
     },
     close() {
       if (db.open) db.close();

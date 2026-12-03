@@ -11,6 +11,7 @@ import {
   type EquityCandleSource,
   type PriceHistorySources,
   CORRECTION_DAYS,
+  aggregateBars,
   isDailyRange,
 } from "./priceHistory.js";
 
@@ -344,7 +345,7 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     expect(store.fetchedAt("FAILSTORE", "1d")).toBeNull();
   });
 
-  it.each(["1D", "5D", "1M", "5Y", "MAX"])("leaves window %s on the providers, not the store", async (window) => {
+  it.each(["1D", "5D", "1M"])("leaves window %s on the providers, not the store", async (window) => {
     const { sources: s } = storeSources({ yahoo: async () => [bar(1)], nasdaq: async () => [bar(1)] });
     const symbol = `OTHER${window}`;
 
@@ -551,5 +552,201 @@ describe("price-history service: incremental refresh of the stored daily series"
     await refresh(s, "INCOLD", NOW);
 
     expect(s.nasdaq).toHaveBeenCalledWith("INCOLD", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
+    // The old bars leave a gap before the new ones, so the series is only
+    // known complete from where this fetch started.
+    expect(store.coveredFrom("INCOLD", "1d")).toBe(NOW.getTime() / 1000 - 400 * DAY);
+  });
+});
+
+// ---- weekly and monthly bars aggregated from the daily series (issue #160) ----
+
+describe("aggregateBars", () => {
+  const d = (date: string, open: number, high: number, low: number, close: number, volume: number): Candle => ({
+    time: utc(date),
+    open,
+    high,
+    low,
+    close,
+    volume,
+  });
+
+  it("returns no bars for no bars", () => {
+    expect(aggregateBars([], "1wk")).toEqual([]);
+    expect(aggregateBars([], "1mo")).toEqual([]);
+  });
+
+  it("builds a Monday-start week: first open, max high, min low, last close, summed volume", () => {
+    const week = [
+      d("2026-11-23", 10, 12, 9, 11, 100), // Mon
+      d("2026-11-24", 11, 15, 10, 14, 200),
+      d("2026-11-25", 14, 14, 7, 8, 300),
+      d("2026-11-27", 8, 9, 8, 9, 50), // Fri (Thu is a holiday)
+    ];
+
+    expect(aggregateBars(week, "1wk")).toEqual([
+      { time: utc("2026-11-23"), open: 10, high: 15, low: 7, close: 9, volume: 650 },
+    ]);
+  });
+
+  it("splits weeks on Monday and keys each to its Monday, even when Monday was a holiday", () => {
+    const bars = [
+      d("2026-11-27", 1, 1, 1, 1, 1), // Fri
+      d("2026-12-01", 2, 2, 2, 2, 1), // Tue (Mon 2026-11-30 a holiday)
+      d("2026-12-03", 3, 3, 3, 3, 1), // Thu: the current, partial week
+    ];
+
+    const weeks = aggregateBars(bars, "1wk");
+
+    expect(weeks.map((b) => isoDay(b.time))).toEqual(["2026-11-23", "2026-11-30"]);
+    // The partial current week shows the latest data.
+    expect(weeks[1]).toEqual({ time: utc("2026-11-30"), open: 2, high: 3, low: 2, close: 3, volume: 2 });
+  });
+
+  it("follows calendar months, keyed to the 1st even when it isn't a trading day", () => {
+    const bars = [
+      d("2026-10-30", 1, 5, 1, 4, 10), // Fri
+      d("2026-11-02", 4, 6, 3, 5, 20), // Mon (Nov 1 is a Sunday)
+      d("2026-11-30", 5, 9, 2, 7, 30),
+      d("2026-12-01", 7, 8, 6, 8, 40),
+      d("2026-12-03", 8, 10, 7, 9, 50), // the current, partial month
+    ];
+
+    expect(aggregateBars(bars, "1mo")).toEqual([
+      { time: utc("2026-10-01"), open: 1, high: 5, low: 1, close: 4, volume: 10 },
+      { time: utc("2026-11-01"), open: 4, high: 9, low: 2, close: 7, volume: 50 },
+      { time: utc("2026-12-01"), open: 7, high: 10, low: 6, close: 9, volume: 90 },
+    ]);
+  });
+
+  it("handles a year boundary", () => {
+    const bars = [d("2025-12-31", 1, 1, 1, 1, 1), d("2026-01-02", 2, 2, 2, 2, 1)];
+    // Wed Dec 31 and Fri Jan 2 are the same Monday-start week.
+    expect(aggregateBars(bars, "1wk").map((b) => isoDay(b.time))).toEqual(["2025-12-29"]);
+    expect(aggregateBars(bars, "1mo").map((b) => isoDay(b.time))).toEqual(["2025-12-01", "2026-01-01"]);
+  });
+});
+
+describe("price-history service: 5Y and MAX from the stored daily series", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  /** Nasdaq serving daily bars since 2015, today's included. */
+  const fullHistory = () =>
+    sources({
+      nasdaq: ranged(dailySeries("2015-01-05", "2026-12-03")),
+      appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => candles),
+    });
+
+  const service = (s: PriceHistorySources, now: () => Date = () => NOW) =>
+    createPriceHistoryService(s, { store, now });
+
+  it("backfills full history once, then serves 5Y, MAX, 1Y, 6M and YTD without an upstream call", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+
+    const fiveYears = await svc.getHistory("AGGONCE", "5Y");
+    expect(calls).toEqual(["nasdaq"]);
+    expect(s.nasdaq).toHaveBeenCalledWith("AGGONCE", { dailyFrom: 0 });
+    expect(store.coveredFrom("AGGONCE", "1d")).toBe(0);
+
+    // Switching windows, also after the per-window memory cache has expired.
+    for (const w of ["MAX", "1Y", "5Y", "6M", "YTD", "MAX"]) {
+      cacheDeletePrefix("history:AGGONCE:");
+      expect((await svc.getHistory("AGGONCE", w)).length).toBeGreaterThan(0);
+    }
+    expect(calls).toEqual(["nasdaq"]);
+    expect(fiveYears.length).toBeGreaterThan(250);
+  });
+
+  it("serves 5Y as weekly bars from the Monday of the week five years back", async () => {
+    const weeks = await service(fullHistory().sources).getHistory("AGG5Y", "5Y");
+
+    // Five years before Thu 2026-12-03 is Fri 2021-12-03, in the week of Mon 2021-11-29.
+    expect(isoDay(weeks[0].time)).toBe("2021-11-29");
+    expect(isoDay(weeks.at(-1)!.time)).toBe("2026-11-30");
+    expect(weeks.every((b) => new Date(b.time * 1000).getUTCDay() === 1)).toBe(true);
+    expect(weeks.every((b) => b.time % DAY === 0)).toBe(true);
+    // Five whole weekdays in a full week: volume is summed.
+    expect(weeks[1].volume).toBe(500);
+    // The current week holds Mon-Thu so far.
+    expect(weeks.at(-1)!.volume).toBe(400);
+  });
+
+  it("serves MAX as monthly bars over the whole stored history", async () => {
+    const months = await service(fullHistory().sources).getHistory("AGGMAX", "MAX");
+
+    expect(isoDay(months[0].time)).toBe("2015-01-01");
+    expect(isoDay(months.at(-1)!.time)).toBe("2026-12-01");
+    expect(months).toHaveLength(12 * 12);
+    expect(months.every((b) => new Date(b.time * 1000).getUTCDate() === 1)).toBe(true);
+  });
+
+  it("backfills once after the daily windows stored only a year, then serves both from the store", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+
+    await svc.getHistory("AGGDEEPEN", "1Y");
+    expect(s.nasdaq).toHaveBeenLastCalledWith("AGGDEEPEN", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
+
+    const max = await svc.getHistory("AGGDEEPEN", "MAX");
+    await svc.getHistory("AGGDEEPEN", "5Y");
+
+    expect(calls).toEqual(["nasdaq", "nasdaq"]);
+    expect(s.nasdaq).toHaveBeenLastCalledWith("AGGDEEPEN", { dailyFrom: 0 });
+    expect(isoDay(max[0].time)).toBe("2015-01-01");
+  });
+
+  it("does not backfill again for a symbol whose history is shorter than the window", async () => {
+    let now = NOW;
+    const { sources: s, calls } = sources({
+      nasdaq: ranged(dailySeries("2025-03-03", "2026-12-03")), // listed in 2025
+      appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => candles),
+    });
+    const svc = service(s, () => now);
+
+    const max = await svc.getHistory("AGGIPO", "MAX");
+    expect(isoDay(max[0].time)).toBe("2025-03-01");
+
+    // Stale later on: an incremental refresh, not another full-history fetch.
+    cacheDeletePrefix("history:AGGIPO:");
+    now = new Date(NOW.getTime() + 21_000);
+    await svc.getHistory("AGGIPO", "5Y");
+
+    expect(calls).toEqual(["nasdaq", "nasdaq"]);
+    expect(s.nasdaq).toHaveBeenLastCalledWith("AGGIPO", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+  });
+
+  it("runs a backfill after a shallower refresh already in flight, so MAX gets full history", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+
+    const [, max] = await Promise.all([svc.getHistory("AGGRACE", "1Y"), svc.getHistory("AGGRACE", "MAX")]);
+
+    expect(calls).toEqual(["nasdaq", "nasdaq"]);
+    expect(isoDay(max[0].time)).toBe("2015-01-01");
+    expect(store.coveredFrom("AGGRACE", "1d")).toBe(0);
+  });
+
+  it("serves the stored bars, aggregated, when a backfill fails", async () => {
+    store.upsertBars("AGGFAIL", "1d", dailySeries("2025-11-28", "2026-12-02"));
+    store.recordFetch("AGGFAIL", "1d", NOW.getTime() - 1_000); // fresh, but not deep enough
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sources: s } = sources();
+
+    const max = await service(s).getHistory("AGGFAIL", "MAX");
+
+    expect(s.nasdaq).toHaveBeenCalledWith("AGGFAIL", { dailyFrom: 0 });
+    expect(isoDay(max[0].time)).toBe("2025-11-01");
+    // Not marked as backfilled, so a later request tries again.
+    expect(store.coveredFrom("AGGFAIL", "1d")).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("throws when a backfill fails with nothing stored", async () => {
+    const { sources: s } = sources();
+    await expect(service(s).getHistory("AGGNONE", "5Y")).rejects.toThrow("nasdaq down");
   });
 });

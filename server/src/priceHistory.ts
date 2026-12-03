@@ -21,7 +21,10 @@ import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
  * the bars survive a restart. Once a series is stored, a stale one is
  * refreshed incrementally (#159): only the bars since the last stored one
  * (plus a few before it, for corrections) and today's bar are fetched.
- * Crypto, VIX and the other windows still go straight to their providers.
+ * 5Y and MAX (#160) are the same stored series aggregated on read into
+ * weekly and monthly bars; the first of them to be asked for backfills the
+ * series' full history once. Crypto, VIX and the intraday windows (1D, 5D,
+ * 1M) still go straight to their providers.
  */
 
 export type Candle = yahoo.Candle;
@@ -248,11 +251,22 @@ export async function appendTodaysBar(
 /** Chart Windows served as slices of the stored 1d series. */
 const DAILY_STORE_WINDOWS = new Set(["6M", "YTD", "1Y"]);
 
+/** The Bar Intervals the daily series is aggregated into. */
+export type AggregateInterval = "1wk" | "1mo";
+
+/** Chart Windows served by aggregating the stored 1d series into longer bars
+ * on read (issue #160), and the Bar Interval each is shown at. */
+const AGGREGATED_STORE_WINDOWS: Record<string, AggregateInterval> = { "5Y": "1wk", MAX: "1mo" };
+
 const DAY_SECONDS = 86_400;
 
 /** How far back the first fetch of a symbol's daily series reaches: enough
  * for the longest daily window (1Y), with margin. Same as Nasdaq's 1Y span. */
 const FULL_SERIES_DAYS = 400;
+
+/** Where a full-history backfill starts: the epoch, so each provider returns
+ * everything it has (Nasdaq back to about 1990, Yahoo to the listing). */
+const FULL_HISTORY_FROM = 0;
 
 /** An incremental refresh re-fetches from this many calendar days before the
  * newest stored bar, not just after it: about the last five sessions, so a
@@ -273,6 +287,60 @@ const OPEN_ENDED = Number.MAX_SAFE_INTEGER;
 
 export function isDailyStoreWindow(window: ChartWindow): boolean {
   return DAILY_STORE_WINDOWS.has(window);
+}
+
+/** Whether a Chart Window is served from the stored daily series: sliced
+ * (6M, YTD, 1Y) or aggregated (5Y, MAX). */
+export function isStoreWindow(window: ChartWindow): boolean {
+  return isDailyStoreWindow(window) || Object.hasOwn(AGGREGATED_STORE_WINDOWS, window);
+}
+
+/** Start (UTC midnight, epoch seconds) of the week or month a daily bar falls
+ * in. Weeks start on Monday, the convention Yahoo's weekly bars use; months
+ * on the 1st. A period is keyed to its first calendar day even when that day
+ * didn't trade (a Monday holiday, a weekend 1st), as Yahoo's are. */
+export function periodStart(time: number, interval: AggregateInterval): number {
+  const day = Math.floor(time / DAY_SECONDS);
+  if (interval === "1wk") {
+    // 1970-01-01 was a Thursday, three days after a Monday.
+    const sinceMonday = (((day + 3) % 7) + 7) % 7;
+    return (day - sinceMonday) * DAY_SECONDS;
+  }
+  const date = new Date(day * DAY_SECONDS * 1000);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
+}
+
+/** Aggregates daily bars (oldest first) into weekly or monthly bars: open is
+ * the period's first open, high the max high, low the min low, close the
+ * last close and volume the sum. The current, partial period is included and
+ * so shows the latest daily bar. */
+export function aggregateBars(daily: PriceBar[], interval: AggregateInterval): PriceBar[] {
+  const out: PriceBar[] = [];
+  for (const b of daily) {
+    const time = periodStart(b.time, interval);
+    const cur = out[out.length - 1];
+    if (cur && cur.time === time) {
+      cur.high = Math.max(cur.high, b.high);
+      cur.low = Math.min(cur.low, b.low);
+      cur.close = b.close;
+      cur.volume += b.volume ?? 0;
+    } else {
+      out.push({ time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume ?? 0 });
+    }
+  }
+  return out;
+}
+
+/** The first daily bar time a store-served Chart Window reads: the daily
+ * window's start for 6M/YTD/1Y; for 5Y the Monday of the week five calendar
+ * years back, so its first weekly bar is a whole week; for MAX everything. */
+export function storeWindowStart(window: ChartWindow, now: Date): number {
+  if (window === "MAX") return FULL_HISTORY_FROM;
+  if (window === "5Y") {
+    const { year, month, day } = etCalendarDate(now);
+    return periodStart(Date.UTC(year - 5, month, day) / 1000, "1wk");
+  }
+  return dailyWindowStart(window, now);
 }
 
 /** Today's calendar date on the ET wall clock, which is what the trading day
@@ -319,6 +387,8 @@ function toDailyBar(c: Candle): PriceBar {
 
 // ---- the service ----
 
+const noop = () => {};
+
 const liveSources: PriceHistorySources = {
   nasdaq: (symbol, req) =>
     isDailyRange(req) ? nasdaq.dailyHistory(symbol, req.dailyFrom) : nasdaq.history(symbol, req),
@@ -349,7 +419,8 @@ export function createPriceHistoryService(
   const dailySeriesTtlMs = options.dailySeriesTtlMs ?? HISTORY_TTL;
   const now = options.now ?? (() => new Date());
   // One fetch of a symbol's daily series at a time, however many windows ask.
-  const dailyFetches = new Map<string, Promise<PriceBar[]>>();
+  // `backfill` marks a full-history fetch, which also satisfies a shallower ask.
+  const dailyFetches = new Map<string, { promise: Promise<PriceBar[]>; backfill: boolean }>();
 
   function equityProviders(symbol: string, window: ChartWindow): Array<[string, () => Promise<Candle[]>]> {
     const intraday = isIntradayWindow(window);
@@ -373,14 +444,26 @@ export function createPriceHistoryService(
       : [nasdaqAttempt, yahooAttempt, stooqAttempt, finnhubAttempt];
   }
 
-  /** Where a refresh of the symbol's daily series starts. With nothing
-   * stored (or only bars older than a full fetch reaches) it's a full fetch;
-   * otherwise CORRECTION_DAYS before the newest stored bar. */
-  function refreshFrom(symbol: string, store: PriceBarStore): { from: number; incremental: boolean } {
+  /** Where a refresh of the symbol's daily series starts. A backfill starts
+   * at FULL_HISTORY_FROM. With nothing stored (or only bars older than a full
+   * fetch reaches) it's a full fetch, FULL_SERIES_DAYS back; otherwise
+   * CORRECTION_DAYS before the newest stored bar. `coveredFrom` is what to
+   * record as the series' complete-from time once the fetch is saved: the
+   * start of a backfill or a full fetch (after a gap, the older bars are
+   * disconnected from the new ones), or null for an incremental refresh,
+   * which leaves the record as it was. `hasStored` says whether there are
+   * bars to fall back on if the fetch fails. */
+  function refreshPlan(
+    symbol: string,
+    store: PriceBarStore,
+    backfill: boolean
+  ): { from: number; hasStored: boolean; coveredFrom: number | null } {
     const fullFrom = Math.floor(now().getTime() / 1000) - FULL_SERIES_DAYS * DAY_SECONDS;
     const latest = store.latestBarTime(symbol, "1d");
-    if (latest === null) return { from: fullFrom, incremental: false };
-    return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), incremental: true };
+    if (backfill) return { from: FULL_HISTORY_FROM, hasStored: latest !== null, coveredFrom: FULL_HISTORY_FROM };
+    if (latest === null) return { from: fullFrom, hasStored: false, coveredFrom: fullFrom };
+    if (latest < fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
+    return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), hasStored: true, coveredFrom: null };
   }
 
   /** Today's bar, when the provider that served a refresh had none: first a
@@ -419,17 +502,20 @@ export function createPriceHistoryService(
   }
 
   /** Refreshes the symbol's daily series through the provider chain and
-   * saves it: the whole series when nothing is stored, otherwise only the
-   * bars from refreshFrom() on, plus today's bar once the market has opened.
-   * Returns what was fetched, as daily bars, so a store write failure still
-   * leaves something to slice. A failed incremental refresh returns [] and
-   * leaves the stored bars to be served; a failed full fetch throws. */
-  function fetchDailySeries(symbol: string, store: PriceBarStore): Promise<PriceBar[]> {
+   * saves it: its full history for a backfill, the whole series when nothing
+   * is stored, otherwise only the bars from refreshPlan() on, plus today's
+   * bar once the market has opened. Returns what was fetched, as daily bars,
+   * so a store write failure still leaves something to slice. A failed fetch
+   * with bars already stored returns [] and leaves those to be served; with
+   * nothing stored it throws. A backfill asked for while a shallower refresh
+   * is in flight runs after it, rather than sharing it. */
+  function fetchDailySeries(symbol: string, store: PriceBarStore, backfill = false): Promise<PriceBar[]> {
     const pending = dailyFetches.get(symbol);
-    if (pending) return pending;
-    const p = (async () => {
+    if (pending && (pending.backfill || !backfill)) return pending.promise;
+    const after = pending ? pending.promise.then(noop, noop) : Promise.resolve();
+    const p = after.then(async () => {
       const fetchedAt = now().getTime();
-      const { from, incremental } = refreshFrom(symbol, store);
+      const { from, hasStored, coveredFrom } = refreshPlan(symbol, store, backfill);
       const range: DailyRange = { dailyFrom: from };
       let answered: { name: EquityProvider; candles: Candle[] };
       try {
@@ -440,9 +526,9 @@ export function createPriceHistoryService(
           ])
         );
       } catch (err) {
-        if (!incremental) throw err;
+        if (!hasStored) throw err;
         console.warn(
-          `[price-bars] refresh of ${symbol} failed, serving stored bars:`,
+          `[price-bars] ${backfill ? "backfill" : "refresh"} of ${symbol} failed, serving stored bars:`,
           err instanceof Error ? err.message : err
         );
         return [];
@@ -461,32 +547,42 @@ export function createPriceHistoryService(
         try {
           store.upsertBars(symbol, "1d", bars);
           store.recordFetch(symbol, "1d", fetchedAt);
+          if (coveredFrom !== null) store.recordCoveredFrom(symbol, "1d", coveredFrom);
         } catch (err) {
           console.error("[price-bars] save failed:", err instanceof Error ? err.message : err);
         }
       }
       return bars;
-    })();
-    dailyFetches.set(symbol, p);
-    p.then(
-      () => dailyFetches.delete(symbol),
-      () => dailyFetches.delete(symbol)
-    );
+    });
+    const entry = { promise: p, backfill };
+    dailyFetches.set(symbol, entry);
+    const done = () => {
+      if (dailyFetches.get(symbol) === entry) dailyFetches.delete(symbol);
+    };
+    p.then(done, done);
     return p;
   }
 
-  async function dailyWindowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<Candle[]> {
-    const from = dailyWindowStart(window, now());
+  /** A store-served Chart Window: the stored daily series from the window's
+   * start, sliced for 6M/YTD/1Y and aggregated for 5Y/MAX. 5Y and MAX need
+   * the series complete back to their start; until the store records that
+   * (coveredFrom), they backfill full history first. */
+  async function windowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<Candle[]> {
+    const from = storeWindowStart(window, now());
+    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
+    const coveredFrom = store.coveredFrom(symbol, "1d");
+    const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > from);
     const fetchedAt = store.fetchedAt(symbol, "1d");
-    if (fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs) {
-      return store.getBars(symbol, "1d", from, OPEN_ENDED);
+    if (!backfill && fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs) {
+      return shape(store.getBars(symbol, "1d", from, OPEN_ENDED));
     }
-    const fetched = await fetchDailySeries(symbol, store);
+    const fetched = await fetchDailySeries(symbol, store, backfill);
     const stored = store.getBars(symbol, "1d", from, OPEN_ENDED);
-    if (stored.length > 0 || fetched.length === 0) return stored;
+    if (stored.length > 0 || fetched.length === 0) return shape(stored);
     // The save failed: slice what was fetched instead.
     const byTime = new Map(fetched.filter((b) => b.time >= from).map((b) => [b.time, b]));
-    return [...byTime.values()].sort((a, b) => a.time - b.time);
+    return shape([...byTime.values()].sort((a, b) => a.time - b.time));
   }
 
   return {
@@ -497,7 +593,7 @@ export function createPriceHistoryService(
         if (binance.CRYPTO_SYMBOLS.has(symbol)) return sources.binance(symbol, window);
         if (isVix(symbol)) return sources.vix(symbol, window);
         const store = getStore();
-        if (store && isDailyStoreWindow(window)) return dailyWindowFromStore(symbol, window, store);
+        if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
         return withFallback(equityProviders(symbol, window));
       });
     },

@@ -65,15 +65,33 @@ describe("price bar store", () => {
     store.close();
   });
 
+  it("records how far back a series is complete, per symbol and interval", () => {
+    const store = openPriceBarStore(file);
+    expect(store.coveredFrom("AAPL", "1d")).toBeNull();
+    store.recordCoveredFrom("aapl", "1d", 5_000);
+    expect(store.coveredFrom("AAPL", "1d")).toBe(5_000);
+    // A full-history backfill covers from 0; a later, shallower full fetch
+    // (after a gap) moves it forward again, so the last record wins.
+    store.recordCoveredFrom("AAPL", "1d", 0);
+    expect(store.coveredFrom("AAPL", "1d")).toBe(0);
+    store.recordCoveredFrom("AAPL", "1d", 9_000);
+    expect(store.coveredFrom("AAPL", "1d")).toBe(9_000);
+    expect(store.coveredFrom("AAPL", "1wk")).toBeNull();
+    expect(store.coveredFrom("MSFT", "1d")).toBeNull();
+    store.close();
+  });
+
   it("keeps bars and fetch records across close and reopen", () => {
     const a = openPriceBarStore(file);
     a.upsertBars("AAPL", "1d", [bar(100), bar(200)]);
     a.recordFetch("AAPL", "1d", 1_234);
+    a.recordCoveredFrom("AAPL", "1d", 0);
     a.close();
 
     const b = openPriceBarStore(file);
     expect(b.getBars("AAPL", "1d", 0, 1000)).toEqual([bar(100), bar(200)]);
     expect(b.fetchedAt("AAPL", "1d")).toBe(1_234);
+    expect(b.coveredFrom("AAPL", "1d")).toBe(0);
     b.close();
   });
 
@@ -81,12 +99,14 @@ describe("price bar store", () => {
     const a = openPriceBarStore(file);
     a.upsertBars("AAPL", "1d", [bar(100)]);
     a.recordFetch("AAPL", "1d", 1);
+    a.recordCoveredFrom("AAPL", "1d", 0);
     a.close();
     for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true });
 
     const b = openPriceBarStore(file);
     expect(b.getBars("AAPL", "1d", 0, 1000)).toEqual([]);
     expect(b.fetchedAt("AAPL", "1d")).toBeNull();
+    expect(b.coveredFrom("AAPL", "1d")).toBeNull();
     b.close();
   });
 
