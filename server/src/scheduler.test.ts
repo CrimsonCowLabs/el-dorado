@@ -12,23 +12,24 @@ const {
   heldCreditSpreadPairsMock,
   allOpenCreditSpreadPositionsMock,
   getOptionChainMock,
-  backfillCongressTradesMock,
+  dailyCongressTradesSyncMock,
 } = vi.hoisted(() => ({
   scanUniverseMock: vi.fn(),
   heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
   allOpenCreditSpreadPositionsMock: vi.fn(() => [] as Array<{ portfolioId: number; position: CreditSpreadPosition }>),
   getOptionChainMock: vi.fn(),
-  backfillCongressTradesMock: vi.fn(),
+  dailyCongressTradesSyncMock: vi.fn(),
 }));
 
-// backfillCongressTrades drives real network scanning (houseClerk.js/senateefd.js) and
-// real db persistence (via db.js, which opens a real sqlite file as an import-time side
-// effect) -- fully mocked here (no importOriginal, unlike the routes/market.js mock
-// below) so this file's tests never touch a db, and so runCongressTradesSync's own
-// tests exercise just its try/catch + cache-writing logic, not real ingestion
-// (congressTradesIngest.test.ts already covers that on its own).
+// dailyCongressTradesSync drives real network scanning (houseClerk.js/senateefd.js/
+// bargo.js, #131) and real db persistence (via db.js, which opens a real sqlite file as
+// an import-time side effect) -- fully mocked here (no importOriginal, unlike the
+// routes/market.js mock below) so this file's tests never touch a db, and so
+// runCongressTradesSync's own tests exercise just its try/catch + cache-writing logic,
+// not real ingestion or the Bargo/senateefd fallback strategy itself
+// (congressTradesIngest.test.ts already covers both of those on their own).
 vi.mock("./congressTradesIngest.js", () => ({
-  backfillCongressTrades: backfillCongressTradesMock,
+  dailyCongressTradesSync: dailyCongressTradesSyncMock,
 }));
 
 // Partial-mock routes/market.js: scanUniverse and getOptionChain are swapped
@@ -392,16 +393,16 @@ describe("runCongressTradesSync", () => {
 
   beforeEach(() => {
     cacheStore(CONGRESS_TRADES_SYNC_CACHE_KEY, undefined, 1);
-    backfillCongressTradesMock.mockReset();
+    dailyCongressTradesSyncMock.mockReset();
   });
 
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  it("on success, stores the backfill result with a timestamp and a null lastError", async () => {
+  it("on success, stores the sync result with a timestamp and a null lastError", async () => {
     const result = fakeBackfillResult();
-    backfillCongressTradesMock.mockResolvedValueOnce(result);
+    dailyCongressTradesSyncMock.mockResolvedValueOnce(result);
 
     await runCongressTradesSync();
 
@@ -413,10 +414,10 @@ describe("runCongressTradesSync", () => {
 
   it("on failure, keeps the previously cached good result and records lastError instead of discarding it", async () => {
     const goodResult = fakeBackfillResult();
-    backfillCongressTradesMock.mockResolvedValueOnce(goodResult);
+    dailyCongressTradesSyncMock.mockResolvedValueOnce(goodResult);
     await runCongressTradesSync();
 
-    backfillCongressTradesMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
+    dailyCongressTradesSyncMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
     await runCongressTradesSync();
 
     const entry = readLatestCongressTradesSync();
@@ -426,7 +427,7 @@ describe("runCongressTradesSync", () => {
   });
 
   it("on failure with nothing previously cached, records lastError with a null lastResult and never throws", async () => {
-    backfillCongressTradesMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
+    dailyCongressTradesSyncMock.mockRejectedValueOnce(new Error("house clerk site unreachable"));
 
     await expect(runCongressTradesSync()).resolves.toBeUndefined();
 
@@ -434,5 +435,24 @@ describe("runCongressTradesSync", () => {
     expect(entry.lastResult).toBeNull();
     expect(entry.lastSuccessAt).toBeNull();
     expect(entry.lastError).toMatchObject({ message: "house clerk site unreachable" });
+  });
+
+  // #131: when the daily sync's Senate fetch exhausts both Bargo and the direct
+  // scraper (see congressTradesIngest.ts's fetchSenateTradesForDailySync), withFallback
+  // rejects with a combined error naming both providers -- this is exactly the kind of
+  // "both failed" case that must still surface as a clean, logged, cache-recorded
+  // failure rather than crashing the scheduler or silently leaving stale data, matching
+  // the generic failure-handling behavior already exercised above.
+  it("on both the Senate primary and fallback failing, still records a single clean failure rather than crashing", async () => {
+    dailyCongressTradesSyncMock.mockRejectedValueOnce(
+      new Error("bargo: rate limited (429) for /trades | senateefd: senate efd: GET /search/home/ 500")
+    );
+
+    await expect(runCongressTradesSync()).resolves.toBeUndefined();
+
+    const entry = readLatestCongressTradesSync();
+    expect(entry.lastResult).toBeNull();
+    expect(entry.lastError?.message).toMatch(/bargo/);
+    expect(entry.lastError?.message).toMatch(/senateefd/);
   });
 });
