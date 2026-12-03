@@ -4,17 +4,23 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedCongressTrade } from "./providers/houseClerk.js";
 
-// backfillCongressTrades drives houseClerk.ts's houseTrades() and senateefd.ts's
-// fetchSenatePtrTradesSince() directly -- mocked here so backfillCongressTrades's own
-// tests exercise just its year/cutoff-date logic and persistence, not real network
-// scanning (which houseClerk.test.ts / senateefd.test.ts already cover on their own).
+// backfillCongressTrades/dailyCongressTradesSync drive houseClerk.ts's houseTrades(),
+// senateefd.ts's fetchSenatePtrTradesSince()/fetchRecentSenatePtrTrades(), and (for the
+// daily sync only, #131) bargo.ts's fetchBargoTrades() -- all mocked here so this
+// file's tests exercise just congressTradesIngest.ts's own year/cutoff-date/fallback
+// logic and persistence, not real network scanning (which houseClerk.test.ts /
+// senateefd.test.ts / bargo.test.ts already cover on their own).
 vi.mock("./providers/houseClerk.js", async () => {
   const actual = await vi.importActual<typeof import("./providers/houseClerk.js")>("./providers/houseClerk.js");
   return { ...actual, houseTrades: vi.fn() };
 });
 vi.mock("./providers/senateefd.js", async () => {
   const actual = await vi.importActual<typeof import("./providers/senateefd.js")>("./providers/senateefd.js");
-  return { ...actual, fetchSenatePtrTradesSince: vi.fn() };
+  return { ...actual, fetchSenatePtrTradesSince: vi.fn(), fetchRecentSenatePtrTrades: vi.fn() };
+});
+vi.mock("./providers/bargo.js", async () => {
+  const actual = await vi.importActual<typeof import("./providers/bargo.js")>("./providers/bargo.js");
+  return { ...actual, fetchBargoTrades: vi.fn() };
 });
 // bargo.ts's fetchBargoTrades is House's fallback tier (#132) -- mocked here for the
 // same reason as houseClerk.js/senateefd.js above: this file exercises the fallback
@@ -164,6 +170,51 @@ describe("ingestCongressTrades", () => {
     expect(allRows()).toHaveLength(2);
   });
 
+  // #131 code review finding: Bargo's sourceUrl (filing_portal) is "always the same
+  // generic chamber-level URL ... never a per-filing link" (bargo.ts's mapBargoTrade
+  // comment) -- every trade in a Bargo batch shares one sourceUrl, unlike House/Senate's
+  // own per-filing sourceUrl. dailyCongressTradesSync re-fetches Bargo's sliding "most
+  // recent N" window fresh every day, so a given real trade's raw position among same-
+  // sourceUrl trades shifts as newer trades push it down the list between runs. A dedup
+  // key built from pure array position (rather than content-based grouping) would treat
+  // that shift as a brand-new row and duplicate it -- this test pins the fix.
+  it("does not duplicate a same-sourceUrl trade when its position within that sourceUrl shifts between runs (Bargo's shared filing_portal URL)", () => {
+    const sharedSourceUrl = "https://efdsearch.senate.gov/search/";
+    const bargoTradeA: NormalizedCongressTrade = {
+      ...SENATE_TRADE,
+      ticker: "AAA",
+      memberName: "Member A",
+      transactionDate: "2026-11-01",
+      sourceUrl: sharedSourceUrl,
+    };
+    const bargoTradeB: NormalizedCongressTrade = {
+      ...SENATE_TRADE,
+      ticker: "BBB",
+      memberName: "Member B",
+      transactionDate: "2026-11-02",
+      sourceUrl: sharedSourceUrl,
+    };
+    const bargoTradeNew: NormalizedCongressTrade = {
+      ...SENATE_TRADE,
+      ticker: "CCC",
+      memberName: "Member C (new today)",
+      transactionDate: "2026-12-01",
+      sourceUrl: sharedSourceUrl,
+    };
+
+    // Day 1: Bargo's window returns [A, B] (A at position 0, B at position 1).
+    const first = ingestCongressTrades([bargoTradeA, bargoTradeB]);
+    expect(first).toEqual({ inserted: 2, skipped: 0 });
+
+    // Day 2: a new trade sorts ahead of both, shifting A to position 1 and B to
+    // position 2 within the same shared sourceUrl -- despite neither A nor B actually
+    // changing.
+    const second = ingestCongressTrades([bargoTradeNew, bargoTradeA, bargoTradeB]);
+
+    expect(second).toEqual({ inserted: 1, skipped: 2 }); // only the genuinely new trade
+    expect(allRows()).toHaveLength(3); // A, B, and the new one -- no duplicates of A/B
+  });
+
   it("stores a null transaction_type/transaction_date for an unparseable House filing, rather than coercing a placeholder", () => {
     const unparseable: NormalizedCongressTrade = {
       ...HOUSE_TRADE,
@@ -236,6 +287,128 @@ describe("backfillCongressTrades", () => {
     expect(second.senate.skipped).toBe(1);
     expect(second.house.every((h) => h.inserted === 0 && h.skipped === 1)).toBe(true);
     expect(allRows()).toHaveLength(2); // one House row + one Senate row, not duplicated
+  });
+
+  // ADR-0007 / #131: Bargo's free tier can't serve anything past its ~3-month ceiling,
+  // so it has no role in the historical backfill window at all -- it must never even be
+  // attempted here, unlike dailyCongressTradesSync below.
+  it("never calls Bargo for the historical backfill window's Senate fetch", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchSenatePtrTradesSince } = await import("./providers/senateefd.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { backfillCongressTrades } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([]);
+    vi.mocked(fetchSenatePtrTradesSince).mockResolvedValue([SENATE_TRADE]);
+
+    await backfillCongressTrades(new Date("2026-06-15T00:00:00Z"));
+
+    expect(fetchSenatePtrTradesSince).toHaveBeenCalledTimes(1);
+    expect(fetchBargoTrades).not.toHaveBeenCalled();
+  });
+});
+
+// #131 / ADR-0007: the daily sync's Senate fetch tries Bargo first (comfortably inside
+// its ~3-month free-tier ceiling, since the daily job only ever needs "what's new since
+// yesterday"), falling back to the direct senateefd.ts scraper's own "most recent
+// filings" cursor (fetchRecentSenatePtrTrades) on failure or rate-limit -- never
+// fetchSenatePtrTradesSince's backfill-window pager, which stays exclusive to
+// backfillCongressTrades above. House is unchanged (still houseClerk.ts only; House's
+// own Bargo fallback tier is #132, not this ticket).
+describe("dailyCongressTradesSync", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses Bargo as the Senate source when it succeeds, never calling the direct scraper", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { fetchRecentSenatePtrTrades, fetchSenatePtrTradesSince } = await import("./providers/senateefd.js");
+    const { dailyCongressTradesSync } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([HOUSE_TRADE]);
+    vi.mocked(fetchBargoTrades).mockResolvedValue([SENATE_TRADE]);
+
+    const result = await dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"));
+
+    expect(fetchBargoTrades).toHaveBeenCalledTimes(1);
+    expect(fetchRecentSenatePtrTrades).not.toHaveBeenCalled();
+    expect(fetchSenatePtrTradesSince).not.toHaveBeenCalled();
+    expect(result.senate).toEqual({ fetched: 1, inserted: 1, skipped: 0 });
+    expect(allRows().some((r) => r.chamber === "senate")).toBe(true);
+  });
+
+  it("falls back to the direct scraper when Bargo fails, and still ingests successfully", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { fetchRecentSenatePtrTrades, fetchSenatePtrTradesSince } = await import("./providers/senateefd.js");
+    const { dailyCongressTradesSync } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([]);
+    vi.mocked(fetchBargoTrades).mockRejectedValue(new Error("bargo 500 for /trades"));
+    vi.mocked(fetchRecentSenatePtrTrades).mockResolvedValue([SENATE_TRADE]);
+
+    const result = await dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"));
+
+    expect(fetchBargoTrades).toHaveBeenCalledTimes(1);
+    expect(fetchRecentSenatePtrTrades).toHaveBeenCalledTimes(1);
+    expect(fetchSenatePtrTradesSince).not.toHaveBeenCalled();
+    expect(result.senate).toEqual({ fetched: 1, inserted: 1, skipped: 0 });
+  });
+
+  it("falls back to the direct scraper on a Bargo rate-limit error, same as any other failure", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades, BargoRateLimitError } = await import("./providers/bargo.js");
+    const { fetchRecentSenatePtrTrades } = await import("./providers/senateefd.js");
+    const { dailyCongressTradesSync } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([]);
+    vi.mocked(fetchBargoTrades).mockRejectedValue(new BargoRateLimitError("bargo: rate limited (429)"));
+    vi.mocked(fetchRecentSenatePtrTrades).mockResolvedValue([SENATE_TRADE]);
+
+    const result = await dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"));
+
+    expect(fetchRecentSenatePtrTrades).toHaveBeenCalledTimes(1);
+    expect(result.senate).toEqual({ fetched: 1, inserted: 1, skipped: 0 });
+  });
+
+  it("rejects cleanly, naming both providers, when both Bargo and the direct scraper fail", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { fetchRecentSenatePtrTrades } = await import("./providers/senateefd.js");
+    const { dailyCongressTradesSync } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([]);
+    vi.mocked(fetchBargoTrades).mockRejectedValue(new Error("bargo 500 for /trades"));
+    vi.mocked(fetchRecentSenatePtrTrades).mockRejectedValue(new Error("senate efd: GET /search/home/ 500"));
+
+    await expect(dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"))).rejects.toThrow(/bargo 500 for \/trades/);
+    await expect(dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"))).rejects.toThrow(
+      /senate efd: GET \/search\/home\/ 500/
+    );
+  });
+
+  it("still fetches House via the same current+prior-year window as the historical backfill, unchanged", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { dailyCongressTradesSync } = await import("./congressTradesIngest.js");
+
+    const house2025Trade: NormalizedCongressTrade = {
+      ...HOUSE_TRADE,
+      disclosureDate: "2025-03-01",
+      sourceUrl: "https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2025/20000003.pdf",
+    };
+    vi.mocked(houseTrades).mockImplementation(async (year: number) => (year === 2025 ? [house2025Trade] : [HOUSE_TRADE]));
+    vi.mocked(fetchBargoTrades).mockResolvedValue([]);
+
+    const result = await dailyCongressTradesSync(new Date("2026-06-15T00:00:00Z"));
+
+    expect(houseTrades).toHaveBeenCalledWith(2025);
+    expect(houseTrades).toHaveBeenCalledWith(2026);
+    expect(result.house).toEqual([
+      { year: 2025, fetched: 1, inserted: 1, skipped: 0 },
+      { year: 2026, fetched: 1, inserted: 1, skipped: 0 },
+    ]);
   });
 });
 

@@ -20,7 +20,7 @@
 import { db } from "./db.js";
 import { houseTrades } from "./providers/houseClerk.js";
 import type { NormalizedCongressTrade } from "./providers/houseClerk.js";
-import { fetchSenatePtrTradesSince } from "./providers/senateefd.js";
+import { fetchRecentSenatePtrTrades, fetchSenatePtrTradesSince } from "./providers/senateefd.js";
 import { fetchBargoTrades } from "./providers/bargo.js";
 import { withFallback } from "./providers/registry.js";
 
@@ -33,15 +33,46 @@ export type IngestResult = { inserted: number; skipped: number };
 /**
  * Builds this trade row's composite natural key: a single filing/PTR can disclose
  * multiple individual trades, so `sourceUrl` alone doesn't identify one row -- `rowIndex`
- * (this trade's 0-based position among all trades sharing its sourceUrl, assigned by
- * ingestCongressTrades below in the order its caller supplies them) disambiguates those.
- * ticker/transactionDate/ownerType are included too, purely as defense in depth: if a
- * future change to either scanner ever reordered a filing's own trades between two
+ * (this trade's 0-based position among same-sourceUrl *and* same-content trades,
+ * assigned by ingestCongressTrades below -- see that function's groupKey) disambiguates
+ * those. ticker/transactionDate/ownerType are included too, purely as defense in depth:
+ * if a future change to either scanner ever reordered a filing's own trades between two
  * fetches, including them keeps the same logical trade line matched to the same key
  * instead of silently drifting onto a different trade at the same index.
  */
 function dedupKey(trade: NormalizedCongressTrade, rowIndex: number): string {
   return JSON.stringify([trade.sourceUrl, rowIndex, trade.ticker, trade.transactionDate, trade.ownerType]);
+}
+
+/**
+ * Content fingerprint of a trade, deliberately excluding `sourceUrl` -- used by
+ * ingestCongressTrades below to group same-sourceUrl trades by what they actually
+ * *are*, not just by their raw position in the batch. houseClerk.ts's/senateefd.ts's
+ * own direct scrapes give every filing a distinct, per-filing sourceUrl, so this
+ * grouping is equivalent to plain per-sourceUrl position there. bargo.ts's trades are
+ * different: Bargo's `filing_portal` is "always the same generic chamber-level URL ...
+ * never a per-filing link" (see that file's mapBargoTrade comment), so every trade in a
+ * fetchBargoTrades() batch shares one sourceUrl. Without this content fingerprint,
+ * rowIndex would just be each trade's raw position among *all* same-chamber Bargo
+ * trades in the batch -- and since dailyCongressTradesSync's daily
+ * fetchSenateTradesForDailySync() re-fetches Bargo's sliding "most recent N" window
+ * fresh every run, the same real trade silently shifts to a different position (and
+ * therefore a different dedup_key) as newer trades push it down the list, producing a
+ * duplicate row instead of being recognized as already-ingested.
+ */
+function contentFingerprint(trade: NormalizedCongressTrade): string {
+  return JSON.stringify([
+    trade.chamber,
+    trade.memberName,
+    trade.ownerType,
+    trade.ticker,
+    trade.assetDescription,
+    trade.transactionType,
+    trade.transactionDate,
+    trade.amountRangeLow,
+    trade.amountRangeHigh,
+    trade.amountRangeLabel,
+  ]);
 }
 
 const insertStmt = db.prepare(`
@@ -63,21 +94,27 @@ const insertStmt = db.prepare(`
  * (see dedupKey). Safe to call repeatedly with overlapping or identical batches -- a
  * filing already ingested is skipped, not re-inserted.
  *
- * Trades sharing the same sourceUrl must appear in a stable relative order across calls
- * (true today: each scanner's output is a pure parse of one fetched document per filing,
- * with trades emitted in document order, and `trades.flat()` never reorders across
- * filings) -- this is what lets `rowIndex` serve as a stable per-filing disambiguator in
- * the dedup key. The order of *different* filings within or across batches doesn't matter.
+ * Trades sharing the same (sourceUrl, content fingerprint) group must appear in a
+ * stable relative order across calls -- true today: each scanner's output is a pure
+ * parse of one fetched document per filing, with trades emitted in document order, and
+ * `trades.flat()` never reorders across filings. Grouping by content fingerprint (not
+ * just raw position within a sourceUrl) is what keeps `rowIndex` a stable per-filing
+ * disambiguator even when many trades share one non-per-filing sourceUrl (Bargo's
+ * `filing_portal` -- see contentFingerprint's comment): a given real trade's own
+ * position within its (sourceUrl, identical-content) group doesn't shift just because
+ * unrelated trades elsewhere in the batch did. The order of *different* filings (or
+ * different-content trades) within or across batches doesn't matter.
  */
 export function ingestCongressTrades(trades: NormalizedCongressTrade[]): IngestResult {
-  const rowIndexBySourceUrl = new Map<string, number>();
+  const rowIndexByGroup = new Map<string, number>();
   let inserted = 0;
   let skipped = 0;
 
   const run = db.transaction((batch: NormalizedCongressTrade[]) => {
     for (const trade of batch) {
-      const rowIndex = rowIndexBySourceUrl.get(trade.sourceUrl) ?? 0;
-      rowIndexBySourceUrl.set(trade.sourceUrl, rowIndex + 1);
+      const groupKey = `${trade.sourceUrl}\u0000${contentFingerprint(trade)}`;
+      const rowIndex = rowIndexByGroup.get(groupKey) ?? 0;
+      rowIndexByGroup.set(groupKey, rowIndex + 1);
 
       const info = insertStmt.run({
         dedupKey: dedupKey(trade, rowIndex),
@@ -158,40 +195,60 @@ export type BackfillResult = {
   senate: { fetched: number } & IngestResult;
 };
 
+// How many filings fetchBargoTrades()/fetchRecentSenatePtrTrades() are each asked for by
+// the daily sync's Senate strategy below -- mirrors fetchRecentSenatePtrTrades's own
+// default (see senateefd.ts), kept explicit here so this module's daily-sync strategy
+// doesn't silently drift if that default is ever changed independently.
+const SENATE_DAILY_SYNC_RECENT_LIMIT = 50;
+
 /**
- * Backfills the current calendar year plus the prior full year, across both the House
- * and Senate, persisting every normalized trade into congress_trades (deduped against
- * whatever's already stored). This is the initial data load the rest of #107 depends
- * on -- a plain callable function with no HTTP route (#113) and no scheduling (#112),
- * meant to be invoked directly (a script, a one-off REPL call, or a test).
+ * Senate fetch strategy for the *daily sync* job (#131, per ADR-0007
+ * docs/adr/0007-bargo-is-senate-daily-sync-primary-and-house-fallback-not-a-full-replacement.md):
+ * Bargo first -- the daily sync only ever needs "what's new since yesterday," comfortably
+ * inside Bargo's ~3-month free-tier ceiling -- falling back to the direct senateefd.ts
+ * scraper's own "most recent filings" cursor (fetchRecentSenatePtrTrades) on failure or
+ * rate-limit (BargoRateLimitError needs no special-casing here: withFallback already
+ * treats any thrown error from an attempt the same way -- log it, try the next one).
  *
- * House: houseClerk.ts's houseTrades(year) maps directly onto "one calendar year," so
- * this calls it once per year in the backfill window, via houseTradesWithBargoFallback
- * (#132) rather than houseTrades directly -- backfill years are mostly outside Bargo's
- * ~3-month coverage anyway, but on the current/prior year a House Clerk outage can still
- * be masked by Bargo's fallback tier.
+ * Deliberately NOT fetchSenatePtrTradesSince's backfill-window pager: that function's
+ * whole job is "walk back to a historical cutoff," which the daily sync has no business
+ * doing every run -- see backfillCongressTrades below for the function that does.
  *
- * Senate: senateefd.ts had no date-range query -- just fetchRecentSenatePtrTrades(limit),
- * a "most recent N filings" cursor with no way to ask for "everything since Jan 1 of
- * last year." fetchSenatePtrTradesSince (added alongside this ticket, see that file) is
- * the minimal extension that pages through the same listing endpoint until its
- * disclosure dates fall before the window's start, rather than this module trying to
- * reimplement that paging/session logic itself.
+ * Reuses this project's existing providers/registry.ts withFallback()/tracked() pattern
+ * (see routes/market.ts for other examples) rather than a bespoke try/catch, so Bargo's
+ * health is tracked and visible via GET /api/status like every other provider.
+ */
+function fetchSenateTradesForDailySync(): Promise<NormalizedCongressTrade[]> {
+  return withFallback<NormalizedCongressTrade[]>([
+    ["bargo", () => fetchBargoTrades({ chamber: "senate", limit: SENATE_DAILY_SYNC_RECENT_LIMIT })],
+    ["senateefd", () => fetchRecentSenatePtrTrades(SENATE_DAILY_SYNC_RECENT_LIMIT)],
+  ]);
+}
+
+/**
+ * Shared ingest core for both the historical backfill (backfillCongressTrades) and the
+ * daily sync (dailyCongressTradesSync) below: fetches the House current+prior-year
+ * window -- identical for both call sites, since this ticket (#131) only changes the
+ * *Senate* fetch strategy, not House's (House's own Bargo fallback tier is #132, not
+ * this one) -- concurrently with whichever `senateFetch` strategy the caller supplies,
+ * then persists both through the same ingestCongressTrades/dedup path.
  *
- * The two House-year fetches and the Senate fetch are independent network I/O with no
- * data dependency on one another, so they run concurrently via Promise.all rather than
+ * The House-year fetches and the Senate fetch are independent network I/O with no data
+ * dependency on one another, so they run concurrently via Promise.all rather than
  * sequentially -- ingestCongressTrades's own DB writes (synchronous, better-sqlite3)
  * still happen one at a time, after every fetch has settled, so there's no concurrent-
  * write concern on the SQLite side.
  */
-export async function backfillCongressTrades(now: Date = new Date()): Promise<BackfillResult> {
+async function runCongressTradesIngest(
+  now: Date,
+  senateFetch: () => Promise<NormalizedCongressTrade[]>
+): Promise<BackfillResult> {
   const currentYear = now.getUTCFullYear();
   const years = [currentYear - 1, currentYear];
-  const cutoffDate = `${currentYear - 1}-01-01`;
 
   const [houseYearTrades, senateTrades] = await Promise.all([
     Promise.all(years.map((year) => houseTradesWithBargoFallback(year))),
-    fetchSenatePtrTradesSince(cutoffDate),
+    senateFetch(),
   ]);
 
   const house: ChamberYearResult[] = years.map((year, i) => {
@@ -203,4 +260,48 @@ export async function backfillCongressTrades(now: Date = new Date()): Promise<Ba
   const { inserted, skipped } = ingestCongressTrades(senateTrades);
 
   return { house, senate: { fetched: senateTrades.length, inserted, skipped } };
+}
+
+/**
+ * Backfills the current calendar year plus the prior full year, across both the House
+ * and Senate, persisting every normalized trade into congress_trades (deduped against
+ * whatever's already stored). This is the *historical backfill* path -- the initial
+ * data load the rest of #107 depends on, and the one entry point meant to be invoked
+ * directly (a script, a one-off REPL call, or a test) for "everything in the backfill
+ * window," as opposed to dailyCongressTradesSync below, which is what the scheduler
+ * (#112) actually calls on a recurring basis.
+ *
+ * House: houseClerk.ts's houseTrades(year) maps directly onto "one calendar year," so
+ * this calls it once per year in the backfill window, via houseTradesWithBargoFallback
+ * (#132) rather than houseTrades directly -- backfill years are mostly outside Bargo's
+ * ~3-month coverage anyway, but on the current/prior year a House Clerk outage can still
+ * be masked by Bargo's fallback tier.
+ *
+ * Senate: always goes straight to senateefd.ts's fetchSenatePtrTradesSince, paging back
+ * to `cutoffDate` -- never Bargo (ADR-0007: Bargo's free tier cannot serve anything past
+ * its ~3-month ceiling, so it has no role in this window at all, regardless of how far
+ * back `cutoffDate` reaches). fetchSenatePtrTradesSince exists because senateefd.ts had
+ * no date-range query of its own -- just fetchRecentSenatePtrTrades(limit), a "most
+ * recent N filings" cursor with no way to ask for "everything since Jan 1 of last
+ * year" -- so it pages through the same listing endpoint until disclosure dates fall
+ * before the window's start, rather than this module reimplementing that paging/session
+ * logic itself.
+ */
+export async function backfillCongressTrades(now: Date = new Date()): Promise<BackfillResult> {
+  const currentYear = now.getUTCFullYear();
+  const cutoffDate = `${currentYear - 1}-01-01`;
+  return runCongressTradesIngest(now, () => fetchSenatePtrTradesSince(cutoffDate));
+}
+
+/**
+ * Daily-sync counterpart to backfillCongressTrades above (#131): identical House fetch
+ * (current + prior year, via houseTradesWithBargoFallback -- unchanged by this ticket,
+ * its own Bargo fallback tier is #132), but Senate goes
+ * through fetchSenateTradesForDailySync's Bargo-primary/senateefd.ts-fallback strategy
+ * instead of the direct scraper exclusively. This is what scheduler.ts's
+ * runCongressTradesSync calls for the recurring daily run (#112); backfillCongressTrades
+ * remains the one historical-backfill entry point, and is never called by the scheduler.
+ */
+export async function dailyCongressTradesSync(now: Date = new Date()): Promise<BackfillResult> {
+  return runCongressTradesIngest(now, fetchSenateTradesForDailySync);
 }

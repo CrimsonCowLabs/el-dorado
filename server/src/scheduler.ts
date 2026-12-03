@@ -4,7 +4,7 @@ import { writeUniverseScanFailure, writeUniverseScanSuccess } from "./universeSc
 import { writeManagementEvalSweepResults, type ManagementEvalOutcome } from "./managementEvalCache.js";
 import { writeCongressTradesSyncFailure, writeCongressTradesSyncSuccess } from "./congressTradesSyncCache.js";
 import { evaluateCreditSpreadPosition } from "./creditSpreadManagement.js";
-import { backfillCongressTrades } from "./congressTradesIngest.js";
+import { dailyCongressTradesSync } from "./congressTradesIngest.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import universe from "./data/sp500-nasdaq100.json" with { type: "json" };
 
@@ -286,21 +286,29 @@ export function shouldRunCongressTradesSync(now: Date, lastRunDateKey: string | 
 }
 
 /**
- * Runs #111's backfillCongressTrades() and records the outcome in
+ * Runs #111/#131's dailyCongressTradesSync() and records the outcome in
  * congressTradesSyncCache.ts. Never throws: a failure (e.g. the House
- * Clerk or Senate EFD site being unreachable) is caught, logged, and
- * recorded as `lastError` while preserving whatever result was last
- * successfully synced, so a failed run is never silently dropped and never
- * leaves stale data without indication. Re-running this daily (even after a
- * prior successful run) is always safe and cheap-ish: backfillCongressTrades
- * re-fetches the current+prior-year window every time and relies on
- * congress_trades' own UNIQUE(dedup_key) constraint (via ingestCongressTrades'
- * `INSERT OR IGNORE`) to silently no-op on anything already stored -- no
- * smarter "only fetch what's new" mechanism is needed here.
+ * Clerk site being unreachable, or both Bargo and the Senate EFD scraper
+ * failing/rate-limiting for this run -- see congressTradesIngest.ts's
+ * fetchSenateTradesForDailySync) is caught, logged, and recorded as
+ * `lastError` while preserving whatever result was last successfully
+ * synced, so a failed run is never silently dropped and never leaves stale
+ * data without indication. Re-running this daily (even after a prior
+ * successful run) is always safe and cheap-ish: dailyCongressTradesSync
+ * re-fetches the current+prior-year House window and a recent Senate window
+ * every time, relying on congress_trades' own UNIQUE(dedup_key) constraint
+ * (via ingestCongressTrades' `INSERT OR IGNORE`) to silently no-op on
+ * anything already stored -- no smarter "only fetch what's new" mechanism
+ * is needed here.
+ *
+ * Deliberately calls dailyCongressTradesSync, not backfillCongressTrades:
+ * the latter is the historical-backfill entry point (Senate always via the
+ * direct senateefd.ts scraper, never Bargo) and is not wired into this
+ * scheduler at all.
  */
 export async function runCongressTradesSync(): Promise<void> {
   try {
-    const result = await backfillCongressTrades();
+    const result = await dailyCongressTradesSync();
     writeCongressTradesSyncSuccess(result);
   } catch (err) {
     console.error("[scheduler] daily congress-trades sync failed", err);

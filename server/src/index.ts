@@ -139,10 +139,12 @@ startDailyUniverseScan();
 // which is always at least as fresh as this hourly cache.
 startManagementEvalScheduler();
 
-// Issue #112: runs #111's congress-trades ingest backfill once a day so new
+// Issue #112: runs #111's congress-trades daily sync once a day so new
 // disclosures get picked up without a manual trigger. No market-hours gate
 // (unlike the two schedulers above) -- see scheduler.ts's
-// shouldRunCongressTradesSync for why. See congressTradesSyncCache.ts for
-// where a failed run's status is recorded (no HTTP route reads it yet,
-// since #112 is server-only).
+// shouldRunCongressTradesSync for why. Per #131/ADR-0007, the Senate side of
+// this daily run tries Bargo first, falling back to the direct senateefd.ts
+// scraper -- see congressTradesIngest.ts's dailyCongressTradesSync. See
+// congressTradesSyncCache.ts for where a failed run's status is recorded
+// (no HTTP route reads it yet, since #112 is server-only).
 startCongressTradesSync();

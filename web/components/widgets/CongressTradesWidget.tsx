@@ -98,6 +98,18 @@ export default function CongressTradesWidget({ widget }: { widget: WidgetInstanc
 
   return (
     <div>
+      {/* Bargo attribution credit (ADR-0007 / #131): Bargo's terms require "a visible,
+          above-the-fold credit linking back to Bargo wherever you display the data" for
+          any surface that can render Bargo-sourced trades -- this widget always can,
+          since the Senate daily sync (#131) always attempts Bargo first. Rendered
+          unconditionally, first in the widget, so it's never scrolled past. */}
+      <div className="dim text-[10px] px-2 pt-1">
+        Senate trade data provided in part by{" "}
+        <a href="https://www.bargo.ai/free-apis/congress" target="_blank" rel="noreferrer" className="underline">
+          Bargo
+        </a>
+        .
+      </div>
       <div className="flex flex-wrap gap-1 p-1">
         <button className={`term-btn ${mode === "symbol" ? "active" : ""}`} onClick={() => setMode("symbol")}>
           {symbol}
