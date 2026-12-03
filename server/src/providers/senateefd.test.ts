@@ -550,3 +550,153 @@ describe("fetchRecentSenatePtrTrades", () => {
     expect(handshakes).toBe(2); // one for the initial (soon-to-be-revoked) session, one fresh retry
   });
 });
+
+describe("fetchSenatePtrTradesSince", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const DISCLAIMER_HTML = `
+    <form action="" method="POST" id="agreement_form">
+      <input type="checkbox" id="agree_statement" value="1" name="prohibition_agreement" />
+      <input type="hidden" name="csrfmiddlewaretoken" value="test-form-token">
+    </form>`;
+
+  function detailHtml(rowsHtml: string): string {
+    return `<html><body><table class="table table-striped"><tbody>${rowsHtml}</tbody></table></body></html>`;
+  }
+
+  const ROW = `
+    <tr>
+      <td>1</td><td>11/09/2026</td><td>Self</td>
+      <td><a href="https://finance.yahoo.com/quote/ACME" target="_blank">ACME</a></td>
+      <td>Acme Corporation - Common Stock</td><td>Stock</td><td>Purchase</td>
+      <td>$1,001 - $15,000</td><td>--</td>
+    </tr>`;
+
+  function listingRow(id: string, disclosureDateMMDDYYYY: string) {
+    return [
+      "Jane",
+      "Example",
+      "Example, Jane (Senator)",
+      `<a href="/search/view/ptr/${id}/" target="_blank">Periodic Transaction Report for ${disclosureDateMMDDYYYY}</a>`,
+      disclosureDateMMDDYYYY,
+    ];
+  }
+
+  // A row whose disclosure-date cell doesn't parse as a date — listPtrsPage drops rows
+  // like this (see its own try/catch), so a page containing one has fewer *parsed*
+  // entries than raw rows returned.
+  function malformedListingRow(id: string) {
+    return [
+      "Mal",
+      "Formed",
+      "Formed, Mal (Senator)",
+      `<a href="/search/view/ptr/${id}/" target="_blank">Periodic Transaction Report</a>`,
+      "not-a-date",
+    ];
+  }
+
+  /** Builds a fetch mock for the session handshake + a listing endpoint whose response
+   * depends on the requested `start`/`length` (so pagination can be exercised), plus a
+   * single detail-page response shared by every ptr id. Records every listing request's
+   * start/length so tests can assert on how many pages were fetched. */
+  function mockPagedEfdFetch(pages: Array<Array<unknown[]>>) {
+    const listingRequests: Array<{ start: number; length: number }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/search/home/") && (!init || init.method === undefined)) {
+        return { ok: true, status: 200, headers: { getSetCookie: () => ["csrftoken=test-cookie-token; Path=/"] }, text: async () => DISCLAIMER_HTML } as unknown as Response;
+      }
+      if (url.endsWith("/search/home/") && init?.method === "POST") {
+        return { ok: false, status: 302, headers: { getSetCookie: () => ["sessionid=test-session-id; HttpOnly"] }, text: async () => "" } as unknown as Response;
+      }
+      if (url.endsWith("/search/report/data/")) {
+        const params = new URLSearchParams(init!.body as string);
+        const start = Number(params.get("start"));
+        const length = Number(params.get("length"));
+        listingRequests.push({ start, length });
+        const pageIndex = start / length;
+        const data = pages[pageIndex] ?? [];
+        return {
+          ok: true,
+          status: 200,
+          headers: { getSetCookie: () => [] },
+          json: async () => ({ draw: 1, recordsTotal: data.length, recordsFiltered: data.length, data, result: "ok" }),
+        } as unknown as Response;
+      }
+      if (url.includes("/search/view/ptr/")) {
+        return { ok: true, status: 200, headers: { getSetCookie: () => [] }, text: async () => detailHtml(ROW) } as unknown as Response;
+      }
+      throw new Error(`unexpected URL in test: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { listingRequests };
+  }
+
+  it("stops paging once a page's rows fall before the cutoff date, keeping only the in-window rows", async () => {
+    const { listingRequests } = mockPagedEfdFetch([
+      [listingRow("aaaa0000-0000-0000-0000-000000000001", "11/20/2026"), listingRow("bbbb0000-0000-0000-0000-000000000002", "06/01/2024")],
+    ]);
+    const { fetchSenatePtrTradesSince } = await import("./senateefd.js");
+
+    const trades = await fetchSenatePtrTradesSince("2025-01-01", 2);
+
+    expect(trades).toHaveLength(1);
+    expect(trades[0].sourceUrl).toBe("https://efdsearch.senate.gov/search/view/ptr/aaaa0000-0000-0000-0000-000000000001/");
+    // A single page already contained a before-cutoff row, so pagination stops there --
+    // no second page request.
+    expect(listingRequests).toEqual([{ start: 0, length: 2 }]);
+  });
+
+  it("pages forward while every row on a page is still within the window, stopping at a short final page", async () => {
+    const { listingRequests } = mockPagedEfdFetch([
+      [listingRow("aaaa0000-0000-0000-0000-000000000001", "11/20/2026"), listingRow("bbbb0000-0000-0000-0000-000000000002", "11/19/2026")],
+      [listingRow("cccc0000-0000-0000-0000-000000000003", "11/18/2026")],
+    ]);
+    const { fetchSenatePtrTradesSince } = await import("./senateefd.js");
+
+    const trades = await fetchSenatePtrTradesSince("2025-01-01", 2);
+
+    expect(trades).toHaveLength(3);
+    expect(listingRequests).toEqual([
+      { start: 0, length: 2 },
+      { start: 2, length: 2 },
+    ]);
+  });
+
+  it("stops once the listing is exhausted (an empty page), without erroring", async () => {
+    const { listingRequests } = mockPagedEfdFetch([[listingRow("aaaa0000-0000-0000-0000-000000000001", "11/20/2026")]]);
+    const { fetchSenatePtrTradesSince } = await import("./senateefd.js");
+
+    const trades = await fetchSenatePtrTradesSince("2025-01-01", 2);
+
+    expect(trades).toHaveLength(1);
+    // First page has 1 row (< pageSize of 2) -- treated as the final page, no further request.
+    expect(listingRequests).toEqual([{ start: 0, length: 2 }]);
+  });
+
+  it("keeps paging past a page that's short only because one of its rows was malformed, not exhausted", async () => {
+    // Page 1 returns 2 *raw* rows (a full page), but one is malformed and gets dropped
+    // by listPtrsPage -- only 1 *parsed* entry comes back. A naive "entries.length <
+    // pageSize" check would mistake that for the final/short page and stop here,
+    // silently dropping page 2's still-in-window filing.
+    const { listingRequests } = mockPagedEfdFetch([
+      [listingRow("aaaa0000-0000-0000-0000-000000000001", "11/20/2026"), malformedListingRow("bbbb0000-0000-0000-0000-000000000002")],
+      [listingRow("cccc0000-0000-0000-0000-000000000003", "11/18/2026")],
+    ]);
+    const { fetchSenatePtrTradesSince } = await import("./senateefd.js");
+
+    const trades = await fetchSenatePtrTradesSince("2025-01-01", 2);
+
+    expect(trades).toHaveLength(2);
+    expect(trades.map((t) => t.sourceUrl)).toEqual([
+      "https://efdsearch.senate.gov/search/view/ptr/aaaa0000-0000-0000-0000-000000000001/",
+      "https://efdsearch.senate.gov/search/view/ptr/cccc0000-0000-0000-0000-000000000003/",
+    ]);
+    expect(listingRequests).toEqual([
+      { start: 0, length: 2 },
+      { start: 2, length: 2 },
+    ]);
+  });
+});

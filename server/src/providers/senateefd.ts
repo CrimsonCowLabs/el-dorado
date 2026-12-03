@@ -351,9 +351,23 @@ function parseListingLink(linkHtml: unknown): { kind: FilingKind; id: string } |
   return { kind: match[1] as FilingKind, id: match[2] };
 }
 
-/** Lists the most recent Periodic Transaction Reports (report_type 11) via the
- * search grid's DataTables "serverSide" endpoint. */
-async function listRecentPtrs(session: Session, limit: number): Promise<PtrListingEntry[]> {
+/** Lists one page of Periodic Transaction Reports (report_type 11) via the search
+ * grid's DataTables "serverSide" endpoint, `start`-offset and `length`-sized —
+ * shared by listRecentPtrs (one page, from the top) and fetchSenatePtrTradesSince
+ * below (paging through multiple pages until results fall outside a date window).
+ *
+ * Returns both the successfully-parsed `entries` (a malformed row — unparseable
+ * disclosure date, unexpected shape — is dropped, see below) and `rawRowCount`, the
+ * number of rows the server actually returned for this page *before* that filtering.
+ * fetchSenatePtrTradesSince needs rawRowCount, not entries.length, to decide whether a
+ * page was short because the listing is exhausted — using the filtered count there
+ * would mistake "this page had one malformed row" for "this is the last page" and stop
+ * paging early, silently dropping every older filing that was still in its window. */
+async function listPtrsPage(
+  session: Session,
+  start: number,
+  length: number
+): Promise<{ entries: PtrListingEntry[]; rawRowCount: number }> {
   const res = await senateFetch(`${BASE}/search/report/data/`, {
     method: "POST",
     headers: {
@@ -373,12 +387,13 @@ async function listRecentPtrs(session: Session, limit: number): Promise<PtrListi
       first_name: "",
       last_name: "",
       draw: "1",
-      start: "0",
-      length: String(limit),
+      start: String(start),
+      length: String(length),
       // Explicit, rather than relying on the grid's undocumented default sort order
       // (column 4 is the disclosure-date column in this response shape — verified
       // live: requesting desc here matches the order already observed without any
-      // order params, but pinning it down removes the guesswork).
+      // order params, but pinning it down removes the guesswork). fetchSenatePtrTradesSince
+      // below depends on this descending order to know when it's safe to stop paging.
       "order[0][column]": "4",
       "order[0][dir]": "desc",
     }).toString(),
@@ -406,6 +421,13 @@ async function listRecentPtrs(session: Session, limit: number): Promise<PtrListi
       // fail the whole listing fetch over a single malformed row.
     }
   }
+  return { entries, rawRowCount: rows.length };
+}
+
+/** Lists the most recent Periodic Transaction Reports, newest-first, one page from
+ * the top — the shape fetchRecentSenatePtrTrades below needs. */
+async function listRecentPtrs(session: Session, limit: number): Promise<PtrListingEntry[]> {
+  const { entries } = await listPtrsPage(session, 0, limit);
   return entries;
 }
 
@@ -453,6 +475,64 @@ export async function fetchRecentSenatePtrTrades(limit = 50): Promise<Normalized
   // (e.g. a scanned paper filing), which parsePtrDetailHtml already reports explicitly
   // via `parseable: false` instead of being swallowed here.
   const parsed = await mapWithConcurrency(listing, SENATE_FETCH_CONCURRENCY, (entry) =>
+    withSessionRetry((session) => fetchPtrDetail(session, entry)).catch(() => [] as NormalizedCongressTrade[])
+  );
+  return parsed.flat();
+}
+
+// Bounds how many filings one fetchSenatePtrTradesSince page request asks the listing
+// endpoint for — smaller than, say, a single giant `length` so a backfill spanning a
+// busy year doesn't risk one oversized DataTables response, while still keeping the
+// page count (and therefore round trips) reasonable.
+const SENATE_BACKFILL_PAGE_SIZE = 100;
+
+// Safety cap on how many pages fetchSenatePtrTradesSince will request before giving up —
+// guards against paging forever if the listing's sort order or disclosure-date shape
+// ever changed server-side in a way that breaks the "stop once a page goes stale" check
+// below (at SENATE_BACKFILL_PAGE_SIZE=100 this is 50,000 filings, far more than one
+// chamber discloses in any realistic multi-year window).
+const SENATE_BACKFILL_MAX_PAGES = 500;
+
+/**
+ * Fetches and parses every Senate PTR disclosed on or after `cutoffDate` (an ISO
+ * "YYYY-MM-DD" string), for an ingest backfill (#111) that needs "everything since
+ * date X" rather than fetchRecentSenatePtrTrades's "most recent N filings" cursor.
+ *
+ * Senate eFD's listing endpoint has no date-range query parameter of its own (unlike
+ * the House Clerk's per-year bulk index) — this pages through the same
+ * report_types=[11] DataTables listing fetchRecentSenatePtrTrades uses, relying on its
+ * explicit `order[0][column]=4,dir=desc` (newest-first) to know it can stop as soon as
+ * a page's rows fall before the cutoff, rather than walking the entire listing.
+ */
+export async function fetchSenatePtrTradesSince(
+  cutoffDate: string,
+  pageSize = SENATE_BACKFILL_PAGE_SIZE
+): Promise<NormalizedCongressTrade[]> {
+  const matching: PtrListingEntry[] = [];
+  let start = 0;
+  for (let page = 0; page < SENATE_BACKFILL_MAX_PAGES; page++) {
+    const { entries, rawRowCount } = await withSessionRetry((session) => listPtrsPage(session, start, pageSize));
+    if (rawRowCount === 0) break; // exhausted the listing
+
+    const inWindow = entries.filter((e) => e.disclosureDate >= cutoffDate);
+    matching.push(...inWindow);
+
+    // Newest-first order (see listPtrsPage) means once a page contains any row older
+    // than the cutoff, every subsequent page is older still — safe to stop here.
+    // Compared against entries.length (the successfully-parsed rows), not rawRowCount:
+    // a page that's short only because one row was malformed (see listPtrsPage) must
+    // not be mistaken for "every remaining row on this page is before the cutoff."
+    if (inWindow.length < entries.length) break;
+    // "Was this the last page?" must use rawRowCount, not entries.length -- a page
+    // with e.g. one malformed row has entries.length < pageSize even though the
+    // server still has a full page's worth (and more) of further rows to page through.
+    if (rawRowCount < pageSize) break;
+    start += pageSize;
+  }
+
+  // Same per-filing failure policy as fetchRecentSenatePtrTrades: one filing's fetch
+  // failing shouldn't take down the whole backfill.
+  const parsed = await mapWithConcurrency(matching, SENATE_FETCH_CONCURRENCY, (entry) =>
     withSessionRetry((session) => fetchPtrDetail(session, entry)).catch(() => [] as NormalizedCongressTrade[])
   );
   return parsed.flat();
