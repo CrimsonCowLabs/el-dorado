@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import {
   marketRouter,
@@ -616,8 +616,17 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
 // block above needs, since the behavior under test here -- aggregation, per-ticker
 // failure isolation, and skip-set filtering -- doesn't depend on what scanOne does
 // internally. The real route (tested separately below) passes the real
-// scanSymbolForCandidates as scanOne's default.
+// scanSymbolForCandidates as scanOne's default. scanUniverse still looks up the
+// universe's earnings up front (issue #127) before calling scanOne, so that
+// lookup is stubbed here to keep these tests off the network.
 describe("scanUniverse (issue #90: bulk universe scan orchestration)", () => {
+  beforeEach(() => {
+    vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([]);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function candidate(symbol: string, expiration: string, creditToWidthRatio = 0.2): Candidate {
     return {
       symbol,
@@ -888,6 +897,123 @@ describe("option-chain fetching (issue #126: one Nasdaq request per ticker)", ()
     nowSpy.mockReturnValue(start + 61_000);
     await getOptionChain("ONCETTL", QUALIFYING[0]);
     expect(nasdaqOptionChainRequests()).toBe(2);
+  });
+});
+
+// Issue #127: the universe scan looks up earnings for the whole universe in
+// chunked TradingView requests up front, instead of one request per ticker.
+// These tests stub `fetch` itself (not tradingview.earningsCalendar) so they
+// count the real TradingView requests the scan makes.
+describe("earnings lookups (issue #127: batched across the universe scan)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const TRADINGVIEW_HOST = "scanner.tradingview.com";
+  const daysFromNow = (days: number) => Math.floor((Date.now() + days * 86_400_000) / 1000);
+
+  /**
+   * Stubs fetch: TradingView scanner requests answer with `nextEarnings`'s
+   * dates for whichever requested symbols it lists (under their NASDAQ
+   * prefix, as TradingView would); everything else fails. `failRequest(n)`
+   * makes the n-th TradingView request (1-based) fail with a 503.
+   */
+  function stubTradingView(nextEarnings: Record<string, number> = {}, failRequest?: (n: number) => boolean) {
+    const requestedSymbols: string[][] = [];
+    const fetchMock = vi.fn(async (url: string, init?: { body?: string }) => {
+      if (!url.includes(TRADINGVIEW_HOST)) return { ok: false, status: 503, json: async () => ({}) };
+      const tickers: string[] = JSON.parse(init?.body ?? "{}").symbols?.tickers ?? [];
+      const symbols = [...new Set(tickers.map((t) => t.split(":")[1]))];
+      requestedSymbols.push(symbols);
+      if (failRequest?.(requestedSymbols.length)) return { ok: false, status: 503, json: async () => ({}) };
+      const data = symbols
+        .filter((s) => s in nextEarnings)
+        .map((s) => ({ s: `NASDAQ:${s}`, d: [nextEarnings[s], null, null] }));
+      return { ok: true, status: 200, json: async () => ({ data }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return {
+      tradingViewRequests: () => requestedSymbols.length,
+      requestedSymbols: () => requestedSymbols.flat(),
+    };
+  }
+
+  function stubOptionChains() {
+    const dateIn = futureDate(38);
+    const row = (strike: number, bid: number, ask: number) => ({
+      strike, lastPrice: bid, bid, ask, volume: 10, openInterest: 300, inTheMoney: false, delta: null, impliedVolatility: 0.5,
+    });
+    const calls = [row(118, 3.95, 4.05), row(122, 0.95, 1.05), row(128, 0.47, 0.53)];
+    const puts = [row(88, 3.95, 4.05), row(84, 0.95, 1.05), row(82, 0.47, 0.53)];
+    vi.spyOn(nasdaqModule, "optionChainSet").mockImplementation(async (symbol: string) => ({
+      symbol,
+      underlyingPrice: 100,
+      expirationDates: [dateIn],
+      defaultDate: dateIn,
+      chains: { [dateIn]: { calls, puts } },
+    }));
+  }
+
+  it("a scan of N tickers makes ceil(N/chunk) earnings requests, not N", async () => {
+    const { tradingViewRequests } = stubTradingView();
+    stubOptionChains();
+    const tickers = Array.from({ length: 250 }, (_, i) => `BATCH${i}`);
+
+    await scanUniverse(tickers, new Set());
+
+    expect(tradingViewRequests()).toBe(Math.ceil(250 / 100));
+  });
+
+  it("excludes expirations after a ticker's batched upcoming earnings date, and only that ticker's", async () => {
+    stubTradingView({ BATCHEARN: daysFromNow(5), BATCHPAST: daysFromNow(-5) });
+    stubOptionChains();
+
+    const candidates = await scanUniverse(["BATCHEARN", "BATCHNOEARN", "BATCHPAST"], new Set());
+
+    expect(new Set(candidates.map((c) => c.symbol))).toEqual(new Set(["BATCHNOEARN", "BATCHPAST"]));
+  });
+
+  it("skips only a failed chunk's tickers, without failing the scan, and uses a last-known value where one exists", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The first chunk's request fails; the second succeeds.
+    stubTradingView({}, (n) => n === 1);
+    stubOptionChains();
+    const tickers = Array.from({ length: 150 }, (_, i) => `CHUNKFAIL${i}`);
+    // CHUNKFAIL1 (in the failed chunk) has a last-known earnings value with no
+    // upcoming earnings, just as the per-ticker lookup fell back to before.
+    cacheModule.staleSet("earnings:CHUNKFAIL1", [
+      { symbol: "CHUNKFAIL1", nextEarningsDate: null, lastEarningsDate: null, epsForecast: null },
+    ]);
+
+    const candidates = await scanUniverse(tickers, new Set());
+
+    const scanned = new Set(candidates.map((c) => c.symbol));
+    expect(scanned).toEqual(new Set(["CHUNKFAIL1", ...tickers.slice(100)]));
+  });
+
+  it("populates the per-symbol earnings cache, so a later single-symbol scan makes no earnings request", async () => {
+    const { tradingViewRequests } = stubTradingView({ CACHEEARN: daysFromNow(5) });
+    stubOptionChains();
+
+    await scanUniverse(["CACHEEARN", "CACHENOEARN"], new Set());
+    const before = tradingViewRequests();
+    const withEarnings = await scanSymbolForCandidates("CACHEEARN");
+    const withoutEarnings = await scanSymbolForCandidates("CACHENOEARN");
+
+    expect(tradingViewRequests()).toBe(before);
+    expect(withEarnings).toHaveLength(0);
+    expect(withoutEarnings.length).toBeGreaterThan(0);
+  });
+
+  it("doesn't re-request earnings for tickers already in the per-symbol cache", async () => {
+    const { requestedSymbols } = stubTradingView();
+    stubOptionChains();
+    await scanSymbolForCandidates("SKIPCACHED");
+
+    await scanUniverse(["SKIPCACHED", "SKIPNEW"], new Set());
+
+    expect(requestedSymbols()).toEqual(["SKIPCACHED", "SKIPNEW"]);
   });
 });
 
