@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheStore } from "./cache.js";
-import { UNIVERSE_SCAN_CACHE_KEY, readLatestUniverseScan } from "./universeScanCache.js";
+import {
+  UNIVERSE_SCAN_CACHE_KEY,
+  readLatestUniverseScan,
+  writeUniverseScanFailure,
+  writeUniverseScanSuccess,
+} from "./universeScanCache.js";
 import { MANAGEMENT_EVAL_CACHE_KEY, readLatestManagementEval } from "./managementEvalCache.js";
 import { CONGRESS_TRADES_SYNC_CACHE_KEY, readLatestCongressTradesSync } from "./congressTradesSyncCache.js";
 import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
@@ -57,6 +62,7 @@ import {
   shouldRunCongressTradesSync,
   shouldRunDailyScan,
   shouldRunIntradayManagementEval,
+  startDailyUniverseScan,
 } from "./scheduler.js";
 
 // All times below are expressed in UTC but chosen so the America/New_York
@@ -138,6 +144,102 @@ describe("runDailyUniverseScan", () => {
     expect(entry.candidates).toEqual([]);
     expect(entry.scannedAt).toBeNull();
     expect(entry.lastError).toMatchObject({ message: "provider outage" });
+  });
+});
+
+// Issue #128: a restart must not re-run a scan that already ran today. The
+// cache entry (persisted across restarts in production) is the only state a
+// fresh scheduler has, so each test writes it, then starts a new scheduler.
+describe("startDailyUniverseScan after a restart", () => {
+  let timer: NodeJS.Timeout | undefined;
+
+  beforeEach(() => {
+    cacheStore(UNIVERSE_SCAN_CACHE_KEY, undefined, 1);
+    scanUniverseMock.mockReset();
+    scanUniverseMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("does not scan again when today's scan already succeeded", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T15:00:00Z") }); // 10:00 ET, Wed
+    writeUniverseScanSuccess([]);
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(scanUniverseMock).not.toHaveBeenCalled();
+  });
+
+  it("does not scan again when today's scan succeeded late in the ET day (after 19:00 ET, already the next UTC day)", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-03T00:30:00Z") }); // 19:30 ET, Wed Dec 2
+    writeUniverseScanSuccess([]);
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(scanUniverseMock).not.toHaveBeenCalled();
+  });
+
+  it("scans once when the cached scan is from a previous ET day", async () => {
+    // 20:00 ET Tue Dec 1 is already Dec 2 in UTC -- must still count as yesterday.
+    vi.useFakeTimers({ now: new Date("2026-12-02T01:00:00Z") });
+    writeUniverseScanSuccess([]);
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z")); // 10:00 ET, Wed
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(scanUniverseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("scans once when nothing has ever been cached", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T15:00:00Z") }); // 10:00 ET, Wed
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(scanUniverseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the scheduled time when started before it, then scans once", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T14:00:00Z") }); // 09:00 ET, Wed
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(30 * 60_000); // 09:30 ET
+    expect(scanUniverseMock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000); // 09:40 ET
+    expect(scanUniverseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry after a restart when today's attempt failed, even though the last success is older", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-01T15:00:00Z") }); // 10:00 ET, Tue
+    writeUniverseScanSuccess([]);
+    vi.setSystemTime(new Date("2026-12-02T14:40:00Z")); // 09:40 ET, Wed
+    writeUniverseScanFailure("provider outage");
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z")); // 10:00 ET, Wed
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(scanUniverseMock).not.toHaveBeenCalled();
+  });
+
+  it("scans once when the only failure on record is from a previous ET day", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-01T15:00:00Z") }); // 10:00 ET, Tue
+    writeUniverseScanFailure("provider outage");
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z")); // 10:00 ET, Wed
+
+    timer = startDailyUniverseScan(60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(scanUniverseMock).toHaveBeenCalledTimes(1);
   });
 });
 
