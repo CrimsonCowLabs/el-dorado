@@ -1,9 +1,9 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { apiGet, fmt, fmtBig, pctClass, type Quote } from "../../lib/api";
-import { normalizeSymbol, symbolsParam } from "../../lib/symbol";
+import { fmt, fmtBig, pctClass } from "../../lib/api";
+import { normalizeSymbol } from "../../lib/symbol";
+import { useQuotes } from "../../lib/useQuotes";
 import { sortWatchlistRows, type WatchlistSortKey } from "../../lib/watchlistSort";
 import { useTerminal } from "../../store/terminal";
 import Flash from "../Flash";
@@ -18,12 +18,7 @@ export default function WatchlistWidget() {
   const [sort, setSort] = useState<WatchlistSortKey>("symbol");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
 
-  const { data = [] } = useQuery({
-    queryKey: ["watchlist", watchlist.join(",")],
-    queryFn: () => apiGet<Quote[]>(`/api/quotes?symbols=${symbolsParam(watchlist)}`),
-    enabled: watchlist.length > 0,
-    refetchInterval: 1_000,
-  });
+  const { bySymbol } = useQuotes(watchlist, { intervalMs: 1_000 });
 
   // Reset to the default sort (Sym ascending) whenever the watched symbol
   // set itself changes (add/remove), rather than only on first mount.
@@ -33,7 +28,7 @@ export default function WatchlistWidget() {
   }, [watchlist.join(",")]);
 
   const rows = watchlist.map((sym) => {
-    const q = data.find((d) => d.symbol === sym);
+    const q = bySymbol.get(sym);
     return { symbol: sym, price: q?.price, changePercent: q?.changePercent, volume: q?.volume, quote: q };
   });
   const sortedRows = sortWatchlistRows(rows, sort, dir);

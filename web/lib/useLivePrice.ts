@@ -1,23 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { apiGet, type Quote } from "./api";
+import { useQuotes } from "./useQuotes";
 
 /**
- * Fast-polled quote for a symbol, shared (via the react-query cache) with any
- * other consumer using the same `["quote", symbol]` key — e.g. QuoteWidget.
- * Mounting this alongside an open QuoteWidget for the same symbol does not
- * add a second poll; the query is deduped by react-query's single QueryClient.
+ * Fast-polled (1s) quote for a symbol, via the shared QuoteHub: a QuoteWidget,
+ * a chart's live tick and the watchlist all showing the same symbol are served
+ * by one batched request per tick, not one poll each.
  *
- * `enabled` lets a caller stop polling entirely (e.g. when a chart's range
- * isn't the one that needs live ticks) without unmounting anything else that
- * shares the same key.
+ * `enabled` lets a caller stop polling (e.g. when a chart's range isn't the
+ * one that needs live ticks); the last quote the hub holds is still returned.
  */
 export function useLivePrice(symbol: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["quote", symbol],
-    queryFn: async () => (await apiGet<Quote[]>(`/api/quotes?symbols=${encodeURIComponent(symbol)}`))[0],
-    refetchInterval: 1_000,
-    enabled,
-  });
+  const { bySymbol, error, dataUpdatedAt } = useQuotes([symbol], { intervalMs: 1_000, enabled });
+  return { data: bySymbol.get(symbol), error, dataUpdatedAt };
 }

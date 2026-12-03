@@ -2,8 +2,8 @@
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiGet, apiPost, apiDelete, fmt, pctClass, type Quote } from "../../lib/api";
-import { symbolsParam } from "../../lib/symbol";
+import { apiGet, apiPost, apiDelete, fmt, pctClass } from "../../lib/api";
+import { useQuotes } from "../../lib/useQuotes";
 import { validateCreditSpreadForm, type CreditSpreadFormInput } from "../../lib/creditSpread";
 import { computeCreditSpreadPnl } from "../../lib/creditSpreadPnl";
 import { recommendationClass, recommendationLabel } from "../../lib/creditSpreadRecommendation";
@@ -198,12 +198,7 @@ export default function PortfolioWidget() {
   });
 
   const symbols = [...new Set(positions.filter((p) => p.instrumentType === "EQUITY").map((p) => p.symbol))];
-  const { data: quotes = [] } = useQuery({
-    queryKey: ["pf-quotes", symbols.join(",")],
-    queryFn: () => apiGet<Quote[]>(`/api/quotes?symbols=${symbolsParam(symbols)}`),
-    enabled: symbols.length > 0,
-    refetchInterval: 30_000,
-  });
+  const { bySymbol: quotesBySymbol } = useQuotes(symbols, { intervalMs: 30_000 });
 
   // Options are priced off their own contract (strike/expiration/type), not the
   // underlying's equity quote — one option-chain fetch per unique (symbol,
@@ -300,7 +295,7 @@ export default function PortfolioWidget() {
 
   function lastPriceFor(p: SingleLegPosition): number | null {
     if (p.instrumentType !== "OPTION") {
-      return quotes.find((x) => x.symbol === p.symbol)?.price ?? null;
+      return quotesBySymbol.get(p.symbol)?.price ?? null;
     }
     if (p.strike === null) return null;
     return priceAtStrike(chainFor(p.symbol, p.expiration), p.optionType, p.strike);

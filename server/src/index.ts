@@ -13,6 +13,25 @@ import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
 import { startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
+import { join } from "node:path";
+import { dataDir } from "./db.js";
+import { setCachePersistence } from "./cache.js";
+import { openSqliteCachePersistence } from "./cachePersistence.js";
+
+// Market-data cache survives restarts (data/cache.db; safe to delete).
+// Attached before any route runs so the first requests after boot can serve
+// last-known values instead of all hitting providers at once.
+const cachePersistence = openSqliteCachePersistence(join(dataDir, "cache.db"));
+setCachePersistence(cachePersistence);
+
+// Flush the cache on shutdown. Node as PID 1 (Docker) has no default SIGTERM
+// handling, so without this `docker stop` waits 10s and SIGKILLs us.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    cachePersistence.close();
+    process.exit(0);
+  });
+}
 
 const app = express();
 
