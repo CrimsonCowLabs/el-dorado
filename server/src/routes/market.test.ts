@@ -6,11 +6,14 @@ import {
   marketLikelyOpenedToday,
   appendTodaysBar,
   scanUniverse,
+  scanSymbolForCandidates,
+  getOptionChain,
   getQuotes,
   type Candidate,
 } from "./market.js";
 import * as cacheModule from "../cache.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
+import * as yahooModule from "../providers/yahoo.js";
 import * as tradingviewModule from "../providers/tradingview.js";
 import { requireApiKey } from "../auth.js";
 import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
@@ -36,6 +39,10 @@ function getHandler(path: string) {
   const layer = (marketRouter as any).stack.find((l: any) => l.route?.path === path);
   if (!layer) throw new Error(`no route registered for ${path}`);
   return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+}
+
+function futureDate(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 function rssXml(items: Array<{ title: string; link: string; pubDate?: string }>): string {
@@ -408,10 +415,6 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     vi.restoreAllMocks();
   });
 
-  function futureDate(days: number): string {
-    return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-  }
-
   // Each row carries its own impliedVolatility, so annotateChainWithDelta (run
   // by getOptionChain) derives delta from (strike, vol, time) via Black-Scholes
   // rather than solving it from price -- which frees bid/ask here to be chosen
@@ -431,22 +434,17 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     };
   }
 
-  // Builds an optionChain mock that always returns `calls`/`puts` for
-  // whichever expiry is requested, with `expirationDates` fixed to `dates` --
-  // mirroring real nasdaq.optionChain's "one call = one expiration, but the
-  // full dates list always comes back" behavior (see providers/nasdaq.ts).
-  function mockOptionChain(dates: string[], calls: any[], puts: any[], selectedDateOverride?: string) {
-    return vi.spyOn(nasdaqModule, "optionChain").mockImplementation(async (symbol: string, expiry?: string) => {
-      const selected = selectedDateOverride ?? (expiry ?? dates[0]);
-      return {
-        symbol,
-        underlyingPrice: 100,
-        expirationDates: dates,
-        selectedDate: selected,
-        calls,
-        puts,
-      } as any;
-    });
+  // Builds an optionChainSet mock whose every date in `dates` carries the same
+  // `calls`/`puts` -- mirroring real nasdaq.optionChainSet's "one call returns
+  // every expiration" behavior (see providers/nasdaq.ts).
+  function mockOptionChain(dates: string[], calls: any[], puts: any[]) {
+    return vi.spyOn(nasdaqModule, "optionChainSet").mockImplementation(async (symbol: string) => ({
+      symbol,
+      underlyingPrice: 100,
+      expirationDates: dates,
+      defaultDate: dates[0] ?? null,
+      chains: Object.fromEntries(dates.map((d) => [d, { calls, puts }])),
+    }));
   }
 
   function mockEarnings(nextEarningsDate: number | null) {
@@ -498,7 +496,7 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     stubFailingFetch();
     const dateIn = futureDate(38);
     const dateOut = futureDate(10); // too soon -- outside the window
-    const spy = mockOptionChain([dateIn, dateOut], callsIn, putsIn);
+    mockOptionChain([dateIn, dateOut], callsIn, putsIn);
     mockEarnings(null);
 
     const handler = getHandler("/options/:symbol/credit-spread-candidates");
@@ -506,14 +504,6 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     const res = fakeRes();
 
     await handler(req, res, () => {});
-
-    // dateOut must never be requested from the provider at all. dateIn happens to
-    // be the mocked front-month expiration here, so it's served from the same
-    // front-chain fetch rather than a second request for that exact date (see the
-    // front-chain-reuse optimization in the route) -- assert on the response
-    // content instead of the exact provider call args for dateIn.
-    const requestedExpiries = spy.mock.calls.map((c) => c[1]);
-    expect(requestedExpiries).not.toContain(dateOut);
 
     const [candidates] = (res.json as any).mock.calls[0];
     expect(candidates.length).toBeGreaterThan(0);
@@ -592,9 +582,20 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
   it("skips (without throwing) an expiration whose returned chain doesn't match the requested expiry", async () => {
     stubFailingFetch();
     const dateIn = futureDate(38);
-    // selectedDateOverride simulates the known yahoo-fallback gap: whatever
-    // expiry is requested, the chain comes back labeled with a different date.
-    mockOptionChain([dateIn], callsIn, putsIn, futureDate(40));
+    // The known yahoo-fallback gap: Nasdaq is down, and Yahoo only ever returns
+    // its front month (40 DTE here), whatever expiry was requested. dateIn is
+    // listed as an expiration, so the scan asks for it and gets 40 DTE back.
+    vi.spyOn(nasdaqModule, "optionChainSet").mockRejectedValue(new Error("nasdaq down"));
+    const yahooFront = futureDate(40);
+    const unix = (d: string) => Math.floor(new Date(`${d}T00:00:00Z`).getTime() / 1000);
+    vi.spyOn(yahooModule, "options").mockResolvedValue({
+      symbol: "CSCANMISMATCH",
+      underlyingPrice: 100,
+      expirationDates: [unix(dateIn)],
+      selectedDate: unix(yahooFront),
+      calls: callsIn,
+      puts: putsIn,
+    });
     mockEarnings(null);
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -710,16 +711,15 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", 
     const callsIn = [row(118, 3.95, 4.05), row(122, 0.95, 1.05), row(128, 0.47, 0.53)];
     const putsIn = [row(88, 3.95, 4.05), row(84, 0.95, 1.05), row(82, 0.47, 0.53)];
 
-    vi.spyOn(nasdaqModule, "optionChain").mockImplementation(async (symbol: string, expiry?: string) => {
+    vi.spyOn(nasdaqModule, "optionChainSet").mockImplementation(async (symbol: string) => {
       if (symbol === "AAPL") throw new Error("provider outage for this one ticker");
       return {
         symbol,
         underlyingPrice: 100,
         expirationDates: [dateIn],
-        selectedDate: expiry ?? dateIn,
-        calls: callsIn,
-        puts: putsIn,
-      } as any;
+        defaultDate: dateIn,
+        chains: { [dateIn]: { calls: callsIn, puts: putsIn } },
+      };
     });
     vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([
       { symbol: "X", nextEarningsDate: null, lastEarningsDate: null, epsForecast: null },
@@ -745,6 +745,150 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", 
     expect(candidates.some((c) => c.symbol === "MSFT")).toBe(false);
     expect(candidates.some((c) => c.symbol === "GOOGL")).toBe(true);
   }, 20_000);
+});
+
+// Issue #126: Nasdaq's option-chain request returns every expiry from today to
+// +60 days in one response, so a scan must not re-request it per expiry. These
+// tests stub `fetch` itself (not nasdaq.optionChainSet) so they count the real
+// upstream requests the scan makes.
+describe("option-chain fetching (issue #126: one Nasdaq request per ticker)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // A front-month expiry outside the 30-45 DTE window plus three inside it:
+  // before the fix this cost one front request + one per qualifying expiry.
+  const FRONT = futureDate(10);
+  const QUALIFYING = [futureDate(32), futureDate(38), futureDate(44)];
+  const DATES = [FRONT, ...QUALIFYING];
+
+  // Fixture pricing only: a plain Black-Scholes price (vol 50%, r 4%) so the
+  // scan's implied-vol/delta solve lands candidates on realistic strikes.
+  function normCdf(x: number): number {
+    // Abramowitz-Stegun 7.1.26
+    const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2);
+    const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(x * x) / 2);
+    return x >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
+  }
+  function bsPrice(kind: "call" | "put", strike: number, dte: number): number {
+    const [spot, vol, r, t] = [100, 0.5, 0.04, dte / 365];
+    const d1 = (Math.log(spot / strike) + (r + (vol * vol) / 2) * t) / (vol * Math.sqrt(t));
+    const d2 = d1 - vol * Math.sqrt(t);
+    const df = Math.exp(-r * t);
+    return kind === "call"
+      ? spot * normCdf(d1) - strike * df * normCdf(d2)
+      : strike * df * normCdf(-d2) - spot * normCdf(-d1);
+  }
+
+  // Raw Nasdaq option-chain rows (strings, as the API sends them). Each expiry
+  // index i shifts its strikes by i/4, so every strike identifies its expiry
+  // and a wrongly-selected expiry is detectable.
+  const DTES = [10, 32, 38, 44];
+  function strikesFor(i: number): number[] {
+    return Array.from({ length: 41 }, (_, k) => 60 + 2 * k + i / 4);
+  }
+  function nasdaqRows(): any[] {
+    const quote = (p: number) => ({ last: p.toFixed(2), bid: (p * 0.97).toFixed(2), ask: (p * 1.03).toFixed(2) });
+    return DATES.flatMap((expiryDate, i) =>
+      strikesFor(i).map((strike) => {
+        const c = quote(bsPrice("call", strike, DTES[i]));
+        const p = quote(bsPrice("put", strike, DTES[i]));
+        return {
+          expiryDate,
+          strike: strike.toFixed(2),
+          c_Last: c.last, c_Bid: c.bid, c_Ask: c.ask, c_Volume: "10", c_Openinterest: "300", c_colour: false,
+          p_Last: p.last, p_Bid: p.bid, p_Ask: p.ask, p_Volume: "10", p_Openinterest: "300", p_colour: false,
+        };
+      })
+    );
+  }
+
+  /** Stubs fetch: Nasdaq option-chain requests get `nasdaqRows()`, everything else (fred, yahoo) fails. */
+  function stubFetch() {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("api.nasdaq.com") && url.includes("/option-chain")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: { lastTrade: "LAST TRADE: $100.00 (AS OF ...)", table: { rows: nasdaqRows() } } }),
+        };
+      }
+      return { ok: false, status: 503, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([
+      { symbol: "X", nextEarningsDate: null, lastEarningsDate: null, epsForecast: null },
+    ]);
+    return {
+      nasdaqOptionChainRequests: () =>
+        fetchMock.mock.calls.filter(([url]) => url.includes("api.nasdaq.com") && url.includes("/option-chain"))
+          .length,
+    };
+  }
+
+  it("a scan over N tickers makes N Nasdaq option-chain requests", async () => {
+    const { nasdaqOptionChainRequests } = stubFetch();
+    const tickers = Array.from({ length: 10 }, (_, i) => `ONCE${i}`);
+
+    await scanUniverse(tickers, new Set());
+
+    expect(nasdaqOptionChainRequests()).toBe(tickers.length);
+  });
+
+  it("produces candidates at every qualifying expiry, each built from that expiry's own strikes", async () => {
+    stubFetch();
+
+    const candidates = await scanSymbolForCandidates("ONCECANDS");
+
+    // Candidates at each of the three qualifying expiries -- and never at the
+    // out-of-window front month.
+    expect(new Set(candidates.map((c) => c.expiration))).toEqual(new Set(QUALIFYING));
+    for (const date of QUALIFYING) {
+      const atDate = candidates.filter((c) => c.expiration === date);
+      expect(new Set(atDate.map((c) => c.side))).toEqual(new Set(["call", "put"]));
+      const strikes = strikesFor(DATES.indexOf(date));
+      for (const c of atDate) {
+        expect(strikes).toContain(c.shortStrike);
+        expect(strikes).toContain(c.longStrike);
+      }
+    }
+    // Ranked by credit-to-width when aggregated by scanUniverse.
+    const ranked = await scanUniverse(["ONCECANDS"], new Set());
+    const ratios = ranked.map((c) => c.creditToWidthRatio);
+    expect(ratios).toEqual([...ratios].sort((a, b) => b - a));
+  });
+
+  it("serves the front month and each dated lookup on the option-chain route from one cached request", async () => {
+    const { nasdaqOptionChainRequests } = stubFetch();
+    const handler = getHandler("/options/:symbol");
+
+    const responses: any[] = [];
+    for (const expiry of [undefined, ...QUALIFYING]) {
+      const res = fakeRes();
+      await handler({ params: { symbol: "ONCEROUTE" }, query: expiry ? { expiry } : {} } as unknown as Request, res, () => {});
+      responses.push((res.json as any).mock.calls[0][0]);
+    }
+
+    expect(responses.map((r) => r.selectedDate)).toEqual(DATES);
+    responses.forEach((r, i) => expect(r.puts.map((p: any) => p.strike)).toEqual(strikesFor(i)));
+    expect(nasdaqOptionChainRequests()).toBe(1);
+  });
+
+  it("keeps the cached 60-day response for 60s, then fetches it again", async () => {
+    const { nasdaqOptionChainRequests } = stubFetch();
+    const start = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(start);
+
+    await getOptionChain("ONCETTL");
+    nowSpy.mockReturnValue(start + 59_000);
+    await getOptionChain("ONCETTL", QUALIFYING[0]);
+    expect(nasdaqOptionChainRequests()).toBe(1);
+
+    nowSpy.mockReturnValue(start + 61_000);
+    await getOptionChain("ONCETTL", QUALIFYING[0]);
+    expect(nasdaqOptionChainRequests()).toBe(2);
+  });
 });
 
 describe("GET /credit-spread-candidates/latest (scheduled-scan read route, issue #91)", () => {

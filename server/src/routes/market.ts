@@ -524,22 +524,33 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 // Exported so the AI assistant's get_option_chain Tool Call (llm/marketTools.ts) can
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol
 // lookup, instead of re-implementing it -- same reuse pattern as getQuotes above.
+//
+// Cached per symbol, not per (symbol, expiry) (issue #126): Nasdaq returns every
+// expiry to +60 days in one response, so the front-month lookup and each dated
+// lookup within the TTL all select from one upstream request. The key prefix
+// differs from the old per-expiry `options:` keys on purpose: entries persisted
+// under those hold the old single-expiry shape and must never be read as a set.
 export async function getOptionChain(symbol: string, expiry?: string): Promise<nasdaq.NasdaqChain> {
-  const [chain, fetchedRate] = await Promise.all([
-    cached(`options:${symbol}:${expiry ?? "front"}`, 60_000, () =>
-      withFallback([
-        ["nasdaq", () => nasdaq.optionChain(symbol, expiry)],
+  const [set, fetchedRate] = await Promise.all([
+    cached(`option-chains:${symbol}`, 60_000, () =>
+      withFallback<nasdaq.OptionChainSet>([
+        ["nasdaq", () => nasdaq.optionChainSet(symbol)],
         [
           "yahoo",
           async () => {
+            // Yahoo returns only its front month's rows (the requested expiry is
+            // never passed to it), so the set holds that one expiry and a dated
+            // lookup for any other expiry gets the front month back -- which
+            // scanSymbolForCandidates detects via selectedDate and skips.
             const y = await yahoo.options(symbol);
+            const isoDate = (d: number) => new Date(d * 1000).toISOString().slice(0, 10);
+            const front = y.selectedDate ? isoDate(y.selectedDate) : null;
             return {
               symbol: y.symbol,
               underlyingPrice: y.underlyingPrice,
-              expirationDates: y.expirationDates.map((d: number) => new Date(d * 1000).toISOString().slice(0, 10)),
-              selectedDate: y.selectedDate ? new Date(y.selectedDate * 1000).toISOString().slice(0, 10) : null,
-              calls: y.calls,
-              puts: y.puts,
+              expirationDates: y.expirationDates.map(isoDate),
+              defaultDate: front,
+              chains: front ? { [front]: { calls: y.calls, puts: y.puts } } : {},
             };
           },
         ],
@@ -548,7 +559,7 @@ export async function getOptionChain(symbol: string, expiry?: string): Promise<n
     fred.riskFreeRate().catch(() => null),
   ]);
   const riskFreeRate = fetchedRate ?? DEFAULT_RISK_FREE_RATE;
-  return annotateChainWithDelta(chain, riskFreeRate);
+  return annotateChainWithDelta(nasdaq.selectExpiry(set, expiry), riskFreeRate);
 }
 
 marketRouter.get("/options/:symbol", async (req, res) => {
@@ -572,8 +583,8 @@ export type Candidate = CreditSpreadCandidate & { symbol: string };
 /**
  * Scans one symbol for credit-spread candidates across every qualifying
  * (30-45 DTE) expiration: fetches the front chain + earnings concurrently,
- * fetches each qualifying expiration's chain (reusing the already-fetched
- * front chain when it's also a qualifying date), guards against the
+ * selects each qualifying expiration's chain (from the same cached provider
+ * response -- one option-chain request per symbol), guards against the
  * yahoo-fallback expiry-mismatch gap, excludes a genuinely-upcoming earnings
  * date, then calls findCreditSpreadCandidates for calls and puts per
  * expiration. Exported (issue #90) so both the single-ticker route below and
@@ -593,10 +604,9 @@ export async function scanSymbolForCandidates(symbol: string): Promise<Candidate
 
   const chains = await Promise.all(
     qualifyingDates.map(async (date) => {
-      // Reuse the already-fetched front-month chain when it's also one of the
-      // qualifying dates, instead of re-requesting identical data from the
-      // provider under a second cache key (getOptionChain caches "front" and a
-      // specific date separately, so without this they'd double-fetch).
+      // Each dated lookup selects from the same cached per-symbol response the
+      // front-month lookup fetched (issue #126), so none of these re-requests
+      // the provider; reusing frontChain outright also skips re-annotating it.
       const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date);
       // Guards against the known yahoo-fallback gap where getOptionChain
       // ignores the requested expiry and always returns front-month data
@@ -645,7 +655,8 @@ marketRouter.get("/options/:symbol/credit-spread-candidates", async (req, res) =
 
 // Worker-pool size for the bulk universe scan below: high enough to get
 // through ~500 tickers in reasonable time, low enough not to hammer the
-// nasdaq/yahoo providers (each ticker's scan is itself 1-3 of their calls).
+// nasdaq/yahoo providers (each ticker's scan is one option-chain call plus an
+// earnings lookup).
 // No concurrency-limiting library is installed; mapWithConcurrency
 // (concurrency.ts) is this repo's own small worker-pool helper for exactly
 // this kind of fan-out, already used/tested elsewhere.

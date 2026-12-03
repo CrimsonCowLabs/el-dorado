@@ -251,38 +251,74 @@ const num = (s: unknown): number | null => {
   return isFinite(n) ? n : null;
 };
 
-export async function optionChain(symbol: string, expiry?: string): Promise<NasdaqChain> {
+/** One expiry's calls and puts. */
+export type ExpiryChain = { calls: NasdaqOptionRow[]; puts: NasdaqOptionRow[] };
+
+/**
+ * Every expiry's option rows for one symbol, from a single upstream response.
+ * Plain JSON so it can sit in the (SQLite-persisted) cache as-is; pick one
+ * expiry out of it with selectExpiry().
+ */
+export type OptionChainSet = {
+  symbol: string;
+  underlyingPrice: number | null;
+  expirationDates: string[];
+  /** The expiry selectExpiry() returns when none is requested, or the requested one isn't in `chains`. */
+  defaultDate: string | null;
+  chains: Record<string, ExpiryChain>;
+};
+
+/**
+ * One Nasdaq request returns every expiry from today to +60 days, so this
+ * fetches them all at once: callers wanting several expiries for a symbol
+ * should fetch (and cache) this once and selectExpiry() from it.
+ */
+export async function optionChainSet(symbol: string): Promise<OptionChainSet> {
   const to = new Date(Date.now() + 60 * 86_400_000);
   const data = await nfetch(
     `https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/option-chain?assetclass=stocks&limit=2000&fromdate=${fmtDate(new Date())}&todate=${fmtDate(to)}`
   );
   const rows: any[] = (data.table?.rows ?? []).filter((r: any) => r.strike);
-  const dates = [...new Set<string>(rows.map((r) => r.expiryDate))];
-  const selected = expiry && dates.includes(expiry) ? expiry : dates[0] ?? null;
-  const selectedRows = rows.filter((r) => r.expiryDate === selected);
-
-  const calls: NasdaqOptionRow[] = [];
-  const puts: NasdaqOptionRow[] = [];
-  for (const r of selectedRows) {
+  const chains: OptionChainSet["chains"] = {};
+  for (const r of rows) {
+    const chain = (chains[r.expiryDate] ??= { calls: [], puts: [] });
     const strike = num(r.strike);
-    calls.push({
+    chain.calls.push({
       strike, lastPrice: num(r.c_Last), bid: num(r.c_Bid), ask: num(r.c_Ask),
       volume: num(r.c_Volume), openInterest: num(r.c_Openinterest), inTheMoney: !!r.c_colour, delta: null,
     });
-    puts.push({
+    chain.puts.push({
       strike, lastPrice: num(r.p_Last), bid: num(r.p_Bid), ask: num(r.p_Ask),
       volume: num(r.p_Volume), openInterest: num(r.p_Openinterest), inTheMoney: !!r.p_colour, delta: null,
     });
   }
+  const dates = Object.keys(chains);
 
   const priceMatch = String(data.lastTrade ?? "").match(/\$([\d.,]+)/);
   return {
     symbol,
     underlyingPrice: priceMatch ? Number(priceMatch[1].replace(/,/g, "")) : null,
     expirationDates: dates,
+    defaultDate: dates[0] ?? null,
+    chains,
+  };
+}
+
+/**
+ * The requested expiry's chain out of `set`, or `set.defaultDate`'s when
+ * `expiry` is omitted or not in the set. Callers that need a specific expiry
+ * must check `selectedDate` against what they asked for.
+ */
+export function selectExpiry(set: OptionChainSet, expiry?: string): NasdaqChain {
+  const selected = expiry && Object.hasOwn(set.chains, expiry) ? expiry : set.defaultDate;
+  const chain: ExpiryChain = (selected !== null && set.chains[selected]) || { calls: [], puts: [] };
+  return {
+    symbol: set.symbol,
+    underlyingPrice: set.underlyingPrice,
+    expirationDates: set.expirationDates,
     selectedDate: selected,
-    calls,
-    puts,
+    calls: chain.calls,
+    puts: chain.puts,
   };
 }
 
