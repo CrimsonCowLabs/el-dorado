@@ -15,7 +15,7 @@ import {
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
-import { localCrosshairTimeFormatter, localTickMarkFormatter } from "../../lib/chartTime";
+import { chartTimeOptions } from "../../lib/chartTime";
 import { asOfLabel, fetchHistory } from "../../lib/history";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
@@ -181,18 +181,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const el = containerRef.current;
     if (!el || !candles || candles.length === 0) return;
 
+    // Times are shown whenever the bars are intraday (1D/5D, and 1M's hourly
+    // bars), never for daily UTC-midnight bars such as VIX's (issue #167).
+    const time = chartTimeOptions(candles);
     const chart = createChart(el, {
       layout: { background: { color: "#0a0a0a" }, textColor: "#808080", fontSize: 10, attributionLogo: false },
       grid: { vertLines: { color: "#1a1a1a" }, horzLines: { color: "#1a1a1a" } },
       crosshair: { mode: 0 },
-      timeScale: {
-        borderColor: "#262626",
-        timeVisible: range === "1D" || range === "5D",
-        tickMarkFormatter: localTickMarkFormatter,
-      },
-      // Only wired in for 1D/5D — see localCrosshairTimeFormatter's comment
-      // on why it'd be unsafe for the daily+ ranges' UTC-midnight bar dates.
-      localization: LIVE_TICK_RANGES.has(range) ? { timeFormatter: localCrosshairTimeFormatter } : {},
+      timeScale: { borderColor: "#262626", ...time.timeScale },
+      localization: time.localization,
       rightPriceScale: { borderColor: "#262626" },
       autoSize: true,
       // Mouse-wheel is left free for page scrolling — zoom via drag, pinch, or the range buttons instead.
@@ -282,7 +279,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       chartRef.current = null;
       priceSeriesRef.current = null;
     };
-  }, [candles, chartType, indicatorData, range, byTime]);
+  }, [candles, chartType, indicatorData, byTime]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
