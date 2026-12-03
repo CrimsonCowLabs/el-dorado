@@ -98,13 +98,20 @@ export default function CongressTradesWidget({ widget }: { widget: WidgetInstanc
 
   return (
     <div>
-      {/* Bargo attribution credit (ADR-0007 / #131): Bargo's terms require "a visible,
-          above-the-fold credit linking back to Bargo wherever you display the data" for
-          any surface that can render Bargo-sourced trades -- this widget always can,
-          since the Senate daily sync (#131) always attempts Bargo first. Rendered
-          unconditionally, first in the widget, so it's never scrolled past. */}
+      {/* Bargo attribution credit (ADR-0007 / #131, House-fallback coverage verified by #133):
+          Bargo's terms require "a visible, above-the-fold credit linking back to Bargo
+          wherever you display the data" for any surface that can render Bargo-sourced
+          trades. #131 wired Bargo in as the Senate daily-sync primary (fetchSenateTradesForDailySync
+          in congressTradesIngest.ts) and worded this credit as "Senate trade data provided
+          in part by Bargo" -- deliberately scoped to Senate only, since that was accurate at
+          the time. #132 later added houseTradesWithBargoFallback, so House rows can now be
+          Bargo-sourced too whenever the House Clerk scan fails, which made that Senate-only
+          wording stale/inaccurate for House-fallback-sourced rows even though this element
+          itself was always rendered unconditionally. Generalized to cover both chambers here;
+          still rendered unconditionally, first in the widget, so it's never scrolled past
+          regardless of chamber/mode/filter state or which tier actually served a given row. */}
       <div className="dim text-[10px] px-2 pt-1">
-        Senate trade data provided in part by{" "}
+        Congress trade data provided in part by{" "}
         <a href="https://www.bargo.ai/free-apis/congress" target="_blank" rel="noreferrer" className="underline">
           Bargo
         </a>
