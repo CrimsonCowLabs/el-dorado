@@ -27,6 +27,7 @@ import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
 import EtradeConnectionWidget from "./widgets/EtradeConnectionWidget";
 import EtradePositionsWidget from "./widgets/EtradePositionsWidget";
+import CongressTradesWidget from "./widgets/CongressTradesWidget";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
 const Grid = WidthProvider(GridLayout);
@@ -54,6 +55,7 @@ function WidgetBody({ widget }: { widget: WidgetInstance }) {
     case "audit-log": return <AuditLogWidget />;
     case "etrade": return <EtradeConnectionWidget />;
     case "etrade-positions": return <EtradePositionsWidget />;
+    case "congress-trades": return <CongressTradesWidget />;
   }
 }
 
@@ -114,6 +116,7 @@ const TITLES: Record<string, string> = {
   "audit-log": "Audit Log",
   etrade: "E*TRADE",
   "etrade-positions": "Linked Positions",
+  "congress-trades": "Congress Trades",
 };
 
 export default function Workspace() {

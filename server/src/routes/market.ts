@@ -27,6 +27,7 @@ import { requireApiKey } from "../auth.js";
 import { heldCreditSpreadPairs } from "./portfolio.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
+import { db } from "../db.js";
 
 export const marketRouter = Router();
 
@@ -1140,6 +1141,134 @@ marketRouter.get("/insider/:symbol", async (req, res) => {
   try {
     const data = await cached(`insider:${symbol}`, 3_600_000, () => secedgar.insiderTransactions(symbol));
     res.json(data);
+  } catch (err) {
+    fail(req, res, err);
+  }
+});
+
+// ---- congress trades: global feed (issue #113) ----
+//
+// Reads straight from the congress_trades table (see db.ts) that
+// congressTradesIngest.ts (#111) populates -- no provider/cache layer, same
+// direct-db-read pattern as routes/portfolio.ts's GET "/" rather than this
+// file's usual provider-fallback + cache shape. This is the *global* feed
+// only (every member, every chamber); a symbol-scoped mode is a separate
+// ticket (#114) and isn't built here.
+//
+// Date-range filter applies to disclosure_date, not transaction_date: every
+// row has a non-null disclosure_date (it's NOT NULL in the schema), while
+// transaction_date is null for an unparseable House paper filing (see db.ts's
+// comment on congress_trades) -- filtering on disclosure_date means a date
+// range never silently drops those rows. disclosure_date is also what the
+// STOCK Act's 45-day lag note (surfaced in the widget) is actually about: a
+// caller asking "what was disclosed this week" wants disclosure_date, not
+// whenever the underlying trade happened.
+export type CongressTradesFilter = {
+  chamber: "house" | "senate" | null;
+  transactionType: "buy" | "sell" | null;
+  from: string | null;
+  to: string | null;
+};
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Narrows arbitrary (and possibly malformed/malicious) query-string values
+ * down to a safe filter shape -- an unrecognized or malformed value for a
+ * given filter is treated the same as that filter being absent, rather than
+ * erroring, so a typo'd filter degrades to "unfiltered" instead of 400ing. */
+export function parseCongressTradesFilter(query: Record<string, unknown>): CongressTradesFilter {
+  const chamberRaw = typeof query.chamber === "string" ? query.chamber.toLowerCase() : null;
+  const chamber = chamberRaw === "house" || chamberRaw === "senate" ? chamberRaw : null;
+
+  const typeRaw = typeof query.type === "string" ? query.type.toLowerCase() : null;
+  const transactionType = typeRaw === "buy" || typeRaw === "sell" ? typeRaw : null;
+
+  const fromRaw = typeof query.from === "string" ? query.from : null;
+  const from = fromRaw && ISO_DATE_RE.test(fromRaw) ? fromRaw : null;
+
+  const toRaw = typeof query.to === "string" ? query.to : null;
+  const to = toRaw && ISO_DATE_RE.test(toRaw) ? toRaw : null;
+
+  return { chamber, transactionType, from, to };
+}
+
+/** Builds a parameterized SQL query from an already-validated filter --
+ * every value lands as a bound `?` parameter, never string-interpolated, so
+ * this is safe even though the filter ultimately comes from user input. */
+export function buildCongressTradesQuery(filter: CongressTradesFilter): { sql: string; params: unknown[] } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filter.chamber) {
+    clauses.push("chamber = ?");
+    params.push(filter.chamber);
+  }
+  if (filter.transactionType) {
+    clauses.push("transaction_type = ?");
+    params.push(filter.transactionType);
+  }
+  if (filter.from) {
+    clauses.push("disclosure_date >= ?");
+    params.push(filter.from);
+  }
+  if (filter.to) {
+    clauses.push("disclosure_date <= ?");
+    params.push(filter.to);
+  }
+
+  const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+  // Newest-disclosed-first by default; `id DESC` as a stable tiebreak for
+  // rows sharing a disclosure_date (common -- many PTR lines land on the
+  // same filing date). The client sorts by amount client-side (issue #113's
+  // "sortable by the range's lower bound" requirement) rather than this
+  // route taking a `sort` param, since the full filtered set is small enough
+  // to ship in one response and re-sort in the widget.
+  const sql = `SELECT * FROM congress_trades${where} ORDER BY disclosure_date DESC, id DESC LIMIT 1000`;
+  return { sql, params };
+}
+
+type CongressTradeRow = {
+  id: number;
+  chamber: "house" | "senate";
+  member_name: string;
+  owner_type: "self" | "spouse" | "dependent-child";
+  ticker: string | null;
+  asset_description: string;
+  transaction_type: "buy" | "sell" | "exchange" | null;
+  transaction_date: string | null;
+  disclosure_date: string;
+  amount_range_low: number | null;
+  amount_range_high: number | null;
+  amount_range_label: string;
+  source_url: string;
+  parseable: number;
+};
+
+function toCongressTradeDto(row: CongressTradeRow) {
+  return {
+    id: row.id,
+    chamber: row.chamber,
+    memberName: row.member_name,
+    ownerType: row.owner_type,
+    ticker: row.ticker,
+    assetDescription: row.asset_description,
+    transactionType: row.transaction_type,
+    transactionDate: row.transaction_date,
+    disclosureDate: row.disclosure_date,
+    amountRangeLow: row.amount_range_low,
+    amountRangeHigh: row.amount_range_high,
+    amountRangeLabel: row.amount_range_label,
+    sourceUrl: row.source_url,
+    parseable: row.parseable === 1,
+  };
+}
+
+marketRouter.get("/congress-trades", (req, res) => {
+  try {
+    const filter = parseCongressTradesFilter(req.query as Record<string, unknown>);
+    const { sql, params } = buildCongressTradesQuery(filter);
+    const rows = db.prepare(sql).all(...params) as CongressTradeRow[];
+    res.json(rows.map(toCongressTradeDto));
   } catch (err) {
     fail(req, res, err);
   }
