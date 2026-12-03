@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cacheStore } from "./cache.js";
+import { cacheStore, type PersistedEntry } from "./cache.js";
 import {
   UNIVERSE_SCAN_CACHE_KEY,
   readLatestUniverseScan,
@@ -176,6 +176,35 @@ describe("startDailyUniverseScan after a restart", () => {
     expect(scanUniverseMock).not.toHaveBeenCalled();
   });
 
+  it("does not scan again after a real restart, when today's result only survives in the persisted cache", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-02T15:00:00Z") }); // 10:00 ET, Wed
+    const rows = new Map<string, PersistedEntry>();
+    const backend = { load: (key: string) => rows.get(key), save: (key: string, row: PersistedEntry) => void rows.set(key, row) };
+    // Each "process" gets fresh module instances (empty in-memory cache),
+    // sharing only the persistence backend -- as across a server restart.
+    async function bootProcess() {
+      vi.resetModules();
+      const cache = await import("./cache.js");
+      cache.setCachePersistence(backend);
+      return cache;
+    }
+
+    await bootProcess();
+    const before = await import("./universeScanCache.js");
+    before.writeUniverseScanSuccess([]);
+
+    const after = await bootProcess();
+    const { startDailyUniverseScan: startAfterRestart } = await import("./scheduler.js");
+    try {
+      timer = startAfterRestart(60_000);
+      await vi.advanceTimersByTimeAsync(61_000);
+    } finally {
+      after.setCachePersistence(null);
+    }
+
+    expect(scanUniverseMock).not.toHaveBeenCalled();
+  });
+
   it("does not scan again when today's scan succeeded late in the ET day (after 19:00 ET, already the next UTC day)", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-03T00:30:00Z") }); // 19:30 ET, Wed Dec 2
     writeUniverseScanSuccess([]);
@@ -188,7 +217,7 @@ describe("startDailyUniverseScan after a restart", () => {
 
   it("scans once when the cached scan is from a previous ET day", async () => {
     // 20:00 ET Tue Dec 1 is already Dec 2 in UTC -- must still count as yesterday.
-    vi.useFakeTimers({ now: new Date("2026-12-02T01:00:00Z") });
+    vi.useFakeTimers({ now: new Date("2026-12-02T01:00:00Z") }); // 20:00 ET, Tue Dec 1
     writeUniverseScanSuccess([]);
     vi.setSystemTime(new Date("2026-12-02T15:00:00Z")); // 10:00 ET, Wed
 
