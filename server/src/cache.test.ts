@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { cached, cacheGet, cacheSet, staleGet, staleSet } from "./cache.js";
+import { cached, cacheDeletePrefix, cacheGet, cacheSet, staleGet, staleSet } from "./cache.js";
 
 describe("cache", () => {
   it("stores and retrieves values within TTL", () => {
@@ -11,6 +11,16 @@ describe("cache", () => {
     cacheSet("k2", "x", 1);
     await new Promise((r) => setTimeout(r, 10));
     expect(cacheGet("k2")).toBeUndefined();
+  });
+
+  it("cacheDeletePrefix evicts every key starting with the prefix, leaving others untouched", () => {
+    cacheSet("plugin:a:one", 1, 60_000);
+    cacheSet("plugin:a:two", 2, 60_000);
+    cacheSet("plugin:b:one", 3, 60_000);
+    cacheDeletePrefix("plugin:a:");
+    expect(cacheGet("plugin:a:one")).toBeUndefined();
+    expect(cacheGet("plugin:a:two")).toBeUndefined();
+    expect(cacheGet("plugin:b:one")).toBe(3);
   });
 
   it("serves stale data when the loader fails after a prior success", async () => {

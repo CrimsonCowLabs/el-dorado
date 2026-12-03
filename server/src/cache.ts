@@ -161,6 +161,21 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
   return p;
 }
 
+/**
+ * Evicts every fresh-tier entry whose key starts with `prefix`. Used by the plugin
+ * hosted-API client (ADR-0008, #146) to purge a whole plugin's cache on a 401/403
+ * without tracking which paths it has cached: every key it writes shares one
+ * `license-proxy:<pluginId>:` prefix, so one call here clears all of them. Only the
+ * fresh tier is touched -- callers that need "never serve a stale value after a
+ * lapsed key" (this one does) must not have written to the stale tier in the first
+ * place, rather than rely on this to clean it up too.
+ */
+export function cacheDeletePrefix(prefix: string): void {
+  for (const key of store.keys()) {
+    if (key.startsWith(prefix)) store.delete(key);
+  }
+}
+
 export function cacheStore(key: string, value: unknown, ttlMs: number): void {
   cacheSet(key, value, ttlMs);
   staleSetMemory(key, value);

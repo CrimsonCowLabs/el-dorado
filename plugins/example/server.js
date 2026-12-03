@@ -3,10 +3,46 @@
 // server can import it as-is, in dev and from the compiled dist/, with no build step.
 //
 // Registers:
+//   - the AI tool `example_market_proverb` -- a free feature: always answered locally, no
+//     license key or network call involved, unaffected by anything below.
 //   - GET /api/plugins/example/proverb[?topic=risk|trend|patience|crowd]  (behind the API key)
-//   - the AI tool `example_market_proverb`
+//     -- the "premium" half of this plugin (ADR-0008, #146): proxied through the core's
+//     hosted-API client to this plugin's own hosted API (a stub, see hostedApiStub.js, so
+//     the whole path demonstrates without a real external service) instead of answered
+//     locally, to show the License Key proxy end-to-end: key attached, cached briefly,
+//     purged on 401/403, every failure classified into one reason for the widget, and a
+//     Deprecation response header surfaced as a notice.
 import express from "express";
 import { TOPICS, pickProverb } from "./proverbs.js";
+
+/** @typedef {{ topic: string; proverb: string; servedAt: string }} HostedProverb */
+
+// No EXAMPLE_PLUGIN_HOSTED_BASE_URL set means no real (or stub) hosted API is configured, so
+// this deliberately points at an address that can never resolve (RFC 2606's .invalid TLD)
+// rather than guessing at a real-looking URL. The hosted client then reports "unreachable" --
+// itself a correct demonstration of one of the four failure states, visible with zero setup.
+// Point this at hostedApiStub.js's `baseUrl` (see that file's `node hostedApiStub.js`) to see
+// the "ok" happy path, cache hits and the deprecation notice instead.
+const HOSTED_BASE_URL = process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL ?? "https://example-plugin.hosted.invalid";
+
+/**
+ * Maps a HostedApiResult onto this route's wire response: an HTTP status plus a JSON body
+ * the widget's `State` union (web.tsx) is built to read -- `{status:"ok",...}` or
+ * `{status:<HostedApiFailureReason>}`, always with `deprecated`. No proverb data ever
+ * appears in the body on failure.
+ *
+ * @param {import("@openterminal/plugin-api").HostedApiResult<HostedProverb>} result
+ * @returns {{ httpStatus: number; body: Record<string, unknown> }}
+ */
+function toResponse(result) {
+  if (result.ok) return { httpStatus: 200, body: { status: "ok", ...result.data, deprecated: result.deprecated } };
+  // Mirrors llm/types.ts's isAuthError-driven 503-vs-502 split: invalid-key is a 401 (this
+  // specific caller's credentials were rejected), rate-limited passes through the hosted
+  // API's own 429, and missing-key/unreachable are both "this route can't serve you right
+  // now" 503s -- none of these three are about *this* request being malformed.
+  const httpStatus = { "missing-key": 503, "invalid-key": 401, "rate-limited": 429, unreachable: 503 }[result.reason];
+  return { httpStatus, body: { status: result.reason, deprecated: result.deprecated } };
+}
 
 /** @type {import("@openterminal/plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
@@ -25,9 +61,15 @@ export default function registerExamplePlugin(api) {
     run: async (args) => ({ ...pickProverb(args.topic), source: "OpenTerminal example plugin" }),
   });
 
+  const hostedClient = api.hostedApiClient(HOSTED_BASE_URL);
   const router = express.Router();
-  router.get("/proverb", (req, res) => {
-    res.json({ ...pickProverb(req.query.topic), servedAt: new Date().toISOString() });
+  router.get("/proverb", async (req, res) => {
+    const topic = typeof req.query.topic === "string" ? req.query.topic : undefined;
+    const path = topic ? `/proverb?topic=${encodeURIComponent(topic)}` : "/proverb";
+    /** @type {import("@openterminal/plugin-api").HostedApiResult<HostedProverb>} */
+    const result = await hostedClient.get(path);
+    const { httpStatus, body } = toResponse(result);
+    res.status(httpStatus).json(body);
   });
   api.registerRouter(router);
 }

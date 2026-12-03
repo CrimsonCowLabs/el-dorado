@@ -1,0 +1,104 @@
+// The hosted-API proxy client ADR-0008 promises every plugin's server routes: it attaches
+// OPENTERMINAL_LICENSE_KEY as a bearer token to calls against the plugin's own hosted base
+// URL, caches successful responses briefly, purges that plugin's whole cache immediately on
+// a 401/403 (a lapsed subscription must lose access right away, never serve stale premium
+// data from cache), and classifies every failure into one of four reasons a widget can show
+// as "unavailable: <reason>".
+//
+// Deliberately contains no licensing/entitlement logic (ADR-0008's Plugin API must stay
+// generic): this module never decides whether a key is "allowed" anything -- it only
+// forwards it and reports what the hosted API said. The hosted API is what accepts or
+// rejects.
+import type { HostedApiClient, HostedApiResult } from "@openterminal/plugin-api";
+import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache.js";
+
+// Same env-var convention as every server/src/providers/*.ts module: read at module scope
+// once, default 9000ms, so one slow/hanging plugin call can't block the request indefinitely.
+const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
+
+// "A few hours, not days" per ADR-0008: long enough that a widget's ordinary repeat views
+// within a session are cache hits (the acceptance criterion this exists for), short enough
+// that a plugin's hosted data doesn't go stale for very long.
+export const HOSTED_API_CACHE_TTL_MS = 4 * 3_600_000;
+
+// RFC 8594's standard `Deprecation` response header. This repo had no earlier convention for
+// signaling deprecation (see AGENTS.md research notes for #146); this is the one this client
+// recognizes. Its value isn't inspected -- presence alone means "please update the plugin".
+const DEPRECATION_HEADER = "deprecation";
+
+// HostedApiFailureReason/HostedApiResult/HostedApiClient are the public types, declared once
+// in @openterminal/plugin-api (the Plugin API surface a plugin builds against) and imported
+// here rather than redeclared, so the real client below and the type a plugin's server entry
+// sees can never drift apart.
+
+/** Reads the license key fresh on every call (mirrors providers/finnhubNews.ts's
+ * requireApiKey) rather than once at module scope, so a key set or cleared after the
+ * process started (e.g. in tests) takes effect immediately. */
+function readLicenseKey(): string | null {
+  return process.env.OPENTERMINAL_LICENSE_KEY || null;
+}
+
+/** Builds a hosted-API client for one plugin. `pluginId` scopes this client's cache keys
+ * (and so its purge-on-401/403) to this plugin only; `baseUrl` is the plugin's own hosted
+ * base URL (ADR-0008 says nothing about where a plugin's base URL is configured -- that's
+ * left to the plugin's own server entry). */
+export function createHostedApiClient(pluginId: string, baseUrl: string): HostedApiClient {
+  const cachePrefix = `license-proxy:${pluginId}:`;
+  const cacheKeyFor = (path: string) => `${cachePrefix}${path}`;
+
+  return {
+    async get<T>(path: string): Promise<HostedApiResult<T>> {
+      // Checked before the cache, not after: if the key has gone missing since an earlier
+      // successful call cached a value, that cached value must stop being served too --
+      // same "lose access immediately" requirement the 401/403 purge exists for below.
+      const key = readLicenseKey();
+      if (!key) return { ok: false, reason: "missing-key", deprecated: false };
+
+      const cacheKey = cacheKeyFor(path);
+      const hit = cacheGet<{ data: T; deprecated: boolean }>(cacheKey);
+      if (hit) return { ok: true, data: hit.data, deprecated: hit.deprecated };
+
+      let res: Response;
+      try {
+        res = await fetch(`${baseUrl}${path}`, {
+          headers: { Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+      } catch {
+        // Network error, DNS failure, timeout, connection refused -- the hosted API never
+        // answered at all. Never logs `err` here: it could embed the URL we just sent the
+        // key to, and nothing about this failure needs it.
+        return { ok: false, reason: "unreachable", deprecated: false };
+      }
+
+      const deprecated = res.headers.has(DEPRECATION_HEADER);
+
+      if (res.status === 401 || res.status === 403) {
+        // A lapsed/revoked key: evict every path this client has ever cached for this
+        // plugin, not just this one, so the whole plugin loses cached access at once.
+        cacheDeletePrefix(cachePrefix);
+        return { ok: false, reason: "invalid-key", deprecated };
+      }
+      if (res.status === 429) {
+        return { ok: false, reason: "rate-limited", deprecated };
+      }
+      if (!res.ok) {
+        return { ok: false, reason: "unreachable", deprecated };
+      }
+
+      let data: T;
+      try {
+        data = (await res.json()) as T;
+      } catch {
+        // A 2xx with an empty or non-JSON body -- a misconfigured hosted API, or a CDN/proxy
+        // error page served with the wrong status. Same bucket as any other "this hosted API
+        // didn't behave" failure, and just as important to catch here: this client's one
+        // promise is that it never throws, and plugins/example/server.js's route (like any
+        // plugin route) awaits this with no try/catch of its own, trusting that promise.
+        return { ok: false, reason: "unreachable", deprecated };
+      }
+      cacheSet(cacheKey, { data, deprecated }, HOSTED_API_CACHE_TTL_MS);
+      return { ok: true, data, deprecated };
+    },
+  };
+}
