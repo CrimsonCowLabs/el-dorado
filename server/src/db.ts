@@ -141,6 +141,36 @@ CREATE TABLE IF NOT EXISTS brokerage_links (
   account_id_key TEXT,
   updated_at TEXT NOT NULL
 );
+-- A Congress Trade (issue #111): one normalized trade line disclosed in a House or
+-- Senate Periodic Transaction Report, as produced by providers/houseClerk.ts's
+-- houseTrades() or providers/senateefd.ts's fetchRecentSenatePtrTrades()/
+-- fetchSenatePtrTradesSince(). transaction_type/transaction_date/amount_range_low/
+-- amount_range_high are nullable -- see congressTradesIngest.ts's top comment for why
+-- the two scanners' copies of NormalizedCongressTrade disagree on this and which one
+-- this table follows. dedup_key is the composite natural key documented in
+-- congressTradesIngest.ts (a single filing/PTR discloses multiple trade rows, so
+-- source_url alone can't be unique) -- its UNIQUE constraint is what makes
+-- re-ingesting an already-stored filing a no-op INSERT OR IGNORE rather than a
+-- duplicate row.
+CREATE TABLE IF NOT EXISTS congress_trades (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dedup_key TEXT NOT NULL UNIQUE,
+  chamber TEXT NOT NULL CHECK (chamber IN ('house','senate')),
+  member_name TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('self','spouse','dependent-child')),
+  ticker TEXT,
+  asset_description TEXT NOT NULL,
+  transaction_type TEXT CHECK (transaction_type IS NULL OR transaction_type IN ('buy','sell','exchange')),
+  transaction_date TEXT,
+  disclosure_date TEXT NOT NULL,
+  amount_range_low REAL,
+  amount_range_high REAL,
+  amount_range_label TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  parseable INTEGER NOT NULL CHECK (parseable IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS congress_trades_source_url_idx ON congress_trades(source_url);
 `);
 
 // Migration for a pre-#85 audit_log table: its event_type CHECK constraint predates the
