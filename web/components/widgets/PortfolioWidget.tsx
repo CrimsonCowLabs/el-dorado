@@ -85,6 +85,7 @@ type ReconcilePositionResult = {
   configured: boolean;
   status: "not_connected" | "pending" | "connected" | "expired";
   matches?: boolean;
+  truncated?: boolean;
 };
 
 const emptyForm = {
@@ -143,6 +144,18 @@ function EtradeReconcileFlag({ reconcile }: { reconcile: { isLoading: boolean; i
     );
   }
   if (result.matches) return null;
+  // A truncated fetch (the linked account has more pages of positions than the server
+  // fetches) means a missing leg might just be on a page that was never fetched, not
+  // actually gone -- showing the full mismatch flag here would be a false alarm this
+  // app has no way to rule out, so it's downgraded to the same quiet skip styling.
+  if (result.truncated) {
+    return (
+      <span className="dim" title="E*TRADE reconciliation inconclusive: this account has more positions than could be fetched.">
+        {" "}
+        (E*TRADE check inconclusive)
+      </span>
+    );
+  }
   return (
     <div className="down">doesn&apos;t match E*TRADE — check for a manual close/assignment/expiration</div>
   );
@@ -263,7 +276,11 @@ export default function PortfolioWidget() {
         apiGet<ReconcilePositionResult>(
           `/api/brokerage/etrade/reconcile-position?symbol=${encodeURIComponent(p.symbol)}&expiration=${encodeURIComponent(p.expiration as string)}&shortStrike=${p.shortStrike}&longStrike=${p.longStrike}&optionType=${encodeURIComponent(p.optionType ?? "")}`
         ),
-      enabled: !!pid,
+      // p.optionType is typed CALL | PUT | null -- a null here would always 400 server-side
+      // (optionType is a required param), surfacing as the alarming-looking "(E*TRADE check
+      // unavailable)" error state rather than the quiet "skipped" one. Disabling the query
+      // entirely for that case keeps it in the same quiet-skip bucket as not_connected/pending.
+      enabled: !!pid && p.optionType !== null,
       refetchInterval: 30_000,
     })),
   });

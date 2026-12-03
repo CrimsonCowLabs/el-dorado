@@ -215,10 +215,14 @@ function toExpirationDate(product: any): string | undefined {
 
 function toEtradePosition(raw: any): EtradePosition {
   const product = raw?.Product;
-  const symbol =
+  // Uppercased so a strict string comparison against this app's own (always-uppercase,
+  // per routes/etrade.ts's /reconcile-position) symbols can't miss a match purely over
+  // casing, however unlikely E*TRADE is to actually send lowercase.
+  const symbol = (
     (typeof product?.symbol === "string" && product.symbol) ||
     (typeof raw?.symbolDescription === "string" && raw.symbolDescription) ||
-    "";
+    ""
+  ).toUpperCase();
   return {
     symbol,
     quantity: Number(raw?.quantity),

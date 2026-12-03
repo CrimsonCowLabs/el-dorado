@@ -12,6 +12,7 @@ import {
   revokeAccessToken,
 } from "../etrade/client.js";
 import { etDateKey } from "../scheduler.js";
+import { parseNumericQueryParam } from "../queryParsing.js";
 import { creditSpreadMatchesEtradePositions, legsForCreditSpread } from "../etrade/reconciliation.js";
 
 export const etradeRouter = Router();
@@ -215,10 +216,8 @@ etradeRouter.get("/positions", async (_req, res) => {
 etradeRouter.get("/reconcile-position", async (req, res) => {
   const symbol = typeof req.query.symbol === "string" ? req.query.symbol.toUpperCase() : null;
   const expiration = typeof req.query.expiration === "string" ? req.query.expiration : null;
-  const shortStrike =
-    typeof req.query.shortStrike === "string" && req.query.shortStrike.trim() !== "" ? Number(req.query.shortStrike) : NaN;
-  const longStrike =
-    typeof req.query.longStrike === "string" && req.query.longStrike.trim() !== "" ? Number(req.query.longStrike) : NaN;
+  const shortStrike = parseNumericQueryParam(req.query.shortStrike);
+  const longStrike = parseNumericQueryParam(req.query.longStrike);
   const optionType = req.query.optionType === "CALL" || req.query.optionType === "PUT" ? req.query.optionType : null;
 
   if (!symbol) return res.status(400).json({ error: "symbol is required" });
@@ -234,10 +233,15 @@ etradeRouter.get("/reconcile-position", async (req, res) => {
     return res.json({ configured, status: resolved.status });
   }
   try {
-    const { positions } = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
+    const { positions, truncated } = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
     const legs = legsForCreditSpread({ symbol, expiration, shortStrike, longStrike, optionType });
     const matches = creditSpreadMatchesEtradePositions(legs, positions);
-    res.json({ configured, status: "connected", matches });
+    // A truncated fetch (the account has more pages of positions than this app's cap --
+    // see getPortfolio) only undermines a "false" result: a missing leg might simply be
+    // on a page this call never fetched, not actually gone. A "true" match found within
+    // the fetched pages is trustworthy regardless. Surfaced so the UI can tell "doesn't
+    // match" apart from "couldn't fully check" instead of flagging a still-open spread.
+    res.json({ configured, status: "connected", matches, truncated });
   } catch (err) {
     if (err instanceof EtradeApiError && err.status === 401) {
       markExpiredNow.run(PROVIDER);

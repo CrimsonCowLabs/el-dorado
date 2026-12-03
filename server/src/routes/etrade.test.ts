@@ -566,7 +566,7 @@ describe("GET /reconcile-position", () => {
     await handler(reqWith(validQuery), res, () => {});
 
     expect(getPortfolioMock).toHaveBeenCalledWith("at", "ats", "abc123");
-    expect(body(res)).toEqual({ configured: true, status: "connected", matches: true });
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: true, truncated: false });
   });
 
   it("returns matches: false for a connected call where a leg is missing from E*TRADE's positions", async () => {
@@ -594,7 +594,20 @@ describe("GET /reconcile-position", () => {
 
     await handler(reqWith(validQuery), res, () => {});
 
-    expect(body(res)).toEqual({ configured: true, status: "connected", matches: false });
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: false, truncated: false });
+  });
+
+  it("passes through truncated: true from getPortfolio, so the UI can tell a mismatch apart from an inconclusive check", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockResolvedValue({ positions: [], truncated: true });
+    const handler = getHandler("/reconcile-position", "get");
+    const res = fakeRes();
+
+    await handler(reqWith(validQuery), res, () => {});
+
+    expect(body(res)).toEqual({ configured: true, status: "connected", matches: false, truncated: true });
   });
 
   it("maps a 401 EtradeApiError from getPortfolio to {configured, status: 'expired'}, and marks the local link expired", async () => {
