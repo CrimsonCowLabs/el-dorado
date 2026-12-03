@@ -2,7 +2,7 @@
 
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
-import "./builtinWidgets";
+import "./allWidgets";
 
 export default function Sidebar() {
   const addWidget = useTerminal((s) => s.addWidget);
@@ -13,7 +13,7 @@ export default function Sidebar() {
       <div className="dim px-2 py-1 text-[10px] uppercase tracking-wider border-b border-[var(--border)]">
         Add widget
       </div>
-      {/* Registration order is the menu order (see builtinWidgets). */}
+      {/* Registration order is the menu order (built-ins first, see builtinWidgets; then plugins). */}
       {listWidgets().map((def) => (
         <button
           key={def.type}

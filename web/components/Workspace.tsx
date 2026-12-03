@@ -6,7 +6,7 @@ import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { normalizeSymbol } from "../lib/symbol";
 import { useTerminal, type WidgetInstance } from "../store/terminal";
-import "./builtinWidgets";
+import "./allWidgets";
 import { getWidget } from "../lib/widgetRegistry";
 import WidgetBody, { widgetTitle } from "./WidgetBody";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";

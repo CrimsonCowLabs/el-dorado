@@ -1,0 +1,27 @@
+{
+  "name": "@openterminal/plugin-example",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Example OpenTerminal plugin: a server route, an AI tool and a widget. Not enabled by default.",
+  "license": "MIT",
+  "type": "module",
+  "openterminal": {
+    "id": "example",
+    "pluginApi": 1
+  },
+  "exports": {
+    "./server": "./server.js",
+    "./web": "./web.tsx"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@openterminal/plugin-api": "file:../../packages/plugin-api"
+  },
+  "peerDependencies": {
+    "express": "^4.21.2",
+    "react": "^19.0.0"
+  }
+}

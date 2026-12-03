@@ -15,3 +15,6 @@ data/.api-key
 
 # Persisted chat images (#30) -- user-uploaded content, never checked in
 data/images/
+
+# Plugin web entries generated from openterminal.config.json at build time (#145)
+web/generated/

@@ -12,7 +12,7 @@ export default defineConfig({
   // would otherwise require an explicit `import React from "react"` in every such file.
   esbuild: { jsx: "automatic" },
   test: {
-    include: ["lib/**/*.test.ts", "components/**/*.test.tsx"],
+    include: ["lib/**/*.test.ts", "components/**/*.test.tsx", "scripts/**/*.test.ts"],
     environment: "node",
   },
 });

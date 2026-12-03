@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { dataDir } from "./db.js";
 import { setCachePersistence } from "./cache.js";
 import { openSqliteCachePersistence } from "./cachePersistence.js";
+import { loadConfiguredServerPlugins } from "./plugins/startup.js";
+import { mountPluginRoutes } from "./plugins/mount.js";
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
 // Attached before any route runs so the first requests after boot can serve
@@ -99,6 +101,12 @@ app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)
 // live images, so normal use never approaches the cost /api/ai's limit guards against.
 app.use("/api/images", requireApiKey, imagesRouter);
+// Plugins (ADR-0008, #145): each configured plugin's server entry registers its AI tools
+// (after the built-ins) and its router, mounted at /api/plugins/<id> behind requireApiKey.
+// Loaded before listen() so the first chat request already sees every plugin tool. With no
+// plugins configured this registers and mounts nothing; a bad plugin is skipped with one
+// log line instead of stopping the server.
+mountPluginRoutes(app, (await loadConfiguredServerPlugins()).router);
 
 app.get("/api/status", (_req, res) => {
   res.json({

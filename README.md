@@ -217,6 +217,47 @@ Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports 
 
 <br/>
 
+## 🧩 Plugins
+
+A plugin is an npm package that adds widgets, AI tools and API routes without touching core files ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)). Plugins are listed in `openterminal.config.json` at the repo root:
+
+```json
+{ "plugins": ["@openterminal/plugin-example"] }
+```
+
+The list is empty by default, and with no plugins the app behaves exactly as it does without the feature. The API server reads the list at start-up. The web app reads it at build time, because Next.js compiles the UI ahead of time: `npm run dev` and `npm run build` regenerate `web/generated/webPlugins.ts` first (it's gitignored), so **restart `dev` or rebuild after changing the list**. Set `OPENTERMINAL_CONFIG` to read the config from another path.
+
+### Try the example plugin
+
+`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Set the list back to `[]` to disable it.
+
+### Writing a plugin
+
+A plugin's `package.json` declares an id and the Plugin API major version it targets, and exports a server entry and/or a web entry:
+
+```json
+{
+  "name": "openterminal-plugin-foo",
+  "type": "module",
+  "openterminal": { "id": "foo", "pluginApi": 1 },
+  "exports": { "./server": "./server.js", "./web": "./web.js" }
+}
+```
+
+- **`./server`** default-exports `(api) => void | Promise<void>`. `api.registerAiTool({ def, run })` adds an AI tool after the built-ins. `api.registerRouter(router)` mounts one Express router at `/api/plugins/<id>`, behind the same `X-Api-Key` check as the other non-public routes. Server entries are imported by Node as-is, so ship JavaScript.
+- **`./web`** default-exports `(api) => void`. `api.registerWidget(def)` adds a widget to the add-widget menu after the built-ins. `api.routePath("/x")` returns `/api/plugins/<id>/x`, which the web app proxies to your router with the API key attached.
+
+Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.0.0**. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
+
+### Plugins in Docker
+
+The stock images contain no `openterminal.config.json`, so they run with no plugins. To bake plugins in:
+
+1. Install each plugin into both images: add it to the `dependencies` of `server/package.json` and `web/package.json`. For a plugin in this repo, use a `file:` path and copy its folder in, the same way both Dockerfiles copy `packages/plugin-api`.
+2. Copy the config into both images: `COPY openterminal.config.json /openterminal.config.json`. Put it in the web image's build stage, and in the api image's final stage.
+
+<br/>
+
 ## 🧱 Tech stack
 
 | Layer | Stack |
@@ -232,6 +273,9 @@ Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports 
 ## 📁 Project structure
 
 ```
+├── openterminal.config.json # Plugins to load (empty by default; see Plugins)
+├── packages/plugin-api/     # @openterminal/plugin-api: Plugin API version + types
+├── plugins/example/         # Example plugin (not enabled by default)
 ├── server/                  # Express + TypeScript API
 │   └── src/
 │       ├── providers/       # nasdaq, tradingview, yahoo, stooq, fred, econcalendar, coingecko, binance, news

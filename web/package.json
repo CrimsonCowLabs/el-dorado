@@ -3,13 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "postinstall": "node scripts/generate-plugin-entries.mjs",
+    "predev": "node scripts/generate-plugin-entries.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/generate-plugin-entries.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "pretest": "node scripts/generate-plugin-entries.mjs",
     "test": "vitest run"
   },
   "dependencies": {
+    "@openterminal/plugin-api": "file:../packages/plugin-api",
     "@tanstack/react-query": "^5.64.1",
     "d3": "^7.9.0",
     "hls.js": "^1.6.16",
