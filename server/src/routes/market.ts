@@ -28,24 +28,20 @@ import { heldCreditSpreadPairs } from "./portfolio.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
+import { isVix, priceHistory } from "../priceHistory.js";
+
+// The today-bar and market-hours helpers moved to the price-history service
+// (issue #157); re-exported so existing importers (scheduler.ts) keep working.
+export {
+  appendTodaysBar,
+  etMinutesSinceMidnight,
+  marketLikelyOpenedToday,
+  missingTodaysBar,
+} from "../priceHistory.js";
 
 export const marketRouter = Router();
 
 const QUOTE_TTL = 1_000;
-const HISTORY_TTL = 20_000;
-// Tighter cache TTL for the 1D/5D intraday ranges (see INTRADAY_RANGES below):
-// the client polls `/history` for 1D every 8s (ChartWidget), so a 20s cache
-// TTL meant ~2 of every 3 client polls were served stale cache instead of
-// reflecting genuinely fresh upstream data. Lowering it to roughly the
-// client's poll interval makes most client refetches actually get new data.
-// This is safe without touching Yahoo's own rate-limit safeguard
-// (providers/yahoo.ts's MAX_CONCURRENT=2 + MIN_SPACING_MS=150 request
-// limiter, plus its 429 cooldown) — that limiter throttles how often the
-// server is allowed to actually call Yahoo regardless of why, so a shorter
-// cache TTL just means the server is more often *eligible* to call Yahoo
-// again for a given symbol; it never bypasses the limiter or increases the
-// *rate* of Yahoo calls beyond what the limiter already permits.
-const INTRADAY_HISTORY_TTL = 5_000;
 const NEWS_TTL = 60_000;
 
 function fail(req: any, res: any, err: unknown) {
@@ -57,10 +53,6 @@ function fail(req: any, res: any, err: unknown) {
 // ---- VIX: served from FRED (daily close), since it's an index rather than a
 // tradable stock/ETF — Nasdaq's stock API doesn't carry it, and routing it
 // through Yahoo would make it depend on Yahoo's flaky rate limits for no reason.
-
-function isVix(symbol: string): boolean {
-  return symbol.toUpperCase() === "^VIX" || symbol.toUpperCase() === "VIX";
-}
 
 async function vixQuote(): Promise<yahoo.Quote> {
   const points = await fred.series("VIXCLS", 5);
@@ -99,26 +91,6 @@ async function vixQuote(): Promise<yahoo.Quote> {
     time: null,
     source: "fred",
   };
-}
-
-const VIX_RANGE_N: Record<string, number> = {
-  "1D": 5,
-  "5D": 5,
-  "1M": 22,
-  "6M": 130,
-  YTD: 200,
-  "1Y": 252,
-  "5Y": 1260,
-  MAX: 20_000,
-};
-
-async function vixHistory(rangeKey: string): Promise<yahoo.Candle[]> {
-  const n = VIX_RANGE_N[rangeKey] ?? 130;
-  const points = await fred.series("VIXCLS", n);
-  return points.map((p) => {
-    const time = Math.floor(new Date(p.date + "T00:00:00Z").getTime() / 1000);
-    return { time, open: p.value, high: p.value, low: p.value, close: p.value, volume: 0 };
-  });
 }
 
 // ---- quotes (per-symbol cache, so overlapping widgets share one fetch) ----
@@ -320,148 +292,17 @@ marketRouter.get("/quotes", async (req, res) => {
 
 // ---- history / candles ----
 
-// Nasdaq's history endpoint has no interval parameter — it always returns
-// daily bars, for every range, and succeeds rather than throwing. For 1D/5D
-// that means "success" but the wrong resolution, so Nasdaq can't be first in
-// the fallback chain for those ranges the way it safely can for longer ones.
-const INTRADAY_RANGES = new Set(["1D", "5D"]);
-
-// Nasdaq's daily chart is also an *end-of-day* feed: it has no bar for today
-// until Nasdaq's own EOD process runs, even while the market is open and
-// Yahoo's equivalent "1d" bar is already updating live. Left alone, that
-// means 1M/6M/YTD/1Y/5Y/MAX sit a full session stale for the entire trading
-// day. Rather than fall through to Yahoo for the whole range (which would
-// shift meaningfully more load onto Yahoo's tighter rate limits every 20s,
-// all day, for every open chart), patch in a synthetic "today" bar built
-// from Nasdaq's own quote endpoint — same provider, already cheap and used
-// elsewhere (see getQuotes) — so Nasdaq stays primary for these ranges.
-//
-// Naive about market holidays/DST, same tradeoff web/lib/marketHours.ts
-// accepts for the client's freshness indicator.
-//
-// Dates are compared as UTC calendar days, not converted through ET: Nasdaq
-// (and vixHistory below) encode a daily bar's date as that day's UTC
-// midnight, so reading the UTC date back out is what actually round-trips —
-// converting through America/New_York first would shift it a day off since
-// ET is behind UTC (e.g. 2026-10-15T00:00:00Z, Nasdaq's own label for the
-// Oct 15 session, becomes Oct 14 once read in ET). `marketLikelyOpenedToday`
-// still needs a real ET wall-clock check, since that's what the trading
-// session is actually keyed to.
-function utcDateString(d: Date): string {
-  return d.toISOString().slice(0, 10); // YYYY-MM-DD
-}
-
-/** Minutes since midnight on the current ET wall-clock day (e.g. 570 = 09:30
- * ET). Extracted so callers that need an ET minutes-of-day figure (the
- * scheduler's hourly/after-close management-eval predicates, issue #94)
- * don't each reimplement this same `toLocaleString` + `getHours`/`getMinutes`
- * conversion a third time -- same small-justified-prefactor pattern as
- * creditSpreadScanner.ts's `daysToExpiration` extraction (issue #92). */
-export function etMinutesSinceMidnight(now: Date): number {
-  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-  return ny.getHours() * 60 + ny.getMinutes();
-}
-
-export function marketLikelyOpenedToday(now: Date): boolean {
-  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-  const day = ny.getDay();
-  return day >= 1 && day <= 5 && etMinutesSinceMidnight(now) >= 570; // Mon-Fri, past 09:30 ET
-}
-
-export function missingTodaysBar(candles: yahoo.Candle[], now: Date): boolean {
-  if (!marketLikelyOpenedToday(now)) return false;
-  const last = candles[candles.length - 1];
-  return !last || utcDateString(new Date(last.time * 1000)) !== utcDateString(now);
-}
-
-export async function appendTodaysBar(
-  symbol: string,
-  candles: yahoo.Candle[],
-  now: Date = new Date()
-): Promise<yahoo.Candle[]> {
-  if (!missingTodaysBar(candles, now)) return candles;
-  try {
-    const cachedQuote = cacheGet<yahoo.Quote>(`quote:${symbol}`);
-    const q = cachedQuote ?? (await nasdaq.quote(symbol));
-    if (!cachedQuote) cacheStore(`quote:${symbol}`, q, QUOTE_TTL);
-    if (q.price === null) return candles;
-    const open = q.open ?? q.previousClose ?? q.price;
-    const time = Math.floor(new Date(`${utcDateString(now)}T00:00:00Z`).getTime() / 1000);
-    return [
-      ...candles,
-      {
-        time,
-        open,
-        high: Math.max(q.high ?? q.price, open, q.price),
-        low: Math.min(q.low ?? q.price, open, q.price),
-        close: q.price,
-        volume: q.volume ?? 0,
-      },
-    ];
-  } catch {
-    return candles; // best effort — a missing "today" bar is no worse than before
-  }
-}
-
-function historyProviders(symbol: string, rangeKey: string): Array<[string, () => Promise<yahoo.Candle[]>]> {
-  const nasdaqAttempt: [string, () => Promise<yahoo.Candle[]>] = [
-    "nasdaq",
-    async () => {
-      const data = await nasdaq.history(symbol, rangeKey);
-      return INTRADAY_RANGES.has(rangeKey) ? data : appendTodaysBar(symbol, data);
-    },
-  ];
-  const yahooAttempt: [string, () => Promise<yahoo.Candle[]>] = [
-    "yahoo",
-    () => yahoo.history(symbol, yahooRange(rangeKey).range, yahooRange(rangeKey).interval),
-  ];
-  const stooqAttempt: [string, () => Promise<yahoo.Candle[]>] = ["stooq", () => stooq.history(symbol)];
-  // Key-gated and not yet proven in production, so it's a safety net behind
-  // the existing free/keyless tiers rather than ahead of them. A missing
-  // FINNHUB_API_KEY throws immediately (see finnhub.ts), which withFallback()
-  // treats the same as any other attempt failing — it just moves on.
-  const finnhubAttempt: [string, () => Promise<yahoo.Candle[]>] = [
-    "finnhub",
-    () => finnhub.history(symbol, rangeKey),
-  ];
-
-  return INTRADAY_RANGES.has(rangeKey)
-    ? [yahooAttempt, nasdaqAttempt, stooqAttempt, finnhubAttempt]
-    : [nasdaqAttempt, yahooAttempt, stooqAttempt, finnhubAttempt];
-}
-
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const rangeKey = String(req.query.range ?? "6M");
-  const ttl = INTRADAY_RANGES.has(rangeKey) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
   try {
-    const data = await cached(`history:${symbol}:${rangeKey}`, ttl, () =>
-      binance.CRYPTO_SYMBOLS.has(symbol)
-        ? binance.history(symbol, rangeKey)
-        : isVix(symbol)
-        ? vixHistory(rangeKey)
-        : withFallback(historyProviders(symbol, rangeKey))
-    );
+    const data = await priceHistory.getHistory(symbol, rangeKey);
     if (!Array.isArray(data) || data.length === 0) throw new Error("empty history from all providers");
     res.json(data);
   } catch (err) {
     fail(req, res, err);
   }
 });
-
-function yahooRange(rangeKey: string): { range: string; interval: string } {
-  const map: Record<string, { range: string; interval: string }> = {
-    "1D": { range: "1d", interval: "5m" },
-    "5D": { range: "5d", interval: "15m" },
-    "1M": { range: "1mo", interval: "1h" },
-    "6M": { range: "6mo", interval: "1d" },
-    YTD: { range: "ytd", interval: "1d" },
-    "1Y": { range: "1y", interval: "1d" },
-    "5Y": { range: "5y", interval: "1wk" },
-    MAX: { range: "max", interval: "1mo" },
-  };
-  return map[rangeKey] ?? map["6M"];
-}
 
 // ---- search ----
 
@@ -1179,11 +1020,7 @@ marketRouter.get("/earnings-history/:symbol", async (req, res) => {
     const data = await cached(`earnings-history:${symbol}`, 3_600_000, async () => {
       const [surprises, candles] = await Promise.all([
         nasdaq.earningsSurprise(symbol),
-        withFallback([
-          ["nasdaq", () => nasdaq.history(symbol, "1Y")],
-          ["yahoo", () => yahoo.history(symbol, yahooRange("1Y").range, yahooRange("1Y").interval)],
-          ["stooq", () => stooq.history(symbol)],
-        ]),
+        priceHistory.getHistory(symbol, "1Y"),
       ]);
       const sorted = [...candles].sort((a, b) => a.time - b.time);
       // Nearest trading-day close on/after a given date, and the close of the

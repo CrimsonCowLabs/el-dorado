@@ -15,6 +15,7 @@ import * as cacheModule from "../cache.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
 import * as yahooModule from "../providers/yahoo.js";
 import * as tradingviewModule from "../providers/tradingview.js";
+import { priceHistory } from "../priceHistory.js";
 import { requireApiKey } from "../auth.js";
 import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 
@@ -1329,5 +1330,30 @@ describe("GET /quotes?keyed=1", () => {
     expect(Object.keys(body).sort()).toEqual(["KEYEDALIAS", "KEYEDONE"]);
     expect(body.KEYEDALIAS.symbol).toBe("^KEYEDALIAS");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("GET /earnings-history/:symbol", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("gets its candles from the price-history service's 1Y window", async () => {
+    const day = 86_400;
+    const reported = Math.round(Date.UTC(2026, 6, 15) / 1000);
+    vi.spyOn(nasdaqModule, "earningsSurprise").mockResolvedValue([
+      { fiscalQtrEnd: "Jun 2026", dateReported: reported, eps: 1, consensusForecast: 0.9, surprisePercent: 11 },
+    ]);
+    const getHistory = vi.spyOn(priceHistory, "getHistory").mockResolvedValue([
+      { time: reported, open: 100, high: 100, low: 100, close: 100, volume: 0 },
+      { time: reported + day, open: 110, high: 110, low: 110, close: 110, volume: 0 },
+    ]);
+    const handler = getHandler("/earnings-history/:symbol");
+    const res = fakeRes();
+
+    await handler({ params: { symbol: "earnsvc" } } as unknown as Request, res, () => {});
+
+    expect(getHistory).toHaveBeenCalledWith("EARNSVC", "1Y");
+    expect(res.json).toHaveBeenCalledWith([expect.objectContaining({ dayAfterChangePercent: 10 })]);
   });
 });
