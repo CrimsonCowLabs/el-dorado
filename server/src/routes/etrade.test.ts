@@ -376,14 +376,27 @@ describe("GET /positions", () => {
       "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
     ).run();
     const positions = [{ symbol: "AAPL", quantity: 10, pricePaid: 150, marketValue: 1800, totalGain: 300, totalGainPct: 20 }];
-    getPortfolioMock.mockResolvedValue(positions);
+    getPortfolioMock.mockResolvedValue({ positions, truncated: false });
     const handler = getHandler("/positions", "get");
     const res = fakeRes();
 
     await handler({} as Request, res, () => {});
 
     expect(getPortfolioMock).toHaveBeenCalledWith("at", "ats", "abc123");
-    expect(body(res)).toEqual({ configured: true, status: "connected", accountIdKey: "abc123", positions });
+    expect(body(res)).toEqual({ configured: true, status: "connected", accountIdKey: "abc123", positions, truncated: false });
+  });
+
+  it("passes through truncated: true from getPortfolio so the UI can warn the account has more positions than were fetched", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockResolvedValue({ positions: [], truncated: true });
+    const handler = getHandler("/positions", "get");
+    const res = fakeRes();
+
+    await handler({} as Request, res, () => {});
+
+    expect(body(res)).toMatchObject({ truncated: true });
   });
 
   it("maps a 401 EtradeApiError from getPortfolio to {configured, status: 'expired'}, not a 502", async () => {
@@ -398,6 +411,21 @@ describe("GET /positions", () => {
 
     expect(res.status).not.toHaveBeenCalledWith(502);
     expect(body(res)).toEqual({ configured: true, status: "expired" });
+  });
+
+  it("marks the local link expired on a 401, so a subsequent GET /status also reports expired instead of a stale 'connected'", async () => {
+    db.prepare(
+      "INSERT INTO brokerage_links (provider, status, access_token, access_token_secret, account_id_key, updated_at) VALUES ('etrade', 'connected', 'at', 'ats', 'abc123', datetime('now'))"
+    ).run();
+    getPortfolioMock.mockRejectedValue(new EtradeApiErrorMock(401, "unauthorized"));
+    const positionsHandler = getHandler("/positions", "get");
+    await positionsHandler({} as Request, fakeRes(), () => {});
+
+    const statusHandler = getHandler("/status", "get");
+    const statusRes = fakeRes();
+    await statusHandler({} as Request, statusRes, () => {});
+
+    expect(body(statusRes)).toEqual({ configured: true, status: "expired" });
   });
 
   it("502s with an error field for any other thrown error", async () => {

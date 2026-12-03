@@ -22,8 +22,8 @@ export type EtradePosition = {
 
 // GET /api/brokerage/etrade/positions's response is a strict superset of
 // GET /api/brokerage/etrade/status's response (EtradeStatusResponse) for every
-// non-error case -- `positions` is only present when status === "connected".
-export type EtradePositionsResponse = EtradeStatusResponse & { positions?: EtradePosition[] };
+// non-error case -- `positions`/`truncated` are only present when status === "connected".
+export type EtradePositionsResponse = EtradeStatusResponse & { positions?: EtradePosition[]; truncated?: boolean };
 
 /** Read-only "Linked positions" view of the user's live E*TRADE positions (issue #4).
  * Deliberately separate from EtradeConnectionWidget -- this is its own concern with
@@ -90,38 +90,46 @@ export default function EtradePositionsWidget() {
       )}
 
       {view.kind === "connected" && (
-        <table className="w-full text-left">
-          <thead>
-            <tr className="dim">
-              <th className="pr-2">Symbol</th>
-              <th className="pr-2 text-right">Qty</th>
-              <th className="pr-2 text-right">Price Paid</th>
-              <th className="pr-2 text-right">Mkt Value</th>
-              <th className="text-right">Total Gain</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(data.positions ?? []).length === 0 && (
-              <tr>
-                <td colSpan={5} className="dim py-2">
-                  No open positions.
-                </td>
+        <>
+          {data.truncated && (
+            <div className="dim">
+              This account has more positions than could be fetched (E*TRADE reported more pages than this app's cap) —
+              the list below is incomplete.
+            </div>
+          )}
+          <table className="w-full text-left">
+            <thead>
+              <tr className="dim">
+                <th className="pr-2">Symbol</th>
+                <th className="pr-2 text-right">Qty</th>
+                <th className="pr-2 text-right">Price Paid</th>
+                <th className="pr-2 text-right">Mkt Value</th>
+                <th className="text-right">Total Gain</th>
               </tr>
-            )}
-            {(data.positions ?? []).map((p) => (
-              <tr key={p.symbol}>
-                <td className="pr-2 font-bold">{p.symbol}</td>
-                <td className="pr-2 text-right">{fmt(p.quantity, 0)}</td>
-                <td className="pr-2 text-right">{fmt(p.pricePaid)}</td>
-                <td className="pr-2 text-right">{fmt(p.marketValue)}</td>
-                <td className={`text-right ${pctClass(p.totalGain)}`}>
-                  {fmt(p.totalGain)}
-                  {p.totalGainPct !== undefined && p.totalGainPct !== null ? ` (${fmt(p.totalGainPct)}%)` : ""}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(data.positions ?? []).length === 0 && (
+                <tr>
+                  <td colSpan={5} className="dim py-2">
+                    No open positions.
+                  </td>
+                </tr>
+              )}
+              {(data.positions ?? []).map((p, i) => (
+                <tr key={`${p.symbol}-${i}`}>
+                  <td className="pr-2 font-bold">{p.symbol}</td>
+                  <td className="pr-2 text-right">{fmt(p.quantity, 0)}</td>
+                  <td className="pr-2 text-right">{fmt(p.pricePaid)}</td>
+                  <td className="pr-2 text-right">{fmt(p.marketValue)}</td>
+                  <td className={`text-right ${pctClass(p.totalGain)}`}>
+                    {fmt(p.totalGain)}
+                    {p.totalGainPct !== undefined && p.totalGainPct !== null ? ` (${fmt(p.totalGainPct)}%)` : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </div>
   );

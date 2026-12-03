@@ -197,6 +197,14 @@ function toEtradePosition(raw: any): EtradePosition {
 // fetch loop -- 10 pages * 50 is already far beyond a plausible retail account.
 const MAX_PORTFOLIO_PAGES = 10;
 
+export interface EtradePortfolio {
+  positions: EtradePosition[];
+  /** True when the account reported more pages than MAX_PORTFOLIO_PAGES let this
+   * function fetch -- callers must surface this rather than silently presenting a
+   * partial list as the complete one. */
+  truncated: boolean;
+}
+
 /** Fetches every page of the linked account's live E*TRADE positions (issue #4).
  * Read-only passthrough -- doesn't touch this app's own manual portfolios/transactions
  * tables (that's issue #5's job). */
@@ -204,10 +212,11 @@ export async function getPortfolio(
   accessToken: string,
   accessTokenSecret: string,
   accountIdKey: string
-): Promise<EtradePosition[]> {
+): Promise<EtradePortfolio> {
   const positions: EtradePosition[] = [];
   let totalPages = 1;
-  for (let pageNumber = 1; pageNumber <= totalPages && pageNumber <= MAX_PORTFOLIO_PAGES; pageNumber++) {
+  let pageNumber = 1;
+  for (; pageNumber <= totalPages && pageNumber <= MAX_PORTFOLIO_PAGES; pageNumber++) {
     const url = `${baseUrl()}/v1/accounts/${accountIdKey}/portfolio?pageNumber=${pageNumber}`;
     const res = await etradeGet(url, { token: accessToken, tokenSecret: accessTokenSecret, headers: { Accept: "application/json" } });
     const data = (await res.json()) as any;
@@ -221,5 +230,11 @@ export async function getPortfolio(
       totalPages = claimedTotalPages;
     }
   }
-  return positions;
+  const truncated = pageNumber <= totalPages;
+  if (truncated) {
+    console.warn(
+      `E*TRADE portfolio for account ${accountIdKey} reports ${totalPages} pages, more than the ${MAX_PORTFOLIO_PAGES}-page cap -- returning a truncated position list.`
+    );
+  }
+  return { positions, truncated };
 }

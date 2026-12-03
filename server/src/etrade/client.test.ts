@@ -70,11 +70,12 @@ describe("getPortfolio", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { getPortfolio } = await import("./client.js");
 
-    const positions = await getPortfolio("at", "ats", "key-1");
+    const { positions, truncated } = await getPortfolio("at", "ats", "key-1");
 
     expect(positions).toEqual([
       { symbol: "AAPL", quantity: 10, pricePaid: 150.5, marketValue: 1800, totalGain: 300, totalGainPct: 20 },
     ]);
+    expect(truncated).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -110,13 +111,14 @@ describe("getPortfolio", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { getPortfolio } = await import("./client.js");
 
-    const positions = await getPortfolio("at", "ats", "key-1");
+    const { positions, truncated } = await getPortfolio("at", "ats", "key-1");
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(positions.map((p) => p.symbol)).toEqual(["SYM1A", "SYM1B", "SYM2A", "SYM2B", "SYM3A", "SYM3B"]);
+    expect(truncated).toBe(false);
   });
 
-  it("stops after a hard cap of 10 pages even when the response always claims more pages remain", async () => {
+  it("stops after a hard cap of 10 pages and reports truncated: true when the response always claims more pages remain", async () => {
     process.env.ETRADE_CONSUMER_KEY = "ck";
     process.env.ETRADE_CONSUMER_SECRET = "cs";
     const fetchMock = vi.fn().mockResolvedValue(
@@ -132,9 +134,10 @@ describe("getPortfolio", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { getPortfolio } = await import("./client.js");
 
-    const positions = await getPortfolio("at", "ats", "key-1");
+    const { positions, truncated } = await getPortfolio("at", "ats", "key-1");
 
     expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(10);
     expect(positions.length).toBeLessThanOrEqual(10);
+    expect(truncated).toBe(true);
   });
 });

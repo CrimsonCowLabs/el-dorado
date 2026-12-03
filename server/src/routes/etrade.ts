@@ -59,6 +59,15 @@ const markConnected = db.prepare(
 
 const deleteLink = db.prepare("DELETE FROM brokerage_links WHERE provider = ?");
 
+/** A live 401 from E*TRADE proves the stored token is already dead *today* -- not just
+ * "past midnight ET" (the only case `isPastEtradeDailyExpiry` otherwise detects). Without
+ * this, the link row would keep reading status='connected' with today's `updated_at`, so
+ * GET /status (and every future GET /positions call) would keep reporting "connected"
+ * until the next ET midnight, even though this request already proved otherwise. Forcing
+ * `updated_at` to an always-past sentinel reuses the existing date-comparison expiry check
+ * instead of adding a new DB column or status value. */
+const markExpiredNow = db.prepare("UPDATE brokerage_links SET updated_at = '1970-01-01 00:00:00' WHERE provider = ?");
+
 /** `updated_at` is stored via sqlite's `datetime('now')`, which is UTC but formatted
  * as "YYYY-MM-DD HH:MM:SS" with no "T"/timezone suffix -- `new Date(...)` on that raw
  * string parses as local time in Node, not UTC, silently shifting the ET-day
@@ -172,14 +181,15 @@ etradeRouter.get("/positions", async (_req, res) => {
     return res.json({ configured, status: resolved.status });
   }
   try {
-    const positions = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
-    res.json({ configured, status: "connected", accountIdKey: resolved.accountIdKey, positions });
+    const { positions, truncated } = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
+    res.json({ configured, status: "connected", accountIdKey: resolved.accountIdKey, positions, truncated });
   } catch (err) {
     // A live 401 means E*TRADE has already killed this token (the 2-hour idle timeout,
     // most likely, since the daily midnight-ET expiry is already caught above by
     // isPastEtradeDailyExpiry) -- remap to the same "expired" status the UI already
     // knows how to show, rather than a generic failure.
     if (err instanceof EtradeApiError && err.status === 401) {
+      markExpiredNow.run(PROVIDER);
       return res.json({ configured, status: "expired" });
     }
     res.status(502).json({ error: `Failed to load E*TRADE positions: ${(err as Error).message}` });
