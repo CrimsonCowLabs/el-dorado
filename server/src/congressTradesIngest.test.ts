@@ -16,6 +16,14 @@ vi.mock("./providers/senateefd.js", async () => {
   const actual = await vi.importActual<typeof import("./providers/senateefd.js")>("./providers/senateefd.js");
   return { ...actual, fetchSenatePtrTradesSince: vi.fn() };
 });
+// bargo.ts's fetchBargoTrades is House's fallback tier (#132) -- mocked here for the
+// same reason as houseClerk.js/senateefd.js above: this file exercises the fallback
+// wiring/decision logic, not bargo.ts's own HTTP/mapping behavior (bargo.test.ts covers
+// that directly).
+vi.mock("./providers/bargo.js", async () => {
+  const actual = await vi.importActual<typeof import("./providers/bargo.js")>("./providers/bargo.js");
+  return { ...actual, fetchBargoTrades: vi.fn() };
+});
 
 // db.ts reads DATA_DIR at import time and opens a real sqlite file there, so point it
 // at a throwaway directory instead of the app's real data/ folder -- same pattern as
@@ -228,5 +236,55 @@ describe("backfillCongressTrades", () => {
     expect(second.senate.skipped).toBe(1);
     expect(second.house.every((h) => h.inserted === 0 && h.skipped === 1)).toBe(true);
     expect(allRows()).toHaveLength(2); // one House row + one Senate row, not duplicated
+  });
+});
+
+describe("houseTradesWithBargoFallback", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns the House Clerk scan's own trades, and never calls Bargo, when the scan succeeds", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { houseTradesWithBargoFallback } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockResolvedValue([HOUSE_TRADE]);
+
+    const trades = await houseTradesWithBargoFallback(2026);
+
+    expect(trades).toEqual([HOUSE_TRADE]);
+    expect(fetchBargoTrades).not.toHaveBeenCalled();
+  });
+
+  it("falls back to Bargo's House-filtered trades when the House Clerk scan fails", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { houseTradesWithBargoFallback } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockRejectedValue(new Error("house clerk 500 for 2026FD.ZIP"));
+    vi.mocked(fetchBargoTrades).mockResolvedValue([SENATE_TRADE /* chamber irrelevant for this fixture's purpose */]);
+
+    const trades = await houseTradesWithBargoFallback(2026);
+
+    expect(trades).toEqual([SENATE_TRADE]);
+    expect(fetchBargoTrades).toHaveBeenCalledWith(
+      expect.objectContaining({ chamber: "house", from: "2026-01-01", to: "2026-12-31" })
+    );
+  });
+
+  it("throws a clean, descriptive error (not a crash) when both the House Clerk scan and the Bargo fallback fail", async () => {
+    const { houseTrades } = await import("./providers/houseClerk.js");
+    const { fetchBargoTrades } = await import("./providers/bargo.js");
+    const { houseTradesWithBargoFallback } = await import("./congressTradesIngest.js");
+
+    vi.mocked(houseTrades).mockRejectedValue(new Error("house clerk 500 for 2015FD.ZIP"));
+    // Bargo's free tier only covers ~3 months, so an old backfill year comes back as a
+    // clean empty success, not a thrown error -- this must still surface as "both tiers
+    // came up empty" rather than silently returning zero trades as if that were real data.
+    vi.mocked(fetchBargoTrades).mockResolvedValue([]);
+
+    await expect(houseTradesWithBargoFallback(2015)).rejects.toThrow(/house-clerk/);
+    await expect(houseTradesWithBargoFallback(2015)).rejects.toThrow(/bargo/);
   });
 });
