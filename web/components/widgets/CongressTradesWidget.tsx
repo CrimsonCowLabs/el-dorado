@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 import { isSafeHttpUrl } from "../../lib/links";
 import { sortCongressTrades, type CongressTradeSortKey } from "../../lib/congressTrades";
+import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 
 type CongressTrade = {
   id: number;
@@ -44,7 +45,17 @@ function presetRange(preset: RangeFilter, now = new Date()): { from?: string; to
   return { from: iso(from), to: iso(now) };
 }
 
-export default function CongressTradesWidget() {
+// Issue #114: a symbol-scoped mode alongside the global feed from #113,
+// toggled the same way NewsWidget.tsx toggles between "symbol" and "global"
+// (see that file's `mode` state + useWidgetSymbol usage). Defaults to
+// "global" rather than NewsWidget's "symbol" default, since that's this
+// widget's pre-#114 behavior -- an existing dashboard with this widget
+// already saved shouldn't change what it shows on next load.
+type Mode = "symbol" | "global";
+
+export default function CongressTradesWidget({ widget }: { widget: WidgetInstance }) {
+  const symbol = useWidgetSymbol(widget);
+  const [mode, setMode] = useState<Mode>("global");
   const [chamber, setChamber] = useState<ChamberFilter>("all");
   const [type, setType] = useState<TypeFilter>("all");
   const [range, setRange] = useState<RangeFilter>("all");
@@ -53,16 +64,17 @@ export default function CongressTradesWidget() {
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
+    if (mode === "symbol") params.set("ticker", symbol);
     if (chamber !== "all") params.set("chamber", chamber);
     if (type !== "all") params.set("type", type);
     const { from, to } = presetRange(range);
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     return params.toString();
-  }, [chamber, type, range]);
+  }, [mode, symbol, chamber, type, range]);
 
   const { data = [], isLoading, error } = useQuery({
-    queryKey: ["congress-trades", query],
+    queryKey: ["congress-trades", mode, symbol, query],
     queryFn: () => apiGet<CongressTrade[]>(`/api/congress-trades${query ? `?${query}` : ""}`),
     refetchInterval: 60_000,
   });
@@ -87,6 +99,12 @@ export default function CongressTradesWidget() {
   return (
     <div>
       <div className="flex flex-wrap gap-1 p-1">
+        <button className={`term-btn ${mode === "symbol" ? "active" : ""}`} onClick={() => setMode("symbol")}>
+          {symbol}
+        </button>
+        <button className={`term-btn ${mode === "global" ? "active" : ""}`} onClick={() => setMode("global")}>
+          GLOBAL
+        </button>
         <button className={`term-btn ${chamber === "all" ? "active" : ""}`} onClick={() => setChamber("all")}>
           ALL
         </button>

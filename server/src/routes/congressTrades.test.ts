@@ -46,7 +46,19 @@ describe("parseCongressTradesFilter", () => {
       transactionType: null,
       from: null,
       to: null,
+      ticker: null,
     });
+  });
+
+  it("uppercases a ticker, matching the casing the house/senate scanners store it in", () => {
+    expect(parseCongressTradesFilter({ ticker: "aapl" }).ticker).toBe("AAPL");
+    expect(parseCongressTradesFilter({ ticker: "MSFT" }).ticker).toBe("MSFT");
+  });
+
+  it("trims whitespace and treats an empty/blank ticker as unfiltered rather than erroring", () => {
+    expect(parseCongressTradesFilter({ ticker: "  tsla  " }).ticker).toBe("TSLA");
+    expect(parseCongressTradesFilter({ ticker: "" }).ticker).toBeNull();
+    expect(parseCongressTradesFilter({ ticker: "   " }).ticker).toBeNull();
   });
 
   it("recognizes a valid chamber and lowercases it", () => {
@@ -76,7 +88,13 @@ describe("parseCongressTradesFilter", () => {
 
 describe("buildCongressTradesQuery", () => {
   it("builds an unfiltered, parameterized query when the filter is empty", () => {
-    const { sql, params } = buildCongressTradesQuery({ chamber: null, transactionType: null, from: null, to: null });
+    const { sql, params } = buildCongressTradesQuery({
+      chamber: null,
+      transactionType: null,
+      from: null,
+      to: null,
+      ticker: null,
+    });
     expect(sql).not.toContain("WHERE");
     expect(params).toEqual([]);
   });
@@ -87,14 +105,29 @@ describe("buildCongressTradesQuery", () => {
       transactionType: "buy",
       from: "2026-01-01",
       to: "2026-06-30",
+      ticker: "AAPL",
     });
     expect(sql).toContain("chamber = ?");
     expect(sql).toContain("transaction_type = ?");
     expect(sql).toContain("disclosure_date >= ?");
     expect(sql).toContain("disclosure_date <= ?");
+    expect(sql).toContain("ticker = ?");
     expect(sql).not.toContain("senate");
     expect(sql).not.toContain("2026-01-01");
-    expect(params).toEqual(["senate", "buy", "2026-01-01", "2026-06-30"]);
+    expect(sql).not.toContain("AAPL");
+    expect(params).toEqual(["senate", "buy", "2026-01-01", "2026-06-30", "AAPL"]);
+  });
+
+  it("filters on ticker alone when it's the only provided filter", () => {
+    const { sql, params } = buildCongressTradesQuery({
+      chamber: null,
+      transactionType: null,
+      from: null,
+      to: null,
+      ticker: "MSFT",
+    });
+    expect(sql).toContain("WHERE ticker = ?");
+    expect(params).toEqual(["MSFT"]);
   });
 });
 
@@ -186,5 +219,28 @@ describe("GET /congress-trades (route)", () => {
     const body = (res.json as any).mock.calls[0][0];
     expect(body).toHaveLength(1);
     expect(body[0].memberName).toBe("John Doe");
+  });
+
+  // Issue #114's symbol-scoped mode: only a row with a resolved ticker
+  // matching the active symbol should show up. The seeded batch above
+  // (house-1/AAPL, senate-1/MSFT, house-2/null-ticker) already mirrors the
+  // "mixed batch including a null-ticker row" the issue asks for -- this
+  // reuses it rather than seeding a second, separate fixture.
+  it("filters by ticker, excluding both a non-matching ticker and the null-ticker (unresolved) row", () => {
+    const req = { query: { ticker: "aapl" } } as unknown as Request;
+    const res = fakeRes();
+    getHandler("/congress-trades")(req, res, () => {});
+    const body = (res.json as any).mock.calls[0][0];
+    expect(body).toHaveLength(1);
+    expect(body[0].memberName).toBe("Jane Smith");
+    expect(body[0].ticker).toBe("AAPL");
+  });
+
+  it("returns no rows for a ticker with no resolved matches, including never matching a null-ticker row", () => {
+    const req = { query: { ticker: "GOOG" } } as unknown as Request;
+    const res = fakeRes();
+    getHandler("/congress-trades")(req, res, () => {});
+    const body = (res.json as any).mock.calls[0][0];
+    expect(body).toEqual([]);
   });
 });
