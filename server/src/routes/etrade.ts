@@ -12,6 +12,7 @@ import {
   revokeAccessToken,
 } from "../etrade/client.js";
 import { etDateKey } from "../scheduler.js";
+import { creditSpreadMatchesEtradePositions, legsForCreditSpread } from "../etrade/reconciliation.js";
 
 export const etradeRouter = Router();
 
@@ -193,6 +194,56 @@ etradeRouter.get("/positions", async (_req, res) => {
       return res.json({ configured, status: "expired" });
     }
     res.status(502).json({ error: `Failed to load E*TRADE positions: ${(err as Error).message}` });
+  }
+});
+
+/** GET /reconcile-position (issue #95): reconciliation-only check for one open Credit
+ * Spread Position -- do both Legs still appear among the linked E*TRADE account's live
+ * positions (#4)? Never used to compute credit, P&L, or the recommended action itself
+ * (those stay on OpenTerminal's own ledger, routes/portfolio.ts's evaluate-credit-spread
+ * route) -- this route only answers "does it still look like it's actually on at the
+ * broker." Lives here, not routes/portfolio.ts, to keep every "ask E*TRADE something"
+ * capability in one file (no cross-route-file import).
+ *
+ * Query params only (no request body for a GET), parsed the same manual way --
+ * including the same `.trim() !== ""` empty-string guard for numeric params -- as
+ * routes/portfolio.ts's evaluate-credit-spread route (see that route's own comment on
+ * why Number("") can't be trusted to parse as NaN). Mirrors GET /positions's exact
+ * "resolve link status, short-circuit for every non-connected case, call a live E*TRADE
+ * function when connected, remap a 401 to markExpiredNow + status: 'expired', 502 on any
+ * other failure" shape. */
+etradeRouter.get("/reconcile-position", async (req, res) => {
+  const symbol = typeof req.query.symbol === "string" ? req.query.symbol.toUpperCase() : null;
+  const expiration = typeof req.query.expiration === "string" ? req.query.expiration : null;
+  const shortStrike =
+    typeof req.query.shortStrike === "string" && req.query.shortStrike.trim() !== "" ? Number(req.query.shortStrike) : NaN;
+  const longStrike =
+    typeof req.query.longStrike === "string" && req.query.longStrike.trim() !== "" ? Number(req.query.longStrike) : NaN;
+  const optionType = req.query.optionType === "CALL" || req.query.optionType === "PUT" ? req.query.optionType : null;
+
+  if (!symbol) return res.status(400).json({ error: "symbol is required" });
+  if (!expiration) return res.status(400).json({ error: "expiration is required" });
+  if (isNaN(shortStrike)) return res.status(400).json({ error: "shortStrike is required and must be numeric" });
+  if (isNaN(longStrike)) return res.status(400).json({ error: "longStrike is required and must be numeric" });
+  if (!optionType) return res.status(400).json({ error: "optionType is required and must be exactly CALL or PUT" });
+
+  const configured = hasEtradeCredentials();
+  const link = getLink();
+  const resolved = resolveLinkStatus(link, new Date());
+  if (resolved.status !== "connected") {
+    return res.json({ configured, status: resolved.status });
+  }
+  try {
+    const { positions } = await getPortfolio(link!.access_token!, link!.access_token_secret!, resolved.accountIdKey!);
+    const legs = legsForCreditSpread({ symbol, expiration, shortStrike, longStrike, optionType });
+    const matches = creditSpreadMatchesEtradePositions(legs, positions);
+    res.json({ configured, status: "connected", matches });
+  } catch (err) {
+    if (err instanceof EtradeApiError && err.status === 401) {
+      markExpiredNow.run(PROVIDER);
+      return res.json({ configured, status: "expired" });
+    }
+    res.status(502).json({ error: `Failed to reconcile the credit spread position against E*TRADE: ${(err as Error).message}` });
   }
 });
 
