@@ -251,6 +251,9 @@ const num = (s: unknown): number | null => {
   return isFinite(n) ? n : null;
 };
 
+/** One expiry's calls and puts. */
+export type ExpiryChain = { calls: NasdaqOptionRow[]; puts: NasdaqOptionRow[] };
+
 /**
  * Every expiry's option rows for one symbol, from a single upstream response.
  * Plain JSON so it can sit in the (SQLite-persisted) cache as-is; pick one
@@ -262,7 +265,7 @@ export type OptionChainSet = {
   expirationDates: string[];
   /** The expiry selectExpiry() returns when none is requested, or the requested one isn't in `chains`. */
   defaultDate: string | null;
-  chains: Record<string, { calls: NasdaqOptionRow[]; puts: NasdaqOptionRow[] }>;
+  chains: Record<string, ExpiryChain>;
 };
 
 /**
@@ -308,7 +311,7 @@ export async function optionChainSet(symbol: string): Promise<OptionChainSet> {
  */
 export function selectExpiry(set: OptionChainSet, expiry?: string): NasdaqChain {
   const selected = expiry && Object.hasOwn(set.chains, expiry) ? expiry : set.defaultDate;
-  const chain = (selected !== null && set.chains[selected]) || { calls: [], puts: [] };
+  const chain: ExpiryChain = (selected !== null && set.chains[selected]) || { calls: [], puts: [] };
   return {
     symbol: set.symbol,
     underlyingPrice: set.underlyingPrice,

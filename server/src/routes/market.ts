@@ -527,7 +527,9 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 //
 // Cached per symbol, not per (symbol, expiry) (issue #126): Nasdaq returns every
 // expiry to +60 days in one response, so the front-month lookup and each dated
-// lookup within the TTL all select from one upstream request.
+// lookup within the TTL all select from one upstream request. The key prefix
+// differs from the old per-expiry `options:` keys on purpose: entries persisted
+// under those hold the old single-expiry shape and must never be read as a set.
 export async function getOptionChain(symbol: string, expiry?: string): Promise<nasdaq.NasdaqChain> {
   const [set, fetchedRate] = await Promise.all([
     cached(`option-chains:${symbol}`, 60_000, () =>

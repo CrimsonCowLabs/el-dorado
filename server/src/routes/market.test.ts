@@ -41,6 +41,10 @@ function getHandler(path: string) {
   return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
 }
 
+function futureDate(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 function rssXml(items: Array<{ title: string; link: string; pubDate?: string }>): string {
   const itemsXml = items
     .map(
@@ -411,10 +415,6 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
     vi.restoreAllMocks();
   });
 
-  function futureDate(days: number): string {
-    return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-  }
-
   // Each row carries its own impliedVolatility, so annotateChainWithDelta (run
   // by getOptionChain) derives delta from (strike, vol, time) via Black-Scholes
   // rather than solving it from price -- which frees bid/ask here to be chosen
@@ -756,10 +756,6 @@ describe("option-chain fetching (issue #126: one Nasdaq request per ticker)", ()
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-
-  function futureDate(days: number): string {
-    return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-  }
 
   // A front-month expiry outside the 30-45 DTE window plus three inside it:
   // before the fix this cost one front request + one per qualifying expiry.
