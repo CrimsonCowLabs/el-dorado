@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import {
   marketRouter,
@@ -616,8 +616,17 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
 // block above needs, since the behavior under test here -- aggregation, per-ticker
 // failure isolation, and skip-set filtering -- doesn't depend on what scanOne does
 // internally. The real route (tested separately below) passes the real
-// scanSymbolForCandidates as scanOne's default.
+// scanSymbolForCandidates as scanOne's default. scanUniverse still looks up the
+// universe's earnings up front (issue #127) before calling scanOne, so that
+// lookup is stubbed here to keep these tests off the network.
 describe("scanUniverse (issue #90: bulk universe scan orchestration)", () => {
+  beforeEach(() => {
+    vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([]);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function candidate(symbol: string, expiration: string, creditToWidthRatio = 0.2): Candidate {
     return {
       symbol,
