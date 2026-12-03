@@ -55,19 +55,51 @@ export function staleGet<T>(key: string): T | undefined {
   return value;
 }
 
+// Concurrent misses for one key share a single loader call, so N open charts
+// (or overlapping widgets) polling the same symbol cost one upstream fetch.
+const inflight = new Map<string, Promise<unknown>>();
+
+// After a loader fails with no stale value to fall back on, the failure is
+// remembered for FAILURE_BACKOFF_MS: callers in that window get the same
+// error without re-running the whole provider fallback chain. Without this,
+// every client poll for a symbol the providers won't serve re-hits every
+// provider, which is the traffic that keeps them throttling us.
+export const FAILURE_BACKOFF_MS = 15_000;
+const failures = new Map<string, { err: unknown; until: number }>();
+
 export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
   const hit = cacheGet<T>(key);
   if (hit !== undefined) return hit;
-  try {
-    const value = await fn();
-    cacheSet(key, value, ttlMs);
-    staleSet(key, value);
-    return value;
-  } catch (err) {
-    const stale = staleGet<T>(key);
-    if (stale !== undefined) return stale;
-    throw err;
+  const pending = inflight.get(key);
+  if (pending) return pending as Promise<T>;
+  const failed = failures.get(key);
+  if (failed) {
+    if (Date.now() < failed.until) throw failed.err;
+    failures.delete(key);
   }
+  const p = (async () => {
+    try {
+      const value = await fn();
+      cacheSet(key, value, ttlMs);
+      staleSet(key, value);
+      return value;
+    } catch (err) {
+      const stale = staleGet<T>(key);
+      if (stale !== undefined) {
+        // Hold the last-known value as "fresh" through the backoff window so
+        // polls don't re-run the failing provider chain every TTL tick.
+        cacheSet(key, stale, Math.max(ttlMs, FAILURE_BACKOFF_MS));
+        return stale;
+      }
+      failures.set(key, { err, until: Date.now() + FAILURE_BACKOFF_MS });
+      evictLru(failures, MAX_STORE_ENTRIES);
+      throw err;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+  inflight.set(key, p);
+  return p;
 }
 
 export function cacheStore(key: string, value: unknown, ttlMs: number): void {
