@@ -14,13 +14,22 @@ const PROVIDERS: Record<string, LlmProvider> = {
   groq: groqProvider,
 };
 
+/** The LLM_PROVIDER value that turns the AI assistant off ("skip AI for now", ADR-0010). */
+export const NO_LLM_PROVIDER = "none";
+
+/** Every value LLM_PROVIDER accepts: one per LLM Provider, plus "none". */
+export const LLM_PROVIDER_CHOICES: readonly string[] = [...Object.keys(PROVIDERS), NO_LLM_PROVIDER];
+
 /** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
 export function activeProvider(): LlmProvider {
   const key = getSetting("LLM_PROVIDER");
+  if (key === NO_LLM_PROVIDER) {
+    throw new LlmConfigError("no LLM Provider is chosen (LLM_PROVIDER is \"none\"). Choose one in Settings.");
+  }
   const provider = PROVIDERS[key];
   if (!provider) {
     throw new LlmConfigError(
-      `Unrecognized LLM_PROVIDER "${key}". Expected "anthropic", "ollama-cloud", "ollama", or "groq".`
+      `Unrecognized LLM_PROVIDER "${key}". Expected one of: ${LLM_PROVIDER_CHOICES.map((c) => `"${c}"`).join(", ")}.`
     );
   }
   return provider;

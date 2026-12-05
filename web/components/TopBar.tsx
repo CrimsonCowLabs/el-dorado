@@ -33,6 +33,7 @@ function Clock({ tz, label }: { tz: string; label: string }) {
 
 export default function TopBar() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
+  const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const { data: status } = useQuery({
     queryKey: ["status"],
@@ -75,6 +76,16 @@ export default function TopBar() {
         {build.mismatch ? "⚠ " : ""}
         {build.label}
       </span>
+      <button
+        type="button"
+        className="dim hover:text-[var(--amber)]"
+        title="Settings"
+        aria-label="Settings"
+        data-tour="settings"
+        onClick={() => setSettingsOpen(true)}
+      >
+        ⚙
+      </button>
     </header>
   );
 }

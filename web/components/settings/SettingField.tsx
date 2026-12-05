@@ -1,0 +1,92 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { describeSetting, LLM_PROVIDER_CHOICES, SETTING_FIELDS, type SettingView } from "../../lib/settingsForm";
+
+type Props = {
+  setting: SettingView;
+  /** The unsaved edit, if any (see SettingsDraft). */
+  draft: string | null | undefined;
+  onChange: (value: string | null | undefined) => void;
+};
+
+/**
+ * One Setting's field: its label, where its value comes from, and the control. A Setting
+ * set by environment is shown but disabled. A secret's input never holds the stored value
+ * (the server never sends it): typing replaces it, and Clear removes the stored one.
+ * Reused by the Setup Wizard (#174) and the Advanced section (#173).
+ */
+export default function SettingField({ setting, draft, onChange }: Props) {
+  const meta = SETTING_FIELDS[setting.name] ?? { label: setting.name };
+  const id = `setting-${setting.name}`;
+  const locked = !setting.editable;
+
+  let controlEl: ReactNode;
+  if (setting.name === "LLM_PROVIDER" && !setting.secret) {
+    const current = draft ?? setting.value ?? "";
+    const known = LLM_PROVIDER_CHOICES.some((c) => c.id === current);
+    controlEl = (
+      <select id={id} className="w-full px-2 py-1" value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
+        {LLM_PROVIDER_CHOICES.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label}
+          </option>
+        ))}
+        {!known && <option value={current}>{current}</option>}
+      </select>
+    );
+  } else if (setting.secret) {
+    const clearing = draft === null;
+    controlEl = (
+      <div className="flex gap-2 items-center">
+        <input
+          id={id}
+          type="password"
+          autoComplete="off"
+          className="flex-1 px-2 py-1"
+          value={typeof draft === "string" ? draft : ""}
+          placeholder={locked ? "" : setting.set ? "Enter a new key to replace it" : meta.placeholder ?? "Paste the key"}
+          disabled={locked || clearing}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {!locked && setting.source === "stored" && !clearing && (
+          <button type="button" className="term-btn" onClick={() => onChange(null)}>
+            Clear
+          </button>
+        )}
+        {clearing && (
+          <button type="button" className="term-btn" onClick={() => onChange(undefined)}>
+            Undo
+          </button>
+        )}
+      </div>
+    );
+  } else {
+    controlEl = (
+      <input
+        id={id}
+        type="text"
+        className="w-full px-2 py-1"
+        value={draft ?? setting.value ?? ""}
+        placeholder={meta.placeholder}
+        disabled={locked}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex justify-between">
+        <label htmlFor={id} className="amber">
+          {meta.label}
+        </label>
+        <span className="dim">
+          {draft === null && setting.secret ? "will be cleared when you save" : describeSetting(setting)}
+        </span>
+      </div>
+      {controlEl}
+      {meta.hint && <span className="dim">{meta.hint}</span>}
+    </div>
+  );
+}

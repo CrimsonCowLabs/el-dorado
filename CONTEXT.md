@@ -21,7 +21,7 @@ A named backend for AI chat completion (`anthropic` or `ollama-cloud`), each wit
 _Avoid_: "Provider" alone — collides with the unrelated market-data providers in `server/src/providers/` (Binance, CoinGecko, Yahoo, Nasdaq, etc.), which are a different concept in a different domain.
 
 **Active Provider**:
-The single LLM Provider currently selected via the `LLM_PROVIDER` env var. Exactly one is active at a time, and there is no runtime/UI selection. It can still hand a single in-flight request off to a Fallback Provider (see below) when it rate-limits that request — that's a per-request escape hatch, not a second Active Provider or a persistent switch.
+The single LLM Provider currently selected by the `LLM_PROVIDER` Setting (the env var, or a value chosen in the Settings modal; `none` turns the AI assistant off). Exactly one is active at a time, and a change applies from the next chat request. It can still hand a single in-flight request off to a Fallback Provider (see below) when it rate-limits that request — that's a per-request escape hatch, not a second Active Provider or a persistent switch.
 _Avoid_: "Default provider" (ambiguous with the unset-env-var fallback to `anthropic`).
 
 **Fallback Provider**:

@@ -5,6 +5,7 @@ import TopBar from "./TopBar";
 import Sidebar from "./Sidebar";
 import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
+import SettingsModal from "./settings/SettingsModal";
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
 import "./allWidgets";
@@ -44,6 +45,7 @@ export default function Terminal() {
         </main>
       </div>
       <CommandPalette />
+      <SettingsModal />
     </div>
   );
 }

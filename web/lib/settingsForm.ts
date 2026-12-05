@@ -1,0 +1,127 @@
+// The Settings modal's form logic (ADR-0010, #171), kept free of React so the modal, and
+// later the Setup Wizard (#174), share one definition of which fields show and what a save
+// sends. Mirrors the server's GET/PUT /api/settings (server/src/routes/settings.ts).
+
+export type SettingSource = "env" | "stored" | "default";
+
+interface SettingViewBase {
+  name: string;
+  tier: "setup" | "advanced" | "plugins";
+  source: SettingSource;
+  /** False when the source is env: shown as "set by environment" and not editable. */
+  editable: boolean;
+}
+
+/** One Setting as the server reports it. A secret never carries its value. */
+export type SettingView =
+  | (SettingViewBase & { secret: false; value: string | null })
+  | (SettingViewBase & { secret: true; set: boolean; last4: string | null });
+
+export type SettingsResponse = { settings: SettingView[] };
+
+/** Unsaved edits by Setting name. For a secret, a string replaces it ("" leaves it alone)
+ * and null clears it; for a plain Setting, the string is the new value ("" clears it). */
+export type SettingsDraft = Record<string, string | null | undefined>;
+
+/** What PUT /api/settings takes: a value to store, or null to clear the stored one. */
+export type SettingsUpdate = Record<string, string | null>;
+
+export type LlmProviderChoice = {
+  id: string;
+  label: string;
+  /** The Setting holding this provider's key or base URL, if it needs one. */
+  connectionSetting?: string;
+};
+
+/** The Active Provider choices, in the order the select lists them. */
+export const LLM_PROVIDER_CHOICES: LlmProviderChoice[] = [
+  { id: "anthropic", label: "Anthropic", connectionSetting: "ANTHROPIC_API_KEY" },
+  { id: "ollama-cloud", label: "Ollama Cloud", connectionSetting: "OLLAMA_API_KEY" },
+  { id: "ollama", label: "Ollama (self-hosted)", connectionSetting: "OLLAMA_BASE_URL" },
+  { id: "groq", label: "Groq", connectionSetting: "GROQ_API_KEY" },
+  { id: "none", label: "None (AI off)" },
+];
+
+/** How each field is shown (label, placeholder, hint), by Setting name. */
+export const SETTING_FIELDS: Record<string, { label: string; placeholder?: string; hint?: string }> = {
+  LLM_PROVIDER: { label: "LLM Provider" },
+  ANTHROPIC_API_KEY: { label: "Anthropic API key", placeholder: "sk-ant-…" },
+  OLLAMA_API_KEY: { label: "Ollama Cloud API key" },
+  OLLAMA_BASE_URL: { label: "Ollama base URL", placeholder: "http://localhost:11434" },
+  GROQ_API_KEY: { label: "Groq API key", placeholder: "gsk_…" },
+  LLM_MODEL: { label: "Model", hint: "Leave blank for the provider's default model." },
+  FINNHUB_API_KEY: { label: "Finnhub API key", hint: "Optional. Adds Finnhub quotes and news." },
+};
+
+/** The fields shown, in order, when `provider` is the chosen Active Provider. */
+export function settingsFieldsFor(provider: string): string[] {
+  if (provider === "none") return ["LLM_PROVIDER", "FINNHUB_API_KEY"];
+  const choice = LLM_PROVIDER_CHOICES.find((c) => c.id === provider);
+  const connection = choice?.connectionSetting ? [choice.connectionSetting] : [];
+  return ["LLM_PROVIDER", ...connection, "LLM_MODEL", "FINNHUB_API_KEY"];
+}
+
+/** The Active Provider as the form shows it: the draft's choice, else the saved one. */
+export function chosenProvider(settings: SettingView[], draft: SettingsDraft): string {
+  if (draft.LLM_PROVIDER) return draft.LLM_PROVIDER;
+  const saved = settings.find((s) => s.name === "LLM_PROVIDER");
+  // The server always reports LLM_PROVIDER with its default, so this fallback is only for
+  // a response missing it.
+  return (saved && !saved.secret && saved.value) || "anthropic";
+}
+
+/** The draft after one field changes. Choosing another provider empties a saved model the
+ * user hasn't retyped, so the new provider isn't sent the old one's model id; switching
+ * back to the saved provider restores it. A model set by environment is left alone. */
+export function editDraft(
+  settings: SettingView[],
+  draft: SettingsDraft,
+  name: string,
+  value: string | null | undefined
+): SettingsDraft {
+  const next = { ...draft, [name]: value };
+  if (name !== "LLM_PROVIDER") return next;
+  const saved = settings.find((s) => s.name === "LLM_PROVIDER");
+  const model = settings.find((s) => s.name === "LLM_MODEL");
+  if (!model || !model.editable || model.secret || !model.value) return next;
+  const userTypedModel = draft.LLM_MODEL !== undefined && draft.LLM_MODEL !== "";
+  if (userTypedModel) return next;
+  const backToSaved = saved && !saved.secret && value === saved.value;
+  if (backToSaved) {
+    delete next.LLM_MODEL;
+    return next;
+  }
+  return { ...next, LLM_MODEL: "" };
+}
+
+/** The changes a save sends: only editable Settings shown for the chosen provider whose
+ * draft differs from what's stored. An edit to a field the provider hides isn't saved. */
+export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {
+  const update: SettingsUpdate = {};
+  const shown = new Set(settingsFieldsFor(chosenProvider(settings, draft)));
+  for (const setting of settings) {
+    if (!setting.editable || !shown.has(setting.name) || !(setting.name in draft)) continue;
+    const edit = draft[setting.name];
+    if (edit === undefined) continue;
+    if (setting.secret) {
+      if (edit === null) {
+        if (setting.set) update[setting.name] = null;
+      } else if (edit.trim() !== "") {
+        update[setting.name] = edit.trim();
+      }
+      continue;
+    }
+    const next = (edit ?? "").trim();
+    if (next === (setting.value ?? "")) continue;
+    update[setting.name] = next === "" ? null : next;
+  }
+  return update;
+}
+
+/** One line on where a Setting's value comes from. Never shows a secret's value. */
+export function describeSetting(setting: SettingView): string {
+  const masked = setting.secret && setting.last4 ? ` · ••••${setting.last4}` : "";
+  if (setting.source === "env") return `set by environment${masked}`;
+  if (setting.secret) return setting.set ? `saved${masked}` : "not set";
+  return setting.source === "stored" ? "saved" : "default";
+}

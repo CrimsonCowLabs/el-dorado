@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activeProvider, chatWithFallback, fallbackProvider, LlmConfigError, resolveChatModel } from "./index.js";
+import { activeProvider, chatWithFallback, fallbackProvider, isAiAvailable, LlmConfigError, resolveChatModel } from "./index.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
 import { groqProvider } from "./groq.js";
@@ -39,6 +39,14 @@ describe("activeProvider", () => {
     expect(() => activeProvider()).toThrow(/"ollama-cloud"/);
     expect(() => activeProvider()).toThrow(/"ollama"/);
     expect(() => activeProvider()).toThrow(/"groq"/);
+    expect(() => activeProvider()).toThrow(/"none"/);
+  });
+
+  it('treats LLM_PROVIDER="none" as AI turned off: a config error pointing at Settings, and not available', () => {
+    process.env.LLM_PROVIDER = "none";
+    expect(() => activeProvider()).toThrow(LlmConfigError);
+    expect(() => activeProvider()).toThrow(/Settings/);
+    expect(isAiAvailable()).toBe(false);
   });
 });
 

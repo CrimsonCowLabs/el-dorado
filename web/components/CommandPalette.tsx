@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../lib/api";
+import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
 import { useTerminal } from "../store/terminal";
 
 type SearchResult = { symbol: string; name: string; exchange: string; type: string };
@@ -12,6 +13,7 @@ export default function CommandPalette() {
   const setOpen = useTerminal((s) => s.setCommandOpen);
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
   const addToWatchlist = useTerminal((s) => s.addToWatchlist);
+  const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -31,7 +33,11 @@ export default function CommandPalette() {
     }
   }, [open]);
 
-  useEffect(() => setSelected(0), [results.length]);
+  // Commands (e.g. Settings) come first, then symbol results; one selection runs across both.
+  const commands = matchPaletteCommands(query);
+  const total = commands.length + results.length;
+
+  useEffect(() => setSelected(0), [results.length, commands.length]);
 
   if (!open) return null;
 
@@ -39,6 +45,16 @@ export default function CommandPalette() {
     setActiveSymbol(r.symbol);
     if (watch) addToWatchlist(r.symbol);
     setOpen(false);
+  };
+
+  const run = (command: PaletteCommand) => {
+    setOpen(false);
+    if (command.id === "settings") setSettingsOpen(true);
+  };
+
+  const pickSelected = (watch: boolean) => {
+    if (selected < commands.length) run(commands[selected]);
+    else if (results[selected - commands.length]) pick(results[selected - commands.length], watch);
   };
 
   return (
@@ -56,20 +72,33 @@ export default function CommandPalette() {
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") setOpen(false);
-            if (e.key === "ArrowDown") setSelected((s) => Math.min(s + 1, results.length - 1));
+            if (e.key === "ArrowDown") setSelected((s) => Math.min(s + 1, total - 1));
             if (e.key === "ArrowUp") setSelected((s) => Math.max(s - 1, 0));
-            if (e.key === "Enter" && results[selected]) pick(results[selected], e.shiftKey);
+            if (e.key === "Enter") pickSelected(e.shiftKey);
           }}
-          placeholder="Ticker, company, ETF, crypto, index…  (Enter = load · Shift+Enter = load + watchlist)"
+          placeholder="Ticker, company, ETF, crypto, index, or Settings…  (Enter = load · Shift+Enter = load + watchlist)"
           className="w-full !border-0 !border-b !border-[var(--border)] px-3 py-2 text-[13px]"
         />
         <div className="max-h-80 overflow-auto">
+          {commands.map((c, i) => (
+            <div
+              key={c.id}
+              onClick={() => run(c)}
+              className={`px-3 py-1.5 flex gap-3 cursor-pointer ${
+                i === selected ? "bg-[#1f1a10] text-[var(--amber)]" : "hover:bg-[#161616]"
+              }`}
+            >
+              <span className="w-24 font-bold">{c.label}</span>
+              <span className="flex-1 truncate dim">{c.hint}</span>
+              <span className="dim w-16 text-right">command</span>
+            </div>
+          ))}
           {results.map((r, i) => (
             <div
               key={r.symbol + i}
               onClick={() => pick(r)}
               className={`px-3 py-1.5 flex gap-3 cursor-pointer ${
-                i === selected ? "bg-[#1f1a10] text-[var(--amber)]" : "hover:bg-[#161616]"
+                i + commands.length === selected ? "bg-[#1f1a10] text-[var(--amber)]" : "hover:bg-[#161616]"
               }`}
             >
               <span className="w-24 font-bold">{r.symbol}</span>
@@ -78,7 +107,7 @@ export default function CommandPalette() {
               <span className="dim w-16 text-right">{r.type}</span>
             </div>
           ))}
-          {query && results.length === 0 && (
+          {query && total === 0 && (
             <div className="px-3 py-3 dim">No results for “{query}”</div>
           )}
         </div>

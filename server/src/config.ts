@@ -18,7 +18,13 @@ import type Database from "better-sqlite3";
 
 export type SettingSource = "env" | "stored" | "default";
 
+/** Where the UI offers a Setting (ADR-0010, "What the UI can change"): `setup` is the
+ * Setup Wizard and the main Settings section, `advanced` is Settings › Advanced, and
+ * `plugins` is Settings › Plugins. Env-only settings aren't Settings, so have no tier. */
+export type SettingTier = "setup" | "advanced" | "plugins";
+
 export interface SettingDefinition {
+  tier: SettingTier;
   /** The built-in default, used when neither env nor a stored value is set. */
   default?: string;
   /** API keys and the License Key: write-only through the API (ADR-0010). */
@@ -27,19 +33,19 @@ export interface SettingDefinition {
 
 /** Every UI-editable Setting, by name. The name is also its env var. */
 export const SETTINGS = {
-  LLM_PROVIDER: { default: "anthropic" },
-  LLM_MODEL: {},
-  ANTHROPIC_API_KEY: { secret: true },
-  ANTHROPIC_BASE_URL: {},
-  OLLAMA_API_KEY: { secret: true },
-  OLLAMA_BASE_URL: {},
-  OLLAMA_MODEL: {},
-  OLLAMA_VISION_MODEL: {},
-  GROQ_API_KEY: { secret: true },
-  GROQ_VISION_MODEL: {},
-  FALLBACK_LLM_PROVIDER: {},
-  FINNHUB_API_KEY: { secret: true },
-  OPENTERMINAL_LICENSE_KEY: { secret: true },
+  LLM_PROVIDER: { tier: "setup", default: "anthropic" },
+  LLM_MODEL: { tier: "setup" },
+  ANTHROPIC_API_KEY: { tier: "setup", secret: true },
+  ANTHROPIC_BASE_URL: { tier: "advanced" },
+  OLLAMA_API_KEY: { tier: "setup", secret: true },
+  OLLAMA_BASE_URL: { tier: "setup" },
+  OLLAMA_MODEL: { tier: "advanced" },
+  OLLAMA_VISION_MODEL: { tier: "advanced" },
+  GROQ_API_KEY: { tier: "setup", secret: true },
+  GROQ_VISION_MODEL: { tier: "advanced" },
+  FALLBACK_LLM_PROVIDER: { tier: "advanced" },
+  FINNHUB_API_KEY: { tier: "setup", secret: true },
+  OPENTERMINAL_LICENSE_KEY: { tier: "plugins", secret: true },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type SettingName = keyof typeof SETTINGS;
@@ -111,12 +117,17 @@ export function getSetting<N extends SettingName>(name: N): SettingValue<N> {
   return resolveSetting(name).value as SettingValue<N>;
 }
 
-/** Every UI-editable Setting, resolved, with whether it is a secret. */
-export function listSettings(): Array<ResolvedSetting & { secret: boolean }> {
+/** Every UI-editable Setting, resolved, with whether it is a secret and its tier. */
+export function listSettings(): Array<ResolvedSetting & { secret: boolean; tier: SettingTier }> {
   return (Object.keys(SETTINGS) as SettingName[]).map((name) => {
     const definition: SettingDefinition = SETTINGS[name];
-    return { ...resolveSetting(name), secret: definition.secret ?? false };
+    return { ...resolveSetting(name), secret: definition.secret ?? false, tier: definition.tier };
   });
+}
+
+/** Whether a name is one of the UI-editable Settings. */
+export function isSettingName(name: string): name is SettingName {
+  return Object.prototype.hasOwnProperty.call(SETTINGS, name);
 }
 
 /** Saves a stored value. An empty value clears it. It takes effect on the next read,
