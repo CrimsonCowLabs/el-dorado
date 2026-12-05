@@ -6,6 +6,8 @@ status: accepted
 
 Today every OpenTerminal setting is an environment variable. `.env.example` documents about twenty of them, and a user who wants the AI assistant has to find the right ones, put them in a file, and restart. For the people we want to reach, who are not developers, this is where they give up. It is also less reliable than the docs make it look: **nothing in the server loads `.env`**. There is no dotenv and no `--env-file`, so with `npm run dev` a `.env` file is silently ignored, and only exported shell variables count. `.env` only does anything under `docker compose`, which reads it on the host to fill in each service's `environment:` block.
 
+(Amended with #184: this paragraph describes the app when this ADR was written. Epic #169 implemented the decision below, so the Settings in the first two tiers can now be set in the UI as well as by env var, and since #183 the root `npm run dev` and `npm start` load the repo root's `.env`.)
+
 We want a first-run Setup Wizard and a Settings screen in the web UI, so that nobody needs to edit a file to configure the app. This ADR records where those settings live, how they relate to env vars, what the UI may change, how the first run is detected, how the Tour fits in, how Plugins join in, and how the License Key from ADR-0008 becomes a UI setting.
 
 ## Decision
@@ -107,7 +109,7 @@ The name stays **License Key** and the env var stays `OPENTERMINAL_LICENSE_KEY`.
 
 ## Considered options
 
-- **The wizard writes `.env`.** Rejected: under Docker the server can't reach the host's `.env`, nothing outside Docker loads `.env` at all, and rewriting a hand-edited file risks losing the user's comments and values.
+- **The wizard writes `.env`.** Rejected: under Docker the server can't reach the host's `.env`, nothing outside Docker loads `.env` at all, and rewriting a hand-edited file risks losing the user's comments and values. (Amended with #184: since #183 the root `npm run dev` and `npm start` do load `.env`. The other two reasons still hold.)
 - **Skip the wizard when env vars already configure the app.** Rejected: a marker is simpler and more predictable, and the wizard is still useful for introducing Settings and the Tour. Env-set values show as "set by environment".
 - **react-joyride for the Tour.** Rejected: it has historically been slow to support new React versions, and the web app is on React 19. **A home-made overlay** was rejected because positioning, scrolling and resize handling are fiddly to get right.
 - **Installing plugins from the UI.** Rejected for now: it needs `npm install` and a Next.js rebuild at runtime, which can't work in an immutable Docker image and reverses ADR-0008's build-time model.
@@ -121,4 +123,4 @@ The name stays **License Key** and the env var stays `OPENTERMINAL_LICENSE_KEY`.
 - New web dependency: driver.js.
 - Docs: README Quick start points to the Setup Wizard. The env-var sections move under "Configuring with environment variables (advanced)". `.env.example` explains that env vars override UI Settings. Security defaults gains the Settings line above.
 - Separately, `npm run dev` should actually load `.env` (for example with Node's `--env-file-if-exists`). When this ADR was written, a `.env` there was silently ignored, whatever this ADR decides. (Amended with #183: the root `npm run dev` and `npm start` now load the repo root's `.env` before starting the api and web, so both see it. A variable already set in the shell wins, and an empty value, in the file or the shell, counts as unset, as `${KEY:-}` does in `docker-compose.yml`. A value from `.env` is env, so Settings shows it as "set by environment". Docker is unchanged.)
-- Until this is implemented, every Setting is still env-only and `OPENTERMINAL_LICENSE_KEY` is still read from env only, as ADR-0008 describes.
+- Until this was implemented, every Setting was env-only and `OPENTERMINAL_LICENSE_KEY` was read from env only, as ADR-0008 describes. (Amended with #184: epic #169 implemented this ADR, so that is no longer the case. The Settings in the first two tiers resolve env, then stored, then default, and the License Key is set in Settings › Plugins.)
