@@ -137,7 +137,7 @@ You can paste or drag a screenshot into the AI Assistant's chat input and ask ab
 
 ### Configuring with environment variables (advanced)
 
-You don't need any environment variables: everything the Setup Wizard and Settings offer is saved on the server (in `DATA_DIR/terminal.db`) and applies with no restart (a plugin switched on or off reaches the web UI on the next page load). Environment variables are for scripted or Docker deployments, and for deployment settings the UI never offers (`DATA_DIR`, `API_HOST`, `API_KEY`, `WEB_ORIGIN`, `TRUST_PROXY`, `OPENTERMINAL_CONFIG`). [`.env.example`](.env.example) lists the main ones.
+You don't need any environment variables: everything the Setup Wizard and Settings offer is saved on the server (in `DATA_DIR/terminal.db`) and applies with no restart (a plugin switched on or off reaches the web UI on the next page load). Environment variables are for scripted or Docker deployments, and for deployment settings the UI never offers (see [Env-only settings](#env-only-settings) below). [`.env.example`](.env.example) lists every runtime one (the build-time `GIT_SHA` is under [Updating](#updating)).
 
 - **An env var always wins.** If a variable is set and not empty, it overrides the value saved in the UI, and Settings shows that field as "set by environment" and won't let you edit it there. Unset it to manage the value from the UI again.
 - **Where to set them.** `docker compose` reads a `.env` file next to `docker-compose.yml` (or your shell) and passes the variables listed in `docker-compose.yml`'s `environment:` blocks to the containers. `npm run dev` and `npm start` read a `.env` file at the repo root (copy [`.env.example`](.env.example) to start one); you can also export the variables in your shell, as in the examples below. A variable exported in the shell wins over the same one in `.env`, and an empty value (`KEY=`) counts as unset. `.env` is read once at startup, so restart after editing it. The api and the web app both see the same `.env`, so an `API_KEY` set there reaches both.
@@ -209,6 +209,45 @@ Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROV
 #### Anthropic-compatible endpoint
 
 - `ANTHROPIC_BASE_URL` (also under Settings › Advanced) — point the `anthropic` provider at an Anthropic-compatible endpoint (a self-hosted gateway, an EU-hosted relay, etc.) instead of api.anthropic.com. Pair with `LLM_MODEL` above when that endpoint serves models under different ids.
+
+#### Env-only settings
+
+These never appear in the UI. To use one under Docker that compose doesn't pass ("no" in the first table, and every variable in the other two), add it to the api service's block with a literal value (`- SEC_EDGAR_CONTACT=you@example.com`), not the `${VAR:-}` form the file uses elsewhere: some of these treat an empty value as set, so an empty `API_PORT` or scheduler delay becomes `0`. `API_PORT` and `OPENTERMINAL_CONFIG` are the exceptions: under Docker, change the published ports instead, and a plugin list is baked into the image (see [Plugins](#-plugins)). For `npm run dev` / `npm start`, put them in `.env` or export them in your shell. `FINNHUB_API_KEY` and `BARGO_API_KEY` (market data) and `OPENTERMINAL_LICENSE_KEY` and the `OPENTERMINAL_PLUGIN_<ID>_*` variables (plugins) are Settings with an env override, listed in [`.env.example`](.env.example).
+
+**Server and web app**
+
+| Env var | Read by | Default | Passed by compose |
+|---|---|---|---|
+| `DATA_DIR` | api | `data/` at the repo root | fixed to `/app/data` |
+| `API_HOST` | api | `127.0.0.1` (see [Security defaults](#security-defaults)) | fixed to `0.0.0.0` (still published on `127.0.0.1` only) |
+| `API_PORT` | api | `4000`; change `API_URL` to match | no (compose assumes `4000`) |
+| `API_KEY` | api, web | generated on first run and saved to `DATA_DIR/.api-key` | yes |
+| `WEB_ORIGIN` | api | `http://localhost:3000` | yes |
+| `TRUST_PROXY` | api | unset (only `1` turns it on; see [Security defaults](#security-defaults)) | yes |
+| `OPENTERMINAL_CONFIG` | api, web build | `openterminal.config.json` at the repo root | no |
+| `API_URL` | web | `http://localhost:4000` | fixed to `http://api:4000` |
+| `API_KEY_FILE` | web | `data/.api-key` at the repo root; set it if you moved `DATA_DIR` | fixed to `/app/data/.api-key` |
+
+**Tuning**
+
+| Env var | What it sets | Default |
+|---|---|---|
+| `PROVIDER_FETCH_TIMEOUT_MS` | How long one request to a market-data or disclosure source (or a plugin's hosted API) may take before it's abandoned, in milliseconds | `9000` |
+| `HOUSE_CLERK_FETCH_CONCURRENCY` | How many House Clerk filing PDFs are fetched at once | `5` |
+| `SCAN_SCHEDULE_DELAY_MINUTES` | Minutes after the 09:30 ET open to run the daily universe scan | `5` |
+| `MANAGEMENT_EVAL_OPEN_DELAY_MINUTES` | Minutes after the open for the first re-evaluation of open Credit Spreads | `5` |
+| `MANAGEMENT_EVAL_INTERVAL_MINUTES` | Minutes between those re-evaluations during market hours | `60` |
+| `MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES` | Minutes after the 16:00 ET close for the one extra after-close re-evaluation | `10` |
+
+**Data-source contact and user agents**
+
+| Env var | What it sets | Default |
+|---|---|---|
+| `SEC_EDGAR_CONTACT` | Contact email in the User-Agent sent to SEC EDGAR, which asks for one; set your own | `admin@example.com` |
+| `SENATE_EFD_CONTACT` | The same for the Senate's eFD portal | `SEC_EDGAR_CONTACT`, then `admin@example.com` |
+| `HOUSE_CLERK_CONTACT` | The same for the House Clerk's disclosure portal | `admin@example.com` |
+| `NASDAQ_USER_AGENT` | Pins the browser User-Agent sent to Nasdaq | unset: each server process picks one from a built-in pool and rotates when it's blocked |
+| `YAHOO_USER_AGENT` | Pins the browser User-Agent sent to Yahoo Finance | unset: same as `NASDAQ_USER_AGENT` |
 
 ### Security defaults
 
