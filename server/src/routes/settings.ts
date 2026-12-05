@@ -5,9 +5,11 @@
 //   POST /api/settings/test-connection  { LLM_PROVIDER?, LLM_MODEL?, <provider key/base URL>? }
 //        -> ConnectionTestResult (see llm/connectionTest.ts and parseConnectionTest below)
 //
-// Only the setup tier is served here for now (ADR-0010, "What the UI can change"); the
-// Advanced and Plugins sections widen SERVED_TIERS when they land. Env-only settings are
-// not Settings at all, so they can never appear or be written.
+// The setup tier (the main section and the Setup Wizard) and the advanced tier (Settings ›
+// Advanced, #173) are served here (ADR-0010, "What the UI can change"); the Plugins section
+// (#176) widens SERVED_TIERS when it lands. Each Setting reports its tier, and the UI picks
+// the section that shows it by that tier. Env-only settings are not Settings at all, so
+// they can never appear or be written.
 //
 // Secrets are write-only: a read reports whether one is set, its last 4 characters and its
 // source, never the value. A PUT replaces only the Settings it names; "" or null clears a
@@ -26,7 +28,7 @@ import {
   type SettingSource,
   type SettingTier,
 } from "../config.js";
-import { LLM_PROVIDER_CHOICES } from "../llm/index.js";
+import { FALLBACK_LLM_PROVIDER_CHOICES, LLM_PROVIDER_CHOICES } from "../llm/index.js";
 import {
   CONNECTION_CHECKS,
   TESTABLE_PROVIDERS,
@@ -35,7 +37,7 @@ import {
 } from "../llm/connectionTest.js";
 
 /** The tiers this API reads and writes. */
-const SERVED_TIERS: readonly SettingTier[] = ["setup"];
+const SERVED_TIERS: readonly SettingTier[] = ["setup", "advanced"];
 
 /** A secret shorter than this shows no characters at all, so last4 never gives most of it away. */
 const MIN_SECRET_LENGTH_FOR_LAST4 = 8;
@@ -52,12 +54,16 @@ export type SettingView =
   | (SettingViewBase & { secret: false; value: string | null })
   | (SettingViewBase & { secret: true; set: boolean; last4: string | null });
 
+/** A value check that accepts only one of `choices`. */
+const oneOf =
+  (name: SettingName, choices: readonly string[]) =>
+  (value: string): string | null =>
+    choices.includes(value) ? null : `${name} must be one of ${choices.map((c) => `"${c}"`).join(", ")}.`;
+
 /** Per-Setting value checks beyond "is a string". Returns an error message, or null. */
 const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>> = {
-  LLM_PROVIDER: (value) =>
-    LLM_PROVIDER_CHOICES.includes(value)
-      ? null
-      : `LLM_PROVIDER must be one of ${LLM_PROVIDER_CHOICES.map((c) => `"${c}"`).join(", ")}.`,
+  LLM_PROVIDER: oneOf("LLM_PROVIDER", LLM_PROVIDER_CHOICES),
+  FALLBACK_LLM_PROVIDER: oneOf("FALLBACK_LLM_PROVIDER", FALLBACK_LLM_PROVIDER_CHOICES),
 };
 
 function isServed(name: SettingName): boolean {
@@ -116,7 +122,7 @@ settingsRouter.put("/", (req, res) => {
 });
 
 /** The Settings a Test connection body may name: the provider, the model, and each LLM
- * Provider's key and base URL. */
+ * Provider's key, base URL and model override (OLLAMA_MODEL). */
 const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<string>([
   "LLM_PROVIDER",
   "LLM_MODEL",
@@ -160,6 +166,7 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
       model: valueOf("LLM_MODEL"),
       apiKey: connection.apiKey && valueOf(connection.apiKey),
       baseUrl: connection.baseUrl && valueOf(connection.baseUrl),
+      modelOverride: connection.modelOverride && valueOf(connection.modelOverride),
     },
   };
 }

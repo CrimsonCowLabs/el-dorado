@@ -173,6 +173,8 @@ export OLLAMA_MODEL=llama3.1
 npm run dev
 ```
 
+Every variable in this table can also be set in the Settings modal (gear icon in the top bar): the provider, its key or base URL and `LLM_MODEL` in the main section, and the rest under **Advanced**. An env var always wins over a value saved there, and a saved change applies to the next chat request without a restart.
+
 | Env var | Applies to | Default |
 |---|---|---|
 | `LLM_PROVIDER` | both | `anthropic` |

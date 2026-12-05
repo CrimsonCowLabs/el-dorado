@@ -20,6 +20,10 @@ export const NO_LLM_PROVIDER = "none";
 /** Every value LLM_PROVIDER accepts: one per LLM Provider, plus "none". */
 export const LLM_PROVIDER_CHOICES: readonly string[] = [...Object.keys(PROVIDERS), NO_LLM_PROVIDER];
 
+/** Every value FALLBACK_LLM_PROVIDER accepts: one per LLM Provider. No Fallback Provider is
+ * FALLBACK_LLM_PROVIDER left unset, not "none". */
+export const FALLBACK_LLM_PROVIDER_CHOICES: readonly string[] = Object.keys(PROVIDERS);
+
 /** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
 export function activeProvider(): LlmProvider {
   const key = getSetting("LLM_PROVIDER");
@@ -67,7 +71,7 @@ export function fallbackProvider(): LlmProvider | undefined {
   const provider = PROVIDERS[key];
   if (!provider) {
     throw new LlmConfigError(
-      `Unrecognized FALLBACK_LLM_PROVIDER "${key}". Expected one of: ${Object.keys(PROVIDERS).join(", ")}.`
+      `Unrecognized FALLBACK_LLM_PROVIDER "${key}". Expected one of: ${FALLBACK_LLM_PROVIDER_CHOICES.join(", ")}.`
     );
   }
   return provider;

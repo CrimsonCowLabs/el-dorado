@@ -16,6 +16,7 @@ const API_KEY = "test-api-key";
 const ORIGINAL_ENV = { ...process.env };
 let tmpDir: string;
 let mountSettingsRoutes: (typeof import("./settings.js"))["mountSettingsRoutes"];
+let aiRouter: (typeof import("./ai.js"))["aiRouter"];
 let sqlite: Database.Database;
 let app: express.Express;
 
@@ -24,6 +25,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   ({ mountSettingsRoutes } = await import("./settings.js"));
+  ({ aiRouter } = await import("./ai.js"));
 });
 
 afterAll(() => {
@@ -38,6 +40,8 @@ beforeEach(() => {
   setSettingsStore(openSettingsStore(sqlite));
   app = express();
   mountSettingsRoutes(app);
+  // The AI chat route, so a Setting saved through the API can be seen to change the next chat.
+  app.use("/api/ai", express.json({ limit: "1mb" }), aiRouter);
 });
 
 afterEach(() => {
@@ -91,7 +95,7 @@ describe("who can read and change Settings", () => {
 });
 
 describe("GET /api/settings", () => {
-  it("lists only the setup-tier Settings, never advanced, plugin or env-only ones", async () => {
+  it("lists the setup and Advanced Settings, never plugin or env-only ones", async () => {
     const res = await call("GET");
     expect(res.status).toBe(200);
     expect(res.body.settings.map((s: { name: string }) => s.name).sort()).toEqual(
@@ -103,8 +107,32 @@ describe("GET /api/settings", () => {
         "LLM_PROVIDER",
         "OLLAMA_API_KEY",
         "OLLAMA_BASE_URL",
+        "ANTHROPIC_BASE_URL",
+        "FALLBACK_LLM_PROVIDER",
+        "GROQ_VISION_MODEL",
+        "OLLAMA_MODEL",
+        "OLLAMA_VISION_MODEL",
       ].sort()
     );
+  });
+
+  it("reports each Advanced Setting's tier, and one set by environment as not editable", async () => {
+    process.env.OLLAMA_VISION_MODEL = "llava-from-env";
+    const settings = byName((await call("GET")).body);
+    expect(settings.FALLBACK_LLM_PROVIDER).toEqual({
+      name: "FALLBACK_LLM_PROVIDER",
+      tier: "advanced",
+      source: "default",
+      editable: true,
+      secret: false,
+      value: null,
+    });
+    expect(settings.OLLAMA_VISION_MODEL).toMatchObject({
+      tier: "advanced",
+      source: "env",
+      editable: false,
+      value: "llava-from-env",
+    });
   });
 
   it("reports a plain Setting's value and source", async () => {
@@ -231,17 +259,104 @@ describe("PUT /api/settings", () => {
     expect(res.text).not.toContain("sk-ant");
   });
 
-  it("refuses Settings outside the setup tier and env-only names", async () => {
-    for (const name of ["FALLBACK_LLM_PROVIDER", "OPENTERMINAL_LICENSE_KEY", "API_KEY", "DATA_DIR"]) {
+  it("refuses plugin-tier Settings and env-only names", async () => {
+    for (const name of ["OPENTERMINAL_LICENSE_KEY", "API_KEY", "DATA_DIR"]) {
       const res = await call("PUT", { [name]: "x" });
       expect(res.status, name).toBe(400);
     }
+    expect(getSetting("OPENTERMINAL_LICENSE_KEY")).toBeUndefined();
+  });
+
+  it("saves the Advanced Settings, applied on the next read with no restart", async () => {
+    const res = await call("PUT", {
+      FALLBACK_LLM_PROVIDER: "groq",
+      OLLAMA_MODEL: "gpt-oss:20b",
+      OLLAMA_VISION_MODEL: "llama3.2-vision",
+      GROQ_VISION_MODEL: "qwen/qwen3.8-27b",
+      ANTHROPIC_BASE_URL: "https://proxy.example.test",
+    });
+    expect(res.status).toBe(200);
+    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBe("groq");
+    expect(getSetting("OLLAMA_MODEL")).toBe("gpt-oss:20b");
+    expect(getSetting("OLLAMA_VISION_MODEL")).toBe("llama3.2-vision");
+    expect(getSetting("GROQ_VISION_MODEL")).toBe("qwen/qwen3.8-27b");
+    expect(getSetting("ANTHROPIC_BASE_URL")).toBe("https://proxy.example.test");
+    expect(byName(res.body).FALLBACK_LLM_PROVIDER).toMatchObject({ source: "stored", value: "groq" });
+    expect((await call("PUT", { FALLBACK_LLM_PROVIDER: null })).status).toBe(200);
     expect(getSetting("FALLBACK_LLM_PROVIDER")).toBeUndefined();
+  });
+
+  it("refuses a Fallback Provider that isn't an LLM Provider, including 'none'", async () => {
+    for (const value of ["none", "openai"]) {
+      const res = await call("PUT", { FALLBACK_LLM_PROVIDER: value });
+      expect(res.status, value).toBe(400);
+      expect(res.body.error).toMatch(/FALLBACK_LLM_PROVIDER/);
+    }
+    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBeUndefined();
+  });
+
+  it("refuses an Advanced Setting set by environment", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "ollama";
+    const res = await call("PUT", { FALLBACK_LLM_PROVIDER: "groq" });
+    expect(res.status).toBe(409);
+    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBe("ollama");
   });
 
   it("refuses a body that isn't an object of strings or nulls", async () => {
     expect((await call("PUT", ["LLM_MODEL"])).status).toBe(400);
     expect((await call("PUT", { LLM_MODEL: 42 })).status).toBe(400);
+  });
+});
+
+describe("Advanced Settings saved from the UI change the next chat", () => {
+  const IMAGE_PART = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
+  const chat = (messages: unknown[]) => callAt("/api/ai/chat", "POST", { messages });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Groq answers 429; the self-hosted Ollama at localhost:11434 answers `ollamaText`. */
+  function groqRateLimitedOllamaAnswers(ollamaText: string) {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      const rateLimited = String(url).includes("api.groq.com");
+      const body = rateLimited ? { error: { message: "rate limited" } } : { message: { content: ollamaText } };
+      return Promise.resolve({
+        ok: !rateLimited,
+        status: rateLimited ? 429 : 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("a FALLBACK_LLM_PROVIDER saved from the UI serves a request the Active Provider rate-limits", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_live_secret_WXYZ", OLLAMA_BASE_URL: "http://localhost:11434" });
+    let fetchMock = groqRateLimitedOllamaAnswers("from the fallback");
+    expect((await chat([{ role: "user", content: "hi" }])).status).toBe(502);
+
+    expect((await call("PUT", { FALLBACK_LLM_PROVIDER: "ollama" })).status).toBe(200);
+    fetchMock = groqRateLimitedOllamaAnswers("from the fallback");
+    const res = await chat([{ role: "user", content: "hi" }]);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ text: "from the fallback" });
+    const hosts = fetchMock.mock.calls.map((c) => new URL(String(c[0])).host);
+    expect(hosts).toEqual(["api.groq.com", "localhost:11434"]);
+  });
+
+  it("an OLLAMA_VISION_MODEL saved from the UI gets the image-bearing turns, and LLM_MODEL the rest", async () => {
+    await call("PUT", {
+      LLM_PROVIDER: "ollama",
+      OLLAMA_BASE_URL: "http://localhost:11434",
+      LLM_MODEL: "gpt-oss:20b",
+      OLLAMA_VISION_MODEL: "llama3.2-vision",
+    });
+    const fetchMock = groqRateLimitedOllamaAnswers("a chart");
+    expect((await chat([{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }])).status).toBe(200);
+    expect((await chat([{ role: "user", content: "hi" }])).status).toBe(200);
+    const models = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).model);
+    expect(models).toEqual(["llama3.2-vision", "gpt-oss:20b"]);
   });
 });
 
@@ -305,6 +420,25 @@ describe("POST /api/settings/test-connection", () => {
     const fetchMock = providerAnswers(200, { models: [{ name: "m:latest" }] });
     await testConnection({ LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://typed:11434", LLM_MODEL: "m" });
     expect(fetchMock.mock.calls[0][0]).toBe("http://from-env:11434/api/tags");
+  });
+
+  it("tests an unsaved OLLAMA_MODEL, which Ollama uses ahead of the Model field", async () => {
+    await call("PUT", { OLLAMA_MODEL: "saved-model" });
+    const fetchMock = providerAnswers(200, { message: { content: "" } });
+    const typed = await testConnection({ LLM_PROVIDER: "ollama-cloud", OLLAMA_API_KEY: SECRET, OLLAMA_MODEL: "typed-model" });
+    expect(typed.body).toMatchObject({ ok: true, model: "typed-model" });
+    const saved = await testConnection({ LLM_PROVIDER: "ollama-cloud", OLLAMA_API_KEY: SECRET, LLM_MODEL: "m" });
+    expect(saved.body).toMatchObject({ ok: true, model: "saved-model" });
+    const cleared = await testConnection({ LLM_PROVIDER: "ollama-cloud", OLLAMA_API_KEY: SECRET, OLLAMA_MODEL: "", LLM_MODEL: "m" });
+    expect(cleared.body).toMatchObject({ ok: true, model: "m" });
+    expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).model)).toEqual(["typed-model", "saved-model", "m"]);
+    expect(getSetting("OLLAMA_MODEL")).toBe("saved-model");
+  });
+
+  it("tests an unsaved ANTHROPIC_BASE_URL", async () => {
+    const fetchMock = providerAnswers(200, {});
+    await testConnection({ LLM_PROVIDER: "anthropic", ANTHROPIC_API_KEY: SECRET, ANTHROPIC_BASE_URL: "https://proxy.example.test" });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/^https:\/\/proxy\.example\.test\/v1\/models\//);
   });
 
   it("tests the saved Active Provider when none is sent", async () => {

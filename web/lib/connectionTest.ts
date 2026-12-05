@@ -31,13 +31,14 @@ export function canTestConnection(provider: string): boolean {
 }
 
 /** The request that tests what the form shows: the chosen provider, and the unsaved
- * edits to its key or base URL and the model. A secret left blank and any Setting set by
+ * edits to its key or base URL, the model, and the Advanced Settings its test reads
+ * (Anthropic's base URL, Ollama's model). A secret left blank and any Setting set by
  * environment are left out, so the server uses its own current value. */
 export function buildConnectionTestRequest(settings: SettingView[], draft: SettingsDraft): ConnectionTestRequest {
   const provider = chosenProvider(settings, draft);
   const request: ConnectionTestRequest = { LLM_PROVIDER: provider };
-  const connectionSetting = LLM_PROVIDER_CHOICES.find((c) => c.id === provider)?.connectionSetting;
-  const tested = new Set([connectionSetting, "LLM_MODEL"]);
+  const choice = LLM_PROVIDER_CHOICES.find((c) => c.id === provider);
+  const tested = new Set([choice?.connectionSetting, "LLM_MODEL", ...(choice?.advancedConnectionSettings ?? [])]);
   for (const setting of settings) {
     if (!tested.has(setting.name) || !setting.editable) continue;
     const edit = draft[setting.name];

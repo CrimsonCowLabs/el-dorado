@@ -17,8 +17,8 @@ const MARKET_DATA_FIELDS = new Set(["FINNHUB_API_KEY"]);
 /**
  * The Settings modal's main section (ADR-0010's setup tier): the Active Provider, that
  * provider's key or base URL, the model, and the Finnhub key. Which fields show follows the
- * provider chosen in the draft, before it's saved. Advanced (#173) and Plugins (#176)
- * become sibling sections in SettingsModal.
+ * provider chosen in the draft, before it's saved. It never shows Advanced Settings, which
+ * have their own section (AdvancedSettings) beside it in SettingsModal, as Plugins (#176) will.
  */
 export default function SettingsForm({ settings, draft, onChange, connectionTest }: Props) {
   const byName = new Map(settings.map((s) => [s.name, s]));

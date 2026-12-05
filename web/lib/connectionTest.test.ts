@@ -66,6 +66,25 @@ describe("buildConnectionTestRequest", () => {
     });
   });
 
+  it("sends the Advanced Settings the chosen provider's test reads: Anthropic's base URL, Ollama's model", () => {
+    const withAdvanced: SettingView[] = [
+      ...settings,
+      { ...plain("ANTHROPIC_BASE_URL", null), tier: "advanced" },
+      { ...plain("OLLAMA_MODEL", "saved-ollama-model"), tier: "advanced" },
+    ];
+    const draft = { ANTHROPIC_BASE_URL: " https://proxy.example.test ", OLLAMA_MODEL: "" };
+    expect(buildConnectionTestRequest(withAdvanced, draft)).toEqual({
+      LLM_PROVIDER: "anthropic",
+      ANTHROPIC_BASE_URL: "https://proxy.example.test",
+    });
+    for (const provider of ["ollama", "ollama-cloud"]) {
+      expect(buildConnectionTestRequest(withAdvanced, { ...draft, LLM_PROVIDER: provider })).toEqual({
+        LLM_PROVIDER: provider,
+        OLLAMA_MODEL: "",
+      });
+    }
+  });
+
   it("leaves out a field set by environment, which the server reads itself", () => {
     const envModel = settings.map((s) => (s.name === "LLM_MODEL" ? plain("LLM_MODEL", "env-model", "env") : s));
     expect(buildConnectionTestRequest(envModel, { LLM_MODEL: "typed" })).toEqual({ LLM_PROVIDER: "anthropic" });

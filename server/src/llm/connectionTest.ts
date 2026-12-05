@@ -11,7 +11,7 @@
 // A failed test is a warning, not a verdict: the LLM Provider may only be down for now, so
 // the caller still lets the user save. Messages never contain the key, never repeat the
 // response body (which could), and show a base URL without any credentials in it.
-import { getSetting, type SettingName } from "../config.js";
+import type { SettingName } from "../config.js";
 import { ANTHROPIC_DEFAULT_MODEL } from "./anthropic.js";
 import { GROQ_DEFAULT_MODEL } from "./groq.js";
 import { OLLAMA_DEFAULT_BASE_URL, OLLAMA_DEFAULT_MODEL } from "./ollama.js";
@@ -24,6 +24,8 @@ export interface ConnectionTestValues {
   baseUrl?: string;
   /** LLM_MODEL. Blank means the LLM Provider's default model. */
   model?: string;
+  /** The LLM Provider's own model Setting, which wins over `model` (OLLAMA_MODEL for Ollama). */
+  modelOverride?: string;
 }
 
 export type ConnectionTestFailure =
@@ -50,19 +52,21 @@ type Verdict = "found" | "unknown-model" | "wrong-api" | string[];
 /** Everything Test connection knows about one LLM Provider. */
 interface ProviderCheck {
   label: string;
-  /** The Settings holding its key and base URL, which the route resolves. */
-  settings: { apiKey?: SettingName; baseUrl?: SettingName };
+  /** The Settings holding its key, base URL and model override, which the route resolves. */
+  settings: { apiKey?: SettingName; baseUrl?: SettingName; modelOverride?: SettingName };
   /** The base URL to use when none is set; undefined means one is required. */
   defaultBaseUrl?: string;
-  /** The model a chat request would use, mirroring the LLM Provider's own chat(). */
+  /** The model a chat request would use when no model override is set, mirroring the LLM
+   * Provider's own chat(). */
   model(given: string | undefined): string;
   probe(base: string, apiKey: string, model: string): Probe;
   /** Reads a 2xx or 404 answer. 401/403, other errors and network failures are handled alike for all. */
   verdict(res: Response, model: string): Promise<Verdict>;
 }
 
-/** Ollama checks OLLAMA_MODEL ahead of LLM_MODEL (see ollama.ts), so the test does too. */
-const ollamaModel = (given: string | undefined) => getSetting("OLLAMA_MODEL") || given || OLLAMA_DEFAULT_MODEL;
+/** Ollama checks OLLAMA_MODEL ahead of LLM_MODEL (see ollama.ts), so the test does too: both
+ * Ollama checks name it as their model override. */
+const ollamaModel = (given: string | undefined) => given || OLLAMA_DEFAULT_MODEL;
 
 const ollamaChatProbe = (base: string, apiKey: string, model: string): Probe => ({
   url: `${base}/api/chat`,
@@ -107,7 +111,7 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
   },
   "ollama-cloud": {
     label: "Ollama Cloud",
-    settings: { apiKey: "OLLAMA_API_KEY", baseUrl: "OLLAMA_BASE_URL" },
+    settings: { apiKey: "OLLAMA_API_KEY", baseUrl: "OLLAMA_BASE_URL", modelOverride: "OLLAMA_MODEL" },
     defaultBaseUrl: OLLAMA_DEFAULT_BASE_URL,
     model: ollamaModel,
     probe: ollamaChatProbe,
@@ -120,7 +124,7 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
   },
   ollama: {
     label: "the Ollama server",
-    settings: { baseUrl: "OLLAMA_BASE_URL" },
+    settings: { baseUrl: "OLLAMA_BASE_URL", modelOverride: "OLLAMA_MODEL" },
     model: ollamaModel,
     probe: (base) => ({ url: `${base}/api/tags`, init: { method: "GET", headers: {} } }),
     verdict: async (res, model) => {
@@ -142,7 +146,7 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
   if (!check) throw new Error(`Can't test LLM Provider "${values.provider}".`);
   const apiKey = values.apiKey?.trim() || "";
   const given = values.model?.trim() || undefined;
-  const model = check.model(given);
+  const model = (check.settings.modelOverride && values.modelOverride?.trim()) || check.model(given);
 
   if (check.settings.apiKey && !apiKey) {
     return fail("missing-key", `Enter an API key for ${check.label} to test the connection.`);

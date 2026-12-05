@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import AdvancedSettings from "./AdvancedSettings";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
@@ -16,8 +17,10 @@ const SETTINGS_QUERY_KEY = ["settings"];
  * The Settings modal (ADR-0010), opened from the TopBar's gear and the Command Palette's
  * "Settings" command. It loads GET /api/settings, keeps unsaved edits in a draft, and saves
  * only what changed with PUT /api/settings; the server applies it on the next request, so
- * there's nothing to restart. Later sections (Advanced #173, Plugins #176) sit beside
- * SettingsForm in the body.
+ * there's nothing to restart. Its sections sit one after another in the body and share the
+ * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
+ * reuses), then AdvancedSettings (the advanced tier). Plugins (#176) is the next sibling;
+ * buildSettingsUpdate must save its fields too.
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -62,6 +65,8 @@ export default function SettingsModal() {
   if (!open) return null;
 
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
+  const onChange = (name: string, value: string | null | undefined) =>
+    setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
   const dirty = Object.keys(update).length > 0;
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
   const testWarning = connectionSaveWarning(connectionTest.result);
@@ -92,12 +97,15 @@ export default function SettingsModal() {
             {isLoading && <div className="dim">Loading settings…</div>}
             {error && <div className="down">Couldn't load settings: {(error as Error).message}</div>}
             {data && (
-              <SettingsForm
-                settings={data.settings}
-                draft={draft}
-                onChange={(name, value) => setDraft((d) => editDraft(data.settings, d, name, value))}
-                connectionTest={<TestConnection test={connectionTest} />}
-              />
+              <>
+                <SettingsForm
+                  settings={data.settings}
+                  draft={draft}
+                  onChange={onChange}
+                  connectionTest={<TestConnection test={connectionTest} />}
+                />
+                <AdvancedSettings settings={data.settings} draft={draft} onChange={onChange} />
+              </>
             )}
           </div>
           <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">

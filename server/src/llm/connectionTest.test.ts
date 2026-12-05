@@ -126,9 +126,13 @@ describe("ollama-cloud", () => {
   });
 
   it("prefers OLLAMA_MODEL over the given model, as chat does, and says so", async () => {
-    process.env.OLLAMA_MODEL = "ollama-specific";
     const fetchMock = respond(200, { message: { content: "" } });
-    const result = await testLlmConnection({ provider: "ollama-cloud", apiKey: SECRET, model: "other" });
+    const result = await testLlmConnection({
+      provider: "ollama-cloud",
+      apiKey: SECRET,
+      model: "other",
+      modelOverride: "ollama-specific",
+    });
     expect(result).toMatchObject({ ok: true, model: "ollama-specific" });
     expect(result.message).toContain("OLLAMA_MODEL");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("ollama-specific");

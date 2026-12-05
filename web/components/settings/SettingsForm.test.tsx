@@ -14,6 +14,7 @@ const settings: SettingView[] = [
   { name: "OLLAMA_BASE_URL", tier: "setup", source: "default", editable: true, secret: false, value: null },
   { name: "GROQ_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
   { name: "FINNHUB_API_KEY", tier: "setup", source: "default", editable: true, secret: true, set: false, last4: null },
+  { name: "OLLAMA_VISION_MODEL", tier: "advanced", source: "stored", editable: true, secret: false, value: "llava" },
 ];
 
 const render = (draft = {}) =>
@@ -64,6 +65,12 @@ describe("SettingsForm", () => {
   it("shows that a stored secret will be cleared on save", () => {
     const html = render({ LLM_PROVIDER: "groq", GROQ_API_KEY: null });
     expect(html).toContain("cleared when you save");
+  });
+
+  it("leaves Advanced Settings to the Advanced section, so the Setup Wizard never shows them", () => {
+    for (const provider of ["anthropic", "ollama-cloud", "ollama", "groq", "none"]) {
+      expect(render({ LLM_PROVIDER: provider })).not.toContain("setting-OLLAMA_VISION_MODEL");
+    }
   });
 
   it("always shows the Finnhub key, even with AI off", () => {

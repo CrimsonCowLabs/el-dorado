@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { describeSetting, LLM_PROVIDER_CHOICES, SETTING_FIELDS, type SettingView } from "../../lib/settingsForm";
+import { describeSetting, SETTING_FIELDS, type SettingView } from "../../lib/settingsForm";
 
 type Props = {
   setting: SettingView;
@@ -14,7 +14,8 @@ type Props = {
  * One Setting's field: its label, where its value comes from, and the control. A Setting
  * set by environment is shown but disabled. A secret's input never holds the stored value
  * (the server never sends it): typing replaces it, and Clear removes the stored one.
- * Reused by the Setup Wizard (#174) and the Advanced section (#173).
+ * Used by the main section, the Advanced section, and the Setup Wizard (#174). A field
+ * with `choices` in SETTING_FIELDS is a select.
  */
 export default function SettingField({ setting, draft, onChange }: Props) {
   const meta = SETTING_FIELDS[setting.name] ?? { label: setting.name };
@@ -22,12 +23,12 @@ export default function SettingField({ setting, draft, onChange }: Props) {
   const locked = !setting.editable;
 
   let controlEl: ReactNode;
-  if (setting.name === "LLM_PROVIDER" && !setting.secret) {
+  if (meta.choices && !setting.secret) {
     const current = draft ?? setting.value ?? "";
-    const known = LLM_PROVIDER_CHOICES.some((c) => c.id === current);
+    const known = meta.choices.some((c) => c.id === current);
     controlEl = (
       <select id={id} className="w-full px-2 py-1" value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
-        {LLM_PROVIDER_CHOICES.map((c) => (
+        {meta.choices.map((c) => (
           <option key={c.id} value={c.id}>
             {c.label}
           </option>

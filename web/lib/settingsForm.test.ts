@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildSettingsUpdate, describeSetting, editDraft, settingsFieldsFor, type SettingView } from "./settingsForm";
+import {
+  advancedSettings,
+  buildSettingsUpdate,
+  describeSetting,
+  editDraft,
+  settingsFieldsFor,
+  type SettingView,
+} from "./settingsForm";
 
 const plain = (name: string, value: string | null, source: SettingView["source"] = "stored"): SettingView => ({
   name,
@@ -8,6 +15,10 @@ const plain = (name: string, value: string | null, source: SettingView["source"]
   editable: source !== "env",
   secret: false,
   value,
+});
+const advanced = (name: string, value: string | null, source: SettingView["source"] = "stored"): SettingView => ({
+  ...plain(name, value, source),
+  tier: "advanced",
 });
 const secret = (name: string, last4: string | null, source: SettingView["source"] = "stored"): SettingView => ({
   name,
@@ -64,6 +75,47 @@ describe("buildSettingsUpdate", () => {
 
   it("never sends a Setting set by environment", () => {
     expect(buildSettingsUpdate(settings, { ANTHROPIC_API_KEY: "sk-other" })).toEqual({});
+  });
+
+  it("saves Advanced Settings whichever provider is chosen, and clears one set back to empty", () => {
+    const withAdvanced = [
+      ...settings,
+      advanced("FALLBACK_LLM_PROVIDER", "ollama"),
+      advanced("OLLAMA_VISION_MODEL", null, "default"),
+      advanced("GROQ_VISION_MODEL", "env-vision", "env"),
+    ];
+    expect(
+      buildSettingsUpdate(withAdvanced, {
+        LLM_PROVIDER: "anthropic",
+        FALLBACK_LLM_PROVIDER: "",
+        OLLAMA_VISION_MODEL: " llama3.2-vision ",
+        GROQ_VISION_MODEL: "other",
+      })
+    ).toEqual({ FALLBACK_LLM_PROVIDER: null, OLLAMA_VISION_MODEL: "llama3.2-vision" });
+    expect(buildSettingsUpdate(withAdvanced, { LLM_PROVIDER: "none", FALLBACK_LLM_PROVIDER: "groq" })).toEqual({
+      LLM_PROVIDER: "none",
+      FALLBACK_LLM_PROVIDER: "groq",
+    });
+  });
+});
+
+describe("advancedSettings", () => {
+  it("lists the advanced-tier Settings in the section's order, and nothing from the setup tier", () => {
+    const settings = [
+      plain("LLM_PROVIDER", "anthropic"),
+      advanced("ANTHROPIC_BASE_URL", null),
+      advanced("GROQ_VISION_MODEL", null),
+      advanced("OLLAMA_VISION_MODEL", null),
+      advanced("OLLAMA_MODEL", null),
+      advanced("FALLBACK_LLM_PROVIDER", null),
+    ];
+    expect(advancedSettings(settings).map((s) => s.name)).toEqual([
+      "FALLBACK_LLM_PROVIDER",
+      "OLLAMA_MODEL",
+      "OLLAMA_VISION_MODEL",
+      "GROQ_VISION_MODEL",
+      "ANTHROPIC_BASE_URL",
+    ]);
   });
 });
 

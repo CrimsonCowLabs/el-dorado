@@ -31,27 +31,100 @@ export type LlmProviderChoice = {
   label: string;
   /** The Setting holding this provider's key or base URL, if it needs one. */
   connectionSetting?: string;
+  /** Advanced Settings this provider's Test connection also reads (see connectionTest.ts). */
+  advancedConnectionSettings?: string[];
 };
 
 /** The Active Provider choices, in the order the select lists them. */
 export const LLM_PROVIDER_CHOICES: LlmProviderChoice[] = [
-  { id: "anthropic", label: "Anthropic", connectionSetting: "ANTHROPIC_API_KEY" },
-  { id: "ollama-cloud", label: "Ollama Cloud", connectionSetting: "OLLAMA_API_KEY" },
-  { id: "ollama", label: "Ollama (self-hosted)", connectionSetting: "OLLAMA_BASE_URL" },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    connectionSetting: "ANTHROPIC_API_KEY",
+    advancedConnectionSettings: ["ANTHROPIC_BASE_URL"],
+  },
+  {
+    id: "ollama-cloud",
+    label: "Ollama Cloud",
+    connectionSetting: "OLLAMA_API_KEY",
+    advancedConnectionSettings: ["OLLAMA_MODEL"],
+  },
+  {
+    id: "ollama",
+    label: "Ollama (self-hosted)",
+    connectionSetting: "OLLAMA_BASE_URL",
+    advancedConnectionSettings: ["OLLAMA_MODEL"],
+  },
   { id: "groq", label: "Groq", connectionSetting: "GROQ_API_KEY" },
   { id: "none", label: "None (AI off)" },
 ];
 
-/** How each field is shown (label, placeholder, hint), by Setting name. */
-export const SETTING_FIELDS: Record<string, { label: string; placeholder?: string; hint?: string }> = {
-  LLM_PROVIDER: { label: "LLM Provider" },
+/** The Fallback Provider choices: no fallback, or any LLM Provider (not "AI off"). */
+export const FALLBACK_LLM_PROVIDER_CHOICES: Array<{ id: string; label: string }> = [
+  { id: "", label: "None (no fallback)" },
+  ...LLM_PROVIDER_CHOICES.filter((c) => c.id !== "none").map(({ id, label }) => ({ id, label })),
+];
+
+export type SettingFieldMeta = {
+  label: string;
+  placeholder?: string;
+  hint?: string;
+  /** Shown as a select of these values, instead of a text input. */
+  choices?: Array<{ id: string; label: string }>;
+};
+
+/** How each field is shown (label, placeholder, hint, choices), by Setting name. */
+export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
+  LLM_PROVIDER: { label: "LLM Provider", choices: LLM_PROVIDER_CHOICES },
   ANTHROPIC_API_KEY: { label: "Anthropic API key", placeholder: "sk-ant-…" },
   OLLAMA_API_KEY: { label: "Ollama Cloud API key" },
   OLLAMA_BASE_URL: { label: "Ollama base URL", placeholder: "http://localhost:11434" },
   GROQ_API_KEY: { label: "Groq API key", placeholder: "gsk_…" },
   LLM_MODEL: { label: "Model", hint: "Leave blank for the provider's default model." },
   FINNHUB_API_KEY: { label: "Finnhub API key", hint: "Optional. Adds Finnhub quotes and news." },
+  // Settings › Advanced (ADR-0010's second tier). Never shown by the Setup Wizard.
+  FALLBACK_LLM_PROVIDER: {
+    label: "Fallback Provider",
+    choices: FALLBACK_LLM_PROVIDER_CHOICES,
+    hint: "Retries a chat request here when the LLM Provider rate-limits it (HTTP 429).",
+  },
+  OLLAMA_MODEL: {
+    label: "Ollama model",
+    hint: "Used by Ollama Cloud and self-hosted Ollama ahead of the Model field, including as the Fallback Provider.",
+  },
+  OLLAMA_VISION_MODEL: {
+    label: "Ollama Vision Model",
+    hint: "Ollama's model for a chat turn with an image. Blank uses the Ollama model, then the Model field.",
+  },
+  GROQ_VISION_MODEL: {
+    label: "Groq Vision Model",
+    hint: "Groq's model for a chat turn with an image. Blank means Groq declines images.",
+  },
+  ANTHROPIC_BASE_URL: {
+    label: "Anthropic base URL",
+    placeholder: "https://api.anthropic.com",
+    hint: "For a proxy or gateway in front of Anthropic's API. Blank uses Anthropic's own.",
+  },
 };
+
+/** Settings › Advanced's fields, in order: every Setting the server reports in the
+ * `advanced` tier. Kept apart from settingsFieldsFor, which is all the Setup Wizard shows. */
+export const ADVANCED_FIELDS = [
+  "FALLBACK_LLM_PROVIDER",
+  "OLLAMA_MODEL",
+  "OLLAMA_VISION_MODEL",
+  "GROQ_VISION_MODEL",
+  "ANTHROPIC_BASE_URL",
+];
+
+/** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go last). */
+export function advancedSettings(settings: SettingView[]): SettingView[] {
+  const rank = (name: string) => {
+    const i = ADVANCED_FIELDS.indexOf(name);
+    return i === -1 ? ADVANCED_FIELDS.length : i;
+  };
+  return settings.filter((s) => s.tier === "advanced").sort((a, b) => rank(a.name) - rank(b.name));
+}
 
 /** The fields shown, in order, when `provider` is the chosen Active Provider. */
 export function settingsFieldsFor(provider: string): string[] {
@@ -94,11 +167,15 @@ export function editDraft(
   return { ...next, LLM_MODEL: "" };
 }
 
-/** The changes a save sends: only editable Settings shown for the chosen provider whose
- * draft differs from what's stored. An edit to a field the provider hides isn't saved. */
+/** The changes a save sends: only editable Settings shown for the chosen provider, or in
+ * Settings › Advanced (shown whichever provider is chosen), whose draft differs from what's
+ * stored. An edit to a field the provider hides isn't saved. */
 export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {
   const update: SettingsUpdate = {};
-  const shown = new Set(settingsFieldsFor(chosenProvider(settings, draft)));
+  const shown = new Set([
+    ...settingsFieldsFor(chosenProvider(settings, draft)),
+    ...advancedSettings(settings).map((s) => s.name),
+  ]);
   for (const setting of settings) {
     if (!setting.editable || !shown.has(setting.name) || !(setting.name in draft)) continue;
     const edit = draft[setting.name];
