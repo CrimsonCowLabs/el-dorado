@@ -122,13 +122,16 @@ export function listSettings(): Array<ResolvedSetting & { secret: boolean }> {
 /** Saves a stored value. An empty value clears it. It takes effect on the next read,
  * unless an env var of the same name is set, which always wins. */
 export function setStoredSetting(name: SettingName, value: string): void {
-  if (!store) throw new Error(`Can't store Setting ${name}: no Settings store is attached.`);
-  if (value === "") store.delete(name);
-  else store.set(name, value);
+  if (value === "") return clearStoredSetting(name);
+  requireStore(name).set(name, value);
 }
 
 /** Removes a stored value, so the Setting falls back to env or its default. */
 export function clearStoredSetting(name: SettingName): void {
-  if (!store) throw new Error(`Can't clear Setting ${name}: no Settings store is attached.`);
-  store.delete(name);
+  requireStore(name).delete(name);
+}
+
+function requireStore(name: SettingName): SettingsStore {
+  if (!store) throw new Error(`Can't change Setting ${name}: no Settings store is attached.`);
+  return store;
 }

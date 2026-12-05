@@ -8,18 +8,17 @@ import {
   resolveSetting,
   SETTINGS_TABLE_SQL,
   setSettingsStore,
+  SETTINGS,
   setStoredSetting,
 } from "./config.js";
 
-// Each test gets a fresh in-memory terminal.db-shaped store, and starts with the
-// env vars it touches unset, so precedence is decided only by what the test sets.
-const TOUCHED = ["LLM_PROVIDER", "LLM_MODEL", "GROQ_API_KEY", "FINNHUB_API_KEY"] as const;
-let saved: Record<string, string | undefined>;
+// Each test gets a fresh in-memory terminal.db-shaped store, and starts with every
+// Setting's env var unset, so precedence is decided only by what the test sets.
+const ORIGINAL_ENV = { ...process.env };
 let sqlite: Database.Database;
 
 beforeEach(() => {
-  saved = Object.fromEntries(TOUCHED.map((n) => [n, process.env[n]]));
-  for (const n of TOUCHED) delete process.env[n];
+  for (const name of Object.keys(SETTINGS)) delete process.env[name];
   sqlite = new Database(":memory:");
   sqlite.exec(SETTINGS_TABLE_SQL);
   setSettingsStore(openSettingsStore(sqlite));
@@ -28,10 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   setSettingsStore(null);
   sqlite.close();
-  for (const n of TOUCHED) {
-    if (saved[n] === undefined) delete process.env[n];
-    else process.env[n] = saved[n];
-  }
+  process.env = { ...ORIGINAL_ENV };
 });
 
 describe("Setting resolution: env > stored > default", () => {

@@ -1,5 +1,5 @@
-import { getSetting } from "../config.js";
 import Anthropic from "@anthropic-ai/sdk";
+import { getSetting } from "../config.js";
 import type { ChatMessage, ChatMessagePart, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef } from "./types.js";
 import { withContext } from "./types.js";
 
@@ -51,10 +51,11 @@ export const anthropicProvider: LlmProvider = {
     // A fresh client per call (rather than a module-level singleton) so it always
     // picks up the current ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL Settings and global
     // fetch. Both are passed explicitly so a stored value is used, not only an env var;
-    // undefined leaves the SDK on its own defaults.
+    // undefined leaves the SDK on its own defaults. Trimmed, with whitespace-only as
+    // unset, because that is how the SDK itself reads these env vars.
     const client = new Anthropic({
-      apiKey: getSetting("ANTHROPIC_API_KEY"),
-      baseURL: getSetting("ANTHROPIC_BASE_URL"),
+      apiKey: getSetting("ANTHROPIC_API_KEY")?.trim() || undefined,
+      baseURL: getSetting("ANTHROPIC_BASE_URL")?.trim() || undefined,
     });
     const response = await client.messages.create({
       model: model || getSetting("LLM_MODEL") || DEFAULT_MODEL,

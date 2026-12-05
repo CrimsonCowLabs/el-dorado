@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openSettingsStore } from "./config.js";
 
 // Proves db.ts's migration (#85) for a pre-existing audit_log table whose event_type CHECK
 // constraint predates the "fallback" event type -- see the migration block in db.ts, right
@@ -87,8 +88,7 @@ describe("audit_log CHECK-constraint migration for the new 'fallback' event type
 // The same pre-existing terminal.db predates the settings table (ADR-0010, #170) too, so
 // it also proves that an existing database gains that table on upgrade.
 describe("settings table on an existing terminal.db (#170)", () => {
-  it("is created by the normal migration path, and stores Settings", async () => {
-    const { openSettingsStore } = await import("./config.js");
+  it("is created by the normal migration path, and stores Settings", () => {
     const store = openSettingsStore(db);
     store.set("LLM_MODEL", "m1");
     expect(store.get("LLM_MODEL")).toBe("m1");
