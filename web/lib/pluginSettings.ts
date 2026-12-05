@@ -49,7 +49,7 @@ export function buildPluginsUpdate(plugins: PluginView[], draft: PluginsDraft): 
 }
 
 /** One line on where a Plugin's on/off state comes from. */
-export function describePlugin(plugin: PluginView): string {
+export function describePluginSource(plugin: PluginView): string {
   if (plugin.source === "env") return "set by environment";
   return plugin.source === "stored" ? "saved" : "default";
 }

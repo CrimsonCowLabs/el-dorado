@@ -1,6 +1,6 @@
 "use client";
 
-import { describePlugin, isPluginOnInForm, type PluginsDraft, type PluginView } from "../../lib/pluginSettings";
+import { describePluginSource, isPluginOnInForm, type PluginsDraft, type PluginView } from "../../lib/pluginSettings";
 
 type Props = {
   plugins: PluginView[];
@@ -48,7 +48,7 @@ export default function PluginSettings({ plugins, draft, onToggle }: Props) {
                     On
                   </label>
                 </div>
-                <div className="dim text-[10px]">{describePlugin(plugin)}</div>
+                <div className="dim text-[10px]">{describePluginSource(plugin)}</div>
               </div>
             );
           })}

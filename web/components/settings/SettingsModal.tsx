@@ -59,7 +59,8 @@ export default function SettingsModal() {
 
   const save = useMutation({
     mutationFn: async (changes: { settings: Record<string, string | null>; plugins: PluginsUpdate }) => {
-      // Plugins first: if that fails, nothing is saved and the user can retry the lot.
+      // Two requests, one after the other. Each one saves all or nothing, and each response
+      // refreshes its own section, so after a failure Save retries only what is still unsaved.
       if (Object.keys(changes.plugins).length > 0) {
         queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, await apiPut<PluginsResponse>(PLUGINS_PATH, changes.plugins));
       }
@@ -136,17 +137,16 @@ export default function SettingsModal() {
                   connectionTest={<TestConnection test={connectionTest} />}
                 />
                 <AdvancedSettings settings={data.settings} draft={draft} onChange={onChange} />
-                {plugins.error && (
-                  <div className="down mt-4">Couldn&apos;t load plugins: {(plugins.error as Error).message}</div>
-                )}
-                {plugins.data && (
-                  <PluginSettings
-                    plugins={plugins.data.plugins}
-                    draft={pluginsDraft}
-                    onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
-                  />
-                )}
               </>
+            )}
+            {/* Loaded on its own, so it shows even if the core Settings fail to load. */}
+            {plugins.error && <div className="down mt-4">Couldn&apos;t load plugins: {(plugins.error as Error).message}</div>}
+            {plugins.data && (
+              <PluginSettings
+                plugins={plugins.data.plugins}
+                draft={pluginsDraft}
+                onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
+              />
             )}
           </div>
           <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">

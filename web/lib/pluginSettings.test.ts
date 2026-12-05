@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPluginsUpdate, describePlugin, disabledPluginIds, isPluginOnInForm, type PluginView } from "./pluginSettings";
+import { buildPluginsUpdate, describePluginSource, disabledPluginIds, isPluginOnInForm, type PluginView } from "./pluginSettings";
 
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
   id,
@@ -31,11 +31,11 @@ describe("buildPluginsUpdate", () => {
   });
 });
 
-describe("describePlugin", () => {
+describe("describePluginSource", () => {
   it("says where its on/off state comes from", () => {
-    expect(describePlugin(plugin("a", true, "env"))).toBe("set by environment");
-    expect(describePlugin(plugin("a", false, "stored"))).toBe("saved");
-    expect(describePlugin(plugin("a", true, "default"))).toBe("default");
+    expect(describePluginSource(plugin("a", true, "env"))).toBe("set by environment");
+    expect(describePluginSource(plugin("a", false, "stored"))).toBe("saved");
+    expect(describePluginSource(plugin("a", true, "default"))).toBe("default");
   });
 });
 

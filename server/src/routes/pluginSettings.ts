@@ -58,7 +58,7 @@ function parseChanges(
     const { enabled } = fields as { enabled?: unknown };
     if (enabled === undefined) continue;
     if (typeof enabled !== "boolean") return { status: 400, error: `${id}.enabled must be true or false.` };
-    if (resolvePluginEnabled(id, plugin.enabledByDefault).source === "env") {
+    if (!view(plugin).editable) {
       return { status: 409, error: `${id} is switched on or off by environment, so it can't be changed here.` };
     }
     changes.push({ id, enabled });
