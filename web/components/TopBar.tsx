@@ -5,13 +5,8 @@ import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { nyseMarketStatus } from "../lib/marketHours";
+import { statusQuery } from "../lib/status";
 import { useTerminal } from "../store/terminal";
-
-type Status = {
-  ok: boolean;
-  providers: Array<{ name: string; ok: number; failed: number; lastLatencyMs: number | null }>;
-  ai: boolean;
-};
 
 function Clock({ tz, label }: { tz: string; label: string }) {
   const [now, setNow] = useState<Date | null>(null);
@@ -36,11 +31,7 @@ export default function TopBar() {
   const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
-  const { data: status } = useQuery({
-    queryKey: ["status"],
-    queryFn: () => apiGet<Status>("/api/status"),
-    refetchInterval: 30_000,
-  });
+  const { data: status } = useQuery(statusQuery);
   // Same cadence as /api/status, so a rebuilt-and-restarted API shows up without a reload.
   const { data: apiBuild } = useQuery({
     queryKey: ["version"],

@@ -27,22 +27,19 @@ describe("tourCard", () => {
 
   it("points at a step's target when it's on screen, and offers nothing to add", () => {
     const card = tourCard(chart, { onScreen: true, aiConfigured: true });
-    expect(card.centered).toBe(false);
     expect(card.addWidget).toBeUndefined();
     expect(card.title).toBe("Chart");
+    expect(card.body).not.toMatch(/isn't in your workspace/);
   });
 
-  it("shows a centered card with Add it now when a widget's target isn't on screen", () => {
+  it("offers Add it now, and says why, when a widget's target isn't on screen", () => {
     const card = tourCard(chart, { onScreen: false, aiConfigured: true });
-    expect(card.centered).toBe(true);
     expect(card.addWidget).toBe("chart");
     expect(card.body).toMatch(/isn't in your workspace/);
   });
 
   it("never offers Add it now for a step that has no widget", () => {
-    const card = tourCard(sidebar, { onScreen: false, aiConfigured: true });
-    expect(card.centered).toBe(true);
-    expect(card.addWidget).toBeUndefined();
+    expect(tourCard(sidebar, { onScreen: false, aiConfigured: true }).addWidget).toBeUndefined();
   });
 
   it("says AI isn't configured and links to Settings when no LLM Provider is set", () => {
@@ -52,7 +49,9 @@ describe("tourCard", () => {
     expect(tourCard(ai, { onScreen: true, aiConfigured: true }).openSettings).toBe(false);
   });
 
-  it("only links to Settings from the AI step", () => {
+  it("only links to Settings from a step that needs an LLM Provider", () => {
     expect(tourCard(chart, { onScreen: true, aiConfigured: false }).openSettings).toBe(false);
+    const pluginAi = { id: "p", target: "p", title: "P", body: "p", needsLlmProvider: true };
+    expect(tourCard(pluginAi, { onScreen: true, aiConfigured: false }).openSettings).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { driver, type PopoverDOM } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useEffect, useRef } from "react";
-import { apiGet } from "../../lib/api";
+import { statusQuery } from "../../lib/status";
 import { TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
 import { useMarker } from "../../lib/useMarker";
 import { useTerminal } from "../../store/terminal";
@@ -28,12 +28,12 @@ function whenOnScreen(step: TourStep, then: () => void): () => void {
   return () => cancelAnimationFrame(frame);
 }
 
-function actionButton(label: string, onClick: () => void): HTMLButtonElement {
+function actionButton(label: string, onClick: (button: HTMLButtonElement) => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "driver-popover-footer-btn ot-tour-action";
   button.textContent = label;
-  button.addEventListener("click", onClick);
+  button.addEventListener("click", () => onClick(button));
   return button;
 }
 
@@ -52,12 +52,9 @@ export default function Tour() {
   const addWidget = useTerminal((s) => s.addWidget);
   const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const { complete } = useMarker(TOUR_MARKER);
-  // Shares the TopBar's /api/status query. Only a definite "ai: false" says AI is off, so a
+  // The TopBar's /api/status query. Only a definite "ai: false" says AI is off, so a
   // slow or failed status call never claims it.
-  const { data: status } = useQuery({
-    queryKey: ["status"],
-    queryFn: () => apiGet<{ ai: boolean }>("/api/status"),
-  });
+  const { data: status } = useQuery(statusQuery);
 
   // Read when each card renders, so the effect below doesn't restart the Tour when they change.
   const latest = useRef({ aiConfigured: true, complete, addWidget, setSettingsOpen, setTourOpen });
@@ -110,7 +107,9 @@ export default function Tour() {
       }
       if (widget) {
         popover.footerButtons.prepend(
-          actionButton("Add it now", () => {
+          actionButton("Add it now", (button) => {
+            // Once only, so a slow render can't lead to a second widget.
+            button.disabled = true;
             const index = tour.getActiveIndex();
             latest.current.addWidget(widget);
             cancelWait?.();

@@ -15,6 +15,9 @@ export type TourStep = {
   /** The widget type "Add it now" adds when the target isn't on screen. Steps without one
    * (the Sidebar, the TopBar) are always on screen. */
   widget?: string;
+  /** The feature needs an LLM Provider, so while none is configured the card says so and
+   * links to Settings (the AI step). */
+  needsLlmProvider?: boolean;
 };
 
 /** The data-tour id Workspace gives each widget's panel. */
@@ -70,6 +73,7 @@ const BEFORE_EXTRA: TourStep[] = [
     title: "AI Assistant",
     body: "Ask about a symbol, the market or your portfolio. The assistant can read the terminal's data for you.",
     widget: "ai",
+    needsLlmProvider: true,
   },
 ];
 
@@ -87,9 +91,8 @@ const AFTER_EXTRA: TourStep[] = [
 export type TourCard = {
   title: string;
   body: string;
-  /** A card in the middle of the screen, because the target isn't on screen. */
-  centered: boolean;
-  /** The widget type the card's "Add it now" button adds, when it offers one. */
+  /** The widget type the card's "Add it now" button adds, when it offers one. Only a card
+   * whose target isn't on screen (shown centered) offers it. */
   addWidget?: string;
   /** Whether the card links to Settings (the AI step, while no LLM Provider is set). */
   openSettings: boolean;
@@ -101,12 +104,12 @@ export type TourCard = {
  * that button adds the widget.
  */
 export function tourCard(step: TourStep, page: { onScreen: boolean; aiConfigured: boolean }): TourCard {
-  const openSettings = step.id === "ai" && !page.aiConfigured;
+  const openSettings = step.needsLlmProvider === true && !page.aiConfigured;
   let body = step.body;
   if (openSettings) body += " No LLM Provider is configured yet, so it won't answer until you choose one in Settings.";
-  if (page.onScreen) return { title: step.title, body, centered: false, openSettings };
-  if (step.widget) body += " This widget isn't in your workspace right now.";
-  return { title: step.title, body, centered: true, addWidget: step.widget, openSettings };
+  if (page.onScreen) return { title: step.title, body, openSettings };
+  if (step.widget) body += " This widget isn't in your workspace right now: Add it now puts it there.";
+  return { title: step.title, body, addWidget: step.widget, openSettings };
 }
 
 /**
