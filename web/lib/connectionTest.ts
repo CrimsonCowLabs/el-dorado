@@ -1,7 +1,7 @@
 // Test connection for an LLM Provider (ADR-0010, #172), kept free of React so the Settings
 // modal and the Setup Wizard (#174) build the same request. Mirrors the server's
 // POST /api/settings/test-connection (server/src/routes/settings.ts).
-import { chosenProvider, LLM_PROVIDER_CHOICES, settingsFieldsFor, type SettingsDraft, type SettingView } from "./settingsForm";
+import { chosenProvider, LLM_PROVIDER_CHOICES, type SettingsDraft, type SettingView } from "./settingsForm";
 
 export const CONNECTION_TEST_PATH = "/api/settings/test-connection";
 
@@ -36,10 +36,10 @@ export function canTestConnection(provider: string): boolean {
 export function buildConnectionTestRequest(settings: SettingView[], draft: SettingsDraft): ConnectionTestRequest {
   const provider = chosenProvider(settings, draft);
   const request: ConnectionTestRequest = { LLM_PROVIDER: provider };
-  const shown = new Set(settingsFieldsFor(provider));
+  const connectionSetting = LLM_PROVIDER_CHOICES.find((c) => c.id === provider)?.connectionSetting;
+  const tested = new Set([connectionSetting, "LLM_MODEL"]);
   for (const setting of settings) {
-    if (setting.name === "LLM_PROVIDER" || setting.name === "FINNHUB_API_KEY") continue;
-    if (!shown.has(setting.name) || !setting.editable) continue;
+    if (!tested.has(setting.name) || !setting.editable) continue;
     const edit = draft[setting.name];
     if (edit === undefined) continue;
     if (setting.secret) {

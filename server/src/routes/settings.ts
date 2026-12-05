@@ -27,7 +27,12 @@ import {
   type SettingTier,
 } from "../config.js";
 import { LLM_PROVIDER_CHOICES } from "../llm/index.js";
-import { TESTABLE_PROVIDERS, testLlmConnection, type ConnectionTestValues } from "../llm/connectionTest.js";
+import {
+  CONNECTION_CHECKS,
+  TESTABLE_PROVIDERS,
+  testLlmConnection,
+  type ConnectionTestValues,
+} from "../llm/connectionTest.js";
 
 /** The tiers this API reads and writes. */
 const SERVED_TIERS: readonly SettingTier[] = ["setup"];
@@ -110,22 +115,12 @@ settingsRouter.put("/", (req, res) => {
   res.json({ settings: listSettingViews() });
 });
 
-/** Each testable LLM Provider's key and base URL Settings. */
-const CONNECTION_SETTINGS: Record<string, { apiKey?: SettingName; baseUrl?: SettingName }> = {
-  anthropic: { apiKey: "ANTHROPIC_API_KEY", baseUrl: "ANTHROPIC_BASE_URL" },
-  "ollama-cloud": { apiKey: "OLLAMA_API_KEY", baseUrl: "OLLAMA_BASE_URL" },
-  ollama: { baseUrl: "OLLAMA_BASE_URL" },
-  groq: { apiKey: "GROQ_API_KEY" },
-};
-
-const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<SettingName>([
+/** The Settings a Test connection body may name: the provider, the model, and each LLM
+ * Provider's key and base URL. */
+const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<string>([
   "LLM_PROVIDER",
   "LLM_MODEL",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_BASE_URL",
-  "OLLAMA_API_KEY",
-  "OLLAMA_BASE_URL",
-  "GROQ_API_KEY",
+  ...Object.values(CONNECTION_CHECKS).flatMap((c) => Object.values(c.settings)),
 ]);
 
 /**
@@ -152,13 +147,13 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
     return (sent[name] as string | null)?.trim() || undefined;
   };
   const provider = valueOf("LLM_PROVIDER") ?? "";
-  const connection = CONNECTION_SETTINGS[provider];
-  if (!connection || !TESTABLE_PROVIDERS.includes(provider)) {
+  if (!TESTABLE_PROVIDERS.includes(provider)) {
     return {
       status: 400,
       error: `LLM_PROVIDER must be one of ${TESTABLE_PROVIDERS.map((p) => `"${p}"`).join(", ")} to test a connection.`,
     };
   }
+  const connection = CONNECTION_CHECKS[provider].settings;
   return {
     values: {
       provider,

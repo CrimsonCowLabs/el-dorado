@@ -272,12 +272,12 @@ describe("POST /api/settings/test-connection", () => {
   });
 
   it("tests the values sent, without saving them", async () => {
-    const fetchMock = providerAnswers(200, { id: "llama-x" });
+    const fetchMock = providerAnswers(200, { data: [{ id: "llama-x" }] });
     const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET, LLM_MODEL: "llama-x" });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, model: "llama-x" });
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://api.groq.com/openai/v1/models/llama-x");
+    expect(url).toBe("https://api.groq.com/openai/v1/models");
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`);
     expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
     expect(getSetting("GROQ_API_KEY")).toBeUndefined();
@@ -286,7 +286,7 @@ describe("POST /api/settings/test-connection", () => {
 
   it("falls back to the saved key when none is sent, so the secret never has to reach the browser", async () => {
     await call("PUT", { GROQ_API_KEY: SECRET });
-    const fetchMock = providerAnswers(200);
+    const fetchMock = providerAnswers(200, { data: [{ id: "m" }] });
     const res = await testConnection({ LLM_PROVIDER: "groq", LLM_MODEL: "m" });
     expect(res.body.ok).toBe(true);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${SECRET}`);
@@ -319,7 +319,7 @@ describe("POST /api/settings/test-connection", () => {
     const badKey = await testConnection({ LLM_PROVIDER: "anthropic", ANTHROPIC_API_KEY: SECRET });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
     const unreachable = await testConnection({ LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://nowhere:1" });
-    providerAnswers(404);
+    providerAnswers(200, { data: [{ id: "llama-x" }] });
     const unknownModel = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET, LLM_MODEL: "nope" });
     expect([badKey.status, unreachable.status, unknownModel.status]).toEqual([200, 200, 200]);
     expect(badKey.body).toMatchObject({ ok: false, reason: "bad-key" });

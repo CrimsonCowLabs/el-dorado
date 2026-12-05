@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { apiPost } from "./api";
 import {
   buildConnectionTestRequest,
@@ -17,43 +17,52 @@ export type ConnectionTest = {
   /** The last result, only while the values it tested are still the ones in the form. */
   result: ConnectionTestResult | null;
   run: () => void;
-  /** Forgets the last result, e.g. when the form is opened again. */
+  /** Forgets the last result and ignores any test still running, e.g. when the form reopens. */
   reset: () => void;
 };
 
 /**
  * Test connection (ADR-0010, #172) for the values in a Settings draft, before they're
  * saved. Testing never saves. Any edit to the tested values hides the old result, so a
- * result always describes what the form shows. Shared by the Settings modal and the Setup
- * Wizard (#174); render it with <TestConnection test={…} />.
+ * result always describes what the form shows; only the latest run's answer is kept.
+ * Shared by the Settings modal and the Setup Wizard (#174); render it with
+ * <TestConnection test={…} />.
  */
 export function useConnectionTest(settings: SettingView[] | undefined, draft: SettingsDraft): ConnectionTest {
   const request = settings ? buildConnectionTestRequest(settings, draft) : null;
   const available = request !== null && canTestConnection(request.LLM_PROVIDER ?? "");
-  const key = request ? JSON.stringify(request) : "";
-  const [last, setLast] = useState<{ key: string; result: ConnectionTestResult } | null>(null);
+  // The request, serialized: it ties a result to the exact values it tested.
+  const testedValues = request ? JSON.stringify(request) : "";
+  const [last, setLast] = useState<{ testedValues: string; result: ConnectionTestResult } | null>(null);
   const [pending, setPending] = useState(false);
+  const latestRun = useRef(0);
 
   const run = useCallback(() => {
     if (!available) return;
+    const thisRun = ++latestRun.current;
+    const isLatest = () => thisRun === latestRun.current;
     setPending(true);
-    // `key` is the request, serialized: it's what ties a result to the values it tested.
-    apiPost<ConnectionTestResult>(CONNECTION_TEST_PATH, JSON.parse(key))
-      .then((result) => setLast({ key, result }))
-      .catch((err: unknown) =>
-        setLast({
-          key,
-          result: {
-            ok: false,
-            reason: "request-failed",
-            message: `Couldn't run the test: ${err instanceof Error ? err.message : String(err)}`,
-          },
+    apiPost<ConnectionTestResult>(CONNECTION_TEST_PATH, JSON.parse(testedValues))
+      .catch(
+        (err: unknown): ConnectionTestResult => ({
+          ok: false,
+          reason: "request-failed",
+          message: `Couldn't run the test: ${err instanceof Error ? err.message : String(err)}`,
         })
       )
-      .finally(() => setPending(false));
-  }, [key, available]);
+      .then((result) => {
+        if (!isLatest()) return;
+        setLast({ testedValues, result });
+        setPending(false);
+      });
+  }, [testedValues, available]);
 
-  const reset = useCallback(() => setLast(null), []);
+  const reset = useCallback(() => {
+    latestRun.current++;
+    setLast(null);
+    setPending(false);
+  }, []);
 
-  return { available, pending, result: last && last.key === key ? last.result : null, run, reset };
+  const result = last && last.testedValues === testedValues ? last.result : null;
+  return { available, pending, result, run, reset };
 }
