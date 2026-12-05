@@ -13,7 +13,8 @@ import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
 import { startCongressTradesSync, startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
 import { join } from "node:path";
-import { dataDir } from "./db.js";
+import { dataDir, db } from "./db.js";
+import { openSettingsStore, setSettingsStore } from "./config.js";
 import { setCachePersistence } from "./cache.js";
 import { openSqliteCachePersistence } from "./cachePersistence.js";
 import { openPriceBarStore } from "./priceBarStore.js";
@@ -21,6 +22,11 @@ import { setPriceBarStore } from "./priceHistory.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
+
+// Stored Settings (ADR-0010) live in terminal.db's settings table. Attached before any
+// route runs; env vars still win over them, and each read goes to the table, so a value
+// stored later applies to the next request.
+setSettingsStore(openSettingsStore(db));
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
 // Attached before any route runs so the first requests after boot can serve

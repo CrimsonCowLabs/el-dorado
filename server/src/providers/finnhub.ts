@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import type { Candle, Quote } from "./yahoo.js";
 
 // Same pattern as every other provider module: a hung upstream must fail fast
@@ -13,7 +14,7 @@ const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
  * signal, surfaced in tracked()'s stats and in logs.
  */
 function requireApiKey(): string {
-  const key = process.env.FINNHUB_API_KEY;
+  const key = getSetting("FINNHUB_API_KEY");
   if (!key) throw new Error("finnhub: FINNHUB_API_KEY not set");
   return key;
 }

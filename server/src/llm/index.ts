@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
 import { groqProvider } from "./groq.js";
@@ -15,7 +16,7 @@ const PROVIDERS: Record<string, LlmProvider> = {
 
 /** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
 export function activeProvider(): LlmProvider {
-  const key = process.env.LLM_PROVIDER || "anthropic";
+  const key = getSetting("LLM_PROVIDER");
   const provider = PROVIDERS[key];
   if (!provider) {
     throw new LlmConfigError(
@@ -52,7 +53,7 @@ export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[])
  * for a bad LLM_PROVIDER.
  */
 export function fallbackProvider(): LlmProvider | undefined {
-  const key = process.env.FALLBACK_LLM_PROVIDER;
+  const key = getSetting("FALLBACK_LLM_PROVIDER");
   if (!key) return undefined;
   const provider = PROVIDERS[key];
   if (!provider) {

@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SETTINGS_TABLE_SQL } from "./config.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
 // compiled, dist/db.js sits two levels below /app instead of server/src, so
@@ -151,6 +152,10 @@ CREATE TABLE IF NOT EXISTS congress_trades (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS congress_trades_source_url_idx ON congress_trades(source_url);
+-- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
+-- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
+-- terminal.db gains the table on its next startup.
+${SETTINGS_TABLE_SQL}
 `);
 
 // Migration for a pre-#85 audit_log table: its event_type CHECK constraint predates the

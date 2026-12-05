@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import type { ChatMessage, ChatMessagePart, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef, VisionModelResolution } from "./types.js";
 import { withContext } from "./types.js";
 
@@ -60,7 +61,7 @@ export const groqProvider: LlmProvider = {
   name: "groq",
 
   hasCredentials(): boolean {
-    return Boolean(process.env.GROQ_API_KEY);
+    return Boolean(getSetting("GROQ_API_KEY"));
   },
 
   missingCredentialHint(): string {
@@ -72,10 +73,10 @@ export const groqProvider: LlmProvider = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+        Authorization: `Bearer ${getSetting("GROQ_API_KEY")}`,
       },
       body: JSON.stringify({
-        model: model || process.env.LLM_MODEL || DEFAULT_MODEL,
+        model: model || getSetting("LLM_MODEL") || DEFAULT_MODEL,
         messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toGroqMessage)],
         stream: false,
         ...(tools && tools.length > 0 ? { tools: tools.map(toGroqTool) } : {}),
@@ -128,7 +129,7 @@ export const groqProvider: LlmProvider = {
   // the #81/#83 prefactor's per-provider vision-model policy seam. See resolveChatModel in
   // index.ts and VisionModelResolution in types.ts.
   resolveVisionModel(): VisionModelResolution {
-    const visionModel = process.env.GROQ_VISION_MODEL;
+    const visionModel = getSetting("GROQ_VISION_MODEL");
     if (visionModel) return { model: visionModel };
     return {
       unsupported: true,

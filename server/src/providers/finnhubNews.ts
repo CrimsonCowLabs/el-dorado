@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import type { NewsItem } from "./news.js";
 
 // Per-request timeout for every outbound fetch in this module -- same pattern (and same
@@ -15,7 +16,7 @@ const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
  * turns that thrown error into "this source is dropped," not a broken response.
  */
 function requireApiKey(): string {
-  const key = process.env.FINNHUB_API_KEY;
+  const key = getSetting("FINNHUB_API_KEY");
   if (!key) throw new Error("finnhub-news: FINNHUB_API_KEY not set");
   return key;
 }

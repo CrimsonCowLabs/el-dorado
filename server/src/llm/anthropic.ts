@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatMessage, ChatMessagePart, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef } from "./types.js";
 import { withContext } from "./types.js";
@@ -39,7 +40,7 @@ export const anthropicProvider: LlmProvider = {
   name: "anthropic",
 
   hasCredentials(): boolean {
-    return Boolean(process.env.ANTHROPIC_API_KEY);
+    return Boolean(getSetting("ANTHROPIC_API_KEY"));
   },
 
   missingCredentialHint(): string {
@@ -48,10 +49,15 @@ export const anthropicProvider: LlmProvider = {
 
   async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
     // A fresh client per call (rather than a module-level singleton) so it always
-    // picks up the current ANTHROPIC_API_KEY / global fetch — important for tests.
-    const client = new Anthropic();
+    // picks up the current ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL Settings and global
+    // fetch. Both are passed explicitly so a stored value is used, not only an env var;
+    // undefined leaves the SDK on its own defaults.
+    const client = new Anthropic({
+      apiKey: getSetting("ANTHROPIC_API_KEY"),
+      baseURL: getSetting("ANTHROPIC_BASE_URL"),
+    });
     const response = await client.messages.create({
-      model: model || process.env.LLM_MODEL || DEFAULT_MODEL,
+      model: model || getSetting("LLM_MODEL") || DEFAULT_MODEL,
       max_tokens: 16000,
       thinking: { type: "adaptive" },
       system,

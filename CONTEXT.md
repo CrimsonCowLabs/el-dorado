@@ -57,7 +57,7 @@ _Avoid_: "Provider". An LLM Provider is an AI chat backend, and the market-data 
 The generic surface a Plugin builds against: registries for widgets, AI tools and server routes, plus the core's client for calling a hosted API. A server entry gets `registerAiTool` and `registerRouter` (mounted at `/api/plugins/<id>` behind the API key); a web entry gets `registerWidget` and `routePath`. Its version and types live in `@openterminal/plugin-api` (`packages/plugin-api`). It is versioned by its own `pluginApi` semver (1.0.0), separate from the app version. The core refuses a Plugin built for a different major version, logs one line, and keeps running; it does the same for a Plugin that throws while loading or collides with an existing tool name or widget type. It contains no licensing code. Decided in ADR-0008. The widget registry (#143), AI tool registry (#144) and plugin loader (#145) are implemented; only the hosted-API client, the License Key proxy (#146), is not yet.
 
 **License Key**:
-The bearer token for a paid Plugin's hosted API, read only from the `OPENTERMINAL_LICENSE_KEY` env var on the server. The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is not implemented yet (#146).
+The bearer token for a paid Plugin's hosted API, read on the server as the `OPENTERMINAL_LICENSE_KEY` Setting (the env var, else a stored value). One key covers every Plugin on the customer's account (ADR-0010). The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is not implemented yet (#146).
 _Avoid_: "API key" — that's `API_KEY`, the core's own key for its non-public routes, which is unrelated.
 
 **Price Bar**:
@@ -71,3 +71,10 @@ _Avoid_: "resolution", "timeframe", "range"
 **Chart Window**:
 The user-facing span a chart shows: 1D, 5D, 1M, 6M, YTD, 1Y, 5Y or MAX. Each Chart Window maps to one Bar Interval (1D at 5m, 5D at 15m, 1M at 1h, 6M/YTD/1Y at 1d, 5Y at 1wk, MAX at 1mo), so several Chart Windows can be slices of the same stored series. It is a view, never stored. The quote cache knows nothing about Chart Windows; the price-history service's short-lived per-window cache does, but a Chart Window is still not a storage key for Price Bars.
 _Avoid_: "range" (the chart route's `range` query parameter carries a Chart Window), "period"
+
+**Setting**:
+A named configuration value that the user can change, such as `LLM_PROVIDER` or `FINNHUB_API_KEY`, read on the server through the config module (`server/src/config.ts`, `getSetting`). It resolves on every read, never cached: the env var of the same name if it is set and not empty, else the value stored in the `settings` table in `terminal.db`, else its built-in default. Deployment and security values (`DATA_DIR`, `API_KEY`, `WEB_ORIGIN`, tuning knobs) are env-only and not Settings. Decided in ADR-0010.
+_Avoid_: "config" or "env var" for a Setting, since a Setting may be stored rather than set in the environment
+
+**Setting Source**:
+Where a Setting's current value came from: `env`, `stored` or `default`. A Setting whose source is `env` can't be changed from the UI, because a stored value would never take effect.

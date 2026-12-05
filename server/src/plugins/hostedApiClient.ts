@@ -11,6 +11,7 @@
 // rejects.
 import type { HostedApiClient, HostedApiResult } from "@openterminal/plugin-api";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache.js";
+import { getSetting } from "../config.js";
 
 // Same env-var convention as every server/src/providers/*.ts module: read at module scope
 // once, default 9000ms, so one slow/hanging plugin call can't block the request indefinitely.
@@ -31,11 +32,11 @@ const DEPRECATION_HEADER = "deprecation";
 // here rather than redeclared, so the real client below and the type a plugin's server entry
 // sees can never drift apart.
 
-/** Reads the license key fresh on every call (mirrors providers/finnhubNews.ts's
+/** Reads the License Key Setting fresh on every call (mirrors providers/finnhubNews.ts's
  * requireApiKey) rather than once at module scope, so a key set or cleared after the
  * process started (e.g. in tests) takes effect immediately. */
 function readLicenseKey(): string | null {
-  return process.env.OPENTERMINAL_LICENSE_KEY || null;
+  return getSetting("OPENTERMINAL_LICENSE_KEY") || null;
 }
 
 /** Builds a hosted-API client for one plugin. `pluginId` scopes this client's cache keys

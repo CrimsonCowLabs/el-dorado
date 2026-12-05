@@ -83,3 +83,16 @@ describe("audit_log CHECK-constraint migration for the new 'fallback' event type
     expect(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(row.id)).toThrow(/append-only/);
   });
 });
+
+// The same pre-existing terminal.db predates the settings table (ADR-0010, #170) too, so
+// it also proves that an existing database gains that table on upgrade.
+describe("settings table on an existing terminal.db (#170)", () => {
+  it("is created by the normal migration path, and stores Settings", async () => {
+    const { openSettingsStore } = await import("./config.js");
+    const store = openSettingsStore(db);
+    store.set("LLM_MODEL", "m1");
+    expect(store.get("LLM_MODEL")).toBe("m1");
+    store.delete("LLM_MODEL");
+    expect(store.get("LLM_MODEL")).toBeUndefined();
+  });
+});

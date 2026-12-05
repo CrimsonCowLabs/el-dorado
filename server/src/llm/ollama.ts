@@ -1,3 +1,4 @@
+import { getSetting } from "../config.js";
 import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef, VisionModelResolution } from "./types.js";
 import { LlmConfigError, withContext } from "./types.js";
 
@@ -78,8 +79,8 @@ interface OllamaProviderConfig {
  * self-hosted deployment pointing nowhere is a config error, not a reasonable default --
  * so `ollama` throws LlmConfigError instead of silently defaulting toward ollama.com. */
 function resolveBaseUrl(config: OllamaProviderConfig): string {
-  if (config.useAuth) return process.env.OLLAMA_BASE_URL || DEFAULT_BASE_URL;
-  const baseUrl = process.env.OLLAMA_BASE_URL;
+  if (config.useAuth) return getSetting("OLLAMA_BASE_URL") || DEFAULT_BASE_URL;
+  const baseUrl = getSetting("OLLAMA_BASE_URL");
   if (!baseUrl) {
     throw new LlmConfigError(
       `OLLAMA_BASE_URL is required when LLM_PROVIDER="${config.name}" (self-hosted Ollama has no hosted default). ` +
@@ -99,7 +100,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
     name: config.name,
 
     hasCredentials(): boolean {
-      return config.useAuth ? Boolean(process.env.OLLAMA_API_KEY) : Boolean(process.env.OLLAMA_BASE_URL);
+      return config.useAuth ? Boolean(getSetting("OLLAMA_API_KEY")) : Boolean(getSetting("OLLAMA_BASE_URL"));
     },
 
     missingCredentialHint(): string {
@@ -112,15 +113,15 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(config.useAuth ? { Authorization: `Bearer ${process.env.OLLAMA_API_KEY}` } : {}),
+          ...(config.useAuth ? { Authorization: `Bearer ${getSetting("OLLAMA_API_KEY")}` } : {}),
         },
         body: JSON.stringify({
           // OLLAMA_MODEL is checked ahead of the shared LLM_MODEL (#85): when this provider
           // is only acting as FALLBACK_LLM_PROVIDER for some other active provider (e.g.
           // groq), LLM_MODEL holds THAT provider's model id, not a valid Ollama model name,
-          // so a dedicated env var is needed here. Shared by both ollama-cloud and the
-          // self-hosted ollama provider, same as every other env lookup in this function.
-          model: model || process.env.OLLAMA_MODEL || process.env.LLM_MODEL || DEFAULT_MODEL,
+          // so a dedicated Setting is needed here. Shared by both ollama-cloud and the
+          // self-hosted ollama provider, same as every other Setting lookup in this function.
+          model: model || getSetting("OLLAMA_MODEL") || getSetting("LLM_MODEL") || DEFAULT_MODEL,
           messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toOllamaMessage)],
           stream: false,
           ...(tools && tools.length > 0 ? { tools: tools.map(toOllamaTool) } : {}),
@@ -162,7 +163,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
     // image-bearing turn's missing OLLAMA_VISION_MODEL falls back to the regular
     // LLM_MODEL rather than declining. Deliberately stops at LLM_MODEL (not
     // DEFAULT_MODEL) -- `{ model: undefined }` means "no override", which leaves the
-    // rest of chat()'s own `model || process.env.LLM_MODEL || DEFAULT_MODEL` chain as
+    // rest of chat()'s own `model || getSetting("LLM_MODEL") || DEFAULT_MODEL` chain as
     // the single place that resolves the final default, so the two can't drift apart.
     // Identical for both ollama-cloud and the self-hosted `ollama` provider
     // (config.useAuth doesn't affect this policy).
@@ -170,7 +171,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
       // OLLAMA_MODEL slots in between OLLAMA_VISION_MODEL and LLM_MODEL (#85), mirroring
       // the same reasoning as the chat() model chain above: LLM_MODEL may hold some other
       // active provider's model id when this provider is only serving as a fallback.
-      return { model: process.env.OLLAMA_VISION_MODEL || process.env.OLLAMA_MODEL || process.env.LLM_MODEL };
+      return { model: getSetting("OLLAMA_VISION_MODEL") || getSetting("OLLAMA_MODEL") || getSetting("LLM_MODEL") };
     },
   };
 }
