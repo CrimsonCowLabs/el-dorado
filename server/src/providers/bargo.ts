@@ -6,6 +6,7 @@
 // Base URL, endpoint shape, and all facts cited below were verified live on 2026-12-02
 // against https://www.bargo.ai/free-apis/congress/v1 and its published OpenAPI spec at
 // https://www.bargo.ai/free-apis/congress/openapi.json -- not taken secondhand.
+import { getSetting } from "../config.js";
 import type { NormalizedCongressTrade, TransactionType } from "./houseClerk.js";
 
 const BASE_URL = "https://www.bargo.ai/free-apis/congress/v1";
@@ -149,9 +150,11 @@ function buildTradesUrl(filters: BargoTradesFilters): string {
  * on every operation means no auth is also always valid (keyless mode). This module
  * uses the `X-Api-Key` header, the most explicit of the three, and only sends it when
  * BARGO_API_KEY is actually set -- unlike finnhub.ts's requireApiKey(), a missing key
- * here is never an error, just the (rate-limited) keyless tier. */
+ * here is never an error, just the (rate-limited) keyless tier. The key is a secret
+ * Setting under Settings › Advanced (ADR-0010), resolved on every request, so one saved
+ * in the UI applies to the next request with no restart. */
 function authHeaders(): Record<string, string> {
-  const key = process.env.BARGO_API_KEY;
+  const key = getSetting("BARGO_API_KEY");
   return key ? { "X-Api-Key": key } : {};
 }
 

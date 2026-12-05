@@ -108,6 +108,7 @@ describe("GET /api/settings", () => {
         "OLLAMA_API_KEY",
         "OLLAMA_BASE_URL",
         "ANTHROPIC_BASE_URL",
+        "BARGO_API_KEY",
         "FALLBACK_LLM_PROVIDER",
         "GROQ_VISION_MODEL",
         "OLLAMA_MODEL",
@@ -134,6 +135,22 @@ describe("GET /api/settings", () => {
       editable: false,
       value: "llava-from-env",
     });
+  });
+
+  it("reports BARGO_API_KEY as a write-only Advanced secret, set by environment when env has it", async () => {
+    expect(byName((await call("GET")).body).BARGO_API_KEY).toEqual({
+      name: "BARGO_API_KEY",
+      tier: "advanced",
+      source: "default",
+      editable: true,
+      secret: true,
+      set: false,
+      last4: null,
+    });
+    process.env.BARGO_API_KEY = "bargo-env-key-Q7zX";
+    const res = await call("GET");
+    expect(byName(res.body).BARGO_API_KEY).toMatchObject({ tier: "advanced", source: "env", editable: false, set: true, last4: "Q7zX" });
+    expect(res.text).not.toContain("bargo-env-key");
   });
 
   it("reports a plain Setting's value and source", async () => {

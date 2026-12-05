@@ -15,10 +15,11 @@ services:
     # below explicitly (otherwise a fresh key is generated per container).
     ports:
       - "127.0.0.1:4000:4000"
-    # Every variable taken from your shell or .env is optional. The AI, Finnhub and License Key ones can instead be set in
-    # the web UI (Setup Wizard, or Settings from the gear icon), saved in the terminal-data
-    # volume. A non-empty value here (from your shell or a .env next to this file) overrides
-    # the UI and shows there as "set by environment"; an empty one leaves the UI in charge.
+    # Every variable taken from your shell or .env is optional. The AI, Finnhub, Bargo and
+    # License Key ones can instead be set in the web UI (Setup Wizard, or Settings from the
+    # gear icon), saved in the terminal-data volume. A non-empty value here (from your shell
+    # or a .env next to this file) overrides the UI and shows there as "set by environment";
+    # an empty one leaves the UI in charge.
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-}
@@ -47,6 +48,9 @@ services:
       # (see providers/finnhub.ts) -- optional; a missing key just means that stage is
       # skipped, not a hard error (see getQuotes/historyProviders in routes/market.ts).
       - FINNHUB_API_KEY=${FINNHUB_API_KEY:-}
+      # Optional: raises Bargo's rate limit for congressional trades (keyless works);
+      # usually entered under Settings › Advanced instead.
+      - BARGO_API_KEY=${BARGO_API_KEY:-}
       # A paid plugin's License Key; usually pasted into Settings › Plugins instead.
       - OPENTERMINAL_LICENSE_KEY=${OPENTERMINAL_LICENSE_KEY:-}
       - DATA_DIR=/app/data

@@ -11,10 +11,11 @@ type Props = {
 
 /**
  * Settings › Advanced (ADR-0010's second tier, #173): the Fallback Provider, Ollama's model
- * and Vision Model, Groq's Vision Model and Anthropic's base URL. Collapsed by default, and
- * never part of the Setup Wizard. Its fields follow the same rules as the main section: one
- * set by environment shows as "set by environment" and can't be edited, and a saved change
- * applies to the next request. It shares the modal's draft, so one Save covers both.
+ * and Vision Model, Groq's Vision Model, Anthropic's base URL and the Bargo API key (#185).
+ * Collapsed by default, and never part of the Setup Wizard. Its fields follow the same rules
+ * as the main section: one set by environment shows as "set by environment" and can't be
+ * edited, and a saved change applies to the next request. It shares the modal's draft, so
+ * one Save covers both.
  */
 export default function AdvancedSettings({ settings, draft, onChange }: Props) {
   const fields = advancedSettings(settings);

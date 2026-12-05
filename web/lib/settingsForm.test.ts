@@ -143,6 +143,7 @@ describe("advancedSettings", () => {
       advanced("GROQ_VISION_MODEL", null),
       advanced("OLLAMA_VISION_MODEL", null),
       advanced("OLLAMA_MODEL", null),
+      { ...secret("BARGO_API_KEY", null, "default"), tier: "advanced" },
       advanced("FALLBACK_LLM_PROVIDER", null),
     ];
     expect(advancedSettings(settings).map((s) => s.name)).toEqual([
@@ -151,6 +152,7 @@ describe("advancedSettings", () => {
       "OLLAMA_VISION_MODEL",
       "GROQ_VISION_MODEL",
       "ANTHROPIC_BASE_URL",
+      "BARGO_API_KEY",
     ]);
   });
 });

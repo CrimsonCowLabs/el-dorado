@@ -22,6 +22,7 @@ const settings: SettingView[] = [
   advanced("OLLAMA_VISION_MODEL", "llava-from-env", "env"),
   advanced("GROQ_VISION_MODEL", "qwen/qwen3.8-27b", "stored"),
   advanced("ANTHROPIC_BASE_URL", null),
+  { name: "BARGO_API_KEY", tier: "advanced", source: "stored", editable: true, secret: true, set: true, last4: "Q7zX" },
 ];
 
 const render = (draft = {}, list = settings) =>
@@ -44,7 +45,7 @@ describe("AdvancedSettings", () => {
 
   it("holds every Advanced Setting and no setup-tier one", () => {
     const html = render();
-    for (const name of ["FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL", "ANTHROPIC_BASE_URL"]) {
+    for (const name of ["FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL", "ANTHROPIC_BASE_URL", "BARGO_API_KEY"]) {
       expect(html).toContain(`id="setting-${name}"`);
     }
     expect(html).not.toContain('id="setting-LLM_PROVIDER"');
@@ -56,6 +57,19 @@ describe("AdvancedSettings", () => {
     expect(control(html, "OLLAMA_VISION_MODEL")).toContain("disabled");
     expect(control(html, "OLLAMA_VISION_MODEL")).toContain('value="llava-from-env"');
     expect(control(html, "GROQ_VISION_MODEL")).not.toContain("disabled");
+  });
+
+  it("shows the Bargo key write-only, by label, and one from env as set by environment", () => {
+    const html = render();
+    expect(html).toContain("Bargo API key");
+    expect(control(html, "BARGO_API_KEY")).toContain('type="password"');
+    expect(control(html, "BARGO_API_KEY")).not.toContain("value=\"Q7zX");
+    expect(html).toContain("••••Q7zX");
+
+    const fromEnv = settings.map((s) => (s.name === "BARGO_API_KEY" ? { ...s, source: "env" as const, editable: false } : s));
+    const envHtml = render({}, fromEnv);
+    expect(control(envHtml, "BARGO_API_KEY")).toContain("disabled");
+    expect(envHtml).toContain("set by environment · ••••Q7zX");
   });
 
   it("offers each LLM Provider as the Fallback Provider, or none, but not 'AI off'", () => {

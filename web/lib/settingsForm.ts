@@ -109,6 +109,10 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     placeholder: "https://api.anthropic.com",
     hint: "For a proxy or gateway in front of Anthropic's API. Blank uses Anthropic's own.",
   },
+  BARGO_API_KEY: {
+    label: "Bargo API key",
+    hint: "Optional. Raises Bargo's rate limit for congressional trades; they load without it.",
+  },
   // Settings › Plugins (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
   OPENTERMINAL_LICENSE_KEY: {
     label: "License Key",
@@ -134,6 +138,7 @@ export const ADVANCED_FIELDS = [
   "OLLAMA_VISION_MODEL",
   "GROQ_VISION_MODEL",
   "ANTHROPIC_BASE_URL",
+  "BARGO_API_KEY",
 ];
 
 /** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go last). */

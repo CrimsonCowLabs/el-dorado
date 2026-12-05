@@ -32,10 +32,10 @@ Settings fall into three tiers:
 | Tier | Settings |
 |---|---|
 | **Setup Wizard and Settings** | `LLM_PROVIDER` (Anthropic, Ollama Cloud, self-hosted Ollama, Groq, or none), that provider's key or base URL, `LLM_MODEL`, `FINNHUB_API_KEY` |
-| **Settings only ("Advanced")** | `FALLBACK_LLM_PROVIDER`, `OLLAMA_MODEL`, `OLLAMA_VISION_MODEL`, `GROQ_VISION_MODEL`, `ANTHROPIC_BASE_URL`; plugin enable/disable, Plugin Settings and the License Key (below) |
+| **Settings only ("Advanced")** | `FALLBACK_LLM_PROVIDER`, `OLLAMA_MODEL`, `OLLAMA_VISION_MODEL`, `GROQ_VISION_MODEL`, `ANTHROPIC_BASE_URL`, `BARGO_API_KEY`; plugin enable/disable, Plugin Settings and the License Key (below) |
 | **Env only, never in the UI** | `DATA_DIR`, `API_HOST`, `API_KEY`, `WEB_ORIGIN`, `TRUST_PROXY`, `OPENTERMINAL_CONFIG`, tuning knobs (`PROVIDER_FETCH_TIMEOUT_MS`, scheduler delays, fetch concurrency), contact strings (`SEC_EDGAR_CONTACT` and similar), `YAHOO_USER_AGENT` |
 
-The env-only tier holds deployment and security settings. Changing where the API listens, which origin may call it, or which key protects it from a browser served by that same API is the wrong way round. `DATA_DIR` can't be a stored Setting anyway, because the settings table lives inside it. Only the Settings in the first two tiers move to `getSetting`; everything in the env-only tier keeps reading `process.env` directly.
+The env-only tier holds deployment and security settings. Changing where the API listens, which origin may call it, or which key protects it from a browser served by that same API is the wrong way round. `DATA_DIR` can't be a stored Setting anyway, because the settings table lives inside it. Only the Settings in the first two tiers move to `getSetting`; everything in the env-only tier keeps reading `process.env` directly. (Amended with #185: `BARGO_API_KEY`, the optional key that only raises Bargo's rate limit for congressional trades, was in no tier. It joins the Advanced tier as a secret. Like `FINNHUB_API_KEY` it is an optional market-data key, but it stays out of the Setup Wizard because Bargo works without one.)
 
 ### Secrets are write-only
 

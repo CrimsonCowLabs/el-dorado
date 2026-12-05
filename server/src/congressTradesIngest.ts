@@ -149,9 +149,9 @@ export function ingestCongressTrades(trades: NormalizedCongressTrade[]): IngestR
  * here, at the one call site, the same way market.ts (not yahoo.ts/stooq.ts themselves)
  * owns its own fallback chains.
  *
- * Unlike finnhub.ts's FINNHUB_API_KEY-gated tier, this fallback needs no env var/signup
+ * Unlike finnhub.ts's FINNHUB_API_KEY-gated tier, this fallback needs no key or signup
  * to be in the chain: Bargo's keyless access (see bargo.ts's authHeaders()) always
- * works, just at a lower rate limit than with a free BARGO_API_KEY.
+ * works, just at a lower rate limit than with the optional BARGO_API_KEY Setting.
  *
  * Bargo's free tier only covers the trailing ~3 months of disclosed trades (ADR-0007),
  * so a from/to window for an old backfill year comes back as a clean 200 with zero rows,

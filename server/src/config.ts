@@ -45,6 +45,7 @@ export const SETTINGS = {
   GROQ_VISION_MODEL: { tier: "advanced" },
   FALLBACK_LLM_PROVIDER: { tier: "advanced" },
   FINNHUB_API_KEY: { tier: "setup", secret: true },
+  BARGO_API_KEY: { tier: "advanced", secret: true },
   OPENTERMINAL_LICENSE_KEY: { tier: "plugins", secret: true },
 } as const satisfies Record<string, SettingDefinition>;
 

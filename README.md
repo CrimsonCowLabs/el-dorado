@@ -112,6 +112,8 @@ No paid API, no keys, and no single point of failure — every endpoint has a fa
 
 An optional free Finnhub key (entered in the Setup Wizard or Settings, or set as `FINNHUB_API_KEY`) adds one more quote/history fallback tier and a structured (non-RSS) news fallback source (Finnhub's company/market news). The app works fine without it, with one fewer tier and the RSS news sources only.
 
+Congressional trades use Bargo's free API, which works without a key. An optional free Bargo key (under Settings › **Advanced**, or set as `BARGO_API_KEY`) only raises its rate limit.
+
 <br/>
 
 ## 🚀 Quick start

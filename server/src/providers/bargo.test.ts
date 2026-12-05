@@ -1,4 +1,6 @@
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore, setStoredSetting } from "../config.js";
 import { BargoRateLimitError, fetchBargoTrades, mapBargoTrade, type BargoTrade } from "./bargo.js";
 
 // Minimal valid base used by the branch-coverage tests below -- only the field(s) each
@@ -158,6 +160,11 @@ describe("fetchBargoTrades", () => {
     return fetchMock;
   }
 
+  /** The X-Api-Key header sent with the nth fetch, if any. */
+  function sentKey(fetchMock: ReturnType<typeof vi.fn>, n = 0): string | undefined {
+    return ((fetchMock.mock.calls[n][1] as RequestInit).headers as Record<string, string>)["X-Api-Key"];
+  }
+
   it("encodes chamber/ticker/date-range filters as query params and maps the response", async () => {
     const fetchMock = mockFetchOnce(200, {
       trades: [{ ...BASE_TRADE, chamber: "senate", ticker: "ZTS" }],
@@ -196,6 +203,39 @@ describe("fetchBargoTrades", () => {
     await fetchBargoTrades();
     const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
     expect(headers["X-Api-Key"]).toBe("test-key");
+  });
+
+  describe("with a stored BARGO_API_KEY Setting (ADR-0010, Settings › Advanced)", () => {
+    let sqlite: Database.Database;
+
+    beforeEach(() => {
+      sqlite = new Database(":memory:");
+      sqlite.exec(SETTINGS_TABLE_SQL);
+      setSettingsStore(openSettingsStore(sqlite));
+    });
+
+    afterEach(() => {
+      setSettingsStore(null);
+      sqlite.close();
+    });
+
+    it("uses a key stored while the server runs on the very next request, with no restart", async () => {
+      const fetchMock = mockFetchOnce(200, { trades: [], page: 0, limit: 100, count: 0 });
+      await fetchBargoTrades();
+      expect(sentKey(fetchMock)).toBeUndefined();
+
+      setStoredSetting("BARGO_API_KEY", "stored-key");
+      await fetchBargoTrades();
+      expect(sentKey(fetchMock, 1)).toBe("stored-key");
+    });
+
+    it("prefers BARGO_API_KEY from env over the stored one", async () => {
+      setStoredSetting("BARGO_API_KEY", "stored-key");
+      process.env.BARGO_API_KEY = "env-key";
+      const fetchMock = mockFetchOnce(200, { trades: [], page: 0, limit: 100, count: 0 });
+      await fetchBargoTrades();
+      expect(sentKey(fetchMock)).toBe("env-key");
+    });
   });
 
   it("throws a BargoRateLimitError, distinguishable from a generic failure, on a 429 response", async () => {
