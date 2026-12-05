@@ -86,7 +86,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
   FALLBACK_LLM_PROVIDER: {
     label: "Fallback Provider",
     choices: FALLBACK_LLM_PROVIDER_CHOICES,
-    hint: "Retries a chat request here when the LLM Provider rate-limits it (HTTP 429).",
+    hint: "Retries a chat request here when the Active Provider rate-limits it (HTTP 429).",
   },
   OLLAMA_MODEL: {
     label: "Ollama model",

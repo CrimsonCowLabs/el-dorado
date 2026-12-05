@@ -25,7 +25,7 @@ export default function TestConnection({ test }: Props) {
           ? `${result.ok ? "✓" : "✗"} ${result.message}`
           : pending
             ? ""
-            : "Checks the values above without saving them."}
+            : "Checks the values above, and Anthropic's base URL or Ollama's model under Advanced, without saving them."}
       </span>
     </div>
   );

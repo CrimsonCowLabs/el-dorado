@@ -314,8 +314,8 @@ describe("Advanced Settings saved from the UI change the next chat", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  /** Groq answers 429; the self-hosted Ollama at localhost:11434 answers `ollamaText`. */
-  function groqRateLimitedOllamaAnswers(ollamaText: string) {
+  /** Any Groq call answers 429; the self-hosted Ollama at localhost:11434 answers `ollamaText`. */
+  function providersAnswer(ollamaText: string) {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       const rateLimited = String(url).includes("api.groq.com");
       const body = rateLimited ? { error: { message: "rate limited" } } : { message: { content: ollamaText } };
@@ -333,11 +333,11 @@ describe("Advanced Settings saved from the UI change the next chat", () => {
 
   it("a FALLBACK_LLM_PROVIDER saved from the UI serves a request the Active Provider rate-limits", async () => {
     await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_live_secret_WXYZ", OLLAMA_BASE_URL: "http://localhost:11434" });
-    let fetchMock = groqRateLimitedOllamaAnswers("from the fallback");
+    providersAnswer("from the fallback");
     expect((await chat([{ role: "user", content: "hi" }])).status).toBe(502);
 
     expect((await call("PUT", { FALLBACK_LLM_PROVIDER: "ollama" })).status).toBe(200);
-    fetchMock = groqRateLimitedOllamaAnswers("from the fallback");
+    const fetchMock = providersAnswer("from the fallback");
     const res = await chat([{ role: "user", content: "hi" }]);
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ text: "from the fallback" });
@@ -352,7 +352,7 @@ describe("Advanced Settings saved from the UI change the next chat", () => {
       LLM_MODEL: "gpt-oss:20b",
       OLLAMA_VISION_MODEL: "llama3.2-vision",
     });
-    const fetchMock = groqRateLimitedOllamaAnswers("a chart");
+    const fetchMock = providersAnswer("a chart");
     expect((await chat([{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }])).status).toBe(200);
     expect((await chat([{ role: "user", content: "hi" }])).status).toBe(200);
     const models = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).model);

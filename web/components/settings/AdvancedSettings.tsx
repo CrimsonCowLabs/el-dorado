@@ -20,7 +20,7 @@ export default function AdvancedSettings({ settings, draft, onChange }: Props) {
   const fields = advancedSettings(settings);
   if (fields.length === 0) return null;
   return (
-    <details className="mt-4 flex flex-col">
+    <details className="mt-4">
       <summary className="panel-title cursor-pointer">Advanced</summary>
       <div className="flex flex-col gap-3 pt-3">
         {fields.map((s) => (

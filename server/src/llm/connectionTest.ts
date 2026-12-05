@@ -64,8 +64,8 @@ interface ProviderCheck {
   verdict(res: Response, model: string): Promise<Verdict>;
 }
 
-/** Ollama checks OLLAMA_MODEL ahead of LLM_MODEL (see ollama.ts), so the test does too: both
- * Ollama checks name it as their model override. */
+/** The model for either Ollama check when OLLAMA_MODEL isn't set. Ollama checks OLLAMA_MODEL
+ * ahead of LLM_MODEL (see ollama.ts), so both Ollama checks name it as their modelOverride. */
 const ollamaModel = (given: string | undefined) => given || OLLAMA_DEFAULT_MODEL;
 
 const ollamaChatProbe = (base: string, apiKey: string, model: string): Probe => ({
