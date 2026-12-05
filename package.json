@@ -14,9 +14,9 @@
     "qs": "^6.16.0"
   },
   "scripts": {
-    "dev": "node --import ./scripts/load-root-env.mjs node_modules/concurrently/dist/bin/concurrently.js -n api,web -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
+    "dev": "node scripts/run-with-env.mjs -n api,web -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
     "build": "npm run build -w server && npm run build -w web",
-    "start": "node --import ./scripts/load-root-env.mjs node_modules/concurrently/dist/bin/concurrently.js -n api,web \"npm run start -w server\" \"npm run start -w web\"",
+    "start": "node scripts/run-with-env.mjs -n api,web \"npm run start -w server\" \"npm run start -w web\"",
     "test": "npm run test -w server",
     "test:scripts": "node --test scripts/*.test.mjs",
     "lint": "npm run lint -w web"
