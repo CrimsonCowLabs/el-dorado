@@ -15,7 +15,7 @@ services:
     # below explicitly (otherwise a fresh key is generated per container).
     ports:
       - "127.0.0.1:4000:4000"
-    # Every variable is optional. The AI, Finnhub and License Key ones can instead be set in
+    # Every variable taken from your shell or .env is optional. The AI, Finnhub and License Key ones can instead be set in
     # the web UI (Setup Wizard, or Settings from the gear icon), saved in the terminal-data
     # volume. A non-empty value here (from your shell or a .env next to this file) overrides
     # the UI and shows there as "set by environment"; an empty one leaves the UI in charge.

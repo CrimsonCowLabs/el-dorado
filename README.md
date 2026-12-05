@@ -135,10 +135,10 @@ You can paste or drag a screenshot into the AI Assistant's chat input and ask ab
 
 ### Configuring with environment variables (advanced)
 
-You don't need any environment variables: everything the Setup Wizard and Settings offer is saved on the server (in `DATA_DIR/terminal.db`) and applies from the next request, with no restart. Environment variables are for scripted or Docker deployments, and for deployment settings the UI never offers (`DATA_DIR`, `API_HOST`, `API_KEY`, `WEB_ORIGIN`, `TRUST_PROXY`, `OPENTERMINAL_CONFIG`). [`.env.example`](.env.example) lists them all.
+You don't need any environment variables: everything the Setup Wizard and Settings offer is saved on the server (in `DATA_DIR/terminal.db`) and applies with no restart (a plugin switched on or off reaches the web UI on the next page load). Environment variables are for scripted or Docker deployments, and for deployment settings the UI never offers (`DATA_DIR`, `API_HOST`, `API_KEY`, `WEB_ORIGIN`, `TRUST_PROXY`, `OPENTERMINAL_CONFIG`). [`.env.example`](.env.example) lists the main ones.
 
 - **An env var always wins.** If a variable is set and not empty, it overrides the value saved in the UI, and Settings shows that field as "set by environment" and won't let you edit it there. Unset it to manage the value from the UI again.
-- **Where to set them.** `docker compose` reads a `.env` file next to `docker-compose.yml` (or your shell) and passes the variables listed in that file's `environment:` blocks to the containers. With `npm run dev` or `npm start`, export them in your shell, as in the examples below; those commands don't read a `.env` file.
+- **Where to set them.** `docker compose` reads a `.env` file next to `docker-compose.yml` (or your shell) and passes the variables listed in `docker-compose.yml`'s `environment:` blocks to the containers. With `npm run dev` or `npm start`, export them in your shell, as in the examples below; those commands don't read a `.env` file.
 
 #### LLM Provider
 
