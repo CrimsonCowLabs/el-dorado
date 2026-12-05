@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerPluginEntry } from "@openterminal/plugin-api";
 import type { PluginConfigEntry } from "@openterminal/plugin-api/loader";
-import { setPluginEnabled, setSettingsStore } from "../config.js";
+import { pluginSettingName, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
@@ -111,7 +111,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.0.0'
+      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.1.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("future");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -219,8 +219,8 @@ describe("loadServerPlugins", () => {
     });
     const result = await load(["@acme/hello", { name: "webby", enabled: false }]);
     expect(result.loaded).toEqual([
-      { name: "@acme/hello", id: "hello", enabledByDefault: true },
-      { name: "webby", id: "webby", enabledByDefault: false },
+      { name: "@acme/hello", id: "hello", enabledByDefault: true, settings: [] },
+      { name: "webby", id: "webby", enabledByDefault: false, settings: [] },
     ]);
   });
 });
@@ -276,5 +276,166 @@ describe("a switched-off plugin", () => {
     const { router } = await load(["@acme/hello", "other"]);
     setPluginEnabled("hello", false);
     expect((await get(router!, "/api/plugins/other/hi")).status).toBe(200);
+  });
+});
+
+// Plugin API 1.1.0 (ADR-0010, #177): a server entry declares Plugin Settings with
+// registerSetting and reads them with getSetting, env > stored > default, on every call.
+describe("Plugin Settings", () => {
+  const values = new Map<string, string>();
+  const touchedEnv: string[] = [];
+  function setEnv(name: string, value: string) {
+    touchedEnv.push(name);
+    process.env[name] = value;
+  }
+  afterEach(() => {
+    setSettingsStore(null);
+    values.clear();
+    for (const name of touchedEnv.splice(0)) delete process.env[name];
+  });
+  function memoryStore() {
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+  }
+
+  /** A plugin that declares `settings` and hands back its api, so a test can call getSetting later. */
+  function withSettings(settings: unknown[]) {
+    let api: Parameters<ServerPluginEntry>[0] | undefined;
+    const entry: ServerPluginEntry = (a) => {
+      for (const s of settings) a.registerSetting(s as any);
+      api = a;
+    };
+    return { entry: async () => ({ default: entry }), api: () => api! };
+  }
+
+  const TOPIC = {
+    key: "topic",
+    label: "Topic",
+    description: "What to talk about.",
+    type: "select",
+    options: ["any", { value: "risk", label: "Risk" }],
+    default: "any",
+  };
+
+  it("reports the declared settings on the loaded plugin, with options normalised", async () => {
+    memoryStore();
+    const p = withSettings([TOPIC, { key: "token", label: "Token", type: "secret" }, { key: "loud", label: "Loud", type: "boolean" }]);
+    const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    const { loaded } = await load(["a"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(loaded[0].settings).toEqual([
+      {
+        key: "topic",
+        label: "Topic",
+        description: "What to talk about.",
+        type: "select",
+        options: [{ value: "any", label: "any" }, { value: "risk", label: "Risk" }],
+        default: "any",
+      },
+      { key: "token", label: "Token", description: "", type: "secret", options: [], default: undefined },
+      { key: "loud", label: "Loud", description: "", type: "boolean", options: [], default: "false" },
+    ]);
+  });
+
+  it("reads env over stored over default, fresh on every call", async () => {
+    memoryStore();
+    const p = withSettings([TOPIC]);
+    const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    await load(["a"]);
+    expect(p.api().getSetting("topic")).toBe("any");
+    values.set(pluginSettingName("a", "topic"), "risk");
+    expect(p.api().getSetting("topic")).toBe("risk");
+    setEnv("OPENTERMINAL_PLUGIN_A_TOPIC", "any");
+    expect(p.api().getSetting("topic")).toBe("any");
+  });
+
+  it("ignores a select value that isn't one of its options, and a boolean that isn't yes or no", async () => {
+    memoryStore();
+    const p = withSettings([TOPIC, { key: "loud", label: "Loud", type: "boolean", default: true }]);
+    const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    await load(["a"]);
+    values.set("plugin.a.topic", "nonsense");
+    setEnv("OPENTERMINAL_PLUGIN_A_LOUD", "maybe");
+    expect(p.api().getSetting("topic")).toBe("any");
+    expect(p.api().getSetting("loud")).toBe("true");
+    setEnv("OPENTERMINAL_PLUGIN_A_LOUD", "off");
+    expect(p.api().getSetting("loud")).toBe("false");
+  });
+
+  it("keeps two plugins' settings with the same key apart", async () => {
+    memoryStore();
+    const a = withSettings([{ key: "name", label: "Name", type: "text", default: "A" }]);
+    const b = withSettings([{ key: "name", label: "Name", type: "text", default: "B" }]);
+    const { load, log } = setup({ a: { pkg: manifest("a"), entry: a.entry }, b: { pkg: manifest("b"), entry: b.entry } });
+    await load(["a", "b"]);
+    expect(log).not.toHaveBeenCalled();
+    expect([a.api().getSetting("name"), b.api().getSetting("name")]).toEqual(["A", "B"]);
+    values.set("plugin.a.name", "stored for a");
+    setEnv("OPENTERMINAL_PLUGIN_B_NAME", "env for b");
+    expect(a.api().getSetting("name")).toBe("stored for a");
+    expect(b.api().getSetting("name")).toBe("env for b");
+  });
+
+  it("throws for a key the plugin didn't declare", async () => {
+    const p = withSettings([TOPIC]);
+    const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    await load(["a"]);
+    expect(() => p.api().getSetting("other")).toThrow(/"other" isn't a Setting/);
+  });
+
+  it("fails a plugin with a bad definition, with one log line, keeping its other registrations out", async () => {
+    const bad: Array<[unknown, RegExp]> = [
+      [{ key: "enabled", label: "On", type: "boolean" }, /"enabled" is reserved/],
+      [{ key: "Has-Caps", label: "x", type: "text" }, /key must be/],
+      [{ key: "x", label: "", type: "text" }, /needs a label/],
+      [{ key: "x", label: "x", type: "colour" }, /type must be one of/],
+      [{ key: "x", label: "x", type: "select" }, /needs options/],
+      [{ key: "x", label: "x", type: "text", options: ["a"] }, /only a select has options/],
+      [{ key: "x", label: "x", type: "select", options: ["a"], default: "b" }, /default must be one of its options/],
+      [{ key: "x", label: "x", type: "secret", default: "hunter22" }, /a secret can't have a default/],
+      [{ key: "x", label: "x", type: "boolean", default: "yes" }, /default must be true or false/],
+      [{ key: "x", label: "x", type: "text", default: 3 }, /default must be a string/],
+    ];
+    for (const [definition, message] of bad) {
+      const entry: ServerPluginEntry = (api) => {
+        api.registerAiTool(tool("bad_tool"));
+        api.registerSetting(definition as any);
+      };
+      const { load, log, toolRegistry } = setup({ bad: { pkg: manifest("bad"), entry: async () => ({ default: entry }) } });
+      expect((await load(["bad"])).loaded).toEqual([]);
+      expect(toolRegistry.get("bad_tool")).toBeUndefined();
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0][0]).toMatch(message);
+      expect(log.mock.calls[0][0]).not.toContain("hunter22");
+    }
+  });
+
+  it("fails a plugin that declares the same key twice", async () => {
+    const p = withSettings([TOPIC, TOPIC]);
+    const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    expect((await load(["a"])).loaded).toEqual([]);
+    expect(log.mock.calls[0][0]).toMatch(/"topic" is declared twice/);
+  });
+
+  it("fails a plugin whose setting's env var another plugin already uses", async () => {
+    const first = withSettings([{ key: "c", label: "C", type: "text" }]);
+    const second = withSettings([{ key: "b_c", label: "BC", type: "text" }]);
+    const enabledClash = withSettings([{ key: "b_enabled", label: "x", type: "boolean" }]);
+    const { load, log } = setup({
+      "a-b": { pkg: manifest("a-b"), entry: first.entry },
+      a: { pkg: manifest("a"), entry: second.entry },
+      z: { pkg: manifest("a"), entry: enabledClash.entry },
+    });
+    expect((await load(["a-b", "a"])).loaded.map((p) => p.id)).toEqual(["a-b"]);
+    expect(log.mock.calls[0][0]).toMatch(/OPENTERMINAL_PLUGIN_A_B_C is already used by "a-b"/);
+    log.mockClear();
+    expect((await load(["z", "a-b"])).loaded.map((p) => p.id)).toEqual(["a-b"]);
+    expect(log.mock.calls[0][0]).toMatch(/OPENTERMINAL_PLUGIN_A_B_ENABLED is already used by "a-b"/);
+  });
+
+  it("refuses a setting registered after the entry has finished", async () => {
+    const p = withSettings([]);
+    const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    await load(["a"]);
+    expect(() => p.api().registerSetting(TOPIC as any)).toThrow(/while the plugin loads/);
   });
 });

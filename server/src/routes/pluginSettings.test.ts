@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
+import { definePluginSetting } from "../plugins/settings.js";
 
 // Settings › Plugins' API (ADR-0010, #176), over real HTTP with the real requireApiKey. As in
 // settings.test.ts, auth.ts and db.ts read API_KEY and DATA_DIR at import time, so the
@@ -50,6 +51,9 @@ afterEach(() => {
   setSettingsStore(null);
   sqlite.close();
   delete process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED;
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith("OPENTERMINAL_PLUGIN_")) delete process.env[name];
+  }
 });
 
 // Kept before any test stubs global fetch, so calls to the app under test still go out.
@@ -82,8 +86,8 @@ function appWith(plugins: LoadedPlugin[]) {
   mountPluginSettingsRoutes(app, plugins);
 }
 
-const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", enabledByDefault: true };
-const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", enabledByDefault: false };
+const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", enabledByDefault: true, settings: [] };
+const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", enabledByDefault: false, settings: [] };
 
 describe("GET /api/settings/plugins", () => {
   it("needs the API key", async () => {
@@ -100,8 +104,8 @@ describe("GET /api/settings/plugins", () => {
     appWith([EXAMPLE, OFF_BY_DEFAULT]);
     expect((await call("/api/settings/plugins")).body).toEqual({
       plugins: [
-        { id: "example", name: "@openterminal/plugin-example", enabled: true, source: "default", editable: true },
-        { id: "off", name: "@acme/plugin-off", enabled: false, source: "default", editable: true },
+        { id: "example", name: "@openterminal/plugin-example", enabled: true, source: "default", editable: true, settings: [] },
+        { id: "off", name: "@acme/plugin-off", enabled: false, source: "default", editable: true, settings: [] },
       ],
     });
   });
@@ -148,6 +152,133 @@ describe("PUT /api/settings/plugins", () => {
     const res = await call("/api/settings/plugins", "PUT", { example: { enabled: false } });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/set|environment/);
+  });
+});
+
+// Plugin Settings (Plugin API 1.1.0, #177): each plugin's declared Settings, served beside its
+// on/off switch and saved in the same PUT, keyed by plugin id.
+describe("Plugin Settings in /api/settings/plugins", () => {
+  const ALL_TYPES: LoadedPlugin = {
+    name: "@acme/plugin-all",
+    id: "all",
+    enabledByDefault: true,
+    settings: [
+      definePluginSetting({ key: "name", label: "Name", description: "Who you are.", type: "text", default: "anon" }),
+      definePluginSetting({ key: "token", label: "Token", type: "secret" }),
+      definePluginSetting({ key: "topic", label: "Topic", type: "select", options: ["any", { value: "risk", label: "Risk" }], default: "any" }),
+      definePluginSetting({ key: "loud", label: "Loud", type: "boolean" }),
+    ],
+  };
+  const OTHER: LoadedPlugin = {
+    name: "@acme/plugin-other",
+    id: "other",
+    enabledByDefault: true,
+    settings: [definePluginSetting({ key: "name", label: "Name", type: "text" })],
+  };
+  const settingsOf = (body: any, id: string) => body.plugins.find((p: { id: string }) => p.id === id).settings;
+
+  it("lists each declared Setting with its value and source, in declaration order", async () => {
+    appWith([ALL_TYPES]);
+    expect(settingsOf((await call("/api/settings/plugins")).body, "all")).toEqual([
+      { key: "name", label: "Name", description: "Who you are.", type: "text", value: "anon", source: "default", editable: true },
+      { key: "token", label: "Token", description: "", type: "secret", set: false, last4: null, source: "default", editable: true },
+      {
+        key: "topic",
+        label: "Topic",
+        description: "",
+        type: "select",
+        options: [{ value: "any", label: "any" }, { value: "risk", label: "Risk" }],
+        value: "any",
+        source: "default",
+        editable: true,
+      },
+      { key: "loud", label: "Loud", description: "", type: "boolean", value: false, source: "default", editable: true },
+    ]);
+  });
+
+  it("saves Settings beside enabled, and reads them back as stored", async () => {
+    appWith([ALL_TYPES]);
+    const res = await call("/api/settings/plugins", "PUT", {
+      all: { enabled: false, name: "  Ada  ", topic: "risk", loud: true, token: "tok_abcdefgh1234" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.plugins[0]).toMatchObject({ enabled: false, source: "stored" });
+    expect(settingsOf(res.body, "all")).toEqual([
+      expect.objectContaining({ key: "name", value: "Ada", source: "stored" }),
+      expect.objectContaining({ key: "token", set: true, last4: "1234", source: "stored" }),
+      expect.objectContaining({ key: "topic", value: "risk", source: "stored" }),
+      expect.objectContaining({ key: "loud", value: true, source: "stored" }),
+    ]);
+    expect(sqlite.prepare("SELECT value FROM settings WHERE name = ?").get("plugin.all.topic")).toEqual({ value: "risk" });
+  });
+
+  it("never returns a secret, and shows no characters of a short one", async () => {
+    appWith([ALL_TYPES]);
+    const res = await call("/api/settings/plugins", "PUT", { all: { token: "short1" } });
+    expect(JSON.stringify(res.body)).not.toContain("short1");
+    expect(settingsOf(res.body, "all")[1]).toMatchObject({ set: true, last4: null });
+    await call("/api/settings/plugins", "PUT", { all: { token: "sk-very-secret-value-9876" } });
+    const read = await call("/api/settings/plugins");
+    expect(JSON.stringify(read.body)).not.toContain("sk-very-secret");
+    expect(settingsOf(read.body, "all")[1]).toMatchObject({ set: true, last4: "9876" });
+  });
+
+  it("clears a stored value with null or an empty string, falling back to the default", async () => {
+    appWith([ALL_TYPES]);
+    await call("/api/settings/plugins", "PUT", { all: { name: "Ada", topic: "risk", loud: true, token: "abcdefghij" } });
+    const res = await call("/api/settings/plugins", "PUT", { all: { name: "", topic: null, loud: null, token: null } });
+    expect(res.status).toBe(200);
+    expect(settingsOf(res.body, "all")).toEqual([
+      expect.objectContaining({ value: "anon", source: "default" }),
+      expect.objectContaining({ set: false, source: "default" }),
+      expect.objectContaining({ value: "any", source: "default" }),
+      expect.objectContaining({ value: false, source: "default" }),
+    ]);
+  });
+
+  it("shows one set by environment as such, winning over the stored value, and refuses to write it", async () => {
+    appWith([ALL_TYPES]);
+    await call("/api/settings/plugins", "PUT", { all: { name: "stored name", token: "stored-token-0000" } });
+    process.env.OPENTERMINAL_PLUGIN_ALL_NAME = "env name";
+    process.env.OPENTERMINAL_PLUGIN_ALL_TOKEN = "env-token-secret-4321";
+    const read = await call("/api/settings/plugins");
+    expect(settingsOf(read.body, "all")[0]).toMatchObject({ value: "env name", source: "env", editable: false });
+    expect(settingsOf(read.body, "all")[1]).toMatchObject({ set: true, last4: "4321", source: "env", editable: false });
+    expect(JSON.stringify(read.body)).not.toContain("env-token-secret");
+
+    const res = await call("/api/settings/plugins", "PUT", { all: { name: "again" } });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/all\.name is set by environment/);
+  });
+
+  it("keeps two plugins' Settings with the same key apart", async () => {
+    appWith([ALL_TYPES, OTHER]);
+    const res = await call("/api/settings/plugins", "PUT", { all: { name: "for all" }, other: { name: "for other" } });
+    expect(settingsOf(res.body, "all")[0].value).toBe("for all");
+    expect(settingsOf(res.body, "other")[0].value).toBe("for other");
+    process.env.OPENTERMINAL_PLUGIN_OTHER_NAME = "env for other";
+    const read = await call("/api/settings/plugins");
+    expect(settingsOf(read.body, "all")[0]).toMatchObject({ value: "for all", source: "stored" });
+    expect(settingsOf(read.body, "other")[0]).toMatchObject({ value: "env for other", source: "env" });
+  });
+
+  it("rejects a bad value, saving nothing and never echoing it", async () => {
+    appWith([ALL_TYPES, OTHER]);
+    const cases: Array<[unknown, RegExp]> = [
+      [{ all: { name: 42 } }, /all\.name must be a string, or null to clear it/],
+      [{ all: { token: { value: "secret-in-object" } } }, /all\.token must be a string, or null to clear it/],
+      [{ all: { topic: "secret-topic-value" } }, /all\.topic must be one of "any", "risk"/],
+      [{ all: { loud: "yes" } }, /all\.loud must be true or false, or null to clear it/],
+      [{ all: { nope: "x" } }, /all\.nope can't be changed here/],
+      [{ other: { topic: "risk" } }, /other\.topic can't be changed here/],
+    ];
+    for (const [body, error] of cases) {
+      const res = await call("/api/settings/plugins", "PUT", { other: { name: "would be saved" }, ...(body as object) });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(error);
+      expect(res.body.error).not.toMatch(/secret-in-object|secret-topic-value/);
+    }
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
   });
 });
 
@@ -208,5 +339,44 @@ describe("switching the example plugin off in Settings, with no restart", () => 
     expect((await call("/api/settings/plugins", "PUT", { example: { enabled: true } })).status).toBe(200);
     expect((await call("/api/plugins/example/proverb")).body).toEqual({ status: "missing-key", deprecated: false });
     expect(await toolsOfferedToTheAi()).toContain("example_market_proverb");
+  });
+});
+
+// The acceptance test for #177: the real example plugin's "Proverb topic" Setting shows under
+// it in Settings › Plugins, and changing it changes what the plugin does, with no restart; an
+// env var overrides it and shows as set by environment.
+describe("the example plugin's Proverb topic Setting", () => {
+  it("is listed under the plugin, and saving it changes the proverb tool's topic with no restart", async () => {
+    const { createAiToolRegistry } = await import("../llm/toolRegistry.js");
+    const toolRegistry = createAiToolRegistry();
+    const { loaded } = await loadServerPlugins({
+      plugins: [{ name: "@openterminal/plugin-example", enabled: true }],
+      readPackageJson: () => ({ openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+      importServerEntry: (name) => import(`${name}/server`),
+      toolRegistry,
+      log: (line) => {
+        throw new Error(line);
+      },
+    });
+    appWith(loaded);
+    const proverbTopic = async () => ((await toolRegistry.get("example_market_proverb")!.run({})) as { topic: string }).topic;
+
+    const listed = (await call("/api/settings/plugins")).body.plugins[0].settings;
+    expect(listed).toEqual([
+      expect.objectContaining({ key: "topic", label: "Proverb topic", type: "select", value: "any", source: "default", editable: true }),
+    ]);
+
+    expect((await call("/api/settings/plugins", "PUT", { example: { topic: "crowd" } })).status).toBe(200);
+    expect(await proverbTopic()).toBe("crowd");
+    expect((await call("/api/settings/plugins", "PUT", { example: { topic: "patience" } })).status).toBe(200);
+    expect(await proverbTopic()).toBe("patience");
+
+    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC = "risk";
+    expect(await proverbTopic()).toBe("risk");
+    expect((await call("/api/settings/plugins")).body.plugins[0].settings[0]).toMatchObject({
+      value: "risk",
+      source: "env",
+      editable: false,
+    });
   });
 });

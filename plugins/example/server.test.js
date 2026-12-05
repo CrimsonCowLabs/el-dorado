@@ -10,7 +10,11 @@ import { pickProverb } from "./proverbs.js";
  * stand-in whose `get()` returns whatever `hostedGet` says, to check that this plugin's
  * /proverb route maps a HostedApiResult onto the right HTTP status and JSON body.
  *
- * @param {{ hostedGet?: (path: string) => import("@openterminal/plugin-api").HostedApiResult<any> }} [opts]
+ * Plugin Settings (Plugin API 1.1.0, #177) are faked the same way: `registerSetting` records
+ * the declaration, and `getSetting` reads `opts.settings` (what Settings would hold), else the
+ * declared default, at call time like the real one.
+ *
+ * @param {{ hostedGet?: (path: string) => import("@openterminal/plugin-api").HostedApiResult<any>; settings?: Record<string, string> }} [opts]
  */
 function fakeApi(opts = {}) {
   /** @type {import("@openterminal/plugin-api").PluginAiTool[]} */
@@ -19,16 +23,27 @@ function fakeApi(opts = {}) {
   const routers = [];
   /** @type {{ baseUrl: string; path: string }[]} */
   const hostedCalls = [];
+  /** @type {import("@openterminal/plugin-api").PluginSettingDefinition[]} */
+  const settings = [];
+  const values = opts.settings ?? {};
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
   return {
     tools,
     routers,
     hostedCalls,
+    settings,
+    values,
     api: {
       pluginId: "example",
       routePrefix: "/api/plugins/example",
       registerAiTool: (/** @type {any} */ t) => tools.push(t),
       registerRouter: (/** @type {any} */ r) => routers.push(r),
+      registerSetting: (/** @type {any} */ s) => settings.push(s),
+      getSetting: (/** @type {string} */ key) => {
+        const declared = settings.find((s) => s.key === key);
+        if (!declared) throw new Error(`undeclared setting ${key}`);
+        return values[key] ?? /** @type {string | undefined} */ (declared.default);
+      },
       hostedApiClient: (/** @type {string} */ baseUrl) => ({
         get: async (/** @type {string} */ path) => {
           hostedCalls.push({ baseUrl, path });
@@ -61,6 +76,46 @@ describe("example plugin server entry", () => {
     const result = await tools[0].run({ topic: "risk" });
     expect(result).toMatchObject({ topic: "risk", source: "OpenTerminal example plugin" });
     expect(typeof result.proverb).toBe("string");
+  });
+
+  describe("its Proverb topic Setting (Plugin API 1.1.0, #177)", () => {
+    it("declares a select of every topic, defaulting to any", async () => {
+      const { api, settings } = fakeApi();
+      await registerExamplePlugin(api);
+      expect(settings).toEqual([
+        {
+          key: "topic",
+          label: "Proverb topic",
+          description: expect.any(String),
+          type: "select",
+          options: [
+            { value: "any", label: "Any topic" },
+            "risk",
+            "trend",
+            "patience",
+            "crowd",
+          ],
+          default: "any",
+        },
+      ]);
+    });
+
+    it("picks the AI tool's topic when the model doesn't ask for one, read on every call", async () => {
+      const { api, tools, values } = fakeApi({ settings: { topic: "crowd" } });
+      await registerExamplePlugin(api);
+      expect(await tools[0].run({})).toMatchObject({ topic: "crowd" });
+      values.topic = "patience";
+      expect(await tools[0].run({})).toMatchObject({ topic: "patience" });
+      expect(await tools[0].run({ topic: "risk" })).toMatchObject({ topic: "risk" });
+    });
+
+    it("picks the widget route's topic when the request doesn't name one", async () => {
+      const { api, routers, hostedCalls } = fakeApi({ settings: { topic: "trend" } });
+      await registerExamplePlugin(api);
+      await get(routers[0], "/proverb");
+      await get(routers[0], "/proverb?topic=risk");
+      expect(hostedCalls.map((c) => c.path)).toEqual(["/proverb?topic=trend", "/proverb?topic=risk"]);
+    });
   });
 
   describe("GET /proverb (ADR-0008, #146: proxied through the plugin's hosted-API client)", () => {

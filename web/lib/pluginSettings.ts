@@ -1,14 +1,33 @@
 // Settings › Plugins' form logic (ADR-0010, "Plugins: compiled in, switched on or off at
 // runtime", #176), kept free of React like settingsForm.ts. Mirrors the server's
-// GET/PUT /api/settings/plugins (server/src/routes/pluginSettings.ts).
+// GET/PUT /api/settings/plugins (server/src/routes/pluginSettings.ts). Each Plugin's own
+// Settings (Plugin API 1.1.0, #177) are drawn from what the server declares, never from the
+// Plugin's own UI, and saved beside its `enabled` in the same PUT.
 
-import type { SettingSource } from "./settingsForm";
+import type { SettingFieldMeta, SettingSource, SettingView } from "./settingsForm";
 
 /** Where Settings › Plugins reads and switches the installed Plugins. */
 export const PLUGINS_PATH = "/api/settings/plugins";
 
 /** The react-query key the Settings modal caches GET /api/settings/plugins under. */
 export const PLUGIN_SETTINGS_QUERY_KEY = ["settings", "plugins"];
+
+type PluginSettingViewBase = {
+  key: string;
+  label: string;
+  /** "" when the Plugin gave none. */
+  description: string;
+  source: SettingSource;
+  /** False when set by environment: shown as such, and not editable. */
+  editable: boolean;
+};
+
+/** One of a Plugin's own Settings as the server reports it. A secret never carries its value. */
+export type PluginSettingView =
+  | (PluginSettingViewBase & { type: "text"; value: string | null })
+  | (PluginSettingViewBase & { type: "select"; options: Array<{ value: string; label: string }>; value: string | null })
+  | (PluginSettingViewBase & { type: "boolean"; value: boolean })
+  | (PluginSettingViewBase & { type: "secret"; set: boolean; last4: string | null });
 
 /** One installed Plugin as the server reports it. */
 export type PluginView = {
@@ -21,6 +40,8 @@ export type PluginView = {
   source: SettingSource;
   /** False when set by environment: shown as such, and the switch is disabled. */
   editable: boolean;
+  /** The Settings it declared, in order (#177). */
+  settings: PluginSettingView[];
 };
 
 export type PluginsResponse = { plugins: PluginView[] };
@@ -28,28 +49,80 @@ export type PluginsResponse = { plugins: PluginView[] };
 /** Unsaved on/off switches, by Plugin id. */
 export type PluginsDraft = Record<string, boolean>;
 
-/** What PUT /api/settings/plugins takes, by Plugin id. Plugin Settings (#177) join `enabled`
- * in each Plugin's object. */
-export type PluginsUpdate = Record<string, { enabled: boolean }>;
+/** An unsaved edit of one Plugin Setting: a string for a text, select or secret (for a secret,
+ * "" leaves it alone and null clears it), or true/false for a boolean. */
+export type PluginSettingEdit = string | boolean | null | undefined;
+
+/** Unsaved Plugin Setting edits, by Plugin id, then Setting key. */
+export type PluginSettingsDraft = Record<string, Record<string, PluginSettingEdit>>;
+
+/** What PUT /api/settings/plugins takes, by Plugin id: `enabled` and any of its Settings by
+ * key, each a value to store or null to clear the stored one. */
+export type PluginsUpdate = Record<string, { enabled?: boolean } & Record<string, string | boolean | null>>;
 
 /** Whether the form shows a Plugin switched on: the draft's choice, else the saved state. */
 export function isPluginOnInForm(plugin: PluginView, draft: PluginsDraft): boolean {
   return draft[plugin.id] ?? plugin.enabled;
 }
 
-/** The changes a save sends: each editable Plugin the draft switches away from its state. */
-export function buildPluginsUpdate(plugins: PluginView[], draft: PluginsDraft): PluginsUpdate {
+/** What a save sends for one Plugin Setting's edit, or undefined when there's nothing to send. */
+function settingChange(setting: PluginSettingView, edit: PluginSettingEdit): string | boolean | null | undefined {
+  if (edit === undefined || !setting.editable) return undefined;
+  if (setting.type === "boolean") return typeof edit === "boolean" && edit !== setting.value ? edit : undefined;
+  if (typeof edit === "boolean") return undefined;
+  if (setting.type === "secret") {
+    if (edit === null) return setting.set ? null : undefined;
+    return edit.trim() === "" ? undefined : edit.trim();
+  }
+  const next = (edit ?? "").trim();
+  if (next === (setting.value ?? "")) return undefined;
+  return next === "" ? null : next;
+}
+
+/** The changes a save sends: each editable Plugin the draft switches away from its state, and
+ * each editable Plugin Setting the draft changes. */
+export function buildPluginsUpdate(
+  plugins: PluginView[],
+  draft: PluginsDraft,
+  settingsDraft: PluginSettingsDraft = {}
+): PluginsUpdate {
   const update: PluginsUpdate = {};
   for (const plugin of plugins) {
-    if (!plugin.editable) continue;
+    const changes: PluginsUpdate[string] = {};
     const on = isPluginOnInForm(plugin, draft);
-    if (on !== plugin.enabled) update[plugin.id] = { enabled: on };
+    if (plugin.editable && on !== plugin.enabled) changes.enabled = on;
+    const edits = settingsDraft[plugin.id] ?? {};
+    for (const setting of plugin.settings) {
+      const change = settingChange(setting, edits[setting.key]);
+      if (change !== undefined) changes[setting.key] = change;
+    }
+    if (Object.keys(changes).length > 0) update[plugin.id] = changes;
   }
   return update;
 }
 
-/** One line on where a Plugin's on/off state comes from. */
-export function describePluginSource(plugin: PluginView): string {
+/**
+ * A text, select or secret Plugin Setting as a core Setting, so SettingField draws it the
+ * same way (and a secret stays write-only the same way). It is named after where it's
+ * stored, `plugin.<id>.<key>`. A boolean is drawn as a checkbox instead.
+ */
+export function pluginSettingAsSettingView(pluginId: string, setting: PluginSettingView): SettingView {
+  const base = { name: `plugin.${pluginId}.${setting.key}`, tier: "plugins" as const, source: setting.source, editable: setting.editable };
+  if (setting.type === "secret") return { ...base, secret: true, set: setting.set, last4: setting.last4 };
+  const value = setting.type === "boolean" ? String(setting.value) : setting.value;
+  return { ...base, secret: false, value };
+}
+
+/** A Plugin Setting's label, help line and (for a select) choices, as SettingField takes them. */
+export function pluginSettingFieldMeta(setting: PluginSettingView): SettingFieldMeta {
+  const meta: SettingFieldMeta = { label: setting.label };
+  if (setting.description) meta.hint = setting.description;
+  if (setting.type === "select") meta.choices = setting.options.map((o) => ({ id: o.value, label: o.label }));
+  return meta;
+}
+
+/** One line on where a Plugin's on/off state, or one of its boolean Settings, comes from. */
+export function describePluginSource(plugin: Pick<PluginView, "source">): string {
   if (plugin.source === "env") return "set by environment";
   return plugin.source === "stored" ? "saved" : "default";
 }

@@ -2,7 +2,14 @@
 // list the installed Plugins and switch each one on or off.
 //
 //   GET /api/settings/plugins  -> { plugins: PluginView[] }
-//   PUT /api/settings/plugins  { "<id>": { "enabled": true | false }, ... } -> { plugins: PluginView[] }
+//   PUT /api/settings/plugins  { "<id>": { "enabled"?: true | false, "<key>"?: value | null }, ... }
+//                              -> { plugins: PluginView[] }
+//
+// Each Plugin's own Settings (Plugin API 1.1.0, #177) are listed under it and saved beside
+// `enabled`, by key: a string for a text, secret or select ("" or null clears the stored
+// value), true/false for a boolean (null clears). A secret is write-only, as in
+// routes/settings.ts: a read shows only whether it is set and its last 4 characters, and an
+// error never repeats a value.
 //
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
@@ -13,8 +20,26 @@
 // request; the web app picks it up on its next page load.
 import express, { Router, type Express } from "express";
 import { requireApiKey } from "../auth.js";
-import { resolvePluginEnabled, setPluginEnabled, type SettingSource } from "../config.js";
+import { resolvePluginEnabled, setPluginEnabled, setStoredPluginSetting, type SettingSource } from "../config.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
+import { acceptPluginSettingValue, resolveDeclaredPluginSetting, type PluginSetting } from "../plugins/settings.js";
+import { secretView } from "./settings.js";
+
+interface PluginSettingViewBase {
+  key: string;
+  label: string;
+  description: string;
+  source: SettingSource;
+  /** False when the source is env: the UI shows "set by environment" and won't edit it. */
+  editable: boolean;
+}
+
+/** One of a Plugin's own Settings as Settings › Plugins draws it. A secret never carries its value. */
+export type PluginSettingView =
+  | (PluginSettingViewBase & { type: "text"; value: string | null })
+  | (PluginSettingViewBase & { type: "select"; options: Array<{ value: string; label: string }>; value: string | null })
+  | (PluginSettingViewBase & { type: "boolean"; value: boolean })
+  | (PluginSettingViewBase & { type: "secret"; set: boolean; last4: string | null });
 
 export interface PluginView {
   /** The Plugin's manifest id. */
@@ -26,15 +51,52 @@ export interface PluginView {
   source: SettingSource;
   /** False when the source is env: the UI shows "set by environment" and won't switch it. */
   editable: boolean;
+  /** The Settings its server entry declared, in order (#177). */
+  settings: PluginSettingView[];
 }
 
-type Change = { id: string; enabled: boolean };
+type Change = { id: string; enabled: boolean } | { id: string; key: string; value: string };
 
-const KNOWN_FIELDS = new Set(["enabled"]);
+function settingView(pluginId: string, setting: PluginSetting): PluginSettingView {
+  const { value, source } = resolveDeclaredPluginSetting(pluginId, setting);
+  const base = { key: setting.key, label: setting.label, description: setting.description, source, editable: source !== "env" };
+  switch (setting.type) {
+    case "secret":
+      return { ...base, type: "secret", ...secretView(value) };
+    case "boolean":
+      return { ...base, type: "boolean", value: value === "true" };
+    case "select":
+      return { ...base, type: "select", options: setting.options, value: value ?? null };
+    case "text":
+      return { ...base, type: "text", value: value ?? null };
+  }
+}
 
 function view(plugin: LoadedPlugin): PluginView {
   const { enabled, source } = resolvePluginEnabled(plugin.id, plugin.enabledByDefault);
-  return { id: plugin.id, name: plugin.name, enabled, source, editable: source !== "env" };
+  return {
+    id: plugin.id,
+    name: plugin.name,
+    enabled,
+    source,
+    editable: source !== "env",
+    settings: plugin.settings.map((s) => settingView(plugin.id, s)),
+  };
+}
+
+/** Turns one sent Setting value into the string to store ("" clears it), or an error message.
+ * Never repeats the value. */
+function parseSettingValue(where: string, setting: PluginSetting, raw: unknown): { value: string } | { error: string } {
+  if (raw === null) return { value: "" };
+  if (setting.type === "boolean") {
+    return typeof raw === "boolean" ? { value: String(raw) } : { error: `${where} must be true or false, or null to clear it.` };
+  }
+  if (typeof raw !== "string") return { error: `${where} must be a string, or null to clear it.` };
+  const value = raw.trim();
+  if (value !== "" && acceptPluginSettingValue(setting, value) === undefined) {
+    return { error: `${where} must be one of ${setting.options.map((o) => `"${o.value}"`).join(", ")}.` };
+  }
+  return { value };
 }
 
 /** Validates a PUT body into the changes to save, or an HTTP error. */
@@ -43,7 +105,7 @@ function parseChanges(
   body: unknown
 ): { changes: Change[] } | { status: number; error: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return { status: 400, error: 'Expected an object of Plugin ids to { "enabled": true | false }.' };
+    return { status: 400, error: 'Expected an object of Plugin ids to { "enabled": true | false, "<setting key>": value }.' };
   }
   const changes: Change[] = [];
   for (const [id, fields] of Object.entries(body)) {
@@ -52,16 +114,26 @@ function parseChanges(
     if (typeof fields !== "object" || fields === null || Array.isArray(fields)) {
       return { status: 400, error: `${id} must be an object like { "enabled": false }.` };
     }
-    for (const field of Object.keys(fields)) {
-      if (!KNOWN_FIELDS.has(field)) return { status: 400, error: `${id}.${field} can't be changed here.` };
+    const current = view(plugin);
+    for (const [field, raw] of Object.entries(fields)) {
+      if (field === "enabled") {
+        if (raw === undefined) continue;
+        if (typeof raw !== "boolean") return { status: 400, error: `${id}.enabled must be true or false.` };
+        if (!current.editable) {
+          return { status: 409, error: `${id} is switched on or off by environment, so it can't be changed here.` };
+        }
+        changes.push({ id, enabled: raw });
+        continue;
+      }
+      const setting = plugin.settings.find((s) => s.key === field);
+      if (!setting) return { status: 400, error: `${id}.${field} can't be changed here.` };
+      const parsed = parseSettingValue(`${id}.${field}`, setting, raw);
+      if ("error" in parsed) return { status: 400, error: parsed.error };
+      if (!current.settings.find((s) => s.key === field)!.editable) {
+        return { status: 409, error: `${id}.${field} is set by environment, so it can't be changed here.` };
+      }
+      changes.push({ id, key: field, value: parsed.value });
     }
-    const { enabled } = fields as { enabled?: unknown };
-    if (enabled === undefined) continue;
-    if (typeof enabled !== "boolean") return { status: 400, error: `${id}.enabled must be true or false.` };
-    if (!view(plugin).editable) {
-      return { status: 409, error: `${id} is switched on or off by environment, so it can't be changed here.` };
-    }
-    changes.push({ id, enabled });
   }
   return { changes };
 }
@@ -75,7 +147,10 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[]): Router {
   router.put("/", (req, res) => {
     const parsed = parseChanges(plugins, req.body);
     if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-    for (const { id, enabled } of parsed.changes) setPluginEnabled(id, enabled);
+    for (const change of parsed.changes) {
+      if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
+      else setStoredPluginSetting(change.id, change.key, change.value);
+    }
     res.json(list());
   });
   return router;

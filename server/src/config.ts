@@ -206,6 +206,49 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): void {
   store.set(name, String(enabled));
 }
 
+export interface ResolvedPluginSetting {
+  /** Undefined when nothing is set and there is no default. */
+  value: string | undefined;
+  source: SettingSource;
+}
+
+/**
+ * Resolves one of a Plugin's own Settings (Plugin API 1.1.0, #177): its env var
+ * OPENTERMINAL_PLUGIN_<ID>_<KEY>, else the stored `plugin.<id>.<key>`, else `fallback`.
+ * `accept` turns a raw env or stored value into the value to use, or undefined when it isn't
+ * a valid one (a select value that isn't an option, say), which then doesn't count as set.
+ * Read on every call and never cached.
+ */
+export function resolvePluginSetting(
+  pluginId: string,
+  key: string,
+  accept: (raw: string) => string | undefined,
+  fallback: string | undefined
+): ResolvedPluginSetting {
+  const raw = process.env[pluginSettingEnvVar(pluginId, key)];
+  const env = raw ? accept(raw) : undefined;
+  if (env !== undefined) return { value: env, source: "env" };
+  const storedRaw = store?.get(pluginSettingName(pluginId, key));
+  const stored = storedRaw ? accept(storedRaw) : undefined;
+  if (stored !== undefined) return { value: stored, source: "stored" };
+  return { value: fallback, source: "default" };
+}
+
+/** Stores one of a Plugin's own Settings; "" clears the stored value. It applies from the
+ * next read, unless its env var is set, which always wins. */
+export function setStoredPluginSetting(pluginId: string, key: string, value: string): void {
+  const name = pluginSettingName(pluginId, key);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  if (value === "") store.delete(name);
+  else store.set(name, value);
+}
+
+/** A yes/no value as "true" or "false", or undefined for anything else. */
+export function normalizeFlag(value: string): string | undefined {
+  const flag = parseFlag(value);
+  return flag === undefined ? undefined : String(flag);
+}
+
 // Markers (ADR-0010, "The Setup Wizard and how a first run is detected"): one-time,
 // server-side timestamps such as `setup.completedAt`, which records that the Setup Wizard
 // was finished or skipped. They share the `settings` table with stored Settings, but they

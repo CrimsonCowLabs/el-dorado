@@ -53,8 +53,8 @@ describe("loadDisabledPlugins", () => {
   it("reads which plugins are switched off from Settings › Plugins' API", async () => {
     const get = vi.fn().mockResolvedValue({
       plugins: [
-        { id: "example", name: "e", enabled: false, source: "stored", editable: true },
-        { id: "other", name: "o", enabled: true, source: "default", editable: true },
+        { id: "example", name: "e", enabled: false, source: "stored", editable: true, settings: [] },
+        { id: "other", name: "o", enabled: true, source: "default", editable: true, settings: [] },
       ],
     });
     expect(await loadDisabledPlugins([chart, proverb, other], get)).toEqual(new Set(["example"]));

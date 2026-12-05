@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildPluginsUpdate, describePluginSource, disabledPluginIds, isPluginOnInForm, type PluginView } from "./pluginSettings";
+import {
+  buildPluginsUpdate,
+  describePluginSource,
+  disabledPluginIds,
+  isPluginOnInForm,
+  pluginSettingAsSettingView,
+  pluginSettingFieldMeta,
+  type PluginSettingView,
+  type PluginView,
+} from "./pluginSettings";
 
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
   id,
@@ -7,7 +16,17 @@ const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "de
   enabled,
   source,
   editable: source !== "env",
+  settings: [],
 });
+
+const base = { label: "Field", description: "", source: "default" as const, editable: true };
+const FIELDS: PluginSettingView[] = [
+  { ...base, key: "name", type: "text", value: "anon" },
+  { ...base, key: "token", type: "secret", set: true, last4: "1234", source: "stored" },
+  { ...base, key: "topic", type: "select", options: [{ value: "any", label: "Any" }, { value: "risk", label: "Risk" }], value: "any" },
+  { ...base, key: "loud", type: "boolean", value: false },
+];
+const withFields = (settings: PluginSettingView[] = FIELDS): PluginView => ({ ...plugin("a", true), settings });
 
 describe("isPluginOnInForm", () => {
   it("shows the draft's choice, else what the server says", () => {
@@ -28,6 +47,61 @@ describe("buildPluginsUpdate", () => {
 
   it("never sends a plugin switched by environment, or one the server didn't list", () => {
     expect(buildPluginsUpdate([plugin("a", true, "env")], { a: false, gone: false })).toEqual({});
+  });
+});
+
+describe("buildPluginsUpdate with Plugin Settings (#177)", () => {
+  it("sends nothing for fields left alone or set back to what's saved", () => {
+    expect(buildPluginsUpdate([withFields()], {}, { a: { name: "anon", topic: "any", loud: false, token: "" } })).toEqual({});
+  });
+
+  it("sends each changed field beside enabled, keyed by plugin id and Setting key", () => {
+    const update = buildPluginsUpdate([withFields()], { a: false }, { a: { name: "  Ada ", token: " new-token ", topic: "risk", loud: true } });
+    expect(update).toEqual({ a: { enabled: false, name: "Ada", token: "new-token", topic: "risk", loud: true } });
+  });
+
+  it("clears a text field emptied, and a secret marked to clear (only if one is set)", () => {
+    expect(buildPluginsUpdate([withFields()], {}, { a: { name: "", token: null } })).toEqual({ a: { name: null, token: null } });
+    const unset: PluginSettingView = { ...base, key: "token", type: "secret", set: false, last4: null };
+    expect(buildPluginsUpdate([withFields([unset])], {}, { a: { token: null } })).toEqual({});
+  });
+
+  it("never sends a field set by environment, one the server didn't list, or another plugin's", () => {
+    const locked: PluginSettingView = { ...base, key: "name", type: "text", value: "env", source: "env", editable: false };
+    expect(buildPluginsUpdate([withFields([locked])], {}, { a: { name: "x", gone: "y" }, b: { name: "z" } })).toEqual({});
+  });
+
+  it("still sends a field when the plugin's switch is set by environment", () => {
+    const envSwitched: PluginView = { ...withFields(), source: "env", editable: false };
+    expect(buildPluginsUpdate([envSwitched], { a: false }, { a: { topic: "risk" } })).toEqual({ a: { topic: "risk" } });
+  });
+});
+
+describe("pluginSettingAsSettingView and pluginSettingFieldMeta", () => {
+  it("draw a text, select or secret field as a core Setting's field, named after its stored name", () => {
+    expect(pluginSettingAsSettingView("a", FIELDS[0])).toEqual({
+      name: "plugin.a.name",
+      tier: "plugins",
+      source: "default",
+      editable: true,
+      secret: false,
+      value: "anon",
+    });
+    expect(pluginSettingAsSettingView("a", FIELDS[1])).toEqual({
+      name: "plugin.a.token",
+      tier: "plugins",
+      source: "stored",
+      editable: true,
+      secret: true,
+      set: true,
+      last4: "1234",
+    });
+    expect(pluginSettingFieldMeta({ ...FIELDS[2], description: "Pick one." })).toEqual({
+      label: "Field",
+      hint: "Pick one.",
+      choices: [{ id: "any", label: "Any" }, { id: "risk", label: "Risk" }],
+    });
+    expect(pluginSettingFieldMeta(FIELDS[0])).toEqual({ label: "Field" });
   });
 });
 

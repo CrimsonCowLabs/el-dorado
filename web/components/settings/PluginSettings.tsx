@@ -1,23 +1,38 @@
 "use client";
 
-import { describePluginSource, isPluginOnInForm, type PluginsDraft, type PluginView } from "../../lib/pluginSettings";
+import SettingField from "./SettingField";
+import {
+  describePluginSource,
+  isPluginOnInForm,
+  pluginSettingAsSettingView,
+  pluginSettingFieldMeta,
+  type PluginSettingEdit,
+  type PluginSettingsDraft,
+  type PluginSettingView,
+  type PluginsDraft,
+  type PluginView,
+} from "../../lib/pluginSettings";
 
 type Props = {
   plugins: PluginView[];
   draft: PluginsDraft;
   onToggle: (id: string, on: boolean) => void;
+  /** Unsaved edits of the Plugins' own Settings (#177). */
+  settingsDraft: PluginSettingsDraft;
+  onSettingChange: (id: string, key: string, value: PluginSettingEdit) => void;
 };
 
 /**
  * Settings › Plugins (ADR-0010, "Plugins: compiled in, switched on or off at runtime", #176):
- * every installed Plugin, each under its own heading with an on/off switch. It shares the
- * modal's one Save. The server applies a change to its next request; the workspace (the
- * add-widget menu and widget placeholders) picks it up on the next page load.
+ * every installed Plugin, each under its own heading with an on/off switch, and below it the
+ * Settings the Plugin declared (Plugin API 1.1.0, #177). This screen draws those fields itself
+ * from their declared type; a Plugin can't supply its own settings UI. It shares the modal's
+ * one Save. The server applies a change to its next request; the workspace (the add-widget
+ * menu and widget placeholders) picks up switching on or off on the next page load.
  *
- * Laid out to grow: the License Key field (#179) goes above the list, and each Plugin's own
- * Settings (#177) go under its heading, below its switch.
+ * Laid out to grow: the License Key field (#179) goes above the list.
  */
-export default function PluginSettings({ plugins, draft, onToggle }: Props) {
+export default function PluginSettings({ plugins, draft, onToggle, settingsDraft, onSettingChange }: Props) {
   return (
     <section className="mt-4" aria-labelledby="settings-plugins-title">
       <div id="settings-plugins-title" className="panel-title">
@@ -49,15 +64,70 @@ export default function PluginSettings({ plugins, draft, onToggle }: Props) {
                   </label>
                 </div>
                 <div className="dim text-[10px]">{describePluginSource(plugin)}</div>
+                {plugin.settings.length > 0 && (
+                  <div className="flex flex-col gap-3 pl-3 pt-1" aria-labelledby={`plugin-${plugin.id}-heading`} role="group">
+                    {plugin.settings.map((setting) => (
+                      <PluginSettingField
+                        key={setting.key}
+                        pluginId={plugin.id}
+                        setting={setting}
+                        edit={settingsDraft[plugin.id]?.[setting.key]}
+                        onChange={(value) => onSettingChange(plugin.id, setting.key, value)}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
           <p className="dim">
             Switching a plugin applies to its routes and AI tools at once, and to its widgets the next time the page
-            loads.
+            loads. A plugin&apos;s settings apply from its next request.
           </p>
         </div>
       )}
     </section>
+  );
+}
+
+type FieldProps = {
+  pluginId: string;
+  setting: PluginSettingView;
+  edit: PluginSettingEdit;
+  onChange: (value: PluginSettingEdit) => void;
+};
+
+/** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
+function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
+  const view = pluginSettingAsSettingView(pluginId, setting);
+  const meta = pluginSettingFieldMeta(setting);
+  if (setting.type !== "boolean") {
+    return (
+      <SettingField
+        setting={view}
+        meta={meta}
+        draft={typeof edit === "boolean" ? undefined : edit}
+        onChange={onChange}
+      />
+    );
+  }
+  const id = `setting-${view.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex justify-between">
+        <label htmlFor={id} className="amber flex items-center gap-1">
+          <input
+            id={id}
+            type="checkbox"
+            checked={typeof edit === "boolean" ? edit : setting.value}
+            disabled={!setting.editable}
+            onChange={(e) => onChange(e.target.checked)}
+          />
+          {meta.label}
+        </label>
+        <span className="dim">{describePluginSource(setting)}</span>
+      </div>
+      {meta.hint && <span className="dim">{meta.hint}</span>}
+    </div>
   );
 }

@@ -13,6 +13,7 @@ import {
   buildPluginsUpdate,
   PLUGIN_SETTINGS_QUERY_KEY,
   PLUGINS_PATH,
+  type PluginSettingsDraft,
   type PluginsDraft,
   type PluginsResponse,
   type PluginsUpdate,
@@ -33,7 +34,8 @@ import { useTerminal } from "../../store/terminal";
  * there's nothing to restart. Its sections sit one after another in the body and share the
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
  * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
- * switches Plugins on and off through GET/PUT /api/settings/plugins with its own draft. Save
+ * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
+ * /api/settings/plugins with its own drafts. Save
  * sends whichever of the two updates has changes.
  */
 export default function SettingsModal() {
@@ -42,6 +44,7 @@ export default function SettingsModal() {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SettingsDraft>({});
   const [pluginsDraft, setPluginsDraft] = useState<PluginsDraft>({});
+  const [pluginSettingsDraft, setPluginSettingsDraft] = useState<PluginSettingsDraft>({});
 
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -84,6 +87,7 @@ export default function SettingsModal() {
     if (!open) return;
     setDraft({});
     setPluginsDraft({});
+    setPluginSettingsDraft({});
     resetSave();
     resetConnectionTest();
     const onKey = (e: KeyboardEvent) => {
@@ -98,7 +102,7 @@ export default function SettingsModal() {
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
-  const pluginsUpdate = plugins.data ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft) : {};
+  const pluginsUpdate = plugins.data ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft) : {};
   const dirty = Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0;
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
   const testWarning = connectionSaveWarning(connectionTest.result);
@@ -146,6 +150,10 @@ export default function SettingsModal() {
                 plugins={plugins.data.plugins}
                 draft={pluginsDraft}
                 onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
+                settingsDraft={pluginSettingsDraft}
+                onSettingChange={(id, key, value) =>
+                  setPluginSettingsDraft((d) => ({ ...d, [id]: { ...d[id], [key]: value } }))
+                }
               />
             )}
           </div>

@@ -3,6 +3,8 @@
 // no express dependency) so plugins, the API server and the web app can all depend on this
 // package without any import cycle.
 //
+// Plugin API 1.1.0 adds Plugin Settings (registerSetting/getSetting) to the server entry.
+//
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -13,7 +15,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "1.0.0";
+export declare const PLUGIN_API_VERSION: "1.1.0";
 /** The major a plugin must declare as `openterminal.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -77,6 +79,40 @@ export interface HostedApiClient {
   get<T = unknown>(path: string): Promise<HostedApiResult<T>>;
 }
 
+/** The kinds of field a Plugin Setting can be (Plugin API 1.1.0). */
+export type PluginSettingType = "text" | "secret" | "select" | "boolean";
+
+/** One choice of a `select` Plugin Setting. A plain string is its own label. */
+export type PluginSettingOption = string | { value: string; label: string };
+
+/**
+ * A Plugin Setting a server entry declares with `registerSetting` (Plugin API 1.1.0, ADR-0010).
+ * Settings › Plugins draws the field itself, under the plugin's heading. Its value is stored
+ * as `plugin.<id>.<key>`, and the env var `OPENTERMINAL_PLUGIN_<ID>_<KEY>` (upper-cased, other
+ * characters as `_`) overrides it: env, then the stored value, then `default`.
+ */
+export interface PluginSettingDefinition {
+  /** Lower-case letters, digits and `_`, starting with a letter. Unique within the plugin.
+   * `enabled` is reserved for the plugin's on/off switch. */
+  key: string;
+  /** The field's label in Settings › Plugins. */
+  label: string;
+  /** A line of help shown under the field. */
+  description?: string;
+  /**
+   * `text` is free text; `secret` is write-only, like the core's API keys (the browser only
+   * ever sees whether it is set and its last 4 characters); `select` is one of `options`;
+   * `boolean` is a checkbox.
+   */
+  type: PluginSettingType;
+  /** The choices of a `select` (required for one, not allowed otherwise). */
+  options?: readonly PluginSettingOption[];
+  /** Used when neither env nor a stored value is set: a string (one of `options` for a
+   * `select`), or true/false for a `boolean`. A `secret` can't have one. A `boolean` without
+   * one defaults to false. */
+  default?: string | boolean;
+}
+
 export interface ServerPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -94,6 +130,18 @@ export interface ServerPluginApi {
    * #146). See `HostedApiClient` above for what it does and doesn't do.
    */
   hostedApiClient(baseUrl: string): HostedApiClient;
+  /**
+   * Declares a Plugin Setting (Plugin API 1.1.0). Call it while the entry runs, before it
+   * returns. A bad definition, a repeated key or the reserved key `enabled` fails the plugin.
+   */
+  registerSetting(setting: PluginSettingDefinition): void;
+  /**
+   * The current value of one of this plugin's declared Settings, read fresh on every call
+   * (env, else stored, else default), so a change in Settings applies with no restart.
+   * Always a string: a `boolean` is "true" or "false", a `select` one of its option values.
+   * Undefined when nothing is set and there is no default. Throws for an undeclared key.
+   */
+  getSetting(key: string): string | undefined;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

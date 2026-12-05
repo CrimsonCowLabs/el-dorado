@@ -10,12 +10,22 @@
 // Every listed plugin is loaded, switched on or off (ADR-0010, #176), and gated on its
 // plugin.<id>.enabled Setting on every request: a switched-off plugin's router answers 404
 // and its AI tools are left out of the tool list, so switching it needs no restart.
+//
+// Plugin API 1.1.0 (#177) adds registerSetting/getSetting: a plugin declares its own Settings
+// while its entry runs (see settings.ts), and Settings › Plugins draws and saves them.
 import { Router, type RequestHandler } from "express";
-import { PLUGIN_ROUTE_PREFIX, type PluginAiTool, type PluginRouter, type ServerPluginApi } from "@openterminal/plugin-api";
+import {
+  PLUGIN_ROUTE_PREFIX,
+  type PluginAiTool,
+  type PluginRouter,
+  type PluginSettingDefinition,
+  type ServerPluginApi,
+} from "@openterminal/plugin-api";
 import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/loader";
-import { resolvePluginEnabled } from "../config.js";
+import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
+import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -37,6 +47,8 @@ export interface LoadedPlugin {
   id: string;
   /** Its plugins config entry's `enabled`, which a stored or env Setting overrides. */
   enabledByDefault: boolean;
+  /** The Plugin Settings its server entry declared (Plugin API 1.1.0, #177), in order. */
+  settings: PluginSetting[];
 }
 
 export interface LoadServerPluginsResult {
@@ -50,6 +62,7 @@ export interface LoadServerPluginsResult {
 interface Staged {
   tools: AiTool[];
   router: PluginRouter | null;
+  settings: PluginSetting[];
 }
 
 async function runEntry(mod: unknown, id: string): Promise<Staged> {
@@ -57,7 +70,8 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
-  const staged: Staged = { tools: [], router: null };
+  const staged: Staged = { tools: [], router: null, settings: [] };
+  let loading = true;
   const api: ServerPluginApi = {
     pluginId: id,
     routePrefix: `${PLUGIN_ROUTE_PREFIX}/${id}`,
@@ -71,8 +85,25 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
     // ADR-0008/#146: the real cache-and-purge-and-classify client, scoped to this plugin's
     // own id so a 401/403 from one plugin's hosted API never purges another plugin's cache.
     hostedApiClient: (baseUrl: string) => createHostedApiClient(id, baseUrl),
+    // Plugin API 1.1.0 (#177). Settings are declared while the entry runs, so the list Settings
+    // › Plugins draws is fixed once the server is up; values are read fresh on every call.
+    registerSetting(definition: PluginSettingDefinition) {
+      if (!loading) throw new Error("registerSetting must be called while the plugin loads, before its entry returns");
+      const setting = definePluginSetting(definition);
+      if (staged.settings.some((s) => s.key === setting.key)) throw new Error(`the Setting "${setting.key}" is declared twice`);
+      staged.settings.push(setting);
+    },
+    getSetting(key: string) {
+      const setting = staged.settings.find((s) => s.key === key);
+      if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
+      return resolveDeclaredPluginSetting(id, setting).value;
+    },
   };
-  await entry(api);
+  try {
+    await entry(api);
+  } finally {
+    loading = false;
+  }
   return staged;
 }
 
@@ -82,6 +113,19 @@ function assertNoToolClash(registry: AiToolRegistry, tools: AiTool[]): void {
   for (const { def } of tools) {
     if (registry.get(def.name) || seen.has(def.name)) throw new Error(`AI tool "${def.name}" is already registered`);
     seen.add(def.name);
+  }
+}
+
+/**
+ * Throws if one of a plugin's Settings would be overridden by the same env var as another
+ * plugin's Setting or on/off switch (ids and keys map to env vars with `-` and `_` alike, so
+ * plugin "a-b" key "c" and plugin "a" key "b_c" both read OPENTERMINAL_PLUGIN_A_B_C).
+ */
+function assertNoEnvVarClash(envVarOwners: ReadonlyMap<string, string>, id: string, settings: PluginSetting[]): void {
+  for (const { key } of settings) {
+    const envVar = pluginSettingEnvVar(id, key);
+    const owner = envVarOwners.get(envVar);
+    if (owner !== undefined) throw new Error(`the Setting "${key}"'s env var ${envVar} is already used by "${owner}"`);
   }
 }
 
@@ -114,12 +158,15 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
   const parent = Router();
   let mounted = false;
   const loaded: LoadedPlugin[] = [];
+  // Every accepted plugin's on/off env var, and each loaded plugin's Settings' env vars, by owner.
+  const envVarOwners = new Map(plan.accepted.map((p) => [pluginSettingEnvVar(p.id, "enabled"), p.name]));
 
   for (const accepted of plan.accepted) {
     const plugin: LoadedPlugin = {
       name: accepted.name,
       id: accepted.id,
       enabledByDefault: enabledByDefault.get(accepted.name) ?? true,
+      settings: [],
     };
     if (!accepted.hasServer) {
       loaded.push(plugin);
@@ -128,6 +175,9 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
     try {
       const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id);
       assertNoToolClash(opts.toolRegistry, staged.tools);
+      assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
+      plugin.settings = staged.settings;
+      for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);
       for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
       if (staged.router) {
         parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);

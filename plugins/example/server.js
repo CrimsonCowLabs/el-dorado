@@ -12,6 +12,9 @@
 //     locally, to show the License Key proxy end-to-end: key attached, cached briefly,
 //     purged on 401/403, every failure classified into one reason for the widget, and a
 //     Deprecation response header surfaced as a notice.
+//   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" in Settings ›
+//     Plugins. The tool and the route use it whenever the caller doesn't ask for a topic. It
+//     is read with getSetting on every call, so changing it applies with no restart.
 import express from "express";
 import { TOPICS, pickProverb } from "./proverbs.js";
 
@@ -46,6 +49,20 @@ function toResponse(result) {
 
 /** @type {import("@openterminal/plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
+  api.registerSetting({
+    key: "topic",
+    label: "Proverb topic",
+    description: "What the proverb tool and widget talk about when not asked for a topic.",
+    type: "select",
+    options: [{ value: "any", label: "Any topic" }, ...TOPICS],
+    default: "any",
+  });
+  /** The topic from Settings, or undefined for any topic. */
+  const settingTopic = () => {
+    const topic = api.getSetting("topic");
+    return topic === "any" ? undefined : topic;
+  };
+
   api.registerAiTool({
     def: {
       name: "example_market_proverb",
@@ -58,13 +75,13 @@ export default function registerExamplePlugin(api) {
         },
       },
     },
-    run: async (args) => ({ ...pickProverb(args.topic), source: "OpenTerminal example plugin" }),
+    run: async (args) => ({ ...pickProverb(args.topic ?? settingTopic()), source: "OpenTerminal example plugin" }),
   });
 
   const hostedClient = api.hostedApiClient(HOSTED_BASE_URL);
   const router = express.Router();
   router.get("/proverb", async (req, res) => {
-    const topic = typeof req.query.topic === "string" ? req.query.topic : undefined;
+    const topic = typeof req.query.topic === "string" ? req.query.topic : settingTopic();
     const path = topic ? `/proverb?topic=${encodeURIComponent(topic)}` : "/proverb";
     /** @type {import("@openterminal/plugin-api").HostedApiResult<HostedProverb>} */
     const result = await hostedClient.get(path);

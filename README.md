@@ -253,7 +253,7 @@ A listed plugin can be switched off and on without a restart in **Settings › P
 
 ### Try the example plugin
 
-`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build.
+`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build. Its **Proverb topic** setting, under its heading in Settings › Plugins, picks the topic when you don't ask for one; change it and the next proverb follows it, with no restart. `OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC=risk` overrides it.
 
 ### Writing a plugin
 
@@ -269,9 +269,18 @@ A plugin's `package.json` declares an id and the Plugin API major version it tar
 ```
 
 - **`./server`** default-exports `(api) => void | Promise<void>`. `api.registerAiTool({ def, run })` adds an AI tool after the built-ins. `api.registerRouter(router)` mounts one Express router at `/api/plugins/<id>`, behind the same `X-Api-Key` check as the other non-public routes. Server entries are imported by Node as-is, so ship JavaScript.
+- **Plugin Settings** (Plugin API 1.1.0). While its entry runs, a server entry declares a setting with `api.registerSetting({ key, label, description, type, options, default })`. `type` is `"text"`, `"secret"`, `"select"` (with `options`, each a string or `{ value, label }`) or `"boolean"`. `key` is lower-case letters, digits and `_`, and `enabled` is reserved for the on/off switch. Settings › Plugins draws the field under the plugin's heading; a plugin can't supply its own settings UI. `api.getSetting(key)` returns the current value as a string (`"true"`/`"false"` for a boolean), or `undefined` if nothing is set and there's no default. It reads the value fresh on every call, so call it when you need the value, not once at start-up, and a change applies with no restart. The value is stored as `plugin.<id>.<key>`. The env var `OPENTERMINAL_PLUGIN_<ID>_<KEY>` (upper-cased, other characters as `_`) overrides it and shows as "set by environment". A `secret` is write-only, like the core API keys: Settings shows only whether it is set and its last 4 characters.
+
+```js
+export default function register(api) {
+  api.registerSetting({ key: "region", label: "Region", type: "select", options: ["us", "eu"], default: "us" });
+  api.registerAiTool({ def: { /* ... */ }, run: async () => ({ region: api.getSetting("region") }) });
+}
+```
+
 - **`./web`** default-exports `(api) => void`. `api.registerWidget(def)` adds a widget to the add-widget menu after the built-ins. `api.routePath("/x")` returns `/api/plugins/<id>/x`, which the web app proxies to your router with the API key attached.
 
-Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.0.0**. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
+Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.1.0**; plugins that declare `"pluginApi": 1` (built for 1.0 or 1.1) load. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
 
 ### Plugins in Docker
 

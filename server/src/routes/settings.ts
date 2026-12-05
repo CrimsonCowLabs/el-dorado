@@ -67,6 +67,13 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
   FALLBACK_LLM_PROVIDER: oneOf("FALLBACK_LLM_PROVIDER", FALLBACK_LLM_PROVIDER_CHOICES),
 };
 
+/** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its
+ * last 4 characters, never the value. Plugin Settings of type secret (#177) use it too. */
+export function secretView(value: string | undefined): { set: boolean; last4: string | null } {
+  const last4 = value && value.length >= MIN_SECRET_LENGTH_FOR_LAST4 ? value.slice(-4) : null;
+  return { set: Boolean(value), last4 };
+}
+
 function isServed(name: SettingName): boolean {
   const definition: SettingDefinition = SETTINGS[name];
   return SERVED_TIERS.includes(definition.tier);
@@ -78,8 +85,7 @@ function listSettingViews(): SettingView[] {
     .map(({ name, tier, source, value, secret }) => {
       const base = { name, tier, source, editable: source !== "env" };
       if (!secret) return { ...base, secret: false, value: value ?? null };
-      const last4 = value && value.length >= MIN_SECRET_LENGTH_FOR_LAST4 ? value.slice(-4) : null;
-      return { ...base, secret: true, set: Boolean(value), last4 };
+      return { ...base, secret: true, ...secretView(value) };
     });
 }
 
