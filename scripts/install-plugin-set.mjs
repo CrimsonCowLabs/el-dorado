@@ -7,7 +7,9 @@
 //
 // Each config entry is matched by package name to a folder in plugins/. The plugin's
 // manifest and pluginApi check are left to the loaders, which run at start-up and at build
-// time as for any plugin. A listed name with no folder fails the build.
+// time as for any plugin. A listed name with no folder fails the build. So does a plugin
+// with npm dependencies other than the Plugin API: only its folder is copied, so they
+// wouldn't be in the image. (express and react, as peer dependencies, already are.)
 //
 // Usage: node scripts/install-plugin-set.mjs <config> <plugins dir> <node_modules dir>
 
@@ -16,14 +18,23 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPluginsConfig } from "../packages/plugin-api/loader.js";
 
-/** @param {string} pluginsDir @returns {Map<string, string>} package name -> folder */
-function firstPartyPlugins(pluginsDir) {
+/** The only dependency a plugin may have: both images already install it. */
+const PROVIDED_DEPENDENCIES = new Set(["@openterminal/plugin-api"]);
+
+/**
+ * The plugins in `pluginsDir`, one per folder with a package.json, keyed by package name.
+ *
+ * @param {string} pluginsDir
+ * @returns {Map<string, { dir: string; dependencies: string[] }>}
+ */
+export function firstPartyPlugins(pluginsDir) {
   const byName = new Map();
   if (!existsSync(pluginsDir)) return byName;
   for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
     const manifest = join(pluginsDir, entry.name, "package.json");
     if (entry.isDirectory() && existsSync(manifest)) {
-      byName.set(JSON.parse(readFileSync(manifest, "utf8")).name, join(pluginsDir, entry.name));
+      const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+      byName.set(pkg.name, { dir: join(pluginsDir, entry.name), dependencies: Object.keys(pkg.dependencies ?? {}) });
     }
   }
   return byName;
@@ -46,9 +57,13 @@ export function installPluginSet({ configPath, pluginsDir, nodeModulesDir }) {
   const { plugins } = readPluginsConfig(configPath);
   const available = firstPartyPlugins(pluginsDir);
   for (const { name } of plugins) {
-    const from = available.get(name);
-    if (!from) throw new Error(`${configPath} lists "${name}", which isn't a plugin in ${pluginsDir}`);
-    cpSync(from, join(nodeModulesDir, name), { recursive: true, filter: shipped });
+    const plugin = available.get(name);
+    if (!plugin) throw new Error(`${configPath} lists "${name}", which isn't a plugin in ${pluginsDir}`);
+    const missing = plugin.dependencies.filter((dep) => !PROVIDED_DEPENDENCIES.has(dep));
+    if (missing.length > 0) {
+      throw new Error(`"${name}" depends on ${missing.join(", ")}, which the image doesn't install`);
+    }
+    cpSync(plugin.dir, join(nodeModulesDir, name), { recursive: true, filter: shipped });
   }
   return plugins.map((p) => p.name);
 }

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installPluginSet } from "./install-plugin-set.mjs";
+import { firstPartyPlugins, installPluginSet } from "./install-plugin-set.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -62,11 +62,18 @@ test("leaves out the plugin's own node_modules and test files", () => {
   assert.deepEqual(readdirSync(join(paths.nodeModulesDir, "plugin-b")).sort(), ["package.json", "server.js"]);
 });
 
+test("a plugin with npm dependencies of its own fails, since only its folder is copied", () => {
+  const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
+  writeJson(join(paths.pluginsDir, "p0", "package.json"), {
+    name: "plugin-b",
+    dependencies: { "@openterminal/plugin-api": "file:../../packages/plugin-api", "left-pad": "^1.3.0" },
+  });
+
+  assert.throws(() => installPluginSet(paths), /plugin-b.*left-pad/);
+});
+
 test("openterminal.batteries.json lists every first-party plugin, switched off", () => {
-  const firstParty = readdirSync(join(repoRoot, "plugins"))
-    .filter((dir) => existsSync(join(repoRoot, "plugins", dir, "package.json")))
-    .map((dir) => JSON.parse(readFileSync(join(repoRoot, "plugins", dir, "package.json"), "utf8")).name)
-    .sort();
+  const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "openterminal.batteries.json"), "utf8"));
 
   assert.ok(firstParty.includes("@openterminal/plugin-example"));
@@ -74,5 +81,5 @@ test("openterminal.batteries.json lists every first-party plugin, switched off",
     batteries.plugins.map((p) => p.name).sort(),
     firstParty
   );
-  for (const entry of batteries.plugins) assert.deepEqual(entry, { name: entry.name, enabled: false });
+  for (const entry of batteries.plugins) assert.equal(entry.enabled, false, `${entry.name} starts switched off`);
 });

@@ -1,6 +1,3 @@
-# Which commit this image is built from (#164): {"sha","builtAt"} from the repo's .git,
-# or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
-# The bind mount re-runs this step whenever the checkout changes, and copies nothing.
 # The plugin set (#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=none
 # (the default, the stock image) installs none; PLUGIN_SET=batteries installs every
 # first-party plugin in plugins/, switched off, from openterminal.batteries.json. Either
@@ -21,6 +18,9 @@ RUN node /scripts/install-plugin-set.mjs /out/openterminal.config.json /plugins 
 
 FROM plugins-${PLUGIN_SET} AS plugin-set
 
+# Which commit this image is built from (#164): {"sha","builtAt"} from the repo's .git,
+# or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
+# The bind mount re-runs this step whenever the checkout changes, and copies nothing.
 FROM node:22-slim AS build-info
 ARG GIT_SHA=
 ARG BUILD_TIME=

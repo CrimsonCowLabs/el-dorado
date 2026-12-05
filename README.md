@@ -316,7 +316,7 @@ Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api`
 
 ### Plugins in Docker
 
-The stock images contain no `openterminal.config.json`, so they run with no plugins. The [batteries-included images](#-docker) have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (set by `docker-compose.batteries.yml`) makes both Dockerfiles install the plugins listed in `openterminal.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks.
+The stock images contain no `openterminal.config.json`, so they run with no plugins. The [batteries-included images](#-docker) have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (set by `docker-compose.batteries.yml`) makes both Dockerfiles install the plugins listed in `openterminal.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks. Each plugin's folder is copied in as-is, so it may depend only on `@openterminal/plugin-api` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
 
 To bake in other plugins:
 
