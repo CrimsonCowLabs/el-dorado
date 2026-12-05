@@ -107,6 +107,7 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
         }
         if (staged.statusProbe) throw new Error("a plugin can declare only one statusPath");
         staged.statusProbe = { baseUrl, statusPath };
+        return createHostedApiClient(id, baseUrl, { recordsStatus: true });
       }
       return createHostedApiClient(id, baseUrl);
     },

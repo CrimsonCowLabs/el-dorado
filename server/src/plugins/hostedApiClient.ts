@@ -52,15 +52,22 @@ function keyFingerprint(key: string): string {
 /** Builds a hosted-API client for one plugin. `pluginId` scopes this client's cache keys
  * (and so its purge-on-401/403) to this plugin only; `baseUrl` is the plugin's own hosted
  * base URL (ADR-0008 says nothing about where a plugin's base URL is configured -- that's
- * left to the plugin's own server entry). */
-export function createHostedApiClient(pluginId: string, baseUrl: string): HostedApiClient {
-  const call = hostedApiCaller(pluginId, baseUrl);
+ * left to the plugin's own server entry). `recordsStatus` is set for the one client a plugin
+ * declared its `statusPath` on (Plugin API 1.1.0, #180): only that client's answers become
+ * the plugin's status, since a plugin's other clients may call other hosted APIs. */
+export function createHostedApiClient(
+  pluginId: string,
+  baseUrl: string,
+  { recordsStatus = false }: { recordsStatus?: boolean } = {}
+): HostedApiClient {
+  const call = hostedApiCaller(pluginId, baseUrl, recordsStatus);
   return { get: <T>(path: string) => call<T>(path, { useCache: true }) };
 }
 
 /**
  * A plugin's status in Settings › Plugins (Plugin API 1.1.0 `statusPath`, ADR-0010, #180): what
- * its hosted API last answered for the current License Key, from any call through this proxy.
+ * its hosted API itself last answered for the current License Key, through the client that
+ * declared the `statusPath` (a call answered from the cache changes nothing).
  * `active` is a 2xx, `not-included` a 401/403 ("not included in your license"), `unreachable`
  * no answer or a broken one, `rate-limited` a 429. `missing-key` means there is no License Key
  * to ask with, so no call is made: the core can't claim the hosted API said "not included" when
@@ -98,13 +105,18 @@ export async function checkHostedApiStatus(
   baseUrl: string,
   statusPath: string
 ): Promise<HostedApiStatus> {
-  await hostedApiCaller(pluginId, baseUrl)(statusPath, { useCache: false });
+  await hostedApiCaller(pluginId, baseUrl, true)(statusPath, { useCache: false });
   return hostedApiStatus(pluginId);
 }
 
-/** One plugin's proxied call: attaches the key, uses the cache unless told not to, and records
- * the answer as the plugin's status. Never throws. */
-function hostedApiCaller(pluginId: string, baseUrl: string) {
+/** What the hosted API itself answered: every outcome but `missing-key`, which never asks it. */
+type HostedApiAnswer<T> =
+  | { ok: true; data: T; deprecated: boolean }
+  | { ok: false; reason: Exclude<HostedApiFailureReason, "missing-key">; deprecated: boolean };
+
+/** One plugin's proxied call: attaches the key, uses the cache unless told not to, and, when
+ * `recordsStatus`, records the hosted API's own answer as the plugin's status. Never throws. */
+function hostedApiCaller(pluginId: string, baseUrl: string, recordsStatus: boolean) {
   const cachePrefix = `license-proxy:${pluginId}:`;
   const cacheKeyFor = (key: string, path: string) => `${cachePrefix}${keyFingerprint(key)}:${path}`;
 
@@ -115,20 +127,22 @@ function hostedApiCaller(pluginId: string, baseUrl: string) {
     const key = readLicenseKey();
     if (!key) return { ok: false, reason: "missing-key", deprecated: false };
 
-    const result = await callWithKey<T>(key, path, useCache);
-    // With a key in hand the hosted API was asked (or the cache answered for it), so its
-    // answer becomes the plugin's status.
-    const status = result.ok ? "active" : result.reason === "missing-key" ? null : STATUS_BY_FAILURE[result.reason];
-    if (status) lastAnswers.set(pluginId, { fingerprint: keyFingerprint(key), status });
-    return result;
-  };
-
-  async function callWithKey<T>(key: string, path: string, useCache: boolean): Promise<HostedApiResult<T>> {
     const cacheKey = cacheKeyFor(key, path);
     if (useCache) {
       const hit = cacheGet<{ data: T; deprecated: boolean }>(cacheKey);
       if (hit) return { ok: true, data: hit.data, deprecated: hit.deprecated };
     }
+
+    const answer = await ask<T>(key, path, cacheKey);
+    if (recordsStatus) {
+      const status = answer.ok ? "active" : STATUS_BY_FAILURE[answer.reason];
+      lastAnswers.set(pluginId, { fingerprint: keyFingerprint(key), status });
+    }
+    return answer;
+  };
+
+  /** Asks the hosted API itself, and caches a 2xx under `cacheKey`. */
+  async function ask<T>(key: string, path: string, cacheKey: string): Promise<HostedApiAnswer<T>> {
 
     let res: Response;
     try {

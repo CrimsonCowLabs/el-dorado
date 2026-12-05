@@ -86,10 +86,11 @@ export interface HostedApiClientOptions {
   /**
    * A path on the hosted API, starting with "/", that answers whether the License Key covers
    * this plugin: 2xx for yes, 401/403 for no. When a plugin declares one, Settings › Plugins
-   * shows its status (active, not included in your license, unreachable, not checked yet),
-   * updated by every call this client makes, and a **Check** button that calls this path
-   * through the proxy, bypassing the cache. The core only displays the hosted API's answer.
-   * At most one per plugin.
+   * shows its status: active (2xx), not included in your license (401/403), unreachable (no
+   * answer, a timeout or another error), rate limited (429), not checked yet, or no License Key
+   * set. Every answer the hosted API gives this client updates it (an answer from the cache
+   * doesn't), and a **Check** button calls this path through the proxy, bypassing the cache.
+   * The core only displays the hosted API's answer. At most one per plugin.
    */
   statusPath?: string;
 }

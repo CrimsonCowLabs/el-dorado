@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { ServerPluginApi } from "@openterminal/plugin-api";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 // The example plugin's own fake hosted API. Its /status route answers 200 to DEMO_HOSTED_TOKEN,
 // and setStatus() switches it to 403 ("not included") or to never answering (a timeout).
@@ -51,15 +52,24 @@ beforeAll(async () => {
       { name: "@openterminal/plugin-example", enabled: true },
       // A plugin that calls a hosted API but declares no statusPath: no status row.
       { name: "plugin-no-status", enabled: true },
+      // A plugin with two hosted-API clients, only one of which declares the statusPath.
+      { name: "plugin-two-clients", enabled: true },
     ],
-    readPackageJson: (name) =>
-      name === "plugin-no-status"
-        ? { openterminal: { id: "nostatus", pluginApi: 1 }, exports: { "./server": "./server.js" } }
-        : { openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } },
-    importServerEntry: async (name) =>
-      name === "plugin-no-status"
-        ? { default: (api: { hostedApiClient: (url: string) => unknown }) => void api.hostedApiClient(stub.baseUrl) }
-        : import(`${name}/server`),
+    readPackageJson: (name) => {
+      const id = { "plugin-no-status": "nostatus", "plugin-two-clients": "two" }[name] ?? "example";
+      return { openterminal: { id, pluginApi: 1 }, exports: { "./server": "./server.js" } };
+    },
+    importServerEntry: async (name) => {
+      if (name === "plugin-no-status") return { default: (api: ServerPluginApi) => void api.hostedApiClient(stub.baseUrl) };
+      if (name !== "plugin-two-clients") return import(`${name}/server`);
+      return {
+        default: (api: ServerPluginApi) => {
+          api.hostedApiClient(stub.baseUrl, { statusPath: "/status" });
+          const other = api.hostedApiClient(stub.baseUrl);
+          api.registerRouter(express.Router().get("/other", async (_req, res) => res.json(await other.get("/status?from=other"))));
+        },
+      };
+    },
     toolRegistry: aiToolRegistry,
     log: (line) => {
       throw new Error(line);
@@ -163,6 +173,24 @@ describe("a paid plugin's status in Settings › Plugins", () => {
     await saveLicenseKey(OTHER_KEY); // the stub answers 401 to any other key
     expect((await call("/api/plugins/example/proverb?topic=risk")).body).toMatchObject({ status: "invalid-key" });
     expect(await statusOf()).toBe("not-included");
+  });
+
+  it("isn't changed by an answer from the cache, only by the hosted API's own", async () => {
+    await saveLicenseKey(DEMO_HOSTED_TOKEN);
+    expect((await call("/api/plugins/example/proverb?topic=patience")).body).toMatchObject({ status: "ok" }); // cached
+    stub.setStatus("timeout");
+    expect((await check()).pluginStatus).toBe("unreachable");
+
+    expect((await call("/api/plugins/example/proverb?topic=patience")).body).toMatchObject({ status: "ok" }); // a cache hit
+    expect(await statusOf()).toBe("unreachable");
+  });
+
+  it("comes only from the client that declared the statusPath, not from the plugin's other clients", async () => {
+    await saveLicenseKey(DEMO_HOSTED_TOKEN);
+    expect((await check("two")).pluginStatus).toBe("active");
+    stub.setStatus("not-included");
+    expect((await call("/api/plugins/two/other")).body).toMatchObject({ ok: false, reason: "invalid-key" });
+    expect(await statusOf("two")).toBe("active");
   });
 
   it("shows no License Key when none is set, without calling the hosted API", async () => {
