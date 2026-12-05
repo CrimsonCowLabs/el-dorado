@@ -105,7 +105,7 @@ export default function SetupWizardView(props: SetupWizardViewProps) {
               </button>
             )}
             <button type="submit" className="term-btn amber" data-wizard-primary disabled={saving || waiting}>
-              {saving ? "Saving…" : NEXT_LABEL[step]}
+              {saving ? "Saving…" : step === "done" && props.onTakeTour ? "Not now" : NEXT_LABEL[step]}
             </button>
           </div>
         </form>
@@ -129,14 +129,20 @@ function Fields({ step, settings, draft, onChange, provider }: SetupWizardViewPr
   );
 }
 
+function StepTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+      {children}
+    </h2>
+  );
+}
+
 function StepBody(props: SetupWizardViewProps) {
   switch (props.step) {
     case "welcome":
       return (
         <>
-          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
-            Welcome to OpenTerminal
-          </h2>
+          <StepTitle>Welcome to OpenTerminal</StepTitle>
           <p>A few quick steps set up the AI assistant and market data. Every step is optional.</p>
           <p className="dim">
             You can change any of this later in Settings (⚙ in the top bar). A value already set by an environment
@@ -147,9 +153,7 @@ function StepBody(props: SetupWizardViewProps) {
     case "provider":
       return (
         <>
-          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
-            Choose an LLM Provider
-          </h2>
+          <StepTitle>Choose an LLM Provider</StepTitle>
           <p className="dim">The AI assistant answers questions about markets and your portfolio through this provider.</p>
           <Fields {...props} />
           <div>
@@ -162,9 +166,7 @@ function StepBody(props: SetupWizardViewProps) {
     case "connection":
       return (
         <>
-          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
-            Connect to your LLM Provider
-          </h2>
+          <StepTitle>Connect to your LLM Provider</StepTitle>
           <Fields {...props} />
           {props.connectionTest}
         </>
@@ -172,9 +174,7 @@ function StepBody(props: SetupWizardViewProps) {
     case "finnhub":
       return (
         <>
-          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
-            Market data (optional)
-          </h2>
+          <StepTitle>Market data (optional)</StepTitle>
           <p className="dim">
             OpenTerminal works without a key. A free Finnhub key adds Finnhub quotes and news.
           </p>
@@ -185,9 +185,7 @@ function StepBody(props: SetupWizardViewProps) {
       const aiOff = props.aiSkipped || props.provider === "none";
       return (
         <>
-          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
-            Here’s what you can do
-          </h2>
+          <StepTitle>Here’s what you can do</StepTitle>
           <ul className="flex flex-col gap-2 list-disc pl-5">
             <li>
               <span className="amber">Add a portfolio:</span> add the Portfolio widget from the sidebar, then record
@@ -205,14 +203,13 @@ function StepBody(props: SetupWizardViewProps) {
             </li>
           </ul>
           <p className="dim">Add-ons can be enabled in Settings.</p>
-          {/* The Tour (#175) passes onTakeTour to wire this up. */}
-          {props.onTakeTour && (
-            <div>
-              <button type="button" className="term-btn" onClick={props.onTakeTour}>
-                Take the tour
-              </button>
-            </div>
-          )}
+          {/* The Tour (#175) passes onTakeTour to wire this up; until then it's a placeholder. */}
+          <div className="flex items-center gap-2">
+            <button type="button" className="term-btn" onClick={props.onTakeTour} disabled={!props.onTakeTour}>
+              Take the tour
+            </button>
+            {!props.onTakeTour && <span className="dim">The guided tour is coming soon.</span>}
+          </div>
         </>
       );
     }

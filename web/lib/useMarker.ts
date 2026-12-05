@@ -6,8 +6,9 @@ import { apiGet, apiPut } from "./api";
 import { markerPath, MARKERS_PATH, MARKERS_QUERY_KEY, withMarkerSet, type MarkersResponse } from "./markers";
 
 export type Marker = {
-  /** All markers as the server reported them, or undefined until (or unless) they load. */
-  markers: MarkersResponse | undefined;
+  /** When the marker was set, null while it never was, or undefined until (or unless) the
+   * markers load. */
+  completedAt: string | null | undefined;
   /** Sets the marker. The change shows at once; the server keeps it for every browser. */
   complete: () => void;
 };
@@ -34,5 +35,5 @@ export function useMarker(name: string): Marker {
       .catch((err: unknown) => console.warn(`Couldn't save ${name}:`, err));
   }, [queryClient, name]);
 
-  return { markers: data, complete };
+  return { completedAt: data ? (data.markers[name] ?? null) : undefined, complete };
 }

@@ -9,13 +9,18 @@ import SettingsModal from "./settings/SettingsModal";
 import SetupWizard from "./setup/SetupWizard";
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
+import { SETUP_MARKER, shouldShowSetupWizard } from "../lib/setupWizard";
+import { useMarker } from "../lib/useMarker";
 import "./allWidgets";
 
 export default function Terminal() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const addWidget = useTerminal((s) => s.addWidget);
+  // While the Setup Wizard covers the workspace, its shortcuts would act out of sight.
+  const setupWizardOpen = shouldShowSetupWizard(useMarker(SETUP_MARKER).completedAt);
 
   useEffect(() => {
+    if (setupWizardOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -34,7 +39,7 @@ export default function Terminal() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setCommandOpen, addWidget]);
+  }, [setCommandOpen, addWidget, setupWizardOpen]);
 
   return (
     <div className="flex flex-col h-screen">

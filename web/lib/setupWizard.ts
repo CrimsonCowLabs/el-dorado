@@ -2,7 +2,6 @@
 // detected", #174), kept free of React. Its fields come from settingsFieldsFor, the same
 // list the Settings modal's main section shows, so the two can't drift apart; it never
 // shows an Advanced Setting.
-import type { MarkersResponse } from "./markers";
 import { LLM_PROVIDER_CHOICES, settingsFieldsFor, type SettingsDraft } from "./settingsForm";
 
 /** The marker that records the Setup Wizard was finished or skipped. */
@@ -14,10 +13,11 @@ export type WizardStep = "welcome" | "provider" | "connection" | "finnhub" | "do
  * chose "Skip AI for now". */
 export type WizardPath = { provider: string; aiSkipped: boolean };
 
-/** The wizard shows only once the markers have loaded and setup.completedAt is absent. A
+/** The wizard shows only once the markers have loaded and setup.completedAt (as useMarker
+ * reports it) is absent. A
  * failed or pending load shows nothing, so the wizard never flashes over a set-up app. */
-export function shouldShowSetupWizard(markers: MarkersResponse | undefined): boolean {
-  return markers !== undefined && !markers.markers[SETUP_MARKER];
+export function shouldShowSetupWizard(completedAt: string | null | undefined): boolean {
+  return completedAt === null;
 }
 
 /** The steps, in order. The connection step is left out when there's no provider to
@@ -39,7 +39,7 @@ export function previousStep(step: WizardStep, path: WizardPath): WizardStep {
   return steps[Math.max(steps.indexOf(step) - 1, 0)];
 }
 
-const AI_FIELDS_EXCLUDED_FROM_CONNECTION = new Set(["LLM_PROVIDER", "FINNHUB_API_KEY"]);
+const NOT_ON_CONNECTION_STEP = new Set(["LLM_PROVIDER", "FINNHUB_API_KEY"]);
 
 /** The Settings a step asks for, in order, when `provider` is the chosen Active Provider. */
 export function stepFields(step: WizardStep, provider: string): string[] {
@@ -49,7 +49,7 @@ export function stepFields(step: WizardStep, provider: string): string[] {
     case "connection":
       return provider === "none"
         ? []
-        : settingsFieldsFor(provider).filter((name) => !AI_FIELDS_EXCLUDED_FROM_CONNECTION.has(name));
+        : settingsFieldsFor(provider).filter((name) => !NOT_ON_CONNECTION_STEP.has(name));
     case "finnhub":
       return ["FINNHUB_API_KEY"];
     default:

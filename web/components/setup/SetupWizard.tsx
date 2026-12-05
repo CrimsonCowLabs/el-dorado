@@ -41,7 +41,7 @@ type Props = {
  */
 export default function SetupWizard({ onTakeTour }: Props) {
   const setup = useMarker(SETUP_MARKER);
-  if (!shouldShowSetupWizard(setup.markers)) return null;
+  if (!shouldShowSetupWizard(setup.completedAt)) return null;
   return <SetupWizardDialog onDone={setup.complete} onTakeTour={onTakeTour} />;
 }
 
@@ -98,23 +98,31 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
     (field ?? dialog.querySelector<HTMLElement>("[data-wizard-primary]"))?.focus();
   }, [step, loaded]);
 
-  // Tab and Shift+Tab stay inside the wizard rather than reaching the workspace behind it.
-  const trapTab = (e: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Enter moves on from a select too, which browsers don't submit a form from.
+    if (e.key === "Enter" && e.target instanceof HTMLSelectElement) {
+      e.preventDefault();
+      e.target.form?.requestSubmit();
+      return;
+    }
+    // Tab and Shift+Tab stay inside the wizard rather than reaching the workspace behind it.
     if (e.key !== "Tab" || !dialogRef.current) return;
     const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
+    const outside = !dialogRef.current.contains(document.activeElement);
+    if (e.shiftKey && (outside || document.activeElement === first)) {
       e.preventDefault();
       last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
+    } else if (!e.shiftKey && (outside || document.activeElement === last)) {
       e.preventDefault();
       first.focus();
     }
   };
 
-  const goTo = (next: WizardStep) => {
+  const goTo = (next: WizardStep, skippingAi = aiSkipped) => {
+    setAiSkipped(skippingAi);
     save.reset();
     connectionTest.reset();
     setStep(next);
@@ -124,10 +132,10 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
     if (step === "done") return onDone();
     // Choosing a provider (rather than Skip AI for now) brings the connection step back.
     const path = { provider, aiSkipped: step === "provider" ? false : aiSkipped };
-    if (step === "provider") setAiSkipped(false);
+    const advance = () => goTo(nextStep(step, path), path.aiSkipped);
     const update = settings ? buildSettingsUpdate(settings, draft) : {};
-    if (Object.keys(update).length === 0) return goTo(nextStep(step, path));
-    save.mutate(update, { onSuccess: () => goTo(nextStep(step, path)) });
+    if (Object.keys(update).length === 0) return advance();
+    save.mutate(update, { onSuccess: advance });
   };
 
   return (
@@ -147,9 +155,8 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
       onBack={() => goTo(previousStep(step, { provider, aiSkipped }))}
       onSkip={onDone}
       onSkipAi={() => {
-        setAiSkipped(true);
         setDraft(skipAiDraft);
-        goTo("finnhub");
+        goTo("finnhub", true);
       }}
       onTakeTour={
         onTakeTour &&
@@ -159,7 +166,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
         })
       }
       dialogRef={dialogRef}
-      onKeyDown={trapTab}
+      onKeyDown={onKeyDown}
     />
   );
 }

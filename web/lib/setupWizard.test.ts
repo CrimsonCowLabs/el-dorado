@@ -12,9 +12,8 @@ import { ADVANCED_FIELDS } from "./settingsForm";
 describe("shouldShowSetupWizard", () => {
   it("shows only once the markers have loaded and setup.completedAt is absent", () => {
     expect(shouldShowSetupWizard(undefined)).toBe(false);
-    expect(shouldShowSetupWizard({ markers: { "setup.completedAt": null } })).toBe(true);
-    expect(shouldShowSetupWizard({ markers: {} })).toBe(true);
-    expect(shouldShowSetupWizard({ markers: { "setup.completedAt": "2026-01-01T00:00:00.000Z" } })).toBe(false);
+    expect(shouldShowSetupWizard(null)).toBe(true);
+    expect(shouldShowSetupWizard("2026-01-01T00:00:00.000Z")).toBe(false);
   });
 });
 

@@ -100,12 +100,16 @@ describe("SetupWizardView", () => {
     expect(html).toContain("The chart");
     expect(html).toContain("Ask the AI");
     expect(html).toContain("Add-ons can be enabled in Settings.");
-    expect(buttons(html)).toEqual(["Back", "Finish"]);
+    expect(buttons(html)).toEqual(["Take the tour", "Back", "Finish"]);
   });
 
-  it("offers Take the tour only once the Tour wires it up", () => {
-    expect(buttons(render({ step: "done" }))).not.toContain("Take the tour");
-    expect(buttons(render({ step: "done", onTakeTour: noop }))).toContain("Take the tour");
+  it("shows Take the tour as a disabled placeholder until the Tour wires it up, then offers it or Not now", () => {
+    const placeholder = render({ step: "done" });
+    expect(placeholder).toMatch(/<button type="button"[^>]*disabled=""[^>]*>Take the tour<\/button>/);
+    expect(placeholder).toContain("coming soon");
+    const wired = render({ step: "done", onTakeTour: noop });
+    expect(wired).not.toMatch(/disabled=""[^>]*>Take the tour/);
+    expect(buttons(wired)).toEqual(["Take the tour", "Back", "Not now"]);
   });
 
   it("points to Settings for the AI when it was skipped", () => {
