@@ -2,8 +2,12 @@ import { getSetting } from "../config.js";
 import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef, VisionModelResolution } from "./types.js";
 import { LlmConfigError, withContext } from "./types.js";
 
-const DEFAULT_MODEL = "gpt-oss:120b";
-const DEFAULT_BASE_URL = "https://ollama.com";
+/** The model used when neither OLLAMA_MODEL nor LLM_MODEL is set. */
+export const OLLAMA_DEFAULT_MODEL = "gpt-oss:120b";
+/** Ollama Cloud's base URL when OLLAMA_BASE_URL is unset. */
+export const OLLAMA_DEFAULT_BASE_URL = "https://ollama.com";
+const DEFAULT_MODEL = OLLAMA_DEFAULT_MODEL;
+const DEFAULT_BASE_URL = OLLAMA_DEFAULT_BASE_URL;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 // Neutral ChatMessage -> Ollama's native /api/chat shape: a single `content` string

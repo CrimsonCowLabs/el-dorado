@@ -3,7 +3,9 @@ import { getSetting } from "../config.js";
 import type { ChatMessage, ChatMessagePart, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef } from "./types.js";
 import { withContext } from "./types.js";
 
-const DEFAULT_MODEL = "claude-opus-4-8";
+/** The model used when LLM_MODEL is unset. */
+export const ANTHROPIC_DEFAULT_MODEL = "claude-opus-4-8";
+const DEFAULT_MODEL = ANTHROPIC_DEFAULT_MODEL;
 
 /** Neutral tool def -> Anthropic's `tools` wire format (JSON schema under `input_schema`). */
 function toAnthropicTool(tool: ToolDef) {

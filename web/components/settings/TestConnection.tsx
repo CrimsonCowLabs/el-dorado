@@ -1,0 +1,32 @@
+"use client";
+
+import type { ConnectionTest } from "../../lib/useConnectionTest";
+
+type Props = {
+  /** From useConnectionTest(settings, draft). */
+  test: Pick<ConnectionTest, "available" | "pending" | "result" | "run">;
+};
+
+/**
+ * The Test connection button and its result (ADR-0010, #172): success, or a readable reason
+ * for failure. A failure is a warning only; saving stays possible. Shown under the AI
+ * assistant fields in the Settings modal, and reused by the Setup Wizard (#174).
+ */
+export default function TestConnection({ test }: Props) {
+  if (!test.available) return null;
+  const { result, pending } = test;
+  return (
+    <div className="flex items-start gap-2">
+      <button type="button" className="term-btn" onClick={test.run} disabled={pending}>
+        {pending ? "Testing…" : "Test connection"}
+      </button>
+      <span role="status" aria-live="polite" className={result ? (result.ok ? "up" : "down") : "dim"}>
+        {result
+          ? `${result.ok ? "✓" : "✗"} ${result.message}`
+          : pending
+            ? ""
+            : "Checks the values above without saving them."}
+      </span>
+    </div>
+  );
+}

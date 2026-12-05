@@ -46,11 +46,23 @@ afterEach(() => {
   for (const name of Object.keys(SETTINGS)) delete process.env[name];
 });
 
+// Kept before any test stubs global fetch, so calls to the app under test still go out.
+const realFetch = globalThis.fetch;
+
 async function call(method: string, body?: unknown, headers: Record<string, string> = { "x-api-key": API_KEY }) {
+  return callAt("/api/settings", method, body, headers);
+}
+
+async function callAt(
+  path: string,
+  method: string,
+  body?: unknown,
+  headers: Record<string, string> = { "x-api-key": API_KEY }
+) {
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   try {
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/settings`, {
+    const res = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
       method,
       headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -230,5 +242,111 @@ describe("PUT /api/settings", () => {
   it("refuses a body that isn't an object of strings or nulls", async () => {
     expect((await call("PUT", ["LLM_MODEL"])).status).toBe(400);
     expect((await call("PUT", { LLM_MODEL: 42 })).status).toBe(400);
+  });
+});
+
+describe("POST /api/settings/test-connection", () => {
+  const SECRET = "gsk_live_secret_value_WXYZ";
+  const testConnection = (body: unknown, headers?: Record<string, string>) =>
+    callAt("/api/settings/test-connection", "POST", body, headers);
+
+  /** Stubs the LLM Provider's HTTP API with one answer, and records what it was sent. */
+  function providerAnswers(status: number, body: unknown = {}) {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("answers 401 without the API key, and calls no provider", async () => {
+    const fetchMock = providerAnswers(200);
+    const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET }, {});
+    expect(res.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("tests the values sent, without saving them", async () => {
+    const fetchMock = providerAnswers(200, { id: "llama-x" });
+    const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET, LLM_MODEL: "llama-x" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, model: "llama-x" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.groq.com/openai/v1/models/llama-x");
+    expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`);
+    expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
+    expect(getSetting("GROQ_API_KEY")).toBeUndefined();
+    expect(getSetting("LLM_MODEL")).toBeUndefined();
+  });
+
+  it("falls back to the saved key when none is sent, so the secret never has to reach the browser", async () => {
+    await call("PUT", { GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(200);
+    const res = await testConnection({ LLM_PROVIDER: "groq", LLM_MODEL: "m" });
+    expect(res.body.ok).toBe(true);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${SECRET}`);
+  });
+
+  it("tests with no key when the draft clears it (null)", async () => {
+    await call("PUT", { GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(200);
+    const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: null });
+    expect(res.body).toMatchObject({ ok: false, reason: "missing-key" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses an env value over a sent one, since env is what would apply", async () => {
+    process.env.OLLAMA_BASE_URL = "http://from-env:11434";
+    const fetchMock = providerAnswers(200, { models: [{ name: "m:latest" }] });
+    await testConnection({ LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://typed:11434", LLM_MODEL: "m" });
+    expect(fetchMock.mock.calls[0][0]).toBe("http://from-env:11434/api/tags");
+  });
+
+  it("tests the saved Active Provider when none is sent", async () => {
+    await call("PUT", { LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://saved:11434" });
+    const fetchMock = providerAnswers(200, { models: [] });
+    await testConnection({});
+    expect(fetchMock.mock.calls[0][0]).toBe("http://saved:11434/api/tags");
+  });
+
+  it("gives a wrong key, an unreachable URL and an unknown model distinct readable messages", async () => {
+    providerAnswers(401);
+    const badKey = await testConnection({ LLM_PROVIDER: "anthropic", ANTHROPIC_API_KEY: SECRET });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    const unreachable = await testConnection({ LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://nowhere:1" });
+    providerAnswers(404);
+    const unknownModel = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET, LLM_MODEL: "nope" });
+    expect([badKey.status, unreachable.status, unknownModel.status]).toEqual([200, 200, 200]);
+    expect(badKey.body).toMatchObject({ ok: false, reason: "bad-key" });
+    expect(unreachable.body).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(unknownModel.body).toMatchObject({ ok: false, reason: "unknown-model" });
+    expect(new Set([badKey.body.message, unreachable.body.message, unknownModel.body.message]).size).toBe(3);
+  });
+
+  it("never echoes the key back, whatever the provider answers", async () => {
+    for (const status of [200, 401, 404, 500]) {
+      providerAnswers(status, { error: { message: `bad key ${SECRET}` } });
+      const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+      expect(res.text).not.toContain(SECRET);
+    }
+  });
+
+  it("refuses 'none' and unknown providers", async () => {
+    for (const provider of ["none", "openai"]) {
+      const res = await testConnection({ LLM_PROVIDER: provider });
+      expect(res.status, provider).toBe(400);
+      expect(res.body.error).toMatch(/LLM_PROVIDER/);
+    }
+  });
+
+  it("refuses names it doesn't test with, and values that aren't strings or null", async () => {
+    expect((await testConnection({ LLM_PROVIDER: "groq", FINNHUB_API_KEY: "x" })).status).toBe(400);
+    expect((await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: 42 })).status).toBe(400);
+    expect((await testConnection(["groq"])).status).toBe(400);
   });
 });

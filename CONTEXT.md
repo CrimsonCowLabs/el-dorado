@@ -78,3 +78,6 @@ _Avoid_: "config" or "env var" for a Setting, since a Setting may be stored rath
 
 **Setting Source**:
 Where a Setting's current value came from: `env`, `stored` or `default`. A Setting whose source is `env` can't be changed from the UI, because a stored value would never take effect.
+
+**Test connection**:
+A check of an LLM Provider's key or base URL and model, using the values typed in the Settings modal (or Setup Wizard) before they are saved; testing never saves. It sends that provider's cheapest request (`POST /api/settings/test-connection`, `server/src/llm/connectionTest.ts`) and reports success or a readable reason: missing key or base URL, bad key, unreachable, unknown model, or another provider error. A key left blank in the form is tested with its current value on the server, so a saved secret never reaches the browser. A failure is a warning only and never blocks saving, since the provider may only be down for now. Decided in ADR-0010.

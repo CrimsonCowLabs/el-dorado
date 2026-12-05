@@ -2,6 +2,8 @@
 //
 //   GET /api/settings  -> { settings: SettingView[] }
 //   PUT /api/settings  { NAME: "value" | "" | null, ... } -> { settings: SettingView[] }
+//   POST /api/settings/test-connection  { LLM_PROVIDER?, LLM_MODEL?, <provider key/base URL>? }
+//        -> ConnectionTestResult (see llm/connectionTest.ts and parseConnectionTest below)
 //
 // Only the setup tier is served here for now (ADR-0010, "What the UI can change"); the
 // Advanced and Plugins sections widen SERVED_TIERS when they land. Env-only settings are
@@ -25,6 +27,7 @@ import {
   type SettingTier,
 } from "../config.js";
 import { LLM_PROVIDER_CHOICES } from "../llm/index.js";
+import { TESTABLE_PROVIDERS, testLlmConnection, type ConnectionTestValues } from "../llm/connectionTest.js";
 
 /** The tiers this API reads and writes. */
 const SERVED_TIERS: readonly SettingTier[] = ["setup"];
@@ -105,6 +108,77 @@ settingsRouter.put("/", (req, res) => {
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
   for (const { name, value } of parsed.changes) setStoredSetting(name, value);
   res.json({ settings: listSettingViews() });
+});
+
+/** Each testable LLM Provider's key and base URL Settings. */
+const CONNECTION_SETTINGS: Record<string, { apiKey?: SettingName; baseUrl?: SettingName }> = {
+  anthropic: { apiKey: "ANTHROPIC_API_KEY", baseUrl: "ANTHROPIC_BASE_URL" },
+  "ollama-cloud": { apiKey: "OLLAMA_API_KEY", baseUrl: "OLLAMA_BASE_URL" },
+  ollama: { baseUrl: "OLLAMA_BASE_URL" },
+  groq: { apiKey: "GROQ_API_KEY" },
+};
+
+const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<SettingName>([
+  "LLM_PROVIDER",
+  "LLM_MODEL",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_BASE_URL",
+  "OLLAMA_API_KEY",
+  "OLLAMA_BASE_URL",
+  "GROQ_API_KEY",
+]);
+
+/**
+ * Turns a Test connection body into the values to test, or an HTTP error. The body has the
+ * same shape as a PUT: a string is the unsaved value ("" means none), null means none (the
+ * draft clears it), and a name left out falls back to the Setting's current value. That
+ * last rule lets the browser test a saved key it can never read. A Setting set by
+ * environment always uses the env value, since that is what would apply. Never echoes a value.
+ */
+function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | { status: number; error: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { status: 400, error: "Expected an object of Setting names to string values (or null)." };
+  }
+  const sent = body as Record<string, unknown>;
+  for (const [name, raw] of Object.entries(sent)) {
+    if (!TEST_CONNECTION_NAMES.has(name)) return { status: 400, error: `${name} isn't used to test a connection.` };
+    if (raw !== null && typeof raw !== "string") {
+      return { status: 400, error: `${name} must be a string, or null.` };
+    }
+  }
+  const valueOf = (name: SettingName): string | undefined => {
+    const resolved = resolveSetting(name);
+    if (resolved.source === "env" || !(name in sent)) return resolved.value;
+    return (sent[name] as string | null)?.trim() || undefined;
+  };
+  const provider = valueOf("LLM_PROVIDER") ?? "";
+  const connection = CONNECTION_SETTINGS[provider];
+  if (!connection || !TESTABLE_PROVIDERS.includes(provider)) {
+    return {
+      status: 400,
+      error: `LLM_PROVIDER must be one of ${TESTABLE_PROVIDERS.map((p) => `"${p}"`).join(", ")} to test a connection.`,
+    };
+  }
+  return {
+    values: {
+      provider,
+      model: valueOf("LLM_MODEL"),
+      apiKey: connection.apiKey && valueOf(connection.apiKey),
+      baseUrl: connection.baseUrl && valueOf(connection.baseUrl),
+    },
+  };
+}
+
+// Test connection (ADR-0010, #172): always 200 with { ok, ... } once the body is valid, since
+// a failed test is a warning the UI shows, not an error. Nothing is saved.
+settingsRouter.post("/test-connection", async (req, res, next) => {
+  const parsed = parseConnectionTest(req.body);
+  if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
+  try {
+    res.json(await testLlmConnection(parsed.values));
+  } catch (err) {
+    next(err);
+  }
 });
 
 /** Mounts the Settings API at /api/settings behind the X-Api-Key check (ADR-0010, "Who can

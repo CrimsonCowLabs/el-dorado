@@ -2,7 +2,9 @@ import { getSetting } from "../config.js";
 import type { ChatMessage, ChatMessagePart, LlmChatRequest, LlmChatResponse, LlmProvider, ToolDef, VisionModelResolution } from "./types.js";
 import { withContext } from "./types.js";
 
-const DEFAULT_MODEL = "openai/gpt-oss-120b";
+/** The model used when LLM_MODEL is unset. */
+export const GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
+const DEFAULT_MODEL = GROQ_DEFAULT_MODEL;
 const ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 const REQUEST_TIMEOUT_MS = 120_000;
 

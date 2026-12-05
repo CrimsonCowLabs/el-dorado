@@ -3,7 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import SettingsForm from "./SettingsForm";
+import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
+import { connectionSaveWarning } from "../../lib/connectionTest";
+import { useConnectionTest } from "../../lib/useConnectionTest";
 import { buildSettingsUpdate, editDraft, type SettingsDraft, type SettingsResponse } from "../../lib/settingsForm";
 import { useTerminal } from "../../store/terminal";
 
@@ -39,23 +42,29 @@ export default function SettingsModal() {
     },
   });
 
-  // Each opening starts from what's saved, with no leftover edits or save error.
+  const connectionTest = useConnectionTest(data?.settings, draft);
+
+  // Each opening starts from what's saved, with no leftover edits, save error or test result.
   const resetSave = save.reset;
+  const resetConnectionTest = connectionTest.reset;
   useEffect(() => {
     if (!open) return;
     setDraft({});
     resetSave();
+    resetConnectionTest();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen, resetSave]);
+  }, [open, setOpen, resetSave, resetConnectionTest]);
 
   if (!open) return null;
 
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const dirty = Object.keys(update).length > 0;
+  // A failed test warns beside Save but never disables it: the provider may only be down for now.
+  const testWarning = connectionSaveWarning(connectionTest.result);
 
   return (
     <div className="fixed inset-0 bg-black/70 z-50 flex items-start justify-center pt-16" onClick={() => setOpen(false)}>
@@ -87,6 +96,7 @@ export default function SettingsModal() {
                 settings={data.settings}
                 draft={draft}
                 onChange={(name, value) => setDraft((d) => editDraft(data.settings, d, name, value))}
+                connectionTest={<TestConnection test={connectionTest} />}
               />
             )}
           </div>
@@ -94,6 +104,10 @@ export default function SettingsModal() {
             <span className="flex-1 dim">
               {save.error ? (
                 <span className="down">{(save.error as Error).message}</span>
+              ) : testWarning ? (
+                <span className="amber" role="alert">
+                  ⚠ {testWarning}
+                </span>
               ) : (
                 "Changes apply to the next request. Settings set by environment can only be changed there."
               )}

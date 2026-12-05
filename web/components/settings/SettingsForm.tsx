@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import SettingField from "./SettingField";
 import { chosenProvider, settingsFieldsFor, type SettingsDraft, type SettingView } from "../../lib/settingsForm";
 
@@ -7,6 +8,8 @@ type Props = {
   settings: SettingView[];
   draft: SettingsDraft;
   onChange: (name: string, value: string | null | undefined) => void;
+  /** Shown under the AI assistant fields: the modal passes <TestConnection />. */
+  connectionTest?: ReactNode;
 };
 
 const MARKET_DATA_FIELDS = new Set(["FINNHUB_API_KEY"]);
@@ -17,7 +20,7 @@ const MARKET_DATA_FIELDS = new Set(["FINNHUB_API_KEY"]);
  * provider chosen in the draft, before it's saved. Advanced (#173) and Plugins (#176)
  * become sibling sections in SettingsModal.
  */
-export default function SettingsForm({ settings, draft, onChange }: Props) {
+export default function SettingsForm({ settings, draft, onChange, connectionTest }: Props) {
   const byName = new Map(settings.map((s) => [s.name, s]));
   const fields = settingsFieldsFor(chosenProvider(settings, draft))
     .map((name) => byName.get(name))
@@ -32,6 +35,7 @@ export default function SettingsForm({ settings, draft, onChange }: Props) {
       <section className="flex flex-col gap-3">
         <h3 className="panel-title">AI assistant</h3>
         {fields.filter((s) => !MARKET_DATA_FIELDS.has(s.name)).map(renderField)}
+        {connectionTest}
       </section>
       <section className="flex flex-col gap-3">
         <h3 className="panel-title">Market data</h3>
