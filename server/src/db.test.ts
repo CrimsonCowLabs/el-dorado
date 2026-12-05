@@ -1,17 +1,19 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // db.ts reads DATA_DIR at import time and opens a real sqlite file there, so
 // point it at a throwaway directory instead of the app's real data/ folder.
 let tmpDir: string;
 let db: (typeof import("./db.js"))["db"];
+let resolveDataDir: (typeof import("./db.js"))["resolveDataDir"];
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "bloomber-db-test-"));
   process.env.DATA_DIR = tmpDir;
-  ({ db } = await import("./db.js"));
+  ({ db, resolveDataDir } = await import("./db.js"));
 });
 
 afterAll(() => {
@@ -40,5 +42,18 @@ describe("db foreign keys", () => {
         )
         .run(portfolio.id, "AAPL", "BUY", 1, 100, "2026-01-01T00:00:00Z")
     ).not.toThrow();
+  });
+});
+
+describe("resolveDataDir", () => {
+  const repoData = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "data");
+
+  it("defaults to the repo's data/ folder when DATA_DIR is unset or empty", () => {
+    expect(resolveDataDir({})).toBe(repoData);
+    expect(resolveDataDir({ DATA_DIR: "" })).toBe(repoData);
+  });
+
+  it("uses a set DATA_DIR", () => {
+    expect(resolveDataDir({ DATA_DIR: "/data" })).toBe("/data");
   });
 });

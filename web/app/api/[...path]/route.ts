@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getApiKey } from "@/lib/api-key";
+import { apiUrl } from "@/lib/env";
 
 // A route handler (rather than next.config.ts rewrites) because rewrites
 // can't attach a header to the proxied request — and the shared API key
 // must never reach the browser, only travel server-to-server.
-const API_URL = process.env.API_URL ?? "http://localhost:4000";
+const API_URL = apiUrl();
 
 /** Upstream response headers passed through to the browser, besides content-type. */
 const RELAYED_RESPONSE_HEADERS = ["x-data-as-of", "x-data-stale"];

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readInstalledPackageJson, readPluginsConfig } from "@openterminal/plugin-api/loader";
 import { aiToolRegistry } from "../llm/aiTools.js";
+import { envString } from "../env.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -14,10 +15,10 @@ const here = dirname(fileURLToPath(import.meta.url));
  * src/plugins (or dist/plugins once compiled) sits three levels below the repo root. In the
  * Docker image that resolves to /openterminal.config.json, which doesn't exist unless the
  * image copies one there, so a stock image runs with no plugins. OPENTERMINAL_CONFIG
- * overrides the path.
+ * overrides the path; set but empty, it keeps the default.
  */
-export function pluginsConfigPath(): string {
-  return process.env.OPENTERMINAL_CONFIG ?? join(here, "..", "..", "..", "openterminal.config.json");
+export function pluginsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  return envString("OPENTERMINAL_CONFIG", env) ?? join(here, "..", "..", "..", "openterminal.config.json");
 }
 
 /** Loads every configured plugin's server entry. Must run after the built-in AI tools are registered. */

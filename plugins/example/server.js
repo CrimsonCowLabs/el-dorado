@@ -26,8 +26,9 @@ import { TOPICS, pickProverb } from "./proverbs.js";
 // rather than guessing at a real-looking URL. The hosted client then reports "unreachable" --
 // itself a correct demonstration of one of the four failure states, visible with zero setup.
 // Point this at hostedApiStub.js's `baseUrl` (see that file's `node hostedApiStub.js`) to see
-// the "ok" happy path, cache hits and the deprecation notice instead.
-const HOSTED_BASE_URL = process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL ?? "https://example-plugin.hosted.invalid";
+// the "ok" happy path, cache hits and the deprecation notice instead. `||`, not `??`: an empty
+// value means unset, as it does for the app's own env vars.
+const HOSTED_BASE_URL = process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL || "https://example-plugin.hosted.invalid";
 
 /**
  * Maps a HostedApiResult onto this route's wire response: an HTTP status plus a JSON body

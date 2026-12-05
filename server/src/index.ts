@@ -25,6 +25,7 @@ import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
 import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
+import { apiListenAddress, webOrigin } from "./env.js";
 
 // Stored Settings (ADR-0010) live in terminal.db's settings table. Attached before any
 // route runs; env vars still win over them, and each read goes to the table, so a value
@@ -70,8 +71,7 @@ if (process.env.TRUST_PROXY === "1") {
 // this, any website open in the same browser as the terminal could reach a
 // server bound beyond localhost — cors() with no options reflects every
 // origin.
-const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:3000";
-app.use(cors({ origin: webOrigin }));
+app.use(cors({ origin: webOrigin() }));
 
 // /api/ai is mounted ahead of the blanket express.json() below, and handles its own
 // body-parsing with a larger limit -- see the comment on that limit further down. Since
@@ -149,11 +149,8 @@ app.get("/api/status", (_req, res) => {
   });
 });
 
-const PORT = Number(process.env.API_PORT ?? 4000);
-// Bind to localhost by default so cloning and running this never exposes an
-// unauthenticated-by-default API to the network. Set API_HOST=0.0.0.0 (and
-// API_KEY + WEB_ORIGIN) to intentionally expose it beyond this machine.
-const HOST = process.env.API_HOST ?? "127.0.0.1";
+// Localhost-only unless API_HOST says otherwise; see apiListenAddress.
+const { host: HOST, port: PORT } = apiListenAddress();
 app.listen(PORT, HOST, () => {
   console.log(
     `OpenTerminal API ${buildInfo.sha} (built ${buildInfo.builtAt ?? "unknown"}) listening on http://${HOST}:${PORT}`

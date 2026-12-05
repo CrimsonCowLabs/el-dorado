@@ -12,13 +12,13 @@ import { evaluateCreditSpreadPosition } from "./creditSpreadManagement.js";
 import { dailyCongressTradesSync } from "./congressTradesIngest.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import universe from "./data/sp500-nasdaq100.json" with { type: "json" };
+import { envNumber } from "./env.js";
 
 // How long after 09:30 ET to wait before running the scan (default 5 minutes,
 // i.e. ~09:35 ET) -- gives the market a few minutes to actually start quoting
-// before the scanner hits option chains for ~500 tickers. Inline env lookup,
-// matching this repo's existing convention (see index.ts's API_PORT) rather
-// than a central config module.
-const SCAN_SCHEDULE_DELAY_MINUTES = Number(process.env.SCAN_SCHEDULE_DELAY_MINUTES ?? 5);
+// before the scanner hits option chains for ~500 tickers. Env-only (see env.ts:
+// empty or non-numeric keeps the default), not a Setting in config.ts.
+const SCAN_SCHEDULE_DELAY_MINUTES = envNumber("SCAN_SCHEDULE_DELAY_MINUTES", 5);
 
 // Issue #94: scheduled re-evaluation of every open Credit Spread Position.
 // 16:00 ET -- the first time a market-close concept exists anywhere in
@@ -28,13 +28,13 @@ const SCAN_SCHEDULE_DELAY_MINUTES = Number(process.env.SCAN_SCHEDULE_DELAY_MINUT
 const MARKET_CLOSE_MINUTES = 960;
 // How long after 09:30 ET to wait before the first intraday management-eval
 // run (default 5 minutes), same reasoning as SCAN_SCHEDULE_DELAY_MINUTES.
-const MANAGEMENT_EVAL_OPEN_DELAY_MINUTES = Number(process.env.MANAGEMENT_EVAL_OPEN_DELAY_MINUTES ?? 5);
+const MANAGEMENT_EVAL_OPEN_DELAY_MINUTES = envNumber("MANAGEMENT_EVAL_OPEN_DELAY_MINUTES", 5);
 // How often, in minutes, the intraday sweep re-runs during market hours
 // (default once an hour, per issue #94's cadence change).
-const MANAGEMENT_EVAL_INTERVAL_MINUTES = Number(process.env.MANAGEMENT_EVAL_INTERVAL_MINUTES ?? 60);
+const MANAGEMENT_EVAL_INTERVAL_MINUTES = envNumber("MANAGEMENT_EVAL_INTERVAL_MINUTES", 60);
 // How long after market close to wait before the one extra after-close run
 // (default 10 minutes), giving quotes a few minutes to settle after 16:00 ET.
-const MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES = Number(process.env.MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES ?? 10);
+const MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES = envNumber("MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES", 10);
 // Mirrors UNIVERSE_SCAN_CONCURRENCY's reasoning (routes/market.ts's
 // scanUniverse) -- caps how many option-chain fetches the sweep fires at
 // once rather than hitting the provider with every open position at once.

@@ -10,7 +10,8 @@ import type Database from "better-sqlite3";
 //
 // Only the UI-editable Settings (ADR-0010's first two tiers) live here. Env-only
 // settings (DATA_DIR, API_HOST, API_KEY, WEB_ORIGIN, TRUST_PROXY, tuning knobs,
-// contact strings) keep reading process.env directly.
+// contact strings) aren't here: they read process.env, mostly through env.ts, and
+// an empty value counts as unset there too.
 //
 // Defaults that depend on which LLM Provider is asking (each provider's own default
 // model, Ollama Cloud's hosted base URL) stay in that provider's file; only defaults

@@ -26,13 +26,14 @@
 // `efts.senate.gov` and a community-maintained GitHub mirror were both considered and
 // deliberately NOT relied on here, since neither could be independently verified).
 import { mapWithConcurrency } from "../concurrency.js";
+import { envString } from "../env.js";
 
 const BASE = "https://efdsearch.senate.gov";
 
 // efdsearch.senate.gov asks nothing of callers the way SEC EDGAR does (no mandated
 // User-Agent shape), but identifying ourselves is good citizenship on a government
 // portal we're hitting programmatically — same spirit as secedgar.ts's SEC_UA.
-const SENATE_UA = `OpenTerminal ${process.env.SENATE_EFD_CONTACT ?? process.env.SEC_EDGAR_CONTACT ?? "admin@example.com"}`;
+export const SENATE_UA = `OpenTerminal ${envString("SENATE_EFD_CONTACT") ?? envString("SEC_EDGAR_CONTACT") ?? "admin@example.com"}`;
 
 const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
 

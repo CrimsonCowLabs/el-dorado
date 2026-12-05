@@ -8,9 +8,10 @@
 import yauzl from "yauzl";
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { mapWithConcurrency } from "../concurrency.js";
+import { envString } from "../env.js";
 
 const BASE_URL = "https://disclosures-clerk.house.gov/public_disc";
-const HOUSE_UA = `OpenTerminal ${process.env.HOUSE_CLERK_CONTACT ?? "admin@example.com"}`;
+export const HOUSE_UA = `OpenTerminal ${envString("HOUSE_CLERK_CONTACT") ?? "admin@example.com"}`;
 const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
 // Bounds how many of a single year's e-filed PTRs get their PDF fetched from
 // disclosures-clerk.house.gov at once, mirroring SEC_FETCH_CONCURRENCY in

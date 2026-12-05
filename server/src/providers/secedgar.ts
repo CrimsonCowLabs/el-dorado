@@ -3,13 +3,14 @@
 // and stays under ~10 req/s, both trivially satisfied here).
 import { XMLParser } from "fast-xml-parser";
 import { mapWithConcurrency } from "../concurrency.js";
+import { envString } from "../env.js";
 
 // SEC rejects requests whose User-Agent doesn't look like "<app/company> <contact-email>" —
 // a bare product name or URL gets a flat 403, so this exact shape matters. SEC uses it to
 // reach whoever's operating a deployment if their traffic misbehaves, so self-hosters should
 // set SEC_EDGAR_CONTACT to their own email; this default is just enough to pass the check
 // without baking anyone's real contact info into source.
-export const SEC_UA = `OpenTerminal ${process.env.SEC_EDGAR_CONTACT ?? "admin@example.com"}`;
+export const SEC_UA = `OpenTerminal ${envString("SEC_EDGAR_CONTACT") ?? "admin@example.com"}`;
 const parser = new XMLParser({ ignoreAttributes: false });
 
 const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;

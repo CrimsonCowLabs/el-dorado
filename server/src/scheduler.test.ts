@@ -587,3 +587,43 @@ describe("runCongressTradesSync", () => {
     expect(entry.lastError?.message).toMatch(/senateefd/);
   });
 });
+
+// #190: an empty value (`export SCAN_SCHEDULE_DELAY_MINUTES=`, or compose's `${VAR:-}`)
+// means unset, so each knob keeps its documented default instead of becoming 0.
+describe("scheduler knobs set to the empty string", () => {
+  let scheduler: typeof import("./scheduler.js");
+
+  beforeEach(async () => {
+    vi.stubEnv("SCAN_SCHEDULE_DELAY_MINUTES", "");
+    vi.stubEnv("MANAGEMENT_EVAL_OPEN_DELAY_MINUTES", "");
+    vi.stubEnv("MANAGEMENT_EVAL_INTERVAL_MINUTES", "");
+    vi.stubEnv("MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES", "");
+    vi.resetModules();
+    scheduler = await import("./scheduler.js");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the 5-minute post-open delay for the daily scan", () => {
+    expect(scheduler.shouldRunDailyScan(new Date("2026-12-01T14:34:00Z"), null)).toBe(false); // 09:34 ET
+    expect(scheduler.shouldRunDailyScan(new Date("2026-12-01T14:35:00Z"), null)).toBe(true); // 09:35 ET
+  });
+
+  it("keeps the 5-minute post-open delay for the intraday management eval", () => {
+    expect(scheduler.shouldRunIntradayManagementEval(new Date("2026-12-01T14:34:00Z"), null)).toBe(false);
+    expect(scheduler.shouldRunIntradayManagementEval(new Date("2026-12-01T14:35:00Z"), null)).toBe(true);
+  });
+
+  it("keeps the 60-minute intraday management-eval interval", () => {
+    const lastRunAt = new Date("2026-12-01T15:00:00Z"); // 10:00 ET
+    expect(scheduler.shouldRunIntradayManagementEval(new Date("2026-12-01T15:59:00Z"), lastRunAt)).toBe(false);
+    expect(scheduler.shouldRunIntradayManagementEval(new Date("2026-12-01T16:00:00Z"), lastRunAt)).toBe(true);
+  });
+
+  it("keeps the 10-minute after-close delay", () => {
+    expect(scheduler.shouldRunAfterCloseManagementEval(new Date("2026-12-01T21:09:00Z"), null)).toBe(false); // 16:09 ET
+    expect(scheduler.shouldRunAfterCloseManagementEval(new Date("2026-12-01T21:10:00Z"), null)).toBe(true); // 16:10 ET
+  });
+});

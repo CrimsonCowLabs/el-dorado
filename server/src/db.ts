@@ -3,12 +3,17 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_TABLE_SQL } from "./config.js";
+import { envString } from "./env.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
 // compiled, dist/db.js sits two levels below /app instead of server/src, so
 // the source-relative default below would otherwise resolve outside /app.
+// An empty DATA_DIR means unset (env.ts), like every other env-only variable.
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-export const dataDir = process.env.DATA_DIR ?? join(root, "data");
+export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return envString("DATA_DIR", env) ?? join(root, "data");
+}
+export const dataDir = resolveDataDir();
 mkdirSync(dataDir, { recursive: true });
 
 export const db = new Database(join(dataDir, "terminal.db"));

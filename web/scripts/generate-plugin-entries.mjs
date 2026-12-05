@@ -44,6 +44,17 @@ function writeIfChanged(/** @type {string} */ file, /** @type {string} */ conten
 }
 
 /**
+ * The plugins config the build reads: OPENTERMINAL_CONFIG, else the repo-root file. Same file
+ * the API server reads. In the web Docker image (/app) the default resolves to
+ * /openterminal.config.json, absent unless copied in, so a stock image has no plugins.
+ * `||`, not `??`: an empty OPENTERMINAL_CONFIG means unset, as everywhere else (#190).
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function pluginsConfigPath(env = process.env) {
+  return env.OPENTERMINAL_CONFIG || join(webDir, "..", "openterminal.config.json");
+}
+
+/**
  * @param {{ configPath: string; outDir: string; fromDir: string; log: (line: string) => void }} opts
  */
 export function generateWebPlugins({ configPath, outDir, fromDir, log }) {
@@ -66,9 +77,7 @@ export function generateWebPlugins({ configPath, outDir, fromDir, log }) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { accepted } = generateWebPlugins({
-    // Same file the API server reads. In the web Docker image (/app) this resolves to
-    // /openterminal.config.json, absent unless copied in, so a stock image has no plugins.
-    configPath: process.env.OPENTERMINAL_CONFIG ?? join(webDir, "..", "openterminal.config.json"),
+    configPath: pluginsConfigPath(),
     outDir: join(webDir, "generated"),
     fromDir: webDir,
     log: (line) => console.warn(line),

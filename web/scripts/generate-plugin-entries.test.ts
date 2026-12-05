@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateWebPlugins } from "./generate-plugin-entries.mjs";
+import { generateWebPlugins, pluginsConfigPath } from "./generate-plugin-entries.mjs";
 
 // The generator is the web half of the plugin loader: at build time it reads the plugins
 // config, refuses incompatible plugins (so their code never enters the bundle) and writes
@@ -101,5 +102,18 @@ describe("generateWebPlugins", () => {
   it("doesn't rewrite the module when nothing changed", () => {
     expect(run({ plugins: [] }).result.changed).toBe(true);
     expect(run({ plugins: [] }).result.changed).toBe(false);
+  });
+});
+
+describe("pluginsConfigPath", () => {
+  const repoConfig = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "openterminal.config.json");
+
+  it("defaults to the repo-root openterminal.config.json when OPENTERMINAL_CONFIG is unset or empty", () => {
+    expect(pluginsConfigPath({})).toBe(repoConfig);
+    expect(pluginsConfigPath({ OPENTERMINAL_CONFIG: "" })).toBe(repoConfig);
+  });
+
+  it("uses a set OPENTERMINAL_CONFIG", () => {
+    expect(pluginsConfigPath({ OPENTERMINAL_CONFIG: "/etc/openterminal.json" })).toBe("/etc/openterminal.json");
   });
 });
