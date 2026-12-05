@@ -109,7 +109,8 @@ export interface PluginSettingDefinition {
   options?: readonly PluginSettingOption[];
   /** Used when neither env nor a stored value is set: a string (one of `options` for a
    * `select`), or true/false for a `boolean`. A `secret` can't have one. A `boolean` without
-   * one defaults to false. */
+   * one defaults to false. Saving an empty value in Settings clears the stored one, so the
+   * default applies again. */
   default?: string | boolean;
 }
 

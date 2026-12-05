@@ -35,8 +35,8 @@ import { useTerminal } from "../../store/terminal";
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
  * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
  * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
- * /api/settings/plugins with its own drafts. Save
- * sends whichever of the two updates has changes.
+ * /api/settings/plugins with its own drafts. Save sends whichever of the two updates has
+ * changes.
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);

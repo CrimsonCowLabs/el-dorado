@@ -316,7 +316,7 @@ describe("Plugin Settings", () => {
     default: "any",
   };
 
-  it("reports the declared settings on the loaded plugin, with options normalised", async () => {
+  it("reports the declared settings on the loaded plugin, with options normalized", async () => {
     memoryStore();
     const p = withSettings([TOPIC, { key: "token", label: "Token", type: "secret" }, { key: "loud", label: "Loud", type: "boolean" }]);
     const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });

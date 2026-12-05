@@ -6,7 +6,7 @@
 import type { PluginSettingType } from "@openterminal/plugin-api";
 import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";
 
-/** A declared Plugin Setting, checked and normalised. */
+/** A declared Plugin Setting, checked and normalized. */
 export interface PluginSetting {
   key: string;
   label: string;
@@ -29,7 +29,7 @@ const KEY = /^[a-z][a-z0-9_]*$/;
 export const RESERVED_PLUGIN_SETTING_KEYS: ReadonlySet<string> = new Set(["enabled"]);
 
 /**
- * Checks what a Plugin passed to `registerSetting` and returns it normalised, or throws a
+ * Checks what a Plugin passed to `registerSetting` and returns it normalized, or throws a
  * message naming what's wrong. A message never repeats a default's value, in case a Plugin
  * put a secret there.
  */

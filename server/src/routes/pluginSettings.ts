@@ -114,12 +114,11 @@ function parseChanges(
     if (typeof fields !== "object" || fields === null || Array.isArray(fields)) {
       return { status: 400, error: `${id} must be an object like { "enabled": false }.` };
     }
-    const current = view(plugin);
     for (const [field, raw] of Object.entries(fields)) {
       if (field === "enabled") {
         if (raw === undefined) continue;
         if (typeof raw !== "boolean") return { status: 400, error: `${id}.enabled must be true or false.` };
-        if (!current.editable) {
+        if (!view(plugin).editable) {
           return { status: 409, error: `${id} is switched on or off by environment, so it can't be changed here.` };
         }
         changes.push({ id, enabled: raw });
@@ -129,7 +128,7 @@ function parseChanges(
       if (!setting) return { status: 400, error: `${id}.${field} can't be changed here.` };
       const parsed = parseSettingValue(`${id}.${field}`, setting, raw);
       if ("error" in parsed) return { status: 400, error: parsed.error };
-      if (!current.settings.find((s) => s.key === field)!.editable) {
+      if (resolveDeclaredPluginSetting(id, setting).source === "env") {
         return { status: 409, error: `${id}.${field} is set by environment, so it can't be changed here.` };
       }
       changes.push({ id, key: field, value: parsed.value });
