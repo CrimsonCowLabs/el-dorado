@@ -1,10 +1,10 @@
 import {
   PLUGIN_ROUTE_PREFIX,
-  type PluginTourStep as PluginTourStepDef,
+  type PluginTourStep,
   type PluginWidgetDefinition,
   type WebPluginApi,
 } from "@openterminal/plugin-api";
-import type { PluginTourStep } from "./tour";
+import type { LoadedPluginTourStep } from "./tour";
 import type { WidgetDefinition, WidgetRegistry } from "./widgetRegistry";
 
 /**
@@ -26,7 +26,7 @@ type Deps = {
   registerWidget: WidgetRegistry["register"];
   getWidget: WidgetRegistry["get"];
   /** Receives each loaded plugin's Tour steps (Plugin API 1.1.0, #178), in order. */
-  registerTourStep: (step: PluginTourStep) => void;
+  registerTourStep: (step: LoadedPluginTourStep) => void;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
 };
@@ -35,9 +35,9 @@ const TOUR_STEP_FIELDS = ["id", "target", "title", "body"] as const;
 
 /** Copies only the four fields a plugin may set, so it can't pass a widget, a pluginId or
  * needsLlmProvider of its own. */
-function checkedTourStep(step: PluginTourStepDef): PluginTourStepDef {
+function checkedTourStep(step: PluginTourStep): PluginTourStep {
   for (const field of TOUR_STEP_FIELDS) {
-    const value = (step as Partial<PluginTourStepDef> | undefined)?.[field];
+    const value = (step as Partial<PluginTourStep> | undefined)?.[field];
     if (typeof value !== "string" || value.trim() === "") throw new Error(`A tour step's ${field} must be a non-empty string`);
   }
   return { id: step.id, target: step.target, title: step.title, body: step.body };
@@ -69,14 +69,14 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
       }
       // Held back until the whole entry has run, so a failure halfway leaves no trace.
       const staged: WidgetDefinition[] = [];
-      const stagedSteps: PluginTourStepDef[] = [];
+      const stagedSteps: PluginTourStep[] = [];
       const api: WebPluginApi = {
         pluginId: plugin.id,
         routePath: (path) => `${PLUGIN_ROUTE_PREFIX}/${plugin.id}${path.startsWith("/") ? path : `/${path}`}`,
         registerWidget: (def: PluginWidgetDefinition) => {
           staged.push({ ...def, pluginId: plugin.id });
         },
-        registerTourStep: (step: PluginTourStepDef) => {
+        registerTourStep: (step: PluginTourStep) => {
           const checked = checkedTourStep(step);
           if (stagedSteps.some((s) => s.id === checked.id)) throw new Error(`Tour step "${checked.id}" is already registered`);
           stagedSteps.push(checked);
@@ -89,7 +89,7 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
         seen.add(def.type);
       }
       if (stagedSteps.length > 0 && staged.length === 0) {
-        throw new Error("a tour step needs a widget of the plugin's own to point into");
+        throw new Error("A tour step needs a widget of the plugin's own to point into");
       }
       const widget = staged.length === 1 ? staged[0].type : undefined;
       for (const def of staged) deps.registerWidget(def);

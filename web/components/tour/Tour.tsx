@@ -6,8 +6,8 @@ import "driver.js/dist/driver.css";
 import { useEffect, useRef } from "react";
 import { statusQuery } from "../../lib/status";
 import { useDisabledPlugins } from "../../lib/pluginAvailability";
-import { listPluginTourSteps, useSeenTourSteps } from "../../lib/pluginTourSteps";
-import { pluginTourSteps, TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
+import { activePluginTourSteps, useSeenTourSteps } from "../../lib/pluginTourSteps";
+import { TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
 import { useMarker } from "../../lib/useMarker";
 import { useTerminal } from "../../store/terminal";
 
@@ -66,7 +66,7 @@ export default function Tour() {
     if (!open) return;
     // Switched-on Plugins' steps go between the AI and TopBar steps (#178). Read as the Tour
     // starts: which Plugins are on is known once per page load.
-    const pluginSteps = pluginTourSteps(listPluginTourSteps(), useDisabledPlugins.getState().disabled);
+    const pluginSteps = activePluginTourSteps(useDisabledPlugins.getState().disabled);
     const steps = tourSteps(pluginSteps);
     let cancelWait: (() => void) | undefined;
     // Set when React tears the Tour down (unmount, or Strict Mode's rehearsal), which is

@@ -12,18 +12,18 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { withTourStepsSeen, type PluginTourStep } from "./tour";
+import { pluginTourSteps, withTourStepsSeen, type LoadedPluginTourStep } from "./tour";
 
-const registered: PluginTourStep[] = [];
+const registered: LoadedPluginTourStep[] = [];
 
 /** Called by the plugin loader (components/allWidgets.ts) once per step, in order. */
-export function registerPluginTourStep(step: PluginTourStep): void {
+export function registerPluginTourStep(step: LoadedPluginTourStep): void {
   registered.push(step);
 }
 
-/** Every loaded Plugin's steps, switched on or off. */
-export function listPluginTourSteps(): readonly PluginTourStep[] {
-  return registered;
+/** The loaded Plugins' steps the Tour runs, given which Plugins are switched off. */
+export function activePluginTourSteps(disabled: ReadonlySet<string> | undefined): LoadedPluginTourStep[] {
+  return pluginTourSteps(registered, disabled);
 }
 
 /** The ids of the Plugin steps that were in a Tour the user finished or dismissed. */

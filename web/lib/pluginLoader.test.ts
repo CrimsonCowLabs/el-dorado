@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebPluginEntry } from "@openterminal/plugin-api";
 import { createWidgetRegistry, type WidgetDefinition } from "./widgetRegistry";
 import { registerWebPlugins } from "./pluginLoader";
-import type { PluginTourStep } from "./tour";
+import type { LoadedPluginTourStep } from "./tour";
 
 const Noop = () => null;
 
@@ -16,7 +16,7 @@ function setup() {
   const registry = createWidgetRegistry();
   registry.register(BUILTIN);
   const log = vi.fn<(line: string) => void>();
-  const tourSteps: PluginTourStep[] = [];
+  const tourSteps: LoadedPluginTourStep[] = [];
   const load = (plugins: { name: string; id: string; entry: unknown }[]) =>
     registerWebPlugins(plugins, {
       registerWidget: registry.register,

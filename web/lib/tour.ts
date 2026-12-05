@@ -23,7 +23,7 @@ export type TourStep = {
 /** A Plugin's step (Plugin API 1.1.0, #178), as the plugin loader hands it on: its id is
  * namespaced as `<plugin id>.<step id>`, and `widget` is the plugin's own widget, when it has
  * exactly one, for Add it now. */
-export type PluginTourStep = TourStep & { pluginId: string };
+export type LoadedPluginTourStep = TourStep & { pluginId: string };
 
 /** The data-tour id Workspace gives each widget's panel. */
 export function widgetTarget(type: string): string {
@@ -130,7 +130,10 @@ export function tourSteps(extra: readonly TourStep[] = []): TourStep[] {
  * switched-off Plugin's steps are skipped, and so is every Plugin's while the page doesn't
  * yet know which are on (`disabled` undefined), the same as its widgets.
  */
-export function pluginTourSteps(steps: readonly PluginTourStep[], disabled: ReadonlySet<string> | undefined): PluginTourStep[] {
+export function pluginTourSteps(
+  steps: readonly LoadedPluginTourStep[],
+  disabled: ReadonlySet<string> | undefined
+): LoadedPluginTourStep[] {
   if (!disabled) return [];
   return steps.filter((step) => !disabled.has(step.pluginId));
 }

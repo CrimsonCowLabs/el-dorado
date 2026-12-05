@@ -6,8 +6,8 @@ import { apiGet } from "../lib/api";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { nyseMarketStatus } from "../lib/marketHours";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
-import { listPluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
-import { hasNewTourSteps, pluginTourSteps } from "../lib/tour";
+import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
+import { hasNewTourSteps } from "../lib/tour";
 import { statusQuery } from "../lib/status";
 import { useTerminal } from "../store/terminal";
 
@@ -47,7 +47,7 @@ export default function TopBar() {
   const disabledPlugins = useDisabledPlugins((s) => s.disabled);
   const seenTourSteps = useSeenTourSteps((s) => s.seen);
   const newTourSteps = hasNewTourSteps(
-    pluginTourSteps(listPluginTourSteps(), disabledPlugins).map((s) => s.id),
+    activePluginTourSteps(disabledPlugins).map((s) => s.id),
     seenTourSteps
   );
 
