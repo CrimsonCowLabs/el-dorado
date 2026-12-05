@@ -8,6 +8,7 @@ import { normalizeSymbol } from "../lib/symbol";
 import { useTerminal, type WidgetInstance } from "../store/terminal";
 import "./allWidgets";
 import { getWidget } from "../lib/widgetRegistry";
+import { widgetTarget } from "../lib/tour";
 import WidgetBody, { widgetTitle } from "./WidgetBody";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
@@ -83,7 +84,8 @@ export default function Workspace() {
         const symbolAware = getWidget(w.type)?.symbolAware ?? false;
         return (
           <div key={w.id}>
-            <div className="terminal-panel">
+            {/* The Tour points at a widget by its type (lib/tour.ts, widgetTarget). */}
+            <div className="terminal-panel" data-tour={widgetTarget(w.type)}>
               <div className="panel-title">
                 <span>
                   {widgetTitle(w.type)}

@@ -14,6 +14,7 @@ export default function CommandPalette() {
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
   const addToWatchlist = useTerminal((s) => s.addToWatchlist);
   const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
+  const setTourOpen = useTerminal((s) => s.setTourOpen);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,6 +51,7 @@ export default function CommandPalette() {
   const run = (command: PaletteCommand) => {
     setOpen(false);
     if (command.id === "settings") setSettingsOpen(true);
+    if (command.id === "tour") setTourOpen(true);
   };
 
   const pickSelected = (watch: boolean) => {

@@ -153,10 +153,10 @@ function requireStore(name: SettingName): SettingsStore {
 // aren't Settings: no env var overrides them, the Settings API never lists or writes them,
 // and their dotted names can't collide with a Setting's (env-var-style) name. They live on
 // the server, not in localStorage, so a new browser doesn't start onboarding again.
-// The Tour (#175) adds `tour.completedAt` to MARKERS.
+// `tour.completedAt` records that the Tour was finished or dismissed (#175).
 
 /** Every Marker, by name. */
-export const MARKERS = ["setup.completedAt"] as const;
+export const MARKERS = ["setup.completedAt", "tour.completedAt"] as const;
 
 export type MarkerName = (typeof MARKERS)[number];
 

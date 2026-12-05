@@ -7,6 +7,7 @@ import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
 import SettingsModal from "./settings/SettingsModal";
 import SetupWizard from "./setup/SetupWizard";
+import Tour from "./tour/Tour";
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
 import { SETUP_MARKER, shouldShowSetupWizard } from "../lib/setupWizard";
@@ -16,11 +17,14 @@ import "./allWidgets";
 export default function Terminal() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const addWidget = useTerminal((s) => s.addWidget);
-  // While the Setup Wizard covers the workspace, its shortcuts would act out of sight.
+  const setTourOpen = useTerminal((s) => s.setTourOpen);
+  const tourOpen = useTerminal((s) => s.tourOpen);
+  // While the Setup Wizard covers the workspace, its shortcuts would act out of sight. While
+  // the Tour runs, they would change the workspace behind it, which only Add it now may do.
   const setupWizardOpen = shouldShowSetupWizard(useMarker(SETUP_MARKER).completedAt);
 
   useEffect(() => {
-    if (setupWizardOpen) return;
+    if (setupWizardOpen || tourOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -39,7 +43,7 @@ export default function Terminal() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setCommandOpen, addWidget, setupWizardOpen]);
+  }, [setCommandOpen, addWidget, setupWizardOpen, tourOpen]);
 
   return (
     <div className="flex flex-col h-screen">
@@ -52,8 +56,9 @@ export default function Terminal() {
       </div>
       <CommandPalette />
       <SettingsModal />
-      {/* First run (ADR-0010, #174). The Tour (#175) passes onTakeTour here. */}
-      <SetupWizard />
+      {/* First run (ADR-0010, #174); its last page can start the Tour (#175). */}
+      <SetupWizard onTakeTour={() => setTourOpen(true)} />
+      <Tour />
     </div>
   );
 }

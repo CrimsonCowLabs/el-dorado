@@ -34,6 +34,7 @@ function Clock({ tz, label }: { tz: string; label: string }) {
 export default function TopBar() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
+  const setTourOpen = useTerminal((s) => s.setTourOpen);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const { data: status } = useQuery({
     queryKey: ["status"],
@@ -52,7 +53,7 @@ export default function TopBar() {
   const healthy = status?.providers.filter((p) => p.ok > 0) ?? [];
 
   return (
-    <header className="flex items-center gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] shrink-0">
+    <header data-tour="topbar" className="flex items-center gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] shrink-0">
       <span className="amber font-bold tracking-widest">OPENTERMINAL</span>
       <span className={market.open ? "up" : "down"}>● {market.label}</span>
       <Clock tz="America/New_York" label="NY" />
@@ -61,6 +62,7 @@ export default function TopBar() {
       <Clock tz="Asia/Tokyo" label="TYO" />
       <button
         className="term-btn flex-1 max-w-md text-left dim"
+        data-tour="command-palette"
         onClick={() => setCommandOpen(true)}
       >
         {activeSymbol} — search symbol… <span className="float-right">⌘K</span>
@@ -85,6 +87,16 @@ export default function TopBar() {
         onClick={() => setSettingsOpen(true)}
       >
         ⚙
+      </button>
+      <button
+        type="button"
+        className="dim hover:text-[var(--amber)]"
+        title="Take the tour"
+        aria-label="Take the tour"
+        data-tour="help"
+        onClick={() => setTourOpen(true)}
+      >
+        ?
       </button>
     </header>
   );

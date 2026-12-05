@@ -1,7 +1,7 @@
 // Markers (ADR-0010, #174): one-time timestamps kept on the server, such as
 // setup.completedAt, which says the Setup Wizard was finished or skipped. Mirrors the
 // server's GET /api/markers and PUT /api/markers/:name (server/src/routes/markers.ts).
-// The Tour (#175) adds tour.completedAt on the server and reads it with useMarker.
+// The Tour (#175) sets tour.completedAt through useMarker.
 
 export const MARKERS_PATH = "/api/markers";
 

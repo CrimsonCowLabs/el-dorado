@@ -9,7 +9,7 @@ export default function Sidebar() {
   const resetWorkspace = useTerminal((s) => s.resetWorkspace);
 
   return (
-    <nav className="w-32 bg-[var(--panel)] border-r border-[var(--border)] flex flex-col shrink-0">
+    <nav data-tour="sidebar" className="w-32 bg-[var(--panel)] border-r border-[var(--border)] flex flex-col shrink-0">
       <div className="dim px-2 py-1 text-[10px] uppercase tracking-wider border-b border-[var(--border)]">
         Add widget
       </div>

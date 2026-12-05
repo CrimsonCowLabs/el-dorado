@@ -1,0 +1,118 @@
+// The Tour's steps (ADR-0010, "The Tour", #175), kept free of React and driver.js. Each step
+// points at a stable data-tour="…" attribute, never a CSS selector, so restyling the UI
+// can't break the Tour.
+
+/** The marker that records the Tour was finished or dismissed. */
+export const TOUR_MARKER = "tour.completedAt";
+
+export type TourStep = {
+  /** Unique within the Tour. */
+  id: string;
+  /** The data-tour id the step points at. */
+  target: string;
+  title: string;
+  body: string;
+  /** The widget type "Add it now" adds when the target isn't on screen. Steps without one
+   * (the Sidebar, the TopBar) are always on screen. */
+  widget?: string;
+};
+
+/** The data-tour id Workspace gives each widget's panel. */
+export function widgetTarget(type: string): string {
+  return `widget-${type}`;
+}
+
+/** The selector that finds a step's target in the page. */
+export function tourSelector(target: string): string {
+  return `[data-tour="${target}"]`;
+}
+
+const BEFORE_EXTRA: TourStep[] = [
+  {
+    id: "sidebar",
+    target: "sidebar",
+    title: "Add widgets",
+    body:
+      "Click a widget here to add it to your workspace. The ⌥ keys next to some of them add one from anywhere (Alt+1 adds a chart). RESET LAYOUT at the bottom puts the workspace back to how it started.",
+  },
+  {
+    id: "command-palette",
+    target: "command-palette",
+    title: "Command Palette",
+    body:
+      "Press Ctrl+K (⌘K on a Mac) to search for any ticker, company, ETF, crypto or index. Type a command such as Settings to run it.",
+  },
+  {
+    id: "chart",
+    target: widgetTarget("chart"),
+    title: "Chart",
+    body:
+      "Price history for the active symbol. Linked widgets (⛓ lit) follow the active symbol, so picking a symbol in the Command Palette or the Watchlist updates them all. Click ⛓ to pin a widget to its own symbol.",
+    widget: "chart",
+  },
+  {
+    id: "watchlist",
+    target: widgetTarget("watchlist"),
+    title: "Watchlist",
+    body: "The symbols you follow, with live prices. Click one to make it the active symbol.",
+    widget: "watchlist",
+  },
+  {
+    id: "portfolio",
+    target: widgetTarget("portfolio"),
+    title: "Portfolio",
+    body: "Your positions and their profit and loss. Add a Transaction (a buy or a sell) to record a trade.",
+    widget: "portfolio",
+  },
+  {
+    id: "ai",
+    target: widgetTarget("ai"),
+    title: "AI Assistant",
+    body: "Ask about a symbol, the market or your portfolio. The assistant can read the terminal's data for you.",
+    widget: "ai",
+  },
+];
+
+const AFTER_EXTRA: TourStep[] = [
+  {
+    id: "topbar",
+    target: "topbar",
+    title: "The top bar",
+    body:
+      "⚙ opens Settings. ? takes this tour again at any time. The build version at the right tells you which version of OpenTerminal is running.",
+  },
+];
+
+/** What one step shows, given the page as it is when the step is reached. */
+export type TourCard = {
+  title: string;
+  body: string;
+  /** A card in the middle of the screen, because the target isn't on screen. */
+  centered: boolean;
+  /** The widget type the card's "Add it now" button adds, when it offers one. */
+  addWidget?: string;
+  /** Whether the card links to Settings (the AI step, while no LLM Provider is set). */
+  openSettings: boolean;
+};
+
+/**
+ * The card for `step`. The Tour never changes the workspace on its own: when a widget's
+ * target isn't on screen, the card explains the feature and offers "Add it now", and only
+ * that button adds the widget.
+ */
+export function tourCard(step: TourStep, page: { onScreen: boolean; aiConfigured: boolean }): TourCard {
+  const openSettings = step.id === "ai" && !page.aiConfigured;
+  let body = step.body;
+  if (openSettings) body += " No LLM Provider is configured yet, so it won't answer until you choose one in Settings.";
+  if (page.onScreen) return { title: step.title, body, centered: false, openSettings };
+  if (step.widget) body += " This widget isn't in your workspace right now.";
+  return { title: step.title, body, centered: true, addWidget: step.widget, openSettings };
+}
+
+/**
+ * Every step, in order: the built-ins, with `extra` steps (from #178, Plugins' tour steps)
+ * after the AI step and before the TopBar step, as ADR-0010 places them.
+ */
+export function tourSteps(extra: readonly TourStep[] = []): TourStep[] {
+  return [...BEFORE_EXTRA, ...extra, ...AFTER_EXTRA];
+}

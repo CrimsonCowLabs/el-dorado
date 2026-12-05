@@ -151,3 +151,56 @@ button.term-btn.active {
 .react-grid-item > .react-resizable-handle::after {
   border-color: var(--amber-dim) !important;
 }
+
+/* The Tour (ADR-0010, #175): driver.js's popover in the terminal's colours. */
+.driver-popover.ot-tour {
+  --driver-popover-font-family: "SF Mono", "Menlo", "Consolas", "Liberation Mono", monospace;
+  background-color: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--amber-dim);
+  border-radius: 0;
+  max-width: 360px;
+}
+.driver-popover.ot-tour .driver-popover-title {
+  color: var(--amber);
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+.driver-popover.ot-tour .driver-popover-description {
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.driver-popover.ot-tour .driver-popover-progress-text,
+.driver-popover.ot-tour .driver-popover-close-btn {
+  color: var(--text-dim);
+}
+.driver-popover.ot-tour .driver-popover-close-btn:hover,
+.driver-popover.ot-tour .driver-popover-close-btn:focus-visible {
+  color: var(--amber);
+}
+.driver-popover.ot-tour .driver-popover-footer-btn {
+  background-color: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  text-shadow: none;
+}
+.driver-popover.ot-tour .driver-popover-footer-btn:hover,
+.driver-popover.ot-tour .driver-popover-footer-btn:focus-visible,
+.driver-popover.ot-tour .driver-popover-footer-btn.ot-tour-action {
+  border-color: var(--amber-dim);
+  color: var(--amber);
+}
+.driver-popover.ot-tour .driver-popover-arrow-side-left.driver-popover-arrow {
+  border-left-color: var(--amber-dim);
+}
+.driver-popover.ot-tour .driver-popover-arrow-side-right.driver-popover-arrow {
+  border-right-color: var(--amber-dim);
+}
+.driver-popover.ot-tour .driver-popover-arrow-side-top.driver-popover-arrow {
+  border-top-color: var(--amber-dim);
+}
+.driver-popover.ot-tour .driver-popover-arrow-side-bottom.driver-popover-arrow {
+  border-bottom-color: var(--amber-dim);
+}

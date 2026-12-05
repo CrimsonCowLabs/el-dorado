@@ -79,7 +79,7 @@ describe("GET /api/markers", () => {
   it("reports an unset Marker as null on a fresh terminal.db, so the Setup Wizard shows", async () => {
     const res = await call("GET", "/api/markers");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ markers: { "setup.completedAt": null } });
+    expect(res.body).toEqual({ markers: { "setup.completedAt": null, "tour.completedAt": null } });
   });
 });
 
@@ -99,6 +99,14 @@ describe("PUT /api/markers/:name", () => {
     await new Promise((r) => setTimeout(r, 5));
     const second = (await call("PUT", "/api/markers/setup.completedAt")).body.markers["setup.completedAt"];
     expect(second).toBe(first);
+  });
+
+  it("keeps the Tour's marker separate from the Setup Wizard's", async () => {
+    const res = await call("PUT", "/api/markers/tour.completedAt");
+    expect(res.status).toBe(200);
+    expect(res.body.markers["tour.completedAt"]).toEqual(expect.any(String));
+    expect(res.body.markers["setup.completedAt"]).toBeNull();
+    expect(getMarker("tour.completedAt")).toBe(res.body.markers["tour.completedAt"]);
   });
 
   it("answers 404 for a name that isn't a Marker, such as a Setting", async () => {

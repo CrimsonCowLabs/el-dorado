@@ -27,7 +27,7 @@ export type SetupWizardViewProps = {
   /** Skip setup: sets the marker and closes, like Finish. Also what Esc does. */
   onSkip: () => void;
   onSkipAi: () => void;
-  /** "Take the tour" on the last page. The Tour (#175) passes this; until then it's left out. */
+  /** "Take the tour" on the last page. Without it the button is disabled. */
   onTakeTour?: () => void;
   dialogRef?: Ref<HTMLDivElement>;
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
@@ -203,7 +203,7 @@ function StepBody(props: SetupWizardViewProps) {
             </li>
           </ul>
           <p className="dim">Add-ons can be enabled in Settings.</p>
-          {/* The Tour (#175) passes onTakeTour to wire this up; until then it's a placeholder. */}
+          {/* Terminal passes onTakeTour (#175); without it this stays a disabled placeholder. */}
           <div className="flex items-center gap-2">
             <button type="button" className="term-btn" onClick={props.onTakeTour} disabled={!props.onTakeTour}>
               Take the tour

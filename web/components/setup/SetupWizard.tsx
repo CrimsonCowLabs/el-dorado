@@ -27,8 +27,8 @@ import { useConnectionTest } from "../../lib/useConnectionTest";
 import { useMarker } from "../../lib/useMarker";
 
 type Props = {
-  /** Starts the Tour from the wizard's last page, after setup is marked done. The Tour
-   * (#175) passes this; while it's absent the "Take the tour" button isn't shown. */
+  /** Starts the Tour from the wizard's last page, after setup is marked done (Terminal
+   * passes it). While it's absent, "Take the tour" is disabled. */
   onTakeTour?: () => void;
 };
 
