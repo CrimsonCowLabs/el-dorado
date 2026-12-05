@@ -291,7 +291,7 @@ describe("POST /api/ai/chat", () => {
       const providerCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.anthropic.com"));
       // 1 initial call + 5 capped rounds = 6 total provider calls.
       expect(providerCalls).toHaveLength(6);
-      const lastBody = JSON.parse(providerCalls.at(-1)[1].body);
+      const lastBody = JSON.parse(providerCalls.at(-1)![1].body);
       expect(lastBody.tools).toBeUndefined(); // the round at the cap forces an answer without offering tools
 
       const jsonArg = (res.json as any).mock.calls[0][0];
@@ -321,7 +321,7 @@ describe("POST /api/ai/chat", () => {
         const body = JSON.parse(call[1].body);
         expect(body.system).not.toMatch(/no further tool calls/i);
       }
-      const lastBody = JSON.parse(providerCalls.at(-1)[1].body);
+      const lastBody = JSON.parse(providerCalls.at(-1)![1].body);
       expect(lastBody.tools).toBeUndefined();
       expect(lastBody.system).toMatch(/no further tool calls/i);
       expect(lastBody.system).toMatch(/final answer/i);
@@ -364,7 +364,7 @@ describe("POST /api/ai/chat", () => {
       // round-cap-plus-leaked-bookkeeping scenario from #70, not just any early exit.
       const providerCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.anthropic.com"));
       expect(providerCalls).toHaveLength(6);
-      const lastBody = JSON.parse(providerCalls.at(-1)[1].body);
+      const lastBody = JSON.parse(providerCalls.at(-1)![1].body);
       expect(lastBody.tools).toBeUndefined();
 
       // The client never sees the raw bookkeeping string.
@@ -886,7 +886,8 @@ describe("POST /api/ai/chat", () => {
       expect(res.status).not.toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({ text: "that is a chart" });
       const ollamaCall = fetchMock.mock.calls.find((c: any) => String(c[0]).includes("localhost:11434"));
-      const body = JSON.parse(ollamaCall[1].body);
+      expect(ollamaCall).toBeDefined();
+      const body = JSON.parse(ollamaCall![1].body);
       expect(body.model).toBe("llama3.2-vision");
     });
   });

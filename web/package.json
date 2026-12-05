@@ -11,7 +11,9 @@
     "start": "next start",
     "lint": "next lint",
     "pretest": "node scripts/generate-plugin-entries.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pretypecheck": "node scripts/generate-plugin-entries.mjs",
+    "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
     "@openterminal/plugin-api": "file:../packages/plugin-api",

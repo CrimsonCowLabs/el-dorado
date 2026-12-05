@@ -1,0 +1,13 @@
+{
+  // Typechecks the server's test files too. The build (tsconfig.json) leaves *.test.ts out so
+  // they stay out of dist/; this config only checks, never emits. allowJs lets the tests'
+  // imports of the example plugin's JSDoc-typed JavaScript (plugins/example/hostedApiStub.js)
+  // resolve to real types, which is why rootDir widens to the repo root.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "rootDir": ".."
+  },
+  "exclude": []
+}

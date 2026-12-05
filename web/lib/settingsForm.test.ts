@@ -137,7 +137,7 @@ describe("the License Key (#179)", () => {
 
 describe("advancedSettings", () => {
   it("lists the advanced-tier Settings in the section's order, and nothing from the setup tier", () => {
-    const settings = [
+    const settings: SettingView[] = [
       plain("LLM_PROVIDER", "anthropic"),
       advanced("ANTHROPIC_BASE_URL", null),
       advanced("GROQ_VISION_MODEL", null),

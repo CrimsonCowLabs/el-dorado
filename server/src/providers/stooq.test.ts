@@ -53,7 +53,7 @@ describe("stooq provider fetch timeout", () => {
 
 /** A fetch mock whose promise rejects immediately, as if the connection itself failed (timeout/DNS/refused). */
 function mockUnreachableFetch() {
-  return vi.fn(() => Promise.reject(new Error("fetch failed: connect ETIMEDOUT")));
+  return vi.fn((): Promise<Response> => Promise.reject(new Error("fetch failed: connect ETIMEDOUT")));
 }
 
 function mockOkFetch(body: string) {

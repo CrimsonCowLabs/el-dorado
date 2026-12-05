@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedCongressTrade } from "./providers/houseClerk.js";
+import type { NormalizedCongressTrade as SenateTrade } from "./providers/senateefd.js";
 
 // backfillCongressTrades/dailyCongressTradesSync drive houseClerk.ts's houseTrades(),
 // senateefd.ts's fetchSenatePtrTradesSince()/fetchRecentSenatePtrTrades(), and (for the
@@ -71,7 +72,10 @@ const HOUSE_TRADE: NormalizedCongressTrade = {
   parseable: true,
 };
 
-const SENATE_TRADE: NormalizedCongressTrade = {
+// Typed as senateefd.ts's own NormalizedCongressTrade (transactionType, transactionDate and the
+// amount range never null) so the Senate scanner mocks accept it; it still satisfies the
+// nullable House-shaped contract the ingest takes.
+const SENATE_TRADE: SenateTrade = {
   chamber: "senate",
   memberName: "John Doe",
   ownerType: "spouse",
