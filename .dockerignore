@@ -32,5 +32,6 @@ docs
 .DS_Store
 docker-compose*.yml
 
-# Kept on purpose: packages/ and scripts/ (used by both Dockerfiles), and plugins/ and
-# openterminal.config.json (README > "Plugins in Docker" has custom builds COPY them).
+# Kept on purpose: packages/ and scripts/ (used by both Dockerfiles), plugins/ and
+# openterminal.batteries.json (the batteries-included build, PLUGIN_SET=batteries), and
+# openterminal.config.json (README > "Plugins in Docker" has custom builds COPY it).

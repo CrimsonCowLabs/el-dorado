@@ -1,3 +1,5 @@
+# The stock images, with no plugins. For the batteries-included images (every first-party
+# plugin installed, switched off), add docker-compose.batteries.yml; see README > Docker.
 services:
   api:
     build:

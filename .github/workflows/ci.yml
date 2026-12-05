@@ -16,5 +16,6 @@ jobs:
           cache: npm
       - run: npm install
       - run: npm run test -w server
+      - run: npm run test:scripts
       - run: npm run build -w server
       - run: npm run build -w web

@@ -1,6 +1,26 @@
 # Which commit this image is built from (#164): {"sha","builtAt"} from the repo's .git,
 # or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
 # The bind mount re-runs this step whenever the checkout changes, and copies nothing.
+# The plugin set (#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=none
+# (the default, the stock image) installs none; PLUGIN_SET=batteries installs every
+# first-party plugin in plugins/, switched off, from openterminal.batteries.json. Either
+# stage leaves an overlay in /out that the stages below copy onto /: the config at
+# /openterminal.config.json and each plugin under /app/node_modules. Only the chosen stage
+# is built, so the stock build doesn't read plugins/ at all.
+ARG PLUGIN_SET=none
+
+FROM node:22-slim AS plugins-none
+RUN mkdir /out
+
+FROM node:22-slim AS plugins-batteries
+COPY packages/plugin-api /packages/plugin-api
+COPY scripts/install-plugin-set.mjs /scripts/
+COPY plugins /plugins
+COPY openterminal.batteries.json /out/openterminal.config.json
+RUN node /scripts/install-plugin-set.mjs /out/openterminal.config.json /plugins /out/app/node_modules
+
+FROM plugins-${PLUGIN_SET} AS plugin-set
+
 FROM node:22-slim AS build-info
 ARG GIT_SHA=
 ARG BUILD_TIME=
@@ -27,7 +47,8 @@ RUN npm install --omit=dev
 COPY --from=build /app/server/dist ./dist
 # Read by dist/buildInfo.js and served at GET /api/version.
 COPY --from=build-info /build-info.json ./build-info.json
-# No plugins: the loader looks for /openterminal.config.json, which this image doesn't have.
-# To bake plugins in, see "Plugins" in the README.
+# The plugin set chosen above: nothing in the stock image, so the loader finds no
+# /openterminal.config.json and loads no plugins. For other plugins, see "Plugins" in the README.
+COPY --from=plugin-set /out/ /
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

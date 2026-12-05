@@ -1,0 +1,20 @@
+# The batteries-included images (#181, ADR-0010): every first-party plugin installed and
+# switched off, ready to switch on in Settings › Plugins. Layer it over docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.batteries.yml up -d --build
+#
+# Plain `docker compose up --build` still builds the stock images, with no plugins. Both use
+# the same terminal-data volume, so settings and data carry over when you switch.
+services:
+  api:
+    # Named apart from the stock images, so a later plain `docker compose up` (without
+    # --build) doesn't quietly run these instead.
+    image: openterminal-batteries-api
+    build:
+      args:
+        PLUGIN_SET: batteries
+  web:
+    image: openterminal-batteries-web
+    build:
+      args:
+        PLUGIN_SET: batteries

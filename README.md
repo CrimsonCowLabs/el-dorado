@@ -220,6 +220,19 @@ docker compose up --build
 
 Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
 
+There are two images:
+
+- **Stock** (`docker compose up --build`, above): the app with no plugins.
+- **Batteries-included**: the same app with every first-party [plugin](#-plugins) installed and switched off. Today that's the example plugin. Build and start it with:
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.batteries.yml up -d --build
+  ```
+
+  Open **Settings › Plugins** and switch a plugin on. Its routes and AI tools work from the next request and its widgets appear from the next page load, with no rebuild or restart. The plugins come from `openterminal.batteries.json`, and each starts switched off.
+
+Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. To update the batteries-included image, run its command again after `git pull`.
+
 ### Updating
 
 After pulling new code, **rebuild** the images. Restarting the containers (`docker compose restart`, or `up -d` without `--build`) keeps running the old code:
@@ -303,7 +316,9 @@ Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api`
 
 ### Plugins in Docker
 
-The stock images contain no `openterminal.config.json`, so they run with no plugins. To bake plugins in:
+The stock images contain no `openterminal.config.json`, so they run with no plugins. The [batteries-included images](#-docker) have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (set by `docker-compose.batteries.yml`) makes both Dockerfiles install the plugins listed in `openterminal.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks.
+
+To bake in other plugins:
 
 1. Install each plugin into both images: add it to the `dependencies` of `server/package.json` and `web/package.json`. For a plugin in this repo, use a `file:` path and copy its folder in, the same way both Dockerfiles copy `packages/plugin-api`.
 2. Copy the config into both images: `COPY openterminal.config.json /openterminal.config.json`. Put it in the web image's build stage, and in the api image's final stage.
@@ -326,6 +341,7 @@ The stock images contain no `openterminal.config.json`, so they run with no plug
 
 ```
 ├── openterminal.config.json # Plugins to load (empty by default; see Plugins)
+├── openterminal.batteries.json # Plugins in the batteries-included image (see Docker)
 ├── packages/plugin-api/     # @openterminal/plugin-api: Plugin API version + types
 ├── plugins/example/         # Example plugin (not enabled by default)
 ├── server/                  # Express + TypeScript API
