@@ -2,13 +2,16 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   clearStoredSetting,
+  getMarker,
   getSetting,
+  isMarkerName,
   listSettings,
   openSettingsStore,
   resolveSetting,
   SETTINGS_TABLE_SQL,
   setSettingsStore,
   SETTINGS,
+  setMarker,
   setStoredSetting,
 } from "./config.js";
 
@@ -117,5 +120,43 @@ describe("listSettings", () => {
         "FALLBACK_LLM_PROVIDER",
       ])
     );
+  });
+});
+
+describe("Markers", () => {
+  it("are absent until set, then hold when they were set", () => {
+    expect(getMarker("setup.completedAt")).toBeUndefined();
+    const at = setMarker("setup.completedAt", new Date("2026-01-02T03:04:05.000Z"));
+    expect(at).toBe("2026-01-02T03:04:05.000Z");
+    expect(getMarker("setup.completedAt")).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("persist in the store, so they survive the process", () => {
+    setMarker("setup.completedAt");
+    setSettingsStore(openSettingsStore(sqlite));
+    expect(getMarker("setup.completedAt")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("are never Settings, so the UI can't list or edit them", () => {
+    setMarker("setup.completedAt");
+    expect(listSettings().map((s) => s.name)).not.toContain("setup.completedAt");
+    expect(Object.keys(SETTINGS)).not.toContain("setup.completedAt");
+  });
+
+  it("aren't read from env", () => {
+    process.env["setup.completedAt"] = "2020-01-01T00:00:00.000Z";
+    expect(getMarker("setup.completedAt")).toBeUndefined();
+  });
+
+  it("know their own names", () => {
+    expect(isMarkerName("setup.completedAt")).toBe(true);
+    expect(isMarkerName("LLM_PROVIDER")).toBe(false);
+    expect(isMarkerName("toString")).toBe(false);
+  });
+
+  it("can't be set without a store", () => {
+    setSettingsStore(null);
+    expect(getMarker("setup.completedAt")).toBeUndefined();
+    expect(() => setMarker("setup.completedAt")).toThrow(/no Settings store/);
   });
 });

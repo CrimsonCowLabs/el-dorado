@@ -130,6 +130,8 @@ npm run dev
 
 That's it — no `.env` file required to get a fully working terminal.
 
+On the first load a **Setup Wizard** walks you through choosing an LLM Provider (or skipping AI for now), its key and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
+
 ### Optional: AI assistant
 
 The AI chat assistant is powered by a pluggable **LLM Provider** — Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, or Groq. Pick one via `LLM_PROVIDER`; the chat UI and behavior are identical either way.

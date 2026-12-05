@@ -1,0 +1,165 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import SetupWizardView from "./SetupWizardView";
+import TestConnection from "../settings/TestConnection";
+import { apiGet, apiPut } from "../../lib/api";
+import { connectionSaveWarning } from "../../lib/connectionTest";
+import {
+  nextStep,
+  previousStep,
+  SETUP_MARKER,
+  shouldShowSetupWizard,
+  skipAiDraft,
+  type WizardStep,
+} from "../../lib/setupWizard";
+import {
+  buildSettingsUpdate,
+  chosenProvider,
+  editDraft,
+  SETTINGS_QUERY_KEY,
+  type SettingsDraft,
+  type SettingsResponse,
+  type SettingsUpdate,
+} from "../../lib/settingsForm";
+import { useConnectionTest } from "../../lib/useConnectionTest";
+import { useMarker } from "../../lib/useMarker";
+
+type Props = {
+  /** Starts the Tour from the wizard's last page, after setup is marked done. The Tour
+   * (#175) passes this; while it's absent the "Take the tour" button isn't shown. */
+  onTakeTour?: () => void;
+};
+
+/**
+ * The first-run Setup Wizard (ADR-0010, #174): a full-screen overlay on top of the
+ * workspace, shown while the server's setup.completedAt marker is absent. That covers a
+ * fresh DATA_DIR and an existing install upgrading to this version, once. Finishing it, or
+ * skipping it at any step (Skip setup or Esc), sets the marker, so it doesn't come back
+ * after a reload or in another browser.
+ */
+export default function SetupWizard({ onTakeTour }: Props) {
+  const setup = useMarker(SETUP_MARKER);
+  if (!shouldShowSetupWizard(setup.markers)) return null;
+  return <SetupWizardDialog onDone={setup.complete} onTakeTour={onTakeTour} />;
+}
+
+const FOCUSABLE = "input:not([disabled]), select:not([disabled]), button:not([disabled])";
+
+/**
+ * The wizard's state: the step, one draft of unsaved edits (the same SettingsDraft and
+ * rules as the Settings modal), and the saves. Each Next saves what that step changed with
+ * PUT /api/settings, so values entered before a later skip are kept; Skip setup drops only
+ * the current step's unsaved edits. "Skip AI for now" saves nothing about AI.
+ */
+function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeTour?: () => void }) {
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState<WizardStep>("welcome");
+  const [draft, setDraft] = useState<SettingsDraft>({});
+  const [aiSkipped, setAiSkipped] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const { data, error } = useQuery({
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: () => apiGet<SettingsResponse>("/api/settings"),
+    staleTime: 0,
+  });
+  const settings = data?.settings;
+  const provider = settings ? chosenProvider(settings, draft) : "anthropic";
+
+  const save = useMutation({
+    mutationFn: (update: SettingsUpdate) => apiPut<SettingsResponse>("/api/settings", update),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(SETTINGS_QUERY_KEY, saved);
+      // The TopBar's AI indicator comes from /api/status.
+      queryClient.invalidateQueries({ queryKey: ["status"] });
+      setDraft({});
+    },
+  });
+
+  const connectionTest = useConnectionTest(settings, draft);
+
+  // Esc skips setup from any step, as Skip setup does.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") onDone();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDone]);
+
+  // Each step starts with focus on its first field, or on its main button.
+  const loaded = settings !== undefined;
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const field = dialog.querySelector<HTMLElement>("input:not([disabled]), select:not([disabled])");
+    (field ?? dialog.querySelector<HTMLElement>("[data-wizard-primary]"))?.focus();
+  }, [step, loaded]);
+
+  // Tab and Shift+Tab stay inside the wizard rather than reaching the workspace behind it.
+  const trapTab = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const goTo = (next: WizardStep) => {
+    save.reset();
+    connectionTest.reset();
+    setStep(next);
+  };
+
+  const onNext = () => {
+    if (step === "done") return onDone();
+    // Choosing a provider (rather than Skip AI for now) brings the connection step back.
+    const path = { provider, aiSkipped: step === "provider" ? false : aiSkipped };
+    if (step === "provider") setAiSkipped(false);
+    const update = settings ? buildSettingsUpdate(settings, draft) : {};
+    if (Object.keys(update).length === 0) return goTo(nextStep(step, path));
+    save.mutate(update, { onSuccess: () => goTo(nextStep(step, path)) });
+  };
+
+  return (
+    <SetupWizardView
+      step={step}
+      settings={settings}
+      loadError={error ? (error as Error).message : null}
+      draft={draft}
+      onChange={(name, value) => setDraft((d) => (settings ? editDraft(settings, d, name, value) : d))}
+      provider={provider}
+      aiSkipped={aiSkipped}
+      connectionTest={<TestConnection test={connectionTest} />}
+      saving={save.isPending}
+      saveError={save.error ? (save.error as Error).message : null}
+      testWarning={connectionSaveWarning(connectionTest.result)}
+      onNext={onNext}
+      onBack={() => goTo(previousStep(step, { provider, aiSkipped }))}
+      onSkip={onDone}
+      onSkipAi={() => {
+        setAiSkipped(true);
+        setDraft(skipAiDraft);
+        goTo("finnhub");
+      }}
+      onTakeTour={
+        onTakeTour &&
+        (() => {
+          onDone();
+          onTakeTour();
+        })
+      }
+      dialogRef={dialogRef}
+      onKeyDown={trapTab}
+    />
+  );
+}

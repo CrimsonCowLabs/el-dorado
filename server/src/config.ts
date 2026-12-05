@@ -146,3 +146,34 @@ function requireStore(name: SettingName): SettingsStore {
   if (!store) throw new Error(`Can't change Setting ${name}: no Settings store is attached.`);
   return store;
 }
+
+// Markers (ADR-0010, "The Setup Wizard and how a first run is detected"): one-time,
+// server-side timestamps such as `setup.completedAt`, which records that the Setup Wizard
+// was finished or skipped. They share the `settings` table with stored Settings, but they
+// aren't Settings: no env var overrides them, the Settings API never lists or writes them,
+// and their dotted names can't collide with a Setting's (env-var-style) name. They live on
+// the server, not in localStorage, so a new browser doesn't start onboarding again.
+// The Tour (#175) adds `tour.completedAt` to MARKERS.
+
+/** Every Marker, by name. */
+export const MARKERS = ["setup.completedAt"] as const;
+
+export type MarkerName = (typeof MARKERS)[number];
+
+/** Whether a name is one of the Markers. */
+export function isMarkerName(name: string): name is MarkerName {
+  return (MARKERS as readonly string[]).includes(name);
+}
+
+/** When a Marker was set (an ISO 8601 time), or undefined if it never was. */
+export function getMarker(name: MarkerName): string | undefined {
+  return store?.get(name) || undefined;
+}
+
+/** Sets a Marker to `at` (now by default) and returns the stored ISO 8601 time. */
+export function setMarker(name: MarkerName, at: Date = new Date()): string {
+  if (!store) throw new Error(`Can't set ${name}: no Settings store is attached.`);
+  const value = at.toISOString();
+  store.set(name, value);
+  return value;
+}

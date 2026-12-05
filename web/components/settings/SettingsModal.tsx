@@ -8,10 +8,14 @@ import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
 import { useConnectionTest } from "../../lib/useConnectionTest";
-import { buildSettingsUpdate, editDraft, type SettingsDraft, type SettingsResponse } from "../../lib/settingsForm";
+import {
+  buildSettingsUpdate,
+  editDraft,
+  SETTINGS_QUERY_KEY,
+  type SettingsDraft,
+  type SettingsResponse,
+} from "../../lib/settingsForm";
 import { useTerminal } from "../../store/terminal";
-
-const SETTINGS_QUERY_KEY = ["settings"];
 
 /**
  * The Settings modal (ADR-0010), opened from the TopBar's gear and the Command Palette's

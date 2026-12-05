@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import SetupWizardView, { type SetupWizardViewProps } from "./SetupWizardView";
+import { ADVANCED_FIELDS, type SettingView } from "../../lib/settingsForm";
+
+// The Setup Wizard's steps (ADR-0010, #174), server-rendered to static markup like the
+// other component tests here.
+
+const settings: SettingView[] = [
+  { name: "LLM_PROVIDER", tier: "setup", source: "default", editable: true, secret: false, value: "anthropic" },
+  { name: "LLM_MODEL", tier: "setup", source: "default", editable: true, secret: false, value: null },
+  { name: "ANTHROPIC_API_KEY", tier: "setup", source: "env", editable: false, secret: true, set: true, last4: "a1B2" },
+  { name: "OLLAMA_BASE_URL", tier: "setup", source: "default", editable: true, secret: false, value: null },
+  { name: "GROQ_API_KEY", tier: "setup", source: "default", editable: true, secret: true, set: false, last4: null },
+  { name: "FINNHUB_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
+  { name: "ANTHROPIC_BASE_URL", tier: "advanced", source: "default", editable: true, secret: false, value: null },
+  { name: "OLLAMA_MODEL", tier: "advanced", source: "default", editable: true, secret: false, value: null },
+];
+
+const noop = () => {};
+const render = (overrides: Partial<SetupWizardViewProps>) =>
+  renderToStaticMarkup(
+    <SetupWizardView
+      step="welcome"
+      settings={settings}
+      draft={{}}
+      onChange={noop}
+      provider="anthropic"
+      aiSkipped={false}
+      onNext={noop}
+      onBack={noop}
+      onSkip={noop}
+      onSkipAi={noop}
+      {...overrides}
+    />
+  );
+
+/** The buttons' labels, in order. */
+function buttons(html: string): string[] {
+  return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+}
+
+describe("SetupWizardView", () => {
+  it("opens as a modal dialog, with a submit button so Enter moves on, and says Esc skips", () => {
+    const html = render({ step: "welcome" });
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain("Welcome to OpenTerminal");
+    expect(html).toMatch(/<button type="submit"[^>]*>Get started<\/button>/);
+    expect(html).toContain("Esc to skip setup");
+    expect(buttons(html)).toEqual(["Skip setup", "Get started"]);
+  });
+
+  it("offers the LLM Provider choice and Skip AI for now", () => {
+    const html = render({ step: "provider" });
+    expect(html).toContain('id="setting-LLM_PROVIDER"');
+    expect(html).toContain("None (AI off)");
+    expect(buttons(html)).toContain("Skip AI for now");
+    expect(buttons(html)).toContain("Back");
+  });
+
+  it("asks for the provider's key and model with Test connection, showing an env-set key as set by environment", () => {
+    const html = render({ step: "connection", connectionTest: <span>TEST-CONNECTION</span> });
+    expect(html).toContain('id="setting-ANTHROPIC_API_KEY"');
+    expect(html).toContain("set by environment · ••••a1B2");
+    expect(html).toContain('id="setting-LLM_MODEL"');
+    expect(html).toContain("TEST-CONNECTION");
+    expect(html).not.toContain('id="setting-GROQ_API_KEY"');
+  });
+
+  it("asks for a base URL for self-hosted Ollama", () => {
+    const html = render({ step: "connection", provider: "ollama" });
+    expect(html).toContain('id="setting-OLLAMA_BASE_URL"');
+  });
+
+  it("never shows an Advanced Setting on any step", () => {
+    for (const step of ["welcome", "provider", "connection", "finnhub", "done"] as const) {
+      for (const provider of ["anthropic", "ollama"]) {
+        const html = render({ step, provider });
+        for (const name of ADVANCED_FIELDS) expect(html).not.toContain(`id="setting-${name}"`);
+      }
+    }
+  });
+
+  it("asks for the optional Finnhub key", () => {
+    const html = render({ step: "finnhub" });
+    expect(html).toContain('id="setting-FINNHUB_API_KEY"');
+    expect(html).toContain("saved · ••••WXYZ");
+  });
+
+  it("counts steps without the connection step when AI is skipped", () => {
+    expect(render({ step: "finnhub", aiSkipped: true })).toContain("Step 3 of 4");
+    expect(render({ step: "finnhub" })).toContain("Step 4 of 5");
+  });
+
+  it("ends with pointers, the add-ons note and Finish", () => {
+    const html = render({ step: "done" });
+    expect(html).toContain("Here’s what you can do");
+    expect(html).toContain("Add a portfolio");
+    expect(html).toContain("The chart");
+    expect(html).toContain("Ask the AI");
+    expect(html).toContain("Add-ons can be enabled in Settings.");
+    expect(buttons(html)).toEqual(["Back", "Finish"]);
+  });
+
+  it("offers Take the tour only once the Tour wires it up", () => {
+    expect(buttons(render({ step: "done" }))).not.toContain("Take the tour");
+    expect(buttons(render({ step: "done", onTakeTour: noop }))).toContain("Take the tour");
+  });
+
+  it("points to Settings for the AI when it was skipped", () => {
+    expect(render({ step: "done", aiSkipped: true })).toContain("set up an LLM Provider in Settings");
+  });
+
+  it("shows a save error, and a failed connection test as a warning that doesn't block Next", () => {
+    expect(render({ step: "finnhub", saveError: "boom" })).toContain("Couldn&#x27;t save: boom");
+    const html = render({ step: "connection", testWarning: "The connection test failed." });
+    expect(html).toContain("⚠ The connection test failed.");
+    expect(html).toMatch(/<button type="submit"[^>]*>Next<\/button>/);
+    expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
+  });
+
+  it("waits for the settings before a step with fields can move on", () => {
+    const html = render({ step: "provider", settings: undefined });
+    expect(html).toContain("Loading settings…");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled/);
+  });
+});

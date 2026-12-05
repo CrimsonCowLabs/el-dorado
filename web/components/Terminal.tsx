@@ -6,6 +6,7 @@ import Sidebar from "./Sidebar";
 import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
 import SettingsModal from "./settings/SettingsModal";
+import SetupWizard from "./setup/SetupWizard";
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
 import "./allWidgets";
@@ -46,6 +47,8 @@ export default function Terminal() {
       </div>
       <CommandPalette />
       <SettingsModal />
+      {/* First run (ADR-0010, #174). The Tour (#175) passes onTakeTour here. */}
+      <SetupWizard />
     </div>
   );
 }

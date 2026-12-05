@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import {
+  nextStep,
+  previousStep,
+  shouldShowSetupWizard,
+  skipAiDraft,
+  stepFields,
+  wizardSteps,
+} from "./setupWizard";
+import { ADVANCED_FIELDS } from "./settingsForm";
+
+describe("shouldShowSetupWizard", () => {
+  it("shows only once the markers have loaded and setup.completedAt is absent", () => {
+    expect(shouldShowSetupWizard(undefined)).toBe(false);
+    expect(shouldShowSetupWizard({ markers: { "setup.completedAt": null } })).toBe(true);
+    expect(shouldShowSetupWizard({ markers: {} })).toBe(true);
+    expect(shouldShowSetupWizard({ markers: { "setup.completedAt": "2026-01-01T00:00:00.000Z" } })).toBe(false);
+  });
+});
+
+describe("wizardSteps", () => {
+  it("walks welcome, provider, connection, Finnhub, then the last page", () => {
+    expect(wizardSteps({ provider: "anthropic", aiSkipped: false })).toEqual([
+      "welcome",
+      "provider",
+      "connection",
+      "finnhub",
+      "done",
+    ]);
+  });
+
+  it("leaves out the connection step when AI is off or skipped", () => {
+    const withoutConnection = ["welcome", "provider", "finnhub", "done"];
+    expect(wizardSteps({ provider: "none", aiSkipped: false })).toEqual(withoutConnection);
+    expect(wizardSteps({ provider: "groq", aiSkipped: true })).toEqual(withoutConnection);
+  });
+});
+
+describe("nextStep and previousStep", () => {
+  const ai = { provider: "groq", aiSkipped: false };
+  const off = { provider: "none", aiSkipped: false };
+
+  it("move one step along, and stop at the ends", () => {
+    expect(nextStep("welcome", ai)).toBe("provider");
+    expect(nextStep("provider", ai)).toBe("connection");
+    expect(nextStep("done", ai)).toBe("done");
+    expect(previousStep("connection", ai)).toBe("provider");
+    expect(previousStep("welcome", ai)).toBe("welcome");
+  });
+
+  it("go around the connection step when there's no provider to connect", () => {
+    expect(nextStep("provider", off)).toBe("finnhub");
+    expect(previousStep("finnhub", off)).toBe("provider");
+  });
+});
+
+describe("stepFields", () => {
+  it("asks for the chosen provider's key or base URL and the model on the connection step", () => {
+    expect(stepFields("provider", "anthropic")).toEqual(["LLM_PROVIDER"]);
+    expect(stepFields("connection", "anthropic")).toEqual(["ANTHROPIC_API_KEY", "LLM_MODEL"]);
+    expect(stepFields("connection", "ollama")).toEqual(["OLLAMA_BASE_URL", "LLM_MODEL"]);
+    expect(stepFields("finnhub", "anthropic")).toEqual(["FINNHUB_API_KEY"]);
+    expect(stepFields("welcome", "anthropic")).toEqual([]);
+    expect(stepFields("done", "anthropic")).toEqual([]);
+  });
+
+  it("never shows an Advanced Setting", () => {
+    for (const provider of ["anthropic", "ollama-cloud", "ollama", "groq", "none"]) {
+      for (const step of ["welcome", "provider", "connection", "finnhub", "done"] as const) {
+        for (const name of stepFields(step, provider)) expect(ADVANCED_FIELDS).not.toContain(name);
+      }
+    }
+  });
+});
+
+describe("skipAiDraft", () => {
+  it("drops every unsaved AI edit, so skipping AI saves nothing about it, and keeps the rest", () => {
+    expect(
+      skipAiDraft({ LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_1", LLM_MODEL: "", FINNHUB_API_KEY: "fh" })
+    ).toEqual({ FINNHUB_API_KEY: "fh" });
+  });
+});

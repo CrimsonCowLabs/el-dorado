@@ -1,0 +1,220 @@
+"use client";
+
+import type { ReactNode, Ref, KeyboardEvent } from "react";
+import SettingField from "../settings/SettingField";
+import { stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
+import type { SettingsDraft, SettingView } from "../../lib/settingsForm";
+
+export type SetupWizardViewProps = {
+  step: WizardStep;
+  /** Undefined while GET /api/settings loads (or if it failed; see loadError). */
+  settings: SettingView[] | undefined;
+  loadError?: string | null;
+  draft: SettingsDraft;
+  onChange: (name: string, value: string | null | undefined) => void;
+  /** The chosen Active Provider (the draft's, else the saved one). */
+  provider: string;
+  aiSkipped: boolean;
+  /** Shown under the connection step's fields: the wizard passes <TestConnection />. */
+  connectionTest?: ReactNode;
+  saving?: boolean;
+  saveError?: string | null;
+  /** Shown after a failed Test connection. It never blocks Next. */
+  testWarning?: string | null;
+  /** Next, or Finish on the last page. Also what Enter does. */
+  onNext: () => void;
+  onBack: () => void;
+  /** Skip setup: sets the marker and closes, like Finish. Also what Esc does. */
+  onSkip: () => void;
+  onSkipAi: () => void;
+  /** "Take the tour" on the last page. The Tour (#175) passes this; until then it's left out. */
+  onTakeTour?: () => void;
+  dialogRef?: Ref<HTMLDivElement>;
+  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
+};
+
+const NEXT_LABEL: Record<WizardStep, string> = {
+  welcome: "Get started",
+  provider: "Next",
+  connection: "Next",
+  finnhub: "Next",
+  done: "Finish",
+};
+
+/**
+ * The Setup Wizard's markup (ADR-0010, #174), one step at a time. It holds no state: the
+ * SetupWizard container owns the step, the draft and the saves. Each step is a form, so
+ * Enter moves on; Tab moves between its fields and buttons, and Esc skips setup.
+ */
+export default function SetupWizardView(props: SetupWizardViewProps) {
+  const { step, settings, loadError, provider, aiSkipped, saving, saveError, testWarning } = props;
+  const steps = wizardSteps({ provider, aiSkipped });
+  const position = steps.indexOf(step) + 1;
+  // Fields need the settings; the welcome and last pages don't.
+  const waiting = stepFields(step, provider).length > 0 && !settings;
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center">
+      <div
+        ref={props.dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="setup-wizard-title"
+        className="w-[560px] max-h-[90vh] flex flex-col bg-[var(--panel)] border border-[var(--amber-dim)] text-[12px]"
+        onKeyDown={props.onKeyDown}
+      >
+        <div className="panel-title flex justify-between items-center">
+          <span>SETUP</span>
+          <span className="dim">
+            Step {position} of {steps.length}
+          </span>
+        </div>
+        <form
+          className="flex flex-col flex-1 overflow-hidden"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!saving && !waiting) props.onNext();
+          }}
+        >
+          <div className="p-4 overflow-auto flex-1 flex flex-col gap-3">
+            <StepBody {...props} />
+            {waiting && (loadError ? <div className="down">Couldn't load settings: {loadError}</div> : <div className="dim">Loading settings…</div>)}
+          </div>
+          <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
+            <span className="flex-1 dim">
+              {saveError ? (
+                <span className="down" role="alert">
+                  Couldn't save: {saveError}
+                </span>
+              ) : testWarning && step === "connection" ? (
+                <span className="amber" role="alert">
+                  ⚠ {testWarning}
+                </span>
+              ) : (
+                "Enter to continue · Esc to skip setup"
+              )}
+            </span>
+            {step !== "done" && (
+              <button type="button" className="term-btn" onClick={props.onSkip}>
+                Skip setup
+              </button>
+            )}
+            {step !== "welcome" && (
+              <button type="button" className="term-btn" onClick={props.onBack} disabled={saving}>
+                Back
+              </button>
+            )}
+            <button type="submit" className="term-btn amber" data-wizard-primary disabled={saving || waiting}>
+              {saving ? "Saving…" : NEXT_LABEL[step]}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Fields({ step, settings, draft, onChange, provider }: SetupWizardViewProps) {
+  if (!settings) return null;
+  const byName = new Map(settings.map((s) => [s.name, s]));
+  return (
+    <>
+      {stepFields(step, provider)
+        .map((name) => byName.get(name))
+        .filter((s): s is SettingView => s !== undefined)
+        .map((s) => (
+          <SettingField key={s.name} setting={s} draft={draft[s.name]} onChange={(v) => onChange(s.name, v)} />
+        ))}
+    </>
+  );
+}
+
+function StepBody(props: SetupWizardViewProps) {
+  switch (props.step) {
+    case "welcome":
+      return (
+        <>
+          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+            Welcome to OpenTerminal
+          </h2>
+          <p>A few quick steps set up the AI assistant and market data. Every step is optional.</p>
+          <p className="dim">
+            You can change any of this later in Settings (⚙ in the top bar). A value already set by an environment
+            variable shows as “set by environment” and can only be changed there.
+          </p>
+        </>
+      );
+    case "provider":
+      return (
+        <>
+          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+            Choose an LLM Provider
+          </h2>
+          <p className="dim">The AI assistant answers questions about markets and your portfolio through this provider.</p>
+          <Fields {...props} />
+          <div>
+            <button type="button" className="term-btn" onClick={props.onSkipAi}>
+              Skip AI for now
+            </button>
+          </div>
+        </>
+      );
+    case "connection":
+      return (
+        <>
+          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+            Connect to your LLM Provider
+          </h2>
+          <Fields {...props} />
+          {props.connectionTest}
+        </>
+      );
+    case "finnhub":
+      return (
+        <>
+          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+            Market data (optional)
+          </h2>
+          <p className="dim">
+            OpenTerminal works without a key. A free Finnhub key adds Finnhub quotes and news.
+          </p>
+          <Fields {...props} />
+        </>
+      );
+    case "done": {
+      const aiOff = props.aiSkipped || props.provider === "none";
+      return (
+        <>
+          <h2 id="setup-wizard-title" className="amber text-[14px] font-bold">
+            Here’s what you can do
+          </h2>
+          <ul className="flex flex-col gap-2 list-disc pl-5">
+            <li>
+              <span className="amber">Add a portfolio:</span> add the Portfolio widget from the sidebar, then record
+              your Transactions.
+            </li>
+            <li>
+              <span className="amber">The chart:</span> search any symbol with ⌘K / Ctrl+K. Linked widgets follow
+              the symbol on the chart.
+            </li>
+            <li>
+              <span className="amber">Ask the AI:</span>{" "}
+              {aiOff
+                ? "set up an LLM Provider in Settings whenever you're ready, then add the AI Assistant widget."
+                : "add the AI Assistant widget from the sidebar and ask about a symbol or your portfolio."}
+            </li>
+          </ul>
+          <p className="dim">Add-ons can be enabled in Settings.</p>
+          {/* The Tour (#175) passes onTakeTour to wire this up. */}
+          {props.onTakeTour && (
+            <div>
+              <button type="button" className="term-btn" onClick={props.onTakeTour}>
+                Take the tour
+              </button>
+            </div>
+          )}
+        </>
+      );
+    }
+  }
+}

@@ -19,6 +19,10 @@ export type SettingView =
 
 export type SettingsResponse = { settings: SettingView[] };
 
+/** The react-query key GET /api/settings is cached under, shared by the Settings modal and
+ * the Setup Wizard so a value saved in one shows in the other. */
+export const SETTINGS_QUERY_KEY = ["settings"];
+
 /** Unsaved edits by Setting name. For a secret, a string replaces it ("" leaves it alone)
  * and null clears it; for a plain Setting, the string is the new value ("" clears it). */
 export type SettingsDraft = Record<string, string | null | undefined>;
