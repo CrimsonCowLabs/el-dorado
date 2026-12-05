@@ -47,7 +47,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 - 🏦 **Macro dashboard** — live US Treasury yield curve, VIX, and major index/commodity proxies
 - 💼 **Portfolio tracker** — log buy/sell transactions, track average cost, realized & unrealized P&L (persisted in SQLite)
 - 📅 **Calendar** — economic events (Fed, ECB, CPI, NFP and more) with consensus forecast, previous reading and, for the major US/EU releases, the actual outcome; plus a per‑watchlist earnings calendar with click‑through history showing forecast vs. actual EPS for the last several quarters and the stock's next‑day price move
-- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by Claude, fully context‑aware of the terminal's current data
+- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by the LLM Provider you choose (Claude, Ollama or Groq), fully context‑aware of the terminal's current data
 - ⚡ **Near real‑time updates** — quotes and indexes refresh every second with a subtle flash on change, so you always know what just moved
 - ⌨️ **Keyboard shortcuts** everywhere — `⌘K` to search, `⌥1`–`⌥9` to add any widget
 
@@ -109,10 +109,8 @@ No paid API, no keys, and no single point of failure — every endpoint has a fa
 | Earnings history (forecast vs. actual, surprise %) | Nasdaq earnings‑surprise API | — |
 
 > ⚠️ These are public endpoints, not officially licensed data feeds — treat prices as delayed/indicative, not execution‑grade. See [`server/src/providers/`](server/src/providers) — each provider is a small, isolated module, so swapping or adding a data source is a 30‑minute job.
->
-> Setting `FINNHUB_API_KEY` also enables a structured (non-RSS) news fallback source (Finnhub's company/market news) in addition to the RSS sources above — `/api/news` works fine without it, just with the RSS sources only.
 
-Setting `FINNHUB_API_KEY` enables an additional quote/history fallback tier (Finnhub); the app works fine without it, the chain just has one fewer tier.
+An optional free Finnhub key (entered in the Setup Wizard or Settings, or set as `FINNHUB_API_KEY`) adds one more quote/history fallback tier and a structured (non-RSS) news fallback source (Finnhub's company/market news). The app works fine without it, with one fewer tier and the RSS news sources only.
 
 <br/>
 
@@ -125,16 +123,24 @@ npm install
 npm run dev
 ```
 
-- Web UI → **http://localhost:3000**
-- API health → **http://localhost:4000/api/status**
+Open **http://localhost:3000** and the **Setup Wizard** walks you through it. (API health: **http://localhost:4000/api/status**.)
 
-That's it — no `.env` file required to get a fully working terminal.
-
-On the first load a **Setup Wizard** walks you through choosing an LLM Provider (or skipping AI for now), its key and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
+There's no file to edit. The wizard covers choosing an LLM Provider (or skipping AI for now), its key and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
 
 ### Optional: AI assistant
 
-The AI chat assistant is powered by a pluggable **LLM Provider** — Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, or Groq. Pick one via `LLM_PROVIDER`; the chat UI and behavior are identical either way.
+The AI chat assistant is powered by a pluggable **LLM Provider**: Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, or Groq. Pick one in the Setup Wizard or in Settings, paste its key (or, for self-hosted Ollama, its base URL), and use **Test connection** to check it before saving. The chat UI and behavior are identical whichever you pick. Without a configured provider, everything else still works; the AI widget just shows a friendly "unavailable" message instead of failing.
+
+You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Claude sees images with its regular model; Ollama and Groq may need a separate vision model, set under Settings › **Advanced** (see [Vision models](#vision-models) below).
+
+### Configuring with environment variables (advanced)
+
+You don't need any environment variables: everything the Setup Wizard and Settings offer is saved on the server (in `DATA_DIR/terminal.db`) and applies from the next request, with no restart. Environment variables are for scripted or Docker deployments, and for deployment settings the UI never offers (`DATA_DIR`, `API_HOST`, `API_KEY`, `WEB_ORIGIN`, `TRUST_PROXY`, `OPENTERMINAL_CONFIG`). [`.env.example`](.env.example) lists them all.
+
+- **An env var always wins.** If a variable is set and not empty, it overrides the value saved in the UI, and Settings shows that field as "set by environment" and won't let you edit it there. Unset it to manage the value from the UI again.
+- **Where to set them.** `docker compose` reads a `.env` file next to `docker-compose.yml` (or your shell) and passes the variables listed in that file's `environment:` blocks to the containers. With `npm run dev` or `npm start`, export them in your shell, as in the examples below; those commands don't read a `.env` file.
+
+#### LLM Provider
 
 ```bash
 # Anthropic (default — LLM_PROVIDER can be left unset)
@@ -175,11 +181,11 @@ export OLLAMA_MODEL=llama3.1
 npm run dev
 ```
 
-Every variable in this table can also be set in the Settings modal (gear icon in the top bar): the provider, its key or base URL and `LLM_MODEL` in the main section, and the rest under **Advanced**. An env var always wins over a value saved there, and a saved change applies to the next chat request without a restart.
+Every variable in this table can also be set in the Settings modal (gear icon in the top bar): the provider, its key or base URL and `LLM_MODEL` in the main section, and the rest under **Advanced**.
 
 | Env var | Applies to | Default |
 |---|---|---|
-| `LLM_PROVIDER` | both | `anthropic` |
+| `LLM_PROVIDER` | all | `anthropic` (`none` turns AI off) |
 | `ANTHROPIC_API_KEY` | `anthropic` | — |
 | `OLLAMA_API_KEY` | `ollama-cloud` | — |
 | `OLLAMA_BASE_URL` | `ollama-cloud`, `ollama` | `https://ollama.com` for `ollama-cloud`; **required** (no default) for `ollama` |
@@ -187,20 +193,20 @@ Every variable in this table can also be set in the Settings modal (gear icon in
 | `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) / `openai/gpt-oss-120b` (Groq) |
 | `OLLAMA_VISION_MODEL` | `ollama-cloud`, `ollama`, only when a chat turn has an image attached | falls back to `OLLAMA_MODEL`, then `LLM_MODEL` |
 | `GROQ_VISION_MODEL` | `groq`, only when a chat turn has an image attached | none — image attachments are declined with a clear error until this is set |
-| `FALLBACK_LLM_PROVIDER` | both, only when the active provider's chat request is rate-limited (HTTP 429) | unset — no fallback behavior at all |
+| `FALLBACK_LLM_PROVIDER` | all, only when the active provider's chat request is rate-limited (HTTP 429) | unset — no fallback behavior at all |
 | `OLLAMA_MODEL` | `ollama-cloud`, `ollama` | falls back to `LLM_MODEL`; checked *before* it, so this provider still resolves a model of its own when it's only serving as `FALLBACK_LLM_PROVIDER` for some other active provider |
-
-Without credentials for the active provider, everything else still works — the AI widget just shows a friendly "unavailable" message instead of failing.
 
 #### Rate-limit fallback
 
-Set `FALLBACK_LLM_PROVIDER` to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it).
+Set `FALLBACK_LLM_PROVIDER` (or the Fallback Provider under Settings › Advanced) to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it).
 
-You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to `OLLAMA_MODEL`, then the regular `LLM_MODEL`, instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. Under `LLM_PROVIDER=groq`, an image-bearing turn requires `GROQ_VISION_MODEL` (e.g. a Qwen vision model) to be set explicitly — Groq's default text model isn't vision-capable, so there's no safe fallback, and the request is rejected with a clear 400 naming `GROQ_VISION_MODEL` rather than silently sending the image somewhere that can't see it. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
+#### Vision models
 
-One more knob, standard for the Anthropic SDK and picked up automatically:
+Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROVIDER=ollama-cloud` or `ollama`, an image-bearing turn prefers `OLLAMA_VISION_MODEL` — set it to a separate, vision-capable model (e.g. a Llama vision model) if the regular `LLM_MODEL` for that provider is text-only (e.g. the `gpt-oss:120b` default). If `OLLAMA_VISION_MODEL` isn't set, the turn falls back to `OLLAMA_MODEL`, then the regular `LLM_MODEL`, instead of erroring — many Ollama models already handle both text and vision, so this is often all that's needed. Under `LLM_PROVIDER=groq`, an image-bearing turn requires `GROQ_VISION_MODEL` (e.g. a Qwen vision model) to be set explicitly — Groq's default text model isn't vision-capable, so there's no safe fallback, and the request is rejected with a clear 400 naming `GROQ_VISION_MODEL` rather than silently sending the image somewhere that can't see it. An attached image is saved once to disk under `DATA_DIR` and served back by a reference id; chat history and the Audit Log reference that id rather than re-embedding raw bytes, and only the most recent turn's image is ever resent to the provider as a conversation continues.
 
-- `ANTHROPIC_BASE_URL` — point the `anthropic` provider at an Anthropic-compatible endpoint (a self-hosted gateway, an EU-hosted relay, etc.) instead of api.anthropic.com. Pair with `LLM_MODEL` above when that endpoint serves models under different ids.
+#### Anthropic-compatible endpoint
+
+- `ANTHROPIC_BASE_URL` (also under Settings › Advanced) — point the `anthropic` provider at an Anthropic-compatible endpoint (a self-hosted gateway, an EU-hosted relay, etc.) instead of api.anthropic.com. Pair with `LLM_MODEL` above when that endpoint serves models under different ids.
 
 ### Security defaults
 
@@ -218,7 +224,7 @@ One more knob, standard for the Anthropic SDK and picked up automatically:
 docker compose up --build
 ```
 
-Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
+Then open **http://localhost:3000**; the Setup Wizard works the same as above. Portfolio data and the Settings you save persist in the `terminal-data` volume (SQLite, WAL mode). Variables listed in `docker-compose.yml` are passed to the api container from your shell or a `.env` file next to it, and a non-empty one overrides the matching Setting (see [Configuring with environment variables](#configuring-with-environment-variables-advanced)). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
 
 There are two images:
 
@@ -333,7 +339,7 @@ To bake in other plugins:
 | Charts | `lightweight-charts` (candles/indicators) · D3 (heatmap treemap) · Recharts (yield curve) |
 | Backend | Node.js · Express · TypeScript |
 | Database | SQLite (`better-sqlite3`, WAL mode) |
-| AI | Anthropic Claude (optional) |
+| AI | Anthropic Claude, Ollama (cloud or self-hosted) or Groq (optional) |
 
 <br/>
 

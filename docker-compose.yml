@@ -15,8 +15,13 @@ services:
     # below explicitly (otherwise a fresh key is generated per container).
     ports:
       - "127.0.0.1:4000:4000"
+    # Every variable is optional. The AI, Finnhub and License Key ones can instead be set in
+    # the web UI (Setup Wizard, or Settings from the gear icon), saved in the terminal-data
+    # volume. A non-empty value here (from your shell or a .env next to this file) overrides
+    # the UI and shows there as "set by environment"; an empty one leaves the UI in charge.
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-}
       - LLM_PROVIDER=${LLM_PROVIDER:-}
       - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
@@ -25,7 +30,7 @@ services:
       # FALLBACK_LLM_PROVIDER below for some other active provider, since LLM_MODEL then
       # holds THAT provider's model id, not a valid Ollama model name.
       - OLLAMA_MODEL=${OLLAMA_MODEL:-}
-      # Vision-capable model used only for image-bearing turns under ollama-cloud
+      # Vision-capable model used only for image-bearing turns under ollama-cloud or ollama
       # (#29) — distinct from LLM_MODEL, which may be text-only.
       - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
@@ -42,6 +47,8 @@ services:
       # (see providers/finnhub.ts) -- optional; a missing key just means that stage is
       # skipped, not a hard error (see getQuotes/historyProviders in routes/market.ts).
       - FINNHUB_API_KEY=${FINNHUB_API_KEY:-}
+      # A paid plugin's License Key; usually pasted into Settings › Plugins instead.
+      - OPENTERMINAL_LICENSE_KEY=${OPENTERMINAL_LICENSE_KEY:-}
       - DATA_DIR=/app/data
       # Leave unset unless you put your own trusted reverse proxy in front of
       # the web service (see README > Security defaults) — otherwise a caller
