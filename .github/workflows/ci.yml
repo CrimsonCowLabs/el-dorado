@@ -15,11 +15,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm install
-      - run: npm run test -w server
-      - run: npm run test:scripts
-      - run: npm run typecheck -w server
-      - run: npm run typecheck -w web
-      - run: npm run typecheck -w packages/plugin-api
-      - run: npm run typecheck -w plugins/example
-      - run: npm run build -w server
-      - run: npm run build -w web
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build

@@ -17,8 +17,9 @@
     "dev": "node scripts/run-with-env.mjs -n api,web -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
     "build": "npm run build -w server && npm run build -w web",
     "start": "node scripts/run-with-env.mjs -n api,web \"npm run start -w server\" \"npm run start -w web\"",
-    "test": "npm run test -w server",
+    "test": "npm run test --workspaces && npm run test:scripts",
     "test:scripts": "node --test scripts/*.test.mjs",
+    "typecheck": "npm run typecheck --workspaces",
     "lint": "npm run lint -w web"
   },
   "devDependencies": {

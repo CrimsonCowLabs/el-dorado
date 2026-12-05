@@ -404,7 +404,7 @@ To bake in other plugins:
     └── store/                # Zustand store (workspace layout, persisted)
 ```
 
-Run tests with `npm test` (Vitest, no network calls). CI runs on every push — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Run every test suite with `npm test`: each workspace's Vitest suite plus the Node tests for `scripts/` (`npm run test:scripts`). The tests call no outside services (a few start local servers). `npm run typecheck` typechecks every workspace. To run one workspace's tests, use `npm run test -w <workspace>`, e.g. `npm run test -w web`. Every workspace must define `test` and `typecheck` scripts. CI runs `npm test`, `npm run typecheck` and `npm run build` on pushes to `main` and on pull requests — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 <br/>
 
