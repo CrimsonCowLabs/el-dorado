@@ -3,7 +3,8 @@
 // no express dependency) so plugins, the API server and the web app can all depend on this
 // package without any import cycle.
 //
-// Plugin API 1.1.0 adds Plugin Settings (registerSetting/getSetting) to the server entry.
+// Plugin API 1.1.0 adds Plugin Settings (registerSetting/getSetting) to the server entry and
+// Tour steps (registerTourStep) to the web entry.
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -178,6 +179,22 @@ export interface PluginWidgetDefinition {
   shortcut?: string;
 }
 
+/**
+ * A step a web entry adds to the Tour with `registerTourStep` (Plugin API 1.1.0, ADR-0010).
+ * Plugin steps run after the built-in AI chat step and before the closing TopBar step, in
+ * the order plugins and their steps were registered. A switched-off plugin's steps are skipped.
+ */
+export interface PluginTourStep {
+  /** Unique within the plugin. */
+  id: string;
+  /** A `data-tour="…"` id inside one of the plugin's own widgets, which the step points at.
+   * When it isn't on screen, the step shows as a centered card; if the plugin has exactly one
+   * widget, that card offers **Add it now**, which adds the widget and then points at it. */
+  target: string;
+  title: string;
+  body: string;
+}
+
 export interface WebPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -189,6 +206,12 @@ export interface WebPluginApi {
   routePath(path: string): string;
   /** Adds a widget after the built-ins. A type that's already taken fails the plugin. */
   registerWidget(def: PluginWidgetDefinition): void;
+  /**
+   * Adds a step to the Tour (Plugin API 1.1.0). The plugin must register a widget of its
+   * own for the step to point into. A missing field or a repeated id fails the plugin.
+   * Enabling a plugin doesn't start the Tour; the TopBar's ? shows a dot for new steps.
+   */
+  registerTourStep(step: PluginTourStep): void;
 }
 
 /** The default export of a plugin's "./web" entry. Called once, synchronously, when the web app loads. */

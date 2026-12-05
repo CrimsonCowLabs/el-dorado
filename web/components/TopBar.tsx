@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { nyseMarketStatus } from "../lib/marketHours";
+import { useDisabledPlugins } from "../lib/pluginAvailability";
+import { listPluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
+import { hasNewTourSteps, pluginTourSteps } from "../lib/tour";
 import { statusQuery } from "../lib/status";
 import { useTerminal } from "../store/terminal";
 
@@ -39,6 +42,14 @@ export default function TopBar() {
     refetchInterval: 30_000,
   });
   const build = compareBuilds(webBuild(), apiBuild);
+  // The "new tour steps" dot (#178): a switched-on Plugin has a step the user hasn't toured.
+  // Enabling a Plugin never starts the Tour itself; this dot is the only hint.
+  const disabledPlugins = useDisabledPlugins((s) => s.disabled);
+  const seenTourSteps = useSeenTourSteps((s) => s.seen);
+  const newTourSteps = hasNewTourSteps(
+    pluginTourSteps(listPluginTourSteps(), disabledPlugins).map((s) => s.id),
+    seenTourSteps
+  );
 
   const market = nyseMarketStatus();
   const healthy = status?.providers.filter((p) => p.ok > 0) ?? [];
@@ -81,13 +92,16 @@ export default function TopBar() {
       </button>
       <button
         type="button"
-        className="dim hover:text-[var(--amber)]"
-        title="Take the tour"
-        aria-label="Take the tour"
+        className="dim hover:text-[var(--amber)] relative"
+        title={newTourSteps ? "Take the tour: it has new steps" : "Take the tour"}
+        aria-label={newTourSteps ? "Take the tour (new tour steps)" : "Take the tour"}
         data-tour="help"
         onClick={() => setTourOpen(true)}
       >
         ?
+        {newTourSteps && (
+          <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-[var(--amber)]" aria-hidden="true" />
+        )}
       </button>
     </header>
   );

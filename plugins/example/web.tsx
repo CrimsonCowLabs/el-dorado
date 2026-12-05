@@ -1,7 +1,8 @@
 "use client";
 
 // The example plugin's web entry. Registers one widget that calls the plugin's own server
-// route through the web app's normal /api proxy (which attaches the API key server-side).
+// route through the web app's normal /api proxy (which attaches the API key server-side),
+// and one Tour step pointing into that widget (Plugin API 1.1.0).
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
 //
 // The route it calls is proxied through the core's hosted-API client (ADR-0008, #146), so
@@ -36,6 +37,9 @@ const UNAVAILABLE_MESSAGE: Record<HostedApiFailureReason, string> = {
   unreachable: "Unavailable: hosted service unreachable.",
 };
 
+/** The data-tour id of the widget's ANOTHER button, which its tour step points at. */
+const RELOAD_TOUR_TARGET = "example-proverb-another";
+
 /** The widget's presentation, given a `State` -- split out from the data-fetching shell
  * below so it can be rendered directly in a test with no fetch/useEffect lifecycle to
  * drive (see web.test.tsx). Pure and exported; owns no state of its own. */
@@ -55,7 +59,7 @@ export function ProverbPanel({ state, onReload }: { state: State; onReload: () =
       {"deprecated" in state && state.deprecated && (
         <div className="dim text-[10px] mt-1">Please update the plugin: this hosted API is deprecated.</div>
       )}
-      <button className="term-btn mt-1" onClick={onReload}>
+      <button className="term-btn mt-1" data-tour={RELOAD_TOUR_TARGET} onClick={onReload}>
         ANOTHER
       </button>
     </div>
@@ -99,6 +103,14 @@ const registerExampleWidgets: WebPluginEntry = (api) => {
     component: makeProverbWidget(api.routePath("/proverb")),
     symbolAware: false,
     defaultSize: { w: 4, h: 5 },
+  });
+  // Plugin API 1.1.0 (#178): a step in the Tour, after the AI chat step. With the widget off
+  // screen, the Tour offers Add it now, which adds this plugin's one widget.
+  api.registerTourStep({
+    id: "another",
+    target: RELOAD_TOUR_TARGET,
+    title: "Example: Market Proverb",
+    body: "This widget comes from the example plugin. Click ANOTHER for a new market proverb from its own server route.",
   });
 };
 

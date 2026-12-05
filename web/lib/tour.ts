@@ -20,6 +20,11 @@ export type TourStep = {
   needsLlmProvider?: boolean;
 };
 
+/** A Plugin's step (Plugin API 1.1.0, #178), as the plugin loader hands it on: its id is
+ * namespaced as `<plugin id>.<step id>`, and `widget` is the plugin's own widget, when it has
+ * exactly one, for Add it now. */
+export type PluginTourStep = TourStep & { pluginId: string };
+
 /** The data-tour id Workspace gives each widget's panel. */
 export function widgetTarget(type: string): string {
   return `widget-${type}`;
@@ -118,4 +123,28 @@ export function tourCard(step: TourStep, page: { onScreen: boolean; aiConfigured
  */
 export function tourSteps(extra: readonly TourStep[] = []): TourStep[] {
   return [...BEFORE_EXTRA, ...extra, ...AFTER_EXTRA];
+}
+
+/**
+ * The Plugin steps the Tour runs: those of switched-on Plugins, in registration order. A
+ * switched-off Plugin's steps are skipped, and so is every Plugin's while the page doesn't
+ * yet know which are on (`disabled` undefined), the same as its widgets.
+ */
+export function pluginTourSteps(steps: readonly PluginTourStep[], disabled: ReadonlySet<string> | undefined): PluginTourStep[] {
+  if (!disabled) return [];
+  return steps.filter((step) => !disabled.has(step.pluginId));
+}
+
+/**
+ * Whether the TopBar's ? shows the "new tour steps" dot: some Plugin step the Tour would run
+ * now hasn't been in a Tour the user took. Enabling a Plugin never starts the Tour itself.
+ */
+export function hasNewTourSteps(stepIds: readonly string[], seen: readonly string[]): boolean {
+  return stepIds.some((id) => !seen.includes(id));
+}
+
+/** The steps seen after a Tour that ran `toured`: kept across Tours, so switching a Plugin
+ * off and on again doesn't bring the dot back for steps already seen. */
+export function withTourStepsSeen(seen: readonly string[], toured: readonly string[]): string[] {
+  return [...new Set([...seen, ...toured])];
 }

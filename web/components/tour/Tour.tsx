@@ -5,7 +5,9 @@ import { driver, type PopoverDOM } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useEffect, useRef } from "react";
 import { statusQuery } from "../../lib/status";
-import { TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
+import { useDisabledPlugins } from "../../lib/pluginAvailability";
+import { listPluginTourSteps, useSeenTourSteps } from "../../lib/pluginTourSteps";
+import { pluginTourSteps, TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
 import { useMarker } from "../../lib/useMarker";
 import { useTerminal } from "../../store/terminal";
 
@@ -62,7 +64,10 @@ export default function Tour() {
 
   useEffect(() => {
     if (!open) return;
-    const steps = tourSteps();
+    // Switched-on Plugins' steps go between the AI and TopBar steps (#178). Read as the Tour
+    // starts: which Plugins are on is known once per page load.
+    const pluginSteps = pluginTourSteps(listPluginTourSteps(), useDisabledPlugins.getState().disabled);
+    const steps = tourSteps(pluginSteps);
     let cancelWait: (() => void) | undefined;
     // Set when React tears the Tour down (unmount, or Strict Mode's rehearsal), which is
     // neither finishing nor dismissing it.
@@ -87,6 +92,8 @@ export default function Tour() {
         cancelWait?.();
         if (tornDown) return;
         latest.current.complete();
+        // Clears the TopBar ?'s "new tour steps" dot for the Plugin steps this Tour ran.
+        useSeenTourSteps.getState().markSeen(pluginSteps.map((s) => s.id));
         latest.current.setTourOpen(false);
       },
     });

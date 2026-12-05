@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebPluginEntry } from "@openterminal/plugin-api";
 import { createWidgetRegistry, type WidgetDefinition } from "./widgetRegistry";
 import { registerWebPlugins } from "./pluginLoader";
+import type { PluginTourStep } from "./tour";
 
 const Noop = () => null;
 
@@ -15,9 +16,15 @@ function setup() {
   const registry = createWidgetRegistry();
   registry.register(BUILTIN);
   const log = vi.fn<(line: string) => void>();
+  const tourSteps: PluginTourStep[] = [];
   const load = (plugins: { name: string; id: string; entry: unknown }[]) =>
-    registerWebPlugins(plugins, { registerWidget: registry.register, getWidget: registry.get, log });
-  return { registry, log, load };
+    registerWebPlugins(plugins, {
+      registerWidget: registry.register,
+      getWidget: registry.get,
+      registerTourStep: (step) => tourSteps.push(step),
+      log,
+    });
+  return { registry, log, load, tourSteps };
 }
 
 describe("registerWebPlugins", () => {
@@ -85,5 +92,83 @@ describe("registerWebPlugins", () => {
     const { log, load } = setup();
     expect(load([{ name: "odd", id: "odd", entry: { nope: true } }])).toEqual([]);
     expect(log.mock.calls[0][0]).toMatch(/"odd": .*default export must be a function/);
+  });
+});
+
+// Plugin tour steps (Plugin API 1.1.0, ADR-0010, #178).
+describe("registerWebPlugins: tour steps", () => {
+  const step = { id: "reload", target: "example-reload", title: "Another proverb", body: "Click ANOTHER." };
+
+  it("hands on a plugin's step, namespaced by its plugin, with its one widget for Add it now", () => {
+    const entry: WebPluginEntry = (api) => {
+      api.registerWidget(widget("example-proverb"));
+      api.registerTourStep(step);
+    };
+    const { load, tourSteps, log } = setup();
+    expect(load([{ name: "@acme/example", id: "example", entry }])).toEqual(["@acme/example"]);
+    expect(tourSteps).toEqual([
+      { id: "example.reload", target: "example-reload", title: "Another proverb", body: "Click ANOTHER.", widget: "example-proverb", pluginId: "example" },
+    ]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("keeps a plugin's steps in the order it registered them", () => {
+    const entry: WebPluginEntry = (api) => {
+      api.registerTourStep({ ...step, id: "b" });
+      api.registerWidget(widget("example-proverb"));
+      api.registerTourStep({ ...step, id: "a" });
+    };
+    const { load, tourSteps } = setup();
+    load([{ name: "x", id: "example", entry }]);
+    expect(tourSteps.map((s) => s.id)).toEqual(["example.b", "example.a"]);
+  });
+
+  it("offers no Add it now when the plugin has several widgets, since it can't tell which holds the target", () => {
+    const entry: WebPluginEntry = (api) => {
+      api.registerWidget(widget("one"));
+      api.registerWidget(widget("two"));
+      api.registerTourStep(step);
+    };
+    const { load, tourSteps } = setup();
+    load([{ name: "x", id: "x", entry }]);
+    expect(tourSteps).toHaveLength(1);
+    expect(tourSteps[0].widget).toBeUndefined();
+  });
+
+  it("ignores any widget or pluginId the plugin passes itself", () => {
+    const entry: WebPluginEntry = (api) => {
+      api.registerWidget(widget("mine"));
+      api.registerTourStep({ ...step, widget: "chart", pluginId: "spoofed", needsLlmProvider: true } as never);
+    };
+    const { load, tourSteps } = setup();
+    load([{ name: "x", id: "x", entry }]);
+    expect(tourSteps[0]).toEqual({ ...step, id: "x.reload", widget: "mine", pluginId: "x" });
+  });
+
+  it.each([
+    ["a step with no widget of the plugin's own to point into", (api: Parameters<WebPluginEntry>[0]) => api.registerTourStep(step), /needs a widget/],
+    [
+      "a repeated step id",
+      (api: Parameters<WebPluginEntry>[0]) => {
+        api.registerWidget(widget("w"));
+        api.registerTourStep(step);
+        api.registerTourStep(step);
+      },
+      /Tour step "reload" is already registered/,
+    ],
+    [
+      "a step missing its title",
+      (api: Parameters<WebPluginEntry>[0]) => {
+        api.registerWidget(widget("w"));
+        api.registerTourStep({ ...step, title: "" });
+      },
+      /title/,
+    ],
+  ])("fails the plugin, keeping none of its widgets or steps, for %s", (_name, entry, message) => {
+    const { load, tourSteps, registry, log } = setup();
+    expect(load([{ name: "bad", id: "bad", entry }])).toEqual([]);
+    expect(tourSteps).toEqual([]);
+    expect(registry.get("w")).toBeUndefined();
+    expect(log.mock.calls[0][0]).toMatch(message);
   });
 });

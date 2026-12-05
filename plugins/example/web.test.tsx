@@ -8,7 +8,38 @@
 // way, with no `useEffect`/`fetch` lifecycle to drive.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ProverbPanel } from "./web.js";
+import type { PluginTourStep, WebPluginApi } from "@openterminal/plugin-api";
+import registerExampleWidgets, { ProverbPanel } from "./web.js";
+
+// Plugin tour steps (Plugin API 1.1.0, #178).
+describe("the example web entry's tour step", () => {
+  function register() {
+    const steps: PluginTourStep[] = [];
+    const widgets: string[] = [];
+    const api: WebPluginApi = {
+      pluginId: "example",
+      routePath: (path) => `/api/plugins/example${path}`,
+      registerWidget: (def) => widgets.push(def.type),
+      registerTourStep: (step) => steps.push(step),
+    };
+    registerExampleWidgets(api);
+    return { steps, widgets };
+  }
+
+  it("registers one step, alongside its one widget", () => {
+    const { steps, widgets } = register();
+    expect(widgets).toEqual(["example-proverb"]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].title).not.toBe("");
+  });
+
+  it("points it at a data-tour id inside the widget, whatever state the widget is in", () => {
+    const [step] = register().steps;
+    for (const state of [{ status: "loading" }, { status: "error", message: "x" }] as const) {
+      expect(renderToStaticMarkup(<ProverbPanel state={state} onReload={() => {}} />)).toContain(`data-tour="${step.target}"`);
+    }
+  });
+});
 
 describe("ProverbPanel", () => {
   it("renders a loading state dimmed", () => {

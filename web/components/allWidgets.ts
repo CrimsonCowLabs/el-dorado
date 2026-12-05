@@ -1,5 +1,5 @@
 // Registers every widget: the core's built-ins first, then each configured plugin's (ADR-0008,
-// #145). Imported for its side effect by every module that reads the widget registry
+// #145), and each plugin's Tour steps (#178). Imported for its side effect by every module that reads the widget registry
 // (Workspace, Sidebar, Terminal), so all widgets are in place before any of them render.
 //
 // generated/webPlugins.ts is written at build time by scripts/generate-plugin-entries.mjs
@@ -9,6 +9,12 @@
 import "./builtinWidgets";
 import { webPlugins } from "../generated/webPlugins";
 import { registerWebPlugins } from "../lib/pluginLoader";
+import { registerPluginTourStep } from "../lib/pluginTourSteps";
 import { getWidget, registerWidget } from "../lib/widgetRegistry";
 
-registerWebPlugins(webPlugins, { registerWidget, getWidget, log: (line) => console.error(line) });
+registerWebPlugins(webPlugins, {
+  registerWidget,
+  getWidget,
+  registerTourStep: registerPluginTourStep,
+  log: (line) => console.error(line),
+});

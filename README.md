@@ -279,6 +279,14 @@ export default function register(api) {
 ```
 
 - **`./web`** default-exports `(api) => void`. `api.registerWidget(def)` adds a widget to the add-widget menu after the built-ins. `api.routePath("/x")` returns `/api/plugins/<id>/x`, which the web app proxies to your router with the API key attached.
+- **Tour steps** (Plugin API 1.1.0). A web entry adds a step to the Tour with `api.registerTourStep({ id, target, title, body })`. `target` is a `data-tour="…"` id on an element inside one of your own widgets, so the plugin must also register a widget; `id` must be unique within the plugin. Plugin steps run after the built-in AI chat step and before the closing TopBar step, in the order they were registered. When the target isn't on screen, the step shows as a centered card, and if your plugin has exactly one widget the card offers **Add it now**, which adds it and then points at it. A switched-off plugin's steps are skipped. Enabling a plugin doesn't start the Tour; instead the TopBar's `?` shows a small dot until the user takes the Tour again. The example plugin registers one step, pointing at its widget's ANOTHER button.
+
+```tsx
+export default function register(api) {
+  api.registerWidget({ type: "foo-table", /* ... */ component: FooTable }); // renders <table data-tour="foo-table-rows">
+  api.registerTourStep({ id: "rows", target: "foo-table-rows", title: "Foo", body: "Each row is a foo." });
+}
+```
 
 Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.1.0**; plugins that declare `"pluginApi": 1` (built for 1.0 or 1.1) load. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
 
