@@ -23,6 +23,8 @@ function fakeApi(opts = {}) {
   const routers = [];
   /** @type {{ baseUrl: string; path: string }[]} */
   const hostedCalls = [];
+  /** The options each hostedApiClient call was given. @type {unknown[]} */
+  const clientOptions = [];
   /** @type {import("@openterminal/plugin-api").PluginSettingDefinition[]} */
   const settings = [];
   const values = opts.settings ?? {};
@@ -31,6 +33,7 @@ function fakeApi(opts = {}) {
     tools,
     routers,
     hostedCalls,
+    clientOptions,
     settings,
     values,
     api: {
@@ -44,12 +47,18 @@ function fakeApi(opts = {}) {
         if (!declared) throw new Error(`undeclared setting ${key}`);
         return values[key] ?? /** @type {string | undefined} */ (declared.default);
       },
-      hostedApiClient: (/** @type {string} */ baseUrl) => ({
-        get: async (/** @type {string} */ path) => {
-          hostedCalls.push({ baseUrl, path });
-          return hostedGet(path);
-        },
-      }),
+      hostedApiClient: (
+        /** @type {string} */ baseUrl,
+        /** @type {import("@openterminal/plugin-api").HostedApiClientOptions | undefined} */ options
+      ) => {
+        clientOptions.push(options);
+        return {
+          get: async (/** @type {string} */ path) => {
+            hostedCalls.push({ baseUrl, path });
+            return hostedGet(path);
+          },
+        };
+      },
     },
   };
 }
@@ -119,6 +128,12 @@ describe("example plugin server entry", () => {
   });
 
   describe("GET /proverb (ADR-0008, #146: proxied through the plugin's hosted-API client)", () => {
+    it("declares the hosted stub's /status as its client's statusPath (Plugin API 1.1.0, #180)", () => {
+      const { api, clientOptions } = fakeApi();
+      registerExamplePlugin(api);
+      expect(clientOptions).toEqual([{ statusPath: "/status" }]);
+    });
+
     it("forwards the topic query to the hosted client and returns its data as status ok", async () => {
       const { api, routers, hostedCalls } = fakeApi({
         hostedGet: () => ({ ok: true, data: { topic: "crowd", proverb: "buy the rumour", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }),

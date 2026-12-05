@@ -439,3 +439,45 @@ describe("Plugin Settings", () => {
     expect(() => p.api().registerSetting(TOPIC as any)).toThrow(/while the plugin loads/);
   });
 });
+
+describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
+  const BASE = "https://hosted.example.invalid";
+  const entryDeclaring = (...statusPaths: unknown[]) => {
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    const entry: ServerPluginEntry = (api) => {
+      given = api;
+      for (const statusPath of statusPaths) api.hostedApiClient(BASE, { statusPath } as { statusPath: string });
+    };
+    return { entry: async () => ({ default: entry }), api: () => given! };
+  };
+
+  it("is reported on the loaded plugin with its client's base URL; a plugin without one has none", async () => {
+    const { load } = setup({
+      paid: { pkg: manifest("paid"), entry: entryDeclaring("/status").entry },
+      free: { pkg: manifest("free"), entry: entryDeclaring().entry },
+    });
+    const { loaded } = await load(["paid", "free"]);
+    expect(loaded.find((p) => p.id === "paid")?.statusProbe).toEqual({ baseUrl: BASE, statusPath: "/status" });
+    expect(loaded.find((p) => p.id === "free")).not.toHaveProperty("statusProbe");
+  });
+
+  it("fails a plugin whose statusPath isn't a path, or that declares two", async () => {
+    for (const [paths, message] of [
+      [["status"], /statusPath must be a path starting with "\/"/],
+      [[42], /statusPath must be a path/],
+      [["/a", "/b"], /only one statusPath/],
+    ] as const) {
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: entryDeclaring(...paths).entry } });
+      expect((await load(["a"])).loaded).toEqual([]);
+      expect(log.mock.calls[0][0]).toMatch(message);
+    }
+  });
+
+  it("refuses a statusPath declared after the entry has finished, though a plain client still works", async () => {
+    const p = entryDeclaring();
+    const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+    await load(["a"]);
+    expect(() => p.api().hostedApiClient(BASE, { statusPath: "/status" })).toThrow(/while the plugin loads/);
+    expect(() => p.api().hostedApiClient(BASE)).not.toThrow();
+  });
+});

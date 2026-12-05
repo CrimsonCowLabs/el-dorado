@@ -6,11 +6,13 @@ import AdvancedSettings from "./AdvancedSettings";
 import PluginSettings from "./PluginSettings";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
-import { apiGet, apiPut } from "../../lib/api";
+import { apiGet, apiPost, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
 import { useConnectionTest } from "../../lib/useConnectionTest";
 import {
   buildPluginsUpdate,
+  hasPluginStatus,
+  pluginCheckPath,
   PLUGIN_SETTINGS_QUERY_KEY,
   PLUGINS_PATH,
   type PluginSettingsDraft,
@@ -61,6 +63,15 @@ export default function SettingsModal() {
     queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
     enabled: open,
     staleTime: 0,
+    // A paid Plugin's status changes as its widgets' proxied calls come back (#180), so while
+    // one is listed and the modal is open, the list is refreshed every few seconds.
+    refetchInterval: (query) => (query.state.data && hasPluginStatus(query.state.data.plugins) ? 5000 : false),
+  });
+
+  // Check (#180): asks one Plugin's hosted API for its status again; the answer is the new list.
+  const check = useMutation({
+    mutationFn: (id: string) => apiPost<PluginsResponse>(pluginCheckPath(id), {}),
+    onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),
   });
 
   const save = useMutation({
@@ -86,6 +97,7 @@ export default function SettingsModal() {
   // Each opening starts from what's saved, with no leftover edits, save error or test result.
   const resetSave = save.reset;
   const resetConnectionTest = connectionTest.reset;
+  const resetCheck = check.reset;
   useEffect(() => {
     if (!open) return;
     setDraft({});
@@ -93,12 +105,13 @@ export default function SettingsModal() {
     setPluginSettingsDraft({});
     resetSave();
     resetConnectionTest();
+    resetCheck();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen, resetSave, resetConnectionTest]);
+  }, [open, setOpen, resetSave, resetConnectionTest, resetCheck]);
 
   if (!open) return null;
 
@@ -160,8 +173,11 @@ export default function SettingsModal() {
                 licenseKey={data ? licenseKeySetting(data.settings) : undefined}
                 licenseKeyDraft={draft[LICENSE_KEY_SETTING]}
                 onLicenseKeyChange={(value) => onChange(LICENSE_KEY_SETTING, value)}
+                onCheck={(id) => check.mutate(id)}
+                checking={check.isPending ? check.variables : null}
               />
             )}
+            {check.error && <div className="down mt-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
           </div>
           <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
             <span className="flex-1 dim">

@@ -3,7 +3,9 @@ import {
   buildPluginsUpdate,
   describePluginSource,
   disabledPluginIds,
+  hasPluginStatus,
   isPluginOnInForm,
+  pluginCheckPath,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
   type PluginSettingView,
@@ -116,5 +118,16 @@ describe("describePluginSource", () => {
 describe("disabledPluginIds", () => {
   it("is the ids of the plugins switched off", () => {
     expect(disabledPluginIds([plugin("a", true), plugin("b", false), plugin("c", false, "env")])).toEqual(new Set(["b", "c"]));
+  });
+});
+
+describe("a paid plugin's status (#180)", () => {
+  it("is checked at /api/settings/plugins/<id>/check", () => {
+    expect(pluginCheckPath("example")).toBe("/api/settings/plugins/example/check");
+  });
+
+  it("is kept fresh only while some plugin has one", () => {
+    expect(hasPluginStatus([plugin("a", true)])).toBe(false);
+    expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), status: "not-checked" }])).toBe(true);
   });
 });

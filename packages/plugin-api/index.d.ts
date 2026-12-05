@@ -4,7 +4,8 @@
 // package without any import cycle.
 //
 // Plugin API 1.1.0 adds Plugin Settings (registerSetting/getSetting) to the server entry and
-// Tour steps (registerTourStep) to the web entry.
+// Tour steps (registerTourStep) to the web entry, and an optional `statusPath` to the server
+// entry's hosted-API client.
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -80,6 +81,19 @@ export interface HostedApiClient {
   get<T = unknown>(path: string): Promise<HostedApiResult<T>>;
 }
 
+/** Options for `ServerPluginApi.hostedApiClient` (Plugin API 1.1.0). */
+export interface HostedApiClientOptions {
+  /**
+   * A path on the hosted API, starting with "/", that answers whether the License Key covers
+   * this plugin: 2xx for yes, 401/403 for no. When a plugin declares one, Settings › Plugins
+   * shows its status (active, not included in your license, unreachable, not checked yet),
+   * updated by every call this client makes, and a **Check** button that calls this path
+   * through the proxy, bypassing the cache. The core only displays the hosted API's answer.
+   * At most one per plugin.
+   */
+  statusPath?: string;
+}
+
 /** The kinds of field a Plugin Setting can be (Plugin API 1.1.0). */
 export type PluginSettingType = "text" | "secret" | "select" | "boolean";
 
@@ -129,9 +143,11 @@ export interface ServerPluginApi {
   registerRouter(router: PluginRouter): void;
   /**
    * Builds a `HostedApiClient` for calling this plugin's hosted API at `baseUrl` (ADR-0008,
-   * #146). See `HostedApiClient` above for what it does and doesn't do.
+   * #146). See `HostedApiClient` above for what it does and doesn't do. A paid plugin may
+   * pass a `statusPath` (Plugin API 1.1.0) for Settings › Plugins to show and check its
+   * status; call it while the entry runs. A second `statusPath` fails the plugin.
    */
-  hostedApiClient(baseUrl: string): HostedApiClient;
+  hostedApiClient(baseUrl: string, options?: HostedApiClientOptions): HostedApiClient;
   /**
    * Declares a Plugin Setting (Plugin API 1.1.0). Call it while the entry runs, before it
    * returns. A bad definition, a repeated key or the reserved key `enabled` fails the plugin.

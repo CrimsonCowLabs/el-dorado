@@ -172,3 +172,44 @@ describe("PluginSettings", () => {
     expect(render([plugin("example", true)])).toMatch(/next time the page loads/);
   });
 });
+
+describe("PluginSettings: a paid plugin's status (#180)", () => {
+  const paid = (status: NonNullable<PluginView["status"]>): PluginView => ({ ...plugin("paid", true), status });
+  const renderChecking = (plugins: PluginView[], checking: string | null) =>
+    renderToStaticMarkup(
+      <PluginSettings
+        plugins={plugins}
+        draft={{}}
+        onToggle={() => {}}
+        settingsDraft={{}}
+        onSettingChange={() => {}}
+        onLicenseKeyChange={() => {}}
+        onCheck={() => {}}
+        checking={checking}
+      />
+    );
+
+  it("shows what the hosted API last said, in words", () => {
+    expect(block(render([paid("active")]), "paid")).toMatch(/Status:.*active/);
+    expect(block(render([paid("not-included")]), "paid")).toContain("not included in your license");
+    expect(block(render([paid("unreachable")]), "paid")).toContain("unreachable");
+    expect(block(render([paid("not-checked")]), "paid")).toContain("not checked yet");
+    expect(block(render([paid("missing-key")]), "paid")).toContain("no License Key set");
+  });
+
+  it("offers a Check button that doesn't submit the form", () => {
+    const html = block(render([paid("not-checked")]), "paid");
+    expect(html).toMatch(/<button type="button"[^>]*>Check<\/button>/);
+  });
+
+  it("shows the Check under way, and disables it, while it runs", () => {
+    const html = block(renderChecking([paid("not-checked")], "paid"), "paid");
+    expect(html).toMatch(/<button type="button"[^>]*disabled=""[^>]*>Checking…<\/button>/);
+  });
+
+  it("shows no status row for a plugin without a statusPath", () => {
+    const html = block(render([plugin("free", true)]), "free");
+    expect(html).not.toContain("Status:");
+    expect(html).not.toContain("Check");
+  });
+});

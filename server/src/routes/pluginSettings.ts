@@ -4,6 +4,12 @@
 //   GET /api/settings/plugins  -> { plugins: PluginView[] }
 //   PUT /api/settings/plugins  { "<id>": { "enabled"?: true | false, "<key>"?: value | null }, ... }
 //                              -> { plugins: PluginView[] }
+//   POST /api/settings/plugins/:id/check -> { plugins: PluginView[] }
+//
+// A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) is listed with its
+// `status`, as its hosted API last answered through the proxy (see hostedApiStatus in
+// plugins/hostedApiClient.ts). Check calls that path through the proxy, bypassing the cache, and
+// answers with the list. A Plugin without one has no `status`, and Check answers 404 for it.
 //
 // Each Plugin's own Settings (Plugin API 1.1.0, #177) are listed under it and saved beside
 // `enabled`, by key: a string for a text, secret or select ("" or null clears the stored
@@ -21,6 +27,7 @@
 import express, { Router, type Express } from "express";
 import { requireApiKey } from "../auth.js";
 import { resolvePluginEnabled, setPluginEnabled, setStoredPluginSetting, type SettingSource } from "../config.js";
+import { checkHostedApiStatus, hostedApiStatus, type HostedApiStatus } from "../plugins/hostedApiClient.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { acceptPluginSettingValue, resolveDeclaredPluginSetting, type PluginSetting } from "../plugins/settings.js";
 import { secretView } from "./settings.js";
@@ -53,6 +60,8 @@ export interface PluginView {
   editable: boolean;
   /** The Settings its server entry declared, in order (#177). */
   settings: PluginSettingView[];
+  /** What its hosted API last said, only when it declared a `statusPath` (#180). */
+  status?: HostedApiStatus;
 }
 
 type Change = { id: string; enabled: boolean } | { id: string; key: string; value: string };
@@ -81,6 +90,7 @@ function view(plugin: LoadedPlugin): PluginView {
     source,
     editable: source !== "env",
     settings: plugin.settings.map((s) => settingView(plugin.id, s)),
+    ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
   };
 }
 
@@ -150,6 +160,13 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[]): Router {
       if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
       else setStoredPluginSetting(change.id, change.key, change.value);
     }
+    res.json(list());
+  });
+  router.post("/:id/check", async (req, res) => {
+    const plugin = plugins.find((p) => p.id === req.params.id);
+    if (!plugin?.statusProbe) return res.status(404).json({ error: `${req.params.id} has no status to check.` });
+    const { baseUrl, statusPath } = plugin.statusProbe;
+    await checkHostedApiStatus(plugin.id, baseUrl, statusPath);
     res.json(list());
   });
   return router;

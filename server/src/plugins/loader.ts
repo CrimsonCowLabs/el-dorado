@@ -12,10 +12,12 @@
 // and its AI tools are left out of the tool list, so switching it needs no restart.
 //
 // Plugin API 1.1.0 (#177) adds registerSetting/getSetting: a plugin declares its own Settings
-// while its entry runs (see settings.ts), and Settings › Plugins draws and saves them.
+// while its entry runs (see settings.ts), and Settings › Plugins draws and saves them. It also
+// lets a hosted-API client declare a statusPath (#180), which Settings › Plugins shows and checks.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
+  type HostedApiClientOptions,
   type PluginAiTool,
   type PluginRouter,
   type PluginSettingDefinition,
@@ -49,6 +51,15 @@ export interface LoadedPlugin {
   enabledByDefault: boolean;
   /** The Plugin Settings its server entry declared (Plugin API 1.1.0, #177), in order. */
   settings: PluginSetting[];
+  /** Where its hosted API answers whether the License Key covers it, when its server entry
+   * declared a `statusPath` (Plugin API 1.1.0, #180); Settings › Plugins shows and checks it. */
+  statusProbe?: StatusProbe;
+}
+
+/** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */
+export interface StatusProbe {
+  baseUrl: string;
+  statusPath: string;
 }
 
 export interface LoadServerPluginsResult {
@@ -63,6 +74,7 @@ interface Staged {
   tools: AiTool[];
   router: PluginRouter | null;
   settings: PluginSetting[];
+  statusProbe?: StatusProbe;
 }
 
 async function runEntry(mod: unknown, id: string): Promise<Staged> {
@@ -84,7 +96,20 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
     },
     // ADR-0008/#146: the real cache-and-purge-and-classify client, scoped to this plugin's
     // own id so a 401/403 from one plugin's hosted API never purges another plugin's cache.
-    hostedApiClient: (baseUrl: string) => createHostedApiClient(id, baseUrl),
+    // Plugin API 1.1.0 (#180) adds an optional statusPath, declared while the entry runs like a
+    // Setting, so Settings › Plugins knows from start-up which plugins have a status.
+    hostedApiClient(baseUrl: string, options?: HostedApiClientOptions) {
+      if (options?.statusPath !== undefined) {
+        const { statusPath } = options;
+        if (!loading) throw new Error("a statusPath must be declared while the plugin loads, before its entry returns");
+        if (typeof statusPath !== "string" || !statusPath.startsWith("/")) {
+          throw new Error('statusPath must be a path starting with "/"');
+        }
+        if (staged.statusProbe) throw new Error("a plugin can declare only one statusPath");
+        staged.statusProbe = { baseUrl, statusPath };
+      }
+      return createHostedApiClient(id, baseUrl);
+    },
     // Plugin API 1.1.0 (#177). Settings are declared while the entry runs, so the list Settings
     // › Plugins draws is fixed once the server is up; values are read fresh on every call.
     registerSetting(definition: PluginSettingDefinition) {
@@ -177,6 +202,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       plugin.settings = staged.settings;
+      if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
       for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);
       for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
       if (staged.router) {

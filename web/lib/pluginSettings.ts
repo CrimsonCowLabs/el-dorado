@@ -42,7 +42,37 @@ export type PluginView = {
   editable: boolean;
   /** The Settings it declared, in order (#177). */
   settings: PluginSettingView[];
+  /** What its hosted API last said about the License Key, only for a Plugin that declared a
+   * `statusPath` (Plugin API 1.1.0, #180). */
+  status?: PluginStatus;
 };
+
+/** A paid Plugin's status as its hosted API reported it (see hostedApiStatus on the server). */
+export type PluginStatus = "active" | "not-included" | "unreachable" | "rate-limited" | "missing-key" | "not-checked";
+
+const PLUGIN_STATUS_LABELS: Record<PluginStatus, string> = {
+  active: "active",
+  "not-included": "not included in your license",
+  unreachable: "unreachable",
+  "rate-limited": "rate limited, try again later",
+  "missing-key": "no License Key set",
+  "not-checked": "not checked yet",
+};
+
+/** A Plugin's status in words. The core only repeats the hosted API's answer. */
+export function describePluginStatus(status: PluginStatus): string {
+  return PLUGIN_STATUS_LABELS[status];
+}
+
+/** Where the Check button asks a Plugin's hosted API for its status again. */
+export function pluginCheckPath(id: string): string {
+  return `${PLUGINS_PATH}/${encodeURIComponent(id)}/check`;
+}
+
+/** Whether any listed Plugin shows a status, which the Settings modal then keeps fresh. */
+export function hasPluginStatus(plugins: PluginView[]): boolean {
+  return plugins.some((p) => p.status !== undefined);
+}
 
 export type PluginsResponse = { plugins: PluginView[] };
 

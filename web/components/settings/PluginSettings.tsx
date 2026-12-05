@@ -3,6 +3,7 @@
 import SettingField from "./SettingField";
 import {
   describePluginSource,
+  describePluginStatus,
   isPluginOnInForm,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
@@ -26,6 +27,10 @@ type Props = {
   /** Its unsaved edit, kept in the core Settings draft and saved with PUT /api/settings. */
   licenseKeyDraft?: string | null;
   onLicenseKeyChange: (value: string | null | undefined) => void;
+  /** Asks a paid Plugin's hosted API for its status again (#180). */
+  onCheck?: (id: string) => void;
+  /** The id of the Plugin whose Check is under way, if any. */
+  checking?: string | null;
 };
 
 /**
@@ -40,6 +45,9 @@ type Props = {
  * account, never one per Plugin; the hosted API decides what it unlocks. With no Plugins
  * installed it has nothing to unlock, so it's left out, unless one is already set and might
  * want clearing.
+ *
+ * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) shows its status as its
+ * hosted API last answered, and a Check button that asks again. The core decides nothing here.
  */
 export default function PluginSettings({
   plugins,
@@ -50,6 +58,8 @@ export default function PluginSettings({
   licenseKey,
   licenseKeyDraft,
   onLicenseKeyChange,
+  onCheck,
+  checking = null,
 }: Props) {
   // `.secret` is always true for the License Key; checking it narrows the view to one with `set`.
   const showLicenseKey = licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
@@ -89,6 +99,22 @@ export default function PluginSettings({
                   </label>
                 </div>
                 <div className="dim text-[10px]">{describePluginSource(plugin)}</div>
+                {plugin.status && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      <span className="dim">Status: </span>
+                      {describePluginStatus(plugin.status)}
+                    </span>
+                    <button
+                      type="button"
+                      className="term-btn"
+                      disabled={checking === plugin.id}
+                      onClick={() => onCheck?.(plugin.id)}
+                    >
+                      {checking === plugin.id ? "Checking…" : "Check"}
+                    </button>
+                  </div>
+                )}
                 {plugin.settings.length > 0 && (
                   <div className="flex flex-col gap-3 pl-3 pt-1" aria-labelledby={`plugin-${plugin.id}-heading`} role="group">
                     {plugin.settings.map((setting) => (

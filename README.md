@@ -255,7 +255,7 @@ A paid plugin's premium features call its hosted API with your **License Key**, 
 
 ### Try the example plugin
 
-`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build. Its **Proverb topic** setting, under its heading in Settings › Plugins, picks the topic when you don't ask for one; change it and the next proverb follows it, with no restart. `OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC=risk` overrides it.
+`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build. Its **Proverb topic** setting, under its heading in Settings › Plugins, picks the topic when you don't ask for one; change it and the next proverb follows it, with no restart. `OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC=risk` overrides it. Its widget's proverbs come from a stand-in hosted API (`plugins/example/hostedApiStub.js`; run `node plugins/example/hostedApiStub.js` for the env vars that point the plugin at it), and the plugin declares that stub's `/status` as its `statusPath`, so its heading in Settings › Plugins shows a status and a **Check** button.
 
 ### Writing a plugin
 
@@ -277,6 +277,15 @@ A plugin's `package.json` declares an id and the Plugin API major version it tar
 export default function register(api) {
   api.registerSetting({ key: "region", label: "Region", type: "select", options: ["us", "eu"], default: "us" });
   api.registerAiTool({ def: { /* ... */ }, run: async () => ({ region: api.getSetting("region") }) });
+}
+```
+
+- **Hosted API and `statusPath`.** `api.hostedApiClient(baseUrl)` returns a client whose `get(path)` calls your hosted API at `baseUrl + path` with the License Key attached as a bearer token. The key never reaches the browser. A 2xx is cached for a few hours, every cached path of your plugin is purged as soon as the hosted API answers 401 or 403, and `get` never throws: it returns `{ ok: true, data, deprecated }` or `{ ok: false, reason, deprecated }`, where `reason` is `"missing-key"`, `"invalid-key"`, `"rate-limited"` or `"unreachable"`. A paid plugin can also declare a **`statusPath`** (Plugin API 1.1.0) while its entry runs: `api.hostedApiClient(baseUrl, { statusPath: "/status" })`. That path should answer 2xx when the License Key covers your plugin and 401 or 403 when it doesn't. Settings › Plugins then shows the plugin's status as your hosted API reported it: **active** (2xx), **not included in your license** (401/403), **unreachable** (no answer, a timeout or an error), **not checked yet**, or **no License Key set**. Every call your client makes updates it, and a **Check** button calls `statusPath` through the proxy, never from the cache, so a plugin bought after a "not included" answer shows active on the next Check. The status is kept in memory, so it is "not checked yet" again after a restart or once the key is replaced. The core only shows what your hosted API said and decides nothing about entitlement. A plugin can declare one `statusPath`; a path that doesn't start with `/` fails the plugin. Plugins without one show no status.
+
+```js
+export default function register(api) {
+  const hosted = api.hostedApiClient("https://api.foo.example", { statusPath: "/status" });
+  api.registerRouter(express.Router().get("/data", async (_req, res) => res.json(await hosted.get("/data"))));
 }
 ```
 

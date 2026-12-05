@@ -19,14 +19,32 @@ import { pickProverb } from "./proverbs.js";
  * on purpose, as the "valid key" half of the demonstration. */
 export const DEMO_HOSTED_TOKEN = "demo-hosted-token";
 
+/** How the stub's /status answers the demo token: 200, 403, or never (a timeout). */
+/** @typedef {"ok" | "not-included" | "timeout"} StubStatusMode */
+
 /**
  * Builds the stub's Express app. `simulate` query params on /proverb let a caller force a
  * particular response for testing/demo without a real failure condition:
  *   ?simulate=rate-limited -> 429, regardless of the bearer token
  *   ?simulate=deprecated   -> otherwise-normal response with a Deprecation header set
+ *
+ * GET /status is the example plugin's `statusPath` (Plugin API 1.1.0, #180). It answers 401 to
+ * any token but DEMO_HOSTED_TOKEN, and to that one as `statusMode()` says: 200, 403 (the
+ * account's license doesn't include this plugin) or no answer at all (a timeout).
+ *
+ * @param {{ statusMode?: () => StubStatusMode }} [options]
  */
-export function createHostedApiStub() {
+export function createHostedApiStub({ statusMode = () => "ok" } = {}) {
   const app = express();
+  app.get("/status", (req, res) => {
+    if (req.get("authorization") !== `Bearer ${DEMO_HOSTED_TOKEN}`) {
+      return res.status(401).json({ error: "invalid or missing license key" });
+    }
+    const mode = statusMode();
+    if (mode === "timeout") return; // never answers; the caller's own timeout gives up
+    if (mode === "not-included") return res.status(403).json({ error: "not included in this license" });
+    res.json({ status: "active" });
+  });
   app.get("/proverb", (req, res) => {
     if (req.query.simulate === "deprecated") res.set("Deprecation", "true");
     if (req.query.simulate === "rate-limited") return res.status(429).json({ error: "rate limited" });
@@ -48,11 +66,25 @@ export function createHostedApiStub() {
  * default with no setup at all).
  */
 export function startHostedApiStub() {
-  const server = createHostedApiStub().listen(0);
+  /** @type {StubStatusMode} */
+  let mode = "ok";
+  const server = createHostedApiStub({ statusMode: () => mode }).listen(0);
   return new Promise((resolve) => {
     server.once("listening", () => {
       const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
-      resolve({ baseUrl: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(() => r(undefined))) });
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}`,
+        /** Switches how /status answers the demo token from now on. @param {StubStatusMode} next */
+        setStatus: (next) => {
+          mode = next;
+        },
+        close: () =>
+          new Promise((r) => {
+            // A /status left hanging in "timeout" mode would otherwise hold close() open.
+            server.closeAllConnections();
+            server.close(() => r(undefined));
+          }),
+      });
     });
   });
 }
