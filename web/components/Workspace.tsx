@@ -8,6 +8,7 @@ import { normalizeSymbol } from "../lib/symbol";
 import { useTerminal, type WidgetInstance } from "../store/terminal";
 import "./allWidgets";
 import { getWidget } from "../lib/widgetRegistry";
+import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { widgetTarget } from "../lib/tour";
 import WidgetBody, { widgetTitle } from "./WidgetBody";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
@@ -67,6 +68,7 @@ export default function Workspace() {
   const removeWidget = useTerminal((s) => s.removeWidget);
   const toggleLinked = useTerminal((s) => s.toggleLinked);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
+  const disabledPlugins = useDisabledPlugins((s) => s.disabled);
 
   return (
     <Grid
@@ -113,7 +115,7 @@ export default function Workspace() {
               </div>
               <div className="flex-1 overflow-auto min-h-0">
                 <WidgetErrorBoundary name={widgetTitle(w.type)}>
-                  <WidgetBody widget={w} />
+                  <WidgetBody widget={w} disabledPlugins={disabledPlugins} />
                 </WidgetErrorBoundary>
               </div>
             </div>

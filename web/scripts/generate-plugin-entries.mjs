@@ -48,7 +48,12 @@ function writeIfChanged(/** @type {string} */ file, /** @type {string} */ conten
  */
 export function generateWebPlugins({ configPath, outDir, fromDir, log }) {
   const { plugins } = readPluginsConfig(configPath);
-  const plan = planPlugins(plugins, (name) => readInstalledPackageJson(name, fromDir));
+  // Every listed plugin is compiled in, switched on or off: whether it is enabled is decided
+  // at runtime (ADR-0010), so the web build ignores each entry's `enabled` default.
+  const plan = planPlugins(
+    plugins.map((p) => p.name),
+    (name) => readInstalledPackageJson(name, fromDir)
+  );
   for (const { message } of plan.skipped) log(message);
   const withWeb = plan.accepted.filter((p) => p.hasWeb);
 

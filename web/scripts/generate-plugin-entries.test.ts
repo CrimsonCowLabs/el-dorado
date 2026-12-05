@@ -57,6 +57,17 @@ describe("generateWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  // ADR-0010: switching a plugin on or off happens at runtime, so one that starts off is
+  // still compiled in, ready to be switched on without a rebuild.
+  it("compiles in a plugin whose config entry starts it switched off", () => {
+    installPackage("off", { openterminal: { id: "off", pluginApi: 1 }, exports: { "./web": "./web.js" } });
+    const { module, log } = run({ plugins: [{ name: "off", enabled: false }] });
+
+    expect(module).toContain('import entry0 from "off/web";');
+    expect(module).toContain('{ name: "off", id: "off", entry: entry0 },');
+    expect(log).not.toHaveBeenCalled();
+  });
+
   it("skips a plugin built for another pluginApi major with one log line, leaving it out of the bundle", () => {
     installPackage("future", { openterminal: { id: "future", pluginApi: 2 }, exports: { "./web": "./web.js" } });
     installPackage("ok", { openterminal: { id: "ok", pluginApi: 1 }, exports: { "./web": "./web.js" } });

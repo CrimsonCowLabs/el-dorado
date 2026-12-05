@@ -1,5 +1,6 @@
 "use client";
 
+import { pluginWidgetState, type DisabledPlugins } from "../lib/pluginAvailability";
 import { getWidget } from "../lib/widgetRegistry";
 import type { WidgetInstance } from "../store/terminal";
 
@@ -15,13 +16,26 @@ export function widgetTitle(type: string): string {
  * it was saved with (a plugin dropped from the build, #145), so an unregistered type gets
  * a placeholder naming it instead of crashing the grid. The panel's own remove button
  * still works, so the user can clear it out.
+ *
+ * A switched-off Plugin's widget (ADR-0010, #176) keeps its panel but shows a placeholder
+ * instead of running, and so does one whose Plugin isn't known to be on yet, so it never
+ * calls a route that may answer 404.
  */
-export default function WidgetBody({ widget }: { widget: WidgetInstance }) {
+export default function WidgetBody({ widget, disabledPlugins }: { widget: WidgetInstance; disabledPlugins: DisabledPlugins }) {
   const def = getWidget(widget.type);
   if (!def) {
     return (
       <div className="p-2 dim">
         {UNKNOWN_TITLE}: no widget type &quot;{widget.type}&quot; is registered. Remove this panel with ✕.
+      </div>
+    );
+  }
+  const availability = pluginWidgetState(def, disabledPlugins);
+  if (availability === "pending") return null;
+  if (availability === "disabled") {
+    return (
+      <div className="p-2 dim">
+        This add-on is disabled. Turn it on in Settings › Plugins and reload, or remove this panel with ✕.
       </div>
     );
   }

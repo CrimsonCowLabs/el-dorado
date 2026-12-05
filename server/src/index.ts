@@ -23,6 +23,7 @@ import { openPriceBarStore } from "./priceBarStore.js";
 import { setPriceBarStore } from "./priceHistory.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
+import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
 
 // Stored Settings (ADR-0010) live in terminal.db's settings table. Attached before any
@@ -128,8 +129,12 @@ app.use("/api/images", requireApiKey, imagesRouter);
 // (after the built-ins) and its router, mounted at /api/plugins/<id> behind requireApiKey.
 // Loaded before listen() so the first chat request already sees every plugin tool. With no
 // plugins configured this registers and mounts nothing; a bad plugin is skipped with one
-// log line instead of stopping the server.
-mountPluginRoutes(app, (await loadConfiguredServerPlugins()).router);
+// log line instead of stopping the server. Every listed plugin is loaded, and each request
+// is gated on its plugin.<id>.enabled Setting (ADR-0010, #176): Settings › Plugins switches
+// one off or on at /api/settings/plugins, with no restart.
+const plugins = await loadConfiguredServerPlugins();
+mountPluginRoutes(app, plugins.router);
+mountPluginSettingsRoutes(app, plugins.loaded);
 
 // Unauthenticated, like /api/status: which commit is running (#164), so a container that
 // was restarted but not rebuilt shows up as a stale SHA.

@@ -43,6 +43,15 @@ describe("registerWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  // So the workspace can tell which widgets belong to a switched-off Plugin (ADR-0010, #176).
+  it("records which plugin each of its widgets belongs to, even if the plugin claims another", () => {
+    const entry: WebPluginEntry = (api) => api.registerWidget({ ...widget("example-proverb"), pluginId: "spoofed" } as never);
+    const { registry, load } = setup();
+    load([{ name: "@acme/example", id: "example", entry }]);
+    expect(registry.get("example-proverb")?.pluginId).toBe("example");
+    expect(registry.get("chart")?.pluginId).toBeUndefined();
+  });
+
   it("skips a plugin whose entry throws, with one log line, keeping nothing it registered, and loads the next", () => {
     const throws: WebPluginEntry = (api) => {
       api.registerWidget(widget("half"));

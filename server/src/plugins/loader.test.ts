@@ -1,8 +1,10 @@
 import express, { Router } from "express";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerPluginEntry } from "@openterminal/plugin-api";
-import { createAiToolRegistry } from "../llm/toolRegistry.js";
+import type { PluginConfigEntry } from "@openterminal/plugin-api/loader";
+import { setPluginEnabled, setSettingsStore } from "../config.js";
+import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
 
@@ -30,9 +32,10 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
     if (!entry) throw new Error(`no entry for ${name}`);
     return entry();
   });
-  const load = (names: string[]) =>
+  // A plain name is a plugins config entry that starts switched on, as in the config file.
+  const load = (entries: Array<string | PluginConfigEntry>) =>
     loadServerPlugins({
-      pluginNames: names,
+      plugins: entries.map((e) => (typeof e === "string" ? { name: e, enabled: true } : e)),
       readPackageJson: (name) => packages[name]?.pkg ?? null,
       importServerEntry,
       toolRegistry,
@@ -77,7 +80,7 @@ describe("loadServerPlugins", () => {
     const { toolRegistry, log, load } = setup({ "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) } });
     const result = await load(["@acme/hello"]);
 
-    expect(result.loaded).toEqual(["@acme/hello"]);
+    expect(result.loaded.map((p) => p.name)).toEqual(["@acme/hello"]);
     expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote", "hello_tool"]);
     expect(await toolRegistry.get("hello_tool")!.run({})).toEqual({ from: "hello_tool" });
     expect(log).not.toHaveBeenCalled();
@@ -111,7 +114,7 @@ describe("loadServerPlugins", () => {
       '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.0.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("future");
-    expect(result.loaded).toEqual(["ok"]);
+    expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
     expect(toolRegistry.get("hello_tool")).toBeUndefined();
     expect(toolRegistry.get("ok_tool")).toBeDefined();
   });
@@ -168,7 +171,7 @@ describe("loadServerPlugins", () => {
       b: { pkg: manifest("b"), entry: async () => ({ default: (api: any) => api.registerAiTool(tool("shared")) }) },
     });
     const result = await load(["a", "b"]);
-    expect(result.loaded).toEqual(["a"]);
+    expect(result.loaded.map((p) => p.name)).toEqual(["a"]);
     expect(await toolRegistry.get("shared")!.run({})).toEqual({ from: "shared" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toMatch(/"b": .*AI tool "shared" is already registered/);
@@ -180,7 +183,7 @@ describe("loadServerPlugins", () => {
       api.registerRouter(Router());
     };
     const { log, load } = setup({ twice: { pkg: manifest("twice"), entry: async () => ({ default: twice }) } });
-    expect((await load(["twice"])).loaded).toEqual([]);
+    expect((await load(["twice"])).loaded.map((p) => p.name)).toEqual([]);
     expect(log.mock.calls[0][0]).toMatch(/only one router/);
   });
 
@@ -188,7 +191,7 @@ describe("loadServerPlugins", () => {
     const { importServerEntry, log, load } = setup({
       webby: { pkg: { openterminal: { id: "webby", pluginApi: 1 }, exports: { "./web": "./web.js" } } },
     });
-    expect((await load(["webby"])).loaded).toEqual(["webby"]);
+    expect((await load(["webby"])).loaded.map((p) => p.name)).toEqual(["webby"]);
     expect(importServerEntry).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
   });
@@ -201,11 +204,77 @@ describe("loadServerPlugins", () => {
     };
     const { load } = setup({ licensed: { pkg: manifest("licensed"), entry: async () => ({ default: usesHostedClient }) } });
     const result = await load(["licensed"]);
-    expect(result.loaded).toEqual(["licensed"]);
+    expect(result.loaded.map((p) => p.name)).toEqual(["licensed"]);
     // No real licensing decision happens here (ADR-0008: the loader/registry stays generic) --
     // this only proves the real hosted-API client (server/src/plugins/hostedApiClient.ts,
     // tested on its own in hostedApiClient.test.ts) is actually reachable through the api
     // object a plugin's entry is handed, not a stub.
     expect(seen).toEqual([{ ok: false, reason: "missing-key", deprecated: false }]);
+  });
+
+  it("reports each loaded plugin's id and its config default for being switched on", async () => {
+    const { load } = setup({
+      "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) },
+      webby: { pkg: { openterminal: { id: "webby", pluginApi: 1 }, exports: { "./web": "./web.js" } } },
+    });
+    const result = await load(["@acme/hello", { name: "webby", enabled: false }]);
+    expect(result.loaded).toEqual([
+      { name: "@acme/hello", id: "hello", enabledByDefault: true },
+      { name: "webby", id: "webby", enabledByDefault: false },
+    ]);
+  });
+});
+
+// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (#176): every listed plugin
+// is loaded, and each request is gated on its plugin.<id>.enabled Setting.
+describe("a switched-off plugin", () => {
+  afterEach(() => setSettingsStore(null));
+
+  function memoryStore() {
+    const values = new Map<string, string>();
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+  }
+
+  it("answers 404 on its route and isn't offered to the AI, and switches back on, all without reloading", async () => {
+    memoryStore();
+    const { toolRegistry, load } = setup({ "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) } });
+    const { router } = await load(["@acme/hello"]);
+
+    setPluginEnabled("hello", false);
+    expect((await get(router!, "/api/plugins/hello/hello")).status).toBe(404);
+    expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote"]);
+    expect(await executeToolCall(toolRegistry, { name: "hello_tool", arguments: {} })).toEqual({
+      ok: false,
+      error: 'tool "hello_tool" is switched off',
+    });
+
+    setPluginEnabled("hello", true);
+    expect((await get(router!, "/api/plugins/hello/hello")).status).toBe(200);
+    expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote", "hello_tool"]);
+  });
+
+  it("starts switched off when its config entry says enabled: false, yet is still loaded", async () => {
+    const { toolRegistry, load } = setup({ "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) } });
+    const { router, loaded } = await load([{ name: "@acme/hello", enabled: false }]);
+    expect(loaded.map((p) => p.name)).toEqual(["@acme/hello"]);
+    expect((await get(router!, "/api/plugins/hello/hello")).status).toBe(404);
+    expect(toolRegistry.get("hello_tool")).toBeDefined();
+    expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote"]);
+  });
+
+  it("doesn't affect another plugin", async () => {
+    memoryStore();
+    const other: ServerPluginEntry = (api) => {
+      const router = Router();
+      router.get("/hi", (_req, res) => void res.json({ ok: true }));
+      api.registerRouter(router);
+    };
+    const { load } = setup({
+      "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) },
+      other: { pkg: manifest("other"), entry: async () => ({ default: other }) },
+    });
+    const { router } = await load(["@acme/hello", "other"]);
+    setPluginEnabled("hello", false);
+    expect((await get(router!, "/api/plugins/other/hi")).status).toBe(200);
   });
 });

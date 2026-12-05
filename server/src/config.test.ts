@@ -7,6 +7,10 @@ import {
   isMarkerName,
   listSettings,
   openSettingsStore,
+  pluginSettingEnvVar,
+  pluginSettingName,
+  resolvePluginEnabled,
+  setPluginEnabled,
   resolveSetting,
   SETTINGS_TABLE_SQL,
   setSettingsStore,
@@ -158,5 +162,54 @@ describe("Markers", () => {
     setSettingsStore(null);
     expect(getMarker("setup.completedAt")).toBeUndefined();
     expect(() => setMarker("setup.completedAt")).toThrow(/no Settings store/);
+  });
+});
+
+// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (#176).
+describe("plugin enabled Setting (plugin.<id>.enabled)", () => {
+  it("follows the plugins config default when nothing is stored", () => {
+    expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
+    expect(resolvePluginEnabled("example", false)).toEqual({ enabled: false, source: "default" });
+  });
+
+  it("a stored value overrides the config default, either way", () => {
+    setPluginEnabled("example", false);
+    expect(resolvePluginEnabled("example", true)).toEqual({ enabled: false, source: "stored" });
+    setPluginEnabled("example", true);
+    expect(resolvePluginEnabled("example", false)).toEqual({ enabled: true, source: "stored" });
+  });
+
+  it("is stored under plugin.<id>.enabled, beside the core Settings", () => {
+    setPluginEnabled("example", false);
+    expect(sqlite.prepare("SELECT value FROM settings WHERE name = ?").get("plugin.example.enabled")).toEqual({ value: "false" });
+  });
+
+  it("is per plugin", () => {
+    setPluginEnabled("one", false);
+    expect(resolvePluginEnabled("two", true)).toEqual({ enabled: true, source: "default" });
+  });
+
+  it("OPENTERMINAL_PLUGIN_<ID>_ENABLED wins over a stored value, like any Setting's env var", () => {
+    setPluginEnabled("my-plugin", true);
+    process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "false";
+    expect(resolvePluginEnabled("my-plugin", true)).toEqual({ enabled: false, source: "env" });
+    process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "1";
+    expect(resolvePluginEnabled("my-plugin", false)).toEqual({ enabled: true, source: "env" });
+  });
+
+  it("ignores an env value that isn't a yes or no", () => {
+    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED = "maybe";
+    expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
+  });
+
+  it("names a Plugin Setting's store key and env var the way Plugin Settings will (#177)", () => {
+    expect(pluginSettingName("my-plugin", "enabled")).toBe("plugin.my-plugin.enabled");
+    expect(pluginSettingEnvVar("my-plugin", "apiRegion")).toBe("OPENTERMINAL_PLUGIN_MY_PLUGIN_APIREGION");
+  });
+
+  it("can't be changed without a Settings store", () => {
+    setSettingsStore(null);
+    expect(() => setPluginEnabled("example", false)).toThrow(/no Settings store/);
+    expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
   });
 });

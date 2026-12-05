@@ -10,6 +10,9 @@ import SetupWizard from "./setup/SetupWizard";
 import Tour from "./tour/Tour";
 import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
+import { apiGet } from "../lib/api";
+import { loadDisabledPlugins, offeredWidgets, useDisabledPlugins } from "../lib/pluginAvailability";
+import type { PluginsResponse } from "../lib/pluginSettings";
 import { SETUP_MARKER, shouldShowSetupWizard } from "../lib/setupWizard";
 import { useMarker } from "../lib/useMarker";
 import "./allWidgets";
@@ -22,6 +25,14 @@ export default function Terminal() {
   // While the Setup Wizard covers the workspace, its shortcuts would act out of sight. While
   // the Tour runs, they would change the workspace behind it, which only Add it now may do.
   const setupWizardOpen = shouldShowSetupWizard(useMarker(SETUP_MARKER).completedAt);
+  const disabledPlugins = useDisabledPlugins((s) => s.disabled);
+  const setDisabledPlugins = useDisabledPlugins((s) => s.setDisabled);
+
+  // Which Plugins are switched off is read once per page load (ADR-0010, #176), so a change
+  // saved in Settings › Plugins reaches the workspace on the next load.
+  useEffect(() => {
+    void loadDisabledPlugins(listWidgets(), apiGet<PluginsResponse>).then(setDisabledPlugins);
+  }, [setDisabledPlugins]);
 
   useEffect(() => {
     if (setupWizardOpen || tourOpen) return;
@@ -34,7 +45,7 @@ export default function Terminal() {
       if (e.altKey) {
         // Alt+<key> shortcuts come from the registry so the handler and the ⌥ hints
         // in the add-widget menu can't drift apart.
-        const def = listWidgets().find((d) => d.shortcut === e.key);
+        const def = offeredWidgets(listWidgets(), disabledPlugins).find((d) => d.shortcut === e.key);
         if (def) {
           e.preventDefault();
           addWidget(def.type);
@@ -43,7 +54,7 @@ export default function Terminal() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setCommandOpen, addWidget, setupWizardOpen, tourOpen]);
+  }, [setCommandOpen, addWidget, setupWizardOpen, tourOpen, disabledPlugins]);
 
   return (
     <div className="flex flex-col h-screen">

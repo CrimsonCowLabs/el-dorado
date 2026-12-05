@@ -23,15 +23,49 @@ registerWidget({
 describe("WidgetBody", () => {
   it("renders the registered component for a known type, passing the instance", () => {
     const widget: WidgetInstance = { id: "w-probe", type: "test-widget-body-probe", linked: false };
-    expect(renderToStaticMarkup(<WidgetBody widget={widget} />)).toContain("probe for w-probe");
+    expect(renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set()} />)).toContain("probe for w-probe");
     expect(widgetTitle(widget.type)).toBe("Probe");
   });
 
   it("renders an unknown-widget placeholder naming the type instead of throwing", () => {
     const widget: WidgetInstance = { id: "w-gone", type: "removed-plugin-widget", linked: true };
-    const html = renderToStaticMarkup(<WidgetBody widget={widget} />);
+    const html = renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set()} />);
     expect(html).toContain("Unknown widget");
     expect(html).toContain("removed-plugin-widget");
     expect(widgetTitle(widget.type)).toBe("Unknown widget");
+  });
+});
+
+// ADR-0010, #176: a switched-off Plugin's widget already in the workspace keeps its panel
+// (title, remove button, Tour target) but shows a placeholder instead of running.
+registerWidget({
+  type: "test-widget-body-plugin-probe",
+  title: "Plugin probe",
+  menuLabel: "PLUGIN PROBE",
+  component: () => <span>plugin probe running</span>,
+  symbolAware: false,
+  defaultSize: { w: 4, h: 4 },
+  pluginId: "probe",
+});
+
+describe("WidgetBody for a Plugin's widget", () => {
+  const widget: WidgetInstance = { id: "w-plugin", type: "test-widget-body-plugin-probe", linked: false };
+
+  it("runs it while its plugin is switched on", () => {
+    expect(renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set(["other"])} />)).toContain("plugin probe running");
+  });
+
+  it("shows the disabled placeholder, not the widget, while its plugin is switched off", () => {
+    const html = renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set(["probe"])} />);
+    expect(html).not.toContain("plugin probe running");
+    expect(html).toContain("This add-on is disabled");
+    expect(html).toContain("Settings › Plugins");
+    expect(widgetTitle(widget.type)).toBe("Plugin probe");
+  });
+
+  it("doesn't run it before the page knows whether its plugin is on", () => {
+    const html = renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={undefined} />);
+    expect(html).not.toContain("plugin probe running");
+    expect(html).not.toContain("This add-on is disabled");
   });
 });

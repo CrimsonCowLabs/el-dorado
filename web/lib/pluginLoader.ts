@@ -47,7 +47,7 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
         pluginId: plugin.id,
         routePath: (path) => `${PLUGIN_ROUTE_PREFIX}/${plugin.id}${path.startsWith("/") ? path : `/${path}`}`,
         registerWidget: (def: PluginWidgetDefinition) => {
-          staged.push(def);
+          staged.push({ ...def, pluginId: plugin.id });
         },
       };
       plugin.entry(api);

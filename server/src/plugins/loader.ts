@@ -6,15 +6,20 @@
 // A bad plugin never takes the server down: one that isn't installed, targets another
 // pluginApi major, throws while loading or registering, or collides with an existing tool
 // name is skipped with exactly one log line, and none of its registrations land.
+//
+// Every listed plugin is loaded, switched on or off (ADR-0010, #176), and gated on its
+// plugin.<id>.enabled Setting on every request: a switched-off plugin's router answers 404
+// and its AI tools are left out of the tool list, so switching it needs no restart.
 import { Router, type RequestHandler } from "express";
 import { PLUGIN_ROUTE_PREFIX, type PluginAiTool, type PluginRouter, type ServerPluginApi } from "@openterminal/plugin-api";
-import { planPlugins } from "@openterminal/plugin-api/loader";
+import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/loader";
+import { resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
 
 export interface LoadServerPluginsOptions {
-  /** Package names from the plugins config, in load order. */
-  pluginNames: readonly string[];
+  /** The plugins config's entries, in load order. */
+  plugins: readonly PluginConfigEntry[];
   /** The installed package's parsed package.json, or null if it isn't installed. */
   readPackageJson: (name: string) => unknown;
   /** Imports the package's "./server" entry module. */
@@ -24,11 +29,21 @@ export interface LoadServerPluginsOptions {
   log: (line: string) => void;
 }
 
+/** A plugin that loaded, whether or not it is switched on. */
+export interface LoadedPlugin {
+  /** npm package name. */
+  name: string;
+  /** Its manifest id: its routes live under /api/plugins/<id>, its Settings under plugin.<id>. */
+  id: string;
+  /** Its plugins config entry's `enabled`, which a stored or env Setting overrides. */
+  enabledByDefault: boolean;
+}
+
 export interface LoadServerPluginsResult {
   /** Every loaded plugin's router under its id, or null when no plugin registered one. */
   router: Router | null;
-  /** Package names of the plugins that loaded, in load order. */
-  loaded: string[];
+  /** The plugins that loaded, in load order. */
+  loaded: LoadedPlugin[];
 }
 
 /** What one plugin's entry asked for, held back until the whole entry has run successfully. */
@@ -74,28 +89,51 @@ function oneLine(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/\s*\n\s*/g, " ");
 }
 
+/** Whether a loaded plugin is switched on right now, read fresh on every call. */
+export function isPluginEnabled(plugin: LoadedPlugin): boolean {
+  return resolvePluginEnabled(plugin.id, plugin.enabledByDefault).enabled;
+}
+
+/**
+ * Lets a request through to a switched-on plugin's router. For a switched-off one it leaves
+ * the plugins router altogether, so the request ends in the same 404 as a path no plugin
+ * serves.
+ */
+function onlyWhileEnabled(plugin: LoadedPlugin): RequestHandler {
+  return (_req, _res, next) => (isPluginEnabled(plugin) ? next() : next("router"));
+}
+
 export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise<LoadServerPluginsResult> {
-  const plan = planPlugins(opts.pluginNames, opts.readPackageJson);
+  const enabledByDefault = new Map(opts.plugins.map((p) => [p.name, p.enabled]));
+  const plan = planPlugins(
+    opts.plugins.map((p) => p.name),
+    opts.readPackageJson
+  );
   for (const { message } of plan.skipped) opts.log(message);
 
   const parent = Router();
   let mounted = false;
-  const loaded: string[] = [];
+  const loaded: LoadedPlugin[] = [];
 
-  for (const plugin of plan.accepted) {
-    if (!plugin.hasServer) {
-      loaded.push(plugin.name);
+  for (const accepted of plan.accepted) {
+    const plugin: LoadedPlugin = {
+      name: accepted.name,
+      id: accepted.id,
+      enabledByDefault: enabledByDefault.get(accepted.name) ?? true,
+    };
+    if (!accepted.hasServer) {
+      loaded.push(plugin);
       continue;
     }
     try {
       const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id);
       assertNoToolClash(opts.toolRegistry, staged.tools);
-      for (const tool of staged.tools) opts.toolRegistry.register(tool);
+      for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
       if (staged.router) {
-        parent.use(`/${plugin.id}`, staged.router as RequestHandler);
+        parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);
         mounted = true;
       }
-      loaded.push(plugin.name);
+      loaded.push(plugin);
     } catch (err) {
       opts.log(`[plugins] Skipping plugin "${plugin.name}": its server entry failed: ${oneLine(err)}`);
     }

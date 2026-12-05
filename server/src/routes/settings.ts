@@ -6,8 +6,9 @@
 //        -> ConnectionTestResult (see llm/connectionTest.ts and parseConnectionTest below)
 //
 // The setup tier (the main section and the Setup Wizard) and the advanced tier (Settings ›
-// Advanced, #173) are served here (ADR-0010, "What the UI can change"); the Plugins section
-// (#176) widens SERVED_TIERS when it lands. Each Setting reports its tier, and the UI picks
+// Advanced, #173) are served here (ADR-0010, "What the UI can change"). Switching a Plugin on
+// or off has its own API (routes/pluginSettings.ts, #176); the License Key field in
+// Settings › Plugins (#179) widens SERVED_TIERS. Each Setting reports its tier, and the UI picks
 // the section that shows it by that tier. Env-only settings are not Settings at all, so
 // they can never appear or be written.
 //

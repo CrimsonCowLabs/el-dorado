@@ -24,13 +24,13 @@ export function pluginsConfigPath(): string {
 export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsResult> {
   const { plugins } = readPluginsConfig(pluginsConfigPath());
   const result = await loadServerPlugins({
-    pluginNames: plugins,
+    plugins,
     readPackageJson: (name) => readInstalledPackageJson(name, here),
     importServerEntry: (name) => import(`${name}/server`),
     // Importing aiTools.js registers the built-ins first, so plugin tools always come after them.
     toolRegistry: aiToolRegistry,
     log: (line) => console.warn(line),
   });
-  if (result.loaded.length > 0) console.log(`[plugins] Loaded ${result.loaded.join(", ")}`);
+  if (result.loaded.length > 0) console.log(`[plugins] Loaded ${result.loaded.map((p) => p.name).join(", ")}`);
   return result;
 }

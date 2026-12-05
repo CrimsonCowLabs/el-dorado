@@ -45,6 +45,18 @@ describe("createAiToolRegistry", () => {
     registry.definitions().push(def("injected"));
     expect(registry.definitions().map((d) => d.name)).toEqual(["a"]);
   });
+
+  // A switched-off Plugin's tools (ADR-0010, #176): asked on every call, so a change applies
+  // to the next chat request.
+  it("leaves out a tool whose enabled check says no, asking again each time", () => {
+    const registry = createAiToolRegistry();
+    let on = false;
+    registry.register(tool("a"));
+    registry.register({ ...tool("b"), enabled: () => on });
+    expect(registry.definitions().map((d) => d.name)).toEqual(["a"]);
+    on = true;
+    expect(registry.definitions().map((d) => d.name)).toEqual(["a", "b"]);
+  });
 });
 
 describe("executeToolCall", () => {
@@ -69,6 +81,17 @@ describe("executeToolCall", () => {
       ok: false,
       error: 'unknown tool "delete_everything"',
     });
+  });
+
+  it("refuses a switched-off tool without running it", async () => {
+    const registry = createAiToolRegistry();
+    const run = vi.fn();
+    registry.register({ ...tool("plugin_tool", run), enabled: () => false });
+    await expect(executeToolCall(registry, { name: "plugin_tool", arguments: {} })).resolves.toEqual({
+      ok: false,
+      error: 'tool "plugin_tool" is switched off',
+    });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("turns a runner that throws into an error result instead of rejecting", async () => {

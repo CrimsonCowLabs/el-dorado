@@ -249,9 +249,11 @@ A plugin is an npm package that adds widgets, AI tools and API routes without to
 
 The list is empty by default, and with no plugins the app behaves exactly as it does without the feature. The API server reads the list at start-up. The web app reads it at build time, because Next.js compiles the UI ahead of time: `npm run dev` and `npm run build` regenerate `web/generated/webPlugins.ts` first (it's gitignored), so **restart `dev` or rebuild after changing the list**. Set `OPENTERMINAL_CONFIG` to read the config from another path.
 
+A listed plugin can be switched off and on without a restart in **Settings › Plugins** ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)). A switched-off plugin's routes answer 404 and the AI assistant isn't offered its tools from the next request; its widgets leave the add-widget menu, and any already in the workspace show a "this add-on is disabled" placeholder, from the next page load. A plain package name in the list starts the plugin switched on; an entry like `{ "name": "@openterminal/plugin-example", "enabled": false }` starts it switched off. What you choose in Settings overrides the list, and an `OPENTERMINAL_PLUGIN_<ID>_ENABLED=true|false` env var (e.g. `OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED`) overrides both.
+
 ### Try the example plugin
 
-`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Set the list back to `[]` to disable it.
+`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build.
 
 ### Writing a plugin
 

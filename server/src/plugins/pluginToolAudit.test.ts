@@ -45,7 +45,7 @@ function anthropicReply(body: unknown) {
 describe("a plugin AI tool called by the assistant", () => {
   it("is offered to the model, runs, and is recorded in the Audit Log as a tool_call", async () => {
     await loadServerPlugins({
-      pluginNames: ["proverbs"],
+      plugins: [{ name: "proverbs", enabled: true }],
       readPackageJson: () => ({ openterminal: { id: "proverbs", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
       importServerEntry: async () => ({ default: proverbPlugin }),
       toolRegistry: aiToolRegistry,

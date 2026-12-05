@@ -1,8 +1,16 @@
 // Types for loader.js: the core's plugin config and version check. Plugins don't need these.
 
+/** One `plugins` entry, normalised: a plain package name in the config means `enabled: true`. */
+export interface PluginConfigEntry {
+  /** The npm package name. */
+  name: string;
+  /** Whether the plugin starts switched on. A stored `plugin.<id>.enabled` Setting overrides it (ADR-0010). */
+  enabled: boolean;
+}
+
 export interface PluginsConfig {
-  /** npm package names, in load order. */
-  plugins: string[];
+  /** The configured plugins, in load order. */
+  plugins: PluginConfigEntry[];
 }
 
 export type ManifestCheck = { ok: true; id: string } | { ok: false; message: string };

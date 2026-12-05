@@ -24,11 +24,45 @@ describe("parsePluginsConfig", () => {
     expect(parsePluginsConfig("{}", "openterminal.config.json")).toEqual({ plugins: [] });
   });
 
-  it("returns the listed package names in order", () => {
+  it("returns the listed package names in order, each enabled by default", () => {
     const text = JSON.stringify({ plugins: ["@openterminal/plugin-example", "openterminal-plugin-foo"] });
     expect(parsePluginsConfig(text, "x.json")).toEqual({
-      plugins: ["@openterminal/plugin-example", "openterminal-plugin-foo"],
+      plugins: [
+        { name: "@openterminal/plugin-example", enabled: true },
+        { name: "openterminal-plugin-foo", enabled: true },
+      ],
     });
+  });
+
+  // ADR-0010: a plain name is enabled by default, as a listed plugin always was.
+  it("accepts { name, enabled } entries alongside plain names", () => {
+    const text = JSON.stringify({ plugins: ["a", { name: "b", enabled: false }, { name: "c", enabled: true }, { name: "d" }] });
+    expect(parsePluginsConfig(text, "x.json")).toEqual({
+      plugins: [
+        { name: "a", enabled: true },
+        { name: "b", enabled: false },
+        { name: "c", enabled: true },
+        { name: "d", enabled: true },
+      ],
+    });
+  });
+
+  it("throws on a malformed { name, enabled } entry", () => {
+    expect(() => parsePluginsConfig('{ "plugins": [{ "enabled": false }] }', "x.json")).toThrow(
+      /"plugins\[0\]\.name" must be an npm package name/
+    );
+    expect(() => parsePluginsConfig('{ "plugins": [{ "name": "a", "enabled": "no" }] }', "x.json")).toThrow(
+      /"plugins\[0\]\.enabled" must be true or false/
+    );
+    expect(() => parsePluginsConfig('{ "plugins": [{ "name": "a", "enable": false }] }', "x.json")).toThrow(
+      /"plugins\[0\]" has an unknown key "enable"/
+    );
+  });
+
+  it("throws on a package listed twice, whatever form each entry takes", () => {
+    expect(() => parsePluginsConfig('{ "plugins": ["a", { "name": "a", "enabled": false }] }', "x.json")).toThrow(
+      /"a" is listed more than once/
+    );
   });
 
   it("throws, naming the file, on JSON that doesn't parse", () => {
@@ -68,7 +102,7 @@ describe("readPluginsConfig", () => {
   it("reads and parses an existing file", () => {
     const file = join(dir, "openterminal.config.json");
     writeFileSync(file, JSON.stringify({ plugins: ["a"] }));
-    expect(readPluginsConfig(file)).toEqual({ plugins: ["a"] });
+    expect(readPluginsConfig(file)).toEqual({ plugins: [{ name: "a", enabled: true }] });
   });
 });
 

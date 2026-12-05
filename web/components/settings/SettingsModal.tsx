@@ -3,11 +3,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import PluginSettings from "./PluginSettings";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
 import { useConnectionTest } from "../../lib/useConnectionTest";
+import {
+  buildPluginsUpdate,
+  PLUGIN_SETTINGS_QUERY_KEY,
+  PLUGINS_PATH,
+  type PluginsDraft,
+  type PluginsResponse,
+  type PluginsUpdate,
+} from "../../lib/pluginSettings";
 import {
   buildSettingsUpdate,
   editDraft,
@@ -23,14 +32,16 @@ import { useTerminal } from "../../store/terminal";
  * only what changed with PUT /api/settings; the server applies it on the next request, so
  * there's nothing to restart. Its sections sit one after another in the body and share the
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
- * reuses), then AdvancedSettings (the advanced tier). Plugins (#176) is the next sibling;
- * buildSettingsUpdate must save its fields too.
+ * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
+ * switches Plugins on and off through GET/PUT /api/settings/plugins with its own draft. Save
+ * sends whichever of the two updates has changes.
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
   const setOpen = useTerminal((s) => s.setSettingsOpen);
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SettingsDraft>({});
+  const [pluginsDraft, setPluginsDraft] = useState<PluginsDraft>({});
 
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -39,10 +50,24 @@ export default function SettingsModal() {
     staleTime: 0,
   });
 
+  const plugins = useQuery({
+    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
+    queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
+    enabled: open,
+    staleTime: 0,
+  });
+
   const save = useMutation({
-    mutationFn: (update: Record<string, string | null>) => apiPut<SettingsResponse>("/api/settings", update),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, saved);
+    mutationFn: async (changes: { settings: Record<string, string | null>; plugins: PluginsUpdate }) => {
+      // Plugins first: if that fails, nothing is saved and the user can retry the lot.
+      if (Object.keys(changes.plugins).length > 0) {
+        queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, await apiPut<PluginsResponse>(PLUGINS_PATH, changes.plugins));
+      }
+      if (Object.keys(changes.settings).length > 0) {
+        queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", changes.settings));
+      }
+    },
+    onSuccess: () => {
       // The TopBar's AI indicator comes from /api/status.
       queryClient.invalidateQueries({ queryKey: ["status"] });
       setOpen(false);
@@ -57,6 +82,7 @@ export default function SettingsModal() {
   useEffect(() => {
     if (!open) return;
     setDraft({});
+    setPluginsDraft({});
     resetSave();
     resetConnectionTest();
     const onKey = (e: KeyboardEvent) => {
@@ -71,7 +97,8 @@ export default function SettingsModal() {
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
-  const dirty = Object.keys(update).length > 0;
+  const pluginsUpdate = plugins.data ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft) : {};
+  const dirty = Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0;
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
   const testWarning = connectionSaveWarning(connectionTest.result);
 
@@ -94,7 +121,7 @@ export default function SettingsModal() {
           className="flex flex-col flex-1 overflow-hidden"
           onSubmit={(e) => {
             e.preventDefault();
-            if (dirty) save.mutate(update);
+            if (dirty) save.mutate({ settings: update, plugins: pluginsUpdate });
           }}
         >
           <div className="p-3 overflow-auto flex-1">
@@ -109,6 +136,16 @@ export default function SettingsModal() {
                   connectionTest={<TestConnection test={connectionTest} />}
                 />
                 <AdvancedSettings settings={data.settings} draft={draft} onChange={onChange} />
+                {plugins.error && (
+                  <div className="down mt-4">Couldn&apos;t load plugins: {(plugins.error as Error).message}</div>
+                )}
+                {plugins.data && (
+                  <PluginSettings
+                    plugins={plugins.data.plugins}
+                    draft={pluginsDraft}
+                    onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
+                  />
+                )}
               </>
             )}
           </div>

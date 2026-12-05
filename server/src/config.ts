@@ -147,6 +147,65 @@ function requireStore(name: SettingName): SettingsStore {
   return store;
 }
 
+// Plugin Settings (ADR-0010, "Plugins: compiled in, switched on or off at runtime"). Unlike
+// the fixed SETTINGS above, their names depend on which Plugins are installed, so they get
+// their own small API rather than widening SettingName. Each is stored as
+// `plugin.<id>.<key>` in the same `settings` table (the dot keeps it apart from both the
+// env-var-style Setting names and the Markers), and resolves in the same order as a core
+// Setting: the env var OPENTERMINAL_PLUGIN_<ID>_<KEY>, then the stored value, then the
+// default. The one every Plugin has is `enabled` (#176); Plugin Settings a Plugin declares
+// itself (#177) use the same naming.
+
+/** Where a Plugin Setting is stored: `plugin.<id>.<key>`. */
+export function pluginSettingName(pluginId: string, key: string): string {
+  return `plugin.${pluginId}.${key}`;
+}
+
+/** The env var that overrides a Plugin Setting: OPENTERMINAL_PLUGIN_<ID>_<KEY>, upper-cased,
+ * with every character that isn't a letter or digit as `_`. */
+export function pluginSettingEnvVar(pluginId: string, key: string): string {
+  return `OPENTERMINAL_PLUGIN_${pluginId}_${key}`.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+}
+
+export interface ResolvedPluginEnabled {
+  enabled: boolean;
+  /** `default` is the plugins config entry's own `enabled` (true for a plain name). */
+  source: SettingSource;
+}
+
+const YES = new Set(["true", "1", "yes", "on"]);
+const NO = new Set(["false", "0", "no", "off"]);
+
+/** A yes/no value, or undefined for anything else (which then doesn't count as set). */
+function parseFlag(value: string | undefined): boolean | undefined {
+  const v = value?.trim().toLowerCase();
+  if (v === undefined) return undefined;
+  if (YES.has(v)) return true;
+  if (NO.has(v)) return false;
+  return undefined;
+}
+
+/**
+ * Whether a Plugin is switched on: OPENTERMINAL_PLUGIN_<ID>_ENABLED, else the stored
+ * `plugin.<id>.enabled`, else `enabledByDefault` from its plugins config entry. Read on every
+ * call and never cached, so the server can gate each request on it with no restart.
+ */
+export function resolvePluginEnabled(pluginId: string, enabledByDefault: boolean): ResolvedPluginEnabled {
+  const env = parseFlag(process.env[pluginSettingEnvVar(pluginId, "enabled")]);
+  if (env !== undefined) return { enabled: env, source: "env" };
+  const stored = parseFlag(store?.get(pluginSettingName(pluginId, "enabled")));
+  if (stored !== undefined) return { enabled: stored, source: "stored" };
+  return { enabled: enabledByDefault, source: "default" };
+}
+
+/** Stores whether a Plugin is switched on. It applies to the next request, unless its env
+ * var is set, which always wins. */
+export function setPluginEnabled(pluginId: string, enabled: boolean): void {
+  const name = pluginSettingName(pluginId, "enabled");
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  store.set(name, String(enabled));
+}
+
 // Markers (ADR-0010, "The Setup Wizard and how a first run is detected"): one-time,
 // server-side timestamps such as `setup.completedAt`, which records that the Setup Wizard
 // was finished or skipped. They share the `settings` table with stored Settings, but they

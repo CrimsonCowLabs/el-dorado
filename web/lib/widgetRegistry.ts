@@ -23,6 +23,9 @@ export type WidgetDefinition = {
   defaultSize: { w: number; h: number };
   /** Key that adds this widget together with Alt, shown as ⌥<key> in the menu. */
   shortcut?: string;
+  /** The Plugin it comes from, set by the plugin loader; none for a built-in. A switched-off
+   * Plugin's widgets leave the add-widget menu and show a placeholder (ADR-0010, #176). */
+  pluginId?: string;
 };
 
 export type WidgetRegistry = {

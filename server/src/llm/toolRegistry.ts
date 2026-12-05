@@ -19,13 +19,23 @@ export type AiToolRunner = (args: Record<string, unknown>) => Promise<unknown>;
 export interface AiTool {
   def: ToolDef;
   run: AiToolRunner;
+  /**
+   * Whether the tool is switched on right now; left out means always. Asked on every call,
+   * so a switched-off Plugin's tools (ADR-0010, #176) drop out of the next chat request
+   * with no restart. The plugin loader sets it; built-ins never do.
+   */
+  enabled?: () => boolean;
+}
+
+function isOn(tool: AiTool): boolean {
+  return tool.enabled?.() ?? true;
 }
 
 export interface AiToolRegistry {
   /** Adds a tool. Throws if its name is already taken, so a clash fails loudly at startup. */
   register(tool: AiTool): void;
   get(name: string): AiTool | undefined;
-  /** Every registered tool's definition, in registration order (the order the model sees them). */
+  /** Every switched-on tool's definition, in registration order (the order the model sees them). */
   definitions(): ToolDef[];
 }
 
@@ -46,7 +56,7 @@ export function createAiToolRegistry(): AiToolRegistry {
       return tools.get(name);
     },
     definitions() {
-      return [...tools.values()].map((t) => t.def);
+      return [...tools.values()].filter(isOn).map((t) => t.def);
     },
   };
 }
@@ -59,6 +69,8 @@ export async function executeToolCall(registry: AiToolRegistry, call: Pick<ToolC
   try {
     const tool = registry.get(call.name);
     if (!tool) return { ok: false, error: `unknown tool "${call.name}"` };
+    // The model was never offered it this turn, but may still name it (e.g. from history).
+    if (!isOn(tool)) return { ok: false, error: `tool "${call.name}" is switched off` };
     return await tool.run(call.arguments);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { PLUGIN_API_MAJOR, PLUGIN_API_VERSION } from "./index.js";
 
 /** @typedef {import("./loader.js").PluginsConfig} PluginsConfig */
+/** @typedef {import("./loader.js").PluginConfigEntry} PluginConfigEntry */
 /** @typedef {import("./loader.js").ManifestCheck} ManifestCheck */
 /** @typedef {import("./loader.js").PluginPlan} PluginPlan */
 
@@ -48,16 +49,48 @@ export function parsePluginsConfig(text, source) {
   const list = /** @type {{ plugins?: unknown }} */ (raw).plugins;
   if (list === undefined) return { plugins: [] };
   if (!Array.isArray(list)) throw new Error(`${source}: "plugins" must be an array of npm package names`);
-  /** @type {string[]} */
+  /** @type {PluginConfigEntry[]} */
   const plugins = [];
-  list.forEach((name, i) => {
-    if (typeof name !== "string" || !PACKAGE_NAME.test(name)) {
-      throw new Error(`${source}: "plugins[${i}]" must be an npm package name, got ${JSON.stringify(name)}`);
+  list.forEach((item, i) => {
+    const entry = parsePluginEntry(item, (field) => `${source}: "plugins[${i}]${field}"`);
+    if (plugins.some((p) => p.name === entry.name)) {
+      throw new Error(`${source}: "${entry.name}" is listed more than once in "plugins"`);
     }
-    if (plugins.includes(name)) throw new Error(`${source}: "${name}" is listed more than once in "plugins"`);
-    plugins.push(name);
+    plugins.push(entry);
   });
   return { plugins };
+}
+
+const KNOWN_ENTRY_KEYS = new Set(["name", "enabled"]);
+
+/**
+ * One `plugins` entry: a plain package name, enabled by default (how a listed plugin has
+ * always behaved), or `{ "name": "...", "enabled": false }` to start it switched off
+ * (ADR-0010). A stored `plugin.<id>.enabled` Setting overrides this default at runtime.
+ *
+ * @param {unknown} item
+ * @param {(field: string) => string} where names the entry, or one of its fields
+ * @returns {PluginConfigEntry}
+ */
+function parsePluginEntry(item, where) {
+  if (typeof item === "string") {
+    if (!PACKAGE_NAME.test(item)) throw new Error(`${where("")} must be an npm package name, got ${JSON.stringify(item)}`);
+    return { name: item, enabled: true };
+  }
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    throw new Error(`${where("")} must be an npm package name or { "name": ..., "enabled": ... }, got ${JSON.stringify(item)}`);
+  }
+  for (const key of Object.keys(item)) {
+    if (!KNOWN_ENTRY_KEYS.has(key)) throw new Error(`${where("")} has an unknown key "${key}" (expected "name" and "enabled")`);
+  }
+  const { name, enabled } = /** @type {{ name?: unknown; enabled?: unknown }} */ (item);
+  if (typeof name !== "string" || !PACKAGE_NAME.test(name)) {
+    throw new Error(`${where(".name")} must be an npm package name, got ${JSON.stringify(name)}`);
+  }
+  if (enabled !== undefined && typeof enabled !== "boolean") {
+    throw new Error(`${where(".enabled")} must be true or false, got ${JSON.stringify(enabled)}`);
+  }
+  return { name, enabled: enabled ?? true };
 }
 
 /**
