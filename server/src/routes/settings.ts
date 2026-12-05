@@ -5,12 +5,14 @@
 //   POST /api/settings/test-connection  { LLM_PROVIDER?, LLM_MODEL?, <provider key/base URL>? }
 //        -> ConnectionTestResult (see llm/connectionTest.ts and parseConnectionTest below)
 //
-// The setup tier (the main section and the Setup Wizard) and the advanced tier (Settings ›
-// Advanced, #173) are served here (ADR-0010, "What the UI can change"). Switching a Plugin on
-// or off has its own API (routes/pluginSettings.ts, #176); the License Key field in
-// Settings › Plugins (#179) widens SERVED_TIERS. Each Setting reports its tier, and the UI picks
-// the section that shows it by that tier. Env-only settings are not Settings at all, so
-// they can never appear or be written.
+// Every tier is served here (ADR-0010, "What the UI can change"): the setup tier (the main
+// section and the Setup Wizard), the advanced tier (Settings › Advanced, #173) and the plugins
+// tier, whose one core Setting is the License Key shown in Settings › Plugins (#179). Each
+// Setting reports its tier, and the UI picks the section that shows it by that tier (the Setup
+// Wizard shows only the setup tier's fields). Switching a Plugin on or off and a Plugin's own
+// Settings have their own API (routes/pluginSettings.ts, #176/#177), because they're named
+// after the Plugin rather than being one of the fixed core Settings. Env-only settings are
+// not Settings at all, so they can never appear or be written.
 //
 // Secrets are write-only: a read reports whether one is set, its last 4 characters and its
 // source, never the value. A PUT replaces only the Settings it names; "" or null clears a
@@ -38,7 +40,7 @@ import {
 } from "../llm/connectionTest.js";
 
 /** The tiers this API reads and writes. */
-const SERVED_TIERS: readonly SettingTier[] = ["setup", "advanced"];
+const SERVED_TIERS: readonly SettingTier[] = ["setup", "advanced", "plugins"];
 
 /** A secret shorter than this shows no characters at all, so last4 never gives most of it away. */
 const MIN_SECRET_LENGTH_FOR_LAST4 = 8;

@@ -21,6 +21,8 @@ import {
 import {
   buildSettingsUpdate,
   editDraft,
+  LICENSE_KEY_SETTING,
+  licenseKeySetting,
   SETTINGS_QUERY_KEY,
   type SettingsDraft,
   type SettingsResponse,
@@ -35,8 +37,9 @@ import { useTerminal } from "../../store/terminal";
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
  * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
  * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
- * /api/settings/plugins with its own drafts. Save sends whichever of the two updates has
- * changes.
+ * /api/settings/plugins with its own drafts. The License Key shown in PluginSettings (#179) is a
+ * core Setting, so it lives in the core draft and is saved with PUT /api/settings. Save sends
+ * whichever of the two updates has changes.
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -154,6 +157,9 @@ export default function SettingsModal() {
                 onSettingChange={(id, key, value) =>
                   setPluginSettingsDraft((d) => ({ ...d, [id]: { ...d[id], [key]: value } }))
                 }
+                licenseKey={data ? licenseKeySetting(data.settings) : undefined}
+                licenseKeyDraft={draft[LICENSE_KEY_SETTING]}
+                onLicenseKeyChange={(value) => onChange(LICENSE_KEY_SETTING, value)}
               />
             )}
           </div>

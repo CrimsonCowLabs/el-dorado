@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   advancedSettings,
   buildSettingsUpdate,
+  LICENSE_KEY_SETTING,
+  licenseKeySetting,
   describeSetting,
   editDraft,
   settingsFieldsFor,
@@ -96,6 +98,40 @@ describe("buildSettingsUpdate", () => {
       LLM_PROVIDER: "none",
       FALLBACK_LLM_PROVIDER: "groq",
     });
+  });
+});
+
+describe("the License Key (#179)", () => {
+  const licenseKey = (source: SettingView["source"], last4: string | null = "K9pQ"): SettingView => ({
+    ...secret(LICENSE_KEY_SETTING, last4, source),
+    tier: "plugins",
+  });
+  const settings = [plain("LLM_PROVIDER", "anthropic", "default"), secret("ANTHROPIC_API_KEY", null, "default")];
+
+  it("is saved, replaced or cleared whichever LLM Provider is chosen", () => {
+    const unset = [...settings, licenseKey("default", null)];
+    expect(buildSettingsUpdate(unset, { [LICENSE_KEY_SETTING]: " ot_live_key " })).toEqual({ [LICENSE_KEY_SETTING]: "ot_live_key" });
+    expect(buildSettingsUpdate(unset, { LLM_PROVIDER: "none", [LICENSE_KEY_SETTING]: "ot_live_key" })).toEqual({
+      LLM_PROVIDER: "none",
+      [LICENSE_KEY_SETTING]: "ot_live_key",
+    });
+    const stored = [...settings, licenseKey("stored")];
+    expect(buildSettingsUpdate(stored, { [LICENSE_KEY_SETTING]: "" })).toEqual({});
+    expect(buildSettingsUpdate(stored, { [LICENSE_KEY_SETTING]: null })).toEqual({ [LICENSE_KEY_SETTING]: null });
+  });
+
+  it("is never sent when set by environment", () => {
+    expect(buildSettingsUpdate([...settings, licenseKey("env")], { [LICENSE_KEY_SETTING]: "other" })).toEqual({});
+  });
+
+  it("is found among the Settings, and is neither a setup nor an Advanced field", () => {
+    const all = [...settings, licenseKey("stored")];
+    expect(licenseKeySetting(all)).toMatchObject({ name: LICENSE_KEY_SETTING, last4: "K9pQ" });
+    expect(licenseKeySetting(settings)).toBeUndefined();
+    expect(advancedSettings(all).map((s) => s.name)).not.toContain(LICENSE_KEY_SETTING);
+    for (const provider of ["anthropic", "ollama-cloud", "ollama", "groq", "none"]) {
+      expect(settingsFieldsFor(provider)).not.toContain(LICENSE_KEY_SETTING);
+    }
   });
 });
 

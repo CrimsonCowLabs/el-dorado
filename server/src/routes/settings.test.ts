@@ -95,7 +95,7 @@ describe("who can read and change Settings", () => {
 });
 
 describe("GET /api/settings", () => {
-  it("lists the setup and Advanced Settings, never plugin or env-only ones", async () => {
+  it("lists the setup, Advanced and License Key Settings, never env-only ones", async () => {
     const res = await call("GET");
     expect(res.status).toBe(200);
     expect(res.body.settings.map((s: { name: string }) => s.name).sort()).toEqual(
@@ -112,6 +112,7 @@ describe("GET /api/settings", () => {
         "GROQ_VISION_MODEL",
         "OLLAMA_MODEL",
         "OLLAMA_VISION_MODEL",
+        "OPENTERMINAL_LICENSE_KEY",
       ].sort()
     );
   });
@@ -259,11 +260,28 @@ describe("PUT /api/settings", () => {
     expect(res.text).not.toContain("sk-ant");
   });
 
-  it("refuses plugin-tier Settings and env-only names", async () => {
-    for (const name of ["OPENTERMINAL_LICENSE_KEY", "API_KEY", "DATA_DIR"]) {
+  it("refuses env-only names", async () => {
+    for (const name of ["API_KEY", "DATA_DIR", "OPENTERMINAL_CONFIG"]) {
       const res = await call("PUT", { [name]: "x" });
       expect(res.status, name).toBe(400);
     }
+  });
+
+  it("saves and clears the License Key (#179), shown only as set with its last 4 characters", async () => {
+    const res = await call("PUT", { OPENTERMINAL_LICENSE_KEY: "ot_live_license_key_K9pQ" });
+    expect(res.status).toBe(200);
+    expect(getSetting("OPENTERMINAL_LICENSE_KEY")).toBe("ot_live_license_key_K9pQ");
+    expect(byName(res.body).OPENTERMINAL_LICENSE_KEY).toEqual({
+      name: "OPENTERMINAL_LICENSE_KEY",
+      tier: "plugins",
+      source: "stored",
+      editable: true,
+      secret: true,
+      set: true,
+      last4: "K9pQ",
+    });
+    expect(res.text).not.toContain("ot_live_license_key");
+    expect((await call("PUT", { OPENTERMINAL_LICENSE_KEY: null })).status).toBe(200);
     expect(getSetting("OPENTERMINAL_LICENSE_KEY")).toBeUndefined();
   });
 

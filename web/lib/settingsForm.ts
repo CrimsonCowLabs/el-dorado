@@ -109,7 +109,22 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     placeholder: "https://api.anthropic.com",
     hint: "For a proxy or gateway in front of Anthropic's API. Blank uses Anthropic's own.",
   },
+  // Settings › Plugins (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
+  OPENTERMINAL_LICENSE_KEY: {
+    label: "License Key",
+    hint: "One key for every paid plugin on your account; buying another plugin doesn't change it. Free features never need it.",
+  },
 };
+
+/** The License Key (ADR-0010, "The License Key becomes a UI setting, one per account"): the
+ * one core Setting in the plugins tier, shown in Settings › Plugins and saved with PUT
+ * /api/settings like the rest. There is no per-plugin key. */
+export const LICENSE_KEY_SETTING = "OPENTERMINAL_LICENSE_KEY";
+
+/** The License Key as the server reports it, if it does. */
+export function licenseKeySetting(settings: SettingView[]): SettingView | undefined {
+  return settings.find((s) => s.name === LICENSE_KEY_SETTING);
+}
 
 /** Settings › Advanced's fields, in order: every Setting the server reports in the
  * `advanced` tier. Kept apart from settingsFieldsFor, which is all the Setup Wizard shows. */
@@ -172,13 +187,15 @@ export function editDraft(
 }
 
 /** The changes a save sends: only editable Settings shown for the chosen provider, or in
- * Settings › Advanced (shown whichever provider is chosen), whose draft differs from what's
- * stored. An edit to a field the provider hides isn't saved. */
+ * Settings › Advanced or the License Key in Settings › Plugins (both shown whichever provider
+ * is chosen), whose draft differs from what's stored. An edit to a field the provider hides
+ * isn't saved. */
 export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {
   const update: SettingsUpdate = {};
   const shown = new Set([
     ...settingsFieldsFor(chosenProvider(settings, draft)),
     ...advancedSettings(settings).map((s) => s.name),
+    LICENSE_KEY_SETTING,
   ]);
   for (const setting of settings) {
     if (!setting.editable || !shown.has(setting.name) || !(setting.name in draft)) continue;

@@ -12,6 +12,7 @@ import {
   type PluginsDraft,
   type PluginView,
 } from "../../lib/pluginSettings";
+import type { SettingView } from "../../lib/settingsForm";
 
 type Props = {
   plugins: PluginView[];
@@ -20,6 +21,11 @@ type Props = {
   /** Unsaved edits of the Plugins' own Settings (#177). */
   settingsDraft: PluginSettingsDraft;
   onSettingChange: (id: string, key: string, value: PluginSettingEdit) => void;
+  /** The License Key (#179), from GET /api/settings; undefined while that hasn't loaded. */
+  licenseKey?: SettingView;
+  /** Its unsaved edit, kept in the core Settings draft and saved with PUT /api/settings. */
+  licenseKeyDraft?: string | null;
+  onLicenseKeyChange: (value: string | null | undefined) => void;
 };
 
 /**
@@ -30,14 +36,32 @@ type Props = {
  * one Save. The server applies a change to its next request; the workspace (the add-widget
  * menu and widget placeholders) picks up switching on or off on the next page load.
  *
- * Laid out to grow: the License Key field (#179) goes above the list.
+ * Above the list is the License Key (ADR-0010, #179): one write-only key for the whole
+ * account, never one per Plugin; the hosted API decides what it unlocks. With no Plugins
+ * installed it has nothing to unlock, so it's left out, unless one is already set and might
+ * want clearing.
  */
-export default function PluginSettings({ plugins, draft, onToggle, settingsDraft, onSettingChange }: Props) {
+export default function PluginSettings({
+  plugins,
+  draft,
+  onToggle,
+  settingsDraft,
+  onSettingChange,
+  licenseKey,
+  licenseKeyDraft,
+  onLicenseKeyChange,
+}: Props) {
+  const showLicenseKey = licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
   return (
     <section className="mt-4" aria-labelledby="settings-plugins-title">
       <div id="settings-plugins-title" className="panel-title">
         Plugins
       </div>
+      {showLicenseKey && (
+        <div className="pt-3">
+          <SettingField setting={licenseKey} draft={licenseKeyDraft} onChange={onLicenseKeyChange} />
+        </div>
+      )}
       {plugins.length === 0 ? (
         <p className="dim pt-3">
           No plugins are installed. Plugins are listed in openterminal.config.json and built into the app.

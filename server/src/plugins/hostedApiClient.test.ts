@@ -56,7 +56,7 @@ describe("createHostedApiClient", () => {
   });
 
   // Each test uses its own pluginId: the hosted client's cache keys are scoped by pluginId
-  // (license-proxy:<pluginId>:<path>) and that cache is a module-level singleton shared
+  // (license-proxy:<pluginId>:<key fingerprint>:<path>) and that cache is a module-level singleton shared
   // across this whole file, so a shared id would let one test's cached entry leak into the
   // next instead of each test exercising its own, fresh cache state.
   let n = 0;
@@ -175,6 +175,31 @@ describe("createHostedApiClient", () => {
     const client = createHostedApiClient(freshPluginId(), baseUrl);
     const result = await client.get("/proverb");
     expect(result).toEqual({ ok: false, reason: "rate-limited", deprecated: true });
+  });
+
+  it("reads the license key on each call, not when the client is built (#179)", async () => {
+    delete process.env.OPENTERMINAL_LICENSE_KEY;
+    const client = createHostedApiClient(freshPluginId(), baseUrl);
+    process.env.OPENTERMINAL_LICENSE_KEY = "key-set-later-1234";
+    const result = await client.get("/proverb");
+    expect(result.ok && result.data).toMatchObject({ authHeader: "Bearer key-set-later-1234" });
+  });
+
+  it("never serves a response cached under one key once the key is replaced (#179)", async () => {
+    process.env.OPENTERMINAL_LICENSE_KEY = "first-account-key";
+    const client = createHostedApiClient(freshPluginId(), baseUrl);
+    await client.get("/proverb"); // cached under the first key
+
+    process.env.OPENTERMINAL_LICENSE_KEY = "second-account-key";
+    const replaced = await client.get("/proverb");
+    expect(stub.hits["/proverb"]).toBe(2);
+    expect(replaced.ok && replaced.data).toMatchObject({ authHeader: "Bearer second-account-key" });
+
+    // Switching back finds the first key's entry still cached; a repeat under the new key hits too.
+    await client.get("/proverb");
+    process.env.OPENTERMINAL_LICENSE_KEY = "first-account-key";
+    await client.get("/proverb");
+    expect(stub.hits["/proverb"]).toBe(2);
   });
 
   it("purges only the rejected plugin's cache, leaving another plugin's cached entry alone", async () => {

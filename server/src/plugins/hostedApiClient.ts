@@ -1,5 +1,6 @@
 // The hosted-API proxy client ADR-0008 promises every plugin's server routes: it attaches
-// OPENTERMINAL_LICENSE_KEY as a bearer token to calls against the plugin's own hosted base
+// the License Key (the OPENTERMINAL_LICENSE_KEY Setting: env, else the key saved in Settings ›
+// Plugins, per ADR-0010) as a bearer token to calls against the plugin's own hosted base
 // URL, caches successful responses briefly, purges that plugin's whole cache immediately on
 // a 401/403 (a lapsed subscription must lose access right away, never serve stale premium
 // data from cache), and classifies every failure into one of four reasons a widget can show
@@ -9,6 +10,7 @@
 // generic): this module never decides whether a key is "allowed" anything -- it only
 // forwards it and reports what the hosted API said. The hosted API is what accepts or
 // rejects.
+import { createHash } from "node:crypto";
 import type { HostedApiClient, HostedApiResult } from "@openterminal/plugin-api";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache.js";
 import { getSetting } from "../config.js";
@@ -32,11 +34,19 @@ const DEPRECATION_HEADER = "deprecation";
 // here rather than redeclared, so the real client below and the type a plugin's server entry
 // sees can never drift apart.
 
-/** Reads the License Key Setting fresh on every call (mirrors providers/finnhubNews.ts's
- * requireApiKey) rather than once at module scope, so a key set or cleared after the
- * process started (e.g. in tests) takes effect immediately. */
+/** Reads the License Key Setting (env, else the key saved in Settings › Plugins) fresh on
+ * every call, never once at module scope or when a client is built, so a key saved, replaced
+ * or cleared in Settings applies to the very next call with no restart (ADR-0010, #179). */
 function readLicenseKey(): string | null {
   return getSetting("OPENTERMINAL_LICENSE_KEY") || null;
+}
+
+/** A short one-way fingerprint of the License Key, never the key itself, that scopes cache
+ * entries to the key that fetched them. Replacing the key in Settings then starts from an
+ * empty cache: nothing fetched with the old key is served under the new one, which the hosted
+ * API may answer differently (another account, fewer entitlements). */
+function keyFingerprint(key: string): string {
+  return createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
 
 /** Builds a hosted-API client for one plugin. `pluginId` scopes this client's cache keys
@@ -45,7 +55,7 @@ function readLicenseKey(): string | null {
  * left to the plugin's own server entry). */
 export function createHostedApiClient(pluginId: string, baseUrl: string): HostedApiClient {
   const cachePrefix = `license-proxy:${pluginId}:`;
-  const cacheKeyFor = (path: string) => `${cachePrefix}${path}`;
+  const cacheKeyFor = (key: string, path: string) => `${cachePrefix}${keyFingerprint(key)}:${path}`;
 
   return {
     async get<T>(path: string): Promise<HostedApiResult<T>> {
@@ -55,7 +65,7 @@ export function createHostedApiClient(pluginId: string, baseUrl: string): Hosted
       const key = readLicenseKey();
       if (!key) return { ok: false, reason: "missing-key", deprecated: false };
 
-      const cacheKey = cacheKeyFor(path);
+      const cacheKey = cacheKeyFor(key, path);
       const hit = cacheGet<{ data: T; deprecated: boolean }>(cacheKey);
       if (hit) return { ok: true, data: hit.data, deprecated: hit.deprecated };
 

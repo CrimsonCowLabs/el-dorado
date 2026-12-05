@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import PluginSettings from "./PluginSettings";
 import type { PluginSettingsDraft, PluginSettingView, PluginView } from "../../lib/pluginSettings";
+import { LICENSE_KEY_SETTING, type SettingView } from "../../lib/settingsForm";
 
 // Settings › Plugins (ADR-0010, #176), server-rendered to static markup like the other
 // component tests here.
@@ -15,7 +16,13 @@ const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "de
   settings: [],
 });
 
-const render = (plugins: PluginView[], draft = {}, settingsDraft: PluginSettingsDraft = {}) =>
+const render = (
+  plugins: PluginView[],
+  draft = {},
+  settingsDraft: PluginSettingsDraft = {},
+  licenseKey?: SettingView,
+  licenseKeyDraft?: string | null
+) =>
   renderToStaticMarkup(
     <PluginSettings
       plugins={plugins}
@@ -23,8 +30,28 @@ const render = (plugins: PluginView[], draft = {}, settingsDraft: PluginSettings
       onToggle={() => {}}
       settingsDraft={settingsDraft}
       onSettingChange={() => {}}
+      licenseKey={licenseKey}
+      licenseKeyDraft={licenseKeyDraft}
+      onLicenseKeyChange={() => {}}
     />
   );
+
+const licenseKey = (source: SettingView["source"], last4: string | null = "K9pQ"): SettingView => ({
+  name: LICENSE_KEY_SETTING,
+  tier: "plugins",
+  source,
+  editable: source !== "env",
+  secret: true,
+  set: source !== "default",
+  last4: source === "default" ? null : last4,
+});
+
+/** The License Key's input, found by its id. */
+function licenseKeyInput(html: string): string {
+  const match = html.match(new RegExp(`<input[^>]*id="setting-${LICENSE_KEY_SETTING}"[^>]*>`));
+  if (!match) throw new Error("no License Key field");
+  return match[0];
+}
 
 /** The markup of one Plugin's block, from its data-plugin attribute to the next one. */
 function block(html: string, id: string): string {
@@ -109,6 +136,36 @@ describe("PluginSettings", () => {
     expect(html).toMatch(/<option value="risk" selected/);
     expect(html).not.toMatch(/<input[^>]*id="setting-plugin\.example\.loud"[^>]*checked/);
     expect(html).not.toMatch(/value="[^"]*9876/);
+  });
+
+  it("shows the License Key above the plugin list, as a write-only field (#179)", () => {
+    const html = render([plugin("example", true)], {}, {}, licenseKey("stored"));
+    expect(html).toContain("License Key");
+    expect(html.indexOf("License Key")).toBeLessThan(html.indexOf('data-plugin="example"'));
+    expect(licenseKeyInput(html)).toContain('type="password"');
+    expect(licenseKeyInput(html)).not.toContain("disabled");
+    expect(licenseKeyInput(html)).not.toMatch(/value="[^"]/);
+    expect(html).toContain("saved · ••••K9pQ");
+    expect(html).toContain(">Clear<");
+    expect(html).toMatch(/one key/i);
+  });
+
+  it("shows a License Key set by environment as such, and won't let it be edited", () => {
+    const html = render([plugin("example", true)], {}, {}, licenseKey("env"));
+    expect(html).toContain("set by environment · ••••K9pQ");
+    expect(licenseKeyInput(html)).toContain("disabled");
+    expect(html).not.toContain(">Clear<");
+  });
+
+  it("shows a License Key about to be cleared", () => {
+    expect(render([plugin("example", true)], {}, {}, licenseKey("stored"), null)).toContain("will be cleared when you save");
+  });
+
+  it("leaves the License Key out with no plugins installed, unless one is already set", () => {
+    expect(render([], {}, {}, licenseKey("default"))).not.toContain("License Key");
+    const set = render([], {}, {}, licenseKey("stored"));
+    expect(set).toContain("License Key");
+    expect(set).toContain("No plugins are installed");
   });
 
   it("says when a change reaches the workspace", () => {
