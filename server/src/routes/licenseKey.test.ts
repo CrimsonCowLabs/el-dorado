@@ -102,6 +102,24 @@ const saveLicenseKey = (value: string | null) => call("/api/settings", "PUT", { 
 // Each test asks for its own topic, so it gets its own cache entry rather than one an
 // earlier test's successful call left in the plugin's (module-wide) hosted-API cache.
 const proverb = (topic: string) => call(`/api/plugins/example/proverb?topic=${topic}`);
+/** One AI chat turn in which the model (a stubbed Anthropic) calls the example plugin's free
+ * AI tool, which answers locally with no License Key involved. */
+function chatCallingTheProverbTool() {
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  const replies = [
+    { stop_reason: "tool_use", content: [{ type: "tool_use", id: "call_1", name: "example_market_proverb", input: { topic: "risk" } }] },
+    { stop_reason: "end_turn", content: [{ type: "text", text: "Here's one." }] },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      if (!String(url).startsWith("https://api.anthropic.com")) return realFetch(url, init);
+      return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { "content-type": "application/json" } });
+    })
+  );
+  return call("/api/ai/chat", "POST", { messages: [{ role: "user", content: "A proverb about risk?" }] });
+}
+
 const licenseKeyView = async () =>
   (await call("/api/settings")).body.settings.find((s: { name: string }) => s.name === "OPENTERMINAL_LICENSE_KEY");
 
@@ -153,7 +171,7 @@ describe("the License Key saved in Settings", () => {
     expect((await proverb("crowd")).body).toMatchObject({ status: "ok" });
   });
 
-  it("cleared, makes proxied calls go out without it while the plugin's free AI tool still works", async () => {
+  it("cleared, fails proxied calls as missing-key without calling the hosted API, while the free AI tool still works", async () => {
     await saveLicenseKey(DEMO_HOSTED_TOKEN);
     expect((await proverb("crowd")).body).toMatchObject({ status: "ok" }); // now cached
 
@@ -166,19 +184,7 @@ describe("the License Key saved in Settings", () => {
     expect(res.body).toEqual({ status: "missing-key", deprecated: false });
 
     // The free half of the plugin, its AI tool, answers locally with no key at all.
-    process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
-    const replies = [
-      { stop_reason: "tool_use", content: [{ type: "tool_use", id: "call_1", name: "example_market_proverb", input: { topic: "risk" } }] },
-      { stop_reason: "end_turn", content: [{ type: "text", text: "Here's one." }] },
-    ];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        if (!String(url).startsWith("https://api.anthropic.com")) return realFetch(url, init);
-        return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { "content-type": "application/json" } });
-      })
-    );
-    const chat = await call("/api/ai/chat", "POST", { messages: [{ role: "user", content: "A proverb about risk?" }] });
+    const chat = await chatCallingTheProverbTool();
     expect(chat.status).toBe(200);
     expect(chat.body).toMatchObject({ text: "Here's one.", toolCalls: [{ name: "example_market_proverb" }] });
   });
@@ -196,12 +202,17 @@ describe("the License Key saved in Settings", () => {
     process.env.OPENTERMINAL_LICENSE_KEY = DEMO_HOSTED_TOKEN;
     await record(call("/api/settings"));
     await record(saveLicenseKey(OTHER_KEY));
+    // A chat with a plugin Tool Call writes Audit Log Entries while the key is set.
+    const auditedBefore = (db.prepare("SELECT COUNT(*) AS n FROM audit_log").get() as { n: number }).n;
+    await record(chatCallingTheProverbTool());
 
     for (const text of responses) {
       expect(text).not.toContain(DEMO_HOSTED_TOKEN);
       expect(text).not.toContain(OTHER_KEY);
     }
-    const auditLog = JSON.stringify(db.prepare("SELECT * FROM audit_log").all());
+    const entries = db.prepare("SELECT * FROM audit_log").all();
+    expect(entries.length).toBeGreaterThan(auditedBefore);
+    const auditLog = JSON.stringify(entries);
     expect(auditLog).not.toContain(DEMO_HOSTED_TOKEN);
     expect(auditLog).not.toContain(OTHER_KEY);
   });

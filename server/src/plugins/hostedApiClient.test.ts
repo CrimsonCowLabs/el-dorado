@@ -195,7 +195,8 @@ describe("createHostedApiClient", () => {
     expect(stub.hits["/proverb"]).toBe(2);
     expect(replaced.ok && replaced.data).toMatchObject({ authHeader: "Bearer second-account-key" });
 
-    // Switching back finds the first key's entry still cached; a repeat under the new key hits too.
+    // No more requests: a repeat under the new key is served from its own cache entry, and switching
+    // back finds the first key's entry still cached.
     await client.get("/proverb");
     process.env.OPENTERMINAL_LICENSE_KEY = "first-account-key";
     await client.get("/proverb");

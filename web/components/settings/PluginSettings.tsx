@@ -51,6 +51,7 @@ export default function PluginSettings({
   licenseKeyDraft,
   onLicenseKeyChange,
 }: Props) {
+  // `.secret` is always true for the License Key; checking it narrows the view to one with `set`.
   const showLicenseKey = licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
   return (
     <section className="mt-4" aria-labelledby="settings-plugins-title">

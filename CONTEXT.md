@@ -61,7 +61,7 @@ A Setting a Plugin declares for itself with `registerSetting({ key, label, descr
 _Avoid_: "plugin config", which is the `plugins` list in `openterminal.config.json`.
 
 **License Key**:
-The bearer token for a paid Plugin's hosted API, read on the server as the `OPENTERMINAL_LICENSE_KEY` Setting (the env var, else the value saved in Settings › Plugins, where it is write-only: only its last 4 characters show, and it can be replaced or cleared). One key covers every Plugin on the customer's account (ADR-0010, #179); which Plugins it unlocks is decided by the hosted API, and the core has no per-Plugin key. The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is not implemented yet (#146).
+The bearer token for a paid Plugin's hosted API, read on the server as the `OPENTERMINAL_LICENSE_KEY` Setting (the env var, else the value saved in Settings › Plugins, where it is write-only: only its last 4 characters show, and it can be replaced or cleared). One key covers every Plugin on the customer's account (ADR-0010, #179); which Plugins it unlocks is decided by the hosted API, and the core has no per-Plugin key. The core server attaches it when it proxies a Plugin's calls to the hosted API, and it never reaches the browser. The core never validates it; the hosted API does. A 401/403 clears that Plugin's short-lived response cache. Decided in ADR-0008; the proxy is `server/src/plugins/hostedApiClient.ts` (#146).
 _Avoid_: "API key" — that's `API_KEY`, the core's own key for its non-public routes, which is unrelated.
 
 **Price Bar**:
