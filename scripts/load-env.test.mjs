@@ -33,6 +33,12 @@ test("an empty value in the .env file leaves the variable unset", () => {
   assert.deepEqual(env, { FINNHUB_API_KEY: "fh" });
 });
 
+test("a variable set empty in the environment counts as unset, so the .env file fills it", () => {
+  const env = { ANTHROPIC_API_KEY: "" };
+  applyEnvFile(envFile("ANTHROPIC_API_KEY=from-file\n"), env);
+  assert.deepEqual(env, { ANTHROPIC_API_KEY: "from-file" });
+});
+
 test("a missing .env file changes nothing and doesn't throw", () => {
   const env = { A: "1" };
   applyEnvFile(join(mkdtempSync(join(tmpdir(), "load-env-")), ".env"), env);

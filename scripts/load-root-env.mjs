@@ -1,3 +1,4 @@
+// @ts-check
 // Preloaded by the root `npm run dev` and `npm start` (`node --import`): loads the repo
 // root's .env into this process before concurrently starts the api and web, which then
 // inherit it, so both sides see the same values (API_KEY included). Docker doesn't run

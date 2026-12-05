@@ -7,6 +7,9 @@
     "web",
     "plugins/*"
   ],
+  "engines": {
+    "node": ">=20.12"
+  },
   "overrides": {
     "qs": "^6.16.0"
   },
