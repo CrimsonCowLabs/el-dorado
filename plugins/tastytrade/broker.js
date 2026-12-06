@@ -399,10 +399,17 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
       return oneAtATime(id, order.clientOrderId, async () => {
         const { api, number } = route(id);
         const path = `/accounts/${number}/orders/${encodeURIComponent(orderId)}`;
-        const [existing, original] = await Promise.all([findOrder(id, order.clientOrderId), api.get(path, ORDER_API)]);
+        // Read alongside the lookup, but needed (and its failure a failure) only if there's
+        // no replacement yet.
+        const reading = api.get(path, ORDER_API);
+        reading.catch(() => {});
+        const existing = await findOrder(id, order.clientOrderId);
         if (existing) return brokerOrder(existing);
+        const original = await reading;
         if (!sameLegs(original, order)) {
-          throw new Error("tastytrade replaces only an order's price, type and time-in-force: its Legs and quantities must stay as they are; cancel it and place a new order instead.");
+          throw new Error(
+            "tastytrade replaces only an order's price, type and time-in-force: its Legs and quantities must stay as they are; cancel it and place a new order instead."
+          );
         }
         return brokerOrder(await api.send("PUT", path, { ...ORDER_API, body: toReplaceBody(original, order) }));
       });

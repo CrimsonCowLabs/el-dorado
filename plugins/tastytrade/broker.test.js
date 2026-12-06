@@ -796,7 +796,8 @@ describe("orders: replacing and cancelling", () => {
   it("answers the replacement already made under the Client Order ID, sending nothing, when a replace is retried", async () => {
     const { broker, fetch } = plugin({
       [`GET ${ORDERS}`]: () => pagedResponse([{ ...original(), id: "771044", "external-identifier": "coid-2", status: "Contingent" }]),
-      [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
+      // The original can't be read now, which doesn't matter: its replacement is found.
+      [`GET ${ORDERS}/771043`]: () => json(500, {}),
     });
     expect(await broker.replaceOrder(ACCOUNT, "771043", replacement())).toMatchObject({ id: "771044", clientOrderId: "coid-2" });
     expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);

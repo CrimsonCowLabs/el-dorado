@@ -7,12 +7,13 @@
 //   `price` with `price-effect` (Debit or Credit) for Limit and Stop Limit, `stop-trigger` for
 //   Stop and Stop Limit, `external-identifier`, and `legs`, each `instrument-type` (Equity,
 //   Equity Option), `symbol`, `quantity` and `action` (Buy to Open, Sell to Open, Buy to Close,
-//   Sell to Close). Decimals go as strings.
+//   Sell to Close). Prices go as decimal strings.
 // - A Market order has no price, has one Leg, and isn't GTC. No two Legs share a symbol.
 // - An equity option's symbol is its OCC symbol: the root padded to six characters, YYMMDD,
 //   C or P, and the strike times 1,000 in eight digits.
 // - A dry-run's (and a placed order's) answer carries `buying-power-effect` and
-//   `fee-calculation`, each amount with its own `-effect`, and `warnings` with a `message`.
+//   `fee-calculation`, each amount with its own `-effect`, and `warnings` (and, per the schema,
+//   `errors`), each with a `message`.
 import { decimal, instrumentOf } from "./accountData.js";
 
 /** @typedef {import("@openterminal/plugin-api").BrokerOrder} BrokerOrder */
@@ -76,7 +77,7 @@ const decimalString = (n) => String(Math.round(n * 1e6) / 1e6);
  * An option Leg's OCC symbol, "SPY   270115P00500000".
  * @param {BrokerOrderLeg} leg
  */
-export function occSymbol(leg) {
+function occSymbol(leg) {
   const [yyyy, mm, dd] = String(leg.expiration).split("-");
   const strike = String(Math.round(Number(leg.strike) * 1000)).padStart(8, "0");
   return `${leg.symbol.trim().toUpperCase().padEnd(6, " ")}${yyyy.slice(2)}${mm}${dd}${leg.optionType === "CALL" ? "C" : "P"}${strike}`;
@@ -146,7 +147,7 @@ function priceEffectOf(order) {
  * Client Order ID as its `external-identifier`.
  * @param {BrokerOrderRequest} order
  */
-export function orderFields(order) {
+function orderFields(order) {
   /** @type {Record<string, unknown>} */
   const body = { "order-type": ORDER_TYPES[order.type], "time-in-force": TIME_IN_FORCE[order.timeInForce] };
   if ((order.type === "limit" || order.type === "stop_limit") && order.limitPrice != null) {

@@ -1,7 +1,8 @@
 // @ts-check
 // tastytrade's REST API for one Order Environment (ADR-0011, #204): the OAuth refresh-token
-// exchange, authenticated GETs, and (for orders, #207) authenticated POST, PUT and DELETE. Runs only on the API server, so the client secret, the
-// refresh token and every access token stay here and never reach the browser.
+// exchange, authenticated GETs, and (for orders, #207) authenticated POST, PUT and DELETE. Runs
+// only on the API server, so the client secret, the refresh token and every access token stay
+// here and never reach the browser.
 //
 // Facts relied on (docs/research/tastytrade-api.md):
 // - POST /oauth/token with a JSON body { grant_type: "refresh_token", refresh_token,
@@ -140,7 +141,7 @@ function failure(status, text, onTokenCall) {
     );
   }
   // A refused order (or a bad request) says why: pass that on, it's what the user needs to see.
-  const refusal = status === 400 || status === 404 || status === 422 ? refusalText(error) : "";
+  const refusal = status === 400 || status === 422 ? refusalText(error) : "";
   if (refusal) return new TastytradeError("failed", `tastytrade refused it: ${refusal}.`, details);
   return new TastytradeError("failed", `tastytrade answered HTTP ${status}${code ? ` (${code})` : ""}.`, details);
 }
