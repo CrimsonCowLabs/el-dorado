@@ -11,6 +11,10 @@ export type PortfolioLink = {
   accountName: string;
   environment: OrderEnvironment;
   linkedAt: string;
+  /** How far back its Transactions, imported from the Broker's fills, go (#197); null before the first import. */
+  fillsFrom: string | null;
+  /** Up to when the Broker's fills were last fetched; null before the first import. */
+  fillsThrough: string | null;
 };
 
 /** A Portfolio, with its `link` when it is a Linked Portfolio. */
@@ -46,4 +50,29 @@ export function linkableBrokers(brokers: readonly BrokerSummary[]): BrokerSummar
 export function describeLink(link: PortfolioLink, brokers: readonly BrokerSummary[]): string {
   const broker = brokers.find((b) => b.id === link.brokerId)?.name ?? link.brokerId;
   return `${broker} · ${link.accountName} (${link.environment})`;
+}
+
+/** One row group of the Transactions list: a lone Transaction, or the Legs sharing a `spread_id`. */
+export type TransactionGroup<T> = { spreadId: string | null; legs: T[] };
+
+/**
+ * Groups Transactions for display (ADR-0004 and its amendment, #197): the Legs sharing a
+ * `spread_id` (a Credit Spread, or a multi-leg order filled at a Broker) form one group, placed
+ * where the first of them is, and every other Transaction is a group of its own. Order is kept.
+ */
+export function groupTransactions<T extends { spread_id?: string | null }>(txs: readonly T[]): TransactionGroup<T>[] {
+  const groups: TransactionGroup<T>[] = [];
+  const bySpread = new Map<string, TransactionGroup<T>>();
+  for (const tx of txs) {
+    const spreadId = tx.spread_id ?? null;
+    const existing = spreadId === null ? undefined : bySpread.get(spreadId);
+    if (existing) {
+      existing.legs.push(tx);
+      continue;
+    }
+    const group = { spreadId, legs: [tx] };
+    groups.push(group);
+    if (spreadId !== null) bySpread.set(spreadId, group);
+  }
+  return groups;
 }

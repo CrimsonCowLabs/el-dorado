@@ -10,7 +10,8 @@
     "pluginApi": 1
   },
   "exports": {
-    "./server": "./server.js"
+    "./server": "./server.js",
+    "./paperBroker": "./paperBroker.js"
   },
   "scripts": {
     "test": "vitest run",

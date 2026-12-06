@@ -25,6 +25,8 @@ import { setPriceBarStore } from "./priceHistory.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
 import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
+import { brokerRegistry } from "./plugins/brokers.js";
+import { startFillImports } from "./linkedPortfolioFills.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
 import { apiListenAddress, webOrigin } from "./env.js";
 
@@ -185,3 +187,9 @@ startManagementEvalScheduler();
 // congressTradesSyncCache.ts for where a failed run's status is recorded
 // (no HTTP route reads it yet, since #112 is server-only).
 startCongressTradesSync();
+
+// Issue #197: keeps every Linked Portfolio's Transactions up to date with its Broker's fills.
+// Its first round catches up on the fills made while the server was down; after that it takes
+// live fills from a Broker's update stream, or polls a Broker that has none. See
+// linkedPortfolioFills.ts.
+startFillImports(brokerRegistry);

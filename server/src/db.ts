@@ -33,9 +33,11 @@ const OPTION_COLUMNS: Array<{ name: string; ddl: string }> = [
 // Action's confirm/reject flow needs (see pending_actions below). `source`
 // defaults to 'manual' so the existing manual POST /:id/transactions insert
 // (which never lists either column) gets 'manual' for free, with no change to
-// its column list; only the Pending Action confirm route sets 'ai' + the FK.
+// its column list; only the Pending Action confirm route sets 'ai' + the FK,
+// and only a Linked Portfolio's fill import (linkedPortfolioFills.ts) sets 'broker'.
+const TRANSACTION_SOURCES = "'manual','ai','broker'";
 const PENDING_ACTION_COLUMNS: Array<{ name: string; ddl: string }> = [
-  { name: "source", ddl: "source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual','ai'))" },
+  { name: "source", ddl: `source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN (${TRANSACTION_SOURCES}))` },
   { name: "pending_action_id", ddl: "pending_action_id INTEGER REFERENCES pending_actions(id)" },
 ];
 
@@ -45,6 +47,39 @@ const PENDING_ACTION_COLUMNS: Array<{ name: string; ddl: string }> = [
 // change, and the invariant checks on two rows sharing a spread_id, land via
 // server/src/schemas/creditSpread.ts and the POST /:id/credit-spreads route).
 const SPREAD_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "spread_id", ddl: "spread_id TEXT" }];
+
+// A Transaction imported from a Linked Portfolio's Broker (ADR-0011, #197): the Broker's own
+// ids for the fill, which a Portfolio imports once (see the unique index below), and for the
+// order it filled, whose Legs share a spread_id. NULL for every other Transaction.
+const BROKER_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
+  { name: "broker_fill_id", ddl: "broker_fill_id TEXT" },
+  { name: "broker_order_id", ddl: "broker_order_id TEXT" },
+];
+
+const TRANSACTION_COLUMNS = [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS, ...BROKER_FILL_COLUMNS];
+
+// Shared by the CREATE TABLE below (fresh DBs) and the rebuild that widens the source CHECK
+// on an existing one (further down), so the two can't drift apart.
+const transactionsTableSql = (name: string, { ifNotExists = false } = {}) => `
+CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
+  quantity REAL NOT NULL CHECK (quantity > 0),
+  price REAL NOT NULL CHECK (price >= 0),
+  executed_at TEXT NOT NULL,
+  ${TRANSACTION_COLUMNS.map((c) => c.ddl).join(",\n  ")}
+)`;
+
+// Which of a Linked Portfolio's Broker fills have been imported (#197): every fill executed
+// from fills_from up to fills_through (ISO 8601), and NULL for both before the first import.
+// The next catch-up asks the Broker from fills_through on, and "import older history" from
+// before fills_from. Shared with the ADD COLUMN migration for a link made before #197.
+const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
+  { name: "fills_from", ddl: "fills_from TEXT" },
+  { name: "fills_through", ddl: "fills_through TEXT" },
+];
 
 // Shared by audit_log's own CREATE TABLE below and its CHECK-constraint-widening
 // migration further down (#85), so the two copies of this table's shape -- and its two
@@ -95,18 +130,7 @@ CREATE TABLE IF NOT EXISTS pending_actions (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT
 );
-CREATE TABLE IF NOT EXISTS transactions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
-  symbol TEXT NOT NULL,
-  side TEXT NOT NULL CHECK (side IN ('BUY','SELL')),
-  quantity REAL NOT NULL CHECK (quantity > 0),
-  price REAL NOT NULL CHECK (price >= 0),
-  executed_at TEXT NOT NULL,
-  ${OPTION_COLUMNS.map((c) => c.ddl).join(",\n  ")},
-  ${PENDING_ACTION_COLUMNS.map((c) => c.ddl).join(",\n  ")},
-  ${SPREAD_COLUMNS.map((c) => c.ddl).join(",\n  ")}
-);
+${transactionsTableSql("transactions", { ifNotExists: true })};
 -- A Memory Entry (see CONTEXT.md): a distilled, AI-authored note the assistant
 -- saves on its own via the write_memory tool, with no propose/confirm gate.
 -- Not portfolio-scoped (memory is global, not per-portfolio) and no updated_at/
@@ -173,6 +197,7 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
   positions TEXT,
   balances TEXT,
   synced_at TEXT,
+  ${PORTFOLIO_LINK_FILL_COLUMNS.map((c) => c.ddl).join(",\n  ")},
   -- A Broker's account ids are unique across its environments (see BrokerAccount.id).
   UNIQUE (broker_id, account_id)
 );
@@ -222,10 +247,50 @@ if (auditLogSql && !auditLogSql.includes("'fallback'")) {
 const existingColumns = new Set(
   (db.prepare("PRAGMA table_info(transactions)").all() as Array<{ name: string }>).map((c) => c.name)
 );
-for (const col of [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS]) {
+for (const col of TRANSACTION_COLUMNS) {
   if (!existingColumns.has(col.name)) {
     db.exec(`ALTER TABLE transactions ADD COLUMN ${col.ddl}`);
   }
+}
+
+// Migration for a transactions table whose source CHECK predates 'broker' (#197). SQLite can't
+// widen a CHECK in place, so the table is rebuilt the way SQLite documents for a table other
+// tables point at (pending_actions.transaction_id): foreign keys off, a new table under a
+// temporary name, every row copied with its id, the old table dropped and the new one renamed,
+// all in one transaction, then the foreign keys checked and switched back on. A no-op on a fresh
+// DB, whose CREATE TABLE above already has the new CHECK.
+const transactionsSql = (
+  db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'").get() as { sql: string }
+).sql;
+if (!transactionsSql.includes("'broker'")) {
+  const columns = ["id", "portfolio_id", "symbol", "side", "quantity", "price", "executed_at", ...TRANSACTION_COLUMNS.map((c) => c.name)].join(", ");
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`
+        ${transactionsTableSql("transactions_with_broker_source")};
+        INSERT INTO transactions_with_broker_source (${columns}) SELECT ${columns} FROM transactions;
+        DROP TABLE transactions;
+        ALTER TABLE transactions_with_broker_source RENAME TO transactions;
+      `);
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length > 0) throw new Error(`transactions migration broke ${broken.length} foreign key(s)`);
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
+// A Broker fill is imported into a Linked Portfolio once, however often it is fetched (#197).
+db.exec(
+  "CREATE UNIQUE INDEX IF NOT EXISTS transactions_broker_fill_idx ON transactions(portfolio_id, broker_fill_id) WHERE broker_fill_id IS NOT NULL"
+);
+
+const existingLinkColumns = new Set(
+  (db.prepare("PRAGMA table_info(portfolio_links)").all() as Array<{ name: string }>).map((c) => c.name)
+);
+for (const col of PORTFOLIO_LINK_FILL_COLUMNS) {
+  if (!existingLinkColumns.has(col.name)) db.exec(`ALTER TABLE portfolio_links ADD COLUMN ${col.ddl}`);
 }
 
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();

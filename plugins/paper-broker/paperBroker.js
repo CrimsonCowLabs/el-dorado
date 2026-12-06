@@ -10,7 +10,8 @@
 //   - a stop or stop-limit order stays working until it is replaced or cancelled;
 //   - a multi-leg order's net price (limitPrice, a debit or a credit) is booked on its first
 //     BUY Leg for a debit or its first SELL Leg for a credit, and its other Legs fill at 0;
-//   - option fees are $0.65 a contract, equity trades are free.
+//   - option fees are $0.65 a contract, equity trades are free;
+//   - each fill is also streamed, as it happens, to the account's subscribeFills listeners.
 // Positions are valued at their average price. State lives for the life of the server process
 // and starts from the same seed every time.
 
@@ -44,6 +45,7 @@
  *   positions: Holding[];
  *   fills: BrokerFill[];
  *   orders: BrokerOrder[];
+ *   listeners: Set<(fill: BrokerFill) => void>;
  * }} PaperAccount
  */
 
@@ -194,7 +196,7 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
     /** @type {Holding[]} */
     const positions = [];
     for (const fill of seed.fills) applyToPositions(positions, fill);
-    accounts.set(seed.id, { id: seed.id, name: seed.name, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [] });
+    accounts.set(seed.id, { id: seed.id, name: seed.name, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
   }
   let nextId = 1;
 
@@ -291,6 +293,13 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
       };
       a.fills.push(fill);
       applyToPositions(a.positions, fill);
+      for (const listener of a.listeners) {
+        try {
+          listener(structuredClone(fill));
+        } catch {
+          // A subscriber's failure is its own; the order has filled either way.
+        }
+      }
     });
     a.cash = cents(a.cash + cashEffect(request, priced.prices) - feesOf(request));
     order.status = "filled";
@@ -356,6 +365,14 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
       const order = workingOrder(a, orderId);
       order.status = "cancelled";
       return copy(order);
+    },
+    subscribeFills(accountId, onFill) {
+      const { listeners } = account(accountId);
+      // Wrapped, so subscribing the same function twice gives two independent subscriptions.
+      /** @param {BrokerFill} fill */
+      const listener = (fill) => onFill(fill);
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
   };
 }

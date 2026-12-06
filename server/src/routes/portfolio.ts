@@ -12,12 +12,15 @@ import { brokerRegistry } from "../plugins/brokers.js";
 // Linked Portfolios (ADR-0011, #196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
+  getPortfolioLink,
   linkAccount,
   refuseIfLinked,
   linkedBalances,
   linkedPositions,
   syncLinkedPortfolio,
 } from "../linkedPortfolios.js";
+// A Linked Portfolio's Transactions are imported from its Broker's fills (#197).
+import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
 
 export const portfolioRouter = Router();
 
@@ -30,8 +33,9 @@ portfolioRouter.get("/", (_req, res) => {
 
 /**
  * POST /linked (ADR-0011, #196): links one account at a registered Broker as a new Linked
- * Portfolio, named `name` or after the Broker and account, and syncs its Positions and
- * balances from the Broker.
+ * Portfolio, named `name` or after the Broker and account, syncs its Positions and balances
+ * from the Broker, and imports the last 365 days of its fills as Transactions (#197). A failed
+ * import still links: the server's fill importer tries again on its next round.
  */
 portfolioRouter.post("/linked", async (req, res) => {
   const parsed = z
@@ -40,7 +44,20 @@ portfolioRouter.post("/linked", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const result = await linkAccount(brokerRegistry, parsed.data);
   if (!result.ok) return res.status(result.status).json({ error: result.error });
-  res.status(201).json(result.portfolio);
+  await catchUpFills(brokerRegistry, result.portfolio.id);
+  res.status(201).json({ ...result.portfolio, link: getPortfolioLink(result.portfolio.id) });
+});
+
+/**
+ * POST /:id/fills/import-older (#197): imports the 365 days of a Linked Portfolio's Broker
+ * fills before its history starts, and answers how many it imported and where its history
+ * now starts. 404 for a manual Portfolio, 409 while its Broker's plugin is off, 502 when the
+ * Broker fails.
+ */
+portfolioRouter.post("/:id/fills/import-older", async (req, res) => {
+  const result = await importOlderFills(brokerRegistry, Number(req.params.id));
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.json({ imported: result.imported, fillsFrom: result.fillsFrom });
 });
 
 portfolioRouter.post("/", (req, res) => {

@@ -687,8 +687,30 @@ describe("a Broker", () => {
     expect(await brokers.get("cls")!.accounts()).toEqual([{ id: "C", name: "Cash" }]);
   });
 
+  it("keeps an optional stream of live fills, bound to the plugin's object, and leaves it out when there's none", async () => {
+    const stream = {
+      listener: null as ((fill: unknown) => void) | null,
+      subscribeFills(_accountId: string, onFill: (fill: unknown) => void) {
+        this.listener = onFill;
+        return () => void (this.listener = null);
+      },
+    };
+    const { brokers, log, load } = setup({
+      live: { pkg: manifest("live"), entry: async () => ({ default: registering(Object.assign(stream, broker())) }) },
+      plain: { pkg: manifest("plain"), entry: async () => ({ default: registering(broker()) }) },
+    });
+    await load(["live", "plain"]);
+    expect(log).not.toHaveBeenCalled();
+    const stop = brokers.get("live")!.subscribeFills!("A1", () => undefined);
+    expect(stream.listener).not.toBeNull();
+    stop();
+    expect(stream.listener).toBeNull();
+    expect(brokers.get("plain")!.subscribeFills).toBeUndefined();
+  });
+
   const withLimits = (l: Record<string, unknown>) => broker({ limits: { ...limits, ...l } });
   it.each([
+    [broker({ subscribeFills: "yes" }), /its Broker's "subscribeFills" must be a function when given/],
     [null, /a Broker must be an object/],
     [broker({ name: "" }), /a Broker needs a name/],
     [broker({ cancelOrder: undefined }), /its Broker's "cancelOrder" must be a function/],

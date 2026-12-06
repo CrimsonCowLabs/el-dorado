@@ -28,6 +28,13 @@ export interface PortfolioLink {
   accountName: string;
   environment: OrderEnvironment;
   linkedAt: string;
+  /**
+   * How far back its imported Transactions go: every Broker fill executed since then has been
+   * imported (#197). Null before the first import.
+   */
+  fillsFrom: string | null;
+  /** Up to when its Broker's fills were last fetched, or null before the first import. */
+  fillsThrough: string | null;
 }
 
 /** A Linked Portfolio's balances as its Broker last reported them. */
@@ -50,6 +57,8 @@ type LinkRow = {
   positions: string | null;
   balances: string | null;
   synced_at: string | null;
+  fills_from: string | null;
+  fills_through: string | null;
 };
 
 function toLink(row: LinkRow): PortfolioLink {
@@ -59,6 +68,8 @@ function toLink(row: LinkRow): PortfolioLink {
     accountName: row.account_name,
     environment: row.environment,
     linkedAt: row.linked_at,
+    fillsFrom: row.fills_from,
+    fillsThrough: row.fills_through,
   };
 }
 
@@ -127,7 +138,8 @@ export function normalizeAccounts(raw: unknown): LinkableAccount[] {
   });
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+/** `promise`, or a rejection once `ms` have passed without it settling. */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);

@@ -11,8 +11,13 @@ vi.mock("../../lib/useQuotes", () => ({ useQuotes: () => ({ bySymbol: new Map() 
 
 /** What each query answers, by the first part of its key. */
 let answers: Record<string, unknown> = {};
+/** The options each query was made with, by the first part of its key. */
+let asked: Record<string, { refetchInterval?: unknown }> = {};
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({ data: answers[String(queryKey[0])], error: null, isLoading: false }),
+  useQuery: (options: { queryKey: unknown[]; refetchInterval?: unknown }) => {
+    asked[String(options.queryKey[0])] = options;
+    return { data: answers[String(options.queryKey[0])], error: null, isLoading: false };
+  },
   useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: undefined })),
   useMutation: () => ({ mutate: () => undefined, error: null, isPending: false }),
   useQueryClient: () => ({ invalidateQueries: () => undefined }),
@@ -52,5 +57,23 @@ describe("PortfolioWidget", () => {
     expect(html).not.toContain(">ADD<");
     // Its Broker-reported Position is still listed.
     expect(html).toContain("MSFT");
+  });
+
+  it("offers to import a Linked Portfolio's older history, saying how far back it goes", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, fillsFrom: "2025-12-05T12:00:00.000Z" } }];
+    const html = renderToStaticMarkup(<PortfolioWidget />).replace(/<!-- -->/g, "");
+    expect(html).toContain("IMPORT OLDER HISTORY");
+    expect(html).toContain(`History from ${new Date("2025-12-05T12:00:00.000Z").toLocaleDateString()}`);
+  });
+
+  it("refreshes a Linked Portfolio's Transactions and Positions on its own, so live fills appear without a reload", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link }];
+    renderToStaticMarkup(<PortfolioWidget />);
+    expect(asked.transactions.refetchInterval).toBeGreaterThan(0);
+    expect(asked.positions.refetchInterval).toBeGreaterThan(0);
+
+    answers.portfolios = [{ id: 1, name: "Main", link: null }];
+    renderToStaticMarkup(<PortfolioWidget />);
+    expect(asked.transactions.refetchInterval).toBeFalsy();
   });
 });

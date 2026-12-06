@@ -10,6 +10,12 @@ import { recommendationClass, recommendationLabel } from "../../lib/creditSpread
 import { useTerminal } from "../../store/terminal";
 import { describeLink, type BrokerSummary, type LinkedBalances, type Portfolio } from "../../lib/linkedPortfolio";
 import LinkAccountForm from "./LinkAccountForm";
+import TransactionsTable, { type Tx } from "./TransactionsTable";
+
+// How often a Linked Portfolio's Transactions and Positions are fetched again, so fills the
+// server imports from its Broker (live, or by polling; #197) appear without a reload. The same
+// interval as this widget's other live data.
+const LINKED_REFRESH_MS = 30_000;
 
 // A Portfolio's `link` (ADR-0011, #196) is set when it is a Linked Portfolio: its Positions and
 // balances come from its Broker, and its Transactions can't be added, edited or deleted here.
@@ -45,18 +51,6 @@ type CreditSpreadPosition = {
   multiplier: number;
 };
 type Position = SingleLegPosition | CreditSpreadPosition;
-type Tx = {
-  id: number;
-  symbol: string;
-  side: string;
-  quantity: number;
-  price: number;
-  executed_at: string;
-  instrument_type: "EQUITY" | "OPTION";
-  option_type: "CALL" | "PUT" | null;
-  strike: number | null;
-  expiration: string | null;
-};
 // Mirrors the shape of GET /api/options/:symbol (see OptionsWidget.tsx) — only
 // the fields a position's mark-to-market lookup needs.
 type OptionChain = { calls: Array<{ strike: number | null; lastPrice: number | null }>; puts: Array<{ strike: number | null; lastPrice: number | null }> };
@@ -140,12 +134,23 @@ export default function PortfolioWidget() {
     queryKey: ["positions", pid],
     queryFn: () => apiGet<Position[]>(`/api/portfolios/${pid}/positions`),
     enabled: !!pid,
+    refetchInterval: link ? LINKED_REFRESH_MS : false,
   });
 
   const { data: txs = [] } = useQuery({
     queryKey: ["transactions", pid],
     queryFn: () => apiGet<Tx[]>(`/api/portfolios/${pid}/transactions`),
     enabled: !!pid && showTx,
+    refetchInterval: link ? LINKED_REFRESH_MS : false,
+  });
+
+  // "Import older history" (#197): a Linked Portfolio's Broker fills from the year before its history starts.
+  const importOlder = useMutation({
+    mutationFn: () => apiPost<{ imported: number; fillsFrom: string }>(`/api/portfolios/${pid}/fills/import-older`, {}),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["portfolios"] });
+      qc.invalidateQueries({ queryKey: ["transactions", pid] });
+    },
   });
 
   const symbols = [...new Set(positions.filter((p) => p.instrumentType === "EQUITY").map((p) => p.symbol))];
@@ -365,7 +370,13 @@ export default function PortfolioWidget() {
           <span className="dim">Cash</span> <span>{fmt(balances?.cash)}</span>
           <span className="dim">BP</span> <span>{fmt(balances?.buyingPower)}</span>
           <span className="dim">Net Liq</span> <span>{fmt(balances?.netLiquidation)}</span>
-          <span className="dim ml-auto">Positions and balances come from the Broker; Transactions can&apos;t be edited here.</span>
+          {link.fillsFrom && <span className="dim">History from {new Date(link.fillsFrom).toLocaleDateString()}</span>}
+          <button className="term-btn" disabled={importOlder.isPending} onClick={() => importOlder.mutate()}>
+            IMPORT OLDER HISTORY
+          </button>
+          {importOlder.error && <span className="down">{(importOlder.error as Error).message}</span>}
+          {importOlder.data && <span className="dim">{importOlder.data.imported} imported</span>}
+          <span className="dim ml-auto">Positions and balances come from the Broker; its fills are imported as Transactions, which can&apos;t be edited here.</span>
         </div>
       ) : (
       <>
@@ -538,35 +549,19 @@ export default function PortfolioWidget() {
           </tbody>
         </table>
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr><th>Date</th><th>Sym</th><th>Side</th><th>Qty</th><th>Price</th><th></th></tr>
-          </thead>
-          <tbody>
-            {txs.map((t) => (
-              <tr key={t.id}>
-                <td className="!text-left dim">{new Date(t.executed_at).toLocaleDateString()}</td>
-                <td className="font-bold">{t.symbol}</td>
-                <td className={t.side === "BUY" ? "up" : "down"}>{t.side}</td>
-                <td>{fmt(t.quantity, 4)}</td>
-                <td>{fmt(t.price)}</td>
-                <td>
-                  {/* A Linked Portfolio's Transactions can't be deleted by hand (#196). */}
-                  {!link && <button
-                    className="dim hover:text-[var(--down)]"
-                    onClick={async () => {
-                      await apiDelete(`/api/portfolios/${pid}/transactions/${t.id}`);
-                      qc.invalidateQueries({ queryKey: ["positions", pid] });
-                      qc.invalidateQueries({ queryKey: ["transactions", pid] });
-                    }}
-                  >
-                    ✕
-                  </button>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <TransactionsTable
+          txs={txs}
+          // A Linked Portfolio's Transactions can't be deleted by hand (#196).
+          onDelete={
+            link
+              ? undefined
+              : async (t) => {
+                  await apiDelete(`/api/portfolios/${pid}/transactions/${t.id}`);
+                  qc.invalidateQueries({ queryKey: ["positions", pid] });
+                  qc.invalidateQueries({ queryKey: ["transactions", pid] });
+                }
+          }
+        />
       )}
     </div>
   );

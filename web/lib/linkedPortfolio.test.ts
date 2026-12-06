@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeLink, linkableBrokers, type PortfolioLink } from "./linkedPortfolio";
+import { describeLink, groupTransactions, linkableBrokers, type PortfolioLink } from "./linkedPortfolio";
 
 const link: PortfolioLink = {
   brokerId: "paper-broker",
@@ -7,6 +7,8 @@ const link: PortfolioLink = {
   accountName: "Paper margin",
   environment: "sandbox",
   linkedAt: "2026-06-01 15:00:00",
+  fillsFrom: "2025-06-01T15:00:00.000Z",
+  fillsThrough: "2026-06-01T15:00:00.000Z",
 };
 
 describe("describeLink", () => {
@@ -29,5 +31,25 @@ describe("linkableBrokers", () => {
         { id: "b", name: "B", enabled: true },
       ]).map((b) => b.id)
     ).toEqual(["b"]);
+  });
+});
+
+describe("groupTransactions", () => {
+  const tx = (id: number, spread_id: string | null = null) => ({ id, spread_id });
+
+  it("keeps a lone Transaction as a group of its own", () => {
+    expect(groupTransactions([tx(1), tx(2)])).toEqual([
+      { spreadId: null, legs: [tx(1)] },
+      { spreadId: null, legs: [tx(2)] },
+    ]);
+  });
+
+  it("groups the Legs sharing a spread_id where the first of them is, in their order", () => {
+    expect(groupTransactions([tx(1), tx(2, "s"), tx(3), tx(4, "s"), tx(5, "t"), tx(6, "s"), tx(7, "t")])).toEqual([
+      { spreadId: null, legs: [tx(1)] },
+      { spreadId: "s", legs: [tx(2, "s"), tx(4, "s"), tx(6, "s")] },
+      { spreadId: null, legs: [tx(3)] },
+      { spreadId: "t", legs: [tx(5, "t"), tx(7, "t")] },
+    ]);
   });
 });

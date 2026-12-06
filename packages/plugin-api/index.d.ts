@@ -470,6 +470,9 @@ export interface BrokerFillsRequest {
   until?: string;
 }
 
+/** Stops a Broker's stream of live fills for one account (see `Broker.subscribeFills`). */
+export type BrokerUnsubscribe = () => void;
+
 /**
  * A Broker (Plugin API 1.2.0, ADR-0011): accounts, balances, positions, orders and fills, behind
  * a broker-neutral contract. The core's own UI and every other Plugin reach it only through
@@ -477,8 +480,8 @@ export interface BrokerFillsRequest {
  * one place. Every method takes the Broker's own account id. A method that throws is a failed
  * call; the core never resends an order except with the same Client Order ID.
  *
- * Every method below is required. Later 1.x versions add only optional methods and fields
- * (such as a stream of live fills), so a Broker built for 1.2.0 keeps loading.
+ * Every method below is required except `subscribeFills`. Later 1.x versions add only optional
+ * methods and fields, so a Broker built for 1.2.0 keeps loading.
  */
 export interface Broker {
   /** The Broker's name in the account picker, e.g. "tastytrade" or "Paper broker". */
@@ -501,6 +504,13 @@ export interface Broker {
   replaceOrder(accountId: string, orderId: string, order: BrokerOrderRequest): Promise<BrokerOrder>;
   /** Cancels a working order; answers the order as it stands afterwards. */
   cancelOrder(accountId: string, orderId: string): Promise<BrokerOrder>;
+  /**
+   * Optional: the account's new fills as they happen, from the Broker's update stream. The core
+   * calls `onFill` once per fill (a repeat is harmless: fills are imported by `id`) and calls
+   * the returned function to stop. Without it, the core asks `fills` every so often instead.
+   * Either way, the core also asks `fills` at start-up for the fills it missed while it was down.
+   */
+  subscribeFills?(accountId: string, onFill: (fill: BrokerFill) => void): BrokerUnsubscribe;
 }
 
 export interface ServerPluginApi {

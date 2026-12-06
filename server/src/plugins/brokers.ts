@@ -63,7 +63,7 @@ export function createBrokerRegistry(): BrokerRegistry {
 /** The server's one registry, filled by the plugin loader at start-up. */
 export const brokerRegistry = createBrokerRegistry();
 
-/** Every method of the Broker contract; a Broker missing any one fails its plugin. */
+/** Every required method of the Broker contract; a Broker missing any one fails its plugin. */
 const BROKER_METHODS = [
   "accounts",
   "balances",
@@ -121,5 +121,15 @@ export function validateBroker(raw: unknown): Broker {
   const methods = Object.fromEntries(
     BROKER_METHODS.map((m) => [m, (fields[m] as (...args: unknown[]) => unknown).bind(raw)])
   ) as Pick<Broker, (typeof BROKER_METHODS)[number]>;
-  return { name: fields.name, limits, ...methods };
+  // Optional: a stream of live fills (see Broker.subscribeFills). Without it, the core polls fills.
+  const { subscribeFills } = fields;
+  if (subscribeFills !== undefined && typeof subscribeFills !== "function") {
+    throw new Error(`its Broker's "subscribeFills" must be a function when given`);
+  }
+  return {
+    name: fields.name,
+    limits,
+    ...methods,
+    ...(subscribeFills ? { subscribeFills: (subscribeFills as NonNullable<Broker["subscribeFills"]>).bind(raw) } : {}),
+  };
 }

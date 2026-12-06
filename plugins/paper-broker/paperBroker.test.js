@@ -201,6 +201,25 @@ describe("the paper broker", () => {
       await expect(b.cancelOrder("PAPER-MARGIN", "nope")).rejects.toThrow(/no order "nope"/);
     });
 
+    it("streams each new fill to the account's subscribers until they unsubscribe", async () => {
+      const b = broker();
+      /** @type {import("@openterminal/plugin-api").BrokerFill[]} */
+      const margin = [];
+      /** @type {import("@openterminal/plugin-api").BrokerFill[]} */
+      const ira = [];
+      const stop = b.subscribeFills?.("PAPER-MARGIN", (f) => margin.push(f));
+      b.subscribeFills?.("PAPER-IRA", (f) => ira.push(f));
+      const placed = await b.placeOrder("PAPER-MARGIN", order());
+      expect(margin).toEqual(await b.fills("PAPER-MARGIN", { since: NOW.toISOString() }));
+      expect(margin).toMatchObject([{ orderId: placed.id, symbol: "AAPL", side: "BUY", quantity: 10, price: 200 }]);
+      expect(ira).toEqual([]);
+
+      stop?.();
+      await b.placeOrder("PAPER-MARGIN", order({ clientOrderId: "c-2" }));
+      expect(margin).toHaveLength(1);
+      expect(() => b.subscribeFills?.("NOPE", () => undefined)).toThrow(/no paper account "NOPE"/);
+    });
+
     it("keeps each account's state apart", async () => {
       const b = broker();
       await b.placeOrder("PAPER-MARGIN", order());
