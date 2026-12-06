@@ -109,15 +109,18 @@ export function buildOrder(form: OrderTicketForm): { order: TicketOrder } | { er
   return { order: { legs: [leg], type: form.type, timeInForce: form.timeInForce, limitPrice, stopPrice } };
 }
 
-/** An Order Preview the ticket is showing. `sent` once a PLACE of it was tried and failed. */
-export type PreviewedOrder = { order: TicketOrder; portfolioId: number; response: OrderPreviewResponse; sent?: boolean };
+/**
+ * An Order Preview on show. `sent` once a send of it was tried and failed. The open-orders
+ * widget (#200) shows a replacement's preview the same way, with its own order shape.
+ */
+export type PreviewedOrder<O = TicketOrder> = { order: O; portfolioId: number; response: OrderPreviewResponse; sent?: boolean };
 
 /**
  * Whether `order` is the order `previewed` was made for, and that preview is still fresh. An
  * order already sent once may be sent again however old its preview (the server allows it too),
  * since it goes with the same Client Order ID and can't make a second order.
  */
-export function canPlace(order: TicketOrder | null, previewed: PreviewedOrder | null, portfolioId: number | null, now: Date): boolean {
+export function canPlace<O = TicketOrder>(order: O | null, previewed: PreviewedOrder<O> | null, portfolioId: number | null, now: Date): boolean {
   if (!order || !previewed || previewed.portfolioId !== portfolioId) return false;
   if (JSON.stringify(order) !== JSON.stringify(previewed.order)) return false;
   return previewed.sent === true || now.getTime() < Date.parse(previewed.response.expiresAt);

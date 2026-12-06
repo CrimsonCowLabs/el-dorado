@@ -85,11 +85,12 @@ const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
 // migration further down (#85), so the two copies of this table's shape -- and its two
 // append-only triggers -- can't drift apart from one another (a code-review catch on an
 // earlier draft of this migration, which duplicated both verbatim).
-// The order event types (#199) record Order Previews, placed orders and their fills.
+// The order event types (#199) record Order Previews, placed orders and their fills, and
+// (#200) replaced and cancelled orders.
 const AUDIT_LOG_EVENT_TYPES =
-  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill'";
+  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel'";
 /** The newest event type, which the CHECK-widening migration below sniffs for. */
-const NEWEST_AUDIT_LOG_EVENT_TYPE = "'order_fill'";
+const NEWEST_AUDIT_LOG_EVENT_TYPE = "'order_cancel'";
 const AUDIT_LOG_COLUMNS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -210,7 +211,9 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
 -- (JSON, without its id), which a place must match exactly; cause says who asked for it
 -- (JSON, see orders.ts). sent_at is set before the order is first sent to the Broker, and
 -- broker_order_id and status once the Broker has answered. Kept for the Audit Log's fill
--- entries and, later, the open-orders list. Deleting the Portfolio deletes its orders.
+-- entries and the open-orders list. replaces is the Broker's id of the working order a
+-- replacement was previewed for (#200), NULL for a new order. Deleting the Portfolio deletes
+-- its orders.
 CREATE TABLE IF NOT EXISTS orders (
   client_order_id TEXT PRIMARY KEY,
   portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
@@ -223,7 +226,8 @@ CREATE TABLE IF NOT EXISTS orders (
   previewed_at TEXT NOT NULL,
   sent_at TEXT,
   broker_order_id TEXT,
-  status TEXT
+  status TEXT,
+  replaces TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_broker_order_idx ON orders(portfolio_id, broker_order_id);
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
@@ -319,6 +323,10 @@ const existingLinkColumns = new Set(
 for (const col of PORTFOLIO_LINK_FILL_COLUMNS) {
   if (!existingLinkColumns.has(col.name)) db.exec(`ALTER TABLE portfolio_links ADD COLUMN ${col.ddl}`);
 }
+
+// An orders table from #199 gains replaces (#200).
+const orderColumns = new Set((db.prepare("PRAGMA table_info(orders)").all() as Array<{ name: string }>).map((c) => c.name));
+if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replaces TEXT");
 
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();
 if (!defaultPortfolio) {

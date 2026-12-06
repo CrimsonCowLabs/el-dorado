@@ -10,8 +10,8 @@ import { apiGet } from "../../lib/api";
 // widget is read-only by design: there is no edit/delete affordance anywhere
 // here, mirroring the fact that /api/audit-log has no mutating route at all.
 // Besides AI activity, the log records order events (#199): an Order Preview, an order
-// placed and a fill, each naming who caused it.
-type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill";
+// placed, a fill, and (#200) an order replaced or cancelled, each naming who caused it.
+type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill" | "order_replace" | "order_cancel";
 
 type AuditLogEntry = {
   id: number;
@@ -33,6 +33,8 @@ const EVENT_TYPES: AuditEventType[] = [
   "order_preview",
   "order_place",
   "order_fill",
+  "order_replace",
+  "order_cancel",
 ];
 
 export default function AuditLogWidget() {

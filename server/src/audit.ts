@@ -19,6 +19,8 @@ import { db } from "./db.js";
 // "order_preview", "order_place" and "order_fill" (#199) are the order events of ADR-0011: an
 // Order Preview, an order placed (or refused, or failed), and a fill of an order the core
 // placed. Each names its cause, who asked for the order, in its detail (see orders.ts).
+// "order_replace" and "order_cancel" (#200) are a working order replaced or cancelled (or the
+// attempt refused, or failed), naming its cause the same way.
 export type AuditEventType =
   | "chat"
   | "tool_call"
@@ -28,7 +30,9 @@ export type AuditEventType =
   | "fallback"
   | "order_preview"
   | "order_place"
-  | "order_fill";
+  | "order_fill"
+  | "order_replace"
+  | "order_cancel";
 
 export type WriteAuditLogInput = {
   eventType: AuditEventType;

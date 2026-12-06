@@ -201,6 +201,17 @@ describe("the paper broker", () => {
       await expect(b.cancelOrder("PAPER-MARGIN", "nope")).rejects.toThrow(/no order "nope"/);
     });
 
+    it("treats a repeated replace with the same Client Order ID as the same replacement", async () => {
+      const b = broker();
+      const stopSell = (clientOrderId, stopPrice) =>
+        order({ clientOrderId, type: "stop", limitPrice: null, stopPrice, legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 100 }] });
+      const stop = await b.placeOrder("PAPER-MARGIN", stopSell("st-1", 150));
+      const first = await b.replaceOrder("PAPER-MARGIN", stop.id, stopSell("st-2", 160));
+      const again = await b.replaceOrder("PAPER-MARGIN", stop.id, stopSell("st-2", 160));
+      expect(again).toEqual(first);
+      expect((await b.orders("PAPER-MARGIN")).map((o) => o.id)).toEqual([first.id]);
+    });
+
     it("streams each new fill to the account's subscribers until they unsubscribe", async () => {
       const b = broker();
       /** @type {import("@openterminal/plugin-api").BrokerFill[]} */

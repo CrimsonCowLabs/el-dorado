@@ -55,10 +55,10 @@ describe("audit_log CHECK-constraint migration for the order event types (#199)"
   });
 
   it("takes each order event type", () => {
-    for (const eventType of ["order_preview", "order_place", "order_fill"] as const) {
+    for (const eventType of ["order_preview", "order_place", "order_fill", "order_replace", "order_cancel"] as const) {
       expect(() => writeAuditLog({ eventType, summary: eventType, detail: {} })).not.toThrow();
     }
-    expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type LIKE 'order_%'").get()).toEqual({ n: 3 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event_type LIKE 'order_%'").get()).toEqual({ n: 5 });
   });
 
   it("is still append-only", () => {

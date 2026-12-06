@@ -500,7 +500,11 @@ export interface Broker {
   previewOrder(accountId: string, order: BrokerOrderRequest): Promise<BrokerOrderPreview>;
   /** Sends an order. A repeated `clientOrderId` answers the order already placed with it. */
   placeOrder(accountId: string, order: BrokerOrderRequest): Promise<BrokerOrder>;
-  /** Replaces a working order with `order`, which carries its own new Client Order ID. */
+  /**
+   * Replaces a working order with `order`, which carries its own new Client Order ID. As with
+   * `placeOrder`, a repeated `clientOrderId` answers the replacement already made with it, so
+   * the core can retry a replace whose answer was lost.
+   */
   replaceOrder(accountId: string, orderId: string, order: BrokerOrderRequest): Promise<BrokerOrder>;
   /** Cancels a working order; answers the order as it stands afterwards. */
   cancelOrder(accountId: string, orderId: string): Promise<BrokerOrder>;

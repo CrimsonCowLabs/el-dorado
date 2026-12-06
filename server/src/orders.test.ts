@@ -312,3 +312,201 @@ describe("fills of an order the core placed", () => {
     expect(auditRows("order_fill")).toMatchObject([{ detail: { cause: user, fill: { symbol: "AAPL" } } }]);
   });
 });
+
+// Open orders (#200): a Linked Portfolio's working orders, replaced (after an Order Preview) or
+// cancelled through the same core path. The paper broker leaves a stop order working.
+const stopSellAapl = (over: Partial<Omit<BrokerOrderRequest, "clientOrderId">> = {}) => ({
+  legs: [{ instrumentType: "EQUITY" as const, symbol: "AAPL", side: "SELL" as const, quantity: 10 }],
+  type: "stop" as const,
+  timeInForce: "gtc" as const,
+  limitPrice: null,
+  stopPrice: 120,
+  ...over,
+});
+
+async function workingStop() {
+  const { placed } = await previewThenPlace(stopSellAapl());
+  if (!placed.ok) throw new Error(placed.error);
+  expect(placed.order.status).toBe("open");
+  return placed.order;
+}
+
+describe("listOpenOrders", () => {
+  it("lists the Broker's working orders, naming who placed each, including ones placed outside OpenTerminal", async () => {
+    const ours = await workingStop();
+    const outside = await paper.placeOrder("PAPER-MARGIN", { ...stopSellAapl({ stopPrice: 110 }), clientOrderId: "placed-at-the-broker" });
+    const result = await orders.listOpenOrders(registry, portfolioId, opts());
+    expect(result).toMatchObject({ ok: true, environment: "sandbox" });
+    if (!result.ok) return;
+    expect(result.orders.map((o) => [o.id, o.placedBy])).toEqual([
+      [ours.id, user],
+      [outside.id, null],
+    ]);
+  });
+
+  it("names the cause of an order whose send was never answered, and none for a Broker order without a Client Order ID", async () => {
+    lostAnswers = orders.ORDER_SEND_ATTEMPTS;
+    const { placed } = await previewThenPlace(stopSellAapl());
+    expect(placed).toMatchObject({ ok: false, reason: "broker_failed" });
+    const noId = createBrokerRegistry();
+    noId.register({
+      pluginId: "paper-broker",
+      enabled: () => true,
+      broker: {
+        ...paper,
+        orders: async (accountId) => [
+          ...(await paper.orders(accountId)),
+          { ...(await paper.orders(accountId))[0], id: "OUTSIDE-1", clientOrderId: undefined as unknown as string },
+        ],
+      },
+    });
+    const result = await orders.listOpenOrders(noId, portfolioId, opts());
+    expect(result.ok && result.orders.map((o) => [o.id, o.placedBy])).toEqual([
+      [expect.any(String), user],
+      ["OUTSIDE-1", null],
+    ]);
+  });
+
+  it("is a read, so it works with the Trading Switch off", async () => {
+    await workingStop();
+    config.setStoredSetting("TRADING_ENABLED", "false");
+    const result = await orders.listOpenOrders(registry, portfolioId, opts());
+    expect(result.ok && result.orders).toHaveLength(1);
+  });
+
+  it("can't reach a Broker that is unavailable", async () => {
+    paperOn = false;
+    expect(await orders.listOpenOrders(registry, portfolioId, opts())).toMatchObject({ ok: false, status: 409, reason: "broker_unavailable" });
+  });
+
+  it("takes no order list for a manual Portfolio", async () => {
+    const manual = Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(`Paper manual ${Math.random()}`).lastInsertRowid);
+    expect(await orders.listOpenOrders(registry, manual, opts())).toMatchObject({ ok: false, status: 404, reason: "not_linked" });
+  });
+});
+
+describe("replaceOrder", () => {
+  async function previewReplacement(brokerOrderId: string, order = stopSellAapl({ stopPrice: 125 })) {
+    const preview = await orders.previewOrder(registry, { portfolioId, order, cause: user, replaces: brokerOrderId }, opts());
+    if (!preview.ok) throw new Error(preview.error);
+    return preview;
+  }
+
+  const replace = (brokerOrderId: string, clientOrderId: string, order: unknown = stopSellAapl({ stopPrice: 125 }), reg = registry) =>
+    orders.replaceOrder(reg, { portfolioId, brokerOrderId, clientOrderId, order, cause: user }, opts());
+
+  it("replaces a working order with the order previewed, under the preview's new Client Order ID, and audits it", async () => {
+    const working = await workingStop();
+    const preview = await previewReplacement(working.id);
+    expect(preview.clientOrderId).not.toBe(working.clientOrderId);
+    expect(auditRows("order_preview").at(-1)).toMatchObject({
+      summary: expect.stringContaining(`replacing ${working.id}`),
+      detail: { replaces: working.id, outcome: "ok" },
+    });
+    const replaced = await replace(working.id, preview.clientOrderId);
+    expect(replaced).toMatchObject({ ok: true, environment: "sandbox", order: { clientOrderId: preview.clientOrderId, stopPrice: 125, status: "open" } });
+    const open = await paper.orders("PAPER-MARGIN");
+    expect(open.map((o) => o.stopPrice)).toEqual([125]);
+    expect(auditRows("order_replace")).toMatchObject([
+      { summary: expect.stringContaining("Replace"), detail: { cause: user, outcome: "ok", replaces: working.id, clientOrderId: preview.clientOrderId } },
+    ]);
+    // The replacement is one of the core's orders, so the list names its cause.
+    const listed = await orders.listOpenOrders(registry, portfolioId, opts());
+    expect(listed.ok && listed.orders.map((o) => o.placedBy)).toEqual([user]);
+  });
+
+  it("refuses a replacement that differs from its preview, or whose preview is stale", async () => {
+    const working = await workingStop();
+    const preview = await previewReplacement(working.id);
+    expect(await replace(working.id, preview.clientOrderId, stopSellAapl({ stopPrice: 126 }))).toMatchObject({
+      ok: false,
+      status: 409,
+      reason: "changed_since_preview",
+    });
+    now = new Date(now.getTime() + orders.ORDER_PREVIEW_TTL_MS + 1);
+    expect(await replace(working.id, preview.clientOrderId)).toMatchObject({ ok: false, status: 409, reason: "stale_preview" });
+    expect((await paper.orders("PAPER-MARGIN")).map((o) => o.id)).toEqual([working.id]);
+  });
+
+  it("won't use a new order's preview to replace one, nor a replacement's preview to place a new order or replace another", async () => {
+    const working = await workingStop();
+    const plain = await orders.previewOrder(registry, { portfolioId, order: stopSellAapl({ stopPrice: 125 }), cause: user }, opts());
+    if (!plain.ok) throw new Error(plain.error);
+    expect(await replace(working.id, plain.clientOrderId)).toMatchObject({ ok: false, reason: "no_preview" });
+    const replacement = await previewReplacement(working.id);
+    const asPlace = await orders.placeOrder(
+      registry,
+      { portfolioId, clientOrderId: replacement.clientOrderId, order: stopSellAapl({ stopPrice: 125 }), cause: user },
+      opts()
+    );
+    expect(asPlace).toMatchObject({ ok: false, reason: "no_preview" });
+    expect(await replace("PAPER-999", replacement.clientOrderId)).toMatchObject({ ok: false, reason: "no_preview" });
+  });
+
+  it("retries a lost answer with the same Client Order ID, replacing the order once", async () => {
+    const working = await workingStop();
+    const preview = await previewReplacement(working.id);
+    let lose = 1;
+    const lossy = createBrokerRegistry();
+    lossy.register({
+      pluginId: "paper-broker",
+      enabled: () => true,
+      broker: {
+        ...paper,
+        replaceOrder: async (accountId, orderId, order) => {
+          const replaced = await paper.replaceOrder(accountId, orderId, order);
+          if (lose-- > 0) throw new Error("connection reset");
+          return replaced;
+        },
+      },
+    });
+    const replaced = await replace(working.id, preview.clientOrderId, undefined, lossy);
+    expect(replaced).toMatchObject({ ok: true, order: { clientOrderId: preview.clientOrderId } });
+    expect((await paper.orders("PAPER-MARGIN")).map((o) => o.stopPrice)).toEqual([125]);
+  });
+
+  it("is blocked by the Trading Switch, and the refusal is audited", async () => {
+    const working = await workingStop();
+    const preview = await previewReplacement(working.id);
+    config.setStoredSetting("TRADING_ENABLED", "false");
+    expect(await replace(working.id, preview.clientOrderId)).toMatchObject({ ok: false, status: 403, reason: "trading_off" });
+    expect(auditRows("order_replace")).toMatchObject([{ detail: { outcome: "refused", reason: "trading_off", replaces: working.id } }]);
+    expect((await paper.orders("PAPER-MARGIN")).map((o) => o.id)).toEqual([working.id]);
+  });
+});
+
+describe("cancelOrder", () => {
+  it("cancels a working order and audits it, naming the cause", async () => {
+    const working = await workingStop();
+    const result = await orders.cancelOrder(registry, { portfolioId, brokerOrderId: working.id, cause: user }, opts());
+    expect(result).toMatchObject({ ok: true, environment: "sandbox", order: { id: working.id, status: "cancelled" } });
+    expect(await paper.orders("PAPER-MARGIN")).toEqual([]);
+    expect(auditRows("order_cancel")).toMatchObject([
+      { summary: expect.stringContaining(`Cancel ${working.id}`), detail: { cause: user, outcome: "ok", brokerOrderId: working.id, portfolioId } },
+    ]);
+  });
+
+  it("is blocked by the Trading Switch, and the refusal is audited", async () => {
+    const working = await workingStop();
+    config.setStoredSetting("TRADING_ENABLED", "false");
+    const blocked = await orders.cancelOrder(registry, { portfolioId, brokerOrderId: working.id, cause: user }, opts());
+    expect(blocked).toMatchObject({ ok: false, status: 403, reason: "trading_off" });
+    expect(await paper.orders("PAPER-MARGIN")).toHaveLength(1);
+    expect(auditRows("order_cancel")).toMatchObject([{ detail: { outcome: "refused", reason: "trading_off" } }]);
+  });
+
+  it("takes no cancel while the portfolio's Broker is unavailable", async () => {
+    const working = await workingStop();
+    paperOn = false;
+    expect(await orders.cancelOrder(registry, { portfolioId, brokerOrderId: working.id, cause: user }, opts())).toMatchObject({
+      ok: false,
+      reason: "broker_unavailable",
+    });
+  });
+
+  it("reports and audits a Broker that couldn't cancel", async () => {
+    const result = await orders.cancelOrder(registry, { portfolioId, brokerOrderId: "PAPER-404", cause: user }, opts());
+    expect(result).toMatchObject({ ok: false, status: 502, reason: "broker_failed" });
+    expect(auditRows("order_cancel")).toMatchObject([{ detail: { outcome: "failed" } }]);
+  });
+});

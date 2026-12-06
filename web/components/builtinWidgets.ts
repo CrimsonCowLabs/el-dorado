@@ -28,6 +28,7 @@ import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
 import CongressTradesWidget from "./widgets/CongressTradesWidget";
 import OrderTicketWidget from "./widgets/OrderTicketWidget";
+import OpenOrdersWidget from "./widgets/OpenOrdersWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -53,3 +54,5 @@ registerWidget({ type: "credit-spread-scan", title: "Credit Spread Scanner", men
 registerWidget({ type: "congress-trades", title: "Congress Trades", menuLabel: "CONGRESS TRADES", component: CongressTradesWidget, symbolAware: true, defaultSize: { w: 8, h: 10 } });
 // The order ticket (ADR-0011, #199): single-leg orders against a Linked Portfolio.
 registerWidget({ type: "order-ticket", title: "Order Ticket", menuLabel: "ORDER TICKET", component: OrderTicketWidget, symbolAware: false, defaultSize: { w: 5, h: 9 } });
+// Open orders (ADR-0011, #200): a Linked Portfolio's working orders, replaced or cancelled.
+registerWidget({ type: "open-orders", title: "Open Orders", menuLabel: "OPEN ORDERS", component: OpenOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 9 } });

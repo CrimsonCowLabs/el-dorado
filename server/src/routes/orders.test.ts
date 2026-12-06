@@ -80,3 +80,59 @@ describe("the order ticket's routes", () => {
     expect((await post(`/api/portfolios/${portfolioId}/orders`, { order })).status).toBe(400);
   });
 });
+
+const get = async (path: string) => {
+  const res = await fetch(`${baseUrl}${path}`);
+  return { status: res.status, body: await res.json() };
+};
+
+const stop = (stopPrice: number) => ({
+  legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 5 }],
+  type: "stop",
+  timeInForce: "gtc",
+  stopPrice,
+});
+
+async function placeWorkingStop(stopPrice: number) {
+  const preview = await post(`/api/portfolios/${portfolioId}/orders/preview`, { order: stop(stopPrice) });
+  const placed = await post(`/api/portfolios/${portfolioId}/orders`, { clientOrderId: preview.body.clientOrderId, order: stop(stopPrice) });
+  expect(placed.body.order.status).toBe("open");
+  return placed.body.order as { id: string };
+}
+
+describe("the open-orders routes (#200)", () => {
+  it("lists, replaces after a preview, and cancels a working order, each with the user as its cause", async () => {
+    const working = await placeWorkingStop(100);
+    const listed = await get(`/api/portfolios/${portfolioId}/orders`);
+    expect(listed).toMatchObject({ status: 200, body: { environment: "sandbox", orders: [{ id: working.id, stopPrice: 100, placedBy: { kind: "user" } }] } });
+
+    const path = `/api/portfolios/${portfolioId}/orders/${encodeURIComponent(working.id)}`;
+    const preview = await post(`${path}/replace/preview`, { order: stop(105) });
+    expect(preview).toMatchObject({ status: 200, body: { environment: "sandbox", preview: { warnings: [] } } });
+    const replaced = await post(`${path}/replace`, { clientOrderId: preview.body.clientOrderId, order: stop(105) });
+    expect(replaced).toMatchObject({ status: 200, body: { order: { stopPrice: 105, status: "open" } } });
+
+    const cancelled = await post(`/api/portfolios/${portfolioId}/orders/${encodeURIComponent(replaced.body.order.id)}/cancel`, {});
+    expect(cancelled).toMatchObject({ status: 200, body: { order: { status: "cancelled" } } });
+    expect((await get(`/api/portfolios/${portfolioId}/orders`)).body.orders).toEqual([]);
+
+    const audited = (db.prepare("SELECT event_type, detail FROM audit_log WHERE event_type IN ('order_replace','order_cancel') ORDER BY id").all() as Array<{ event_type: string; detail: string }>).map(
+      (r) => [r.event_type, JSON.parse(r.detail).cause]
+    );
+    expect(audited).toEqual([
+      ["order_replace", { kind: "user" }],
+      ["order_cancel", { kind: "user" }],
+    ]);
+  });
+
+  it("needs the replacement preview's Client Order ID to replace", async () => {
+    const working = await placeWorkingStop(90);
+    expect((await post(`/api/portfolios/${portfolioId}/orders/${working.id}/replace`, { order: stop(95) })).status).toBe(400);
+  });
+
+  it("answers a refusal's status, message and reason", async () => {
+    const res = await post(`/api/portfolios/${portfolioId}/orders/PAPER-404/replace`, { clientOrderId: "never-previewed", order: stop(95) });
+    expect(res).toMatchObject({ status: 409, body: { reason: "no_preview" } });
+    expect((await get(`/api/portfolios/999999/orders`)).status).toBe(404);
+  });
+});

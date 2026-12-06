@@ -356,6 +356,9 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
     },
     async replaceOrder(accountId, orderId, order) {
       const a = account(accountId);
+      // A repeated Client Order ID is the same replacement, so a retried replace is harmless.
+      const existing = a.orders.find((o) => o.clientOrderId === order.clientOrderId);
+      if (existing) return copy(existing);
       const old = workingOrder(a, orderId);
       old.status = "cancelled";
       return copy(take(a, order));

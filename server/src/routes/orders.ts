@@ -1,13 +1,18 @@
-// The order ticket's routes (ADR-0011, #199). Thin: every check lives in the core's order path
-// (orders.ts), which these call with the user as the cause.
+// The order ticket's (#199) and open-orders widget's (#200) routes (ADR-0011). Thin: every
+// check lives in the core's order path (orders.ts), which these call with the user as the cause.
 //
-//   POST /api/portfolios/:id/orders/preview  { order }                -> the Order Preview and its Client Order ID
-//   POST /api/portfolios/:id/orders          { clientOrderId, order } -> the order as the Broker took it
+//   POST /api/portfolios/:id/orders/preview                    { order }                -> the Order Preview and its Client Order ID
+//   POST /api/portfolios/:id/orders                            { clientOrderId, order } -> the order as the Broker took it
+//   GET  /api/portfolios/:id/orders                                                     -> the Broker's working orders, each with placedBy
+//   POST /api/portfolios/:id/orders/:orderId/replace/preview   { order }                -> the replacement's Order Preview and Client Order ID
+//   POST /api/portfolios/:id/orders/:orderId/replace           { clientOrderId, order } -> the replacement as the Broker took it
+//   POST /api/portfolios/:id/orders/:orderId/cancel                                     -> the order as it stands after the cancel
 //
-// A refused or failed order answers its status with { error, reason }.
-import { Router, type Response } from "express";
+// :orderId is the Broker's id for a working order. A refused or failed order answers its
+// status with { error, reason }.
+import { Router, type Request, type Response } from "express";
 import { brokerRegistry } from "../plugins/brokers.js";
-import { placeOrder, previewOrder, type OrderRefusal } from "../orders.js";
+import { cancelOrder, listOpenOrders, placeOrder, previewOrder, replaceOrder, type OrderRefusal, type PreviewResult } from "../orders.js";
 
 export const ordersRouter = Router();
 
@@ -20,23 +25,72 @@ function portfolioIdOf(raw: string): number | null {
 
 const sendRefusal = (res: Response, r: OrderRefusal) => res.status(r.status).json({ error: r.error, reason: r.reason });
 
-ordersRouter.post("/:id/orders/preview", async (req, res) => {
-  const portfolioId = portfolioIdOf(req.params.id);
-  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
-  const result = await previewOrder(brokerRegistry, { portfolioId, order: req.body?.order, cause: USER });
+const sendPreview = (res: Response, result: PreviewResult) => {
   if (!result.ok) return sendRefusal(res, result);
   const { clientOrderId, environment, preview, expiresAt } = result;
   res.json({ clientOrderId, environment, preview, expiresAt });
+};
+
+/** The request's Client Order ID, or null after answering 400. */
+function clientOrderIdOf(req: Request, res: Response): string | null {
+  const clientOrderId = req.body?.clientOrderId;
+  if (typeof clientOrderId !== "string" || clientOrderId === "") {
+    res.status(400).json({ error: "clientOrderId, from the order's Order Preview, is required" });
+    return null;
+  }
+  return clientOrderId;
+}
+
+ordersRouter.post("/:id/orders/preview", async (req, res) => {
+  const portfolioId = portfolioIdOf(req.params.id);
+  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
+  sendPreview(res, await previewOrder(brokerRegistry, { portfolioId, order: req.body?.order, cause: USER }));
 });
 
 ordersRouter.post("/:id/orders", async (req, res) => {
   const portfolioId = portfolioIdOf(req.params.id);
   if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
-  const clientOrderId = req.body?.clientOrderId;
-  if (typeof clientOrderId !== "string" || clientOrderId === "") {
-    return res.status(400).json({ error: "clientOrderId, from the order's Order Preview, is required" });
-  }
+  const clientOrderId = clientOrderIdOf(req, res);
+  if (clientOrderId === null) return;
   const result = await placeOrder(brokerRegistry, { portfolioId, clientOrderId, order: req.body?.order, cause: USER });
   if (!result.ok) return sendRefusal(res, result);
   res.status(201).json({ environment: result.environment, order: result.order });
+});
+
+ordersRouter.get("/:id/orders", async (req, res) => {
+  const portfolioId = portfolioIdOf(req.params.id);
+  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
+  const result = await listOpenOrders(brokerRegistry, portfolioId);
+  if (!result.ok) return sendRefusal(res, result);
+  res.json({ environment: result.environment, orders: result.orders });
+});
+
+ordersRouter.post("/:id/orders/:orderId/replace/preview", async (req, res) => {
+  const portfolioId = portfolioIdOf(req.params.id);
+  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
+  sendPreview(res, await previewOrder(brokerRegistry, { portfolioId, order: req.body?.order, cause: USER, replaces: req.params.orderId }));
+});
+
+ordersRouter.post("/:id/orders/:orderId/replace", async (req, res) => {
+  const portfolioId = portfolioIdOf(req.params.id);
+  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
+  const clientOrderId = clientOrderIdOf(req, res);
+  if (clientOrderId === null) return;
+  const result = await replaceOrder(brokerRegistry, {
+    portfolioId,
+    brokerOrderId: req.params.orderId,
+    clientOrderId,
+    order: req.body?.order,
+    cause: USER,
+  });
+  if (!result.ok) return sendRefusal(res, result);
+  res.json({ environment: result.environment, order: result.order });
+});
+
+ordersRouter.post("/:id/orders/:orderId/cancel", async (req, res) => {
+  const portfolioId = portfolioIdOf(req.params.id);
+  if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
+  const result = await cancelOrder(brokerRegistry, { portfolioId, brokerOrderId: req.params.orderId, cause: USER });
+  if (!result.ok) return sendRefusal(res, result);
+  res.json({ environment: result.environment, order: result.order });
 });
