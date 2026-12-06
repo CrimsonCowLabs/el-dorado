@@ -16,8 +16,8 @@
 //     once nobody asks.
 //   - an Order Environment Plugin Setting (`sandbox` by default, or `production`) and a Broker
 //     (#206) for the accounts of that environment: balances, positions with marks, and fills
-//     from tastytrade's transactions, kept live by its account streamer (broker.js). Orders
-//     come with #207; until then the Broker refuses every one.
+//     from tastytrade's transactions, kept live by its account streamer (broker.js), and orders
+//     (#207): the dry-run Order Preview, place, replace and cancel (broker.js, orderData.js).
 import { createAccountStreamer } from "./accountStreamer.js";
 import { createTastytradeBroker } from "./broker.js";
 import { createPriceBarSource } from "./candles.js";

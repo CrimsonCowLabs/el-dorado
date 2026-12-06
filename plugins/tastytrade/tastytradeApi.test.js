@@ -159,3 +159,47 @@ describe("the tastytrade REST client", () => {
     });
   });
 });
+
+describe("sending (orders, #207)", () => {
+  it("sends a JSON body with the method, token, User-Agent and any extra header, and resolves to `data`", async () => {
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse("access-1"),
+      "POST /accounts/5WT0001/orders": () => json(201, { data: { order: { id: "7" } } }),
+    });
+    const data = await api(fetch).send("POST", "/accounts/5WT0001/orders", { body: { "order-type": "Limit" }, headers: { "Accept-Version": "20261012" } });
+    expect(data).toEqual({ order: { id: "7" } });
+    const call = fetch.calls[1];
+    expect(call.method).toBe("POST");
+    expect(call.body).toEqual({ "order-type": "Limit" });
+    expect(call.headers).toMatchObject({
+      authorization: "Bearer access-1",
+      "user-agent": USER_AGENT,
+      "content-type": "application/json",
+      "accept-version": "20261012",
+    });
+  });
+
+  it("sends extra headers on a GET too", async () => {
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /accounts/x/orders/live": () => json(200, { data: { items: [] }, pagination: null }) });
+    await api(fetch).getPage("/accounts/x/orders/live", { headers: { "Accept-Version": "20261012" } });
+    expect(fetch.calls[1].headers["accept-version"]).toBe("20261012");
+  });
+
+  it("fails with tastytrade's own reasons when it refuses an order", async () => {
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse("a"),
+      "POST /accounts/x/orders": () =>
+        json(422, {
+          error: {
+            code: "preflight_check_failure",
+            message: "One or more preflight checks failed",
+            errors: [{ code: "cant_buy_for_credit", message: "You cannot buy for a credit." }],
+          },
+        }),
+    });
+    const err = await api(fetch).send("POST", "/accounts/x/orders", { body: {} }).catch((e) => e);
+    expect(err.reason).toBe("failed");
+    expect(err.status).toBe(422);
+    expect(err.message).toBe("tastytrade refused it: One or more preflight checks failed: You cannot buy for a credit.");
+  });
+});

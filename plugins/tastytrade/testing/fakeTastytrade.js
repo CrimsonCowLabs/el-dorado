@@ -108,6 +108,65 @@ export function balance(over = {}) {
 }
 
 /**
+ * One tastytrade order (the Order schema in openapi/orders.json): a working single-leg equity
+ * limit order by default, decimals as strings, as tastytrade sends them.
+ */
+export function order(over = {}) {
+  return {
+    id: "771043",
+    "account-number": "5WT0001",
+    "external-identifier": "coid-1",
+    "order-type": "Limit",
+    "time-in-force": "Day",
+    price: "150.25",
+    "price-effect": "Debit",
+    status: "Live",
+    cancellable: true,
+    editable: true,
+    edited: false,
+    "received-at": "2026-12-01T14:59:00.000+00:00",
+    "underlying-symbol": "AAPL",
+    "underlying-instrument-type": "Equity",
+    size: "10",
+    legs: [{ "instrument-type": "Equity", symbol: "AAPL", quantity: "10", "remaining-quantity": "10", action: "Buy to Open", fills: [] }],
+    ...over,
+  };
+}
+
+/**
+ * A PlacedOrderResponse (openapi/orders.json): what POST …/orders and …/orders/dry-run answer,
+ * with the order, its buying-power effect, fee calculation and warnings.
+ */
+export function placedOrderResponse(over = {}) {
+  return {
+    order: order({ status: "Routed" }),
+    "buying-power-effect": {
+      "change-in-buying-power": "1502.5",
+      "change-in-buying-power-effect": "Debit",
+      "current-buying-power": "50001.0",
+      "current-buying-power-effect": "Credit",
+      "new-buying-power": "48498.5",
+      "new-buying-power-effect": "Credit",
+      "is-spread": false,
+      impact: "1502.5",
+      effect: "Debit",
+    },
+    "fee-calculation": {
+      "regulatory-fees": "0.02",
+      "regulatory-fees-effect": "Debit",
+      "clearing-fees": "0.08",
+      "clearing-fees-effect": "Debit",
+      commission: "0.0",
+      "commission-effect": "None",
+      "total-fees": "0.1",
+      "total-fees-effect": "Debit",
+    },
+    warnings: [],
+    ...over,
+  };
+}
+
+/**
  * A fetch answering "<METHOD> <path>" routes (the path without its query). Each handler gets
  * the recorded call and returns `{ status, text }`. An unrouted call answers 404. Every call is
  * kept in `calls`, with its headers lower-cased and its JSON body parsed.

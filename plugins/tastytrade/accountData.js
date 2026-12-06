@@ -90,7 +90,7 @@ export function parseOccSymbol(symbol) {
  * for one the contract doesn't carry (futures, crypto, bonds...).
  * @param {any} raw
  */
-function instrumentOf(raw) {
+export function instrumentOf(raw) {
   const type = raw?.["instrument-type"];
   const symbol = raw?.symbol;
   if (typeof symbol !== "string" || symbol.trim() === "") return null;

@@ -1,6 +1,6 @@
 // @ts-check
 // tastytrade's REST API for one Order Environment (ADR-0011, #204): the OAuth refresh-token
-// exchange and authenticated GETs. Runs only on the API server, so the client secret, the
+// exchange, authenticated GETs, and (for orders, #207) authenticated POST, PUT and DELETE. Runs only on the API server, so the client secret, the
 // refresh token and every access token stay here and never reach the browser.
 //
 // Facts relied on (docs/research/tastytrade-api.md):
@@ -10,7 +10,8 @@
 // - Every request, the OAuth call included, must send `User-Agent: <product>/<version>`, or
 //   tastytrade answers a bare nginx 401 page.
 // - Errors carry `{ error: { code, message } }`; OAuth errors may instead use the OAuth2
-//   `error`/`error_description` shape, so both are read.
+//   `error`/`error_description` shape, so both are read. A refused order (HTTP 422) lists each
+//   reason in `error.errors[]`, each with its own `message`.
 
 /** What every request sends as its User-Agent: this plugin, at its package.json version. */
 export const USER_AGENT = "openterminal-tastytrade/0.1.0";
@@ -56,6 +57,7 @@ export class TastytradeError extends Error {
 }
 
 /** @typedef {"production" | "sandbox"} TastytradeEnvironment */
+/** @typedef {{ headers?: Record<string, string> }} RequestOptions Extra headers, such as `Accept-Version`. */
 /** @typedef {{ clientSecret?: string; refreshToken?: string }} TastytradeCredentials */
 /** @typedef {(url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>} FetchLike */
 
@@ -63,12 +65,22 @@ export class TastytradeError extends Error {
  * @typedef {object} TastytradeApi
  * @property {TastytradeEnvironment} environment
  * @property {() => boolean} configured Whether both the client secret and refresh token are set.
- * @property {(path: string) => Promise<any>} get An authenticated GET; resolves to the answer's `data`.
- * @property {(path: string) => Promise<{ data: any; pagination: any }>} getPage An authenticated GET of
- *   one page of a paged list; resolves to the answer's `data` and `pagination`.
+ * @property {(path: string, options?: RequestOptions) => Promise<any>} get An authenticated GET;
+ *   resolves to the answer's `data`.
+ * @property {(path: string, options?: RequestOptions) => Promise<{ data: any; pagination: any }>} getPage
+ *   An authenticated GET of one page of a paged list; resolves to the answer's `data` and `pagination`.
+ * @property {(method: "POST" | "PUT" | "DELETE", path: string, options?: RequestOptions & { body?: unknown }) => Promise<any>} send
+ *   An authenticated POST, PUT or DELETE, with `body` sent as JSON; resolves to the answer's `data`.
  * @property {() => Promise<string>} accessToken A currently valid access token, minted again a
  *   minute before the last one's 15 minutes run out: what the account streamer sends.
  */
+
+/** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
+function refusalText(error) {
+  if (typeof error !== "object" || error === null) return "";
+  const parts = [error.message, ...(Array.isArray(error.errors) ? error.errors.map((/** @type {any} */ e) => e?.message) : [])];
+  return parts.filter((m) => typeof m === "string" && m.trim() !== "").map((m) => m.trim().replace(/\.$/, "")).join(": ");
+}
 
 /** @param {string} text */
 function parseBody(text) {
@@ -121,8 +133,15 @@ function failure(status, text, onTokenCall) {
   }
   if (status === 401) return new TastytradeError("bad-credentials", "tastytrade didn't accept the access token.", details);
   if (status === 403) {
-    return new TastytradeError("forbidden", "tastytrade refused the request: the grant needs the read scope for this.", details);
+    return new TastytradeError(
+      "forbidden",
+      "tastytrade refused the request: the grant needs the read scope for this (and the trade scope for orders).",
+      details
+    );
   }
+  // A refused order (or a bad request) says why: pass that on, it's what the user needs to see.
+  const refusal = status === 400 || status === 404 || status === 422 ? refusalText(error) : "";
+  if (refusal) return new TastytradeError("failed", `tastytrade refused it: ${refusal}.`, details);
   return new TastytradeError("failed", `tastytrade answered HTTP ${status}${code ? ` (${code})` : ""}.`, details);
 }
 
@@ -211,12 +230,27 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
     return promise;
   }
 
-  /** @param {string} path */
-  async function getBody(path) {
+  /**
+   * An authenticated call. A 401 means tastytrade didn't act on it, so it is safe to resend
+   * once with a new token, even for an order.
+   * @param {string} method
+   * @param {string} path
+   * @param {RequestOptions & { body?: unknown }} [options]
+   */
+  async function authed(method, path, { headers = {}, body } = {}) {
+    const json = body === undefined ? undefined : JSON.stringify(body);
     for (let attempt = 0; ; attempt++) {
       const token = await accessToken();
       try {
-        return await call(path, { method: "GET", headers: { Authorization: `Bearer ${token}` } }, false);
+        return await call(
+          path,
+          {
+            method,
+            headers: { ...headers, ...(json !== undefined ? { "Content-Type": "application/json" } : {}), Authorization: `Bearer ${token}` },
+            ...(json !== undefined ? { body: json } : {}),
+          },
+          false
+        );
       } catch (err) {
         // A token tastytrade no longer takes (revoked, or the clock drifted): mint one more.
         if (attempt === 0 && err instanceof TastytradeError && err.status === 401 && err.reason === "bad-credentials") {
@@ -234,11 +268,12 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
       const { clientSecret, refreshToken } = credentials();
       return Boolean(clientSecret && refreshToken);
     },
-    get: async (path) => (await getBody(path)).data,
-    getPage: async (path) => {
-      const body = await getBody(path);
+    get: async (path, options) => (await authed("GET", path, options)).data,
+    getPage: async (path, options) => {
+      const body = await authed("GET", path, options);
       return { data: body.data, pagination: body.pagination };
     },
+    send: async (method, path, options) => (await authed(method, path, options)).data,
     accessToken,
   };
 }

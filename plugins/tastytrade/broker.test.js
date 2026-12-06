@@ -6,7 +6,9 @@ import {
   fakeFetch,
   fakeWebSocketClass,
   json,
+  order,
   pagedResponse,
+  placedOrderResponse,
   position,
   tokenResponse,
   transaction,
@@ -430,17 +432,398 @@ describe("the account streamer", () => {
   });
 });
 
-describe("orders", () => {
-  it("are refused until a later release, each with a reason the core passes on", async () => {
+// Orders (#207): previewed with tastytrade's dry-run, placed, replaced and cancelled over its
+// order API at an explicit Accept-Version, each order carrying its Client Order ID as its
+// external-identifier, which is looked up before every send.
+
+const ACCOUNT = "sandbox:5WT0001";
+const ORDERS = "/accounts/5WT0001/orders";
+
+/** A single-leg equity order as the core sends it. */
+const equityOrder = (over = {}) => ({
+  clientOrderId: "coid-1",
+  legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 10 }],
+  type: "limit",
+  timeInForce: "day",
+  limitPrice: 150.25,
+  ...over,
+});
+
+/** An option Leg as the core sends it. */
+const optionLeg = (over = {}) => ({
+  instrumentType: "OPTION",
+  symbol: "SPY",
+  optionType: "PUT",
+  strike: 500,
+  expiration: "2027-01-15",
+  side: "SELL",
+  quantity: 1,
+  ...over,
+});
+
+/** The calls made with `method` to `path`. */
+const sent = (fetch, method, path) => fetch.calls.filter((c) => c.method === method && new URL(c.url).pathname === path);
+/** The JSON body of the last call made with `method` to `path`. */
+const sentBody = (fetch, method, path) => sent(fetch, method, path).at(-1)?.body;
+
+/** Routes answering the account's positions with `items` (none by default) and no earlier order. */
+const accountRoutes = (items = []) => ({
+  "GET /accounts/5WT0001/positions": () => json(200, { data: { items } }),
+  [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+});
+
+describe("orders: limits", () => {
+  it("declares tastytrade's limits: 4 option Legs, equities and equity options, no crypto or futures", () => {
     const { broker } = plugin({});
-    for (const call of [
-      () => broker.orders("sandbox:5WT0001"),
-      () => broker.previewOrder("sandbox:5WT0001", {}),
-      () => broker.placeOrder("sandbox:5WT0001", {}),
-      () => broker.replaceOrder("sandbox:5WT0001", "1", {}),
-      () => broker.cancelOrder("sandbox:5WT0001", "1"),
-    ]) {
-      await expect(call()).rejects.toThrow(/Orders through tastytrade come in a later release/);
-    }
+    expect(broker.limits).toEqual({
+      maxLegs: 4,
+      instrumentTypes: ["EQUITY", "OPTION"],
+      orderTypes: ["market", "limit", "stop", "stop_limit"],
+      timeInForce: ["day", "gtc"],
+    });
+  });
+});
+
+describe("orders: working orders", () => {
+  it("lists today's working orders from …/orders/live, every page, mapped, at the order API's version", async () => {
+    const pages = [
+      [
+        order(),
+        order({
+          id: "771050",
+          "external-identifier": "coid-2",
+          "price-effect": "Credit",
+          price: "1.51",
+          status: "Received",
+          "time-in-force": "GTC",
+          legs: [
+            { "instrument-type": "Equity Option", symbol: "SPY   270115P00500000", quantity: "1", action: "Sell to Open", fills: [] },
+            { "instrument-type": "Equity Option", symbol: "SPY   270115P00490000", quantity: "1", action: "Buy to Open", fills: [] },
+          ],
+        }),
+      ],
+      [
+        order({ id: "771060", status: "Filled" }),
+        order({
+          id: "771061",
+          "external-identifier": undefined,
+          "order-type": "Stop",
+          price: undefined,
+          "price-effect": undefined,
+          "stop-trigger": "140.0",
+          legs: [
+            {
+              "instrument-type": "Equity",
+              symbol: "AAPL",
+              quantity: "10",
+              "remaining-quantity": "4",
+              action: "Sell to Close",
+              fills: [{ "fill-id": "f1", quantity: "6", "fill-price": "141.0" }],
+            },
+          ],
+        }),
+        order({ id: "771062", legs: [{ "instrument-type": "Future", symbol: "/ESZ6", quantity: "1", action: "Buy", fills: [] }] }),
+        order({ id: "771063", status: "Cancel Requested" }),
+      ],
+    ];
+    const { broker, fetch } = plugin({
+      [`GET ${ORDERS}/live`]: (call) => {
+        const page = Number(new URL(call.url).searchParams.get("page-offset"));
+        return pagedResponse(pages[page], { pageOffset: page, perPage: 200, totalPages: 2 });
+      },
+    });
+    expect(await broker.orders(ACCOUNT)).toEqual([
+      {
+        id: "771043",
+        clientOrderId: "coid-1",
+        status: "open",
+        legs: [{ instrumentType: "EQUITY", symbol: "AAPL", optionType: null, strike: null, expiration: null, side: "BUY", quantity: 10, positionEffect: "open" }],
+        type: "limit",
+        timeInForce: "day",
+        limitPrice: 150.25,
+        stopPrice: null,
+        priceEffect: "debit",
+        submittedAt: "2026-12-01T14:59:00.000Z",
+        rejectReason: null,
+      },
+      expect.objectContaining({
+        id: "771050",
+        clientOrderId: "coid-2",
+        status: "pending",
+        timeInForce: "gtc",
+        limitPrice: 1.51,
+        priceEffect: "credit",
+        legs: [
+          { instrumentType: "OPTION", symbol: "SPY", optionType: "PUT", strike: 500, expiration: "2027-01-15", side: "SELL", quantity: 1, positionEffect: "open" },
+          { instrumentType: "OPTION", symbol: "SPY", optionType: "PUT", strike: 490, expiration: "2027-01-15", side: "BUY", quantity: 1, positionEffect: "open" },
+        ],
+      }),
+      expect.objectContaining({ id: "771061", clientOrderId: "", status: "partially_filled", type: "stop", stopPrice: 140, limitPrice: null, priceEffect: null }),
+      // A cancel tastytrade hasn't confirmed yet: still working, but on its way out.
+      expect.objectContaining({ id: "771063", status: "pending" }),
+    ]);
+    const calls = sent(fetch, "GET", `${ORDERS}/live`);
+    expect(calls.map((c) => new URL(c.url).searchParams.get("page-offset"))).toEqual(["0", "1"]);
+    expect(calls.every((c) => c.headers["accept-version"] === "20261012")).toBe(true);
+    expect(new URL(calls[0].url).host).toBe("api.cert.tastyworks.com");
+  });
+});
+
+describe("orders: the Order Preview", () => {
+  it("dry-runs the order and answers its buying-power effect, fees and warnings", async () => {
+    const { broker, fetch } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse({ warnings: [{ code: "market_closed", message: "The market is closed." }] }) }),
+    });
+    expect(await broker.previewOrder(ACCOUNT, equityOrder())).toEqual({ buyingPowerEffect: -1502.5, fees: 0.1, warnings: ["The market is closed."] });
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`)).toEqual({
+      "order-type": "Limit",
+      "time-in-force": "Day",
+      price: "150.25",
+      "price-effect": "Debit",
+      "external-identifier": "coid-1",
+      legs: [{ "instrument-type": "Equity", symbol: "AAPL", quantity: 10, action: "Buy to Open" }],
+    });
+    expect(sent(fetch, "POST", `${ORDERS}/dry-run`)[0].headers["accept-version"]).toBe("20261012");
+  });
+
+  it("closes a position the account holds on the other side, and opens otherwise", async () => {
+    const { broker, fetch } = plugin({
+      ...accountRoutes([position({ quantity: "100", "quantity-direction": "Long" })]),
+      [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    const action = () => sentBody(fetch, "POST", `${ORDERS}/dry-run`).legs[0].action;
+    await broker.previewOrder(ACCOUNT, equityOrder({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 10 }] }));
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`)["price-effect"]).toBe("Credit");
+    expect(action()).toBe("Sell to Close");
+    await broker.previewOrder(ACCOUNT, equityOrder({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 10 }] }));
+    expect(action()).toBe("Buy to Open");
+    // More than it holds would cross zero, which a close can't: tastytrade says so on the dry-run.
+    await broker.previewOrder(ACCOUNT, equityOrder({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 200 }] }));
+    expect(action()).toBe("Sell to Open");
+  });
+
+  it("sends a multi-leg option order with OCC symbols at its net price, using each Leg's positionEffect when given", async () => {
+    const { broker, fetch } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () =>
+        json(201, {
+          data: placedOrderResponse({
+            "buying-power-effect": { "change-in-buying-power": "850", "change-in-buying-power-effect": "Debit" },
+            "fee-calculation": { "total-fees": "2.4", "total-fees-effect": "Debit" },
+          }),
+        }),
+    });
+    const preview = await broker.previewOrder(
+      ACCOUNT,
+      equityOrder({
+        legs: [
+          optionLeg({ positionEffect: "open" }),
+          optionLeg({ strike: 490, side: "BUY", positionEffect: "open" }),
+          optionLeg({ symbol: "QQQ", optionType: "CALL", strike: 512.5, side: "BUY", positionEffect: "close" }),
+        ],
+        limitPrice: 1.51,
+        priceEffect: "credit",
+      })
+    );
+    expect(preview).toEqual({ buyingPowerEffect: -850, fees: 2.4, warnings: [] });
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`)).toMatchObject({
+      price: "1.51",
+      "price-effect": "Credit",
+      legs: [
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00500000", quantity: 1, action: "Sell to Open" },
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00490000", quantity: 1, action: "Buy to Open" },
+        { "instrument-type": "Equity Option", symbol: "QQQ   270115C00512500", quantity: 1, action: "Buy to Close" },
+      ],
+    });
+    // Every Leg said whether it opens or closes: no need to read the positions.
+    expect(callsTo(fetch, "/accounts/5WT0001/positions")).toHaveLength(0);
+  });
+
+  it("sends a stop-limit order's trigger, and a market order without a price", async () => {
+    const { broker, fetch } = plugin({ ...accountRoutes(), [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }) });
+    await broker.previewOrder(ACCOUNT, equityOrder({ type: "stop_limit", limitPrice: 149, stopPrice: 150, timeInForce: "gtc" }));
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`)).toMatchObject({
+      "order-type": "Stop Limit",
+      "time-in-force": "GTC",
+      price: "149",
+      "price-effect": "Debit",
+      "stop-trigger": "150",
+    });
+    await broker.previewOrder(ACCOUNT, equityOrder({ type: "market", limitPrice: null }));
+    const market = sentBody(fetch, "POST", `${ORDERS}/dry-run`);
+    expect(market["order-type"]).toBe("Market");
+    expect(market).not.toHaveProperty("price");
+    expect(market).not.toHaveProperty("price-effect");
+  });
+
+  it("refuses, without calling tastytrade, an order tastytrade documents it won't take", async () => {
+    const { broker, fetch } = plugin({});
+    await expect(broker.previewOrder(ACCOUNT, equityOrder({ type: "market", timeInForce: "gtc", limitPrice: null }))).rejects.toThrow(/market order.*day/i);
+    await expect(broker.previewOrder(ACCOUNT, equityOrder({ legs: [optionLeg(), optionLeg()], priceEffect: "credit" }))).rejects.toThrow(/same option/i);
+    await expect(
+      broker.previewOrder(ACCOUNT, equityOrder({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1.5 }] }))
+    ).rejects.toThrow(/whole number/i);
+    expect(fetch.calls.filter((c) => c.url.includes("/orders"))).toHaveLength(0);
+  });
+
+  it("passes on tastytrade's reasons when the dry-run fails", async () => {
+    const { broker } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () =>
+        json(422, {
+          error: {
+            code: "preflight_check_failure",
+            message: "One or more preflight checks failed",
+            errors: [{ code: "insufficient_buying_power", message: "Insufficient buying power." }],
+          },
+        }),
+    });
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).rejects.toThrow(
+      "tastytrade refused it: One or more preflight checks failed: Insufficient buying power."
+    );
+  });
+});
+
+describe("orders: placing", () => {
+  it("looks for the Client Order ID first, then sends the order with it as its external-identifier", async () => {
+    const { broker, fetch } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    expect(await broker.placeOrder(ACCOUNT, equityOrder())).toMatchObject({ id: "771043", clientOrderId: "coid-1", status: "pending", type: "limit" });
+    const [search] = sent(fetch, "GET", ORDERS);
+    // Two days back from the fake clock: before the order could first have been sent.
+    expect(new URL(search.url).searchParams.get("start-at")).toBe("2026-11-29T15:00:00.000Z");
+    expect(search.headers["accept-version"]).toBe("20261012");
+    const [post] = sent(fetch, "POST", ORDERS);
+    expect(post.headers["accept-version"]).toBe("20261012");
+    expect(post.body).toMatchObject({ "external-identifier": "coid-1", "order-type": "Limit", legs: [{ action: "Buy to Open" }] });
+    expect(fetch.calls.indexOf(search)).toBeLessThan(fetch.calls.indexOf(post));
+  });
+
+  it("answers the order already placed under the Client Order ID, sending nothing, when a send is retried", async () => {
+    const { broker, fetch } = plugin({
+      "GET /accounts/5WT0001/positions": () => json(200, { data: { items: [] } }),
+      [`GET ${ORDERS}`]: (call) => {
+        const page = Number(new URL(call.url).searchParams.get("page-offset"));
+        const items = page === 0 ? [order({ id: "9", "external-identifier": "someone-else" })] : [order({ id: "771043", "external-identifier": "coid-1" })];
+        return pagedResponse(items, { pageOffset: page, perPage: 200, totalPages: 2 });
+      },
+    });
+    expect(await broker.placeOrder(ACCOUNT, equityOrder())).toMatchObject({ id: "771043", clientOrderId: "coid-1", status: "open" });
+    expect(sent(fetch, "POST", ORDERS)).toHaveLength(0);
+  });
+
+  it("sends once when the core resends while the first send is still under way", async () => {
+    let answer;
+    const { broker, fetch } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}`]: () => new Promise((resolve) => (answer = () => resolve(json(201, { data: placedOrderResponse() })))),
+    });
+    const first = broker.placeOrder(ACCOUNT, equityOrder());
+    await vi.advanceTimersByTimeAsync(0);
+    const retry = broker.placeOrder(ACCOUNT, equityOrder());
+    await vi.advanceTimersByTimeAsync(0);
+    answer();
+    expect(await first).toMatchObject({ id: "771043" });
+    expect(await retry).toMatchObject({ id: "771043" });
+    expect(sent(fetch, "POST", ORDERS)).toHaveLength(1);
+  });
+
+  it("passes on tastytrade's reasons when it refuses the order", async () => {
+    const { broker } = plugin({
+      ...accountRoutes(),
+      [`POST ${ORDERS}`]: () =>
+        json(422, {
+          error: {
+            code: "preflight_check_failure",
+            message: "One or more preflight checks failed",
+            errors: [{ code: "cant_buy_for_credit", message: "You cannot buy for a credit." }],
+          },
+        }),
+    });
+    await expect(broker.placeOrder(ACCOUNT, equityOrder())).rejects.toThrow(/You cannot buy for a credit/);
+  });
+});
+
+describe("orders: replacing and cancelling", () => {
+  const original = () =>
+    order({
+      id: "771043",
+      "external-identifier": "coid-1",
+      "price-effect": "Credit",
+      price: "1.5",
+      legs: [
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00500000", quantity: "1", action: "Sell to Open", fills: [] },
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00490000", quantity: "1", action: "Buy to Open", fills: [] },
+      ],
+    });
+  const replacement = (over = {}) =>
+    equityOrder({ clientOrderId: "coid-2", legs: [optionLeg(), optionLeg({ strike: 490, side: "BUY" })], limitPrice: 1.45, priceEffect: "credit", ...over });
+
+  it("replaces a working order: its own Legs, the new price, and the replacement's Client Order ID", async () => {
+    const { broker, fetch } = plugin({
+      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
+      [`PUT ${ORDERS}/771043`]: (call) =>
+        json(200, {
+          data: { ...original(), id: "771044", "external-identifier": call.body["external-identifier"], price: call.body.price, status: "Contingent" },
+        }),
+    });
+    expect(await broker.replaceOrder(ACCOUNT, "771043", replacement())).toMatchObject({
+      id: "771044",
+      clientOrderId: "coid-2",
+      status: "pending",
+      limitPrice: 1.45,
+    });
+    const [put] = sent(fetch, "PUT", `${ORDERS}/771043`);
+    expect(put.headers["accept-version"]).toBe("20261012");
+    expect(put.body).toEqual({
+      "order-type": "Limit",
+      "time-in-force": "Day",
+      price: "1.45",
+      "price-effect": "Credit",
+      "external-identifier": "coid-2",
+      legs: [
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00500000", quantity: 1, action: "Sell to Open" },
+        { "instrument-type": "Equity Option", symbol: "SPY   270115P00490000", quantity: 1, action: "Buy to Open" },
+      ],
+    });
+    expect(new URL(sent(fetch, "GET", ORDERS)[0].url).searchParams.get("start-at")).toBe("2026-11-29T15:00:00.000Z");
+  });
+
+  it("answers the replacement already made under the Client Order ID, sending nothing, when a replace is retried", async () => {
+    const { broker, fetch } = plugin({
+      [`GET ${ORDERS}`]: () => pagedResponse([{ ...original(), id: "771044", "external-identifier": "coid-2", status: "Contingent" }]),
+      [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
+    });
+    expect(await broker.replaceOrder(ACCOUNT, "771043", replacement())).toMatchObject({ id: "771044", clientOrderId: "coid-2" });
+    expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
+  });
+
+  it("refuses a replacement with other Legs: tastytrade changes only the price, type and time-in-force", async () => {
+    const { broker, fetch } = plugin({
+      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
+    });
+    const bigger = replacement({ legs: [optionLeg({ quantity: 2 }), optionLeg({ strike: 490, side: "BUY", quantity: 2 })] });
+    await expect(broker.replaceOrder(ACCOUNT, "771043", bigger)).rejects.toThrow(/only an order's price, type and time-in-force/);
+    expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
+  });
+
+  it("cancels a working order and answers it as tastytrade has it then", async () => {
+    const { broker, fetch } = plugin({
+      [`DELETE ${ORDERS}/771043`]: () => json(200, { data: order({ status: "Cancel Requested", cancellable: false }) }),
+    });
+    expect(await broker.cancelOrder(ACCOUNT, "771043")).toMatchObject({ id: "771043", status: "pending" });
+    expect(sent(fetch, "DELETE", `${ORDERS}/771043`)[0].headers["accept-version"]).toBe("20261012");
+  });
+
+  it("says why tastytrade won't cancel an order that is already done", async () => {
+    const { broker } = plugin({
+      [`DELETE ${ORDERS}/771043`]: () => json(422, { error: { code: "cannot_update_order", message: "the order could not be cancelled" } }),
+    });
+    await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow("tastytrade refused it: the order could not be cancelled.");
   });
 });

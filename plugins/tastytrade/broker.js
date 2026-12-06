@@ -1,28 +1,38 @@
 // @ts-check
-// The tastytrade Broker (ADR-0011, #206): the read side. Accounts, balances and positions (with
+// The tastytrade Broker (ADR-0011). The read side (#206): accounts, balances and positions (with
 // marks) from tastytrade's REST API, fills from its transactions, and the account streamer
-// keeping a Linked Portfolio's positions, balances and fills live. Orders come with #207: until
-// then every order method refuses with a reason the core shows as it is.
+// keeping a Linked Portfolio's positions, balances and fills live. Orders (#207): the Order
+// Preview from tastytrade's dry-run, and place, replace and cancel over its order API, always
+// at an explicit `Accept-Version`. tastytrade doesn't refuse a repeated order, so the Client
+// Order ID goes in each order's `external-identifier`, and every place and replace first looks
+// for an order already made under it and answers that one instead of sending again.
 //
 // The Order Environment Plugin Setting picks which environment's accounts `accounts()` lists.
 // Each account id names its environment ("sandbox:5WT0001"), so a Linked Portfolio stays in
 // the environment it was linked in, as its link records, and every call is routed by the id.
 //
 // Facts relied on are in docs/research/tastytrade-api.md ("Accounts, balances, positions and
-// transactions", "Account streamer").
+// transactions", "Account streamer", "Orders").
 import { parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
+import {
+  WORKING_STATUSES,
+  needsPositions,
+  orderProblem,
+  sameLegs,
+  toBrokerOrder,
+  toOrderBody,
+  toPreview,
+  toReplaceBody,
+} from "./orderData.js";
 
 /** @typedef {import("@openterminal/plugin-api").Broker} Broker */
 /** @typedef {import("@openterminal/plugin-api").BrokerBalances} BrokerBalances */
 /** @typedef {import("@openterminal/plugin-api").BrokerFill} BrokerFill */
+/** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
 /** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
 /** @typedef {import("./tastytradeApi.js").TastytradeApi} TastytradeApi */
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 /** @typedef {import("./accountStreamer.js").AccountStreamer} AccountStreamer */
-
-/** What every order method answers until #207. */
-export const ORDERS_NOT_YET =
-  "Orders through tastytrade come in a later release of the tastytrade plugin; this one reads accounts, positions, balances and fills only.";
 
 /** Transactions per page: tastytrade allows up to 2,000; fewer keeps each request quick. */
 export const TRANSACTIONS_PER_PAGE = 1_000;
@@ -69,9 +79,22 @@ function bound(at, fallback) {
   return ms;
 }
 
-const refuseOrders = async () => {
-  throw new Error(ORDERS_NOT_YET);
-};
+/**
+ * The order API version every order call asks for with `Accept-Version`. Without the header
+ * tastytrade serves its oldest order-api version (20250813, removed on or after 12 April 2027).
+ */
+export const ORDER_API_VERSION = "20261012";
+const ORDER_API = { headers: { "Accept-Version": ORDER_API_VERSION } };
+/** Orders per page of an order list: tastytrade's most. */
+const ORDERS_PER_PAGE = 200;
+/** A runaway guard for an order list. */
+const MAX_ORDER_PAGES = 25;
+/**
+ * How far back a send looks for an order already placed under its Client Order ID: two days,
+ * more than the core's one-hour window for resending an order (ORDER_RESEND_WINDOW_MS) plus
+ * the step from UTC to US Eastern time that tastytrade's trading day is counted in.
+ */
+const LOOKUP_LOOKBACK_MS = 2 * 24 * 60 * 60 * 1000;
 
 /**
  * @param {{
@@ -86,6 +109,8 @@ const refuseOrders = async () => {
 export function createTastytradeBroker({ apis, streamers, orderEnvironment, log = () => {}, now = Date.now }) {
   /** Each account with a live-fill subscription, by account id. @type {Map<string, LiveAccount>} */
   const liveAccounts = new Map();
+  /** Each place or replace under way, by account id and Client Order ID. @type {Map<string, Promise<unknown>>} */
+  const sending = new Map();
 
   /** @param {string} id */
   function route(id) {
@@ -191,6 +216,81 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   }
 
   /**
+   * Every page of an order list, `query` added to each page's.
+   * @param {TastytradeApi} api
+   * @param {string} path
+   * @param {Record<string, string>} query
+   * @param {(raw: any) => boolean} [stopAt] Stops at the first order this is true of.
+   */
+  async function readOrders(api, path, query, stopAt) {
+    /** @type {any[]} */
+    const orders = [];
+    for (let page = 0; ; page++) {
+      if (page >= MAX_ORDER_PAGES) throw new Error(`tastytrade's order list ran past ${MAX_ORDER_PAGES} pages.`);
+      const params = new URLSearchParams({ ...query, "per-page": String(ORDERS_PER_PAGE), "page-offset": String(page) });
+      const { data, pagination } = await api.getPage(`${path}?${params}`, ORDER_API);
+      const items = itemsOf(data);
+      for (const raw of items) {
+        orders.push(raw);
+        if (stopAt?.(raw)) return orders;
+      }
+      const totalPages = Number(pagination?.["total-pages"]);
+      const more = Number.isFinite(totalPages) ? page + 1 < totalPages : items.length >= ORDERS_PER_PAGE;
+      if (!more || items.length === 0) return orders;
+    }
+  }
+
+  /**
+   * The order tastytrade already has under `clientOrderId` as its external-identifier, or null.
+   * tastytrade doesn't refuse a repeated identifier, so this is what makes a resend safe.
+   * @param {string} id
+   * @param {string} clientOrderId
+   */
+  async function findOrder(id, clientOrderId) {
+    const { api, number } = route(id);
+    const matches = (/** @type {any} */ raw) => raw?.["external-identifier"] === clientOrderId;
+    const since = new Date(now() - LOOKUP_LOOKBACK_MS).toISOString();
+    const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-at": since }, matches);
+    return orders.find(matches) ?? null;
+  }
+
+  /** @param {any} raw */
+  function brokerOrder(raw) {
+    const order = toBrokerOrder(raw);
+    if (!order) throw new Error("tastytrade answered with an order the plugin can't read.");
+    return order;
+  }
+
+  /** Refuses an order tastytrade documents it won't take, before any call. @param {BrokerOrderRequest} order */
+  function check(order) {
+    const problem = orderProblem(order);
+    if (problem) throw new Error(problem);
+  }
+
+  /** The account's positions when some Leg leaves open or close to the Broker, else none. @param {string} id @param {BrokerOrderRequest} order */
+  async function positionsFor(id, order) {
+    return needsPositions(order) ? [...(await readPositions(id)).values()] : [];
+  }
+
+  /**
+   * A send under one Client Order ID at a time: a resend while the first is still under way
+   * (the core gave up waiting on it) waits for that one rather than racing it to tastytrade.
+   * @template T
+   * @param {string} id
+   * @param {string} clientOrderId
+   * @param {() => Promise<T>} send
+   * @returns {Promise<T>}
+   */
+  function oneAtATime(id, clientOrderId, send) {
+    const key = `${id}\u0000${clientOrderId}`;
+    const running = sending.get(key);
+    if (running) return /** @type {Promise<T>} */ (running);
+    const promise = send().finally(() => sending.delete(key));
+    sending.set(key, promise);
+    return promise;
+  }
+
+  /**
    * @param {string} id
    * @param {string} type
    * @param {any} data
@@ -220,7 +320,10 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
 
   return {
     name: "tastytrade",
-    // What the order ticket may offer once orders arrive (#207); until then every order is refused.
+    // What tastytrade takes that the contract carries: up to 4 Legs (an options order; the core
+    // allows more than one Leg only when all are options), equities and equity options. Crypto
+    // and futures aren't in the contract's instrument types, and linked orders (OCO, OTO,
+    // OTOCO) aren't in its order shape, so neither is offered.
     limits: {
       maxLegs: 4,
       instrumentTypes: ["EQUITY", "OPTION"],
@@ -263,11 +366,52 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
 
     fills: (id, request) => readFills(id, request ?? {}),
 
-    orders: refuseOrders,
-    previewOrder: refuseOrders,
-    placeOrder: refuseOrders,
-    replaceOrder: refuseOrders,
-    cancelOrder: refuseOrders,
+    async orders(id) {
+      const { api, number } = route(id);
+      // Today's orders in any status, and older GTC orders still working.
+      const raws = await readOrders(api, `/accounts/${number}/orders/live`, {});
+      return raws.flatMap((raw) => {
+        const order = toBrokerOrder(raw);
+        return order && WORKING_STATUSES.has(order.status) ? [order] : [];
+      });
+    },
+
+    async previewOrder(id, order) {
+      check(order);
+      const { api, number } = route(id);
+      const body = toOrderBody(order, await positionsFor(id, order));
+      return toPreview(await api.send("POST", `/accounts/${number}/orders/dry-run`, { ...ORDER_API, body }));
+    },
+
+    async placeOrder(id, order) {
+      check(order);
+      return oneAtATime(id, order.clientOrderId, async () => {
+        const { api, number } = route(id);
+        const [existing, positions] = await Promise.all([findOrder(id, order.clientOrderId), positionsFor(id, order)]);
+        if (existing) return brokerOrder(existing);
+        const data = await api.send("POST", `/accounts/${number}/orders`, { ...ORDER_API, body: toOrderBody(order, positions) });
+        return brokerOrder(data?.order);
+      });
+    },
+
+    async replaceOrder(id, orderId, order) {
+      check(order);
+      return oneAtATime(id, order.clientOrderId, async () => {
+        const { api, number } = route(id);
+        const path = `/accounts/${number}/orders/${encodeURIComponent(orderId)}`;
+        const [existing, original] = await Promise.all([findOrder(id, order.clientOrderId), api.get(path, ORDER_API)]);
+        if (existing) return brokerOrder(existing);
+        if (!sameLegs(original, order)) {
+          throw new Error("tastytrade replaces only an order's price, type and time-in-force: its Legs and quantities must stay as they are; cancel it and place a new order instead.");
+        }
+        return brokerOrder(await api.send("PUT", path, { ...ORDER_API, body: toReplaceBody(original, order) }));
+      });
+    },
+
+    async cancelOrder(id, orderId) {
+      const { api, number } = route(id);
+      return brokerOrder(await api.send("DELETE", `/accounts/${number}/orders/${encodeURIComponent(orderId)}`, ORDER_API));
+    },
 
     subscribeFills(id, onFill) {
       const { environment, accountNumber } = route(id);
