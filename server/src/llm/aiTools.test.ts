@@ -9,10 +9,11 @@ import {
   runGetTransactionHistoryTool,
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
+import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 
 describe("aiToolRegistry (built-ins)", () => {
   // Pins the exact list and order the chat route sent before the registry existed (#144):
-  // each chat request's `tools` must stay exactly what it was.
+  // each chat request's `tools` must stay exactly what it was, with propose_order (#202) after them.
   it("offers every built-in tool definition, in the pre-registry order", () => {
     expect(aiToolRegistry.definitions()).toEqual([
       NEWS_SEARCH_TOOL,
@@ -22,6 +23,7 @@ describe("aiToolRegistry (built-ins)", () => {
       MEMORY_SEARCH_TOOL,
       PROPOSE_TRANSACTION_TOOL,
       GET_TRANSACTION_HISTORY_TOOL,
+      PROPOSE_ORDER_TOOL,
     ]);
   });
 
@@ -33,5 +35,6 @@ describe("aiToolRegistry (built-ins)", () => {
     expect(aiToolRegistry.get(MEMORY_SEARCH_TOOL.name)?.run).toBe(runSearchMemoryTool);
     expect(aiToolRegistry.get(PROPOSE_TRANSACTION_TOOL.name)?.run).toBe(runProposeTransactionTool);
     expect(aiToolRegistry.get(GET_TRANSACTION_HISTORY_TOOL.name)?.run).toBe(runGetTransactionHistoryTool);
+    expect(aiToolRegistry.get(PROPOSE_ORDER_TOOL.name)?.run).toBe(runProposeOrderTool);
   });
 });

@@ -1,0 +1,90 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Broker } from "@openterminal/plugin-api";
+import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+
+// The AI assistant's propose_order tool (#202): it creates a Pending Order for a Linked
+// Portfolio it names, and can never send an order to a Broker itself. Same tmp-DB pattern as
+// transactionTools.test.ts, with the paper broker in the server's one Broker registry.
+
+let tmpDir: string;
+let db: (typeof import("../db.js"))["db"];
+let tools: typeof import("./orderTools.js");
+let portfolioId: number;
+const brokerCalls: string[] = [];
+
+beforeAll(async () => {
+  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-order-tools-test-"));
+  process.env.DATA_DIR = tmpDir;
+  ({ db } = await import("../db.js"));
+  const { brokerRegistry } = await import("../plugins/brokers.js");
+  const { linkAccount } = await import("../linkedPortfolios.js");
+  tools = await import("./orderTools.js");
+  const paper = createPaperBroker();
+  // Records every order call the Broker gets.
+  const watched: Broker = new Proxy(paper, {
+    get: (target, key) => {
+      const value = (target as unknown as Record<PropertyKey, unknown>)[key];
+      if (typeof key === "string" && /order/i.test(key) && typeof value === "function") {
+        return (...args: unknown[]) => {
+          brokerCalls.push(key);
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  brokerRegistry.register({ pluginId: "paper-broker", enabled: () => true, broker: watched });
+  const linked = await linkAccount(brokerRegistry, { brokerId: "paper-broker", accountId: "PAPER-IRA", name: "IRA" });
+  if (!linked.ok) throw new Error(linked.error);
+  portfolioId = linked.portfolio.id;
+});
+
+afterAll(() => {
+  db.close();
+  rmSync(tmpDir, { recursive: true, force: true });
+  delete process.env.DATA_DIR;
+});
+
+const spread = {
+  legs: [
+    { instrumentType: "OPTION", symbol: "SPY", side: "SELL", quantity: 1, optionType: "PUT", strike: 500, expiration: "2027-01-15" },
+    { instrumentType: "OPTION", symbol: "SPY", side: "BUY", quantity: 1, optionType: "PUT", strike: 495, expiration: "2027-01-15" },
+  ],
+  type: "limit",
+  timeInForce: "day",
+  limitPrice: 1.2,
+  priceEffect: "credit",
+};
+
+describe("propose_order", () => {
+  it("is offered to the model with the Linked Portfolio as a required argument", () => {
+    expect(tools.PROPOSE_ORDER_TOOL.name).toBe("propose_order");
+    expect(tools.PROPOSE_ORDER_TOOL.parameters.required).toEqual(expect.arrayContaining(["portfolio", "legs", "type", "timeInForce"]));
+  });
+
+  it("creates a Pending Order for the Linked Portfolio it names, and reaches no Broker", async () => {
+    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...spread, rationale: "collect premium" });
+    expect(result).toMatchObject({ ok: true, pendingOrderId: expect.any(Number), environment: "sandbox", status: "pending" });
+    expect(brokerCalls).toEqual([]);
+    const row = db.prepare("SELECT portfolio_id, status FROM pending_orders").get();
+    expect(row).toEqual({ portfolio_id: portfolioId, status: "pending" });
+  });
+
+  it("takes the Linked Portfolio by id", async () => {
+    expect(await tools.runProposeOrderTool({ portfolio: String(portfolioId), ...spread })).toMatchObject({ ok: true });
+  });
+
+  it("refuses the manual Portfolio instead of falling back to the first one", async () => {
+    const manual = db.prepare("SELECT id FROM portfolios WHERE name = 'Main'").get() as { id: number };
+    const result = await tools.runProposeOrderTool({ portfolio: manual.id, ...spread });
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/manual Portfolio/) });
+  });
+
+  it("refuses without a portfolio, and returns refusals rather than throwing", async () => {
+    expect(await tools.runProposeOrderTool({ ...spread })).toMatchObject({ ok: false });
+    expect(await tools.runProposeOrderTool({ portfolio: "IRA", legs: "nope" })).toMatchObject({ ok: false });
+  });
+});

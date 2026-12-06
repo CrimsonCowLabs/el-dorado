@@ -29,6 +29,7 @@ import AuditLogWidget from "./widgets/AuditLogWidget";
 import CongressTradesWidget from "./widgets/CongressTradesWidget";
 import OrderTicketWidget from "./widgets/OrderTicketWidget";
 import OpenOrdersWidget from "./widgets/OpenOrdersWidget";
+import PendingOrdersWidget from "./widgets/PendingOrdersWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -56,3 +57,5 @@ registerWidget({ type: "congress-trades", title: "Congress Trades", menuLabel: "
 registerWidget({ type: "order-ticket", title: "Order Ticket", menuLabel: "ORDER TICKET", component: OrderTicketWidget, symbolAware: false, defaultSize: { w: 5, h: 9 } });
 // Open orders (ADR-0011, #200): a Linked Portfolio's working orders, replaced or cancelled.
 registerWidget({ type: "open-orders", title: "Open Orders", menuLabel: "OPEN ORDERS", component: OpenOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 9 } });
+// Pending Orders (ADR-0011, #202): orders the AI assistant proposed, confirmed or rejected here.
+registerWidget({ type: "pending-orders", title: "Pending Orders", menuLabel: "PENDING ORDERS", component: PendingOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });

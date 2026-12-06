@@ -21,6 +21,9 @@ import { db } from "./db.js";
 // placed. Each names its cause, who asked for the order, in its detail (see orders.ts).
 // "order_replace" and "order_cancel" (#200) are a working order replaced or cancelled (or the
 // attempt refused, or failed), naming its cause the same way.
+// "pending_order" (#202) is a Pending Order's lifecycle (proposed, edited, confirmed, rejected),
+// with the action in its detail, like "pending_action"; the order events it causes name it as
+// their cause ({ kind: "pending_order" }).
 export type AuditEventType =
   | "chat"
   | "tool_call"
@@ -32,7 +35,8 @@ export type AuditEventType =
   | "order_place"
   | "order_fill"
   | "order_replace"
-  | "order_cancel";
+  | "order_cancel"
+  | "pending_order";
 
 export type WriteAuditLogInput = {
   eventType: AuditEventType;

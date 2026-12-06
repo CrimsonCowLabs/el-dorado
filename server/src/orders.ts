@@ -1,6 +1,6 @@
 // The core's order path (ADR-0011, #199): the one place every order to a Broker goes through,
-// whoever asks for it. The order ticket's routes are one caller; a confirmed Pending Order
-// (#202) and a Plugin holding a Trade Grant (#203) are to be others, each passing its own
+// whoever asks for it. The order ticket's routes are one caller, a confirmed Pending Order
+// (#202, pendingOrders.ts) another, and a Plugin holding a Trade Grant (#203) is to be one, each passing its own
 // cause. Order safety lives here, not in each Broker:
 //
 //   1. the Trading Switch (the TRADING_ENABLED Setting) is on;
@@ -475,6 +475,16 @@ async function send(
   );
   auditOrder(eventType, ctx, { outcome: "failed", reason: failure.reason, error: failure.error });
   return failure;
+}
+
+/**
+ * Whether the order previewed under `clientOrderId` was ever sent to its Broker, so that it may
+ * have reached it: a caller that keeps a Client Order ID (a Pending Order, #202) must then send
+ * the order again under that id rather than preview it afresh as a second order.
+ */
+export function wasOrderSent(clientOrderId: string): boolean {
+  const row = db.prepare("SELECT sent_at FROM orders WHERE client_order_id = ?").get(clientOrderId) as { sent_at: string | null } | undefined;
+  return row?.sent_at != null;
 }
 
 /**

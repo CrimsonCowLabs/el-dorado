@@ -28,6 +28,7 @@ import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
 import { ordersRouter } from "./routes/orders.js";
+import { pendingOrdersRouter } from "./routes/pendingOrders.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
 import { apiListenAddress, webOrigin } from "./env.js";
 
@@ -117,6 +118,8 @@ app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
 app.use("/api/portfolios", requireApiKey, ordersRouter);
+// Pending Orders the AI assistant proposed, for the user to confirm or reject (ADR-0011, #202).
+app.use("/api/pending-orders", requireApiKey, pendingOrdersRouter);
 // The Brokers Plugins registered (ADR-0011, #196), for linking an account as a Linked Portfolio.
 app.use("/api/brokers", requireApiKey, brokersRouter);
 app.use("/api/memory", requireApiKey, memoryRouter);

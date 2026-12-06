@@ -86,11 +86,11 @@ const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
 // append-only triggers -- can't drift apart from one another (a code-review catch on an
 // earlier draft of this migration, which duplicated both verbatim).
 // The order event types (#199) record Order Previews, placed orders and their fills, and
-// (#200) replaced and cancelled orders.
+// (#200) replaced and cancelled orders. pending_order (#202) is a Pending Order's lifecycle.
 const AUDIT_LOG_EVENT_TYPES =
-  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel'";
+  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel','pending_order'";
 /** The newest event type, which the CHECK-widening migration below sniffs for. */
-const NEWEST_AUDIT_LOG_EVENT_TYPE = "'order_cancel'";
+const NEWEST_AUDIT_LOG_EVENT_TYPE = "'pending_order'";
 const AUDIT_LOG_COLUMNS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -230,6 +230,25 @@ CREATE TABLE IF NOT EXISTS orders (
   replaces TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_broker_order_idx ON orders(portfolio_id, broker_order_id);
+-- A Pending Order (ADR-0011, #202): an order the AI assistant proposed for a Linked Portfolio,
+-- held for the user to edit, preview, confirm or reject (see pendingOrders.ts). Separate from
+-- pending_actions: it never writes the ledger, and once confirmed it goes through the core order
+-- path (orders.ts) with the Pending Order as its cause. request is the order as last proposed or
+-- edited (JSON, in the core's checked form). client_order_id is the Client Order ID it was sent
+-- under, kept while a send the Broker didn't confirm can be retried under it; broker_order_id is
+-- the Broker's id once it was placed. Deleting the Portfolio deletes its Pending Orders.
+CREATE TABLE IF NOT EXISTS pending_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
+  request TEXT NOT NULL,
+  rationale TEXT,
+  client_order_id TEXT,
+  broker_order_id TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT,
+  resolved_at TEXT
+);
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
 -- terminal.db gains the table on its next startup.

@@ -75,6 +75,14 @@ describe("the #200 migrations of a #199 DB", () => {
     }
   });
 
+  it("takes the Pending Order lifecycle event type (#202), which the same rebuild widens it for", () => {
+    expect(() => writeAuditLog({ eventType: "pending_order", summary: "pending_order", detail: {} })).not.toThrow();
+  });
+
+  it("gives a #199 DB the pending_orders table (#202)", () => {
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pending_orders'").get()).toEqual({ name: "pending_orders" });
+  });
+
   it("keeps audit_log append-only", () => {
     expect(() => db.prepare("DELETE FROM audit_log").run()).toThrow(/append-only/);
   });

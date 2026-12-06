@@ -11,6 +11,7 @@ import {
   runGetTransactionHistoryTool,
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
+import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 
 export const aiToolRegistry = createAiToolRegistry();
 
@@ -23,3 +24,5 @@ aiToolRegistry.register({ def: MEMORY_WRITE_TOOL, run: runWriteMemoryTool });
 aiToolRegistry.register({ def: MEMORY_SEARCH_TOOL, run: runSearchMemoryTool });
 aiToolRegistry.register({ def: PROPOSE_TRANSACTION_TOOL, run: runProposeTransactionTool });
 aiToolRegistry.register({ def: GET_TRANSACTION_HISTORY_TOOL, run: runGetTransactionHistoryTool });
+// The AI proposes an order only as a Pending Order (ADR-0011, #202); it never sends one.
+aiToolRegistry.register({ def: PROPOSE_ORDER_TOOL, run: runProposeOrderTool });

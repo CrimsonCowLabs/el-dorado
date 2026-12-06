@@ -138,7 +138,8 @@ export function validateChatMessages(messages: ChatMessage[]): string | null {
  */
 export interface ToolParameterSchema {
   type: "object";
-  properties: Record<string, { type: string; description?: string; enum?: string[] }>;
+  /** `items` is the JSON schema of an `array` parameter's elements (propose_order's Legs, #202). */
+  properties: Record<string, { type: string; description?: string; enum?: string[]; items?: Record<string, unknown> }>;
   required?: string[];
   // Index signature so this satisfies Anthropic SDK's `input_schema` type (itself a loose
   // JSON-schema object type) without a lossy cast at the call site.

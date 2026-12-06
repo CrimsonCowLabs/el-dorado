@@ -22,6 +22,7 @@ const EVENT_TYPES: AuditEventType[] = [
   "order_fill",
   "order_replace",
   "order_cancel",
+  "pending_order",
 ];
 
 const DEFAULT_LIMIT = 50;

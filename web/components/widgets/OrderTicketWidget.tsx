@@ -101,6 +101,70 @@ export function MultiLegFields({
 }
 
 /**
+ * The single-leg ticket's fields (#199): an equity or option Leg, the order type with the prices
+ * it needs, and the time-in-force, offering only the `choices` the Broker declared. Also how a
+ * Pending Order is edited (#202).
+ */
+export function SingleLegFields({
+  form,
+  choices,
+  onChange,
+}: {
+  form: OrderTicketForm;
+  choices: ReturnType<typeof offeredChoices>;
+  onChange: (patch: Partial<OrderTicketForm>) => void;
+}) {
+  const edit = onChange;
+  return (
+    <>
+      <div className="flex gap-1 items-center flex-wrap">
+        <select value={form.instrumentType} onChange={(e) => edit({ instrumentType: e.target.value as OrderTicketForm["instrumentType"] })}>
+          {choices.instrumentTypes.map((t) => (
+            <option key={t} value={t}>{t === "EQUITY" ? "Equity" : "Option"}</option>
+          ))}
+        </select>
+        <input placeholder="Symbol" value={form.symbol} onChange={(e) => edit({ symbol: e.target.value })} className="w-20 px-1" />
+        <select value={form.side} onChange={(e) => edit({ side: e.target.value as OrderTicketForm["side"] })}>
+          <option value="BUY">Buy</option>
+          <option value="SELL">Sell</option>
+        </select>
+        <input placeholder={form.instrumentType === "OPTION" ? "Contracts" : "Shares"} value={form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
+      </div>
+
+      {form.instrumentType === "OPTION" && (
+        <div className="flex gap-1 items-center flex-wrap">
+          <select value={form.optionType} onChange={(e) => edit({ optionType: e.target.value as OrderTicketForm["optionType"] })}>
+            <option value="CALL">Call</option>
+            <option value="PUT">Put</option>
+          </select>
+          <input placeholder="Strike" value={form.strike} onChange={(e) => edit({ strike: e.target.value })} className="w-20 px-1" />
+          <input type="date" value={form.expiration} onChange={(e) => edit({ expiration: e.target.value })} className="px-1" />
+        </div>
+      )}
+
+      <div className="flex gap-1 items-center flex-wrap">
+        <select value={form.type} onChange={(e) => edit({ type: e.target.value as OrderTicketForm["type"] })}>
+          {choices.orderTypes.map((t) => (
+            <option key={t} value={t}>{ORDER_TYPE_LABELS[t]}</option>
+          ))}
+        </select>
+        {needsStopPrice(form.type) && (
+          <input placeholder="Stop price" value={form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
+        )}
+        {needsLimitPrice(form.type) && (
+          <input placeholder="Limit price" value={form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
+        )}
+        <select value={form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as OrderTicketForm["timeInForce"] })}>
+          {choices.timeInForce.map((t) => (
+            <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
+}
+
+/**
  * The order ticket (ADR-0011, #199): a single-leg equity or option order, or a multi-leg option
  * order at a net debit or credit (#201), against one Linked Portfolio, through whichever Broker
  * owns it. A multi-leg order is offered only when the Broker declares it takes one, and never
@@ -248,51 +312,7 @@ export default function OrderTicketWidget() {
       {multi ? (
         <MultiLegFields form={multiForm} maxLegs={maxLegs} timeInForce={choices.timeInForce} onChange={editMulti} />
       ) : (
-        <>
-          <div className="flex gap-1 items-center flex-wrap">
-            <select value={form.instrumentType} onChange={(e) => edit({ instrumentType: e.target.value as OrderTicketForm["instrumentType"] })}>
-              {choices.instrumentTypes.map((t) => (
-                <option key={t} value={t}>{t === "EQUITY" ? "Equity" : "Option"}</option>
-              ))}
-            </select>
-            <input placeholder="Symbol" value={form.symbol} onChange={(e) => edit({ symbol: e.target.value })} className="w-20 px-1" />
-            <select value={form.side} onChange={(e) => edit({ side: e.target.value as OrderTicketForm["side"] })}>
-              <option value="BUY">Buy</option>
-              <option value="SELL">Sell</option>
-            </select>
-            <input placeholder={form.instrumentType === "OPTION" ? "Contracts" : "Shares"} value={form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
-          </div>
-
-          {form.instrumentType === "OPTION" && (
-            <div className="flex gap-1 items-center flex-wrap">
-              <select value={form.optionType} onChange={(e) => edit({ optionType: e.target.value as OrderTicketForm["optionType"] })}>
-                <option value="CALL">Call</option>
-                <option value="PUT">Put</option>
-              </select>
-              <input placeholder="Strike" value={form.strike} onChange={(e) => edit({ strike: e.target.value })} className="w-20 px-1" />
-              <input type="date" value={form.expiration} onChange={(e) => edit({ expiration: e.target.value })} className="px-1" />
-            </div>
-          )}
-
-          <div className="flex gap-1 items-center flex-wrap">
-            <select value={form.type} onChange={(e) => edit({ type: e.target.value as OrderTicketForm["type"] })}>
-              {choices.orderTypes.map((t) => (
-                <option key={t} value={t}>{ORDER_TYPE_LABELS[t]}</option>
-              ))}
-            </select>
-            {needsStopPrice(form.type) && (
-              <input placeholder="Stop price" value={form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
-            )}
-            {needsLimitPrice(form.type) && (
-              <input placeholder="Limit price" value={form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
-            )}
-            <select value={form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as OrderTicketForm["timeInForce"] })}>
-              {choices.timeInForce.map((t) => (
-                <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
-              ))}
-            </select>
-          </div>
-        </>
+        <SingleLegFields form={form} choices={choices} onChange={edit} />
       )}
 
       <div className="flex gap-1 items-center">
