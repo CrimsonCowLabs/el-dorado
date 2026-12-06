@@ -243,7 +243,7 @@ function isBar(raw: unknown): raw is RawBar {
 }
 
 /**
- * Asks one source for Price Bars and returns its usable ones as candles, oldest first and one
+ * Asks one source for Price Bars and returns its usable ones (as `Candle`s), oldest first and one
  * per time. Throws when the source throws, times out, or has no usable bar for the request,
  * so the caller's fallback chain (which records the call under the source's name) moves on
  * to the next source. A bar without finite prices is dropped; a missing volume is 0.
@@ -268,11 +268,17 @@ export async function priceBarsFromSource(
 /** How long an option chain a plugin's source served is reused, like the built-in chains. */
 export const OPTION_CHAIN_SOURCE_TTL_MS = 60_000;
 
-function toOptionRow(raw: unknown): NasdaqOptionRow | null {
+/** A plugin's contract as the core's row, or null without a finite strike. `inTheMoney`, when
+ * the plugin leaves it out, is worked out from the strike and the underlying price. */
+function toOptionRow(raw: unknown, type: "call" | "put", underlyingPrice: number | null): NasdaqOptionRow | null {
   if (typeof raw !== "object" || raw === null) return null;
   const c = raw as Partial<Record<keyof MarketDataOptionContract, unknown>>;
   const strike = num(c.strike);
   if (strike === null) return null;
+  const inTheMoney =
+    typeof c.inTheMoney === "boolean"
+      ? c.inTheMoney
+      : underlyingPrice !== null && (type === "call" ? underlyingPrice > strike : underlyingPrice < strike);
   return {
     strike,
     lastPrice: num(c.lastPrice),
@@ -280,7 +286,7 @@ function toOptionRow(raw: unknown): NasdaqOptionRow | null {
     ask: num(c.ask),
     volume: num(c.volume),
     openInterest: num(c.openInterest),
-    inTheMoney: c.inTheMoney === true,
+    inTheMoney,
     delta: num(c.delta),
     gamma: num(c.gamma),
     theta: num(c.theta),
@@ -298,17 +304,20 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
   const expiration = c.expiration;
   if (typeof expiration !== "string" || !ISO_DATE.test(expiration)) return null;
   if (request.expiry !== undefined && expiration !== request.expiry) return null;
-  const rows = (list: unknown) =>
-    (Array.isArray(list) ? list : []).map(toOptionRow).filter((r): r is NasdaqOptionRow => r !== null);
-  const calls = rows(c.calls);
-  const puts = rows(c.puts);
+  const underlyingPrice = num(c.underlyingPrice);
+  const rows = (list: unknown, type: "call" | "put") =>
+    (Array.isArray(list) ? list : [])
+      .map((raw) => toOptionRow(raw, type, underlyingPrice))
+      .filter((r): r is NasdaqOptionRow => r !== null);
+  const calls = rows(c.calls, "call");
+  const puts = rows(c.puts, "put");
   if (calls.length === 0 && puts.length === 0) return null;
   const dates = Array.isArray(c.expirationDates)
     ? c.expirationDates.filter((d): d is string => typeof d === "string" && ISO_DATE.test(d))
     : [];
   return {
     symbol: request.symbol,
-    underlyingPrice: num(c.underlyingPrice),
+    underlyingPrice,
     expirationDates: [...new Set([...dates, expiration])].sort(),
     selectedDate: expiration,
     calls,
@@ -323,18 +332,22 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
  * times out, answers null, answers a different expiration than the one asked for, or a chain
  * with no contract that has a finite strike, is skipped. An answer is reused for
  * OPTION_CHAIN_SOURCE_TTL_MS under a key naming its source, so a switched-off plugin's cached
- * chain is never consulted. The rows' greeks are passed through as given; the caller works
- * out any missing delta.
+ * chain is never consulted; any source's fresh cached chain is served before any source is
+ * asked, so a source that keeps failing doesn't hold up a cached one. The rows' greeks are
+ * passed through as given; the caller works out any missing delta.
  */
 export async function optionChainFromSources(
   sources: readonly OptionChainSource[],
   request: MarketDataOptionChainRequest,
   { timeoutMs = MARKET_DATA_SOURCE_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<NasdaqChain | null> {
+  const keyFor = (source: OptionChainSource) => `option-chain:${source.name}:${request.symbol}:${request.expiry ?? ""}`;
   for (const source of sources) {
-    const key = `option-chain:${source.name}:${request.symbol}:${request.expiry ?? ""}`;
-    const hit = cacheGet<NasdaqChain>(key);
+    const hit = cacheGet<NasdaqChain>(keyFor(source));
     if (hit) return hit;
+  }
+  for (const source of sources) {
+    const key = keyFor(source);
     let chain: NasdaqChain | null;
     try {
       chain = await tracked(source.name, async () => {

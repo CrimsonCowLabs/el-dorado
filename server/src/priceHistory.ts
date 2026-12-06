@@ -607,11 +607,20 @@ export function createPriceHistoryService(
 
   /** One fallback attempt per switched-on plugin Price Bar source, each asked
    * for `request` and named `plugin:<id>` in the health stats. They go at the
-   * front of a chain, ahead of the built-in providers. */
+   * front of a chain, ahead of the built-in providers. An answer to a 1d
+   * request that isn't spaced like daily bars counts as that source failing,
+   * so intraday bars are never stored as daily ones (the intraday paths check
+   * the other way round). */
   function pluginAttempts(request: MarketDataBarsRequest): Array<[string, () => Promise<Candle[]>]> {
     return priceBarSources().map((source): [string, () => Promise<Candle[]>] => [
       source.name,
-      () => priceBarsFromSource(source, request),
+      async () => {
+        const candles = await priceBarsFromSource(source, request);
+        if (request.interval === "1d" && candles.length >= 2 && !looksDaily(candles)) {
+          throw new Error(`${source.name} returned intraday bars for a 1d range`);
+        }
+        return candles;
+      },
     ]);
   }
 
@@ -620,7 +629,7 @@ export function createPriceHistoryService(
    * stored Bar Interval and shaped as the store would shape it. Falls back to
    * `builtIn` when no plugin serves it, or for a window with no such range. */
   async function pluginsFirst(symbol: string, window: ChartWindow, builtIn: () => Promise<Candle[]>): Promise<Candle[]> {
-    const spec = INTRADAY_STORE_WINDOWS[window];
+    const spec = isIntradayStoreWindow(window) ? INTRADAY_STORE_WINDOWS[window] : undefined;
     const plan: { request: MarketDataBarsRequest; shape: (candles: Candle[]) => PriceBar[] } | null = spec
       ? (() => {
           const from = spec.start(now());

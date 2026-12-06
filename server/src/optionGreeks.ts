@@ -231,6 +231,9 @@ function annotateRow<T extends NasdaqOptionRow & { impliedVolatility?: number | 
   riskFreeRate: number
 ): T {
   // A delta the source supplied (a plugin's Market Data Source, #194) is kept.
+  // The built-in sources' rows always arrive with no delta (annotation runs on
+  // the selected expiry after the cache, never on an annotated chain), so
+  // theirs is still worked out here on every request.
   if (typeof row.delta === "number" && Number.isFinite(row.delta)) return row;
   if (row.strike === null || underlyingPrice === null || years === null || years <= 0) {
     return { ...row, delta: null };

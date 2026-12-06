@@ -1744,6 +1744,29 @@ describe("getOptionChain with a plugin's Market Data Source", () => {
     expect(stats("chainsbroken")).toMatchObject({ failed: 1, lastError: "chain feed down" });
   });
 
+  it("works out in-the-money from the strike when the plugin leaves it out", async () => {
+    nasdaqServes();
+    pluginChains("chainsitm", async (req) => greekChain(req.symbol)); // underlying 101, strike 100
+    const chain = await getOptionChain("OCITM");
+    expect(chain.calls[0].inTheMoney).toBe(true);
+    expect(chain.puts[0].inTheMoney).toBe(false);
+  });
+
+  it("serves a later plugin's cached chain without waiting on an earlier one that fails", async () => {
+    nasdaqServes();
+    const flaky = { fail: false };
+    const first = pluginChains("chainsflaky", async (req) => {
+      if (flaky.fail) throw new Error("down");
+      return null;
+    });
+    const second = pluginChains("chainscached", async (req) => greekChain(req.symbol));
+    expect((await getOptionChain("OCCACHED")).underlyingPrice).toBe(101);
+    flaky.fail = true;
+    expect((await getOptionChain("OCCACHED")).underlyingPrice).toBe(101);
+    expect(first.spy).toHaveBeenCalledTimes(1);
+    expect(second.spy).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back when the plugin has no chain for the symbol, or not for the expiration asked for", async () => {
     const nasdaq = nasdaqServes();
     pluginChains("chainsnone", async () => null);

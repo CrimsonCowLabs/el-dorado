@@ -1219,6 +1219,19 @@ describe("price-history service: a plugin's Price Bar source", () => {
     expect(calls).toEqual(["nasdaq"]);
   });
 
+  it("refuses a plugin's intraday bars as a daily series, so they are never stored as 1d bars", async () => {
+    const { sources: s, calls } = sources({ nasdaq: ranged(year) });
+    const intraday = plugin("barsnotdaily", (req) =>
+      Array.from({ length: 10 }, (_, i) => ({ time: req.from + i * 300, open: 1, high: 1, low: 1, close: 1, volume: 1 }))
+    );
+
+    await svc(s, [intraday]).getHistory("PBNOTDAILY", "6M");
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(pluginStats("barsnotdaily")).toMatchObject({ failed: 1 });
+    expect(store.getBars("PBNOTDAILY", "1d", 0, Infinity)).toHaveLength(year.length);
+  });
+
   it("asks the plugin for an intraday window's 5m bars by range, and stores them", async () => {
     const { sources: s, calls } = sources();
     const fiveMin = (from: number) =>
