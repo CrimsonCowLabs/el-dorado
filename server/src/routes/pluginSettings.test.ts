@@ -9,6 +9,7 @@ import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } fro
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { definePluginSetting } from "../plugins/settings.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
+import { createBrokerRegistry } from "../plugins/brokers.js";
 
 // Settings › Plugins' API (ADR-0010, #176), over real HTTP with the real requireApiKey. As in
 // settings.test.ts, auth.ts and db.ts read API_KEY and DATA_DIR at import time, so the
@@ -320,6 +321,7 @@ describe("switching the example plugin off in Settings, with no restart", () => 
       importServerEntry: (name) => import(`${name}/server`),
       toolRegistry: aiToolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
       log: (line) => {
         throw new Error(line);
       },
@@ -357,6 +359,7 @@ describe("the example plugin's Proverb topic Setting", () => {
       importServerEntry: (name) => import(`${name}/server`),
       toolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
       log: (line) => {
         throw new Error(line);
       },

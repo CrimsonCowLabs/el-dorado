@@ -10,6 +10,7 @@ import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } fro
 // token and answers 401 to anything else, so which key the proxy sent shows in the answer.
 import { DEMO_HOSTED_TOKEN, startHostedApiStub } from "../../../plugins/example/hostedApiStub.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
+import { createBrokerRegistry } from "../plugins/brokers.js";
 
 // The acceptance tests for #179 (ADR-0010, "The License Key becomes a UI setting, one per
 // account"): the License Key saved in Settings › Plugins through PUT /api/settings is what the
@@ -49,6 +50,7 @@ beforeAll(async () => {
     importServerEntry: (name) => import(`${name}/server`),
     toolRegistry: aiToolRegistry,
     marketDataSources: createMarketDataSourceRegistry(),
+    brokers: createBrokerRegistry(),
     log: (line) => {
       throw new Error(line);
     },

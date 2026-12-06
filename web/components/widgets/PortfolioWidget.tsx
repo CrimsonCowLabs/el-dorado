@@ -8,8 +8,11 @@ import { validateCreditSpreadForm, type CreditSpreadFormInput } from "../../lib/
 import { computeCreditSpreadPnl } from "../../lib/creditSpreadPnl";
 import { recommendationClass, recommendationLabel } from "../../lib/creditSpreadRecommendation";
 import { useTerminal } from "../../store/terminal";
+import { describeLink, type BrokerSummary, type LinkedBalances, type Portfolio } from "../../lib/linkedPortfolio";
+import LinkAccountForm from "./LinkAccountForm";
 
-type Portfolio = { id: number; name: string };
+// A Portfolio's `link` (ADR-0011, #196) is set when it is a Linked Portfolio: its Positions and
+// balances come from its Broker, and its Transactions can't be added, edited or deleted here.
 // A single-leg holding (issue #52 keeps these keyed by symbol, or by
 // symbol/option_type/strike/expiration for an OPTION).
 type SingleLegPosition = {
@@ -100,6 +103,7 @@ export default function PortfolioWidget() {
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
   const [showTx, setShowTx] = useState(false);
+  const [showLink, setShowLink] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [entryMode, setEntryMode] = useState<"SINGLE" | "SPREAD">("SINGLE");
   const [spreadForm, setSpreadForm] = useState<CreditSpreadFormInput>(emptySpreadForm);
@@ -118,6 +122,19 @@ export default function PortfolioWidget() {
     queryFn: () => apiGet<Portfolio[]>("/api/portfolios"),
   });
   const pid = portfolioId ?? portfolios[0]?.id;
+  const link = portfolios.find((p) => p.id === pid)?.link ?? null;
+
+  const { data: brokers = [] } = useQuery({
+    queryKey: ["brokers"],
+    queryFn: () => apiGet<BrokerSummary[]>("/api/brokers"),
+    enabled: !!link,
+  });
+  const { data: balances } = useQuery({
+    queryKey: ["balances", pid],
+    queryFn: () => apiGet<LinkedBalances>(`/api/portfolios/${pid}/balances`),
+    enabled: !!pid && !!link,
+    refetchInterval: 30_000,
+  });
 
   const { data: positions = [] } = useQuery({
     queryKey: ["positions", pid],
@@ -319,6 +336,9 @@ export default function PortfolioWidget() {
         <button className={`term-btn ${showTx ? "active" : ""}`} onClick={() => setShowTx(!showTx)}>
           TRANSACTIONS
         </button>
+        <button className={`term-btn ${showLink ? "active" : ""}`} onClick={() => setShowLink(!showLink)}>
+          LINK ACCOUNT
+        </button>
         <span className="ml-auto">
           MV <span className="amber">{fmt(totals.marketValue)}</span>{" "}
           <span className="dim">Unrl</span> <span className={pctClass(unrealized)}>{fmt(unrealized)}</span>{" "}
@@ -326,6 +346,29 @@ export default function PortfolioWidget() {
         </span>
       </div>
 
+      {showLink && (
+        <LinkAccountForm
+          onLinked={(portfolio) => {
+            qc.invalidateQueries({ queryKey: ["portfolios"] });
+            qc.invalidateQueries({ queryKey: ["broker-accounts"] });
+            setPortfolioId(portfolio.id);
+            setShowLink(false);
+          }}
+        />
+      )}
+
+      {link ? (
+        // A Linked Portfolio (ADR-0011, #196): no entry forms, since its Broker is the truth.
+        <div className="flex gap-2 p-1 items-center flex-wrap border-b border-[var(--border)]" data-testid="linked-portfolio">
+          <span className="amber">LINKED</span>
+          <span>{describeLink(link, brokers)}</span>
+          <span className="dim">Cash</span> <span>{fmt(balances?.cash)}</span>
+          <span className="dim">BP</span> <span>{fmt(balances?.buyingPower)}</span>
+          <span className="dim">Net Liq</span> <span>{fmt(balances?.netLiquidation)}</span>
+          <span className="dim ml-auto">Positions and balances come from the Broker; Transactions can&apos;t be edited here.</span>
+        </div>
+      ) : (
+      <>
       <div className="flex gap-2 p-1 items-center">
         <button
           className={`term-btn ${entryMode === "SINGLE" ? "active" : ""}`}
@@ -400,6 +443,8 @@ export default function PortfolioWidget() {
             <span className="down">{spreadError ?? (addSpread.error as Error).message}</span>
           )}
         </form>
+      )}
+      </>
       )}
 
       {!showTx ? (
@@ -506,7 +551,8 @@ export default function PortfolioWidget() {
                 <td>{fmt(t.quantity, 4)}</td>
                 <td>{fmt(t.price)}</td>
                 <td>
-                  <button
+                  {/* A Linked Portfolio's Transactions can't be deleted by hand (#196). */}
+                  {!link && <button
                     className="dim hover:text-[var(--down)]"
                     onClick={async () => {
                       await apiDelete(`/api/portfolios/${pid}/transactions/${t.id}`);
@@ -515,7 +561,7 @@ export default function PortfolioWidget() {
                     }}
                   >
                     ✕
-                  </button>
+                  </button>}
                 </td>
               </tr>
             ))}

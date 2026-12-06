@@ -8,6 +8,7 @@ import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
+import { createBrokerRegistry } from "./brokers.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -28,6 +29,7 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
   const toolRegistry = createAiToolRegistry();
   toolRegistry.register({ def: BUILTIN, run: builtinRun });
   const marketDataSources = createMarketDataSourceRegistry();
+  const brokers = createBrokerRegistry();
   const log = vi.fn<(line: string) => void>();
   const importServerEntry = vi.fn(async (name: string) => {
     const entry = packages[name]?.entry;
@@ -42,9 +44,10 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
       importServerEntry,
       toolRegistry,
       marketDataSources,
+      brokers,
       log,
     });
-  return { toolRegistry, marketDataSources, log, importServerEntry, load };
+  return { toolRegistry, marketDataSources, brokers, log, importServerEntry, load };
 }
 
 /** Mounts `router` the way index.ts does (minus the API key, covered in mount.test.ts) and GETs `path`. */
@@ -600,5 +603,132 @@ describe("a Market Data Source", () => {
     await late.load(["late"]);
     expect(() => given!.registerMarketDataSource({ quotes })).toThrow(/while the plugin loads/);
     expect(late.marketDataSources.quoteSources()).toEqual([]);
+  });
+});
+
+// Plugin API 1.2.0 (ADR-0011, #196): a server entry registers a Broker, under its plugin's id.
+describe("a Broker", () => {
+  afterEach(() => setSettingsStore(null));
+
+  const limits = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day", "gtc"] };
+  const refuse = async (): Promise<never> => {
+    throw new Error("not here");
+  };
+  const broker = (overrides: Record<string, unknown> = {}) => ({
+    name: "Test broker",
+    limits,
+    accounts: async () => [{ id: "A1", name: "Margin" }],
+    balances: async () => ({ cash: 1 }),
+    positions: async () => [],
+    fills: async () => [],
+    orders: async () => [],
+    previewOrder: async () => ({ warnings: [] }),
+    placeOrder: refuse,
+    replaceOrder: refuse,
+    cancelOrder: refuse,
+    ...overrides,
+  });
+  const registering =
+    (b: unknown): ServerPluginEntry =>
+    (api) =>
+      api.registerBroker(b as never);
+
+  it("is listed under its plugin's id with its name and limits, and answers through the core", async () => {
+    const { brokers, log, load } = setup({ paper: { pkg: manifest("paper"), entry: async () => ({ default: registering(broker()) }) } });
+    await load(["paper"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(brokers.list()).toEqual([{ id: "paper", name: "Test broker", enabled: true, limits }]);
+    expect(await brokers.get("paper")!.accounts()).toEqual([{ id: "A1", name: "Margin" }]);
+    expect(brokers.get("nope")).toBeUndefined();
+  });
+
+  it("isn't reachable while its plugin is switched off, and is again once it's on, with no reload", async () => {
+    const values = new Map<string, string>();
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    const { brokers, load } = setup({ paper: { pkg: manifest("paper"), entry: async () => ({ default: registering(broker()) }) } });
+    await load(["paper"]);
+    setPluginEnabled("paper", false);
+    expect(brokers.get("paper")).toBeUndefined();
+    expect(brokers.list()).toMatchObject([{ id: "paper", enabled: false }]);
+    setPluginEnabled("paper", true);
+    expect(brokers.get("paper")).toBeDefined();
+  });
+
+  it("accepts a class instance, keeping its methods bound", async () => {
+    class Paper {
+      name = "Class broker";
+      limits = { maxLegs: 1, instrumentTypes: ["EQUITY"], orderTypes: ["market"], timeInForce: ["day"] };
+      accountList = [{ id: "C", name: "Cash" }];
+      async accounts() {
+        return this.accountList;
+      }
+      async balances() {
+        return { cash: 0 };
+      }
+      async positions() {
+        return [];
+      }
+      async fills() {
+        return [];
+      }
+      async orders() {
+        return [];
+      }
+      async previewOrder() {
+        return { warnings: [] };
+      }
+      placeOrder = refuse;
+      replaceOrder = refuse;
+      cancelOrder = refuse;
+    }
+    const { brokers, log, load } = setup({ cls: { pkg: manifest("cls"), entry: async () => ({ default: registering(new Paper()) }) } });
+    await load(["cls"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(await brokers.get("cls")!.accounts()).toEqual([{ id: "C", name: "Cash" }]);
+  });
+
+  const withLimits = (l: Record<string, unknown>) => broker({ limits: { ...limits, ...l } });
+  it.each([
+    [null, /a Broker must be an object/],
+    [broker({ name: "" }), /a Broker needs a name/],
+    [broker({ cancelOrder: undefined }), /its Broker's "cancelOrder" must be a function/],
+    [broker({ previewOrder: "soon" }), /its Broker's "previewOrder" must be a function/],
+    [broker({ limits: undefined }), /its Broker must declare its limits/],
+    [withLimits({ maxLegs: 5 }), /maxLegs must be a whole number from 1 to 4/],
+    [withLimits({ maxLegs: 0 }), /maxLegs must be a whole number from 1 to 4/],
+    [withLimits({ maxLegs: 1.5 }), /maxLegs must be a whole number from 1 to 4/],
+    [withLimits({ instrumentTypes: ["FUTURE"] }), /instrumentTypes must list some of EQUITY, OPTION/],
+    [withLimits({ orderTypes: [] }), /orderTypes must list some of market, limit, stop, stop_limit/],
+    [withLimits({ timeInForce: ["ioc"] }), /timeInForce must list some of day, gtc/],
+  ])("refuses %o with one log line, keeping the plugin's other registrations out", async (b, message) => {
+    const entry: ServerPluginEntry = (api) => {
+      api.registerAiTool(tool("bad_broker_tool"));
+      api.registerBroker(b as never);
+    };
+    const { toolRegistry, brokers, log, load } = setup({ bad: { pkg: manifest("bad"), entry: async () => ({ default: entry }) } });
+    const { loaded } = await load(["bad"]);
+    expect(loaded).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/^\[plugins\] Skipping plugin "bad": its server entry failed: /);
+    expect(log.mock.calls[0][0]).toMatch(message);
+    expect(toolRegistry.get("bad_broker_tool")).toBeUndefined();
+    expect(brokers.list()).toEqual([]);
+  });
+
+  it("fails a plugin that registers two, or one after its entry has finished, and keeps a failed plugin's out", async () => {
+    const twice: ServerPluginEntry = (api) => {
+      api.registerBroker(broker() as never);
+      api.registerBroker(broker() as never);
+    };
+    const first = setup({ twice: { pkg: manifest("twice"), entry: async () => ({ default: twice }) } });
+    expect((await first.load(["twice"])).loaded).toEqual([]);
+    expect(first.log.mock.calls[0][0]).toMatch(/only one Broker/);
+    expect(first.brokers.list()).toEqual([]);
+
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    const late = setup({ late: { pkg: manifest("late"), entry: async () => ({ default: (api: Parameters<ServerPluginEntry>[0]) => void (given = api) }) } });
+    await late.load(["late"]);
+    expect(() => given!.registerBroker(broker() as never)).toThrow(/while the plugin loads/);
+    expect(late.brokers.list()).toEqual([]);
   });
 });

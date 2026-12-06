@@ -157,6 +157,24 @@ CREATE TABLE IF NOT EXISTS congress_trades (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS congress_trades_source_url_idx ON congress_trades(source_url);
+-- A Linked Portfolio (ADR-0011, #196): a Portfolio tied to one account at one Broker,
+-- registered by the plugin whose id is broker_id. One row per Linked Portfolio; a manual
+-- Portfolio has none. An account links to one Portfolio at most. positions/balances are the
+-- Broker's last-synced report (JSON, as linkedPortfolios.ts stores it), which the Portfolio
+-- shows instead of working Positions out from its Transactions, and keeps showing while the
+-- Broker can't be reached. Deleting the Portfolio deletes its link.
+CREATE TABLE IF NOT EXISTS portfolio_links (
+  portfolio_id INTEGER PRIMARY KEY REFERENCES portfolios(id) ON DELETE CASCADE,
+  broker_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  environment TEXT NOT NULL DEFAULT 'sandbox' CHECK (environment IN ('sandbox','production')),
+  linked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  positions TEXT,
+  balances TEXT,
+  synced_at TEXT,
+  UNIQUE (broker_id, environment, account_id)
+);
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
 -- terminal.db gains the table on its next startup.

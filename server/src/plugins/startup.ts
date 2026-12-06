@@ -7,6 +7,7 @@ import { readInstalledPackageJson, readPluginsConfig } from "@openterminal/plugi
 import { aiToolRegistry } from "../llm/aiTools.js";
 import { envString } from "../env.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
+import { brokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +34,8 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     toolRegistry: aiToolRegistry,
     // The registry routes/market.ts asks for quotes before the built-in sources.
     marketDataSources: marketDataSourceRegistry,
+    // The registry the Linked Portfolio routes reach Brokers through (#196).
+    brokers: brokerRegistry,
     log: (line) => console.warn(line),
   });
   if (result.loaded.length > 0) console.log(`[plugins] Loaded ${result.loaded.map((p) => p.name).join(", ")}`);

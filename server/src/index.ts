@@ -4,6 +4,7 @@ import { marketRouter } from "./routes/market.js";
 import { portfolioRouter } from "./routes/portfolio.js";
 import { memoryRouter } from "./routes/memory.js";
 import { pendingActionsRouter } from "./routes/pendingActions.js";
+import { brokersRouter } from "./routes/brokers.js";
 import { auditLogRouter } from "./routes/auditLog.js";
 import { aiRouter } from "./routes/ai.js";
 import { imagesRouter } from "./routes/images.js";
@@ -112,6 +113,8 @@ app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
+// The Brokers Plugins registered (ADR-0011, #196), for linking an account as a Linked Portfolio.
+app.use("/api/brokers", requireApiKey, brokersRouter);
 app.use("/api/memory", requireApiKey, memoryRouter);
 app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // Settings (ADR-0010, #171): read and update the UI-editable Settings, behind X-Api-Key.

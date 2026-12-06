@@ -1,0 +1,22 @@
+{
+  "name": "@openterminal/plugin-paper-broker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Paper broker OpenTerminal plugin: a Broker that simulates accounts and fills, for paper trading and as the reference Broker. Not enabled by default.",
+  "license": "MIT",
+  "type": "module",
+  "openterminal": {
+    "id": "paper-broker",
+    "pluginApi": 1
+  },
+  "exports": {
+    "./server": "./server.js"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@openterminal/plugin-api": "file:../../packages/plugin-api"
+  }
+}

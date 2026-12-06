@@ -8,6 +8,7 @@ import { getOptionChain, getQuotes } from "../routes/market.js";
 import { priceHistory } from "../priceHistory.js";
 import { loadServerPlugins } from "./loader.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
+import { createBrokerRegistry } from "./brokers.js";
 // The example plugin's made-up symbol, the only one its demo quote source serves.
 import { DEMO_SYMBOL } from "../../../plugins/example/demoQuotes.js";
 
@@ -30,6 +31,7 @@ beforeAll(async () => {
     importServerEntry: (name) => import(`${name}/server`),
     toolRegistry: createAiToolRegistry(),
     marketDataSources: marketDataSourceRegistry,
+    brokers: createBrokerRegistry(),
     log: (line) => {
       throw new Error(line);
     },

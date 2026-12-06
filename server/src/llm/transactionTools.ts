@@ -12,6 +12,7 @@
 import { db } from "../db.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
+import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
 import type { ToolDef } from "./types.js";
 
 export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
@@ -80,6 +81,8 @@ export async function runProposeTransactionTool(args: Record<string, unknown>): 
 
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number } | undefined;
   if (!portfolio) return { ok: false, error: "no portfolio exists to propose a transaction against" };
+  // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, #196).
+  if (isLinkedPortfolio(portfolio.id)) return { ok: false, error: LINKED_PORTFOLIO_LOCKED };
 
   if (operation === "DELETE" || operation === "EDIT") {
     const transactionId = args.transaction_id;

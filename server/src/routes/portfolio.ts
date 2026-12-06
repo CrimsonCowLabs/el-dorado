@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.js";
@@ -8,11 +8,49 @@ import { heldPairKey } from "../creditSpreadScanner.js";
 import { getOptionChain } from "./market.js";
 import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
+import { brokerRegistry } from "../plugins/brokers.js";
+import {
+  LINKED_PORTFOLIO_LOCKED,
+  allPortfolioLinks,
+  isLinkedPortfolio,
+  linkAccount,
+  linkedBalances,
+  linkedPositions,
+  syncLinkedPortfolio,
+} from "../linkedPortfolios.js";
 
 export const portfolioRouter = Router();
 
+/**
+ * Answers 409 and returns true when the Portfolio is a Linked Portfolio (ADR-0011, #196),
+ * whose Transactions come from its Broker and can't be added, edited or deleted by hand.
+ */
+export function refuseIfLinked(res: Response, portfolioId: string): boolean {
+  if (!isLinkedPortfolio(portfolioId)) return false;
+  res.status(409).json({ error: LINKED_PORTFOLIO_LOCKED });
+  return true;
+}
+
+// Each Portfolio with its `link` to a Broker account (ADR-0011, #196), or null for a manual one.
 portfolioRouter.get("/", (_req, res) => {
-  res.json(db.prepare("SELECT * FROM portfolios ORDER BY id").all());
+  const links = allPortfolioLinks();
+  const rows = db.prepare("SELECT * FROM portfolios ORDER BY id").all() as Array<{ id: number }>;
+  res.json(rows.map((p) => ({ ...p, link: links.get(p.id) ?? null })));
+});
+
+/**
+ * POST /linked (ADR-0011, #196): links one account at a registered Broker as a new Linked
+ * Portfolio, named `name` or after the Broker and account, and syncs its Positions and
+ * balances from the Broker.
+ */
+portfolioRouter.post("/linked", async (req, res) => {
+  const parsed = z
+    .object({ brokerId: z.string().min(1), accountId: z.string().min(1), name: z.string().min(1).max(64).optional() })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+  const result = await linkAccount(brokerRegistry, parsed.data);
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  res.status(201).json(result.portfolio);
 });
 
 portfolioRouter.post("/", (req, res) => {
@@ -41,6 +79,7 @@ portfolioRouter.get("/:id/transactions", (req, res) => {
 });
 
 portfolioRouter.post("/:id/transactions", (req, res) => {
+  if (refuseIfLinked(res, req.params.id)) return;
   const parsed = txSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const t = parsed.data;
@@ -100,6 +139,7 @@ const insertTransaction = db.prepare(
  * Position) — that's issue #52.
  */
 portfolioRouter.post("/:id/credit-spreads", (req, res) => {
+  if (refuseIfLinked(res, req.params.id)) return;
   const parsedReq = creditSpreadRequestSchema.safeParse(req.body);
   if (!parsedReq.success) return res.status(400).json({ error: parsedReq.error.message });
   const r = parsedReq.data;
@@ -162,6 +202,7 @@ portfolioRouter.post("/:id/credit-spreads", (req, res) => {
 });
 
 portfolioRouter.delete("/:id/transactions/:txId", (req, res) => {
+  if (refuseIfLinked(res, req.params.id)) return;
   db.prepare("DELETE FROM transactions WHERE id = ? AND portfolio_id = ?").run(req.params.txId, req.params.id);
   res.status(204).end();
 });
@@ -291,6 +332,9 @@ export type Position = SingleLegPosition | CreditSpreadPosition;
  * llm/marketTools.ts.
  */
 export function computePositions(portfolioId: number | string): Position[] {
+  // A Linked Portfolio's Positions are the ones its Broker last reported (ADR-0011, #196).
+  const fromBroker = linkedPositions(portfolioId);
+  if (fromBroker) return fromBroker;
   const txs = db
     .prepare("SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY executed_at, id")
     .all(portfolioId) as TxRow[];
@@ -468,8 +512,19 @@ export function computePositions(portfolioId: number | string): Position[] {
   return [...singleLegPositions, ...spreadPositions];
 }
 
-portfolioRouter.get("/:id/positions", (req, res) => {
+// A Linked Portfolio is synced from its Broker first; if the Broker can't be reached, its
+// last sync is served.
+portfolioRouter.get("/:id/positions", async (req, res) => {
+  await syncLinkedPortfolio(brokerRegistry, req.params.id);
   res.json(computePositions(req.params.id));
+});
+
+/** GET /:id/balances (ADR-0011, #196): a Linked Portfolio's balances, as its Broker reports them. */
+portfolioRouter.get("/:id/balances", async (req, res) => {
+  await syncLinkedPortfolio(brokerRegistry, req.params.id);
+  const balances = linkedBalances(req.params.id);
+  if (!balances) return res.status(404).json({ error: "a manual Portfolio has no Broker balances" });
+  res.json(balances);
 });
 
 /**

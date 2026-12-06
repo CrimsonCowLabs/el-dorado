@@ -16,10 +16,13 @@
 // lets a hosted-API client declare a statusPath (#180), which Settings › Plugins shows and checks.
 //
 // Plugin API 1.2.0 (ADR-0011, #193) adds registerMarketDataSource: a plugin's source goes into the
-// Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on.
+// Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on. It
+// also adds registerBroker (#196): a plugin's Broker goes into the Broker registry (brokers.ts),
+// reachable only while the plugin is on.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
+  type Broker,
   type HostedApiClientOptions,
   type MarketDataSource,
   type PluginAiTool,
@@ -31,6 +34,7 @@ import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/lo
 import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
+import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
@@ -44,6 +48,8 @@ export interface LoadServerPluginsOptions {
   toolRegistry: AiToolRegistry;
   /** Receives each loaded plugin's Market Data Source (Plugin API 1.2.0), in load order. */
   marketDataSources: MarketDataSourceRegistry;
+  /** Receives each loaded plugin's Broker (Plugin API 1.2.0, ADR-0011), in load order. */
+  brokers: BrokerRegistry;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
 }
@@ -83,6 +89,7 @@ interface Staged {
   settings: PluginSetting[];
   statusProbe?: StatusProbe;
   marketDataSource?: MarketDataSource;
+  broker?: Broker;
 }
 
 async function runEntry(mod: unknown, id: string): Promise<Staged> {
@@ -137,6 +144,12 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
       if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
       if (staged.marketDataSource) throw new Error("a plugin can register only one Market Data Source");
       staged.marketDataSource = validateMarketDataSource(source);
+    },
+    // Plugin API 1.2.0 (ADR-0011, #196): declared while the entry runs, like a Market Data Source.
+    registerBroker(broker: Broker) {
+      if (!loading) throw new Error("registerBroker must be called while the plugin loads, before its entry returns");
+      if (staged.broker) throw new Error("a plugin can register only one Broker");
+      staged.broker = validateBroker(broker);
     },
   };
   try {
@@ -226,6 +239,9 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
           enabled: () => isPluginEnabled(plugin),
           source: staged.marketDataSource,
         });
+      }
+      if (staged.broker) {
+        opts.brokers.register({ pluginId: plugin.id, enabled: () => isPluginEnabled(plugin), broker: staged.broker });
       }
       if (staged.router) {
         parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);

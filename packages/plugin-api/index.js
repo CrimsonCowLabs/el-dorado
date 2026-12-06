@@ -24,3 +24,24 @@ export const PLUGIN_ROUTE_PREFIX = "/api/plugins";
  * @type {readonly import("./index.js").MarketDataKind[]}
  */
 export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", "priceBars", "optionChains"]));
+
+/** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
+export const BROKER_MAX_LEGS = 4;
+
+/**
+ * The instrument types a Broker may declare it carries (Plugin API 1.2.0, ADR-0011).
+ * @type {readonly import("./index.js").BrokerInstrumentType[]}
+ */
+export const BROKER_INSTRUMENT_TYPES = Object.freeze(/** @type {const} */ (["EQUITY", "OPTION"]));
+
+/**
+ * The order types a Broker may declare it takes (Plugin API 1.2.0, ADR-0011).
+ * @type {readonly import("./index.js").BrokerOrderType[]}
+ */
+export const BROKER_ORDER_TYPES = Object.freeze(/** @type {const} */ (["market", "limit", "stop", "stop_limit"]));
+
+/**
+ * The time-in-force values a Broker may declare it takes (Plugin API 1.2.0, ADR-0011).
+ * @type {readonly import("./index.js").BrokerTimeInForce[]}
+ */
+export const BROKER_TIME_IN_FORCE = Object.freeze(/** @type {const} */ (["day", "gtc"]));

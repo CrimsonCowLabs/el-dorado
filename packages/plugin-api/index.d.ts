@@ -8,7 +8,8 @@
 // entry's hosted-API client.
 //
 // Plugin API 1.2.0 adds Market Data Sources (registerMarketDataSource) to the server entry,
-// serving quotes, Price Bars and option chains (ADR-0011).
+// serving quotes, Price Bars and option chains (ADR-0011), and Brokers (registerBroker): accounts,
+// balances, positions, orders and fills behind a broker-neutral contract (ADR-0011).
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -30,6 +31,14 @@ export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
  * that names any other kind fails its plugin. Later minor versions add kinds here.
  */
 export declare const MARKET_DATA_KINDS: readonly MarketDataKind[];
+/** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
+export declare const BROKER_MAX_LEGS: 4;
+/** The instrument types a Broker may declare (Plugin API 1.2.0). */
+export declare const BROKER_INSTRUMENT_TYPES: readonly BrokerInstrumentType[];
+/** The order types a Broker may declare (Plugin API 1.2.0). */
+export declare const BROKER_ORDER_TYPES: readonly BrokerOrderType[];
+/** The time-in-force values a Broker may declare (Plugin API 1.2.0). */
+export declare const BROKER_TIME_IN_FORCE: readonly BrokerTimeInForce[];
 
 // ---------------------------------------------------------------------------------------
 // Server entry
@@ -282,6 +291,207 @@ export interface MarketDataSource {
   optionChains?: (request: MarketDataOptionChainRequest) => Promise<MarketDataOptionChain | null>;
 }
 
+// ---------------------------------------------------------------------------------------
+// Brokers (Plugin API 1.2.0, ADR-0011)
+// ---------------------------------------------------------------------------------------
+
+/** An instrument type a Broker can hold and trade (Plugin API 1.2.0). Later minor versions may add some. */
+export type BrokerInstrumentType = "EQUITY" | "OPTION";
+
+/** An order type a Broker can take (Plugin API 1.2.0). */
+export type BrokerOrderType = "market" | "limit" | "stop" | "stop_limit";
+
+/** How long an order stays working (Plugin API 1.2.0): the trading day, or until cancelled. */
+export type BrokerTimeInForce = "day" | "gtc";
+
+/**
+ * Which of a Broker's environments an account lives in (the Order Environment, ADR-0011):
+ * `sandbox` is paper trading against simulated fills, `production` is real money.
+ */
+export type BrokerEnvironment = "sandbox" | "production";
+
+/**
+ * What a Broker can carry (Plugin API 1.2.0). The core refuses an order outside these before
+ * sending it, so a Broker is never asked for something it declared it can't do.
+ */
+export interface BrokerLimits {
+  /** The most Legs one order may have: a whole number from 1 to `BROKER_MAX_LEGS` (4). */
+  maxLegs: number;
+  /** At least one of `BROKER_INSTRUMENT_TYPES`. */
+  instrumentTypes: readonly BrokerInstrumentType[];
+  /** At least one of `BROKER_ORDER_TYPES`. */
+  orderTypes: readonly BrokerOrderType[];
+  /** At least one of `BROKER_TIME_IN_FORCE`. */
+  timeInForce: readonly BrokerTimeInForce[];
+}
+
+/** One account at a Broker (Plugin API 1.2.0). Linking one makes a Linked Portfolio. */
+export interface BrokerAccount {
+  /** The Broker's own id for the account, stable across restarts. What a Linked Portfolio stores. */
+  id: string;
+  /** A label for the account picker, e.g. "Individual margin" or "Roth IRA". */
+  name: string;
+  /** The Order Environment the account is in. Left out, it is taken as `sandbox`. */
+  environment?: BrokerEnvironment;
+}
+
+/** An account's balances as its Broker reports them (Plugin API 1.2.0). The Broker's numbers are the truth. */
+export interface BrokerBalances {
+  /** Cash, in `currency`. */
+  cash: number;
+  buyingPower?: number | null;
+  /** The account's whole value: cash plus positions at market. */
+  netLiquidation?: number | null;
+  /** ISO 4217 code; left out, USD. */
+  currency?: string | null;
+}
+
+/**
+ * One position as its Broker reports it (Plugin API 1.2.0). A Linked Portfolio shows these
+ * instead of working Positions out from its Transactions. An OPTION position has `optionType`,
+ * `strike` and `expiration` (YYYY-MM-DD) set.
+ */
+export interface BrokerPosition {
+  symbol: string;
+  instrumentType: BrokerInstrumentType;
+  optionType?: "CALL" | "PUT" | null;
+  strike?: number | null;
+  expiration?: string | null;
+  /** Shares or contracts, negative for a short position. */
+  quantity: number;
+  /** The Broker's average open price per share or contract (not multiplied). */
+  averagePrice?: number | null;
+  /** The contract multiplier; left out, 100 for an OPTION and 1 otherwise. */
+  multiplier?: number | null;
+  /** Realized profit or loss the Broker reports for the position, if it does. */
+  realizedPnl?: number | null;
+}
+
+/** One Leg of an order (Plugin API 1.2.0). An OPTION Leg has `optionType`, `strike` and `expiration` set. */
+export interface BrokerOrderLeg {
+  instrumentType: BrokerInstrumentType;
+  symbol: string;
+  optionType?: "CALL" | "PUT" | null;
+  strike?: number | null;
+  expiration?: string | null;
+  side: "BUY" | "SELL";
+  /** Shares or contracts, more than 0. */
+  quantity: number;
+  /** Whether the Leg opens or closes a position, for a Broker that needs to know. */
+  positionEffect?: "open" | "close" | null;
+}
+
+/**
+ * An order as the core sends it to a Broker (Plugin API 1.2.0): 1 to `maxLegs` Legs. The core
+ * checks it against the Broker's `limits` first. For a multi-leg options order, `limitPrice`
+ * is the net price and `priceEffect` says whether it is a debit or a credit.
+ */
+export interface BrokerOrderRequest {
+  /**
+   * The Client Order ID the core gave the order. A Broker must treat a repeat of an id it has
+   * already seen as the same order, never a second one, so a timed-out send can be retried.
+   */
+  clientOrderId: string;
+  legs: BrokerOrderLeg[];
+  type: BrokerOrderType;
+  timeInForce: BrokerTimeInForce;
+  /** Required for `limit` and `stop_limit`. */
+  limitPrice?: number | null;
+  /** Required for `stop` and `stop_limit`. */
+  stopPrice?: number | null;
+  priceEffect?: "debit" | "credit" | null;
+}
+
+/** A Broker's estimate of an order before it is sent: the Order Preview (Plugin API 1.2.0). */
+export interface BrokerOrderPreview {
+  /** How much buying power the order uses (negative) or frees (positive), if the Broker says. */
+  buyingPowerEffect?: number | null;
+  /** The Broker's estimated fees, if it says. */
+  fees?: number | null;
+  /** The Broker's warnings, shown to the user before the order is sent. */
+  warnings: string[];
+}
+
+/** Where an order stands at its Broker (Plugin API 1.2.0). */
+export type BrokerOrderStatus = "pending" | "open" | "partially_filled" | "filled" | "cancelled" | "rejected" | "expired";
+
+/** An order as its Broker reports it (Plugin API 1.2.0). */
+export interface BrokerOrder {
+  /** The Broker's own id for the order. */
+  id: string;
+  /** The Client Order ID the core sent it with. */
+  clientOrderId: string;
+  status: BrokerOrderStatus;
+  legs: BrokerOrderLeg[];
+  type: BrokerOrderType;
+  timeInForce: BrokerTimeInForce;
+  limitPrice?: number | null;
+  stopPrice?: number | null;
+  priceEffect?: "debit" | "credit" | null;
+  /** When the Broker took the order, ISO 8601. */
+  submittedAt: string;
+  /** Why the Broker rejected it, when `status` is `rejected`. */
+  rejectReason?: string | null;
+}
+
+/**
+ * One fill as its Broker reports it (Plugin API 1.2.0): it becomes one imported Transaction in
+ * the Linked Portfolio. Fills of one multi-leg order share an `orderId`, which the core turns
+ * into a shared `spread_id`.
+ */
+export interface BrokerFill {
+  /** The Broker's own id for the fill, stable, so a fill is imported once. */
+  id: string;
+  orderId?: string | null;
+  symbol: string;
+  instrumentType: BrokerInstrumentType;
+  optionType?: "CALL" | "PUT" | null;
+  strike?: number | null;
+  expiration?: string | null;
+  side: "BUY" | "SELL";
+  quantity: number;
+  /** Per share or contract, not multiplied. */
+  price: number;
+  /** ISO 8601. */
+  executedAt: string;
+}
+
+/** Which fills the core asks a Broker for (Plugin API 1.2.0): executed at `since` <= time < `until`, ISO 8601. */
+export interface BrokerFillsRequest {
+  since?: string;
+  until?: string;
+}
+
+/**
+ * A Broker (Plugin API 1.2.0, ADR-0011): accounts, balances, positions, orders and fills, behind
+ * a broker-neutral contract. The core's own UI and every other Plugin reach it only through
+ * the core, which keeps order safety (Order Preview, Client Order ID, the Trading Switch) in
+ * one place. Every method takes the Broker's own account id. A method that throws is a failed
+ * call; the core never resends an order except with the same Client Order ID.
+ */
+export interface Broker {
+  /** The Broker's name in the account picker, e.g. "tastytrade" or "Paper broker". */
+  name: string;
+  /** What it can carry; see `BrokerLimits`. */
+  limits: BrokerLimits;
+  /** The accounts the user's login can reach. */
+  accounts(): Promise<BrokerAccount[]>;
+  balances(accountId: string): Promise<BrokerBalances>;
+  positions(accountId: string): Promise<BrokerPosition[]>;
+  /** The account's fills in the requested range, oldest first. */
+  fills(accountId: string, request: BrokerFillsRequest): Promise<BrokerFill[]>;
+  /** The account's working orders (pending, open or partially filled). */
+  orders(accountId: string): Promise<BrokerOrder[]>;
+  /** The Order Preview for an order, without sending it. */
+  previewOrder(accountId: string, order: BrokerOrderRequest): Promise<BrokerOrderPreview>;
+  /** Sends an order. A repeated `clientOrderId` answers the order already placed with it. */
+  placeOrder(accountId: string, order: BrokerOrderRequest): Promise<BrokerOrder>;
+  /** Replaces a working order with `order`, which carries its own new Client Order ID. */
+  replaceOrder(accountId: string, orderId: string, order: BrokerOrderRequest): Promise<BrokerOrder>;
+  /** Cancels a working order; answers the order as it stands afterwards. */
+  cancelOrder(accountId: string, orderId: string): Promise<BrokerOrder>;
+}
+
 export interface ServerPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -321,6 +531,14 @@ export interface ServerPluginApi {
    * than a function fails the plugin.
    */
   registerMarketDataSource(source: MarketDataSource): void;
+  /**
+   * Registers this plugin's Broker (Plugin API 1.2.0, ADR-0011), under the plugin's id. Call it
+   * while the entry runs. At most one per plugin. A Broker missing one of the contract's
+   * methods, or with `limits` outside `BROKER_MAX_LEGS`, `BROKER_INSTRUMENT_TYPES`,
+   * `BROKER_ORDER_TYPES` or `BROKER_TIME_IN_FORCE`, fails the plugin. While the plugin is
+   * switched off, the core doesn't call its Broker.
+   */
+  registerBroker(broker: Broker): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

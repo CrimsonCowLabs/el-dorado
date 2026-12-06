@@ -1,0 +1,353 @@
+// @ts-check
+// The paper broker (ADR-0011, #196): a Broker that simulates accounts and fills in memory. It is
+// the reference implementation of the Plugin API's Broker contract, the fixture the core's
+// Broker work is tested against, and a paper-trading Broker in its own right.
+//
+// It has no market data, so it fills simply:
+//   - a limit order fills at once, in full, at its limit price;
+//   - a market order fills at the average price of the account's position in that instrument,
+//     and is rejected when the account doesn't hold it (there is no price to fill at);
+//   - a stop or stop-limit order stays working until it is replaced or cancelled;
+//   - a multi-leg order's net price (limitPrice, a debit or a credit) is booked on its first
+//     BUY Leg for a debit or its first SELL Leg for a credit, and its other Legs fill at 0;
+//   - option fees are $0.65 a contract, equity trades are free.
+// Positions are valued at their average price. State lives for the life of the server process
+// and starts from the same seed every time.
+
+/** @typedef {import("@openterminal/plugin-api").Broker} Broker */
+/** @typedef {import("@openterminal/plugin-api").BrokerFill} BrokerFill */
+/** @typedef {import("@openterminal/plugin-api").BrokerLimits} BrokerLimits */
+/** @typedef {import("@openterminal/plugin-api").BrokerOrder} BrokerOrder */
+/** @typedef {import("@openterminal/plugin-api").BrokerOrderLeg} BrokerOrderLeg */
+/** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
+/** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
+
+/**
+ * @typedef {{
+ *   symbol: string;
+ *   instrumentType: "EQUITY" | "OPTION";
+ *   optionType: "CALL" | "PUT" | null;
+ *   strike: number | null;
+ *   expiration: string | null;
+ *   quantity: number;
+ *   averagePrice: number;
+ *   multiplier: number;
+ * }} Holding
+ */
+
+/**
+ * @typedef {{
+ *   id: string;
+ *   name: string;
+ *   cash: number;
+ *   marginMultiple: number;
+ *   positions: Holding[];
+ *   fills: BrokerFill[];
+ *   orders: BrokerOrder[];
+ * }} PaperAccount
+ */
+
+/** @type {BrokerLimits} */
+export const PAPER_BROKER_LIMITS = Object.freeze({
+  maxLegs: 4,
+  instrumentTypes: Object.freeze(/** @type {const} */ (["EQUITY", "OPTION"])),
+  orderTypes: Object.freeze(/** @type {const} */ (["market", "limit", "stop", "stop_limit"])),
+  timeInForce: Object.freeze(/** @type {const} */ (["day", "gtc"])),
+});
+
+/** Fees per option contract; equity trades are free. */
+export const OPTION_FEE_PER_CONTRACT = 0.65;
+
+const OPTION_MULTIPLIER = 100;
+const WORKING = new Set(["pending", "open", "partially_filled"]);
+
+/** @param {number} n */
+const cents = (n) => Math.round(n * 100) / 100;
+
+/**
+ * One seeded opening fill. A spread's two Legs share `orderId`.
+ * @param {string} id
+ * @param {Omit<BrokerFill, "id" | "optionType" | "strike" | "expiration"> & Partial<BrokerFill>} fill
+ * @returns {BrokerFill}
+ */
+const seedFill = (id, fill) => ({ optionType: null, strike: null, expiration: null, ...fill, id });
+
+/**
+ * The accounts every paper broker starts with: one login with a margin account and an IRA.
+ * Their positions are the seed fills, applied in order.
+ * @returns {Array<{ id: string; name: string; cash: number; marginMultiple: number; fills: BrokerFill[] }>}
+ */
+function seedAccounts() {
+  const spread = { symbol: "SPY", instrumentType: /** @type {const} */ ("OPTION"), optionType: /** @type {const} */ ("PUT"), expiration: "2027-01-15", quantity: 2, orderId: "SEED-3", executedAt: "2026-04-01T14:30:00.000Z" };
+  return [
+    {
+      id: "PAPER-MARGIN",
+      name: "Paper margin",
+      cash: 25_000,
+      marginMultiple: 2,
+      fills: [
+        seedFill("SEED-F1", { orderId: "SEED-1", symbol: "AAPL", instrumentType: "EQUITY", side: "BUY", quantity: 100, price: 185.2, executedAt: "2026-01-15T14:30:00.000Z" }),
+        seedFill("SEED-F2", { orderId: "SEED-2", symbol: "MSFT", instrumentType: "EQUITY", side: "BUY", quantity: 20, price: 410, executedAt: "2026-02-10T14:30:00.000Z" }),
+        seedFill("SEED-F3", { ...spread, strike: 520, side: "SELL", price: 6.4 }),
+        seedFill("SEED-F4", { ...spread, strike: 510, side: "BUY", price: 4.1 }),
+      ],
+    },
+    {
+      id: "PAPER-IRA",
+      name: "Paper IRA",
+      cash: 10_000,
+      marginMultiple: 1,
+      fills: [
+        seedFill("SEED-F5", { orderId: "SEED-5", symbol: "VTI", instrumentType: "EQUITY", side: "BUY", quantity: 40, price: 250, executedAt: "2026-01-20T14:30:00.000Z" }),
+      ],
+    },
+  ];
+}
+
+/** @param {{ instrumentType: string; symbol: string; optionType?: string | null; strike?: number | null; expiration?: string | null }} i */
+const instrumentKey = (i) =>
+  JSON.stringify(i.instrumentType === "OPTION" ? [i.instrumentType, i.symbol, i.optionType, i.strike, i.expiration] : [i.instrumentType, i.symbol]);
+
+/**
+ * Moves a position by one fill: an add averages the price in, a reduce keeps it, and a fill
+ * that crosses zero opens the rest at the fill's price. A position that reaches zero is removed.
+ * @param {Holding[]} positions
+ * @param {BrokerFill} fill
+ */
+function applyToPositions(positions, fill) {
+  const key = instrumentKey(fill);
+  const signed = fill.side === "BUY" ? fill.quantity : -fill.quantity;
+  const index = positions.findIndex((p) => instrumentKey(p) === key);
+  if (index === -1) {
+    const isOption = fill.instrumentType === "OPTION";
+    positions.push({
+      symbol: fill.symbol,
+      instrumentType: fill.instrumentType,
+      optionType: isOption ? fill.optionType ?? null : null,
+      strike: isOption ? fill.strike ?? null : null,
+      expiration: isOption ? fill.expiration ?? null : null,
+      quantity: signed,
+      averagePrice: fill.price,
+      multiplier: isOption ? OPTION_MULTIPLIER : 1,
+    });
+    return;
+  }
+  const p = positions[index];
+  const quantity = p.quantity + signed;
+  if (quantity === 0) {
+    positions.splice(index, 1);
+  } else if (Math.sign(p.quantity) === Math.sign(signed)) {
+    p.averagePrice = (p.averagePrice * p.quantity + fill.price * signed) / quantity;
+    p.quantity = quantity;
+  } else {
+    if (Math.sign(quantity) !== Math.sign(p.quantity)) p.averagePrice = fill.price;
+    p.quantity = quantity;
+  }
+}
+
+/** @param {BrokerOrderLeg} leg */
+const multiplierOf = (leg) => (leg.instrumentType === "OPTION" ? OPTION_MULTIPLIER : 1);
+
+/** @param {unknown} n */
+const isPrice = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/**
+ * The first reason the paper broker can't carry `order`, or null when it can.
+ * @param {BrokerOrderRequest} order
+ * @returns {string | null}
+ */
+function orderProblem(order) {
+  const legs = Array.isArray(order.legs) ? order.legs : [];
+  if (legs.length < 1 || legs.length > PAPER_BROKER_LIMITS.maxLegs) return `an order has 1 to ${PAPER_BROKER_LIMITS.maxLegs} Legs`;
+  for (const leg of legs) {
+    if (!PAPER_BROKER_LIMITS.instrumentTypes.includes(leg.instrumentType)) return `the paper broker doesn't trade ${leg.instrumentType}`;
+    if (typeof leg.symbol !== "string" || leg.symbol === "") return "every Leg needs a symbol";
+    if (leg.side !== "BUY" && leg.side !== "SELL") return "every Leg is a BUY or a SELL";
+    if (typeof leg.quantity !== "number" || !Number.isFinite(leg.quantity) || leg.quantity <= 0) return "every Leg's quantity is more than 0";
+    if (leg.instrumentType === "OPTION" && (!leg.optionType || !isPrice(leg.strike) || !leg.expiration)) {
+      return "an option Leg needs its option type, strike and expiration";
+    }
+  }
+  if (!PAPER_BROKER_LIMITS.orderTypes.includes(order.type)) return `the paper broker doesn't take ${order.type} orders`;
+  if (!PAPER_BROKER_LIMITS.timeInForce.includes(order.timeInForce)) return `the paper broker doesn't take ${order.timeInForce} orders`;
+  if ((order.type === "limit" || order.type === "stop_limit") && !isPrice(order.limitPrice)) return `a ${order.type} order needs a limit price`;
+  if ((order.type === "stop" || order.type === "stop_limit") && !isPrice(order.stopPrice)) return `a ${order.type} order needs a stop price`;
+  return null;
+}
+
+/**
+ * Builds a paper broker with fresh seeded accounts.
+ * @param {{ now?: () => Date }} [options] `now` is the clock fills and orders are stamped with.
+ * @returns {Broker}
+ */
+export function createPaperBroker({ now = () => new Date() } = {}) {
+  /** @type {Map<string, PaperAccount>} */
+  const accounts = new Map();
+  for (const seed of seedAccounts()) {
+    /** @type {Holding[]} */
+    const positions = [];
+    for (const fill of seed.fills) applyToPositions(positions, fill);
+    accounts.set(seed.id, { id: seed.id, name: seed.name, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [] });
+  }
+  let nextId = 1;
+
+  /** @param {string} accountId */
+  function account(accountId) {
+    const a = accounts.get(accountId);
+    if (!a) throw new Error(`no paper account "${accountId}"`);
+    return a;
+  }
+
+  /** The price a market order fills at: the average price of the position it trades.
+   * @param {PaperAccount} a @param {BrokerOrderLeg} leg */
+  function markOf(a, leg) {
+    const key = instrumentKey(leg);
+    return a.positions.find((p) => instrumentKey(p) === key)?.averagePrice ?? null;
+  }
+
+  /** @param {BrokerOrderRequest} order */
+  const feesOf = (order) => cents(order.legs.reduce((sum, leg) => sum + (leg.instrumentType === "OPTION" ? leg.quantity * OPTION_FEE_PER_CONTRACT : 0), 0));
+
+  /**
+   * Each Leg's fill price, or the reason there's none. A single Leg fills at the limit price
+   * (or its mark, for a market order); see the top of this file for a multi-leg order.
+   * @param {PaperAccount} a @param {BrokerOrderRequest} order
+   * @returns {{ prices: number[] } | { reason: string }}
+   */
+  function fillPrices(a, order) {
+    const net = order.type === "limit" ? order.limitPrice : null;
+    if (order.legs.length === 1 || net == null) {
+      const prices = [];
+      for (const leg of order.legs) {
+        const price = order.legs.length === 1 && net != null ? net : markOf(a, leg);
+        if (price === null) return { reason: `the paper broker has no price for ${leg.symbol}` };
+        prices.push(price);
+      }
+      return { prices };
+    }
+    const bookedSide = order.priceEffect === "credit" ? "SELL" : "BUY";
+    let booked = order.legs.findIndex((leg) => leg.side === bookedSide);
+    if (booked === -1) booked = 0;
+    return { prices: order.legs.map((_, i) => (i === booked ? net : 0)) };
+  }
+
+  /** @param {BrokerOrderRequest} order @param {number[]} prices */
+  const cashEffect = (order, prices) =>
+    order.legs.reduce((sum, leg, i) => sum + (leg.side === "BUY" ? -1 : 1) * prices[i] * leg.quantity * multiplierOf(leg), 0);
+
+  /** @param {BrokerOrder} o */
+  const copy = (o) => structuredClone(o);
+
+  /**
+   * Takes an order: rejects it, fills it at once, or leaves it working.
+   * @param {PaperAccount} a @param {BrokerOrderRequest} request @returns {BrokerOrder}
+   */
+  function take(a, request) {
+    const existing = a.orders.find((o) => o.clientOrderId === request.clientOrderId);
+    if (existing) return existing;
+    const submittedAt = now().toISOString();
+    /** @type {BrokerOrder} */
+    const order = {
+      id: `PAPER-${nextId++}`,
+      clientOrderId: request.clientOrderId,
+      status: "open",
+      legs: structuredClone(request.legs ?? []),
+      type: request.type,
+      timeInForce: request.timeInForce,
+      limitPrice: request.limitPrice ?? null,
+      stopPrice: request.stopPrice ?? null,
+      priceEffect: request.priceEffect ?? null,
+      submittedAt,
+      rejectReason: null,
+    };
+    a.orders.push(order);
+    const problem = orderProblem(request);
+    if (problem) return Object.assign(order, { status: "rejected", rejectReason: problem });
+    if (order.type === "stop" || order.type === "stop_limit") return order;
+    const priced = fillPrices(a, request);
+    if ("reason" in priced) return Object.assign(order, { status: "rejected", rejectReason: priced.reason });
+    order.legs.forEach((leg, i) => {
+      /** @type {BrokerFill} */
+      const fill = {
+        id: `PAPER-F${nextId++}`,
+        orderId: order.id,
+        symbol: leg.symbol,
+        instrumentType: leg.instrumentType,
+        optionType: leg.instrumentType === "OPTION" ? leg.optionType ?? null : null,
+        strike: leg.instrumentType === "OPTION" ? leg.strike ?? null : null,
+        expiration: leg.instrumentType === "OPTION" ? leg.expiration ?? null : null,
+        side: leg.side,
+        quantity: leg.quantity,
+        price: priced.prices[i],
+        executedAt: submittedAt,
+      };
+      a.fills.push(fill);
+      applyToPositions(a.positions, fill);
+    });
+    a.cash = cents(a.cash + cashEffect(request, priced.prices) - feesOf(request));
+    order.status = "filled";
+    return order;
+  }
+
+  /** @param {PaperAccount} a @param {string} orderId */
+  function workingOrder(a, orderId) {
+    const order = a.orders.find((o) => o.id === orderId);
+    if (!order) throw new Error(`no order "${orderId}" in paper account "${a.id}"`);
+    if (!WORKING.has(order.status)) throw new Error(`order "${orderId}" isn't working (it is ${order.status})`);
+    return order;
+  }
+
+  return {
+    name: "Paper broker",
+    limits: PAPER_BROKER_LIMITS,
+    async accounts() {
+      return [...accounts.values()].map((a) => ({ id: a.id, name: a.name, environment: /** @type {const} */ ("sandbox") }));
+    },
+    async balances(accountId) {
+      const a = account(accountId);
+      const positionsValue = a.positions.reduce((sum, p) => sum + p.quantity * p.averagePrice * p.multiplier, 0);
+      return { cash: a.cash, buyingPower: cents(a.cash * a.marginMultiple), netLiquidation: cents(a.cash + positionsValue), currency: "USD" };
+    },
+    async positions(accountId) {
+      return structuredClone(account(accountId).positions);
+    },
+    async fills(accountId, { since, until } = {}) {
+      return structuredClone(
+        account(accountId).fills.filter((f) => (since === undefined || f.executedAt >= since) && (until === undefined || f.executedAt < until))
+      );
+    },
+    async orders(accountId) {
+      return account(accountId).orders.filter((o) => WORKING.has(o.status)).map(copy);
+    },
+    async previewOrder(accountId, order) {
+      const a = account(accountId);
+      const problem = orderProblem(order);
+      if (problem) return { buyingPowerEffect: null, fees: null, warnings: [problem] };
+      const fees = feesOf(order);
+      if (order.type === "stop" || order.type === "stop_limit") {
+        const atStop = order.legs.length === 1 ? (order.type === "stop" ? order.stopPrice : order.limitPrice) ?? null : null;
+        const leg = order.legs[0];
+        const effect = atStop === null ? null : cents((leg.side === "BUY" ? -1 : 1) * atStop * leg.quantity * multiplierOf(leg));
+        return { buyingPowerEffect: effect, fees, warnings: [] };
+      }
+      const priced = fillPrices(a, order);
+      if ("reason" in priced) return { buyingPowerEffect: null, fees, warnings: [priced.reason] };
+      return { buyingPowerEffect: cents(cashEffect(order, priced.prices)), fees, warnings: [] };
+    },
+    async placeOrder(accountId, order) {
+      return copy(take(account(accountId), order));
+    },
+    async replaceOrder(accountId, orderId, order) {
+      const a = account(accountId);
+      const old = workingOrder(a, orderId);
+      old.status = "cancelled";
+      return copy(take(a, order));
+    },
+    async cancelOrder(accountId, orderId) {
+      const a = account(accountId);
+      const order = workingOrder(a, orderId);
+      order.status = "cancelled";
+      return copy(order);
+    },
+  };
+}

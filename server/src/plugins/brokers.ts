@@ -1,0 +1,125 @@
+// The Broker registry (Plugin API 1.2.0, ADR-0011, #196). A plugin's server entry registers at
+// most one Broker, which the core keeps under the plugin's id. The core's routes (and, later,
+// Plugins holding a Trade Grant) reach a Broker only through here, never by importing its
+// plugin, and only while that plugin is switched on.
+import {
+  BROKER_INSTRUMENT_TYPES,
+  BROKER_MAX_LEGS,
+  BROKER_ORDER_TYPES,
+  BROKER_TIME_IN_FORCE,
+  type Broker,
+  type BrokerLimits,
+} from "@openterminal/plugin-api";
+
+/** A plugin's Broker as the loader hands it over. */
+export interface RegisteredBroker {
+  /** The plugin's manifest id, which is also the Broker's id. */
+  pluginId: string;
+  /** Whether its plugin is switched on right now, asked on every call. */
+  enabled: () => boolean;
+  broker: Broker;
+}
+
+/** One Broker as the account picker lists it. */
+export interface BrokerSummary {
+  /** Its plugin's id. */
+  id: string;
+  name: string;
+  /** Whether its plugin is switched on right now. */
+  enabled: boolean;
+  limits: BrokerLimits;
+}
+
+export interface BrokerRegistry {
+  register(entry: RegisteredBroker): void;
+  /** Every registered Broker, switched on or off, in plugins config order. */
+  list(): BrokerSummary[];
+  /** The Broker registered by plugin `id`, or undefined when there's none or its plugin is off. */
+  get(id: string): Broker | undefined;
+}
+
+export function createBrokerRegistry(): BrokerRegistry {
+  const entries: RegisteredBroker[] = [];
+  return {
+    register(entry) {
+      if (entries.some((e) => e.pluginId === entry.pluginId)) throw new Error(`a Broker is already registered as "${entry.pluginId}"`);
+      entries.push(entry);
+    },
+    list() {
+      return entries.map(({ pluginId, enabled, broker }) => ({
+        id: pluginId,
+        name: broker.name,
+        enabled: enabled(),
+        limits: broker.limits,
+      }));
+    },
+    get(id) {
+      const entry = entries.find((e) => e.pluginId === id);
+      return entry && entry.enabled() ? entry.broker : undefined;
+    },
+  };
+}
+
+/** The server's one registry, filled by the plugin loader at start-up. */
+export const brokerRegistry = createBrokerRegistry();
+
+/** Every method of the Broker contract; a Broker missing any one fails its plugin. */
+const BROKER_METHODS = [
+  "accounts",
+  "balances",
+  "positions",
+  "fills",
+  "orders",
+  "previewOrder",
+  "placeOrder",
+  "replaceOrder",
+  "cancelOrder",
+] as const satisfies ReadonlyArray<keyof Broker>;
+
+/** A non-empty list drawn from `allowed`, without repeats, or throws naming the field. */
+function someOf<T extends string>(value: unknown, allowed: readonly T[], field: string): T[] {
+  const ok =
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((v) => (allowed as readonly unknown[]).includes(v)) &&
+    new Set(value).size === value.length;
+  if (!ok) throw new Error(`its Broker's limits.${field} must list some of ${allowed.join(", ")}`);
+  return [...(value as T[])];
+}
+
+function validateLimits(raw: unknown): BrokerLimits {
+  if (typeof raw !== "object" || raw === null) throw new Error("its Broker must declare its limits");
+  const l = raw as Record<string, unknown>;
+  const { maxLegs } = l;
+  if (typeof maxLegs !== "number" || !Number.isInteger(maxLegs) || maxLegs < 1 || maxLegs > BROKER_MAX_LEGS) {
+    throw new Error(`its Broker's limits.maxLegs must be a whole number from 1 to ${BROKER_MAX_LEGS}`);
+  }
+  return Object.freeze({
+    maxLegs,
+    instrumentTypes: Object.freeze(someOf(l.instrumentTypes, BROKER_INSTRUMENT_TYPES, "instrumentTypes")),
+    orderTypes: Object.freeze(someOf(l.orderTypes, BROKER_ORDER_TYPES, "orderTypes")),
+    timeInForce: Object.freeze(someOf(l.timeInForce, BROKER_TIME_IN_FORCE, "timeInForce")),
+  });
+}
+
+/**
+ * Checks what a plugin passed to registerBroker and returns a copy the core holds: its name,
+ * a frozen copy of its limits, and each method bound to the plugin's object, so a class's
+ * methods keep their `this`. Throws, naming the problem, for anything else; the loader turns
+ * that into the plugin's one skip line.
+ */
+export function validateBroker(raw: unknown): Broker {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("a Broker must be an object with the Broker contract's methods");
+  }
+  const fields = raw as Record<string, unknown>;
+  if (typeof fields.name !== "string" || fields.name.trim() === "") throw new Error("a Broker needs a name");
+  for (const method of BROKER_METHODS) {
+    if (typeof fields[method] !== "function") throw new Error(`its Broker's "${method}" must be a function`);
+  }
+  const limits = validateLimits(fields.limits);
+  const methods = Object.fromEntries(
+    BROKER_METHODS.map((m) => [m, (fields[m] as (...args: unknown[]) => unknown).bind(raw)])
+  ) as Pick<Broker, (typeof BROKER_METHODS)[number]>;
+  return { name: fields.name, limits, ...methods };
+}
