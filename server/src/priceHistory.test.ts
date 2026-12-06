@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cacheDeletePrefix } from "./cache.js";
+import { allStats } from "./providers/registry.js";
 import { openPriceBarStore, type PriceBarStore } from "./priceBarStore.js";
 import {
   createPriceHistoryService,
@@ -1148,5 +1149,106 @@ describe("price-history service: freshness of served bars", () => {
     const result = await service.getHistoryWithFreshness("DOGE", "1Y");
 
     expect(result).toEqual({ candles: [bar(4)], asOf: NOW.getTime(), stale: true });
+  });
+});
+
+// ---- a plugin's Market Data Source for Price Bars (Plugin API 1.2.0, ADR-0011, #194) ----
+
+describe("price-history service: a plugin's Price Bar source", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  type Request = { symbol: string; interval: string; from: number; to?: number };
+  /** A plugin source answering with `bars(request)`, recording what it was asked. */
+  function plugin(name: string, bars: (req: Request) => Candle[] | Promise<Candle[]>) {
+    const priceBars = vi.fn(async (req: Request) => bars(req));
+    return { source: { name: `plugin:${name}`, priceBars }, priceBars };
+  }
+  const svc = (s: PriceHistorySources, plugins: ReturnType<typeof plugin>[], withStore = true) =>
+    createPriceHistoryService(s, {
+      store: withStore ? store : undefined,
+      now: () => NOW,
+      priceBarSources: () => plugins.map((p) => p.source),
+    });
+  const year = dailySeries("2025-11-28", "2026-12-03");
+  const pluginStats = (name: string) => allStats().find((s) => s.name === `plugin:${name}`);
+
+  it("asks the plugin first for a daily window, and stores its bars like any other Price Bars", async () => {
+    const { sources: s, calls } = sources({ nasdaq: ranged(year) });
+    const p = plugin("barsfirst", (req) => year.filter((c) => c.time >= req.from).map((c) => ({ ...c, close: 7 })));
+
+    const bars = await svc(s, [p]).getHistory("PBFIRST", "6M");
+
+    expect(calls).toEqual([]);
+    expect(p.priceBars).toHaveBeenCalledWith({ symbol: "PBFIRST", interval: "1d", from: NOW.getTime() / 1000 - 400 * DAY });
+    expect(bars.length).toBeGreaterThan(100);
+    expect(bars.every((b) => b.close === 7)).toBe(true);
+    // Stored: a later window is sliced from the same series with no new fetch.
+    expect(store.getBars("PBFIRST", "1d", 0, Infinity)).toHaveLength(year.length);
+    cacheDeletePrefix("history:PBFIRST:");
+    expect((await svc(s, [p]).getHistory("PBFIRST", "1Y")).length).toBeGreaterThan(bars.length);
+    expect(p.priceBars).toHaveBeenCalledTimes(1);
+    expect(pluginStats("barsfirst")).toMatchObject({ ok: 1, failed: 0 });
+  });
+
+  it("falls back to the built-in sources when the plugin throws, recording the failure", async () => {
+    const { sources: s, calls } = sources({ nasdaq: ranged(year), appendTodaysBar: vi.fn(async (_s, c) => c) });
+    const p = plugin("barsbroken", () => {
+      throw new Error("feed down");
+    });
+
+    const bars = await svc(s, [p]).getHistory("PBBROKEN", "6M");
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(bars.length).toBeGreaterThan(100);
+    expect(pluginStats("barsbroken")).toMatchObject({ failed: 1, lastError: "feed down" });
+  });
+
+  it("falls back when the plugin has no usable bars for the symbol, and asks the next plugin first", async () => {
+    const { sources: s, calls } = sources({ nasdaq: ranged(year) });
+    const empty = plugin("barsempty", () => []);
+    const junk = plugin("barsjunk", () => [{ time: 1, open: Number.NaN, high: 1, low: 1, close: 1, volume: 0 }]);
+
+    await svc(s, [empty, junk]).getHistory("PBEMPTY", "6M");
+
+    expect(empty.priceBars).toHaveBeenCalledTimes(1);
+    expect(junk.priceBars).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["nasdaq"]);
+  });
+
+  it("asks the plugin for an intraday window's 5m bars by range, and stores them", async () => {
+    const { sources: s, calls } = sources();
+    const fiveMin = (from: number) =>
+      Array.from({ length: 12 }, (_, i) => from + 4 * DAY - 300 * 12 + i * 300).map((t) => ({
+        time: t,
+        open: 1,
+        high: 1,
+        low: 1,
+        close: 1,
+        volume: 1,
+      }));
+    const p = plugin("barsintra", (req) => (req.interval === "5m" ? fiveMin(req.from) : []));
+
+    const bars = await svc(s, [p]).getHistory("PBINTRA", "1D");
+
+    expect(calls).toEqual([]);
+    expect(p.priceBars).toHaveBeenCalledWith(expect.objectContaining({ symbol: "PBINTRA", interval: "5m" }));
+    expect(bars.length).toBeGreaterThan(0);
+    expect(store.getBars("PBINTRA", "5m", 0, Infinity).length).toBeGreaterThan(0);
+  });
+
+  it("asks the plugin first without a store too, for the window's own range", async () => {
+    const { sources: s, calls } = sources();
+    const p = plugin("barsnostore", (req) => year.filter((c) => c.time >= req.from));
+
+    const bars = await svc(s, [p], false).getHistory("PBNOSTORE", "6M");
+
+    expect(calls).toEqual([]);
+    expect(p.priceBars).toHaveBeenCalledWith(expect.objectContaining({ symbol: "PBNOSTORE", interval: "1d" }));
+    expect(bars.length).toBeGreaterThan(100);
+    expect(bars.length).toBeLessThan(year.length);
   });
 });

@@ -7,6 +7,8 @@ import * as fred from "./providers/fred.js";
 import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
 import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
+import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
+import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**
  * The price-history service (issue #157): the one place that turns a symbol
@@ -104,6 +106,11 @@ export type PriceHistoryOptions = {
   dailySeriesTtlMs?: number;
   /** Clock, for tests. */
   now?: () => Date;
+  /** The switched-on plugins' Price Bar sources (Plugin API 1.2.0, ADR-0011,
+   * #194), read on every fetch. They are asked first, before the built-in
+   * providers, and their bars are stored like any other. None by default;
+   * the live service reads the plugin registry. */
+  priceBarSources?: () => PriceBarSource[];
 };
 
 /**
@@ -596,6 +603,59 @@ export function createPriceHistoryService(
   // One fetch of a symbol's intraday series at a time, keyed by symbol and
   // interval; `start` is how far back it makes the series complete.
   const intradayFetches = new Map<string, { promise: Promise<PriceBar[]>; start: number }>();
+  const priceBarSources = options.priceBarSources ?? (() => []);
+
+  /** One fallback attempt per switched-on plugin Price Bar source, each asked
+   * for `request` and named `plugin:<id>` in the health stats. They go at the
+   * front of a chain, ahead of the built-in providers. */
+  function pluginAttempts(request: MarketDataBarsRequest): Array<[string, () => Promise<Candle[]>]> {
+    return priceBarSources().map((source): [string, () => Promise<Candle[]>] => [
+      source.name,
+      () => priceBarsFromSource(source, request),
+    ]);
+  }
+
+  /** A Chart Window not read from the store (no store attached, crypto, VIX)
+   * from the plugins' Price Bar sources: asked for the window's range at its
+   * stored Bar Interval and shaped as the store would shape it. Falls back to
+   * `builtIn` when no plugin serves it, or for a window with no such range. */
+  async function pluginsFirst(symbol: string, window: ChartWindow, builtIn: () => Promise<Candle[]>): Promise<Candle[]> {
+    const spec = INTRADAY_STORE_WINDOWS[window];
+    const plan: { request: MarketDataBarsRequest; shape: (candles: Candle[]) => PriceBar[] } | null = spec
+      ? (() => {
+          const from = spec.start(now());
+          return {
+            request: { symbol, interval: spec.interval, from },
+            shape: (candles) => {
+              const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
+              if (looksDaily(bars)) throw new Error(`daily bars for the ${window} window`);
+              return spec.shape(bars);
+            },
+          };
+        })()
+      : isStoreWindow(window)
+      ? (() => {
+          const from = storeWindowStart(window, now());
+          const aggregate = AGGREGATED_STORE_WINDOWS[window];
+          return {
+            request: { symbol, interval: "1d", from },
+            shape: (candles) => {
+              const daily = candles.map(toDailyBar).filter((b) => b.time >= from);
+              return aggregate ? aggregateBars(daily, aggregate) : daily;
+            },
+          };
+        })()
+      : null;
+    const attempts = plan ? pluginAttempts(plan.request) : [];
+    if (!plan || attempts.length === 0) return builtIn();
+    try {
+      return await withFallback(
+        attempts.map(([name, fetch]): [string, () => Promise<Candle[]>] => [name, async () => plan.shape(await fetch())])
+      );
+    } catch {
+      return builtIn();
+    }
+  }
 
   function equityProviders(symbol: string, window: ChartWindow): Array<[string, () => Promise<Candle[]>]> {
     // Without a store, an intraday window is still only asked of the true
@@ -660,7 +720,7 @@ export function createPriceHistoryService(
    * bar would store a day that never traded. */
   async function fetchTodaysBar(
     symbol: string,
-    answeredBy: EquityProvider,
+    answeredBy: string,
     bars: PriceBar[],
     today: number
   ): Promise<PriceBar | null> {
@@ -703,14 +763,21 @@ export function createPriceHistoryService(
       const fetchedAt = now().getTime();
       const { from, hasStored, coveredFrom } = refreshPlan(symbol, store, backfill);
       const range: DailyRange = { dailyFrom: from };
-      let answered: { name: EquityProvider; candles: Candle[] };
+      let answered: { name: string; candles: Candle[] };
       try {
-        answered = await withFallback(
-          DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<{ name: EquityProvider; candles: Candle[] }>] => [
+        // The plugins' Price Bar sources first (ADR-0011, #194), then the built-ins.
+        answered = await withFallback([
+          ...pluginAttempts({ symbol, interval: "1d", from }).map(
+            ([name, fetch]): [string, () => Promise<{ name: string; candles: Candle[] }>] => [
+              name,
+              async () => ({ name, candles: await fetch() }),
+            ]
+          ),
+          ...DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<{ name: string; candles: Candle[] }>] => [
             name,
             async () => ({ name, candles: await sources[name](symbol, range) }),
-          ])
-        );
+          ]),
+        ]);
       } catch (err) {
         if (!hasStored) throw err;
         console.warn(
@@ -854,13 +921,19 @@ export function createPriceHistoryService(
         plan.to === undefined ? { interval, from: plan.from } : { interval, from: plan.from, to: plan.to };
       let bars: PriceBar[];
       try {
+        // The plugins' Price Bar sources first (ADR-0011, #194), then the built-ins.
+        const attempts: Array<[string, () => Promise<Candle[]>]> = [
+          ...pluginAttempts({ symbol, ...request }),
+          ...INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [
+            name,
+            () => sources[name](symbol, request),
+          ]),
+        ];
         bars = await withFallback(
-          INTRADAY_PROVIDERS.map((name): [string, () => Promise<PriceBar[]>] => [
+          attempts.map(([name, fetch]): [string, () => Promise<PriceBar[]>] => [
             name,
             async () => {
-              const inRange = toIntradayBars(await sources[name](symbol, request), interval).filter(
-                (b) => b.time >= plan.from && b.time < to
-              );
+              const inRange = toIntradayBars(await fetch(), interval).filter((b) => b.time >= plan.from && b.time < to);
               if (looksDaily(inRange)) throw new Error(`${name} returned daily bars for a ${interval} range`);
               return inRange;
             },
@@ -940,11 +1013,13 @@ export function createPriceHistoryService(
     const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
     const store = getStore();
     const value = await cached<HistoryResult | Candle[]>(`history:${symbol}:${window}`, ttl, () => {
-      if (binance.CRYPTO_SYMBOLS.has(symbol)) return loadedNow(sources.binance(symbol, window));
-      if (isVix(symbol)) return loadedNow(sources.vix(symbol, window));
+      if (binance.CRYPTO_SYMBOLS.has(symbol)) {
+        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window)));
+      }
+      if (isVix(symbol)) return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window)));
       if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
       if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store);
-      return loadedNow(withFallback(equityProviders(symbol, window)));
+      return loadedNow(pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window))));
     });
     // A value cached (and persisted) before #162 is a bare candle array.
     if (Array.isArray(value)) return { candles: value, asOf: null, stale: false };
@@ -984,7 +1059,9 @@ export function setPriceBarStore(store: PriceBarStore | undefined): void {
   liveStore = store;
 }
 
-/** The process-wide price-history service, backed by the live providers. */
+/** The process-wide price-history service, backed by the live providers and
+ * the switched-on plugins' Price Bar sources ahead of them. */
 export const priceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
   store: () => liveStore,
+  priceBarSources: () => marketDataSourceRegistry.priceBarSources(),
 });

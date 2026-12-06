@@ -2,15 +2,26 @@
 // registers one source naming the data kinds it serves; while the plugin is switched on, the
 // core asks it first for those kinds and the built-in sources are the fallback.
 //
-// Only quotes are routed so far. A later kind (Price Bars, option chains) adds a key to
+// Quotes (#193), Price Bars and option chains (#194) are routed. A later kind adds a key to
 // MARKET_DATA_KINDS, an optional function to MarketDataSource and a `<kind>Sources()` here;
 // nothing a plugin already does changes. Sources are kept in registration order, which is the
 // `plugins` config order; a user-set order in Settings › Plugins (#195) can reorder them here.
-import { MARKET_DATA_KINDS, type MarketDataQuote, type MarketDataSource } from "@openterminal/plugin-api";
+import {
+  MARKET_DATA_KINDS,
+  type MarketDataBarsRequest,
+  type MarketDataOptionChainRequest,
+  type MarketDataOptionContract,
+  type MarketDataQuote,
+  type MarketDataSource,
+} from "@openterminal/plugin-api";
+import { cacheGet, cacheSet } from "../cache.js";
 import { tracked } from "../providers/registry.js";
-import type { Quote } from "../providers/yahoo.js";
+import type { NasdaqChain, NasdaqOptionRow } from "../providers/nasdaq.js";
+import type { Candle, Quote } from "../providers/yahoo.js";
 
 type QuoteFetcher = NonNullable<MarketDataSource["quotes"]>;
+type PriceBarFetcher = NonNullable<MarketDataSource["priceBars"]>;
+type OptionChainFetcher = NonNullable<MarketDataSource["optionChains"]>;
 
 /** A plugin's source as the loader hands it over. */
 export interface RegisteredMarketDataSource {
@@ -28,10 +39,28 @@ export interface QuoteSource {
   quotes: QuoteFetcher;
 }
 
+/** A switched-on source that serves Price Bars. */
+export interface PriceBarSource {
+  /** Its name in the provider health stats: `plugin:<id>`. */
+  name: string;
+  priceBars: PriceBarFetcher;
+}
+
+/** A switched-on source that serves option chains. */
+export interface OptionChainSource {
+  /** Its name in the provider health stats and in its cached chains' keys: `plugin:<id>`. */
+  name: string;
+  optionChains: OptionChainFetcher;
+}
+
 export interface MarketDataSourceRegistry {
   register(entry: RegisteredMarketDataSource): void;
   /** Every switched-on plugin's quote source, first choice first. */
   quoteSources(): QuoteSource[];
+  /** Every switched-on plugin's Price Bar source, first choice first. */
+  priceBarSources(): PriceBarSource[];
+  /** Every switched-on plugin's option chain source, first choice first. */
+  optionChainSources(): OptionChainSource[];
   /**
    * Whether a quote, cached or fresh, came from a plugin's source that is switched off now
    * (its `source` is `plugin:<id>` and that plugin isn't on), so it must not be served.
@@ -53,6 +82,18 @@ export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
     quoteSources() {
       return entries.flatMap(({ pluginId, enabled, source }) =>
         source.quotes && enabled() ? [{ name: marketDataSourceName(pluginId), quotes: source.quotes }] : []
+      );
+    },
+    priceBarSources() {
+      return entries.flatMap(({ pluginId, enabled, source }) =>
+        source.priceBars && enabled() ? [{ name: marketDataSourceName(pluginId), priceBars: source.priceBars }] : []
+      );
+    },
+    optionChainSources() {
+      return entries.flatMap(({ pluginId, enabled, source }) =>
+        source.optionChains && enabled()
+          ? [{ name: marketDataSourceName(pluginId), optionChains: source.optionChains }]
+          : []
       );
     },
     isFromSwitchedOffSource(quote) {
@@ -188,4 +229,128 @@ export async function quotesFromSources(
     }
   }
   return served;
+}
+
+/** How long the core waits for one source's Price Bars or option chain before asking the next. */
+export const MARKET_DATA_SOURCE_TIMEOUT_MS = QUOTE_SOURCE_TIMEOUT_MS;
+
+type RawBar = { time: number; open: number; high: number; low: number; close: number; volume?: unknown };
+
+function isBar(raw: unknown): raw is RawBar {
+  if (typeof raw !== "object" || raw === null) return false;
+  const b = raw as Record<string, unknown>;
+  return ["time", "open", "high", "low", "close"].every((k) => num(b[k]) !== null);
+}
+
+/**
+ * Asks one source for Price Bars and returns its usable ones as candles, oldest first and one
+ * per time. Throws when the source throws, times out, or has no usable bar for the request,
+ * so the caller's fallback chain (which records the call under the source's name) moves on
+ * to the next source. A bar without finite prices is dropped; a missing volume is 0.
+ */
+export async function priceBarsFromSource(
+  source: PriceBarSource,
+  request: MarketDataBarsRequest,
+  { timeoutMs = MARKET_DATA_SOURCE_TIMEOUT_MS }: { timeoutMs?: number } = {}
+): Promise<Candle[]> {
+  const answer: unknown = await withTimeout(Promise.resolve().then(() => source.priceBars({ ...request })), timeoutMs);
+  if (!Array.isArray(answer)) throw new Error("priceBars must resolve to an array");
+  const byTime = new Map<number, Candle>();
+  for (const raw of answer) {
+    if (!isBar(raw)) continue;
+    const { time, open, high, low, close } = raw;
+    byTime.set(time, { time, open, high, low, close, volume: num(raw.volume) ?? 0 });
+  }
+  if (byTime.size === 0) throw new Error(`no ${request.interval} bars for ${request.symbol}`);
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+/** How long an option chain a plugin's source served is reused, like the built-in chains. */
+export const OPTION_CHAIN_SOURCE_TTL_MS = 60_000;
+
+function toOptionRow(raw: unknown): NasdaqOptionRow | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const c = raw as Partial<Record<keyof MarketDataOptionContract, unknown>>;
+  const strike = num(c.strike);
+  if (strike === null) return null;
+  return {
+    strike,
+    lastPrice: num(c.lastPrice),
+    bid: num(c.bid),
+    ask: num(c.ask),
+    volume: num(c.volume),
+    openInterest: num(c.openInterest),
+    inTheMoney: c.inTheMoney === true,
+    delta: num(c.delta),
+    gamma: num(c.gamma),
+    theta: num(c.theta),
+    vega: num(c.vega),
+    impliedVolatility: num(c.impliedVolatility),
+  };
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A plugin's chain as the core's, or null when it doesn't answer the request. */
+function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqChain | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const c = raw as Record<string, unknown>;
+  const expiration = c.expiration;
+  if (typeof expiration !== "string" || !ISO_DATE.test(expiration)) return null;
+  if (request.expiry !== undefined && expiration !== request.expiry) return null;
+  const rows = (list: unknown) =>
+    (Array.isArray(list) ? list : []).map(toOptionRow).filter((r): r is NasdaqOptionRow => r !== null);
+  const calls = rows(c.calls);
+  const puts = rows(c.puts);
+  if (calls.length === 0 && puts.length === 0) return null;
+  const dates = Array.isArray(c.expirationDates)
+    ? c.expirationDates.filter((d): d is string => typeof d === "string" && ISO_DATE.test(d))
+    : [];
+  return {
+    symbol: request.symbol,
+    underlyingPrice: num(c.underlyingPrice),
+    expirationDates: [...new Set([...dates, expiration])].sort(),
+    selectedDate: expiration,
+    calls,
+    puts,
+  };
+}
+
+/**
+ * Asks each option chain source in turn for one symbol's chain, and returns the first usable
+ * answer, or null when none serves it (then the built-in sources do). Each call is timed and
+ * recorded in the provider health stats under the source's name. A source that throws or
+ * times out, answers null, answers a different expiration than the one asked for, or a chain
+ * with no contract that has a finite strike, is skipped. An answer is reused for
+ * OPTION_CHAIN_SOURCE_TTL_MS under a key naming its source, so a switched-off plugin's cached
+ * chain is never consulted. The rows' greeks are passed through as given; the caller works
+ * out any missing delta.
+ */
+export async function optionChainFromSources(
+  sources: readonly OptionChainSource[],
+  request: MarketDataOptionChainRequest,
+  { timeoutMs = MARKET_DATA_SOURCE_TIMEOUT_MS }: { timeoutMs?: number } = {}
+): Promise<NasdaqChain | null> {
+  for (const source of sources) {
+    const key = `option-chain:${source.name}:${request.symbol}:${request.expiry ?? ""}`;
+    const hit = cacheGet<NasdaqChain>(key);
+    if (hit) return hit;
+    let chain: NasdaqChain | null;
+    try {
+      chain = await tracked(source.name, async () => {
+        const answer: unknown = await withTimeout(
+          Promise.resolve().then(() => source.optionChains({ ...request })),
+          timeoutMs
+        );
+        return toChain(answer, request);
+      });
+    } catch {
+      continue;
+    }
+    if (chain) {
+      cacheSet(key, chain, OPTION_CHAIN_SOURCE_TTL_MS);
+      return chain;
+    }
+  }
+  return null;
 }

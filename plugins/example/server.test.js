@@ -1,7 +1,7 @@
 import express from "express";
 import { describe, expect, it } from "vitest";
 import registerExamplePlugin from "./server.js";
-import { DEMO_SYMBOL, demoQuote } from "./demoQuotes.js";
+import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
 /**
@@ -188,19 +188,59 @@ describe("example plugin server entry", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #193). How the core asks it first and falls back is covered
-// end-to-end with this plugin in server/src/plugins/exampleMarketDataSource.test.ts.
+// Plugin API 1.2.0 (ADR-0011, #193, #194). How the core asks it first and falls back is
+// covered end-to-end with this plugin in server/src/plugins/exampleMarketDataSource.test.ts.
 describe("its demo Market Data Source", () => {
-  it("serves quotes only, and only for the made-up demo symbol, leaving real symbols to the built-ins", async () => {
+  it("serves quotes, Price Bars and option chains, only for the made-up demo symbol", async () => {
     const { api, sources } = fakeApi();
     await registerExamplePlugin(api);
     expect(sources).toHaveLength(1);
-    expect(Object.keys(sources[0])).toEqual(["quotes"]);
+    expect(Object.keys(sources[0])).toEqual(["quotes", "priceBars", "optionChains"]);
     const quotes = await sources[0].quotes?.([DEMO_SYMBOL, "AAPL"]);
     expect(quotes).toEqual([
       expect.objectContaining({ symbol: DEMO_SYMBOL, price: expect.any(Number), previousClose: 100, currency: "USD" }),
     ]);
     expect(await sources[0].quotes?.(["AAPL", "MSFT"])).toEqual([]);
+    const from = Math.floor(Date.now() / 1000) - 30 * 86_400;
+    expect((await sources[0].priceBars?.({ symbol: DEMO_SYMBOL, interval: "1d", from }))?.length).toBeGreaterThan(15);
+    expect(await sources[0].priceBars?.({ symbol: "AAPL", interval: "1d", from })).toEqual([]);
+    expect(await sources[0].optionChains?.({ symbol: DEMO_SYMBOL })).toMatchObject({ symbol: DEMO_SYMBOL });
+    expect(await sources[0].optionChains?.({ symbol: "AAPL" })).toBeNull();
+  });
+
+  it("has daily bars on weekdays only, and intraday bars within the session, at their interval", () => {
+    // Mon 2026-11-30 .. Sun 2026-12-06, asked on Mon 2026-12-07 at noon UTC.
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    const daily = demoBars({ symbol: DEMO_SYMBOL, interval: "1d", from: Date.parse("2026-11-30") / 1000, to: Date.parse("2026-12-07") / 1000 }, now);
+    expect(daily.map((b) => new Date(b.time * 1000).toISOString().slice(0, 10))).toEqual([
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+    ]);
+    const hourly = demoBars({ symbol: DEMO_SYMBOL, interval: "1h", from: Date.parse("2026-12-04T00:00:00Z") / 1000, to: Date.parse("2026-12-05T00:00:00Z") / 1000 }, now);
+    expect(hourly.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(["15:00", "16:00", "17:00", "18:00", "19:00", "20:00"]);
+    for (const b of [...daily, ...hourly]) expect(b.low).toBeLessThanOrEqual(Math.min(b.open, b.close));
+  });
+
+  it("has an option chain with greeks for each of its expirations, and none for another", () => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    const chain = demoOptionChain({ symbol: DEMO_SYMBOL }, now);
+    expect(chain?.expirationDates).toEqual(["2026-12-18", "2027-01-15", "2027-02-12"]);
+    expect(chain?.expiration).toBe("2026-12-18");
+    expect(chain?.calls.map((c) => c.strike)).toEqual([90, 95, 100, 105, 110]);
+    for (const c of chain?.calls ?? []) {
+      expect(c.delta).toBeGreaterThan(0);
+      expect(c.delta).toBeLessThan(1);
+      expect(c.gamma).toBeGreaterThan(0);
+      expect(c.theta).toBeLessThan(0);
+      expect(c.vega).toBeGreaterThan(0);
+      expect(c.impliedVolatility).toBe(0.3);
+    }
+    for (const p of chain?.puts ?? []) expect(p.delta).toBeLessThan(0);
+    expect(demoOptionChain({ symbol: DEMO_SYMBOL, expiry: "2027-01-15" }, now)?.expiration).toBe("2027-01-15");
+    expect(demoOptionChain({ symbol: DEMO_SYMBOL, expiry: "2027-01-22" }, now)).toBeNull();
   });
 
   it("wobbles around 100 over time, with change and change percent from the 100 previous close", () => {

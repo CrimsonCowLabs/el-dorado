@@ -29,7 +29,7 @@ import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
 import { isVix, priceHistory, type PriceHistoryService } from "../priceHistory.js";
-import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
+import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
 // (issue #157); re-exported so existing importers (scheduler.ts) keep working.
@@ -397,7 +397,23 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 // lookup within the TTL all select from one upstream request. The key prefix
 // differs from the old per-expiry `options:` keys on purpose: entries persisted
 // under those hold the old single-expiry shape and must never be read as a set.
-export async function getOptionChain(symbol: string, expiry?: string): Promise<nasdaq.NasdaqChain> {
+//
+// A switched-on plugin's Market Data Source is asked first (Plugin API 1.2.0, ADR-0011,
+// #194), unless `bulk` is set: bulk features (the universe scan) stay on the built-in
+// sources. Its rows keep the greeks it gave; a missing delta is worked out like any other.
+export async function getOptionChain(
+  symbol: string,
+  expiry?: string,
+  { bulk = false }: { bulk?: boolean } = {}
+): Promise<nasdaq.NasdaqChain> {
+  const pluginSources = bulk ? [] : marketDataSourceRegistry.optionChainSources();
+  if (pluginSources.length > 0) {
+    const [chain, fetchedRate] = await Promise.all([
+      optionChainFromSources(pluginSources, expiry === undefined ? { symbol } : { symbol, expiry }),
+      fred.riskFreeRate().catch(() => null),
+    ]);
+    if (chain) return annotateChainWithDelta(chain, fetchedRate ?? DEFAULT_RISK_FREE_RATE);
+  }
   const [set, fetchedRate] = await Promise.all([
     cached(`option-chains:${symbol}`, 60_000, () =>
       withFallback<nasdaq.OptionChainSet>([
@@ -532,16 +548,18 @@ export async function lookupUniverseEarnings(tickers: string[]): Promise<Earning
  * a per-symbol cached lookup; the universe scan passes its batched one (see
  * lookupUniverseEarnings). A rejected earnings lookup rejects the whole scan
  * for this symbol rather than scanning without the earnings exclusion.
+ * `bulk` (set by the universe scan) keeps the chains on the built-in sources.
  */
 export async function scanSymbolForCandidates(
   symbol: string,
-  lookupEarnings: EarningsLookup = lookupEarningsOneByOne
+  lookupEarnings: EarningsLookup = lookupEarningsOneByOne,
+  { bulk = false }: { bulk?: boolean } = {}
 ): Promise<Candidate[]> {
   const asOf = new Date();
   // frontChain (for expirationDates) and the earnings lookup are independent --
   // fetch them concurrently rather than awaiting frontChain before even starting
   // the earnings request.
-  const [frontChain, earnings] = await Promise.all([getOptionChain(symbol), lookupEarnings(symbol)]);
+  const [frontChain, earnings] = await Promise.all([getOptionChain(symbol, undefined, { bulk }), lookupEarnings(symbol)]);
   const qualifyingDates = frontChain.expirationDates.filter((d) => isWithinDteWindow(d, asOf));
 
   const chains = await Promise.all(
@@ -549,7 +567,7 @@ export async function scanSymbolForCandidates(
       // Each dated lookup selects from the same cached per-symbol response the
       // front-month lookup fetched (issue #126), so none of these re-requests
       // the provider; reusing frontChain outright also skips re-annotating it.
-      const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date);
+      const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date, { bulk });
       // Guards against the known yahoo-fallback gap where getOptionChain
       // ignores the requested expiry and always returns front-month data
       // (see getOptionChain's yahoo branch) -- looping over several
@@ -621,7 +639,9 @@ const UNIVERSE_SCAN_CONCURRENCY = 8;
 export async function scanUniverse(
   tickers: string[],
   heldPairs: ReadonlySet<string>,
-  scanOne: (symbol: string, lookupEarnings: EarningsLookup) => Promise<Candidate[]> = scanSymbolForCandidates,
+  // A bulk scan: never asks a plugin's Market Data Source (ADR-0011).
+  scanOne: (symbol: string, lookupEarnings: EarningsLookup) => Promise<Candidate[]> = (symbol, lookupEarnings) =>
+    scanSymbolForCandidates(symbol, lookupEarnings, { bulk: true }),
   concurrency = UNIVERSE_SCAN_CONCURRENCY
 ): Promise<Candidate[]> {
   const lookupEarnings = await lookupUniverseEarnings(tickers);

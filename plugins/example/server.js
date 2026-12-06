@@ -16,11 +16,12 @@
 //   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" in Settings ›
 //     Plugins. The tool and the route use it whenever the caller doesn't ask for a topic. It
 //     is read with getSetting on every call, so changing it applies with no restart.
-//   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, #193): quotes for the made-up
+//   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, #193, #194): quotes, Price Bars
+//     and option chains (with greeks) for the made-up
 //     symbol OTDEMO only (see demoQuotes.js). While the plugin is on, the core asks it first
-//     for quotes, and the built-in sources serve every symbol it leaves out.
+//     for those, and the built-in sources serve every symbol it leaves out.
 import express from "express";
-import { demoQuoteSource } from "./demoQuotes.js";
+import { demoMarketDataSource } from "./demoQuotes.js";
 import { TOPICS, pickProverb } from "./proverbs.js";
 
 /** @typedef {{ topic: string; proverb: string; servedAt: string }} HostedProverb */
@@ -98,6 +99,7 @@ export default function registerExamplePlugin(api) {
   });
   api.registerRouter(router);
 
-  // Plugin API 1.2.0 (ADR-0011, #193): asked for quotes before the built-in sources.
-  api.registerMarketDataSource(demoQuoteSource);
+  // Plugin API 1.2.0 (ADR-0011, #193, #194): asked for quotes, Price Bars and option chains
+  // before the built-in sources.
+  api.registerMarketDataSource(demoMarketDataSource);
 }

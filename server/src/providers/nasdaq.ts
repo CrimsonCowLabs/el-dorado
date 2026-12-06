@@ -242,8 +242,16 @@ export type NasdaqOptionRow = {
   openInterest: number | null;
   inTheMoney: boolean;
   // Filled in downstream by annotateChainWithDelta (see optionGreeks.ts) —
-  // Nasdaq's API doesn't return delta, so this starts null here.
+  // Nasdaq's API doesn't return delta, so this starts null here. A plugin's
+  // Market Data Source may supply it (and the other greeks below), and a
+  // supplied delta is kept.
   delta: number | null;
+  // Optional greeks, only from a plugin's Market Data Source (ADR-0011, #194).
+  gamma?: number | null;
+  theta?: number | null;
+  vega?: number | null;
+  /** A fraction (0.25 for 25%). Yahoo's rows carry it too. */
+  impliedVolatility?: number | null;
 };
 
 export type NasdaqChain = {

@@ -486,7 +486,7 @@ describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
 });
 
 // Plugin API 1.2.0 (ADR-0011, #193): a server entry registers a Market Data Source naming the
-// data kinds it serves; only quotes are routed so far.
+// data kinds it serves: quotes (#193), Price Bars and option chains (#194).
 describe("a Market Data Source", () => {
   afterEach(() => setSettingsStore(null));
 
@@ -506,21 +506,41 @@ describe("a Market Data Source", () => {
     expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:b", "plugin:a"]);
   });
 
+  it("is offered for Price Bars and option chains by a source that names them, and only for those", async () => {
+    const priceBars = async () => [{ time: 1, open: 1, high: 1, low: 1, close: 1 }];
+    const optionChains = async () => null;
+    const { marketDataSources, log, load } = setup({
+      bars: { pkg: manifest("bars"), entry: async () => ({ default: registering({ priceBars }) }) },
+      chains: { pkg: manifest("chains"), entry: async () => ({ default: registering({ optionChains }) }) },
+      all: { pkg: manifest("all"), entry: async () => ({ default: registering({ quotes, priceBars, optionChains }) }) },
+    });
+    await load(["bars", "chains", "all"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:all"]);
+    expect(marketDataSources.priceBarSources().map((s) => s.name)).toEqual(["plugin:bars", "plugin:all"]);
+    expect(marketDataSources.optionChainSources().map((s) => s.name)).toEqual(["plugin:chains", "plugin:all"]);
+  });
+
   it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
     const values = new Map<string, string>();
     setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
-    const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes }) }) } });
+    const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes, priceBars: async () => [] }) }) } });
     await load(["a"]);
     setPluginEnabled("a", false);
     expect(marketDataSources.quoteSources()).toEqual([]);
+    expect(marketDataSources.priceBarSources()).toEqual([]);
     setPluginEnabled("a", true);
     expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:a"]);
   });
 
   it.each([
-    [{ news: async () => [] }, /Market Data Source names "news", a kind this OpenTerminal doesn't route \(it routes: quotes\)/],
-    [{ quotes, priceBars: async () => [] }, /names "priceBars", a kind this OpenTerminal doesn't route/],
-    [{}, /Market Data Source must serve at least one kind \(quotes\)/],
+    [
+      { news: async () => [] },
+      /Market Data Source names "news", a kind this OpenTerminal doesn't route \(it routes: quotes, priceBars, optionChains\)/,
+    ],
+    [{ quotes, fundamentals: async () => [] }, /names "fundamentals", a kind this OpenTerminal doesn't route/],
+    [{}, /Market Data Source must serve at least one kind \(quotes, priceBars, optionChains\)/],
+    [{ optionChains: {} }, /Market Data Source's "optionChains" must be a function/],
     [{ quotes: "yes" }, /Market Data Source's "quotes" must be a function/],
     [null, /Market Data Source must be an object/],
   ])("refuses %o with one log line, keeping the plugin's other registrations out", async (source, message) => {

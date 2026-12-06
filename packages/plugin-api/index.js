@@ -23,4 +23,4 @@ export const PLUGIN_ROUTE_PREFIX = "/api/plugins";
  * A source naming any other kind fails its plugin. Later minor versions add kinds here.
  * @type {readonly import("./index.js").MarketDataKind[]}
  */
-export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes"]));
+export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", "priceBars", "optionChains"]));

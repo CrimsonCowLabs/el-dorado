@@ -8,7 +8,7 @@
 // entry's hosted-API client.
 //
 // Plugin API 1.2.0 adds Market Data Sources (registerMarketDataSource) to the server entry,
-// serving quotes first (ADR-0011).
+// serving quotes, Price Bars and option chains (ADR-0011).
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -138,8 +138,8 @@ export interface PluginSettingDefinition {
   default?: string | boolean;
 }
 
-/** A data kind a Market Data Source can serve (Plugin API 1.2.0). Only quotes so far. */
-export type MarketDataKind = "quotes";
+/** A data kind a Market Data Source can serve (Plugin API 1.2.0): quotes, Price Bars, option chains. */
+export type MarketDataKind = "quotes" | "priceBars" | "optionChains";
 
 /**
  * One quote a Market Data Source answers with (Plugin API 1.2.0). `symbol` must be one the
@@ -178,6 +178,78 @@ export interface MarketDataQuote {
   time?: number | null;
 }
 
+/** A Bar Interval the core asks a Market Data Source for: the ones it stores Price Bars at. */
+export type MarketDataBarInterval = "5m" | "1h" | "1d";
+
+/**
+ * What the core asks a Market Data Source's `priceBars` for (Plugin API 1.2.0): one symbol's
+ * bars at one Bar Interval whose start time is `from` <= time < `to`, in UTC epoch seconds.
+ * Without `to` the range runs through now, the still-forming bar included. A 1d bar's time is
+ * the UTC midnight of its trading day.
+ */
+export interface MarketDataBarsRequest {
+  symbol: string;
+  interval: MarketDataBarInterval;
+  from: number;
+  to?: number;
+}
+
+/**
+ * One Price Bar a Market Data Source answers with (Plugin API 1.2.0): `time` is the bar's
+ * start in UTC epoch seconds, and every price a finite number. A bar that isn't is ignored.
+ */
+export interface MarketDataBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number | null;
+}
+
+/** What the core asks a Market Data Source's `optionChains` for (Plugin API 1.2.0). */
+export interface MarketDataOptionChainRequest {
+  symbol: string;
+  /** The expiration wanted (YYYY-MM-DD); without one, the source's nearest. */
+  expiry?: string;
+}
+
+/**
+ * One option contract in a Market Data Source's chain (Plugin API 1.2.0). `strike` must be a
+ * finite number; every other field is optional and shows as unknown when left out. The
+ * greeks are optional too: the option chain widget shows them when they are present, and
+ * when `delta` is left out the core works it out from the price (Black-Scholes), as it does
+ * for the built-in sources. `impliedVolatility` is a fraction (0.25 for 25%).
+ */
+export interface MarketDataOptionContract {
+  strike: number;
+  lastPrice?: number | null;
+  bid?: number | null;
+  ask?: number | null;
+  volume?: number | null;
+  openInterest?: number | null;
+  inTheMoney?: boolean;
+  delta?: number | null;
+  gamma?: number | null;
+  theta?: number | null;
+  vega?: number | null;
+  impliedVolatility?: number | null;
+}
+
+/**
+ * One expiration's option chain a Market Data Source answers with (Plugin API 1.2.0).
+ * `expiration` (YYYY-MM-DD) is the one served; it must be the one asked for when the core
+ * named one. `expirationDates` lists every expiration the source can serve.
+ */
+export interface MarketDataOptionChain {
+  symbol: string;
+  underlyingPrice?: number | null;
+  expirationDates: string[];
+  expiration: string;
+  calls: MarketDataOptionContract[];
+  puts: MarketDataOptionContract[];
+}
+
 /**
  * A Market Data Source (Plugin API 1.2.0, ADR-0011): one function per data kind it serves,
  * keyed by that kind's name in `MARKET_DATA_KINDS`. While its plugin is switched on, the core
@@ -193,6 +265,21 @@ export interface MarketDataSource {
    * the provider health stats under `plugin:<id>`, like any other source's failure.
    */
   quotes?: (symbols: readonly string[]) => Promise<MarketDataQuote[]>;
+  /**
+   * Price Bars for one symbol, Bar Interval and range, for charts at any Chart Window (the
+   * core aggregates 15m, 1wk and 1mo bars from these). They are stored like the built-in
+   * sources' bars (ADR-0009), so the core asks only for the range it is missing. Resolve to
+   * an empty array for a symbol it can't serve, or throw, or take longer than a few seconds,
+   * and the built-in sources are asked instead. Only charts ask: bulk features never do.
+   */
+  priceBars?: (request: MarketDataBarsRequest) => Promise<MarketDataBar[]>;
+  /**
+   * One expiration's option chain for one symbol. Resolve to null for a symbol (or
+   * expiration) it can't serve, or throw, or take longer than a few seconds, and the
+   * built-in sources are asked instead. Only single-symbol views ask: bulk features, such as
+   * the credit-spread universe scan, never do.
+   */
+  optionChains?: (request: MarketDataOptionChainRequest) => Promise<MarketDataOptionChain | null>;
 }
 
 export interface ServerPluginApi {

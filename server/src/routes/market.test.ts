@@ -1661,3 +1661,134 @@ describe("quotesFromSources", () => {
     });
   });
 });
+
+// Plugin API 1.2.0 (ADR-0011, #194): a switched-on plugin's Market Data Source is asked for
+// an option chain before the built-in sources, which take over when it doesn't serve one.
+// Bulk features (the credit-spread universe scan) never ask it.
+describe("getOptionChain with a plugin's Market Data Source", () => {
+  const switches: Array<{ on: boolean }> = [];
+  function pluginChains(pluginId: string, optionChains: (req: { symbol: string; expiry?: string }) => Promise<unknown>) {
+    const state = { on: true };
+    switches.push(state);
+    const spy = vi.fn(optionChains);
+    marketDataSourceRegistry.register({ pluginId, enabled: () => state.on, source: { optionChains: spy as never } });
+    return { spy, state };
+  }
+  const expiry = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+  const later = new Date(Date.now() + 70 * 86_400_000).toISOString().slice(0, 10);
+  const builtInRow = { strike: 100, lastPrice: 5, bid: 4.9, ask: 5.1, volume: 1, openInterest: 1, inTheMoney: false, delta: null };
+  function nasdaqServes() {
+    return vi.spyOn(nasdaqModule, "optionChainSet").mockImplementation(async (symbol: string) => ({
+      symbol,
+      underlyingPrice: 100,
+      expirationDates: [expiry],
+      defaultDate: expiry,
+      chains: { [expiry]: { calls: [builtInRow], puts: [builtInRow] } },
+    }));
+  }
+  const greekChain = (symbol: string, expiration = expiry) => ({
+    symbol,
+    underlyingPrice: 101,
+    expirationDates: [expiration, later],
+    expiration,
+    calls: [{ strike: 100, bid: 5, ask: 5.2, delta: 0.55, gamma: 0.04, theta: -0.06, vega: 0.12, impliedVolatility: 0.31 }],
+    puts: [{ strike: 100, bid: 4, ask: 4.2 }, { strike: Number.NaN, bid: 1 }],
+  });
+  const stats = (id: string) => allStats().find((s) => s.name === `plugin:${id}`);
+  beforeEach(() => {
+    // FRED (the risk-free rate) and every other real upstream fail.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+  });
+  afterEach(() => {
+    for (const s of switches.splice(0)) s.on = false;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("serves the plugin's chain first, keeping its greeks, and works out a missing delta", async () => {
+    const nasdaq = nasdaqServes();
+    const { spy } = pluginChains("chainsfirst", async (req) => greekChain(req.symbol));
+
+    const chain = await getOptionChain("OCFIRST");
+
+    expect(spy).toHaveBeenCalledWith({ symbol: "OCFIRST" });
+    expect(nasdaq).not.toHaveBeenCalled();
+    expect(chain).toMatchObject({ symbol: "OCFIRST", underlyingPrice: 101, selectedDate: expiry, expirationDates: [expiry, later] });
+    expect(chain.calls).toEqual([
+      expect.objectContaining({ strike: 100, delta: 0.55, gamma: 0.04, theta: -0.06, vega: 0.12, impliedVolatility: 0.31 }),
+    ]);
+    // The put came without greeks; the contract without a finite strike is dropped.
+    expect(chain.puts).toHaveLength(1);
+    expect(chain.puts[0]).toMatchObject({ strike: 100, gamma: null, vega: null });
+    expect(chain.puts[0].delta).toBeLessThan(0);
+    expect(stats("chainsfirst")).toMatchObject({ ok: 1, failed: 0 });
+  });
+
+  it("passes the expiration asked for, and reuses the chain it served for that expiration", async () => {
+    nasdaqServes();
+    const { spy } = pluginChains("chainsdated", async (req) => greekChain(req.symbol, req.expiry));
+    expect((await getOptionChain("OCDATED", later)).selectedDate).toBe(later);
+    expect((await getOptionChain("OCDATED", later)).selectedDate).toBe(later);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ symbol: "OCDATED", expiry: later });
+  });
+
+  it("falls back to the built-in sources when the plugin throws, recording the failure", async () => {
+    const nasdaq = nasdaqServes();
+    pluginChains("chainsbroken", async () => {
+      throw new Error("chain feed down");
+    });
+    const chain = await getOptionChain("OCBROKEN");
+    expect(nasdaq).toHaveBeenCalledWith("OCBROKEN");
+    expect(chain.calls[0]).toMatchObject({ strike: 100, bid: 4.9 });
+    expect(stats("chainsbroken")).toMatchObject({ failed: 1, lastError: "chain feed down" });
+  });
+
+  it("falls back when the plugin has no chain for the symbol, or not for the expiration asked for", async () => {
+    const nasdaq = nasdaqServes();
+    pluginChains("chainsnone", async () => null);
+    pluginChains("chainswrongdate", async (req) => greekChain(req.symbol, later));
+    expect((await getOptionChain("OCNONE", expiry)).calls[0]).toMatchObject({ bid: 4.9 });
+    expect(nasdaq).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks a switched-off plugin", async () => {
+    const nasdaq = nasdaqServes();
+    const { spy, state } = pluginChains("chainsoff", async (req) => greekChain(req.symbol));
+    state.on = false;
+    await getOptionChain("OCOFF");
+    expect(spy).not.toHaveBeenCalled();
+    expect(nasdaq).toHaveBeenCalled();
+  });
+
+  it("is never asked by the bulk universe scan", async () => {
+    nasdaqServes();
+    vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([]);
+    const { spy } = pluginChains("chainsbulk", async (req) => greekChain(req.symbol));
+    await scanUniverse(["OCBULK"], new Set());
+    expect(spy).not.toHaveBeenCalled();
+    // A single-symbol scan does ask it.
+    await scanSymbolForCandidates("OCSINGLE");
+    expect(spy).toHaveBeenCalledWith({ symbol: "OCSINGLE" });
+  });
+
+  it("is never asked, for any kind, by the screener or heatmap: the market scan behind them and the movers stays built-in", async () => {
+    const asked = vi.fn(async () => []);
+    const state = { on: true };
+    switches.push(state);
+    marketDataSourceRegistry.register({
+      pluginId: "bulkall",
+      enabled: () => state.on,
+      source: { quotes: asked, priceBars: asked, optionChains: asked as never },
+    });
+    cacheModule.cacheDeletePrefix("marketscan:");
+    const row = { symbol: "BULKROW", name: "Bulk", price: 1, changePercent: 1, volume: 1, marketCap: 1, sector: "Tech" };
+    vi.spyOn(tradingviewModule, "marketScan").mockResolvedValue([row] as never);
+    for (const path of ["/screener", "/heatmap"]) {
+      const res = fakeRes();
+      await getHandler(path)({ query: {} } as unknown as Request, res, () => {});
+      expect((res.json as any).mock.calls[0][0]).toEqual([expect.objectContaining({ symbol: "BULKROW" })]);
+    }
+    expect(asked).not.toHaveBeenCalled();
+  });
+});

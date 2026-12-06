@@ -4,7 +4,8 @@ import { cacheDeletePrefix } from "../cache.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
 import { allStats } from "../providers/registry.js";
-import { getQuotes } from "../routes/market.js";
+import { getOptionChain, getQuotes } from "../routes/market.js";
+import { priceHistory } from "../priceHistory.js";
 import { loadServerPlugins } from "./loader.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
 // The example plugin's made-up symbol, the only one its demo quote source serves.
@@ -91,5 +92,58 @@ describe("the example plugin's demo quote source", () => {
     expect(await getQuotes([DEMO_SYMBOL])).toEqual([]);
     cacheDeletePrefix("quote:");
     expect(await getQuotes([DEMO_SYMBOL])).toEqual([]);
+  });
+});
+
+// #194: the same demo source serves Price Bars and option chains (with greeks) for its symbol.
+describe("the example plugin's demo Price Bars and option chains", () => {
+  const candle = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+
+  it("serves a chart of its symbol, and the built-in sources chart every other symbol", async () => {
+    const nasdaqHistory = vi.spyOn(nasdaqModule, "history").mockResolvedValue([candle(1), candle(2)]);
+    const before = exampleStats().ok;
+
+    const demo = await priceHistory.getHistory(DEMO_SYMBOL, "6M");
+    expect(demo.length).toBeGreaterThan(100);
+    expect(exampleStats().ok).toBe(before + 1);
+    expect(nasdaqHistory).not.toHaveBeenCalled();
+
+    const real = await priceHistory.getHistory("EXREALBARS", "6M");
+    expect(real.slice(0, 2)).toEqual([candle(1), candle(2)]);
+    expect(nasdaqHistory).toHaveBeenCalledWith("EXREALBARS", "6M");
+  });
+
+  it("serves its symbol's option chain with greeks, and the built-in sources every other symbol's", async () => {
+    const expiry = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    const chainSet = vi.spyOn(nasdaqModule, "optionChainSet").mockImplementation(async (symbol: string) => ({
+      symbol,
+      underlyingPrice: 50,
+      expirationDates: [expiry],
+      defaultDate: expiry,
+      chains: { [expiry]: { calls: [], puts: [] } },
+    }));
+
+    const demo = await getOptionChain(DEMO_SYMBOL);
+    expect(demo.calls.map((c) => c.strike)).toEqual([90, 95, 100, 105, 110]);
+    expect(demo.calls[2]).toMatchObject({
+      gamma: expect.any(Number),
+      theta: expect.any(Number),
+      vega: expect.any(Number),
+      impliedVolatility: 0.3,
+    });
+    expect(chainSet).not.toHaveBeenCalled();
+
+    expect(await getOptionChain("EXREALCHAIN")).toMatchObject({ symbol: "EXREALCHAIN", underlyingPrice: 50 });
+    expect(chainSet).toHaveBeenCalledWith("EXREALCHAIN");
+  });
+
+  it("is never asked for bars or chains while the plugin is switched off", async () => {
+    setPluginEnabled("example", false);
+    vi.spyOn(nasdaqModule, "history").mockRejectedValue(new Error("no such symbol"));
+    vi.spyOn(nasdaqModule, "optionChainSet").mockRejectedValue(new Error("no such symbol"));
+    const before = exampleStats();
+    await expect(priceHistory.getHistory(DEMO_SYMBOL, "1Y")).rejects.toThrow();
+    await expect(getOptionChain(DEMO_SYMBOL, "2099-01-01")).rejects.toThrow();
+    expect(exampleStats()).toMatchObject({ ok: before.ok, failed: before.failed });
   });
 });

@@ -8,11 +8,63 @@ import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 type OptionRow = {
   strike: number | null; lastPrice: number | null; bid: number | null; ask: number | null;
   volume: number | null; openInterest: number | null; impliedVolatility?: number | null; inTheMoney: boolean;
+  // Greeks: the server works out delta for every chain; gamma, theta and vega come only
+  // from a plugin's Market Data Source that supplies them (ADR-0011, #194).
+  delta?: number | null; gamma?: number | null; theta?: number | null; vega?: number | null;
 };
 type Chain = {
   symbol: string; underlyingPrice: number | null; expirationDates: string[];
   selectedDate: string | null; calls: OptionRow[]; puts: OptionRow[];
 };
+
+/** Whether the chain carries greeks from its source, so the widget shows them. */
+function hasGreeks(chain: Chain): boolean {
+  return [...chain.calls, ...chain.puts].some((r) => r.gamma != null || r.theta != null || r.vega != null);
+}
+
+const ivText = (iv: number | null | undefined) => (iv ? fmt(iv * 100, 0) + "%" : "—");
+
+/** One side's cells for a strike: prices and volume, then OI with IV, or OI and the greeks. */
+function SideCells({ row, greeks, itmClass }: { row?: OptionRow; greeks: boolean; itmClass: string }) {
+  const cls = row?.inTheMoney ? itmClass : "";
+  return (
+    <>
+      <td className={cls}>{fmt(row?.lastPrice)}</td>
+      <td className={cls}>{fmt(row?.bid)}</td>
+      <td className={cls}>{fmt(row?.ask)}</td>
+      <td className={cls}>{fmtBig(row?.volume)}</td>
+      {greeks ? (
+        <>
+          <td className={cls}>{fmtBig(row?.openInterest)}</td>
+          <td className={cls}>{fmt(row?.delta)}</td>
+          <td className={cls}>{fmt(row?.gamma, 3)}</td>
+          <td className={cls}>{fmt(row?.theta)}</td>
+          <td className={cls}>{fmt(row?.vega)}</td>
+          <td className={cls}>{ivText(row?.impliedVolatility)}</td>
+        </>
+      ) : (
+        <td className={cls}>
+          {fmtBig(row?.openInterest)} · {ivText(row?.impliedVolatility)}
+        </td>
+      )}
+    </>
+  );
+}
+
+function SideHeaders({ greeks }: { greeks: boolean }) {
+  return (
+    <>
+      <th>Last</th><th>Bid</th><th>Ask</th><th>Vol</th>
+      {greeks ? (
+        <>
+          <th>OI</th><th>Δ</th><th>Γ</th><th>Θ</th><th>Vega</th><th>IV</th>
+        </>
+      ) : (
+        <th>OI · IV</th>
+      )}
+    </>
+  );
+}
 
 export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
@@ -38,6 +90,8 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
   for (const c of data.calls) if (c.strike !== null) byStrike.set(c.strike, { ...byStrike.get(c.strike), call: c });
   for (const p of data.puts) if (p.strike !== null) byStrike.set(p.strike, { ...byStrike.get(p.strike), put: p });
   const strikes = [...byStrike.keys()].sort((a, b) => a - b);
+  const greeks = hasGreeks(data);
+  const sideColumns = greeks ? 10 : 5;
 
   return (
     <div>
@@ -57,14 +111,14 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
       <table className="data-table">
         <thead>
           <tr>
-            <th colSpan={5} className="!text-center up">CALLS</th>
+            <th colSpan={sideColumns} className="!text-center up">CALLS</th>
             <th className="!text-center">STRIKE</th>
-            <th colSpan={5} className="!text-center down">PUTS</th>
+            <th colSpan={sideColumns} className="!text-center down">PUTS</th>
           </tr>
           <tr>
-            <th>Last</th><th>Bid</th><th>Ask</th><th>Vol</th><th>OI · IV</th>
+            <SideHeaders greeks={greeks} />
             <th></th>
-            <th>Last</th><th>Bid</th><th>Ask</th><th>Vol</th><th>OI · IV</th>
+            <SideHeaders greeks={greeks} />
           </tr>
         </thead>
         <tbody>
@@ -72,21 +126,9 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
             const { call, put } = byStrike.get(strike)!;
             return (
               <tr key={strike}>
-                <td className={call?.inTheMoney ? "bg-[#0d2010]" : ""}>{fmt(call?.lastPrice)}</td>
-                <td className={call?.inTheMoney ? "bg-[#0d2010]" : ""}>{fmt(call?.bid)}</td>
-                <td className={call?.inTheMoney ? "bg-[#0d2010]" : ""}>{fmt(call?.ask)}</td>
-                <td className={call?.inTheMoney ? "bg-[#0d2010]" : ""}>{fmtBig(call?.volume)}</td>
-                <td className={call?.inTheMoney ? "bg-[#0d2010]" : ""}>
-                  {fmtBig(call?.openInterest)} · {call?.impliedVolatility ? fmt(call.impliedVolatility * 100, 0) + "%" : "—"}
-                </td>
+                <SideCells row={call} greeks={greeks} itmClass="bg-[#0d2010]" />
                 <td className="!text-center font-bold amber">{fmt(strike)}</td>
-                <td className={put?.inTheMoney ? "bg-[#200d0d]" : ""}>{fmt(put?.lastPrice)}</td>
-                <td className={put?.inTheMoney ? "bg-[#200d0d]" : ""}>{fmt(put?.bid)}</td>
-                <td className={put?.inTheMoney ? "bg-[#200d0d]" : ""}>{fmt(put?.ask)}</td>
-                <td className={put?.inTheMoney ? "bg-[#200d0d]" : ""}>{fmtBig(put?.volume)}</td>
-                <td className={put?.inTheMoney ? "bg-[#200d0d]" : ""}>
-                  {fmtBig(put?.openInterest)} · {put?.impliedVolatility ? fmt(put.impliedVolatility * 100, 0) + "%" : "—"}
-                </td>
+                <SideCells row={put} greeks={greeks} itmClass="bg-[#200d0d]" />
               </tr>
             );
           })}
