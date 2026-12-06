@@ -113,6 +113,14 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     label: "Bargo API key",
     hint: "Optional. Raises Bargo's rate limit for congressional trades; they load without it.",
   },
+  TRADING_ENABLED: {
+    label: "Trading Switch",
+    choices: [
+      { id: "true", label: "On: orders can be placed" },
+      { id: "false", label: "Off: every order is blocked" },
+    ],
+    hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
+  },
   // Settings › Plugins (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
   OPENTERMINAL_LICENSE_KEY: {
     label: "License Key",
@@ -139,6 +147,7 @@ export const ADVANCED_FIELDS = [
   "GROQ_VISION_MODEL",
   "ANTHROPIC_BASE_URL",
   "BARGO_API_KEY",
+  "TRADING_ENABLED",
 ];
 
 /** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go last). */

@@ -27,6 +27,7 @@ const MENU = [
   { type: "audit-log", label: "AUDIT LOG", key: undefined },
   { type: "credit-spread-scan", label: "SPREAD SCANNER", key: undefined },
   { type: "congress-trades", label: "CONGRESS TRADES", key: undefined },
+  { type: "order-ticket", label: "ORDER TICKET", key: undefined },
 ];
 
 const TITLES: Record<string, string> = {
@@ -39,6 +40,7 @@ const TITLES: Record<string, string> = {
   "pending-actions": "Pending Actions",
   "audit-log": "Audit Log",
   "congress-trades": "Congress Trades",
+  "order-ticket": "Order Ticket",
 };
 
 const SYMBOL_AWARE = ["quote", "chart", "news", "options", "insider", "congress-trades"];
@@ -64,6 +66,7 @@ const SIZES: Record<string, { w: number; h: number }> = {
   "audit-log": { w: 7, h: 10 },
   "credit-spread-scan": { w: 12, h: 10 },
   "congress-trades": { w: 8, h: 10 },
+  "order-ticket": { w: 5, h: 9 },
 };
 
 describe("built-in widgets", () => {

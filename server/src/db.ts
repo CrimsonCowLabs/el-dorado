@@ -85,7 +85,11 @@ const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
 // migration further down (#85), so the two copies of this table's shape -- and its two
 // append-only triggers -- can't drift apart from one another (a code-review catch on an
 // earlier draft of this migration, which duplicated both verbatim).
-const AUDIT_LOG_EVENT_TYPES = "'chat','tool_call','pending_action','memory_write','error','fallback'";
+// The order event types (#199) record Order Previews, placed orders and their fills.
+const AUDIT_LOG_EVENT_TYPES =
+  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill'";
+/** The newest event type, which the CHECK-widening migration below sniffs for. */
+const NEWEST_AUDIT_LOG_EVENT_TYPE = "'order_fill'";
 const AUDIT_LOG_COLUMNS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -201,6 +205,27 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
   -- A Broker's account ids are unique across its environments (see BrokerAccount.id).
   UNIQUE (broker_id, account_id)
 );
+-- An order the core previewed for a Linked Portfolio (ADR-0011, #199), one row per Client
+-- Order ID, which the core assigns at the Order Preview. request is the order as previewed
+-- (JSON, without its id), which a place must match exactly; cause says who asked for it
+-- (JSON, see orders.ts). sent_at is set before the order is first sent to the Broker, and
+-- broker_order_id and status once the Broker has answered. Kept for the Audit Log's fill
+-- entries and, later, the open-orders list. Deleting the Portfolio deletes its orders.
+CREATE TABLE IF NOT EXISTS orders (
+  client_order_id TEXT PRIMARY KEY,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  broker_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  environment TEXT NOT NULL CHECK (environment IN ('sandbox','production')),
+  request TEXT NOT NULL,
+  cause TEXT NOT NULL,
+  preview TEXT NOT NULL,
+  previewed_at TEXT NOT NULL,
+  sent_at TEXT,
+  broker_order_id TEXT,
+  status TEXT
+);
+CREATE INDEX IF NOT EXISTS orders_broker_order_idx ON orders(portfolio_id, broker_order_id);
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
 -- terminal.db gains the table on its next startup.
@@ -220,7 +245,9 @@ const auditLogSql = (
     | { sql: string }
     | undefined
 )?.sql;
-if (auditLogSql && !auditLogSql.includes("'fallback'")) {
+// The same rebuild widens it again for the order event types (#199), so it sniffs for the
+// newest type: a table from before any of them is rebuilt once with them all.
+if (auditLogSql && !auditLogSql.includes(NEWEST_AUDIT_LOG_EVENT_TYPE)) {
   // Wrapped in one transaction (a code-review catch on an earlier draft, which ran this as
   // several unguarded statements) so a crash partway through can never strand rows in
   // audit_log_pre_fallback_migration while a fresh, empty audit_log (which would already

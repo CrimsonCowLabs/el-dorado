@@ -1,0 +1,459 @@
+// The core's order path (ADR-0011, #199): the one place every order to a Broker goes through,
+// whoever asks for it. The order ticket's routes are one caller; a confirmed Pending Order
+// (#202) and a Plugin holding a Trade Grant (#203) are to be others, each passing its own
+// cause. Order safety lives here, not in each Broker:
+//
+//   1. the Trading Switch (the TRADING_ENABLED Setting) is on;
+//   2. the order targets a Linked Portfolio whose Broker is available (isBrokerAvailable);
+//   3. the order is well formed and within the Broker's declared limits;
+//   4. previewOrder gets the Broker's Order Preview and gives the order its Client Order ID;
+//   5. placeOrder sends only an order with a fresh preview (ORDER_PREVIEW_TTL_MS) of exactly
+//      that order, under that preview's Client Order ID;
+//   6. a send that times out or fails is retried with the same Client Order ID, which a Broker
+//      must treat as the same order, so a retry never makes a second one;
+//   7. every preview, place (or refusal) and fill is an Audit Log Entry naming its cause.
+//
+// Each previewed order is a row of the `orders` table (db.ts), keyed by its Client Order ID.
+import { randomUUID } from "node:crypto";
+import {
+  BROKER_INSTRUMENT_TYPES,
+  BROKER_ORDER_TYPES,
+  BROKER_TIME_IN_FORCE,
+  type BrokerLimits,
+  type BrokerOrder,
+  type BrokerOrderLeg,
+  type BrokerOrderPreview,
+  type BrokerOrderRequest,
+  type OrderEnvironment,
+} from "@openterminal/plugin-api";
+import { truncateSummary, writeAuditLog } from "./audit.js";
+import { getSetting, normalizeFlag } from "./config.js";
+import { db } from "./db.js";
+import { getPortfolioLink, isBrokerAvailable, withTimeout, type PortfolioLink } from "./linkedPortfolios.js";
+import type { BrokerRegistry } from "./plugins/brokers.js";
+
+/** How long an Order Preview stays fresh: an order is first sent only within this of its preview. */
+export const ORDER_PREVIEW_TTL_MS = 2 * 60_000;
+/** How long the core waits for a Broker to answer one preview or one send. */
+export const ORDER_SEND_TIMEOUT_MS = 10_000;
+/** How many times the core sends an order (with the same Client Order ID) before giving up. */
+export const ORDER_SEND_ATTEMPTS = 3;
+/**
+ * How long after its first send an order every attempt of which failed may be sent again
+ * under the same Client Order ID with no fresh preview. After that, it is previewed afresh.
+ */
+export const ORDER_RESEND_WINDOW_MS = 60 * 60_000;
+
+/**
+ * Who caused an order (ADR-0011): the user at the order ticket, a confirmed Pending Order
+ * (#202) or a Plugin with a Trade Grant (#203). Every order event's Audit Log Entry names it.
+ */
+export type OrderCause = { kind: "user" } | { kind: "pending_order"; pendingOrderId: number } | { kind: "plugin"; pluginId: string };
+
+/** An order as a caller asks for it: a BrokerOrderRequest before the core gives it a Client Order ID. */
+export type OrderDraft = Omit<BrokerOrderRequest, "clientOrderId">;
+
+/** Why the core refused an order, or why it failed. */
+export type OrderRefusalReason =
+  | "trading_off"
+  | "not_linked"
+  | "broker_unavailable"
+  | "invalid"
+  | "outside_limits"
+  | "no_preview"
+  | "stale_preview"
+  | "changed_since_preview"
+  | "already_placed"
+  | "resend_expired"
+  | "broker_failed";
+
+export type OrderRefusal = { ok: false; status: 400 | 403 | 404 | 409 | 502; reason: OrderRefusalReason; error: string };
+
+export type PreviewResult =
+  | {
+      ok: true;
+      /** The Client Order ID the order is placed under, if it is placed. */
+      clientOrderId: string;
+      environment: OrderEnvironment;
+      preview: BrokerOrderPreview;
+      /** Until when the order may first be sent on this preview, ISO 8601. */
+      expiresAt: string;
+    }
+  | OrderRefusal;
+
+export type PlaceResult = { ok: true; environment: OrderEnvironment; order: BrokerOrder } | OrderRefusal;
+
+export type OrderOptions = { now?: () => Date; sendTimeoutMs?: number; sendAttempts?: number };
+
+export const TRADING_OFF_MESSAGE =
+  "The Trading Switch is off, so no order can be previewed or placed. Switch it on in Settings › Advanced.";
+
+/** Whether the Trading Switch is on. Anything but a clear yes counts as off. */
+export function tradingEnabled(): boolean {
+  return normalizeFlag(getSetting("TRADING_ENABLED")) === "true";
+}
+
+const refuse = (status: OrderRefusal["status"], reason: OrderRefusalReason, error: string): OrderRefusal => ({ ok: false, status, reason, error });
+
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+const text = (s: unknown): s is string => typeof s === "string" && s.trim() !== "";
+
+function parseLeg(raw: unknown): BrokerOrderLeg | string {
+  if (typeof raw !== "object" || raw === null) return "every Leg must be an object";
+  const l = raw as Record<string, unknown>;
+  if (!(BROKER_INSTRUMENT_TYPES as readonly unknown[]).includes(l.instrumentType)) {
+    return `a Leg's instrumentType must be one of ${BROKER_INSTRUMENT_TYPES.join(", ")}`;
+  }
+  if (!text(l.symbol)) return "every Leg needs a symbol";
+  if (l.side !== "BUY" && l.side !== "SELL") return "every Leg is a BUY or a SELL";
+  if (!finite(l.quantity) || l.quantity <= 0) return "every Leg's quantity must be more than 0";
+  const isOption = l.instrumentType === "OPTION";
+  if (isOption) {
+    if (l.optionType !== "CALL" && l.optionType !== "PUT") return "an option Leg needs its optionType, CALL or PUT";
+    if (!finite(l.strike) || l.strike <= 0) return "an option Leg needs a strike more than 0";
+    if (!text(l.expiration) || !/^\d{4}-\d{2}-\d{2}$/.test(l.expiration)) return "an option Leg needs its expiration, YYYY-MM-DD";
+    if (!Number.isInteger(l.quantity)) return "an option Leg's quantity must be a whole number of contracts";
+  }
+  if (l.positionEffect != null && l.positionEffect !== "open" && l.positionEffect !== "close") {
+    return "a Leg's positionEffect must be open or close";
+  }
+  return {
+    instrumentType: l.instrumentType as BrokerOrderLeg["instrumentType"],
+    symbol: l.symbol.trim().toUpperCase(),
+    optionType: isOption ? (l.optionType as "CALL" | "PUT") : null,
+    strike: isOption ? (l.strike as number) : null,
+    expiration: isOption ? (l.expiration as string) : null,
+    side: l.side,
+    quantity: l.quantity,
+    positionEffect: (l.positionEffect as BrokerOrderLeg["positionEffect"]) ?? null,
+  };
+}
+
+/**
+ * Checks an order as a caller sent it and returns it in the one form the core previews,
+ * compares and sends, or why it is refused: not well formed (`invalid`), or outside what the
+ * Broker declared it can carry (`outside_limits`). Fields that don't apply are dropped, so two
+ * spellings of the same order compare equal.
+ */
+export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; order: OrderDraft } | OrderRefusal {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return refuse(400, "invalid", "an order must be an object");
+  const o = raw as Record<string, unknown>;
+  if (!Array.isArray(o.legs) || o.legs.length === 0) return refuse(400, "invalid", "an order needs at least one Leg");
+  const legs: BrokerOrderLeg[] = [];
+  for (const rawLeg of o.legs) {
+    const leg = parseLeg(rawLeg);
+    if (typeof leg === "string") return refuse(400, "invalid", leg);
+    legs.push(leg);
+  }
+  if (!(BROKER_ORDER_TYPES as readonly unknown[]).includes(o.type)) return refuse(400, "invalid", `an order's type must be one of ${BROKER_ORDER_TYPES.join(", ")}`);
+  if (!(BROKER_TIME_IN_FORCE as readonly unknown[]).includes(o.timeInForce)) {
+    return refuse(400, "invalid", `an order's timeInForce must be one of ${BROKER_TIME_IN_FORCE.join(", ")}`);
+  }
+  const type = o.type as OrderDraft["type"];
+  const needsLimit = type === "limit" || type === "stop_limit";
+  const needsStop = type === "stop" || type === "stop_limit";
+  if (needsLimit && (!finite(o.limitPrice) || o.limitPrice <= 0)) return refuse(400, "invalid", `a ${type} order needs a limit price more than 0`);
+  if (needsStop && (!finite(o.stopPrice) || o.stopPrice <= 0)) return refuse(400, "invalid", `a ${type} order needs a stop price more than 0`);
+  if (o.priceEffect != null && o.priceEffect !== "debit" && o.priceEffect !== "credit") {
+    return refuse(400, "invalid", "an order's priceEffect must be debit or credit");
+  }
+  const order: OrderDraft = {
+    legs,
+    type,
+    timeInForce: o.timeInForce as OrderDraft["timeInForce"],
+    limitPrice: needsLimit ? (o.limitPrice as number) : null,
+    stopPrice: needsStop ? (o.stopPrice as number) : null,
+    priceEffect: (o.priceEffect as OrderDraft["priceEffect"]) ?? null,
+  };
+
+  if (legs.length > limits.maxLegs) return refuse(400, "outside_limits", `this Broker takes orders of at most ${limits.maxLegs} Leg(s)`);
+  const instrument = legs.find((l) => !limits.instrumentTypes.includes(l.instrumentType));
+  if (instrument) return refuse(400, "outside_limits", `this Broker doesn't trade ${instrument.instrumentType}`);
+  if (!limits.orderTypes.includes(order.type)) return refuse(400, "outside_limits", `this Broker doesn't take ${order.type} orders`);
+  if (!limits.timeInForce.includes(order.timeInForce)) {
+    return refuse(400, "outside_limits", `this Broker doesn't take ${order.timeInForce.toUpperCase()} orders`);
+  }
+  return { ok: true, order };
+}
+
+/** How an order reads in the Audit Log, e.g. "BUY 10 AAPL limit 150 day". */
+export function describeOrder(order: OrderDraft): string {
+  const legs = order.legs
+    .map((l) => {
+      const instrument = l.instrumentType === "OPTION" ? `${l.symbol} ${l.expiration} ${l.strike} ${l.optionType}` : l.symbol;
+      return `${l.side} ${l.quantity} ${instrument}`;
+    })
+    .join(" / ");
+  const price = [order.stopPrice != null ? `stop ${order.stopPrice}` : null, order.limitPrice != null ? `limit ${order.limitPrice}` : null]
+    .filter(Boolean)
+    .join(" ");
+  return [legs, order.type === "market" ? "market" : price || order.type, order.timeInForce].join(" ");
+}
+
+type AuditContext = {
+  cause: OrderCause;
+  portfolioId: number;
+  link: PortfolioLink | null;
+  clientOrderId?: string;
+  order?: OrderDraft;
+  /** The order as the caller sent it, recorded when it couldn't be checked. */
+  requested?: unknown;
+};
+
+function auditOrder(
+  eventType: "order_preview" | "order_place",
+  ctx: AuditContext,
+  outcome: { outcome: "ok"; preview?: BrokerOrderPreview; brokerOrder?: BrokerOrder } | { outcome: "refused" | "failed"; reason: OrderRefusalReason; error: string }
+): void {
+  const verb = eventType === "order_preview" ? "Preview" : "Place";
+  const what = ctx.order ? describeOrder(ctx.order) : "order";
+  const where = ctx.link ? ` (${ctx.link.environment})` : "";
+  const status = outcome.outcome === "ok" ? "" : ` ${outcome.outcome}: ${outcome.error}`;
+  writeAuditLog({
+    eventType,
+    summary: truncateSummary(`${verb} ${what}${where}${status}`),
+    detail: {
+      cause: ctx.cause,
+      portfolioId: ctx.portfolioId,
+      brokerId: ctx.link?.brokerId ?? null,
+      accountId: ctx.link?.accountId ?? null,
+      environment: ctx.link?.environment ?? null,
+      clientOrderId: ctx.clientOrderId ?? null,
+      order: ctx.order ?? null,
+      ...(ctx.order ? {} : { requested: ctx.requested ?? null }),
+      ...outcome,
+    },
+  });
+}
+
+/** Steps 1 to 3, shared by preview and place: the order's link, its Broker and the order in checked form. */
+function gate(registry: BrokerRegistry, portfolioId: number, raw: unknown) {
+  if (!tradingEnabled()) return { refusal: refuse(403, "trading_off", TRADING_OFF_MESSAGE), link: null };
+  const link = getPortfolioLink(portfolioId);
+  if (!link) return { refusal: refuse(404, "not_linked", "orders go to a Linked Portfolio, and this Portfolio isn't linked to a Broker"), link };
+  const broker = isBrokerAvailable(registry, portfolioId) ? registry.get(link.brokerId) : undefined;
+  if (!broker) return { refusal: refuse(409, "broker_unavailable", `the Broker "${link.brokerId}" is unavailable, so this Linked Portfolio takes no orders`), link };
+  const checked = checkOrder(raw, broker.limits);
+  if (!checked.ok) return { refusal: checked, link };
+  return { refusal: null, link, broker, order: checked.order };
+}
+
+/** The checked form of an order, for an exact comparison with the one previewed. */
+const canonical = (order: OrderDraft) => JSON.stringify(order);
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function toPreview(raw: unknown): BrokerOrderPreview {
+  const p = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  return {
+    buyingPowerEffect: finite(p.buyingPowerEffect) ? p.buyingPowerEffect : null,
+    fees: finite(p.fees) ? p.fees : null,
+    warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === "string") : [],
+  };
+}
+
+/**
+ * Gets the Broker's Order Preview of an order for a Linked Portfolio and gives the order its
+ * Client Order ID, after steps 1 to 3 above. Every outcome is an Audit Log Entry naming `cause`.
+ */
+export async function previewOrder(
+  registry: BrokerRegistry,
+  { portfolioId, order: raw, cause }: { portfolioId: number; order: unknown; cause: OrderCause },
+  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS }: OrderOptions = {}
+): Promise<PreviewResult> {
+  const g = gate(registry, portfolioId, raw);
+  if (g.refusal) {
+    auditOrder("order_preview", { cause, portfolioId, link: g.link, requested: raw }, { outcome: "refused", reason: g.refusal.reason, error: g.refusal.error });
+    return g.refusal;
+  }
+  const { link, broker, order } = g;
+  const clientOrderId = randomUUID();
+  const ctx: AuditContext = { cause, portfolioId, link, clientOrderId, order };
+  let preview: BrokerOrderPreview;
+  try {
+    preview = toPreview(
+      await withTimeout(
+        Promise.resolve().then(() => broker.previewOrder(link.accountId, { ...order, clientOrderId })),
+        sendTimeoutMs
+      )
+    );
+  } catch (err) {
+    const failure = refuse(502, "broker_failed", `the Broker couldn't preview the order: ${message(err)}`);
+    auditOrder("order_preview", ctx, { outcome: "failed", reason: failure.reason, error: failure.error });
+    return failure;
+  }
+  const previewedAt = now();
+  db.prepare(
+    `INSERT INTO orders (client_order_id, portfolio_id, broker_id, account_id, environment, request, cause, preview, previewed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    clientOrderId,
+    portfolioId,
+    link.brokerId,
+    link.accountId,
+    link.environment,
+    canonical(order),
+    JSON.stringify(cause),
+    JSON.stringify(preview),
+    previewedAt.toISOString()
+  );
+  auditOrder("order_preview", ctx, { outcome: "ok", preview });
+  return {
+    ok: true,
+    clientOrderId,
+    environment: link.environment,
+    preview,
+    expiresAt: new Date(previewedAt.getTime() + ORDER_PREVIEW_TTL_MS).toISOString(),
+  };
+}
+
+type OrderRow = {
+  client_order_id: string;
+  portfolio_id: number;
+  broker_id: string;
+  account_id: string;
+  request: string;
+  cause: string;
+  previewed_at: string;
+  sent_at: string | null;
+  broker_order_id: string | null;
+};
+
+/**
+ * Sends an order to a Linked Portfolio's Broker under the Client Order ID of its Order Preview,
+ * after steps 1 to 3 above. The order must be exactly the one previewed, and, the first time
+ * it is sent, the preview must be fresh. A send that fails or times out is tried again, up to
+ * `sendAttempts` times, with the same Client Order ID, checking the Trading Switch before each
+ * try. An order every attempt failed may be sent again the same way for ORDER_RESEND_WINDOW_MS
+ * after its first send, with no fresh preview, because the Broker answers a repeated Client
+ * Order ID with the order it already has. An order the Broker has confirmed isn't sent again.
+ * Every outcome is an Audit Log Entry naming `cause`.
+ */
+export async function placeOrder(
+  registry: BrokerRegistry,
+  { portfolioId, clientOrderId, order: raw, cause }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause },
+  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, sendAttempts = ORDER_SEND_ATTEMPTS }: OrderOptions = {}
+): Promise<PlaceResult> {
+  const g = gate(registry, portfolioId, raw);
+  const ctx: AuditContext = { cause, portfolioId, link: g.link, clientOrderId, order: g.order, requested: raw };
+  const refused = (refusal: OrderRefusal): OrderRefusal => {
+    auditOrder("order_place", ctx, { outcome: "refused", reason: refusal.reason, error: refusal.error });
+    return refusal;
+  };
+  if (g.refusal) return refused(g.refusal);
+  const { link, broker, order } = g;
+
+  const row = db.prepare("SELECT * FROM orders WHERE client_order_id = ? AND portfolio_id = ?").get(clientOrderId, portfolioId) as
+    | OrderRow
+    | undefined;
+  if (!row || row.broker_id !== link.brokerId || row.account_id !== link.accountId) {
+    return refused(refuse(409, "no_preview", "an order is placed only after an Order Preview of it: preview it first"));
+  }
+  if (row.request !== canonical(order)) {
+    return refused(refuse(409, "changed_since_preview", "the order changed since its Order Preview: preview it again"));
+  }
+  if (row.broker_order_id !== null) {
+    return refused(refuse(409, "already_placed", `this order was already placed, as the Broker's order ${row.broker_order_id}`));
+  }
+  const sentAt = now();
+  if (row.sent_at === null && sentAt.getTime() - Date.parse(row.previewed_at) > ORDER_PREVIEW_TTL_MS) {
+    return refused(refuse(409, "stale_preview", "the Order Preview is no longer fresh: preview the order again"));
+  }
+  if (row.sent_at !== null && sentAt.getTime() - Date.parse(row.sent_at) > ORDER_RESEND_WINDOW_MS) {
+    return refused(
+      refuse(409, "resend_expired", "this order was first sent too long ago to send again: check the Broker's open orders, then preview it again")
+    );
+  }
+  // Marked as sent before the first attempt, so it can be sent again with the same Client
+  // Order ID even if the server stops partway through.
+  db.prepare("UPDATE orders SET sent_at = IFNULL(sent_at, ?) WHERE client_order_id = ?").run(sentAt.toISOString(), clientOrderId);
+
+  const request: BrokerOrderRequest = { ...order, clientOrderId };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < sendAttempts; attempt++) {
+    if (attempt > 0 && !tradingEnabled()) return refused(refuse(403, "trading_off", TRADING_OFF_MESSAGE));
+    try {
+      const placed = await withTimeout(Promise.resolve().then(() => broker.placeOrder(link.accountId, request)), sendTimeoutMs);
+      recordPlaced(portfolioId, clientOrderId, placed);
+      auditOrder("order_place", ctx, { outcome: "ok", brokerOrder: placed });
+      return { ok: true, environment: link.environment, order: placed };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  const failure = refuse(
+    502,
+    "broker_failed",
+    `the Broker didn't confirm the order after ${sendAttempts} attempts (${message(lastError)}). ` +
+      "It may or may not have been placed; placing it again is safe, since it is sent with the same Client Order ID."
+  );
+  auditOrder("order_place", ctx, { outcome: "failed", reason: failure.reason, error: failure.error });
+  return failure;
+}
+
+type FillRow = { symbol: string; side: string; quantity: number; price: number; executed_at: string; instrument_type: string; option_type: string | null; strike: number | null; expiration: string | null; broker_fill_id: string };
+
+/** Writes a fill's Audit Log Entry, naming the cause of the order it filled. */
+function auditFill(portfolioId: number, order: { client_order_id: string; cause: string }, brokerOrderId: string, fill: FillRow): void {
+  writeAuditLog({
+    eventType: "order_fill",
+    summary: truncateSummary(`Fill ${fill.side} ${fill.quantity} ${fill.symbol} @ ${fill.price}`),
+    detail: {
+      cause: JSON.parse(order.cause) as OrderCause,
+      portfolioId,
+      clientOrderId: order.client_order_id,
+      brokerOrderId,
+      fill: {
+        id: fill.broker_fill_id,
+        symbol: fill.symbol,
+        instrumentType: fill.instrument_type,
+        optionType: fill.option_type,
+        strike: fill.strike,
+        expiration: fill.expiration,
+        side: fill.side,
+        quantity: fill.quantity,
+        price: fill.price,
+        executedAt: fill.executed_at,
+      },
+    },
+  });
+}
+
+const FILL_COLUMNS = "symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, broker_fill_id";
+
+/**
+ * Records the Broker's answer to a placed order. A fill imported before the answer arrived (a
+ * Broker that streams a fill while it is still answering) couldn't be tied to the order then,
+ * so it is audited now; one imported later is audited by auditImportedFill.
+ */
+function recordPlaced(portfolioId: number, clientOrderId: string, placed: BrokerOrder): void {
+  db.transaction(() => {
+    const before = db.prepare("SELECT client_order_id, cause, broker_order_id FROM orders WHERE client_order_id = ?").get(clientOrderId) as
+      | { client_order_id: string; cause: string; broker_order_id: string | null }
+      | undefined;
+    // Gone when its Portfolio was deleted while the order was being sent.
+    if (!before) return;
+    db.prepare("UPDATE orders SET broker_order_id = ?, status = ? WHERE client_order_id = ?").run(placed.id, placed.status, clientOrderId);
+    if (before.broker_order_id === placed.id) return;
+    const earlier = db
+      .prepare(`SELECT ${FILL_COLUMNS} FROM transactions WHERE portfolio_id = ? AND broker_order_id = ? ORDER BY id`)
+      .all(portfolioId, placed.id) as FillRow[];
+    for (const fill of earlier) auditFill(portfolioId, before, placed.id, fill);
+  })();
+}
+
+/**
+ * Writes the Audit Log Entry for a fill just imported into a Linked Portfolio, when it fills an
+ * order the core placed. Called by the fill import (linkedPortfolioFills.ts) once per fill it
+ * adds, so a fill fetched again is never audited twice.
+ */
+export function auditImportedFill(portfolioId: number, brokerFillId: string): void {
+  const fill = db
+    .prepare(`SELECT ${FILL_COLUMNS}, broker_order_id FROM transactions WHERE portfolio_id = ? AND broker_fill_id = ?`)
+    .get(portfolioId, brokerFillId) as (FillRow & { broker_order_id: string | null }) | undefined;
+  if (!fill?.broker_order_id) return;
+  const order = db
+    .prepare("SELECT client_order_id, cause FROM orders WHERE portfolio_id = ? AND broker_order_id = ?")
+    .get(portfolioId, fill.broker_order_id) as { client_order_id: string; cause: string } | undefined;
+  if (order) auditFill(portfolioId, order, fill.broker_order_id, fill);
+}

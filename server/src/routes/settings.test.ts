@@ -114,8 +114,14 @@ describe("GET /api/settings", () => {
         "OLLAMA_MODEL",
         "OLLAMA_VISION_MODEL",
         "OPENTERMINAL_LICENSE_KEY",
+        "TRADING_ENABLED",
       ].sort()
     );
+  });
+
+  it("reports the Trading Switch as an Advanced Setting that is on by default, and takes only true or false", async () => {
+    expect(byName((await call("GET")).body).TRADING_ENABLED).toMatchObject({ tier: "advanced", source: "default", value: "true" });
+    expect((await call("PUT", { TRADING_ENABLED: "maybe" })).status).toBe(400);
   });
 
   it("reports each Advanced Setting's tier, and one set by environment as not editable", async () => {

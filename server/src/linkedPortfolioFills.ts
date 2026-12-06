@@ -17,6 +17,7 @@ import type { Broker, BrokerFill, BrokerUnsubscribe } from "@openterminal/plugin
 import { BROKER_INSTRUMENT_TYPES } from "@openterminal/plugin-api";
 import { db } from "./db.js";
 import { allPortfolioLinks, getPortfolioLink, withTimeout } from "./linkedPortfolios.js";
+import { auditImportedFill } from "./orders.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -131,6 +132,8 @@ export function importFills(portfolioId: number, rawFills: readonly unknown[]): 
       );
       imported += changes;
       if (changes > 0 && f.orderId) orders.add(f.orderId);
+      // A fill of an order the core placed is an order event, audited with its cause (#199).
+      if (changes > 0) auditImportedFill(portfolioId, f.id);
     }
     for (const orderId of orders) {
       const { n } = instrumentsInOrder.get(portfolioId, orderId) as { n: number };

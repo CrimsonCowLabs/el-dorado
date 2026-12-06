@@ -27,6 +27,7 @@ import MemoryWidget from "./widgets/MemoryWidget";
 import PendingActionsWidget from "./widgets/PendingActionsWidget";
 import AuditLogWidget from "./widgets/AuditLogWidget";
 import CongressTradesWidget from "./widgets/CongressTradesWidget";
+import OrderTicketWidget from "./widgets/OrderTicketWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -50,3 +51,5 @@ registerWidget({ type: "credit-spread-scan", title: "Credit Spread Scanner", men
 // Issue #114: congress-trades is symbol-aware (a ticker-filtered mode alongside #113's
 // global-only feed), so it gets the SymbolTag/link-to-active-symbol title bar.
 registerWidget({ type: "congress-trades", title: "Congress Trades", menuLabel: "CONGRESS TRADES", component: CongressTradesWidget, symbolAware: true, defaultSize: { w: 8, h: 10 } });
+// The order ticket (ADR-0011, #199): single-leg orders against a Linked Portfolio.
+registerWidget({ type: "order-ticket", title: "Order Ticket", menuLabel: "ORDER TICKET", component: OrderTicketWidget, symbolAware: false, defaultSize: { w: 5, h: 9 } });

@@ -27,6 +27,7 @@ import { mountPluginRoutes } from "./plugins/mount.js";
 import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
+import { ordersRouter } from "./routes/orders.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
 import { apiListenAddress, webOrigin } from "./env.js";
 
@@ -115,6 +116,7 @@ app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
+app.use("/api/portfolios", requireApiKey, ordersRouter);
 // The Brokers Plugins registered (ADR-0011, #196), for linking an account as a Linked Portfolio.
 app.use("/api/brokers", requireApiKey, brokersRouter);
 app.use("/api/memory", requireApiKey, memoryRouter);

@@ -1,7 +1,7 @@
 // The single write entry point for every Audit Log Entry (see CONTEXT.md):
-// an append-only record of one unit of AI activity -- a full chat transcript,
+// an append-only record of one unit of AI activity, or of one order event (#199) -- a full chat transcript,
 // a Tool Call, a Pending Action lifecycle event, or a Memory Entry write --
-// plus call metadata and failures. Every hook point in this codebase (the
+// plus call metadata and failures, and the order events of orders.ts (#199). Every hook point in this codebase (the
 // agentic loop and chat handler in routes/ai.ts, insertPendingAction in
 // llm/transactionTools.ts, the confirm/reject handlers in
 // routes/pendingActions.ts, and createMemoryEntry in llm/memoryTools.ts)
@@ -16,7 +16,19 @@ import { db } from "./db.js";
 // request after the active provider's own chat() call rate-limited (see
 // llm/index.ts's chatWithFallback and routes/ai.ts's chat handler) -- distinct from
 // "error" (used on every failure path, including when the fallback's OWN call fails).
-export type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "fallback";
+// "order_preview", "order_place" and "order_fill" (#199) are the order events of ADR-0011: an
+// Order Preview, an order placed (or refused, or failed), and a fill of an order the core
+// placed. Each names its cause, who asked for the order, in its detail (see orders.ts).
+export type AuditEventType =
+  | "chat"
+  | "tool_call"
+  | "pending_action"
+  | "memory_write"
+  | "error"
+  | "fallback"
+  | "order_preview"
+  | "order_place"
+  | "order_fill";
 
 export type WriteAuditLogInput = {
   eventType: AuditEventType;

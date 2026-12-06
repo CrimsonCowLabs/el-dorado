@@ -48,6 +48,9 @@ export const SETTINGS = {
   FINNHUB_API_KEY: { tier: "setup", secret: true },
   BARGO_API_KEY: { tier: "advanced", secret: true },
   OPENTERMINAL_LICENSE_KEY: { tier: "plugins", secret: true },
+  // The Trading Switch (ADR-0011, #199): "false" blocks every order from every source. Read on
+  // every order through tradingEnabled() in orders.ts.
+  TRADING_ENABLED: { tier: "advanced", default: "true" },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type SettingName = keyof typeof SETTINGS;

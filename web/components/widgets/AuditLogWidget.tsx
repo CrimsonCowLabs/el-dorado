@@ -9,7 +9,9 @@ import { apiGet } from "../../lib/api";
 // event, or a Memory Entry write -- plus call metadata and failures. This
 // widget is read-only by design: there is no edit/delete affordance anywhere
 // here, mirroring the fact that /api/audit-log has no mutating route at all.
-type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error";
+// Besides AI activity, the log records order events (#199): an Order Preview, an order
+// placed and a fill, each naming who caused it.
+type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill";
 
 type AuditLogEntry = {
   id: number;
@@ -22,7 +24,16 @@ type AuditLogEntry = {
   output_tokens: number | null;
 };
 
-const EVENT_TYPES: AuditEventType[] = ["chat", "tool_call", "pending_action", "memory_write", "error"];
+const EVENT_TYPES: AuditEventType[] = [
+  "chat",
+  "tool_call",
+  "pending_action",
+  "memory_write",
+  "error",
+  "order_preview",
+  "order_place",
+  "order_fill",
+];
 
 export default function AuditLogWidget() {
   const [eventType, setEventType] = useState<AuditEventType | "">("");

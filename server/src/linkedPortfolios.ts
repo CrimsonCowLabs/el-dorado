@@ -104,7 +104,7 @@ export function viewLink(registry: BrokerRegistry, link: PortfolioLink): Portfol
 /**
  * Whether a Linked Portfolio's Broker is available (#198): registered by a Plugin that is
  * switched on. While it isn't, the Linked Portfolio is frozen at its last sync and takes no
- * orders, so the order path (#199, not built yet) is to check this before anything reaches a Broker. False for a
+ * orders, so the order path (orders.ts, #199) checks this before anything reaches a Broker. False for a
  * manual Portfolio, which has no Broker.
  */
 export function isBrokerAvailable(registry: BrokerRegistry, portfolioId: number | string): boolean {

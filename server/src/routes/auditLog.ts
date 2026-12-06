@@ -11,7 +11,16 @@ import type { AuditEventType } from "../audit.js";
 
 export const auditLogRouter = Router();
 
-const EVENT_TYPES: AuditEventType[] = ["chat", "tool_call", "pending_action", "memory_write", "error"];
+const EVENT_TYPES: AuditEventType[] = [
+  "chat",
+  "tool_call",
+  "pending_action",
+  "memory_write",
+  "error",
+  "order_preview",
+  "order_place",
+  "order_fill",
+];
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
