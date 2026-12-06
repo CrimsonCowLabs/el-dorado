@@ -26,6 +26,8 @@ import {
 import { openPriceBarStore, type PriceBarStore } from "../priceBarStore.js";
 import { requireApiKey } from "../auth.js";
 import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
+import { allStats } from "../providers/registry.js";
+import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // issue #90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
 // queries the real sqlite db -- mocked here so the market.test.ts route-level tests
@@ -1558,5 +1560,105 @@ describe("earningsHistory with the Price Bar store", () => {
     expect(moves(rows).slice(1)).toEqual([
       -8.391284191006026, 14.746300211416493, -8.672735984666984, 15.312843029637765,
     ]);
+  });
+});
+
+// Plugin API 1.2.0 (ADR-0011, #193): a switched-on plugin's Market Data Source is asked for
+// quotes before the built-in sources, which take over for whatever it doesn't serve.
+describe("getQuotes with a plugin's Market Data Source", () => {
+  // The registry is the server's shared one; each test's source is switched off afterwards.
+  const switches: Array<{ on: boolean }> = [];
+  function pluginSource(pluginId: string, quotes: (symbols: readonly string[]) => Promise<unknown[]>) {
+    const state = { on: true };
+    switches.push(state);
+    const spy = vi.fn(quotes);
+    marketDataSourceRegistry.register({
+      pluginId,
+      name: `plugin:${pluginId}`,
+      enabled: () => state.on,
+      source: { quotes: spy as never },
+    });
+    return { spy, state };
+  }
+  function nasdaqServesEverything() {
+    return vi
+      .spyOn(nasdaqModule, "quote")
+      .mockImplementation(async (symbol: string) => ({ symbol, price: 2, pe: 1, source: "nasdaq" }) as any);
+  }
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+  });
+  afterEach(() => {
+    for (const s of switches.splice(0)) s.on = false;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("serves a quote from the plugin first, without asking the built-ins, and records its health", async () => {
+    const nasdaq = nasdaqServesEverything();
+    const { spy } = pluginSource("first", async (symbols) => symbols.map((symbol) => ({ symbol, price: 101.5, currency: "USD" })));
+    const [q] = await getQuotes(["MDSFIRST"]);
+    expect(spy).toHaveBeenCalledWith(["MDSFIRST"]);
+    expect(q).toMatchObject({ symbol: "MDSFIRST", price: 101.5, currency: "USD", bid: null, pe: null, source: "plugin:first" });
+    expect(nasdaq).not.toHaveBeenCalled();
+    expect(allStats().find((s) => s.name === "plugin:first")).toMatchObject({ ok: 1, failed: 0 });
+  });
+
+  it("falls through to the built-ins for a symbol the plugin leaves out or answers without a price", async () => {
+    const nasdaq = nasdaqServesEverything();
+    pluginSource("partial", async () => [
+      { symbol: "MDSSERVED", price: 5 },
+      { symbol: "MDSNOPRICE", price: null },
+      { symbol: "MDSNOTASKED", price: 9 },
+    ]);
+    const quotes = await getQuotes(["MDSSERVED", "MDSNOPRICE", "MDSLEFTOUT"]);
+    expect(quotes.map((q) => [q.symbol, q.source])).toEqual([
+      ["MDSSERVED", "plugin:partial"],
+      ["MDSNOPRICE", "nasdaq"],
+      ["MDSLEFTOUT", "nasdaq"],
+    ]);
+    expect(nasdaq.mock.calls.map((c) => c[0]).sort()).toEqual(["MDSLEFTOUT", "MDSNOPRICE"]);
+  });
+
+  it("falls through to the built-ins when the plugin throws, recording the failure in its health stats", async () => {
+    nasdaqServesEverything();
+    pluginSource("broken", async () => {
+      throw new Error("stream down");
+    });
+    const [q] = await getQuotes(["MDSTHROWS"]);
+    expect(q).toMatchObject({ symbol: "MDSTHROWS", source: "nasdaq" });
+    expect(allStats().find((s) => s.name === "plugin:broken")).toMatchObject({ failed: 1, lastError: "stream down" });
+  });
+
+  it("asks the next plugin, in registration order, for what the first one didn't serve", async () => {
+    const nasdaq = nasdaqServesEverything();
+    pluginSource("one", async () => [{ symbol: "MDSONE", price: 1 }]);
+    const two = pluginSource("two", async (symbols) => symbols.map((symbol) => ({ symbol, price: 2 })));
+    const quotes = await getQuotes(["MDSONE", "MDSTWO"]);
+    expect(quotes.map((q) => q.source)).toEqual(["plugin:one", "plugin:two"]);
+    expect(two.spy).toHaveBeenCalledWith(["MDSTWO"]);
+    expect(nasdaq).not.toHaveBeenCalled();
+  });
+
+  it("never asks a switched-off plugin's source, and asks it again once switched back on", async () => {
+    nasdaqServesEverything();
+    const { spy, state } = pluginSource("toggled", async (symbols) => symbols.map((symbol) => ({ symbol, price: 3 })));
+    state.on = false;
+    expect((await getQuotes(["MDSOFF"]))[0].source).toBe("nasdaq");
+    expect(spy).not.toHaveBeenCalled();
+    state.on = true;
+    expect((await getQuotes(["MDSON"]))[0].source).toBe("plugin:toggled");
+  });
+});
+
+describe("quotesFromSources", () => {
+  it("gives up on a source that takes too long, and counts it as a failure", async () => {
+    const slow = { pluginId: "slow", name: "plugin:slowtest", quotes: () => new Promise<never>(() => {}) };
+    const out = await quotesFromSources([slow], ["MDSSLOW"], { timeoutMs: 10 });
+    expect(out.size).toBe(0);
+    expect(allStats().find((s) => s.name === "plugin:slowtest")).toMatchObject({
+      failed: 1,
+      lastError: expect.stringMatching(/timed out/),
+    });
   });
 });

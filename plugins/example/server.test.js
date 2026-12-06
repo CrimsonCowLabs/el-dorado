@@ -1,6 +1,7 @@
 import express from "express";
 import { describe, expect, it } from "vitest";
 import registerExamplePlugin from "./server.js";
+import { DEMO_SYMBOL, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
 /**
@@ -27,6 +28,8 @@ function fakeApi(opts = {}) {
   const clientOptions = [];
   /** @type {import("@openterminal/plugin-api").PluginSettingDefinition[]} */
   const settings = [];
+  /** @type {import("@openterminal/plugin-api").MarketDataSource[]} */
+  const sources = [];
   const values = opts.settings ?? {};
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
   return {
@@ -35,8 +38,10 @@ function fakeApi(opts = {}) {
     hostedCalls,
     clientOptions,
     settings,
+    sources,
     values,
     api: {
+      registerMarketDataSource: (/** @type {any} */ s) => sources.push(s),
       pluginId: "example",
       routePrefix: "/api/plugins/example",
       registerAiTool: (/** @type {any} */ t) => tools.push(t),
@@ -180,6 +185,30 @@ describe("example plugin server entry", () => {
       const { body } = await get(routers[0], "/proverb");
       expect(body).toEqual({ status: "rate-limited", deprecated: true });
     });
+  });
+});
+
+// Plugin API 1.2.0 (ADR-0011, #193). How the core asks it first and falls back is covered
+// end-to-end with this plugin in server/src/plugins/exampleMarketDataSource.test.ts.
+describe("its demo Market Data Source", () => {
+  it("serves quotes only, and only for the made-up demo symbol, leaving real symbols to the built-ins", async () => {
+    const { api, sources } = fakeApi();
+    await registerExamplePlugin(api);
+    expect(sources).toHaveLength(1);
+    expect(Object.keys(sources[0])).toEqual(["quotes"]);
+    const quotes = await sources[0].quotes?.([DEMO_SYMBOL, "AAPL"]);
+    expect(quotes).toEqual([
+      expect.objectContaining({ symbol: DEMO_SYMBOL, price: expect.any(Number), previousClose: 100, currency: "USD" }),
+    ]);
+    expect(await sources[0].quotes?.(["AAPL", "MSFT"])).toEqual([]);
+  });
+
+  it("wobbles around 100 over time, with change and change percent from the 100 previous close", () => {
+    expect(demoQuote(0)).toMatchObject({ symbol: DEMO_SYMBOL, price: 100, change: 0, changePercent: 0, time: 0 });
+    const later = demoQuote(15 * 60_000);
+    expect(later.price).toBe(105);
+    expect(later.change).toBe(5);
+    expect(later.changePercent).toBe(5);
   });
 });
 

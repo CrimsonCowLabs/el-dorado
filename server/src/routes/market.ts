@@ -29,6 +29,7 @@ import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
 import { isVix, priceHistory, type PriceHistoryService } from "../priceHistory.js";
+import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
 // (issue #157); re-exported so existing importers (scheduler.ts) keep working.
@@ -98,7 +99,8 @@ async function vixQuote(): Promise<yahoo.Quote> {
 /**
  * Resolve quotes for a symbol list, reusing a per-symbol cache across every
  * caller (single quote widget, watchlist, screener, heatmap all share hits).
- * Nasdaq's public quote API is primary (no key, generous limits); Yahoo and
+ * Switched-on plugins' Market Data Sources are asked first (ADR-0011); among
+ * the built-ins, Nasdaq's public quote API is primary (no key, generous limits); Yahoo and
  * Stooq are fallbacks. A symbol that fails everywhere still falls back to
  * its last-known value instead of failing the whole batch.
  *
@@ -175,6 +177,14 @@ export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, 
 async function fetchQuotesUpstream(missing: string[]): Promise<Map<string, yahoo.Quote>> {
   const fetched = new Map<string, yahoo.Quote>();
   let remaining = missing;
+
+  // Switched-on plugins' Market Data Sources come first (Plugin API 1.2.0, ADR-0011); the
+  // built-in sources below take over for every symbol they don't serve.
+  const pluginSources = marketDataSourceRegistry.quoteSources();
+  if (pluginSources.length > 0) {
+    for (const [sym, q] of await quotesFromSources(pluginSources, remaining)) fetched.set(sym, q);
+    remaining = remaining.filter((s) => !fetched.has(s));
+  }
 
   const cryptoSymbols = remaining.filter((s) => binance.CRYPTO_SYMBOLS.has(s));
   if (cryptoSymbols.length > 0) {

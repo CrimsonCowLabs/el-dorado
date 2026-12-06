@@ -7,6 +7,7 @@ import { readInstalledPackageJson, readPluginsConfig } from "@openterminal/plugi
 import { aiToolRegistry } from "../llm/aiTools.js";
 import { envString } from "../env.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
+import { marketDataSourceRegistry } from "./marketDataSources.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +31,8 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     importServerEntry: (name) => import(`${name}/server`),
     // Importing aiTools.js registers the built-ins first, so plugin tools always come after them.
     toolRegistry: aiToolRegistry,
+    // The registry routes/market.ts asks for quotes before the built-in sources.
+    marketDataSources: marketDataSourceRegistry,
     log: (line) => console.warn(line),
   });
   if (result.loaded.length > 0) console.log(`[plugins] Loaded ${result.loaded.map((p) => p.name).join(", ")}`);

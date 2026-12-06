@@ -14,10 +14,14 @@
 // Plugin API 1.1.0 (#177) adds registerSetting/getSetting: a plugin declares its own Settings
 // while its entry runs (see settings.ts), and Settings › Plugins draws and saves them. It also
 // lets a hosted-API client declare a statusPath (#180), which Settings › Plugins shows and checks.
+//
+// Plugin API 1.2.0 (ADR-0011, #193) adds registerMarketDataSource: a plugin's source goes into the
+// Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
   type HostedApiClientOptions,
+  type MarketDataSource,
   type PluginAiTool,
   type PluginRouter,
   type PluginSettingDefinition,
@@ -27,6 +31,11 @@ import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/lo
 import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
+import {
+  marketDataSourceName,
+  validateMarketDataSource,
+  type MarketDataSourceRegistry,
+} from "./marketDataSources.js";
 import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
@@ -37,6 +46,8 @@ export interface LoadServerPluginsOptions {
   /** Imports the package's "./server" entry module. */
   importServerEntry: (name: string) => Promise<unknown>;
   toolRegistry: AiToolRegistry;
+  /** Receives each loaded plugin's Market Data Source (Plugin API 1.2.0), in load order. */
+  marketDataSources: MarketDataSourceRegistry;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
 }
@@ -75,6 +86,7 @@ interface Staged {
   router: PluginRouter | null;
   settings: PluginSetting[];
   statusProbe?: StatusProbe;
+  marketDataSource?: MarketDataSource;
 }
 
 async function runEntry(mod: unknown, id: string): Promise<Staged> {
@@ -123,6 +135,12 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
       const setting = staged.settings.find((s) => s.key === key);
       if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
       return resolveDeclaredPluginSetting(id, setting).value;
+    },
+    // Plugin API 1.2.0 (ADR-0011, #193): declared while the entry runs, like a Setting.
+    registerMarketDataSource(source: MarketDataSource) {
+      if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
+      if (staged.marketDataSource) throw new Error("a plugin can register only one Market Data Source");
+      staged.marketDataSource = validateMarketDataSource(source);
     },
   };
   try {
@@ -206,6 +224,14 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
       for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);
       for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
+      if (staged.marketDataSource) {
+        opts.marketDataSources.register({
+          pluginId: plugin.id,
+          name: marketDataSourceName(plugin.id),
+          enabled: () => isPluginEnabled(plugin),
+          source: staged.marketDataSource,
+        });
+      }
       if (staged.router) {
         parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);
         mounted = true;

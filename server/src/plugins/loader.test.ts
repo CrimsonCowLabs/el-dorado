@@ -7,6 +7,7 @@ import { pluginSettingName, setPluginEnabled, setSettingsStore } from "../config
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
+import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -26,6 +27,7 @@ function manifest(id: string, pluginApi: unknown = 1) {
 function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<unknown> }>) {
   const toolRegistry = createAiToolRegistry();
   toolRegistry.register({ def: BUILTIN, run: builtinRun });
+  const marketDataSources = createMarketDataSourceRegistry();
   const log = vi.fn<(line: string) => void>();
   const importServerEntry = vi.fn(async (name: string) => {
     const entry = packages[name]?.entry;
@@ -39,9 +41,10 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
       readPackageJson: (name) => packages[name]?.pkg ?? null,
       importServerEntry,
       toolRegistry,
+      marketDataSources,
       log,
     });
-  return { toolRegistry, log, importServerEntry, load };
+  return { toolRegistry, marketDataSources, log, importServerEntry, load };
 }
 
 /** Mounts `router` the way index.ts does (minus the API key, covered in mount.test.ts) and GETs `path`. */
@@ -111,7 +114,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.1.0'
+      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.2.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("future");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -479,5 +482,85 @@ describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
     await load(["a"]);
     expect(() => p.api().hostedApiClient(BASE, { statusPath: "/status" })).toThrow(/while the plugin loads/);
     expect(() => p.api().hostedApiClient(BASE)).not.toThrow();
+  });
+});
+
+// Plugin API 1.2.0 (ADR-0011, #193): a server entry registers a Market Data Source naming the
+// data kinds it serves; only quotes are routed so far.
+describe("a Market Data Source", () => {
+  afterEach(() => setSettingsStore(null));
+
+  const quotes = async (symbols: readonly string[]) => symbols.map((symbol) => ({ symbol, price: 1 }));
+  const registering =
+    (source: unknown): ServerPluginEntry =>
+    (api) =>
+      api.registerMarketDataSource(source as never);
+
+  it("is offered for quotes, in plugins config order, under the plugin's id", async () => {
+    const { marketDataSources, log, load } = setup({
+      a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes }) }) },
+      b: { pkg: manifest("b"), entry: async () => ({ default: registering({ quotes }) }) },
+    });
+    await load(["b", "a"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(marketDataSources.quoteSources().map((s) => s.pluginId)).toEqual(["b", "a"]);
+  });
+
+  it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
+    const values = new Map<string, string>();
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes }) }) } });
+    await load(["a"]);
+    setPluginEnabled("a", false);
+    expect(marketDataSources.quoteSources()).toEqual([]);
+    setPluginEnabled("a", true);
+    expect(marketDataSources.quoteSources().map((s) => s.pluginId)).toEqual(["a"]);
+  });
+
+  it.each([
+    [{ news: async () => [] }, /Market Data Source names "news", a kind this OpenTerminal doesn't route \(it routes: quotes\)/],
+    [{ quotes, priceBars: async () => [] }, /names "priceBars", a kind this OpenTerminal doesn't route/],
+    [{}, /Market Data Source must serve at least one kind \(quotes\)/],
+    [{ quotes: "yes" }, /Market Data Source's "quotes" must be a function/],
+    [null, /Market Data Source must be an object/],
+  ])("refuses %o with one log line, keeping the plugin's other registrations out", async (source, message) => {
+    const entry: ServerPluginEntry = (api) => {
+      api.registerAiTool(tool("bad_source_tool"));
+      api.registerMarketDataSource(source as never);
+    };
+    const { toolRegistry, marketDataSources, log, load } = setup({ bad: { pkg: manifest("bad"), entry: async () => ({ default: entry }) } });
+    const { loaded } = await load(["bad"]);
+    expect(loaded).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/^\[plugins\] Skipping plugin "bad": its server entry failed: /);
+    expect(log.mock.calls[0][0]).toMatch(message);
+    expect(toolRegistry.get("bad_source_tool")).toBeUndefined();
+    expect(marketDataSources.quoteSources()).toEqual([]);
+  });
+
+  it("keeps a failed plugin's source out", async () => {
+    const entry: ServerPluginEntry = (api) => {
+      api.registerMarketDataSource({ quotes });
+      throw new Error("then blew up");
+    };
+    const { marketDataSources, load } = setup({ half: { pkg: manifest("half"), entry: async () => ({ default: entry }) } });
+    await load(["half"]);
+    expect(marketDataSources.quoteSources()).toEqual([]);
+  });
+
+  it("fails a plugin that registers two, or registers one after its entry has finished", async () => {
+    const twice: ServerPluginEntry = (api) => {
+      api.registerMarketDataSource({ quotes });
+      api.registerMarketDataSource({ quotes });
+    };
+    const first = setup({ twice: { pkg: manifest("twice"), entry: async () => ({ default: twice }) } });
+    expect((await first.load(["twice"])).loaded).toEqual([]);
+    expect(first.log.mock.calls[0][0]).toMatch(/only one Market Data Source/);
+
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    const late = setup({ late: { pkg: manifest("late"), entry: async () => ({ default: (api: Parameters<ServerPluginEntry>[0]) => void (given = api) }) } });
+    await late.load(["late"]);
+    expect(() => given!.registerMarketDataSource({ quotes })).toThrow(/while the plugin loads/);
+    expect(late.marketDataSources.quoteSources()).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } fro
 // The example plugin's own fake hosted API. Its /status route answers 200 to DEMO_HOSTED_TOKEN,
 // and setStatus() switches it to 403 ("not included") or to never answering (a timeout).
 import { DEMO_HOSTED_TOKEN, startHostedApiStub } from "../../../plugins/example/hostedApiStub.js";
+import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 
 // The acceptance tests for #180 (ADR-0010, Plugin API 1.1.0, "Status path"): the real example
 // plugin declares a statusPath on its hosted-API client, and Settings › Plugins reports what the
@@ -71,6 +72,7 @@ beforeAll(async () => {
       };
     },
     toolRegistry: aiToolRegistry,
+    marketDataSources: createMarketDataSourceRegistry(),
     log: (line) => {
       throw new Error(line);
     },

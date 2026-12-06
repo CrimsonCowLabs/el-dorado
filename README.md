@@ -315,7 +315,7 @@ A paid plugin's premium features call its hosted API with your **License Key**, 
 
 ### Try the example plugin
 
-`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build. Its **Proverb topic** setting, under its heading in Settings › Plugins, picks the topic when you don't ask for one; change it and the next proverb follows it, with no restart. `OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC=risk` overrides it. Its widget's proverbs come from a stand-in hosted API (`plugins/example/hostedApiStub.js`; run `node plugins/example/hostedApiStub.js` for the env vars that point the plugin at it), and the plugin declares that stub's `/status` as its `statusPath`, so its heading in Settings › Plugins shows a status and a **Check** button.
+`plugins/example` adds a "Market Proverb" widget (menu: **EXAMPLE PROVERB**) that calls its own route, `GET /api/plugins/example/proverb`, and an AI tool, `example_market_proverb`. It's already installed as a workspace package. To enable it, set `openterminal.config.json` to the JSON above, then run `npm run dev` (or `npm run build && npm start`). Ask the AI assistant for "a market proverb about risk" to see the tool called and recorded in the Audit Log. Switch it off in **Settings › Plugins** to see its route answer 404 and the tool disappear, or set the list back to `[]` to remove it from the build. Its **Proverb topic** setting, under its heading in Settings › Plugins, picks the topic when you don't ask for one; change it and the next proverb follows it, with no restart. `OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC=risk` overrides it. Its widget's proverbs come from a stand-in hosted API (`plugins/example/hostedApiStub.js`; run `node plugins/example/hostedApiStub.js` for the env vars that point the plugin at it), and the plugin declares that stub's `/status` as its `statusPath`, so its heading in Settings › Plugins shows a status and a **Check** button. It also registers a demo Market Data Source that serves quotes for the made-up symbol `OTDEMO` (a price wobbling around 100): add `OTDEMO` to a watchlist to see it, served ahead of the built-in sources, which still serve every real symbol. Switch the plugin off and `OTDEMO` is no longer served by it.
 
 ### Writing a plugin
 
@@ -349,6 +349,16 @@ export default function register(api) {
 }
 ```
 
+- **Market Data Sources** (Plugin API 1.2.0). While its entry runs, a server entry can register one source with `api.registerMarketDataSource({ quotes })`, one function per data kind it serves; quotes are the only kind so far (`MARKET_DATA_KINDS`). While the plugin is switched on, `quotes(symbols)` is asked first for every symbol with no fresh cached quote, and the built-in sources (Nasdaq, Yahoo, Stooq, Finnhub, …) serve whatever it doesn't. It resolves to an array of `{ symbol, price, ...optional fields }`: leave a symbol out, or give it no finite `price`, and the built-ins serve it; throw or take more than 5 seconds and they serve them all. Each call shows in the provider health stats as `plugin:<id>`. When several plugins serve quotes, the order of the `plugins` config decides which is asked first. A source that names a kind the core doesn't route, or registers twice, fails the plugin. A switched-off plugin's source is never asked. The example plugin serves quotes for the made-up symbol `OTDEMO` only.
+
+```js
+export default function register(api) {
+  api.registerMarketDataSource({
+    quotes: async (symbols) => symbols.filter((s) => myFeed.has(s)).map((s) => ({ symbol: s, price: myFeed.last(s) })),
+  });
+}
+```
+
 - **`./web`** default-exports `(api) => void`. `api.registerWidget(def)` adds a widget to the add-widget menu after the built-ins. `api.routePath("/x")` returns `/api/plugins/<id>/x`, which the web app proxies to your router with the API key attached.
 - **Tour steps** (Plugin API 1.1.0). A web entry adds a step to the Tour with `api.registerTourStep({ id, target, title, body })`. `target` is a `data-tour="…"` id on an element inside one of your own widgets, so the plugin must also register a widget; `id` must be unique within the plugin. Plugin steps run after the built-in AI chat step and before the closing TopBar step, in the order they were registered. When the target isn't on screen, the step shows as a centered card, and if your plugin has exactly one widget the card offers **Add it now**, which adds it and then points at it. A switched-off plugin's steps are skipped. Enabling a plugin doesn't start the Tour; instead the TopBar's `?` shows a small dot until the user takes the Tour again. The example plugin registers one step, pointing at its widget's ANOTHER button.
 
@@ -359,7 +369,7 @@ export default function register(api) {
 }
 ```
 
-Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.1.0**; plugins that declare `"pluginApi": 1` (built for 1.0 or 1.1) load. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
+Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api` (`packages/plugin-api`). The core implements Plugin API **1.2.0**; plugins that declare `"pluginApi": 1` (built for 1.0, 1.1 or 1.2) load. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
 
 ### Plugins in Docker
 

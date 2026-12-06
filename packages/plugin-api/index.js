@@ -10,10 +10,17 @@
  * for any breaking change to the surface in index.d.ts; the core refuses plugins that
  * declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "1.1.0";
+export const PLUGIN_API_VERSION = "1.2.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);
 
 /** Every plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
 export const PLUGIN_ROUTE_PREFIX = "/api/plugins";
+
+/**
+ * The data kinds the core routes to a plugin's Market Data Source (Plugin API 1.2.0, ADR-0011).
+ * A source naming any other kind fails its plugin. Later minor versions add kinds here.
+ * @type {readonly import("./index.js").MarketDataKind[]}
+ */
+export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes"]));

@@ -7,6 +7,9 @@
 // Tour steps (registerTourStep) to the web entry, and an optional `statusPath` to the server
 // entry's hosted-API client.
 //
+// Plugin API 1.2.0 adds Market Data Sources (registerMarketDataSource) to the server entry,
+// serving quotes first (ADR-0011).
+//
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -17,11 +20,16 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "1.1.0";
+export declare const PLUGIN_API_VERSION: "1.2.0";
 /** The major a plugin must declare as `openterminal.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
 export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
+/**
+ * The data kinds the core routes to a Market Data Source (Plugin API 1.2.0, ADR-0011). A source
+ * that names any other kind fails its plugin. Later minor versions add kinds here.
+ */
+export declare const MARKET_DATA_KINDS: readonly MarketDataKind[];
 
 // ---------------------------------------------------------------------------------------
 // Server entry
@@ -130,6 +138,60 @@ export interface PluginSettingDefinition {
   default?: string | boolean;
 }
 
+/** A data kind a Market Data Source can serve (Plugin API 1.2.0). Only quotes so far. */
+export type MarketDataKind = "quotes";
+
+/**
+ * One quote a Market Data Source answers with (Plugin API 1.2.0). `symbol` must be one the
+ * core asked for and `price` a finite number; any other entry is ignored, so that symbol goes
+ * on to the built-in sources. Every other field is optional and shows as unknown when left out.
+ */
+export interface MarketDataQuote {
+  symbol: string;
+  price: number;
+  name?: string | null;
+  change?: number | null;
+  changePercent?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  previousClose?: number | null;
+  bid?: number | null;
+  ask?: number | null;
+  volume?: number | null;
+  avgVolume?: number | null;
+  marketCap?: number | null;
+  pe?: number | null;
+  eps?: number | null;
+  dividendYield?: number | null;
+  week52High?: number | null;
+  week52Low?: number | null;
+  beta?: number | null;
+  sharesOutstanding?: number | null;
+  currency?: string | null;
+  exchange?: string | null;
+  marketState?: string | null;
+  /** When the quote was last updated, in epoch milliseconds. */
+  time?: number | null;
+}
+
+/**
+ * A Market Data Source (Plugin API 1.2.0, ADR-0011): one function per data kind it serves,
+ * keyed by that kind's name in `MARKET_DATA_KINDS`. While its plugin is switched on, the core
+ * asks it first for those kinds, and the built-in sources (Yahoo, Nasdaq, Finnhub, ...) are the
+ * fallback. Kinds it doesn't name never reach it. The contract is request-based: a source that
+ * streams keeps the stream inside itself and answers from its latest values.
+ */
+export interface MarketDataSource {
+  /**
+   * Quotes for the symbols the core asks for (only those with no fresh cached quote). Leave
+   * out a symbol it can't serve and the built-in sources are asked for it; throw, or take
+   * longer than a few seconds, and they are asked for every symbol. A throw is recorded in
+   * the provider health stats under `plugin:<id>`, like any other source's failure.
+   */
+  quotes?: (symbols: readonly string[]) => Promise<MarketDataQuote[]>;
+}
+
 export interface ServerPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -161,6 +223,14 @@ export interface ServerPluginApi {
    * Undefined when nothing is set and there is no default. Throws for an undeclared key.
    */
   getSetting(key: string): string | undefined;
+  /**
+   * Registers this plugin's Market Data Source (Plugin API 1.2.0, ADR-0011). Call it while the
+   * entry runs. At most one per plugin; when several plugins serve the same kind, the order of
+   * the `plugins` config decides which is asked first. A source that names no kind, names a
+   * kind the core doesn't route (see `MARKET_DATA_KINDS`) or gives a kind something other
+   * than a function fails the plugin.
+   */
+  registerMarketDataSource(source: MarketDataSource): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

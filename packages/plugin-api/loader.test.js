@@ -6,8 +6,8 @@ import { PLUGIN_API_VERSION } from "./index.js";
 import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig } from "./loader.js";
 
 describe("PLUGIN_API_VERSION", () => {
-  it("is 1.1.0, which still loads plugins declaring pluginApi 1", () => {
-    expect(PLUGIN_API_VERSION).toBe("1.1.0");
+  it("is 1.2.0, which still loads plugins declaring pluginApi 1", () => {
+    expect(PLUGIN_API_VERSION).toBe("1.2.0");
   });
 });
 
@@ -115,7 +115,7 @@ describe("checkPluginManifest", () => {
     const result = checkPluginManifest("@acme/plugin-x", { openterminal: { id: "x", pluginApi: 2 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.1.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.2.0',
     });
   });
 
@@ -125,7 +125,7 @@ describe("checkPluginManifest", () => {
     if (result.ok) return;
     expect(result.message).toMatch(/^\[plugins\] Skipping plugin "p": /);
     expect(result.message).toMatch(/does not declare .*openterminal\.pluginApi/);
-    expect(result.message).toContain("pluginApi 1.1.0");
+    expect(result.message).toContain("pluginApi 1.2.0");
     expect(result.message).not.toContain("\n");
   });
 
@@ -167,7 +167,7 @@ describe("planPlugins", () => {
     const plan = planPlugins(["future", "good"], read);
     expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
     expect(plan.skipped).toEqual([
-      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.1.0' },
+      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.2.0' },
     ]);
   });
 
