@@ -48,6 +48,7 @@ const FILL_CHECK_LOOKBACK_MS = 24 * 60 * 60 * 1000;
  *   accountNumber: string;
  *   listeners: Set<(fill: BrokerFill) => void>;
  *   seen: Set<string>;
+ *   changes: number;
  *   positions: Map<string, BrokerPosition> | null;
  *   positionsAt: number;
  *   balances: BrokerBalances | null;
@@ -56,6 +57,17 @@ const FILL_CHECK_LOOKBACK_MS = 24 * 60 * 60 * 1000;
  *   unwatch: () => void;
  * }} LiveAccount
  */
+
+/** A list answer's `data.items`, or none. @param {any} data @returns {any[]} */
+const itemsOf = (data) => (Array.isArray(data?.items) ? data.items : []);
+
+/** An ISO 8601 bound of a fills request as epoch ms, `fallback` when absent. @param {string | undefined} at @param {number} fallback */
+function bound(at, fallback) {
+  if (!at) return fallback;
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) throw new Error(`"${at}" isn't a date-time.`);
+  return ms;
+}
 
 const refuseOrders = async () => {
   throw new Error(ORDERS_NOT_YET);
@@ -86,17 +98,13 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   function liveFor(id) {
     const live = liveAccounts.get(id);
     if (!live) return null;
-    const { environment } = /** @type {{ environment: TastytradeEnvironment }} */ (parseAccountId(id));
-    return streamers[environment].isLive(live.accountNumber) ? live : null;
+    return streamers[route(id).environment].isLive(live.accountNumber) ? live : null;
   }
-
-  /** @param {any} data */
-  const positionList = (data) => (Array.isArray(data?.items) ? data.items : []);
 
   /** @param {string} id */
   async function readPositions(id) {
     const { api, number } = route(id);
-    const items = positionList(await api.get(`/accounts/${number}/positions?include-marks=true`));
+    const items = itemsOf(await api.get(`/accounts/${number}/positions?include-marks=true`));
     /** @type {Map<string, BrokerPosition>} */
     const bySymbol = new Map();
     for (const raw of items) {
@@ -114,8 +122,8 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
    */
   async function readFills(id, { since, until }) {
     const { api, number } = route(id);
-    const from = since ? Date.parse(since) : -Infinity;
-    const to = until ? Date.parse(until) : Infinity;
+    const from = bound(since, -Infinity);
+    const to = bound(until, Infinity);
     /** @type {BrokerFill[]} */
     const fills = [];
     for (let page = 0; ; page++) {
@@ -124,7 +132,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
       if (since) query.set("start-at", new Date(from).toISOString());
       if (until) query.set("end-at", new Date(to).toISOString());
       const { data, pagination } = await api.getPage(`/accounts/${number}/transactions?${query}`);
-      const items = Array.isArray(data?.items) ? data.items : [];
+      const items = itemsOf(data);
       for (const raw of items) {
         const fill = toFill(raw);
         if (!fill) continue;
@@ -151,9 +159,11 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
       return;
     }
     if (liveAccounts.get(id) !== live) return;
+    const before = live.seen;
+    // Only the window's ids are kept: a fill older than the window is never read again.
+    live.seen = new Set(fills.map((f) => f.id));
     for (const fill of fills) {
-      if (live.seen.has(fill.id)) continue;
-      live.seen.add(fill.id);
+      if (before.has(fill.id)) continue;
       for (const listener of [...live.listeners]) {
         try {
           listener(fill);
@@ -188,6 +198,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   function onNotification(id, type, data) {
     const live = liveAccounts.get(id);
     if (!live) return;
+    live.changes++;
     if (type === "AccountBalance") {
       const balances = toBalances(data);
       if (balances && live.balances) live.balances = balances;
@@ -219,8 +230,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
 
     async accounts() {
       const environment = orderEnvironment();
-      const data = await apis[environment].get("/customers/me/accounts");
-      const items = Array.isArray(data?.items) ? data.items : [];
+      const items = itemsOf(await apis[environment].get("/customers/me/accounts"));
       return items.flatMap((/** @type {any} */ item) => toAccount(item, environment) ?? []);
     },
 
@@ -228,9 +238,11 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
       const live = liveFor(id);
       if (live?.balances && now() - live.balancesAt < LIVE_REFRESH_MS) return live.balances;
       const { api, number } = route(id);
+      const changes = live?.changes;
       const balances = toBalances(await api.get(`/accounts/${number}/balances`));
       if (!balances) throw new Error("tastytrade's balance answer had no cash balance.");
-      if (live) {
+      // Kept only if the stream changed nothing meanwhile; otherwise the next read reads again.
+      if (live && live.changes === changes) {
         live.balances = balances;
         live.balancesAt = now();
       }
@@ -240,8 +252,9 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     async positions(id) {
       const live = liveFor(id);
       if (live?.positions && now() - live.positionsAt < LIVE_REFRESH_MS) return [...live.positions.values()];
+      const changes = live?.changes;
       const bySymbol = await readPositions(id);
-      if (live) {
+      if (live && live.changes === changes) {
         live.positions = bySymbol;
         live.positionsAt = now();
       }
@@ -265,6 +278,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
           accountNumber,
           listeners: new Set(),
           seen: new Set(),
+          changes: 0,
           positions: null,
           positionsAt: 0,
           balances: null,

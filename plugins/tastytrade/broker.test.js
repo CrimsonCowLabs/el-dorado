@@ -248,6 +248,12 @@ describe("fills", () => {
     expect(callsTo(fetch, "/accounts/5WT0001/transactions")[0].searchParams.get("end-at")).toBe("2025-12-01T15:00:00.000Z");
   });
 
+  it("refuses a range bound that isn't a date-time", async () => {
+    const { broker, fetch } = plugin({});
+    await expect(broker.fills("sandbox:5WT0001", { since: "last year" })).rejects.toThrow(/isn't a date-time/);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions")).toHaveLength(0);
+  });
+
   it("fails rather than answering part of the range when a page fails", async () => {
     const { broker } = plugin({
       "GET /accounts/5WT0001/transactions": (call) =>
@@ -403,6 +409,15 @@ describe("the account streamer", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sockets.length).toBeGreaterThanOrEqual(2);
     expect(sentActions(sockets[0])).toContain("heartbeat");
+  });
+
+  it("gives up on a socket whose handshake never finishes, and opens a new one", async () => {
+    const { sockets } = streamed();
+    // The server never accepts the first socket, nor closes it.
+    await vi.advanceTimersByTimeAsync(80_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[0].readyState).toBe(3);
   });
 
   it("closes the stream when the last subscriber stops", async () => {

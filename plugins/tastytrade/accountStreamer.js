@@ -80,6 +80,8 @@ export function createAccountStreamer({ environment, api, WebSocket, log = () =>
   let heartbeatTimer;
 
   const label = `[tastytrade] ${environment} account streamer`;
+  /** The last token failure logged, so a lasting one (no credentials set) is logged once, not every retry. */
+  let lastTokenFailure = "";
 
   /** @param {object} message */
   function send(message) {
@@ -128,10 +130,14 @@ export function createAccountStreamer({ environment, api, WebSocket, log = () =>
   /** @param {number} attempt */
   async function token(attempt) {
     try {
-      return await api.accessToken();
+      const current = await api.accessToken();
+      lastTokenFailure = "";
+      return current;
     } catch (err) {
       if (attempt === generation) {
-        log(`${label} couldn't get an access token (${err instanceof Error ? err.message : String(err)}); retrying.`);
+        const why = err instanceof Error ? err.message : String(err);
+        if (why !== lastTokenFailure) log(`${label} couldn't get an access token (${why}); retrying.`);
+        lastTokenFailure = why;
         dropSession();
       }
       return null;
@@ -158,24 +164,36 @@ export function createAccountStreamer({ environment, api, WebSocket, log = () =>
     }
     socket = ws;
     let lastHeard = now();
+    let opened = false;
+    let beating = false;
 
-    ws.onopen = () => {
+    // Started with the socket, so one whose handshake hangs (never opening or closing) is
+    // dropped as silent too.
+    heartbeatTimer = setInterval(async () => {
       if (attempt !== generation) return;
-      lastHeard = now();
-      void sendConnect(attempt);
-      heartbeatTimer = setInterval(async () => {
-        if (attempt !== generation) return;
-        if (now() - lastHeard > SILENCE_MS) {
-          log(`${label} went silent; reconnecting.`);
-          dropSession();
-          return;
-        }
+      if (now() - lastHeard > SILENCE_MS) {
+        log(`${label} went silent; reconnecting.`);
+        dropSession();
+        return;
+      }
+      if (!opened || beating) return;
+      beating = true;
+      try {
         const current = await token(attempt);
         if (current === null || attempt !== generation) return;
         // A new access token re-authenticates the subscription; heartbeats carry it from then on.
-        if (current !== connectedWith) return void sendConnect(attempt);
+        if (current !== connectedWith) return void (await sendConnect(attempt));
         send({ action: "heartbeat", "auth-token": `Bearer ${current}`, "request-id": ++requestId });
-      }, HEARTBEAT_MS);
+      } finally {
+        beating = false;
+      }
+    }, HEARTBEAT_MS);
+
+    ws.onopen = () => {
+      if (attempt !== generation) return;
+      opened = true;
+      lastHeard = now();
+      void sendConnect(attempt);
     };
 
     ws.onmessage = (ev) => {
@@ -214,18 +232,17 @@ export function createAccountStreamer({ environment, api, WebSocket, log = () =>
     ws.onerror = () => {};
     ws.onclose = () => {
       if (attempt !== generation) return;
-      teardown();
-      if (!closed && watchers.size > 0) scheduleRetry();
+      dropSession();
     };
   }
 
   return {
     watch(accountNumber, watcher) {
+      if (closed) return () => {};
       const set = watchers.get(accountNumber) ?? new Set();
       const isNew = !watchers.has(accountNumber);
       set.add(watcher);
       watchers.set(accountNumber, set);
-      if (closed) return () => {};
       if (!socket && !retryTimer) open();
       else if (isNew && socket && connectedWith) void sendConnect(generation);
       else if (live.has(accountNumber)) watcher.onLive();
