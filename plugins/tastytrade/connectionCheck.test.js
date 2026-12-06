@@ -76,9 +76,10 @@ describe("the tastytrade connection check", () => {
     expect(result.message).toContain("Sandbox: connected, 2 accounts.");
   });
 
-  it("names a missing customer record from the quote-token call", async () => {
+  it("names a missing customer record from the quote-token call, over a bare failure of another call", async () => {
     const routes = {
       ...healthyRoutes(),
+      "GET /customers/me": () => json(404, { error: { code: "not_found", message: "Not found" } }),
       "GET /api-quote-tokens": () => json(404, { error: { code: "quote_streamer.customer_not_found_error", message: "nope" } }),
     };
     const result = await checkConnection(apis({ productionFetch: fakeFetch(routes) }));

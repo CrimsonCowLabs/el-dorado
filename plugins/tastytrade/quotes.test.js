@@ -121,6 +121,40 @@ describe("tastytrade quotes", () => {
     await settled;
   });
 
+  it("doesn't wait again for a symbol already streaming that has never had a price", async () => {
+    const { stream, source } = setup();
+    const first = source.quotes(["AAPL", "ZZZZ"]);
+    aaplEvents(stream);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await first;
+    // ZZZZ is still subscribed but silent: the next call answers at once, without it.
+    let answered;
+    void source.quotes(["AAPL", "ZZZZ"]).then((q) => (answered = q));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered?.map((q) => q.symbol)).toEqual(["AAPL"]);
+  });
+
+  it("fails at once, without waiting, while the stream can't connect", async () => {
+    const { stream, source } = setup();
+    stream.state = "failed";
+    stream.error = new Error("tastytrade rejected the client secret or refresh token.");
+    let failed;
+    source.quotes(["AAPL"]).catch((err) => (failed = err));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed?.message).toMatch(/rejected/);
+  });
+
+  it("doesn't serve values from before a drop while the stream reconnects", async () => {
+    const { stream, source } = setup();
+    const first = source.quotes(["AAPL"]);
+    aaplEvents(stream);
+    await first;
+    stream.state = "connecting";
+    const pending = source.quotes(["AAPL"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await pending).toEqual([]);
+  });
+
   it("drops a symbol nobody has asked for in a while", async () => {
     const { stream, source } = setup({ idleMs: 5 * 60_000 });
     const first = source.quotes(["AAPL", "MSFT"]);

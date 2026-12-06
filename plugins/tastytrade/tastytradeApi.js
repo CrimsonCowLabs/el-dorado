@@ -25,7 +25,8 @@ export const BASE_URLS = /** @type {const} */ ({
 const REFRESH_EARLY_MS = 60_000;
 /** Used when the token answer has no `expires_in`: tastytrade's documented 15 minutes. */
 const DEFAULT_TOKEN_LIFETIME_S = 900;
-const DEFAULT_TIMEOUT_MS = 9_000;
+/** Per request; a connection check makes at most two in a row, inside the core's 15 seconds. */
+const DEFAULT_TIMEOUT_MS = 6_000;
 
 /**
  * Why a call to tastytrade failed, each with a readable message (never containing a secret):

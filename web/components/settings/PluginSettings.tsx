@@ -138,14 +138,7 @@ export default function PluginSettings({
                       <span className="dim">Status: </span>
                       {describePluginStatus(plugin.status)}
                     </span>
-                    <button
-                      type="button"
-                      className="term-btn"
-                      disabled={checking === plugin.id}
-                      onClick={() => onCheck?.(plugin.id)}
-                    >
-                      {checking === plugin.id ? "Checking…" : "Check"}
-                    </button>
+                    <CheckButton checking={checking === plugin.id} onClick={() => onCheck?.(plugin.id)} />
                   </div>
                 )}
                 {plugin.connection && (
@@ -158,14 +151,7 @@ export default function PluginSettings({
                         </span>
                       </span>
                       {!plugin.status && (
-                        <button
-                          type="button"
-                          className="term-btn"
-                          disabled={checking === plugin.id}
-                          onClick={() => onCheck?.(plugin.id)}
-                        >
-                          {checking === plugin.id ? "Checking…" : "Check"}
-                        </button>
+                        <CheckButton checking={checking === plugin.id} onClick={() => onCheck?.(plugin.id)} />
                       )}
                     </div>
                     {plugin.connection.state !== "not-checked" && (
@@ -198,6 +184,15 @@ export default function PluginSettings({
         </div>
       )}
     </section>
+  );
+}
+
+/** Check (#180, #204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
+function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="term-btn" disabled={checking} onClick={onClick}>
+      {checking ? "Checking…" : "Check"}
+    </button>
   );
 }
 

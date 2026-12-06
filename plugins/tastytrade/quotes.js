@@ -4,7 +4,10 @@
 // The core asks for quotes by symbol (only those with no fresh cached quote) and gives a
 // source about 5 seconds. This source keeps a DXLink stream subscribed to exactly the symbols
 // the core has asked for lately, and answers from their latest events: at once for a symbol
-// already streaming, or after waiting briefly for a new symbol's first events. A symbol nobody
+// already streaming (one that has never had a price is left out rather than waited for), or
+// after waiting briefly for a newly subscribed symbol's first events. While the stream isn't
+// subscribed (connecting, or reconnecting after a drop) the latest values are dropped rather
+// than served stale, and while it can't connect at all a call fails at once with its reason. A symbol nobody
 // has asked for in `idleMs` is unsubscribed, and at most `maxSymbols` stream at once; tastytrade's
 // API terms forbid subscribing to large slices of the market to collect data, and its published
 // limit is 25,000 subscriptions a session (docs/research/tastytrade-api.md).
@@ -36,6 +39,8 @@ export function toStreamerSymbol(symbol) {
  * @typedef {{ bid?: number | null; ask?: number | null; last?: number | null; volume?: number | null; time?: number | null; open?: number | null; high?: number | null; low?: number | null; previousClose?: number | null }} Latest
  */
 
+/** @param {number} n */
+const round4 = (n) => Math.round(n * 10_000) / 10_000;
 /** @param {unknown} v */
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 /** @param {unknown} v */
@@ -54,7 +59,7 @@ function priceOf(latest) {
   if (last !== null) return last;
   const bid = positive(latest.bid);
   const ask = positive(latest.ask);
-  return bid !== null && ask !== null ? Math.round(((bid + ask) / 2) * 10_000) / 10_000 : null;
+  return bid !== null && ask !== null ? round4((bid + ask) / 2) : null;
 }
 
 /**
@@ -65,8 +70,8 @@ function priceOf(latest) {
  */
 function toQuote(symbol, latest, price) {
   const previousClose = positive(latest.previousClose);
-  const change = previousClose !== null ? Math.round((price - previousClose) * 10_000) / 10_000 : null;
-  const changePercent = change !== null && previousClose !== null ? Math.round((change / previousClose) * 1_000_000) / 10_000 : null;
+  const change = previousClose !== null ? round4(price - previousClose) : null;
+  const changePercent = change !== null && previousClose !== null ? round4((change / previousClose) * 100) : null;
   return {
     symbol,
     price,
@@ -164,6 +169,7 @@ export function createQuoteSource({
         if (ready()) done();
       };
       const timer = setTimeout(done, waitMs);
+      timer.unref?.();
       waiters.add(check);
     });
   }
@@ -175,19 +181,26 @@ export function createQuoteSource({
      */
     async quotes(symbols) {
       const at = now();
+      if (stream.status() === "failed") throw stream.lastError() ?? new Error("tastytrade's quote stream can't connect.");
+      // Values from before a drop are stale; the resubscription brings fresh ones.
+      const live = stream.status() === "ready";
+      if (!live) latest.clear();
       /** @type {Array<[string, string]>} core symbol, DXLink symbol */
       const served = [];
+      /** DXLink symbols this call subscribes to, or that are waiting on a (re)connect. */
+      const waitFor = new Set();
       for (const symbol of symbols) {
         const dx = toStreamerSymbol(symbol);
         if (dx === null) continue;
         if (!lastAsked.has(dx) && lastAsked.size >= maxSymbols) sweep();
         if (!lastAsked.has(dx) && lastAsked.size >= maxSymbols) continue;
+        if (!live || !lastAsked.has(dx)) waitFor.add(dx);
         lastAsked.set(dx, at);
         served.push([symbol, dx]);
       }
       if (served.length === 0) return [];
       stream.setSymbols(lastAsked.keys());
-      await waitForPrices(served.map(([, dx]) => dx));
+      if (waitFor.size > 0) await waitForPrices([...waitFor]);
       /** @type {import("@openterminal/plugin-api").MarketDataQuote[]} */
       const quotes = [];
       for (const [symbol, dx] of served) {

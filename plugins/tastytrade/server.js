@@ -21,10 +21,18 @@ import { createTastytradeApi } from "./tastytradeApi.js";
 
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 
-/** @type {Array<{ environment: TastytradeEnvironment; label: string }>} */
+/** @type {Array<{ environment: TastytradeEnvironment; label: string; secretHelp: string }>} */
 const ENVIRONMENTS = [
-  { environment: "production", label: "Production" },
-  { environment: "sandbox", label: "Sandbox" },
+  {
+    environment: "production",
+    label: "Production",
+    secretHelp: "Your tastytrade OAuth app's client secret. Quotes always come from production.",
+  },
+  {
+    environment: "sandbox",
+    label: "Sandbox",
+    secretHelp: "The client secret of your OAuth app on the sandbox (api.cert.tastyworks.com), a separate app from production's.",
+  },
 ];
 
 /** Stands in for a missing global WebSocket (Node before 22), failing each connect with a reason. */
@@ -46,17 +54,17 @@ class NoWebSocket {
  */
 export function createTastytradePlugin({ fetch, WebSocket, log = (line) => console.warn(line) }) {
   return (api) => {
-    for (const { environment, label } of ENVIRONMENTS) {
+    for (const { environment, label, secretHelp } of ENVIRONMENTS) {
       api.registerSetting({
         key: `${environment}_client_secret`,
         label: `${label} client secret`,
-        description: `Your tastytrade OAuth app's client secret${environment === "sandbox" ? " for the sandbox (api.cert.tastyworks.com)" : ""}.${environment === "production" ? " Quotes always come from production." : ""}`,
+        description: secretHelp,
         type: "secret",
       });
       api.registerSetting({
         key: `${environment}_refresh_token`,
         label: `${label} refresh token`,
-        description: `From Create Grant on that OAuth app (my.tastytrade.com › Manage › My Profile › API). It doesn't expire.`,
+        description: "From Create Grant on that OAuth app (my.tastytrade.com › Manage › My Profile › API). It doesn't expire.",
         type: "secret",
       });
     }

@@ -27,11 +27,18 @@ function accounts(n) {
  * @returns {Promise<string>}
  */
 async function checkOne(api, quotes) {
-  await api.get("/customers/me");
-  const list = await api.get("/customers/me/accounts");
+  // At once, sharing one access token, so a slow tastytrade still answers within the core's 15s.
+  const settled = await Promise.allSettled([
+    api.get("/customers/me"),
+    api.get("/customers/me/accounts"),
+    quotes ? fetchQuoteToken(api) : undefined,
+  ]);
+  const failures = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+  // The most telling reason first: "no customer record" over a bare HTTP status.
+  if (failures.length > 0) throw failures.find((e) => e instanceof TastytradeError && e.reason !== "failed") ?? failures[0];
+  const [, list, token] = settled.map((r) => (r.status === "fulfilled" ? r.value : undefined));
   const n = Array.isArray(list?.items) ? list.items.length : 0;
-  if (!quotes) return `connected, ${accounts(n)}.`;
-  const token = await fetchQuoteToken(api);
+  if (!token) return `connected, ${accounts(n)}.`;
   const feed = token.delayed ? "quotes are delayed" : "quotes stream in real time";
   return `connected, ${accounts(n)}; ${feed} (DXLink level "${token.level}").`;
 }
@@ -47,23 +54,18 @@ export async function checkConnection({ production, sandbox }) {
       message: "Set a client secret and refresh token for production (for quotes) or the sandbox in Settings › Plugins.",
     };
   }
-  let ok = true;
-  /** @type {string[]} */
-  const lines = [];
-  for (const [label, api, quotes] of /** @type {const} */ ([
-    ["Production", production, true],
-    ["Sandbox", sandbox, false],
-  ])) {
-    if (!api.configured()) {
-      lines.push(`${label}: not set up${quotes ? ", so no quotes" : ""}.`);
-      continue;
-    }
-    try {
-      lines.push(`${label}: ${await checkOne(api, quotes)}`);
-    } catch (err) {
-      ok = false;
-      lines.push(`${label}: ${reason(err)}`);
-    }
-  }
-  return { ok, message: lines.join(" ") };
+  const results = await Promise.all(
+    /** @type {const} */ ([
+      ["Production", production, true],
+      ["Sandbox", sandbox, false],
+    ]).map(async ([label, api, quotes]) => {
+      if (!api.configured()) return { ok: true, line: `${label}: not set up${quotes ? ", so no quotes" : ""}.` };
+      try {
+        return { ok: true, line: `${label}: ${await checkOne(api, quotes)}` };
+      } catch (err) {
+        return { ok: false, line: `${label}: ${reason(err)}` };
+      }
+    })
+  );
+  return { ok: results.every((r) => r.ok), message: results.map((r) => r.line).join(" ") };
 }

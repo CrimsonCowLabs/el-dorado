@@ -1,5 +1,5 @@
 // @ts-check
-// One DXLink session to tastytrade's quote provider (#204), kept to exactly the symbols the
+// One DXLink session to tastytrade's quote feed (#204), kept to exactly the symbols the
 // quote source currently wants. The stream never decides what to subscribe to: it is told.
 //
 // Protocol (docs/research/tastytrade-api.md): open the `dxlink-url` from an API quote token;
@@ -52,15 +52,24 @@ const EVENT_TYPES = /** @type {Array<keyof typeof EVENT_FIELDS>} */ (Object.keys
  */
 
 /**
+ * Where the stream stands: no session (`idle`), opening one or reopening a dropped one
+ * (`connecting`), subscribed (`ready`), failing to get a quote token or open a socket and
+ * retrying (`failed`), or stopped for good (`closed`).
+ * @typedef {"idle" | "connecting" | "ready" | "failed" | "closed"} StreamPhase
+ */
+
+/** @typedef {{ value: import("./quoteToken.js").QuoteToken; fetchedAt: number }} HeldQuoteToken */
+
+/**
  * @typedef {object} DxLinkStream
  * @property {(symbols: Iterable<string>) => void} setSymbols The DXLink symbols to stream, all of them; none closes the session.
- * @property {() => "idle" | "connecting" | "ready" | "failed" | "closed"} status
+ * @property {() => StreamPhase} status
  * @property {() => unknown} lastError Why the last attempt to connect failed, if it did.
  * @property {() => void} close Stops for good.
  */
 
-/** @param {unknown} v */
-function value(v) {
+/** A COMPACT value as an event field: a finite number or a string, else (NaN, missing) null. @param {unknown} v */
+function finiteOrNull(v) {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "string") {
     if (v === "NaN" || v === "Infinity" || v === "-Infinity") return null;
@@ -85,7 +94,7 @@ export function parseFeedData(data, fieldsByType) {
     if (typeof eventType !== "string" || typeof eventSymbol !== "string") return;
     /** @type {DxEvent} */
     const event = { type: eventType, symbol: eventSymbol };
-    for (const [k, v] of Object.entries(rest)) event[k] = value(v);
+    for (const [k, v] of Object.entries(rest)) event[k] = finiteOrNull(v);
     events.push(event);
   };
   if (data.every((d) => d !== null && typeof d === "object" && !Array.isArray(d))) {
@@ -123,11 +132,11 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
   let wanted = new Set();
   /** What the current FEED channel is subscribed to. */
   const subscribed = new Set();
-  /** @type {"idle" | "connecting" | "ready" | "failed" | "closed"} */
+  /** @type {StreamPhase} */
   let phase = "idle";
   /** @type {unknown} */
   let error;
-  /** @type {{ value: import("./quoteToken.js").QuoteToken; fetchedAt: number } | null} */
+  /** @type {HeldQuoteToken | null} */
   let token = null;
   /** @type {SocketLike | null} */
   let socket = null;
@@ -166,6 +175,16 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
       old.onclose = old.onmessage = old.onerror = old.onopen = null;
       old.close();
     }
+  }
+
+  /**
+   * Abandons the session and reconnects after the backoff, without waiting for the socket's
+   * close handshake, which a half-open connection may never finish.
+   */
+  function dropSession() {
+    teardown();
+    phase = "connecting";
+    scheduleRetry();
   }
 
   function scheduleRetry() {
@@ -230,7 +249,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
   }
 
   /**
-   * @param {{ value: import("./quoteToken.js").QuoteToken; fetchedAt: number }} current
+   * @param {HeldQuoteToken} current
    * @param {number} attempt
    */
   function open(current, attempt) {
@@ -253,7 +272,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
       keepaliveTimer = setInterval(() => {
         if (now() - lastHeard > KEEPALIVE_TIMEOUT_S * 1000) {
           log("[tastytrade] DXLink went silent; reconnecting.");
-          ws.close();
+          dropSession();
           return;
         }
         send({ type: "KEEPALIVE", channel: 0 });
@@ -283,7 +302,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
             error = new Error("DXLink refused the API quote token.");
             log("[tastytrade] DXLink refused the API quote token; fetching a new one.");
             token = null;
-            ws.close();
+            dropSession();
           }
           break;
         case "CHANNEL_OPENED":
