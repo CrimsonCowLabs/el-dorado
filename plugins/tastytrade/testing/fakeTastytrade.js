@@ -17,6 +17,96 @@ export function quoteTokenResponse(token = "quote-token-1", { url = "wss://dxlin
   return json(200, { data: { token, "dxlink-url": url, level }, context: "/api-quote-tokens" });
 }
 
+/** GET /customers/me/accounts' answer, shaped like tastytrade's (accounts-and-customers). */
+export function accountsResponse(accounts) {
+  return json(200, {
+    data: {
+      items: accounts.map((a) => ({
+        account: {
+          "account-number": a.number,
+          nickname: a.nickname ?? "",
+          "account-type-name": a.type ?? "Individual",
+          "margin-or-cash": a.marginOrCash ?? "Margin",
+          "is-closed": a.closed ?? false,
+        },
+        "authority-level": "owner",
+      })),
+    },
+    context: "/customers/me/accounts",
+  });
+}
+
+/** A paged list answer (`data.items` plus `pagination`), like GET /accounts/{n}/transactions'. */
+export function pagedResponse(items, { pageOffset = 0, perPage = 250, totalPages = 1 } = {}) {
+  return json(200, {
+    data: { items },
+    context: "/accounts/x/transactions",
+    pagination: { "per-page": perPage, "page-offset": pageOffset, "total-pages": totalPages, "current-item-count": items.length },
+  });
+}
+
+/**
+ * One tastytrade transaction (the Transaction schema in openapi/transactions.json): a trade by
+ * default, decimals as strings, as tastytrade sends them.
+ */
+export function transaction(over = {}) {
+  return {
+    id: 1001,
+    "account-number": "5WT0001",
+    "transaction-type": "Trade",
+    "transaction-sub-type": "Buy to Open",
+    action: "Buy to Open",
+    symbol: "AAPL",
+    "instrument-type": "Equity",
+    "underlying-symbol": "AAPL",
+    quantity: "10.0",
+    price: "150.25",
+    "executed-at": "2026-11-02T15:30:00.000+00:00",
+    "transaction-date": "2026-11-02",
+    "order-id": 501,
+    commission: "0.0",
+    "commission-effect": "None",
+    "clearing-fees": "0.08",
+    "clearing-fees-effect": "Debit",
+    "regulatory-fees": "0.02",
+    "regulatory-fees-effect": "Debit",
+    "proprietary-index-option-fees": "0.0",
+    "proprietary-index-option-fees-effect": "None",
+    ...over,
+  };
+}
+
+/** One tastytrade position (the CurrentPosition schema in openapi/balances-and-positions.json). */
+export function position(over = {}) {
+  return {
+    "account-number": "5WT0001",
+    symbol: "AAPL",
+    "instrument-type": "Equity",
+    "underlying-symbol": "AAPL",
+    quantity: "100",
+    "quantity-direction": "Long",
+    "average-open-price": "150.5",
+    "close-price": "160.0",
+    multiplier: 1,
+    "realized-today": "0.0",
+    "realized-today-effect": "None",
+    ...over,
+  };
+}
+
+/** One tastytrade balance (the AccountBalance schema in openapi/balances-and-positions.json). */
+export function balance(over = {}) {
+  return {
+    "account-number": "5WT0001",
+    currency: "USD",
+    "cash-balance": "25000.5",
+    "equity-buying-power": "50001.0",
+    "derivative-buying-power": "25000.5",
+    "net-liquidating-value": "41000.25",
+    ...over,
+  };
+}
+
 /**
  * A fetch answering "<METHOD> <path>" routes (the path without its query). Each handler gets
  * the recorded call and returns `{ status, text }`. An unrouted call answers 404. Every call is

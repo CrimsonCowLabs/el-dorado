@@ -207,6 +207,7 @@ function toPosition(raw: unknown): SingleLegPosition | null {
   const quantity = num(p.quantity);
   if (quantity === null) return null;
   const isOption = p.instrumentType === "OPTION";
+  const markPrice = num(p.markPrice);
   return {
     symbol: p.symbol,
     instrumentType: p.instrumentType as string,
@@ -217,6 +218,7 @@ function toPosition(raw: unknown): SingleLegPosition | null {
     avgCost: num(p.averagePrice) ?? 0,
     realizedPnl: num(p.realizedPnl) ?? 0,
     multiplier: num(p.multiplier) ?? (isOption ? 100 : 1),
+    ...(markPrice !== null ? { markPrice } : {}),
   };
 }
 

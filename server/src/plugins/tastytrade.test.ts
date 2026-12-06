@@ -8,9 +8,10 @@ import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 
-// The tastytrade plugin (ADR-0011, #204, #205), loaded through the real loader from its installed
+// The tastytrade plugin (ADR-0011, #204, #205, #206), loaded through the real loader from its installed
 // package, the way the batteries-included image loads it: switched off, with no credentials.
-// Its own tests (plugins/tastytrade) cover OAuth, DXLink, quotes, Price Bars and option chains against fixtures.
+// Its own tests (plugins/tastytrade) cover OAuth, DXLink, quotes, Price Bars, option chains and the
+// Broker (accounts, positions, fills and the account streamer) against fixtures.
 const here = dirname(fileURLToPath(import.meta.url));
 const NAME = "@openterminal/plugin-tastytrade";
 
@@ -20,17 +21,18 @@ describe("the tastytrade plugin", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads switched off, with its secret Settings, a quote, Price Bar and option chain source and a connection check", async () => {
+  it("loads switched off, with its Order Environment and secret Settings, a quote, Price Bar and option chain source, a Broker and a connection check", async () => {
     const values = new Map<string, string>();
     setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
     const marketDataSources = createMarketDataSourceRegistry();
+    const brokers = createBrokerRegistry();
     const { loaded } = await loadServerPlugins({
       plugins: [{ name: NAME, enabled: false }],
       readPackageJson: (name) => readInstalledPackageJson(name, here),
       importServerEntry: (name) => import(`${name}/server`),
       toolRegistry: createAiToolRegistry(),
       marketDataSources,
-      brokers: createBrokerRegistry(),
+      brokers,
       log: (line) => {
         throw new Error(line);
       },
@@ -38,6 +40,7 @@ describe("the tastytrade plugin", () => {
     const [plugin] = loaded;
     expect(plugin.id).toBe("tastytrade");
     expect(plugin.settings.map((s) => [s.key, s.type])).toEqual([
+      ["order_environment", "select"],
       ["production_client_secret", "secret"],
       ["production_refresh_token", "secret"],
       ["sandbox_client_secret", "secret"],
@@ -46,6 +49,8 @@ describe("the tastytrade plugin", () => {
     expect(marketDataSources.sources("quotes").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
     expect(marketDataSources.sources("priceBars").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
     expect(marketDataSources.sources("optionChains").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
+    // The real registry checked its Broker against the contract.
+    expect(brokers.list()).toEqual([expect.objectContaining({ id: "tastytrade", name: "tastytrade", enabled: false })]);
 
     // With nothing set, the check says what to set and calls nobody.
     const fetch = vi.fn();

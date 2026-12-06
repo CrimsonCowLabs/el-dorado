@@ -18,7 +18,7 @@ function fakeApi(values = {}) {
     registerConnectionCheck: (check) => (registered.check = check),
     registerAiTool: () => {},
     registerRouter: () => {},
-    registerBroker: () => {},
+    registerBroker: (broker) => (registered.broker = broker),
   };
   return { api, registered };
 }
@@ -29,10 +29,11 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("the tastytrade plugin", () => {
-  it("declares a secret client secret and refresh token for production and for the sandbox", () => {
+  it("declares the Order Environment, and a secret client secret and refresh token for production and for the sandbox", () => {
     const { api, registered } = fakeApi();
     createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket })(api);
     expect(registered.settings.map((s) => [s.key, s.type])).toEqual([
+      ["order_environment", "select"],
       ["production_client_secret", "secret"],
       ["production_refresh_token", "secret"],
       ["sandbox_client_secret", "secret"],
@@ -40,6 +41,7 @@ describe("the tastytrade plugin", () => {
     ]);
     expect(Object.keys(registered.source)).toEqual(["quotes", "priceBars", "optionChains"]);
     expect(typeof registered.check).toBe("function");
+    expect(registered.broker.name).toBe("tastytrade");
   });
 
   it("streams quotes from production over DXLink, even with sandbox credentials set too", async () => {

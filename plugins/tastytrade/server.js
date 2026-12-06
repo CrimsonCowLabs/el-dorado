@@ -14,8 +14,12 @@
 //     and option chains from the nested option-chain endpoint with Quote and Greeks events
 //     (options.js, #205). Each subscribes only to what the core has asked for, and drops it
 //     once nobody asks.
-//
-// The Broker (#206, #207) comes later.
+//   - an Order Environment Plugin Setting (`sandbox` by default, or `production`) and a Broker
+//     (#206) for the accounts of that environment: balances, positions with marks, and fills
+//     from tastytrade's transactions, kept live by its account streamer (broker.js). Orders
+//     come with #207; until then the Broker refuses every one.
+import { createAccountStreamer } from "./accountStreamer.js";
+import { createTastytradeBroker } from "./broker.js";
 import { createPriceBarSource } from "./candles.js";
 import { checkConnection } from "./connectionCheck.js";
 import { createDxLinkStream, shareDxLinkStream } from "./dxlink.js";
@@ -59,6 +63,18 @@ class NoWebSocket {
  */
 export function createTastytradePlugin({ fetch, WebSocket, log = (line) => console.warn(line) }) {
   return (api) => {
+    api.registerSetting({
+      key: "order_environment",
+      label: "Order Environment",
+      description:
+        "Where account data and orders go: the sandbox (paper trading) or production (real money). It decides which accounts can be linked; a Linked Portfolio stays in the environment it was linked in.",
+      type: "select",
+      options: [
+        { value: "sandbox", label: "Sandbox (paper trading)" },
+        { value: "production", label: "Production (real money)" },
+      ],
+      default: "sandbox",
+    });
     for (const { environment, label, secretHelp } of ENVIRONMENTS) {
       api.registerSetting({
         key: `${environment}_client_secret`,
@@ -88,6 +104,18 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
     const sandbox = restApi("sandbox");
 
     api.registerConnectionCheck(() => checkConnection({ production, sandbox }));
+
+    api.registerBroker(
+      createTastytradeBroker({
+        apis: { production, sandbox },
+        streamers: {
+          production: createAccountStreamer({ environment: "production", api: production, WebSocket, log }),
+          sandbox: createAccountStreamer({ environment: "sandbox", api: sandbox, WebSocket, log }),
+        },
+        orderEnvironment: () => (api.getSetting("order_environment") === "production" ? "production" : "sandbox"),
+        log,
+      })
+    );
 
     // One DXLink session for every data kind: tastytrade allows 5 per set of credentials.
     const feed = shareDxLinkStream((onEvent) =>

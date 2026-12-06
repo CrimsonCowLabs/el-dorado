@@ -25,6 +25,8 @@ let paperOn = true;
 /** Calls to placeOrder that the next ones should swallow: the order reaches the Broker, the answer never arrives. */
 let lostAnswers = 0;
 let placeCalls = 0;
+/** When set, the Broker refuses every Order Preview with this message, as a read-only Broker does (#206). */
+let previewRefusal: string | null = null;
 let portfolioId: number;
 /** The clock the pipeline reads. */
 let now = new Date("2026-12-01T15:00:00.000Z");
@@ -75,6 +77,12 @@ beforeAll(async () => {
           return placed;
         };
       }
+      if (key === "previewOrder" && previewRefusal !== null) {
+        const refusal = previewRefusal;
+        return async () => {
+          throw new Error(refusal);
+        };
+      }
       const value = (paper as unknown as Record<PropertyKey, unknown>)[key];
       return typeof value === "function" ? value.bind(paper) : value;
     },
@@ -95,6 +103,7 @@ beforeEach(async () => {
   paperOn = true;
   lostAnswers = 0;
   placeCalls = 0;
+  previewRefusal = null;
   now = new Date("2026-12-01T15:00:00.000Z");
   config.clearStoredSetting("TRADING_ENABLED");
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
@@ -116,6 +125,18 @@ describe("previewOrder", () => {
     expect(result).toMatchObject({ ok: true, environment: "sandbox", preview: { buyingPowerEffect: -1500, fees: 0, warnings: [] } });
     const again = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     expect(result.ok && again.ok && result.clientOrderId !== again.clientOrderId).toBe(true);
+  });
+
+  it("passes on the refusal of a Broker that doesn't take orders yet, and nothing can be placed from it (#206)", async () => {
+    previewRefusal = "tastytrade orders come in a later release of the tastytrade plugin.";
+    const result = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
+    expect(result).toMatchObject({ ok: false, status: 502, reason: "broker_failed" });
+    expect(!result.ok && result.error).toContain("tastytrade orders come in a later release");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM orders WHERE portfolio_id = ?").get(portfolioId)).toEqual({ n: 0 });
+    expect(auditRows("order_preview")).toMatchObject([{ detail: { outcome: "failed", reason: "broker_failed" } }]);
+    const placed = await orders.placeOrder(registry, { portfolioId, clientOrderId: "any", order: buyAapl(), cause: user }, opts());
+    expect(placed).toMatchObject({ ok: false, reason: "no_preview" });
+    expect(placeCalls).toBe(0);
   });
 
   it("is an Audit Log Entry naming the user as its cause", async () => {

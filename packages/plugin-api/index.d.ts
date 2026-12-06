@@ -14,8 +14,8 @@
 // given it a Trade Grant in Settings › Plugins it previews, places, replaces and cancels orders
 // through the core's order path, never by reaching a Broker itself. And it adds connection
 // checks (registerConnectionCheck, #204): a plugin that talks to an outside service says whether
-// it can reach it, and Settings › Plugins shows the answer with a Check button. All of these are
-// additive.
+// it can reach it, and Settings › Plugins shows the answer with a Check button. A Broker's
+// positions may carry the optional `markPrice` (#206). All of these are additive.
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -393,6 +393,12 @@ export interface BrokerPosition {
   multiplier?: number | null;
   /** Realized profit or loss the Broker reports for the position, if it does. */
   realizedPnl?: number | null;
+  /**
+   * Optional (an additive 1.2.0 field, #206): the Broker's current mark per share or contract
+   * (not multiplied), if it reports one. The Portfolio widget values the position at a live
+   * quote first and falls back to this mark, then to `averagePrice`.
+   */
+  markPrice?: number | null;
 }
 
 /** One Leg of an order (Plugin API 1.2.0). An OPTION Leg has `optionType`, `strike` and `expiration` set. */

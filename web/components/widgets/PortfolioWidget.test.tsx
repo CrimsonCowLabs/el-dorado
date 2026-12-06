@@ -59,6 +59,17 @@ describe("PortfolioWidget", () => {
     expect(html).toContain("MSFT");
   });
 
+  it("values a Broker position at its Broker's mark while there's no live quote (#206)", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link }];
+    answers.positions = [
+      { symbol: "MSFT", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 10, avgCost: 300, realizedPnl: 0, multiplier: 1, markPrice: 312.5 },
+    ];
+    const html = renderToStaticMarkup(<PortfolioWidget />).replace(/<!-- -->/g, "");
+    // Market value 10 × 312.50, unrealized (312.50 - 300) × 10.
+    expect(html).toContain("3,125.00");
+    expect(html).toContain("125.00");
+  });
+
   it("offers to import a Linked Portfolio's older history, saying how far back it goes", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, fillsFrom: "2025-12-05T12:00:00.000Z" } }];
     const html = renderToStaticMarkup(<PortfolioWidget />).replace(/<!-- -->/g, "");

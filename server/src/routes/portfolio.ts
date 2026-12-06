@@ -402,6 +402,8 @@ export type SingleLegPosition = {
   avgCost: number;
   realizedPnl: number;
   multiplier: number;
+  /** A Linked Portfolio's Broker-reported mark (#206), only when the Broker reported one. */
+  markPrice?: number;
 };
 
 export type CreditSpreadPosition = {

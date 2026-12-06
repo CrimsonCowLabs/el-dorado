@@ -2,7 +2,7 @@
   "name": "@openterminal/plugin-tastytrade",
   "version": "0.1.0",
   "private": true,
-  "description": "tastytrade OpenTerminal plugin: your own OAuth credentials, a connection check, and live quotes, Price Bars and option chains with greeks over tastytrade's DXLink stream. Not enabled by default.",
+  "description": "tastytrade OpenTerminal plugin: your own OAuth credentials, a connection check, live quotes, Price Bars and option chains with greeks over tastytrade's DXLink stream, and a Broker reading your accounts' balances, positions and fills. Not enabled by default.",
   "license": "MIT",
   "type": "module",
   "openterminal": {

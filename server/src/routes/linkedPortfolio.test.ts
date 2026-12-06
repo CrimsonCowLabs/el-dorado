@@ -216,6 +216,17 @@ describe("a Linked Portfolio's Positions and balances", () => {
     expect(typeof bal.body.syncedAt).toBe("string");
   });
 
+  it("carry the Broker's mark price when it reports one (#206)", async () => {
+    const id = await link();
+    positions = [
+      { symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300, markPrice: 312.25 },
+      { symbol: "AAPL", instrumentType: "EQUITY", quantity: 1, averagePrice: 200, markPrice: Number.NaN },
+    ];
+    const res = await call("GET", `/api/portfolios/${id}/positions`);
+    expect(res.body[0]).toMatchObject({ symbol: "MSFT", avgCost: 300, markPrice: 312.25 });
+    expect(res.body[1]).not.toHaveProperty("markPrice");
+  });
+
   it("drop a Broker position that isn't usable", async () => {
     const id = await link();
     positions = [

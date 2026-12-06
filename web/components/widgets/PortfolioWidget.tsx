@@ -38,6 +38,8 @@ type SingleLegPosition = {
   avgCost: number;
   realizedPnl: number;
   multiplier: number;
+  /** A Linked Portfolio's Broker-reported mark (#206), when its Broker reports one. */
+  markPrice?: number;
 };
 // A Credit Spread's two Legs folded into one entry (issue #52, ADR-0004).
 // Deliberately has no `avgCost` — see issue #54 Part B: the totals reducer
@@ -242,12 +244,14 @@ export default function PortfolioWidget() {
     return rows.find((r) => r.strike === strike)?.lastPrice ?? null;
   }
 
+  // A live quote or chain price first, then the Broker's own mark for a Linked Portfolio (#206).
   function lastPriceFor(p: SingleLegPosition): number | null {
+    const mark = p.markPrice ?? null;
     if (p.instrumentType !== "OPTION") {
-      return quotesBySymbol.get(p.symbol)?.price ?? null;
+      return quotesBySymbol.get(p.symbol)?.price ?? mark;
     }
-    if (p.strike === null) return null;
-    return priceAtStrike(chainFor(p.symbol, p.expiration), p.optionType, p.strike);
+    if (p.strike === null) return mark;
+    return priceAtStrike(chainFor(p.symbol, p.expiration), p.optionType, p.strike) ?? mark;
   }
 
   // Shared by the per-row display (issue #54 Part A) and the totals reducer

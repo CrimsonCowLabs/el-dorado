@@ -64,6 +64,10 @@ export class TastytradeError extends Error {
  * @property {TastytradeEnvironment} environment
  * @property {() => boolean} configured Whether both the client secret and refresh token are set.
  * @property {(path: string) => Promise<any>} get An authenticated GET; resolves to the answer's `data`.
+ * @property {(path: string) => Promise<{ data: any; pagination: any }>} getPage An authenticated GET of
+ *   one page of a paged list; resolves to the answer's `data` and `pagination`.
+ * @property {() => Promise<string>} accessToken A currently valid access token, minted again a
+ *   minute before the last one's 15 minutes run out: what the account streamer sends.
  */
 
 /** @param {string} text */
@@ -208,12 +212,11 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
   }
 
   /** @param {string} path */
-  async function get(path) {
+  async function getBody(path) {
     for (let attempt = 0; ; attempt++) {
       const token = await accessToken();
       try {
-        const body = await call(path, { method: "GET", headers: { Authorization: `Bearer ${token}` } }, false);
-        return body.data;
+        return await call(path, { method: "GET", headers: { Authorization: `Bearer ${token}` } }, false);
       } catch (err) {
         // A token tastytrade no longer takes (revoked, or the clock drifted): mint one more.
         if (attempt === 0 && err instanceof TastytradeError && err.status === 401 && err.reason === "bad-credentials") {
@@ -231,6 +234,11 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
       const { clientSecret, refreshToken } = credentials();
       return Boolean(clientSecret && refreshToken);
     },
-    get,
+    get: async (path) => (await getBody(path)).data,
+    getPage: async (path) => {
+      const body = await getBody(path);
+      return { data: body.data, pagination: body.pagination };
+    },
+    accessToken,
   };
 }
