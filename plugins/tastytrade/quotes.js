@@ -91,7 +91,7 @@ function toQuote(symbol, latest, price) {
 
 /**
  * @param {{
- *   createStream: (onEvent: (event: import("./dxlink.js").DxEvent) => void) => import("./dxlink.js").DxLinkStream;
+ *   createStream: (onEvent: (event: import("./dxlink.js").DxEvent) => void) => Pick<import("./dxlink.js").DxLinkConsumer, "setSymbols" | "status" | "lastError" | "close">;
  *   waitMs?: number;
  *   idleMs?: number;
  *   maxSymbols?: number;

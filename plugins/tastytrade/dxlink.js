@@ -1,6 +1,8 @@
 // @ts-check
-// One DXLink session to tastytrade's quote feed (#204), kept to exactly the symbols the
-// quote source currently wants. The stream never decides what to subscribe to: it is told.
+// One DXLink session to tastytrade's quote feed (#204, #205), kept to exactly the
+// subscriptions its consumers currently want: the quote source's Quote/Trade/Summary, the
+// Price Bar source's Candles and the option chain source's Quote/Greeks, all on one FEED
+// channel. The stream never decides what to subscribe to: it is told.
 //
 // Protocol (docs/research/tastytrade-api.md): open the `dxlink-url` from an API quote token;
 // send SETUP; on AUTH_STATE UNAUTHORIZED send AUTH with the token; on AUTHORIZED open a FEED
@@ -29,8 +31,24 @@ export const EVENT_FIELDS = /** @type {const} */ ({
   Quote: ["eventType", "eventSymbol", "bidPrice", "askPrice", "bidSize", "askSize"],
   Trade: ["eventType", "eventSymbol", "price", "dayVolume", "time"],
   Summary: ["eventType", "eventSymbol", "dayOpenPrice", "dayHighPrice", "dayLowPrice", "prevDayClosePrice"],
+  Candle: ["eventType", "eventSymbol", "eventFlags", "time", "open", "high", "low", "close", "volume"],
+  Greeks: ["eventType", "eventSymbol", "volatility", "delta", "gamma", "theta", "vega"],
 });
-const EVENT_TYPES = /** @type {Array<keyof typeof EVENT_FIELDS>} */ (Object.keys(EVENT_FIELDS));
+/** The event types a quote is made of. */
+const QUOTE_EVENT_TYPES = /** @type {const} */ (["Quote", "Trade", "Summary"]);
+
+/**
+ * dxFeed's snapshot flags on indexed events such as Candle (`eventFlags`): a snapshot starts
+ * with SNAPSHOT_BEGIN and ends with SNAPSHOT_END, or SNAPSHOT_SNIP when the history was cut
+ * short; REMOVE_EVENT marks an event (a candle) that no longer exists.
+ */
+export const EVENT_FLAGS = /** @type {const} */ ({ TX_PENDING: 0x01, REMOVE_EVENT: 0x02, SNAPSHOT_BEGIN: 0x04, SNAPSHOT_END: 0x08, SNAPSHOT_SNIP: 0x10 });
+
+/**
+ * One DXLink subscription: an event type for a DXLink symbol, and for a Candle the start of
+ * its history (`fromTime`, epoch milliseconds).
+ * @typedef {{ type: string; symbol: string; fromTime?: number }} Subscription
+ */
 
 /**
  * One market event: its type, its DXLink symbol and the fields asked for (a missing or NaN
@@ -62,7 +80,10 @@ const EVENT_TYPES = /** @type {Array<keyof typeof EVENT_FIELDS>} */ (Object.keys
 
 /**
  * @typedef {object} DxLinkStream
- * @property {(symbols: Iterable<string>) => void} setSymbols The DXLink symbols to stream, all of them; none closes the session.
+ * @property {(symbols: Iterable<string>) => void} setSymbols The DXLink symbols to stream quotes for, all of them (the "quotes" group).
+ * @property {(group: string, subscriptions: Iterable<Subscription>) => void} setSubscriptions
+ *   Everything one consumer (`group`) wants, all of it. The session streams the union of every
+ *   group's, and closes when that is empty.
  * @property {() => StreamPhase} status
  * @property {() => unknown} lastError Why the last attempt to connect failed, if it did.
  * @property {() => void} close Stops for good.
@@ -112,10 +133,17 @@ export function parseFeedData(data, fieldsByType) {
   return events;
 }
 
-/** @param {Iterable<string>} symbols */
-function subscriptions(symbols) {
-  return [...symbols].flatMap((symbol) => EVENT_TYPES.map((type) => ({ type, symbol })));
+/**
+ * The subscriptions that make up quotes for these DXLink symbols.
+ * @param {Iterable<string>} symbols
+ * @returns {Subscription[]}
+ */
+export function quoteSubscriptions(symbols) {
+  return [...symbols].flatMap((symbol) => QUOTE_EVENT_TYPES.map((type) => ({ type, symbol })));
 }
+
+/** @param {Subscription} s */
+const subscriptionKey = (s) => `${s.type}\u0000${s.symbol}\u0000${s.fromTime ?? ""}`;
 
 /**
  * @param {{
@@ -128,10 +156,12 @@ function subscriptions(symbols) {
  * @returns {DxLinkStream}
  */
 export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () => {}, now = Date.now }) {
-  /** @type {Set<string>} */
-  let wanted = new Set();
-  /** What the current FEED channel is subscribed to. */
-  const subscribed = new Set();
+  /** @type {Map<string, Map<string, Subscription>>} each consumer group's subscriptions, by key */
+  const groups = new Map();
+  /** @type {Map<string, Subscription>} the union of every group's, by key */
+  let wanted = new Map();
+  /** @type {Map<string, Subscription>} what the current FEED channel is subscribed to, by key */
+  const subscribed = new Map();
   /** @type {StreamPhase} */
   let phase = "idle";
   /** @type {unknown} */
@@ -199,18 +229,21 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
 
   /** @param {boolean} reset */
   function sendSubscriptions(reset) {
-    const add = [...wanted].filter((s) => !subscribed.has(s));
-    const remove = reset ? [] : [...subscribed].filter((s) => !wanted.has(s));
-    for (const s of add) subscribed.add(s);
-    for (const s of remove) subscribed.delete(s);
+    const add = [...wanted].filter(([key]) => !subscribed.has(key));
+    const remove = reset ? [] : [...subscribed].filter(([key]) => !wanted.has(key));
+    for (const [key, s] of add) subscribed.set(key, s);
+    for (const [key] of remove) subscribed.delete(key);
+    const added = add.map(([, s]) => s);
+    // A removal names only the type and symbol, as DXLink's FEED_SUBSCRIPTION does.
+    const removed = remove.map(([, s]) => ({ type: s.type, symbol: s.symbol }));
     if (reset) {
-      send({ type: "FEED_SUBSCRIPTION", channel: FEED_CHANNEL, reset: true, add: subscriptions(add) });
+      send({ type: "FEED_SUBSCRIPTION", channel: FEED_CHANNEL, reset: true, add: added });
     } else if (add.length > 0 || remove.length > 0) {
       send({
         type: "FEED_SUBSCRIPTION",
         channel: FEED_CHANNEL,
-        ...(add.length > 0 ? { add: subscriptions(add) } : {}),
-        ...(remove.length > 0 ? { remove: subscriptions(remove) } : {}),
+        ...(remove.length > 0 ? { remove: removed } : {}),
+        ...(add.length > 0 ? { add: added } : {}),
       });
     }
   }
@@ -355,25 +388,84 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
     if (phase !== "closed" && wanted.size > 0) void connect();
   }
 
-  return {
-    setSymbols(symbols) {
-      wanted = new Set(symbols);
-      if (phase === "closed") return;
-      if (wanted.size === 0) {
-        if (phase !== "idle") {
-          teardown();
-          phase = "idle";
-        }
-        return;
+  /**
+   * @param {string} group
+   * @param {Iterable<Subscription>} subs
+   */
+  function setSubscriptions(group, subs) {
+    /** @type {Map<string, Subscription>} */
+    const mine = new Map([...subs].map((s) => [subscriptionKey(s), { ...s }]));
+    if (mine.size > 0) groups.set(group, mine);
+    else groups.delete(group);
+    wanted = new Map([...groups.values()].flatMap((g) => [...g]));
+    if (phase === "closed") return;
+    if (wanted.size === 0) {
+      if (phase !== "idle") {
+        teardown();
+        phase = "idle";
       }
-      if (phase === "ready") sendSubscriptions(false);
-      else if (phase === "idle") void connect();
-    },
+      return;
+    }
+    if (phase === "ready") sendSubscriptions(false);
+    else if (phase === "idle") void connect();
+  }
+
+  return {
+    setSymbols: (symbols) => setSubscriptions("quotes", quoteSubscriptions(symbols)),
+    setSubscriptions,
     status: () => phase,
     lastError: () => error,
     close() {
       phase = "closed";
       teardown();
     },
+  };
+}
+
+/**
+ * One consumer's part of a shared DXLink stream: its own subscriptions, and every event the
+ * session delivers (a consumer ignores those it didn't ask for).
+ * @typedef {object} DxLinkConsumer
+ * @property {(symbols: Iterable<string>) => void} setSymbols The DXLink symbols this consumer wants quotes for.
+ * @property {(subscriptions: Iterable<Subscription>) => void} setSubscriptions Everything this consumer wants, all of it.
+ * @property {() => StreamPhase} status
+ * @property {() => unknown} lastError
+ * @property {() => void} close Releases this consumer's subscriptions; the others' stay.
+ */
+
+/**
+ * Shares one DXLink stream between several consumers (the quote, Price Bar and option chain
+ * sources), so the plugin holds one session of tastytrade's 5, not one per data kind.
+ * @param {(onEvent: (event: DxEvent) => void) => DxLinkStream} create
+ */
+export function shareDxLinkStream(create) {
+  /** @type {Set<(event: DxEvent) => void>} */
+  const listeners = new Set();
+  const stream = create((event) => {
+    for (const listener of listeners) listener(event);
+  });
+  let consumers = 0;
+  return {
+    /**
+     * @param {(event: DxEvent) => void} onEvent
+     * @returns {DxLinkConsumer}
+     */
+    consumer(onEvent) {
+      const group = `consumer-${++consumers}`;
+      listeners.add(onEvent);
+      /** @param {Iterable<Subscription>} subs */
+      const set = (subs) => stream.setSubscriptions(group, subs);
+      return {
+        setSymbols: (symbols) => set(quoteSubscriptions(symbols)),
+        setSubscriptions: set,
+        status: () => stream.status(),
+        lastError: () => stream.lastError(),
+        close() {
+          listeners.delete(onEvent);
+          set([]);
+        },
+      };
+    },
+    close: () => stream.close(),
   };
 }

@@ -38,7 +38,7 @@ describe("the tastytrade plugin", () => {
       ["sandbox_client_secret", "secret"],
       ["sandbox_refresh_token", "secret"],
     ]);
-    expect(Object.keys(registered.source)).toEqual(["quotes"]);
+    expect(Object.keys(registered.source)).toEqual(["quotes", "priceBars", "optionChains"]);
     expect(typeof registered.check).toBe("function");
   });
 
@@ -91,5 +91,110 @@ describe("the tastytrade plugin", () => {
       ok: true,
       message: 'Production: connected, 1 account; quotes stream in real time (DXLink level "api"). Sandbox: not set up.',
     });
+  });
+});
+
+describe("the tastytrade plugin's Price Bars and option chains", () => {
+  function plugin() {
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse("access-1"),
+      "GET /api-quote-tokens": () => quoteTokenResponse("quote-1"),
+      "GET /option-chains/SPY/nested": () =>
+        json(200, {
+          data: {
+            items: [
+              {
+                "underlying-symbol": "SPY",
+                "root-symbol": "SPY",
+                "option-chain-type": "Standard",
+                "shares-per-contract": 100,
+                expirations: [
+                  {
+                    "expiration-type": "Regular",
+                    "expiration-date": "2025-01-17",
+                    "days-to-expiration": 10,
+                    "settlement-type": "PM",
+                    strikes: [
+                      {
+                        "strike-price": "500.0",
+                        call: "SPY   250117C00500000",
+                        "call-streamer-symbol": ".SPY250117C500",
+                        put: "SPY   250117P00500000",
+                        "put-streamer-symbol": ".SPY250117P500",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          context: "/option-chains/SPY/nested",
+        }),
+    });
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const { api, registered } = fakeApi(PRODUCTION);
+    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+    return { fetch, sockets, source: registered.source };
+  }
+
+  it("serves Price Bars from DXLink Candles on the quotes' one session", async () => {
+    const { sockets, source } = plugin();
+    const quotes = source.quotes(["AAPL"]);
+    const bars = source.priceBars({ symbol: "AAPL", interval: "1d", from: 1_714_348_800 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    const ws = sockets[0];
+    ws.handshake();
+    expect(ws.sentOf("FEED_SUBSCRIPTION")[0].add).toContainEqual({ type: "Candle", symbol: "AAPL{=1d,tho=true}", fromTime: 1_714_348_800_000 });
+    ws.server({
+      type: "FEED_DATA",
+      channel: 1,
+      data: [
+        "Trade",
+        ["Trade", "AAPL", 210.5, 1000, 1714426405535],
+        "Candle",
+        // SNAPSHOT_BEGIN | SNAPSHOT_END: the whole snapshot in one candle, stamped midnight New York time.
+        ["Candle", "AAPL{=1d,tho=true}", 4 | 8, 1714363200000, 173.37, 176.03, 173.1, 173.5, 68169419],
+      ],
+    });
+    expect(await bars).toEqual([{ time: 1_714_348_800, open: 173.37, high: 176.03, low: 173.1, close: 173.5, volume: 68169419 }]);
+    expect(await quotes).toMatchObject([{ symbol: "AAPL", price: 210.5 }]);
+    expect(ws.sentOf("FEED_SUBSCRIPTION").at(-1)).toMatchObject({ remove: [{ type: "Candle", symbol: "AAPL{=1d,tho=true}" }] });
+  });
+
+  it("serves an option chain from the nested chain endpoint, with bid/ask and greeks from DXLink", async () => {
+    const { fetch, sockets, source } = plugin();
+    const pending = source.optionChains({ symbol: "SPY" });
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = sockets[0];
+    ws.handshake();
+    // The underlying's price (through the quote source) picks the strikes to stream.
+    ws.server({ type: "FEED_DATA", channel: 1, data: ["Trade", ["Trade", "SPY", 501, 1000, 1714426405535]] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ws.sentOf("FEED_SUBSCRIPTION").at(-1).add).toEqual([
+      { type: "Quote", symbol: ".SPY250117C500" },
+      { type: "Greeks", symbol: ".SPY250117C500" },
+      { type: "Quote", symbol: ".SPY250117P500" },
+      { type: "Greeks", symbol: ".SPY250117P500" },
+    ]);
+    ws.server({
+      type: "FEED_DATA",
+      channel: 1,
+      data: [
+        "Quote",
+        ["Quote", ".SPY250117C500", 5.1, 5.2, 10, 12, "Quote", ".SPY250117P500", 4.2, 4.3, 8, 9],
+        "Greeks",
+        ["Greeks", ".SPY250117C500", 0.15, 0.55, 0.02, -0.21, 0.33, "Greeks", ".SPY250117P500", 0.16, -0.45, 0.02, -0.19, 0.32],
+      ],
+    });
+    expect(await pending).toEqual({
+      symbol: "SPY",
+      underlyingPrice: 501,
+      expirationDates: ["2025-01-17"],
+      expiration: "2025-01-17",
+      calls: [{ strike: 500, bid: 5.1, ask: 5.2, delta: 0.55, gamma: 0.02, theta: -0.21, vega: 0.33, impliedVolatility: 0.15 }],
+      puts: [{ strike: 500, bid: 4.2, ask: 4.3, delta: -0.45, gamma: 0.02, theta: -0.19, vega: 0.32, impliedVolatility: 0.16 }],
+    });
+    expect(fetch.calls.map((c) => new URL(c.url).pathname)).toContain("/option-chains/SPY/nested");
   });
 });

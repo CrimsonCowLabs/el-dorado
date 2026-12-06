@@ -8,9 +8,9 @@ import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 
-// The tastytrade plugin (ADR-0011, #204), loaded through the real loader from its installed
+// The tastytrade plugin (ADR-0011, #204, #205), loaded through the real loader from its installed
 // package, the way the batteries-included image loads it: switched off, with no credentials.
-// Its own tests (plugins/tastytrade) cover OAuth, DXLink and quotes against fixtures.
+// Its own tests (plugins/tastytrade) cover OAuth, DXLink, quotes, Price Bars and option chains against fixtures.
 const here = dirname(fileURLToPath(import.meta.url));
 const NAME = "@openterminal/plugin-tastytrade";
 
@@ -20,7 +20,7 @@ describe("the tastytrade plugin", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads switched off, with its secret Settings, a quote source and a connection check", async () => {
+  it("loads switched off, with its secret Settings, a quote, Price Bar and option chain source and a connection check", async () => {
     const values = new Map<string, string>();
     setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
     const marketDataSources = createMarketDataSourceRegistry();
@@ -44,7 +44,8 @@ describe("the tastytrade plugin", () => {
       ["sandbox_refresh_token", "secret"],
     ]);
     expect(marketDataSources.sources("quotes").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
-    expect(marketDataSources.sources("priceBars").sources).toEqual([]);
+    expect(marketDataSources.sources("priceBars").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
+    expect(marketDataSources.sources("optionChains").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
 
     // With nothing set, the check says what to set and calls nobody.
     const fetch = vi.fn();

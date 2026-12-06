@@ -8,13 +8,18 @@
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
 //     tokens minted from them, stay on the API server.
 //   - a connection check (Plugin API 1.2.0, #204), shown in Settings › Plugins.
-//   - a quote Market Data Source backed by tastytrade's DXLink stream, always from production,
-//     because the sandbox has no usable market data. It subscribes only to symbols the core has
-//     asked for, and drops them once nobody asks (see quotes.js).
+//   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
+//     session from production, because the sandbox has no usable market data: quotes from
+//     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, #205)
+//     and option chains from the nested option-chain endpoint with Quote and Greeks events
+//     (options.js, #205). Each subscribes only to what the core has asked for, and drops it
+//     once nobody asks.
 //
-// Price Bars and option chains (#205) and the Broker (#206, #207) come later.
+// The Broker (#206, #207) comes later.
+import { createPriceBarSource } from "./candles.js";
 import { checkConnection } from "./connectionCheck.js";
-import { createDxLinkStream } from "./dxlink.js";
+import { createDxLinkStream, shareDxLinkStream } from "./dxlink.js";
+import { createOptionChainSource } from "./options.js";
 import { fetchQuoteToken } from "./quoteToken.js";
 import { createQuoteSource } from "./quotes.js";
 import { createTastytradeApi } from "./tastytradeApi.js";
@@ -84,10 +89,22 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
 
     api.registerConnectionCheck(() => checkConnection({ production, sandbox }));
 
-    const quotes = createQuoteSource({
-      createStream: (onEvent) => createDxLinkStream({ quoteToken: () => fetchQuoteToken(production), WebSocket, onEvent, log }),
+    // One DXLink session for every data kind: tastytrade allows 5 per set of credentials.
+    const feed = shareDxLinkStream((onEvent) =>
+      createDxLinkStream({ quoteToken: () => fetchQuoteToken(production), WebSocket, onEvent, log })
+    );
+    const quotes = createQuoteSource({ createStream: (onEvent) => feed.consumer(onEvent) });
+    const bars = createPriceBarSource({ createStream: (onEvent) => feed.consumer(onEvent) });
+    const chains = createOptionChainSource({
+      api: production,
+      createStream: (onEvent) => feed.consumer(onEvent),
+      underlyingPrice: async (symbol) => (await quotes.quotes([symbol]))[0]?.price ?? null,
     });
-    api.registerMarketDataSource({ quotes: (symbols) => quotes.quotes(symbols) });
+    api.registerMarketDataSource({
+      quotes: (symbols) => quotes.quotes(symbols),
+      priceBars: (request) => bars.priceBars(request),
+      optionChains: (request) => chains.optionChains(request),
+    });
   };
 }
 

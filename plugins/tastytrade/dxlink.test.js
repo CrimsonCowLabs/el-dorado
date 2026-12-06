@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FEED_CHANNEL, QUOTE_TOKEN_RENEW_MS, createDxLinkStream } from "./dxlink.js";
+import { FEED_CHANNEL, QUOTE_TOKEN_RENEW_MS, createDxLinkStream, shareDxLinkStream } from "./dxlink.js";
 import { fakeWebSocketClass } from "./testing/fakeTastytrade.js";
 
 function setup({ quoteToken } = {}) {
@@ -204,5 +204,65 @@ describe("the DXLink stream", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(sockets).toHaveLength(1);
     expect(sockets[0].readyState).toBe(3);
+  });
+
+  it("asks for Candle and Greeks fields too, and parses a Candle with its snapshot flags", async () => {
+    const { stream, sockets, events } = setup();
+    stream.setSubscriptions("bars", [{ type: "Candle", symbol: "AAPL{=5m,tho=true}", fromTime: 1_714_400_000_000 }]);
+    await settle();
+    const ws = sockets[0];
+    ws.handshake();
+    const setupMessage = ws.sentOf("FEED_SETUP")[0];
+    expect(setupMessage.acceptEventFields.Candle).toEqual(["eventType", "eventSymbol", "eventFlags", "time", "open", "high", "low", "close", "volume"]);
+    expect(setupMessage.acceptEventFields.Greeks).toEqual(["eventType", "eventSymbol", "volatility", "delta", "gamma", "theta", "vega"]);
+    expect(ws.sentOf("FEED_SUBSCRIPTION")[0].add).toEqual([{ type: "Candle", symbol: "AAPL{=5m,tho=true}", fromTime: 1_714_400_000_000 }]);
+    ws.server({
+      type: "FEED_DATA",
+      channel: FEED_CHANNEL,
+      data: ["Candle", ["Candle", "AAPL{=5m,tho=true}", 12, 1714426200000, 210, 211, 209.5, 210.5, 12000]],
+    });
+    expect(events).toEqual([
+      { type: "Candle", symbol: "AAPL{=5m,tho=true}", eventFlags: 12, time: 1714426200000, open: 210, high: 211, low: 209.5, close: 210.5, volume: 12000 },
+    ]);
+  });
+
+  it("subscribes the union of what every consumer wants, and releases only one consumer's part", async () => {
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const quoteToken = async () => ({ token: "q", url: "wss://dxlink.test/realtime", level: "api", delayed: false });
+    const feed = shareDxLinkStream((onEvent) => createDxLinkStream({ quoteToken, WebSocket, onEvent, log: () => {} }));
+    const seenByQuotes = [];
+    const seenByOptions = [];
+    const quotes = feed.consumer((e) => seenByQuotes.push(e));
+    const options = feed.consumer((e) => seenByOptions.push(e));
+    quotes.setSymbols(["SPY"]);
+    options.setSubscriptions([
+      { type: "Quote", symbol: "SPY" },
+      { type: "Greeks", symbol: ".SPY250117C500" },
+    ]);
+    await settle();
+    expect(sockets).toHaveLength(1);
+    const ws = sockets[0];
+    ws.handshake();
+    expect(ws.sentOf("FEED_SUBSCRIPTION")[0].add).toEqual([
+      { type: "Quote", symbol: "SPY" },
+      { type: "Trade", symbol: "SPY" },
+      { type: "Summary", symbol: "SPY" },
+      { type: "Greeks", symbol: ".SPY250117C500" },
+    ]);
+    ws.server({ type: "FEED_DATA", channel: FEED_CHANNEL, data: ["Quote", ["Quote", "SPY", 500, 500.1, 1, 1]] });
+    expect(seenByQuotes).toHaveLength(1);
+    expect(seenByOptions).toHaveLength(1);
+
+    // SPY's Quote is still wanted by the quote consumer, so only the Greeks go.
+    options.close();
+    expect(ws.sentOf("FEED_SUBSCRIPTION").at(-1)).toEqual({
+      type: "FEED_SUBSCRIPTION",
+      channel: FEED_CHANNEL,
+      remove: [{ type: "Greeks", symbol: ".SPY250117C500" }],
+    });
+    ws.server({ type: "FEED_DATA", channel: FEED_CHANNEL, data: ["Quote", ["Quote", "SPY", 500, 500.1, 1, 1]] });
+    expect(seenByOptions).toHaveLength(1);
+    quotes.setSymbols([]);
+    expect(ws.readyState).toBe(3);
   });
 });
