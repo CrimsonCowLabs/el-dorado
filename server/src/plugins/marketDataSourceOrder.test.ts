@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MarketDataSource } from "@openterminal/plugin-api";
 import { setMarketDataSourceOrder, setPluginEnabled, setSettingsStore } from "../config.js";
-import { createMarketDataSourceRegistry } from "./marketDataSources.js";
+import { createMarketDataSourceRegistry, optionChainFromSources } from "./marketDataSources.js";
 
 // The order of Market Data Sources set in Settings › Plugins (ADR-0011, #195): a stored Setting
 // per data kind, read by the registry on every call, with the `plugins` config order (the order
@@ -85,5 +85,35 @@ describe("the order of Market Data Sources", () => {
     expect(names(r.quoteSources())).toEqual(["plugin:a", "plugin:b", "plugin:c"]);
     values.set("marketData.quotes.order", JSON.stringify({ c: 1 }));
     expect(names(r.quoteSources())).toEqual(["plugin:a", "plugin:b", "plugin:c"]);
+  });
+});
+
+describe("an option chain cached under one order", () => {
+  const chain = (strike: number) => async () => ({
+    symbol: "X",
+    expiration: "2030-01-18",
+    expirationDates: ["2030-01-18"],
+    underlyingPrice: 100,
+    calls: [{ strike }],
+    puts: [],
+  });
+
+  it("isn't served once the order changes, and the new first source is asked", async () => {
+    const a = { name: "plugin:a", optionChains: vi.fn(chain(100)) };
+    const b = { name: "plugin:b", optionChains: vi.fn(chain(105)) };
+    const request = { symbol: "ORDERTEST1", expiry: "2030-01-18" };
+    expect((await optionChainFromSources([a, b], request))?.calls[0].strike).toBe(100);
+    expect((await optionChainFromSources([b, a], request))?.calls[0].strike).toBe(105);
+    expect(b.optionChains).toHaveBeenCalledTimes(1);
+  });
+
+  it("is reused while the order stays the same, so a failing first source doesn't hold it up", async () => {
+    const a = { name: "plugin:a", optionChains: vi.fn(async () => Promise.reject(new Error("down"))) };
+    const b = { name: "plugin:b", optionChains: vi.fn(chain(105)) };
+    const request = { symbol: "ORDERTEST2", expiry: "2030-01-18" };
+    await optionChainFromSources([a, b], request);
+    expect((await optionChainFromSources([a, b], request))?.calls[0].strike).toBe(105);
+    expect(a.optionChains).toHaveBeenCalledTimes(1);
+    expect(b.optionChains).toHaveBeenCalledTimes(1);
   });
 });

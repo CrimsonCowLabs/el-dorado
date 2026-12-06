@@ -12,6 +12,8 @@ type Props = {
   kinds: MarketDataKindView[];
   draft: MarketDataOrderDraft;
   onMove: (kind: MarketDataKindView, id: string, delta: -1 | 1) => void;
+  /** Takes a kind with a saved order back to the plugins config order. */
+  onReset: (kind: MarketDataKindView) => void;
 };
 
 /**
@@ -19,9 +21,9 @@ type Props = {
  * a Plugin serves, its sources first choice first, each with up and down buttons. A switched-
  * off source keeps its place but isn't asked. It shares the modal's one Save, and the server
  * follows a saved order from its next request. With no stored order the plugins config order
- * applies. Nothing shows when no Plugin serves market data.
+ * applies, and a saved one can be taken back to it. Nothing shows when no Plugin serves market data.
  */
-export default function MarketDataSourceOrder({ kinds, draft, onMove }: Props) {
+export default function MarketDataSourceOrder({ kinds, draft, onMove, onReset }: Props) {
   if (kinds.length === 0) return null;
   return (
     <section className="mt-4" aria-labelledby="settings-market-data-title">
@@ -38,7 +40,14 @@ export default function MarketDataSourceOrder({ kinds, draft, onMove }: Props) {
                 <h3 id={headingId} className="amber">
                   {describeMarketDataKind(kind.kind)}
                 </h3>
-                <span className="dim">{describeMarketDataOrder(kind)}</span>
+                <span className="flex items-center gap-2">
+                  <span className="dim">{describeMarketDataOrder(kind, draft)}</span>
+                  {kind.order === "stored" && draft[kind.kind] !== null && (
+                    <button type="button" className="term-btn" onClick={() => onReset(kind)}>
+                      Use config order
+                    </button>
+                  )}
+                </span>
               </div>
               <ol className="flex flex-col gap-1 pl-3" aria-labelledby={headingId}>
                 {sources.map((source, i) => (

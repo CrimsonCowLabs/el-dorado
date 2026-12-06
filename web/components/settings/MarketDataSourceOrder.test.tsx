@@ -14,7 +14,7 @@ const kinds: MarketDataKindView[] = [
 ];
 
 const render = (list: MarketDataKindView[], draft: MarketDataOrderDraft = {}) =>
-  renderToStaticMarkup(<MarketDataSourceOrder kinds={list} draft={draft} onMove={() => {}} />);
+  renderToStaticMarkup(<MarketDataSourceOrder kinds={list} draft={draft} onMove={() => {}} onReset={() => {}} />);
 
 /** The data-source ids listed under one kind, in order. */
 const listed = (html: string, kind: string) => {
@@ -43,6 +43,15 @@ describe("MarketDataSourceOrder", () => {
     expect(html).toMatch(/aria-label="Move @acme\/plugin-a up for Quotes" disabled/);
     expect(html).not.toMatch(/aria-label="Move @acme\/plugin-a down for Quotes" disabled/);
     expect(html).toMatch(/aria-label="Move @acme\/plugin-b down for Quotes" disabled/);
+  });
+
+  it("offers to go back to the plugins config order only for a saved order", () => {
+    const html = render(kinds);
+    expect(html.split('data-market-data-kind="optionChains"')[1]).toContain("Use config order");
+    expect(html.split('data-market-data-kind="optionChains"')[0]).not.toContain("Use config order");
+    const reset = render(kinds, { optionChains: null });
+    expect(reset).not.toContain("Use config order");
+    expect(reset).toContain("plugins config order on save");
   });
 
   it("shows nothing when no Plugin serves market data", () => {

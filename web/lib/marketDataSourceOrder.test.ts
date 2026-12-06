@@ -4,6 +4,7 @@ import {
   describeMarketDataKind,
   describeMarketDataOrder,
   moveMarketDataSource,
+  resetMarketDataOrder,
   sourcesInForm,
   type MarketDataKindView,
 } from "./marketDataSourceOrder";
@@ -52,6 +53,12 @@ describe("buildMarketDataOrderUpdate", () => {
   it("ignores a draft for a kind no longer listed", () => {
     expect(buildMarketDataOrderUpdate([priceBars], { quotes: ["b", "a"] })).toEqual({});
   });
+
+  it("sends null to take a saved order back to the plugins config order, and nothing when none is saved", () => {
+    const draft = resetMarketDataOrder(quotes, resetMarketDataOrder(priceBars, {}));
+    expect(draft).toEqual({ quotes: null, priceBars: null });
+    expect(buildMarketDataOrderUpdate([quotes, priceBars], draft)).toEqual({ priceBars: null });
+  });
 });
 
 describe("describing the order", () => {
@@ -61,5 +68,7 @@ describe("describing the order", () => {
     expect(describeMarketDataKind("optionChains")).toBe("Option chains");
     expect(describeMarketDataOrder(quotes)).toBe("plugins config order");
     expect(describeMarketDataOrder(priceBars)).toBe("saved");
+    expect(describeMarketDataOrder(priceBars, { priceBars: null })).toBe("plugins config order on save");
+    expect(describeMarketDataOrder(quotes, { quotes: ["b", "a", "c"] })).toBe("unsaved");
   });
 });

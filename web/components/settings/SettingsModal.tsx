@@ -14,8 +14,8 @@ import {
   MARKET_DATA_SOURCES_PATH,
   MARKET_DATA_SOURCES_QUERY_KEY,
   moveMarketDataSource,
+  resetMarketDataOrder,
   type MarketDataOrderDraft,
-  type MarketDataOrderUpdate,
   type MarketDataSourcesResponse,
 } from "../../lib/marketDataSourceOrder";
 import { useConnectionTest } from "../../lib/useConnectionTest";
@@ -97,7 +97,7 @@ export default function SettingsModal() {
     mutationFn: async (changes: {
       settings: Record<string, string | null>;
       plugins: PluginsUpdate;
-      marketData: MarketDataOrderUpdate;
+      marketData: MarketDataOrderDraft;
     }) => {
       // Up to three requests, one after the other. Each one saves all or nothing, and each response
       // refreshes its own section, so after a failure Save retries only what is still unsaved.
@@ -220,6 +220,7 @@ export default function SettingsModal() {
                 kinds={marketData.data.kinds}
                 draft={marketDataDraft}
                 onMove={(kind, id, delta) => setMarketDataDraft((d) => moveMarketDataSource(kind, d, id, delta))}
+                onReset={(kind) => setMarketDataDraft((d) => resetMarketDataOrder(kind, d))}
               />
             )}
           </div>

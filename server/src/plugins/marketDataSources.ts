@@ -57,7 +57,7 @@ export interface OptionChainSource {
 }
 
 /** One kind's sources as Settings › Plugins lists them (#195). */
-export interface MarketDataSourceOrder {
+export interface MarketDataKindSources {
   /** `stored` when the user saved an order for the kind, else `default` (the plugins config order). */
   order: "stored" | "default";
   /** Every registered source that serves the kind, switched on or off, first choice first. */
@@ -67,7 +67,7 @@ export interface MarketDataSourceOrder {
 export interface MarketDataSourceRegistry {
   register(entry: RegisteredMarketDataSource): void;
   /** Every registered source of one kind, switched on or off, in the order they're asked. */
-  sources(kind: MarketDataKind): MarketDataSourceOrder;
+  sources(kind: MarketDataKind): MarketDataKindSources;
   /** Every switched-on plugin's quote source, first choice first. */
   quoteSources(): QuoteSource[];
   /** Every switched-on plugin's Price Bar source, first choice first. */
@@ -84,11 +84,6 @@ export interface MarketDataSourceRegistry {
 /** A plugin's source's name in the provider health stats and in its quotes' `source`. */
 export function marketDataSourceName(pluginId: string): string {
   return `plugin:${pluginId}`;
-}
-
-export interface MarketDataSourceRegistryOptions {
-  /** A kind's stored order (Plugin ids), or undefined for none. Defaults to the stored Setting. */
-  storedOrder?: (kind: MarketDataKind) => readonly string[] | undefined;
 }
 
 /**
@@ -109,38 +104,37 @@ function ordered<T extends { pluginId: string }>(entries: readonly T[], storedOr
     .map(({ entry }) => entry);
 }
 
-export function createMarketDataSourceRegistry({
-  storedOrder = getMarketDataSourceOrder,
-}: MarketDataSourceRegistryOptions = {}): MarketDataSourceRegistry {
+export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
   const entries: RegisteredMarketDataSource[] = [];
-  /** The entries serving one kind, switched on or off, first choice first. */
-  const serving = (kind: MarketDataKind) =>
+  /** The entries serving one kind, switched on or off, first choice first by its stored order. */
+  const serving = (kind: MarketDataKind, storedOrder: readonly string[] | undefined) =>
     ordered(
       entries.filter((e) => e.source[kind] !== undefined),
-      storedOrder(kind)
+      storedOrder
     );
   return {
     register(entry) {
       entries.push(entry);
     },
     sources(kind) {
+      const storedOrder = getMarketDataSourceOrder(kind);
       return {
-        order: storedOrder(kind) ? "stored" : "default",
-        sources: serving(kind).map(({ pluginId, enabled }) => ({ pluginId, enabled: enabled() })),
+        order: storedOrder ? "stored" : "default",
+        sources: serving(kind, storedOrder).map(({ pluginId, enabled }) => ({ pluginId, enabled: enabled() })),
       };
     },
     quoteSources() {
-      return serving("quotes").flatMap(({ pluginId, enabled, source }) =>
+      return serving("quotes", getMarketDataSourceOrder("quotes")).flatMap(({ pluginId, enabled, source }) =>
         source.quotes && enabled() ? [{ name: marketDataSourceName(pluginId), quotes: source.quotes }] : []
       );
     },
     priceBarSources() {
-      return serving("priceBars").flatMap(({ pluginId, enabled, source }) =>
+      return serving("priceBars", getMarketDataSourceOrder("priceBars")).flatMap(({ pluginId, enabled, source }) =>
         source.priceBars && enabled() ? [{ name: marketDataSourceName(pluginId), priceBars: source.priceBars }] : []
       );
     },
     optionChainSources() {
-      return serving("optionChains").flatMap(({ pluginId, enabled, source }) =>
+      return serving("optionChains", getMarketDataSourceOrder("optionChains")).flatMap(({ pluginId, enabled, source }) =>
         source.optionChains && enabled()
           ? [{ name: marketDataSourceName(pluginId), optionChains: source.optionChains }]
           : []
@@ -381,9 +375,10 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
  * recorded in the provider health stats under the source's name. A source that throws or
  * times out, answers null, answers a different expiration than the one asked for, or a chain
  * with no contract that has a finite strike, is skipped. An answer is reused for
- * OPTION_CHAIN_SOURCE_TTL_MS under a key naming its source, so a switched-off plugin's cached
- * chain is never consulted; any source's fresh cached chain is served before any source is
- * asked, so a source that keeps failing doesn't hold up a cached one. The rows' greeks are
+ * OPTION_CHAIN_SOURCE_TTL_MS under a key naming the sources asked, in order, so a chain cached
+ * before a plugin was switched off, or before the sources were reordered in Settings › Plugins
+ * (#195), is never served; while they stay the same the cached chain is served before any
+ * source is asked, so a source that keeps failing doesn't hold it up. The rows' greeks are
  * passed through as given; the caller works out any missing delta.
  */
 export async function optionChainFromSources(
@@ -391,13 +386,11 @@ export async function optionChainFromSources(
   request: MarketDataOptionChainRequest,
   { timeoutMs = MARKET_DATA_SOURCE_TIMEOUT_MS }: { timeoutMs?: number } = {}
 ): Promise<NasdaqChain | null> {
-  const keyFor = (source: OptionChainSource) => `option-chain:${source.name}:${request.symbol}:${request.expiry ?? ""}`;
+  if (sources.length === 0) return null;
+  const key = `option-chain:${sources.map((s) => s.name).join(",")}:${request.symbol}:${request.expiry ?? ""}`;
+  const hit = cacheGet<NasdaqChain>(key);
+  if (hit) return hit;
   for (const source of sources) {
-    const hit = cacheGet<NasdaqChain>(keyFor(source));
-    if (hit) return hit;
-  }
-  for (const source of sources) {
-    const key = keyFor(source);
     let chain: NasdaqChain | null;
     try {
       chain = await tracked(source.name, async () => {
