@@ -1,12 +1,13 @@
 // The order ticket's form logic (ADR-0011, #199), kept free of React. The ticket places a
-// single-leg equity or option order against one Linked Portfolio, through the server's order
-// path (server/src/orders.ts), which does every safety check itself; what's here only shapes
+// single-leg equity or option order, or a multi-leg option order at a net debit or credit
+// (#201), against one Linked Portfolio, through the server's order path
+// (server/src/orders.ts), which does every safety check itself; what's here only shapes
 // the order, offers what the Broker declared it can carry, and keeps Place disabled until the
 // order on screen is the one last previewed and that preview is still fresh.
 import type { OrderEnvironment, Portfolio, PortfolioLink } from "./linkedPortfolio";
 import type { SettingView } from "./settingsForm";
 
-import type { BrokerInstrumentType, BrokerLimits, BrokerOrderType, BrokerTimeInForce } from "@openterminal/plugin-api";
+import { BROKER_MAX_LEGS, type BrokerInstrumentType, type BrokerLimits, type BrokerOrderType, type BrokerTimeInForce } from "@openterminal/plugin-api";
 
 export type OrderType = BrokerOrderType;
 export type TimeInForce = BrokerTimeInForce;
@@ -57,13 +58,17 @@ export type OrderLeg = {
   expiration?: string;
 };
 
-/** A single-leg order, as the order routes take it. */
+/**
+ * An order, as the order routes take it: one Leg, or 2 to the Broker's maxLegs option Legs at
+ * one net limit price with its `priceEffect`, a debit or a credit (#201).
+ */
 export type TicketOrder = {
-  legs: [OrderLeg];
+  legs: OrderLeg[];
   type: OrderType;
   timeInForce: TimeInForce;
   limitPrice: number | null;
   stopPrice: number | null;
+  priceEffect?: "debit" | "credit";
 };
 
 /** The server's Order Preview of an order, with the Client Order ID it will be placed under. */
@@ -107,6 +112,68 @@ export function buildOrder(form: OrderTicketForm): { order: TicketOrder } | { er
     if (stopPrice === null) return { error: "Enter a stop price." };
   }
   return { order: { legs: [leg], type: form.type, timeInForce: form.timeInForce, limitPrice, stopPrice } };
+}
+
+/** One Leg of the multi-leg ticket (#201), as typed: an option on the ticket's underlying. */
+export type LegForm = { side: "BUY" | "SELL"; optionType: "CALL" | "PUT"; strike: string; expiration: string; quantity: string };
+
+/**
+ * The multi-leg ticket's fields (#201): Legs on one underlying, at one net limit price that is a
+ * debit or a credit. A multi-leg order is always a limit order.
+ */
+export type MultiLegForm = { symbol: string; legs: LegForm[]; limitPrice: string; priceEffect: "debit" | "credit"; timeInForce: TimeInForce };
+
+export const EMPTY_LEG: LegForm = { side: "BUY", optionType: "PUT", strike: "", expiration: "", quantity: "1" };
+
+/** Starts as a vertical: a sold Leg and a bought one. */
+export const EMPTY_MULTI_LEG_TICKET: MultiLegForm = {
+  symbol: "",
+  legs: [{ ...EMPTY_LEG, side: "SELL" }, EMPTY_LEG],
+  limitPrice: "",
+  priceEffect: "credit",
+  timeInForce: "day",
+};
+
+/** The most Legs one order may have at this Broker; the contract's maximum when it declared nothing we know. */
+export const maxLegsOf = (limits: BrokerLimits | undefined): number => limits?.maxLegs ?? BROKER_MAX_LEGS;
+
+/** Whether the Broker can carry a multi-leg order: more than one Leg, options, at a limit price. */
+export function multiLegOffered(limits: BrokerLimits | undefined): boolean {
+  const choices = offeredChoices(limits);
+  return maxLegsOf(limits) >= 2 && choices.instrumentTypes.includes("OPTION") && choices.orderTypes.includes("limit");
+}
+
+/** The form with one more Leg, or as it is when it already has the Broker's maximum. */
+export function addLeg(form: MultiLegForm, maxLegs: number): MultiLegForm {
+  return form.legs.length >= maxLegs ? form : { ...form, legs: [...form.legs, EMPTY_LEG] };
+}
+
+/** The form without Leg `index`, or as it is when it has only two Legs left. */
+export function removeLeg(form: MultiLegForm, index: number): MultiLegForm {
+  return form.legs.length <= 2 ? form : { ...form, legs: form.legs.filter((_, i) => i !== index) };
+}
+
+/** The multi-leg order the ticket's fields describe, or the first thing wrong with them. */
+export function buildMultiLegOrder(form: MultiLegForm, maxLegs: number): { order: TicketOrder } | { error: string } {
+  if (form.legs.length > maxLegs) return { error: `This Broker takes at most ${maxLegs} Legs in one order.` };
+  if (form.legs.length < 2) return { error: "A multi-leg order has at least 2 Legs." };
+  const symbol = form.symbol.trim().toUpperCase();
+  if (!symbol) return { error: "Enter a symbol." };
+  const legs: OrderLeg[] = [];
+  for (const [i, l] of form.legs.entries()) {
+    const quantity = positive(l.quantity);
+    if (quantity === null) return { error: `Leg ${i + 1}: enter a quantity more than 0.` };
+    if (!Number.isInteger(quantity)) return { error: `Leg ${i + 1}: options trade in whole contracts.` };
+    const strike = positive(l.strike);
+    if (strike === null) return { error: `Leg ${i + 1}: enter the option's strike.` };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(l.expiration)) return { error: `Leg ${i + 1}: enter the option's expiration (YYYY-MM-DD).` };
+    const same = legs.findIndex((o) => o.optionType === l.optionType && o.strike === strike && o.expiration === l.expiration);
+    if (same !== -1) return { error: `Legs ${same + 1} and ${i + 1} trade the same option.` };
+    legs.push({ instrumentType: "OPTION", symbol, side: l.side, quantity, optionType: l.optionType, strike, expiration: l.expiration });
+  }
+  const limitPrice = positive(form.limitPrice);
+  if (limitPrice === null) return { error: "Enter the net limit price." };
+  return { order: { legs, type: "limit", timeInForce: form.timeInForce, limitPrice, stopPrice: null, priceEffect: form.priceEffect } };
 }
 
 /**

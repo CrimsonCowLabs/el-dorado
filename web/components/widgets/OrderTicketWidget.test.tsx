@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import OrderTicketWidget from "./OrderTicketWidget";
+import { EMPTY_LEG, EMPTY_MULTI_LEG_TICKET } from "../../lib/orderTicket";
+import OrderTicketWidget, { MultiLegFields } from "./OrderTicketWidget";
 
 // The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 
@@ -68,5 +69,37 @@ describe("OrderTicketWidget", () => {
   it("points to linking an account when there's no Linked Portfolio", () => {
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("LINK ACCOUNT");
+  });
+
+  // Multi-leg orders (#201).
+  it("offers a multi-leg order only when the Broker declares it takes more than one option Leg", () => {
+    expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("MULTI-LEG");
+    answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { maxLegs: 1, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["limit"], timeInForce: ["day"] } }];
+    expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain("MULTI-LEG");
+  });
+});
+
+describe("MultiLegFields", () => {
+  const legs = (n: number) => Array.from({ length: n }, (_, i) => ({ ...EMPTY_LEG, strike: String(400 + i) }));
+  const render = (n: number, maxLegs: number) =>
+    renderToStaticMarkup(<MultiLegFields form={{ ...EMPTY_MULTI_LEG_TICKET, legs: legs(n) }} maxLegs={maxLegs} timeInForce={["day", "gtc"]} onChange={() => undefined} />);
+
+  it("shows each Leg with its side, option and contracts, and a net debit or credit price", () => {
+    const html = render(2, 4);
+    expect(html.match(/data-testid="order-leg"/g)).toHaveLength(2);
+    expect(html).toContain('placeholder="Contracts"');
+    expect(html).toContain('placeholder="Strike"');
+    expect(html).toContain(">Debit<");
+    expect(html).toContain(">Credit<");
+    expect(html).toContain('placeholder="Net price"');
+  });
+
+  it("adds Legs only up to the Broker's maximum, and removes them only down to two", () => {
+    expect(render(2, 4)).not.toContain('data-testid="remove-leg"');
+    expect(render(2, 4)).not.toMatch(/<button[^>]*data-testid="add-leg"[^>]*disabled/);
+    const full = render(3, 3);
+    expect(full.match(/data-testid="remove-leg"/g)).toHaveLength(3);
+    expect(full).toMatch(/<button[^>]*data-testid="add-leg"[^>]*disabled/);
+    expect(full).toContain("3 of at most 3 Legs");
   });
 });

@@ -287,6 +287,89 @@ describe("the safety checks, before anything reaches the Broker", () => {
   });
 });
 
+// Multi-leg orders (#201): 2 to maxLegs option Legs at one net debit or credit limit price,
+// previewed and placed as one order at the Broker.
+const putLeg = (side: "BUY" | "SELL", strike: number) => ({
+  instrumentType: "OPTION" as const,
+  symbol: "QQQ",
+  optionType: "PUT" as const,
+  strike,
+  expiration: "2027-01-15",
+  side,
+  quantity: 1,
+});
+const putSpread = (over: Partial<Omit<BrokerOrderRequest, "clientOrderId">> = {}) => ({
+  legs: [putLeg("SELL", 400), putLeg("BUY", 390)],
+  type: "limit" as const,
+  timeInForce: "day" as const,
+  limitPrice: 1.5,
+  priceEffect: "credit" as const,
+  ...over,
+});
+const ironCondor = () =>
+  putSpread({
+    legs: [putLeg("SELL", 400), putLeg("BUY", 390), { ...putLeg("SELL", 450), optionType: "CALL" as const }, { ...putLeg("BUY", 460), optionType: "CALL" as const }],
+    limitPrice: 2.1,
+  });
+
+describe("multi-leg orders", () => {
+  it("previews and places 2 to 4 option Legs as one order at the Broker, at a net price", async () => {
+    for (const order of [putSpread(), ironCondor()]) {
+      const { preview, placed } = await previewThenPlace(order);
+      expect(preview.preview.warnings).toEqual([]);
+      if (!placed.ok) throw new Error(placed.error);
+      expect(placed.order).toMatchObject({ status: "filled", legs: order.legs, limitPrice: order.limitPrice, priceEffect: "credit" });
+    }
+    expect(placeCalls).toBe(2);
+    expect(auditRows("order_place")).toHaveLength(2);
+    expect(orders.describeOrder(putSpread())).toBe("SELL 1 QQQ 2027-01-15 400 PUT / BUY 1 QQQ 2027-01-15 390 PUT limit 1.5 credit day");
+  });
+
+  it("imports the order's fills as Transactions sharing one spread_id", async () => {
+    const { placed } = await previewThenPlace(ironCondor());
+    if (!placed.ok) throw new Error(placed.error);
+    await fills.catchUpFills(registry, portfolioId, { now });
+    const txs = db.prepare("SELECT strike, side, spread_id FROM transactions WHERE portfolio_id = ? ORDER BY id").all(portfolioId) as Array<{
+      strike: number | null;
+      side: string;
+      spread_id: string | null;
+    }>;
+    const legs = txs.filter((t) => t.spread_id === `broker-order:${placed.order.id}`);
+    expect(legs.map((t) => [t.strike, t.side])).toEqual([
+      [400, "SELL"],
+      [390, "BUY"],
+      [450, "SELL"],
+      [460, "BUY"],
+    ]);
+    expect(auditRows("order_fill")).toHaveLength(4);
+  });
+
+  it("refuses more Legs than the Broker declares it supports", async () => {
+    const twoLegBroker = createBrokerRegistry();
+    twoLegBroker.register({ pluginId: "paper-broker", enabled: () => true, broker: { ...createPaperBroker(), limits: { ...createPaperBroker().limits, maxLegs: 2 } } });
+    expect(await orders.previewOrder(twoLegBroker, { portfolioId, order: putSpread(), cause: user }, opts())).toMatchObject({ ok: true });
+    const result = await orders.previewOrder(twoLegBroker, { portfolioId, order: ironCondor(), cause: user }, opts());
+    expect(result).toMatchObject({ ok: false, status: 400, reason: "outside_limits", error: expect.stringContaining("at most 2 Legs") });
+  });
+
+  it("refuses a multi-leg order that isn't all options, has no net limit price or no debit or credit, or trades one option twice", async () => {
+    const cases: Array<[unknown, RegExp]> = [
+      [putSpread({ legs: [putLeg("SELL", 400), { instrumentType: "EQUITY", symbol: "QQQ", side: "BUY", quantity: 100 }] }), /every Leg of a multi-leg order is an option/],
+      [putSpread({ type: "market", limitPrice: null }), /multi-leg order needs a net limit price/],
+      [putSpread({ type: "stop", limitPrice: null, stopPrice: 1 }), /multi-leg order needs a net limit price/],
+      [putSpread({ limitPrice: null }), /limit price/],
+      [putSpread({ priceEffect: null }), /multi-leg order's net price is a debit or a credit/],
+      [putSpread({ legs: [putLeg("SELL", 400), putLeg("BUY", 400)] }), /two Legs trade the same option/],
+    ];
+    for (const [order, error] of cases) {
+      const result = await orders.previewOrder(registry, { portfolioId, order, cause: user }, opts());
+      expect(result).toMatchObject({ ok: false, status: 400, reason: "invalid" });
+      expect(!result.ok && result.error).toMatch(error);
+    }
+    expect(placeCalls).toBe(0);
+  });
+});
+
 describe("fills of an order the core placed", () => {
   it("are Audit Log Entries naming the order's cause, however the fill arrives", async () => {
     const { placed } = await previewThenPlace();

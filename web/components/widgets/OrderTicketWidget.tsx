@@ -5,31 +5,107 @@ import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import {
+  addLeg,
+  buildMultiLegOrder,
   buildOrder,
   canPlace,
+  EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
   environmentLabel,
+  maxLegsOf,
+  multiLegOffered,
   needsLimitPrice,
   needsStopPrice,
   offeredChoices,
   orderablePortfolios,
   ORDER_TYPE_LABELS,
+  removeLeg,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
   type BrokerLimits,
+  type LegForm,
+  type MultiLegForm,
   type OrderPreviewResponse,
   type OrderTicketForm,
   type PreviewedOrder,
   type TicketOrder,
+  type TimeInForce,
 } from "../../lib/orderTicket";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 
 type PlacedOrder = { environment: string; order: { id: string; clientOrderId: string; status: string; rejectReason?: string | null } };
 
 /**
- * The order ticket (ADR-0011, #199): a single-leg equity or option order against one Linked
- * Portfolio, through whichever Broker owns it. The portfolio's Order Environment is always on
- * show. PLACE is enabled only for the exact order last previewed, while that Order Preview is
+ * The multi-leg ticket's fields (#201): the underlying, 2 to `maxLegs` option Legs (each with
+ * its side, option and contracts), and one net limit price that is a debit or a credit.
+ */
+export function MultiLegFields({
+  form,
+  maxLegs,
+  timeInForce,
+  onChange,
+}: {
+  form: MultiLegForm;
+  maxLegs: number;
+  timeInForce: readonly TimeInForce[];
+  onChange: (next: MultiLegForm) => void;
+}) {
+  const editLeg = (index: number, patch: Partial<LegForm>) => onChange({ ...form, legs: form.legs.map((l, i) => (i === index ? { ...l, ...patch } : l)) });
+  return (
+    <div className="flex flex-col gap-1" data-testid="multi-leg-fields">
+      <div className="flex gap-1 items-center flex-wrap">
+        <input placeholder="Underlying" value={form.symbol} onChange={(e) => onChange({ ...form, symbol: e.target.value })} className="w-20 px-1" />
+        <span className="dim">
+          {form.legs.length} of at most {maxLegs} Legs
+        </span>
+      </div>
+      {form.legs.map((leg, i) => (
+        <div key={i} className="flex gap-1 items-center flex-wrap" data-testid="order-leg">
+          <span className="dim">Leg {i + 1}</span>
+          <select value={leg.side} onChange={(e) => editLeg(i, { side: e.target.value as LegForm["side"] })}>
+            <option value="BUY">Buy</option>
+            <option value="SELL">Sell</option>
+          </select>
+          <input placeholder="Contracts" value={leg.quantity} onChange={(e) => editLeg(i, { quantity: e.target.value })} className="w-16 px-1" />
+          <select value={leg.optionType} onChange={(e) => editLeg(i, { optionType: e.target.value as LegForm["optionType"] })}>
+            <option value="CALL">Call</option>
+            <option value="PUT">Put</option>
+          </select>
+          <input placeholder="Strike" value={leg.strike} onChange={(e) => editLeg(i, { strike: e.target.value })} className="w-20 px-1" />
+          <input type="date" value={leg.expiration} onChange={(e) => editLeg(i, { expiration: e.target.value })} className="px-1" />
+          {form.legs.length > 2 && (
+            <button className="term-btn" type="button" data-testid="remove-leg" onClick={() => onChange(removeLeg(form, i))}>
+              ✕
+            </button>
+          )}
+        </div>
+      ))}
+      <div className="flex gap-1 items-center flex-wrap">
+        <button className="term-btn" type="button" data-testid="add-leg" disabled={form.legs.length >= maxLegs} onClick={() => onChange(addLeg(form, maxLegs))}>
+          + LEG
+        </button>
+        <span className="dim">Net limit</span>
+        <input placeholder="Net price" value={form.limitPrice} onChange={(e) => onChange({ ...form, limitPrice: e.target.value })} className="w-20 px-1" />
+        <select value={form.priceEffect} onChange={(e) => onChange({ ...form, priceEffect: e.target.value as MultiLegForm["priceEffect"] })}>
+          <option value="debit">Debit</option>
+          <option value="credit">Credit</option>
+        </select>
+        <select value={form.timeInForce} onChange={(e) => onChange({ ...form, timeInForce: e.target.value as TimeInForce })}>
+          {timeInForce.map((t) => (
+            <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The order ticket (ADR-0011, #199): a single-leg equity or option order, or a multi-leg option
+ * order at a net debit or credit (#201), against one Linked Portfolio, through whichever Broker
+ * owns it. A multi-leg order is offered only when the Broker declares it takes one, and never
+ * with more Legs than it declares; it is previewed and placed as one order. The portfolio's
+ * Order Environment is always on show. PLACE is enabled only for the exact order last previewed, while that Order Preview is
  * fresh; the server checks all of this again (the Trading Switch, the Broker being available,
  * its limits, the preview) and gives the order its Client Order ID, so this widget is only one
  * caller of the core's order path.
@@ -38,6 +114,8 @@ export default function OrderTicketWidget() {
   const qc = useQueryClient();
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
   const [form, setForm] = useState<OrderTicketForm>(EMPTY_TICKET);
+  const [mode, setMode] = useState<"single" | "multi">("single");
+  const [multiForm, setMultiForm] = useState<MultiLegForm>(EMPTY_MULTI_LEG_TICKET);
   const [previewed, setPreviewed] = useState<PreviewedOrder | null>(null);
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -53,7 +131,10 @@ export default function OrderTicketWidget() {
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
   const broker = target ? brokers.find((b) => b.id === target.link.brokerId) : undefined;
   const choices = offeredChoices(broker?.limits);
-  const built = buildOrder(form);
+  const maxLegs = maxLegsOf(broker?.limits);
+  const multiOffered = multiLegOffered(broker?.limits);
+  const multi = mode === "multi" && multiOffered;
+  const built = multi ? buildMultiLegOrder(multiForm, maxLegs) : buildOrder(form);
   const order = "order" in built ? built.order : null;
   const tradingOff = tradingSwitchOff(settings?.settings);
   const placeable = !!target && canPlace(order, previewed, target.id, now);
@@ -91,6 +172,10 @@ export default function OrderTicketWidget() {
 
   const edit = (patch: Partial<OrderTicketForm>) => {
     setForm((f) => ({ ...f, ...patch }));
+    place.reset();
+  };
+  const editMulti = (next: MultiLegForm) => {
+    setMultiForm(next);
     place.reset();
   };
 
@@ -140,49 +225,75 @@ export default function OrderTicketWidget() {
         <div className="down">BROKER UNAVAILABLE: its Plugin is switched off in Settings › Plugins, so this Linked Portfolio takes no orders.</div>
       )}
 
-      <div className="flex gap-1 items-center flex-wrap">
-        <select value={form.instrumentType} onChange={(e) => edit({ instrumentType: e.target.value as OrderTicketForm["instrumentType"] })}>
-          {choices.instrumentTypes.map((t) => (
-            <option key={t} value={t}>{t === "EQUITY" ? "Equity" : "Option"}</option>
+      {multiOffered && (
+        <div className="flex gap-1 items-center" data-testid="order-mode">
+          {(["single", "multi"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`term-btn${mode === m ? " font-bold" : " dim"}`}
+              aria-pressed={mode === m}
+              onClick={() => {
+                setMode(m);
+                setPreviewed(null);
+                place.reset();
+              }}
+            >
+              {m === "single" ? "SINGLE LEG" : "MULTI-LEG"}
+            </button>
           ))}
-        </select>
-        <input placeholder="Symbol" value={form.symbol} onChange={(e) => edit({ symbol: e.target.value })} className="w-20 px-1" />
-        <select value={form.side} onChange={(e) => edit({ side: e.target.value as OrderTicketForm["side"] })}>
-          <option value="BUY">Buy</option>
-          <option value="SELL">Sell</option>
-        </select>
-        <input placeholder={form.instrumentType === "OPTION" ? "Contracts" : "Shares"} value={form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
-      </div>
-
-      {form.instrumentType === "OPTION" && (
-        <div className="flex gap-1 items-center flex-wrap">
-          <select value={form.optionType} onChange={(e) => edit({ optionType: e.target.value as OrderTicketForm["optionType"] })}>
-            <option value="CALL">Call</option>
-            <option value="PUT">Put</option>
-          </select>
-          <input placeholder="Strike" value={form.strike} onChange={(e) => edit({ strike: e.target.value })} className="w-20 px-1" />
-          <input type="date" value={form.expiration} onChange={(e) => edit({ expiration: e.target.value })} className="px-1" />
         </div>
       )}
 
-      <div className="flex gap-1 items-center flex-wrap">
-        <select value={form.type} onChange={(e) => edit({ type: e.target.value as OrderTicketForm["type"] })}>
-          {choices.orderTypes.map((t) => (
-            <option key={t} value={t}>{ORDER_TYPE_LABELS[t]}</option>
-          ))}
-        </select>
-        {needsStopPrice(form.type) && (
-          <input placeholder="Stop price" value={form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
-        )}
-        {needsLimitPrice(form.type) && (
-          <input placeholder="Limit price" value={form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
-        )}
-        <select value={form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as OrderTicketForm["timeInForce"] })}>
-          {choices.timeInForce.map((t) => (
-            <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
-          ))}
-        </select>
-      </div>
+      {multi ? (
+        <MultiLegFields form={multiForm} maxLegs={maxLegs} timeInForce={choices.timeInForce} onChange={editMulti} />
+      ) : (
+        <>
+          <div className="flex gap-1 items-center flex-wrap">
+            <select value={form.instrumentType} onChange={(e) => edit({ instrumentType: e.target.value as OrderTicketForm["instrumentType"] })}>
+              {choices.instrumentTypes.map((t) => (
+                <option key={t} value={t}>{t === "EQUITY" ? "Equity" : "Option"}</option>
+              ))}
+            </select>
+            <input placeholder="Symbol" value={form.symbol} onChange={(e) => edit({ symbol: e.target.value })} className="w-20 px-1" />
+            <select value={form.side} onChange={(e) => edit({ side: e.target.value as OrderTicketForm["side"] })}>
+              <option value="BUY">Buy</option>
+              <option value="SELL">Sell</option>
+            </select>
+            <input placeholder={form.instrumentType === "OPTION" ? "Contracts" : "Shares"} value={form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
+          </div>
+
+          {form.instrumentType === "OPTION" && (
+            <div className="flex gap-1 items-center flex-wrap">
+              <select value={form.optionType} onChange={(e) => edit({ optionType: e.target.value as OrderTicketForm["optionType"] })}>
+                <option value="CALL">Call</option>
+                <option value="PUT">Put</option>
+              </select>
+              <input placeholder="Strike" value={form.strike} onChange={(e) => edit({ strike: e.target.value })} className="w-20 px-1" />
+              <input type="date" value={form.expiration} onChange={(e) => edit({ expiration: e.target.value })} className="px-1" />
+            </div>
+          )}
+
+          <div className="flex gap-1 items-center flex-wrap">
+            <select value={form.type} onChange={(e) => edit({ type: e.target.value as OrderTicketForm["type"] })}>
+              {choices.orderTypes.map((t) => (
+                <option key={t} value={t}>{ORDER_TYPE_LABELS[t]}</option>
+              ))}
+            </select>
+            {needsStopPrice(form.type) && (
+              <input placeholder="Stop price" value={form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
+            )}
+            {needsLimitPrice(form.type) && (
+              <input placeholder="Limit price" value={form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
+            )}
+            <select value={form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as OrderTicketForm["timeInForce"] })}>
+              {choices.timeInForce.map((t) => (
+                <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
 
       <div className="flex gap-1 items-center">
         <button className="term-btn" type="submit" disabled={!order || tradingOff || preview.isPending}>
@@ -199,7 +310,7 @@ export default function OrderTicketWidget() {
         >
           PLACE{production ? " (REAL MONEY)" : ""}
         </button>
-        {"error" in built && form.symbol !== "" && <span className="dim">{built.error}</span>}
+        {"error" in built && (multi ? multiForm.symbol : form.symbol) !== "" && <span className="dim">{built.error}</span>}
       </div>
 
       {previewed && previewed.portfolioId === target.id && (

@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { buildOrder, canPlace, EMPTY_TICKET, environmentLabel, offeredChoices, orderablePortfolios, tradingSwitchOff, type TicketOrder } from "./orderTicket";
+import {
+  addLeg,
+  buildMultiLegOrder,
+  buildOrder,
+  canPlace,
+  EMPTY_LEG,
+  EMPTY_MULTI_LEG_TICKET,
+  EMPTY_TICKET,
+  environmentLabel,
+  maxLegsOf,
+  multiLegOffered,
+  offeredChoices,
+  orderablePortfolios,
+  removeLeg,
+  tradingSwitchOff,
+  type BrokerLimits,
+  type MultiLegForm,
+  type TicketOrder,
+} from "./orderTicket";
 
 // The order ticket's form logic (#199).
 
@@ -82,5 +100,76 @@ describe("the ticket's other rules", () => {
       orderTypes: ["market", "limit"],
       timeInForce: ["day"],
     });
+  });
+});
+
+// Multi-leg orders (#201): 2 to the Broker's maxLegs option Legs at one net debit or credit.
+describe("the multi-leg ticket", () => {
+  const leg = (side: "BUY" | "SELL", strike: string, optionType: "CALL" | "PUT" = "PUT") => ({ side, optionType, strike, expiration: "2027-01-15", quantity: "1" });
+  const spread = (over: Partial<MultiLegForm> = {}): MultiLegForm => ({
+    ...EMPTY_MULTI_LEG_TICKET,
+    symbol: "qqq",
+    legs: [leg("SELL", "400"), leg("BUY", "390")],
+    limitPrice: "1.5",
+    priceEffect: "credit",
+    ...over,
+  });
+  const condorLegs = () => [leg("SELL", "400"), leg("BUY", "390"), leg("SELL", "450", "CALL"), leg("BUY", "460", "CALL")];
+  const optionLeg = (side: "BUY" | "SELL", strike: number) => ({
+    instrumentType: "OPTION",
+    symbol: "QQQ",
+    side,
+    quantity: 1,
+    optionType: "PUT",
+    strike,
+    expiration: "2027-01-15",
+  });
+
+  it("starts with two Legs", () => {
+    expect(EMPTY_MULTI_LEG_TICKET.legs).toHaveLength(2);
+  });
+
+  it("makes one limit order of all the Legs at a net debit or credit", () => {
+    expect(buildMultiLegOrder(spread(), 4)).toEqual({
+      order: { legs: [optionLeg("SELL", 400), optionLeg("BUY", 390)], type: "limit", timeInForce: "day", limitPrice: 1.5, stopPrice: null, priceEffect: "credit" },
+    });
+    const condor = spread({ legs: condorLegs(), priceEffect: "debit", timeInForce: "gtc" });
+    expect(buildMultiLegOrder(condor, 4)).toMatchObject({ order: { legs: { length: 4 }, priceEffect: "debit", timeInForce: "gtc" } });
+  });
+
+  it("adds Legs up to the Broker's maximum, and removes them down to two", () => {
+    const three = addLeg(spread(), 3);
+    expect(three.legs).toEqual([leg("SELL", "400"), leg("BUY", "390"), EMPTY_LEG]);
+    expect(addLeg(three, 3)).toBe(three);
+    expect(removeLeg(three, 0).legs).toEqual([leg("BUY", "390"), EMPTY_LEG]);
+    const two = spread();
+    expect(removeLeg(two, 1)).toBe(two);
+  });
+
+  it("refuses more Legs than the Broker takes", () => {
+    expect(buildMultiLegOrder(spread({ legs: condorLegs() }), 2)).toEqual({ error: "This Broker takes at most 2 Legs in one order." });
+  });
+
+  it("says what's missing, naming the Leg", () => {
+    expect(buildMultiLegOrder(spread({ symbol: " " }), 4)).toEqual({ error: "Enter a symbol." });
+    expect(buildMultiLegOrder(spread({ legs: [leg("SELL", "400"), { ...leg("BUY", "390"), quantity: "1.5" }] }), 4)).toEqual({ error: "Leg 2: options trade in whole contracts." });
+    expect(buildMultiLegOrder(spread({ legs: [leg("SELL", "400"), { ...leg("BUY", "390"), quantity: "" }] }), 4)).toEqual({ error: "Leg 2: enter a quantity more than 0." });
+    expect(buildMultiLegOrder(spread({ legs: [leg("SELL", ""), leg("BUY", "390")] }), 4)).toEqual({ error: "Leg 1: enter the option's strike." });
+    expect(buildMultiLegOrder(spread({ legs: [leg("SELL", "400"), { ...leg("BUY", "390"), expiration: "" }] }), 4)).toEqual({
+      error: "Leg 2: enter the option's expiration (YYYY-MM-DD).",
+    });
+    expect(buildMultiLegOrder(spread({ legs: [leg("SELL", "400"), leg("BUY", "400")] }), 4)).toEqual({ error: "Legs 1 and 2 trade the same option." });
+    expect(buildMultiLegOrder(spread({ limitPrice: "" }), 4)).toEqual({ error: "Enter the net limit price." });
+  });
+
+  it("is offered only when the Broker takes more than one option Leg at a limit price", () => {
+    const limits = (over: Partial<BrokerLimits>): BrokerLimits => ({ maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"], ...over });
+    expect(multiLegOffered(limits({}))).toBe(true);
+    expect(multiLegOffered(undefined)).toBe(true);
+    expect(multiLegOffered(limits({ maxLegs: 1 }))).toBe(false);
+    expect(multiLegOffered(limits({ instrumentTypes: ["EQUITY"] }))).toBe(false);
+    expect(multiLegOffered(limits({ orderTypes: ["market"] }))).toBe(false);
+    expect(maxLegsOf(limits({ maxLegs: 3 }))).toBe(3);
+    expect(maxLegsOf(undefined)).toBe(4);
   });
 });

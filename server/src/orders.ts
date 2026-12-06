@@ -169,6 +169,14 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
   if (o.priceEffect != null && o.priceEffect !== "debit" && o.priceEffect !== "credit") {
     return refuse(400, "invalid", "an order's priceEffect must be debit or credit");
   }
+  if (legs.length > 1) {
+    // A multi-leg order (#201) is an options order at one net price, a debit or a credit.
+    if (legs.some((l) => l.instrumentType !== "OPTION")) return refuse(400, "invalid", "every Leg of a multi-leg order is an option");
+    if (!needsLimit) return refuse(400, "invalid", "a multi-leg order needs a net limit price: make it a limit or stop_limit order");
+    if (o.priceEffect == null) return refuse(400, "invalid", "a multi-leg order's net price is a debit or a credit: give its priceEffect");
+    const instruments = new Set(legs.map((l) => `${l.symbol}|${l.optionType}|${l.strike}|${l.expiration}`));
+    if (instruments.size < legs.length) return refuse(400, "invalid", "two Legs trade the same option: make them one Leg");
+  }
   const order: OrderDraft = {
     legs,
     type,
@@ -178,7 +186,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
     priceEffect: (o.priceEffect as OrderDraft["priceEffect"]) ?? null,
   };
 
-  if (legs.length > limits.maxLegs) return refuse(400, "outside_limits", `this Broker takes orders of at most ${limits.maxLegs} Leg(s)`);
+  if (legs.length > limits.maxLegs) return refuse(400, "outside_limits", `this Broker takes orders of at most ${limits.maxLegs} ${limits.maxLegs === 1 ? "Leg" : "Legs"}`);
   const instrument = legs.find((l) => !limits.instrumentTypes.includes(l.instrumentType));
   if (instrument) return refuse(400, "outside_limits", `this Broker doesn't trade ${instrument.instrumentType}`);
   if (!limits.orderTypes.includes(order.type)) return refuse(400, "outside_limits", `this Broker doesn't take ${order.type} orders`);
@@ -188,7 +196,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
   return { ok: true, order };
 }
 
-/** How an order reads in the Audit Log, e.g. "BUY 10 AAPL limit 150 day". */
+/** How an order reads in the Audit Log, e.g. "BUY 10 AAPL limit 150 day", or for a spread "… limit 1.5 credit day". */
 export function describeOrder(order: OrderDraft): string {
   const legs = order.legs
     .map((l) => {
@@ -199,7 +207,7 @@ export function describeOrder(order: OrderDraft): string {
   const price = [order.stopPrice != null ? `stop ${order.stopPrice}` : null, order.limitPrice != null ? `limit ${order.limitPrice}` : null]
     .filter(Boolean)
     .join(" ");
-  return [legs, order.type === "market" ? "market" : price || order.type, order.timeInForce].join(" ");
+  return [legs, order.type === "market" ? "market" : price || order.type, order.priceEffect, order.timeInForce].filter(Boolean).join(" ");
 }
 
 type AuditContext = {
