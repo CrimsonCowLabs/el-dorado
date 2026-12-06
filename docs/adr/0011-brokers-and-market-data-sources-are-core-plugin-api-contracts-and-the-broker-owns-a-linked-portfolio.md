@@ -26,6 +26,8 @@ We want a tastytrade Plugin that serves OpenTerminal's market data and trades fr
 
 **The v1 order shape:** 1 to 4 Legs; market, limit, stop or stop-limit; day or GTC; and a net debit or credit for options orders. Each Broker declares what it supports, so the order ticket rejects an order the Broker can't carry before sending it. Linked orders (OCO, OTO, OTOCO), futures and crypto wait for later.
 
+**`plugins/paper-broker` is the reference Broker.** It is a free first-party Plugin that simulates accounts and fills, ships switched off in the batteries-included image, and is the fixture the core's Broker, Linked Portfolio and order work is tested against. It also serves as a permanent paper-trading Broker, so a new Broker Plugin (tastytrade, Alpaca, IBKR) has a working example to follow.
+
 **The tastytrade Plugin itself** is free and MIT, lives in `plugins/tastytrade`, and ships switched off in the batteries-included image. Each user brings their own OAuth client secret and refresh token, stored as `secret` Plugin Settings, one pair per environment. Its market data always reads from production, because tastytrade's sandbox has no usable market data, even while orders go to `sandbox`.
 
 ## Considered options
