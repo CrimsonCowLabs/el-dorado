@@ -11,8 +11,9 @@ import { apiGet } from "../../lib/api";
 // here, mirroring the fact that /api/audit-log has no mutating route at all.
 // Besides AI activity, the log records order events (#199): an Order Preview, an order
 // placed, a fill, and (#200) an order replaced or cancelled, each naming who caused it, and
-// (#202) a Pending Order proposed, edited, confirmed or rejected.
-type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill" | "order_replace" | "order_cancel" | "pending_order";
+// (#202) a Pending Order proposed, edited, confirmed or rejected, and (#203) a Plugin's Trade Grant
+// given or revoked.
+type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill" | "order_replace" | "order_cancel" | "pending_order" | "trade_grant";
 
 type AuditLogEntry = {
   id: number;
@@ -37,6 +38,7 @@ const EVENT_TYPES: AuditEventType[] = [
   "order_replace",
   "order_cancel",
   "pending_order",
+  "trade_grant",
 ];
 
 export default function AuditLogWidget() {

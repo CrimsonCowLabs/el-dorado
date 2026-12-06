@@ -5,6 +5,7 @@ import {
   disabledPluginIds,
   hasPluginStatus,
   isPluginOnInForm,
+  isTradeGrantedInForm,
   pluginCheckPath,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
@@ -129,5 +130,25 @@ describe("a paid plugin's status (#180)", () => {
   it("is kept fresh only while some plugin has one", () => {
     expect(hasPluginStatus([plugin("a", true)])).toBe(false);
     expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), status: "not-checked" }])).toBe(true);
+  });
+});
+
+describe("a trading plugin's Trade Grant (#203)", () => {
+  const bot = (tradeGrant: boolean, enabled = true): PluginView => ({ ...plugin("bot", enabled), tradeGrant });
+
+  it("shows the draft's choice, else what the server says", () => {
+    expect(isTradeGrantedInForm(bot(false), {})).toBe(false);
+    expect(isTradeGrantedInForm(bot(false), { bot: true })).toBe(true);
+    expect(isTradeGrantedInForm(plugin("a", true), { a: true })).toBe(false);
+  });
+
+  it("sends a grant or revoke apart from switching the plugin, only when it changes", () => {
+    expect(buildPluginsUpdate([bot(false)], {}, {}, { bot: false })).toEqual({});
+    expect(buildPluginsUpdate([bot(false)], {}, {}, { bot: true })).toEqual({ bot: { tradeGrant: true } });
+    expect(buildPluginsUpdate([bot(true)], { bot: false }, {}, { bot: false })).toEqual({ bot: { enabled: false, tradeGrant: false } });
+  });
+
+  it("never sends one for a plugin that doesn't trade", () => {
+    expect(buildPluginsUpdate([plugin("a", true)], {}, {}, { a: true })).toEqual({});
   });
 });

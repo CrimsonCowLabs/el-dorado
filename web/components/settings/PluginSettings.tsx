@@ -5,6 +5,7 @@ import {
   describePluginSource,
   describePluginStatus,
   isPluginOnInForm,
+  isTradeGrantedInForm,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
   type PluginSettingEdit,
@@ -12,6 +13,7 @@ import {
   type PluginSettingView,
   type PluginsDraft,
   type PluginView,
+  type TradeGrantsDraft,
 } from "../../lib/pluginSettings";
 import type { SettingView } from "../../lib/settingsForm";
 
@@ -31,6 +33,9 @@ type Props = {
   onCheck?: (id: string) => void;
   /** The id of the Plugin whose Check is under way, if any. */
   checking?: string | null;
+  /** Unsaved Trade Grant choices (#203), by Plugin id. */
+  tradeGrantsDraft?: TradeGrantsDraft;
+  onTradeGrantChange?: (id: string, granted: boolean) => void;
 };
 
 /**
@@ -48,6 +53,10 @@ type Props = {
  *
  * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) shows its status as its
  * hosted API last answered, and a Check button that asks again. The core decides nothing here.
+ *
+ * A Plugin that declared it trades (Plugin API 1.2.0, ADR-0011, #203) shows a Trade Grant switch,
+ * off until the user turns it on and separate from the Plugin's own switch. With it, the Plugin
+ * can place, replace and cancel orders through the core; the Trading Switch still overrides it.
  */
 export default function PluginSettings({
   plugins,
@@ -60,6 +69,8 @@ export default function PluginSettings({
   onLicenseKeyChange,
   onCheck,
   checking = null,
+  tradeGrantsDraft = {},
+  onTradeGrantChange,
 }: Props) {
   // `.secret` is always true for the License Key; checking it narrows the view to one with `set`.
   const showLicenseKey = licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
@@ -99,6 +110,24 @@ export default function PluginSettings({
                   </label>
                 </div>
                 <div className="dim text-[10px]">{describePluginSource(plugin)}</div>
+                {plugin.tradeGrant !== undefined && (
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={`plugin-${plugin.id}-trade-grant`} className="flex items-center gap-1">
+                      <input
+                        id={`plugin-${plugin.id}-trade-grant`}
+                        type="checkbox"
+                        checked={isTradeGrantedInForm(plugin, tradeGrantsDraft)}
+                        onChange={(e) => onTradeGrantChange?.(plugin.id, e.target.checked)}
+                      />
+                      Trade Grant
+                    </label>
+                    <span className="dim">
+                      This plugin trades. With a Trade Grant it can place, replace and cancel orders in your Linked
+                      Portfolios, through the same checks as your own orders; each is in the Audit Log under its id.
+                      The Trading Switch still stops every order.
+                    </span>
+                  </div>
+                )}
                 {plugin.status && (
                   <div className="flex items-center justify-between gap-2">
                     <span>

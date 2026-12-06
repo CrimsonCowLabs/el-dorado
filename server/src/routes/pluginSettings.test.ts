@@ -88,8 +88,8 @@ function appWith(plugins: LoadedPlugin[]) {
   mountPluginSettingsRoutes(app, plugins);
 }
 
-const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", enabledByDefault: true, settings: [] };
-const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", enabledByDefault: false, settings: [] };
+const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", enabledByDefault: true, settings: [], trades: false };
+const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", enabledByDefault: false, settings: [], trades: false };
 
 describe("GET /api/settings/plugins", () => {
   it("needs the API key", async () => {
@@ -164,6 +164,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
     name: "@acme/plugin-all",
     id: "all",
     enabledByDefault: true,
+    trades: false,
     settings: [
       definePluginSetting({ key: "name", label: "Name", description: "Who you are.", type: "text", default: "anon" }),
       definePluginSetting({ key: "token", label: "Token", type: "secret" }),
@@ -175,6 +176,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
     name: "@acme/plugin-other",
     id: "other",
     enabledByDefault: true,
+    trades: false,
     settings: [definePluginSetting({ key: "name", label: "Name", type: "text" })],
   };
   const settingsOf = (body: any, id: string) => body.plugins.find((p: { id: string }) => p.id === id).settings;
@@ -392,7 +394,7 @@ describe("the example plugin's Proverb topic Setting", () => {
 // registry reads on the next request.
 describe("/api/settings/plugins/market-data-sources", () => {
   const ORDER_PATH = "/api/settings/plugins/market-data-sources";
-  const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, enabledByDefault: true, settings: [] });
+  const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, enabledByDefault: true, settings: [], trades: false });
   const quotes = async () => [];
   const priceBars = async () => [];
 
@@ -470,5 +472,59 @@ describe("/api/settings/plugins/market-data-sources", () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(error);
     expect((await call(ORDER_PATH)).body.kinds.map((k: { order: string }) => k.order)).toEqual(["default", "default"]);
+  });
+});
+
+// Trade Grants (ADR-0011, #203): a Plugin that declared it trades is listed with its Trade Grant,
+// off by default and apart from its on/off switch, and the user grants or revokes it in the same
+// PUT. Each grant or revoke is an Audit Log Entry of type trade_grant.
+describe("Trade Grants in /api/settings/plugins", () => {
+  const BOT: LoadedPlugin = { name: "@acme/plugin-bot", id: "bot", enabledByDefault: true, settings: [], trades: true };
+
+  async function tradeGrantAudits(from: number) {
+    const { db } = await import("../db.js");
+    return (
+      db.prepare("SELECT summary, detail FROM audit_log WHERE event_type = 'trade_grant' AND id > ? ORDER BY id").all(from) as Array<{
+        summary: string;
+        detail: string;
+      }>
+    ).map((r) => ({ summary: r.summary, detail: JSON.parse(r.detail) }));
+  }
+
+  async function lastAuditId() {
+    const { db } = await import("../db.js");
+    return (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
+  }
+
+  it("lists a trading Plugin's grant, off by default, and none for a Plugin that doesn't trade", async () => {
+    appWith([EXAMPLE, BOT]);
+    const { plugins } = (await call("/api/settings/plugins")).body;
+    expect(plugins[0]).not.toHaveProperty("tradeGrant");
+    expect(plugins[1]).toEqual({ id: "bot", name: "@acme/plugin-bot", enabled: true, source: "default", editable: true, settings: [], tradeGrant: false });
+  });
+
+  it("grants and revokes it apart from switching the Plugin, auditing each change once", async () => {
+    appWith([BOT]);
+    const from = await lastAuditId();
+    const granted = await call("/api/settings/plugins", "PUT", { bot: { tradeGrant: true } });
+    expect(granted.status).toBe(200);
+    expect(granted.body.plugins[0]).toMatchObject({ enabled: true, source: "default", tradeGrant: true });
+    // Saving the same value again changes nothing, so it isn't audited again.
+    await call("/api/settings/plugins", "PUT", { bot: { tradeGrant: true } });
+    const revoked = await call("/api/settings/plugins", "PUT", { bot: { tradeGrant: false, enabled: false } });
+    expect(revoked.body.plugins[0]).toMatchObject({ enabled: false, tradeGrant: false });
+    expect(await tradeGrantAudits(from)).toEqual([
+      { summary: "Trade Grant given to bot", detail: { pluginId: "bot", granted: true } },
+      { summary: "Trade Grant revoked from bot", detail: { pluginId: "bot", granted: false } },
+    ]);
+  });
+
+  it("refuses a grant for a Plugin that doesn't trade, or a value that isn't true or false, saving nothing", async () => {
+    appWith([EXAMPLE, BOT]);
+    const notTrading = await call("/api/settings/plugins", "PUT", { bot: { tradeGrant: true }, example: { tradeGrant: true } });
+    expect(notTrading).toMatchObject({ status: 400, body: { error: expect.stringMatching(/example doesn't trade/) } });
+    const bad = await call("/api/settings/plugins", "PUT", { bot: { tradeGrant: "yes" } });
+    expect(bad).toMatchObject({ status: 400, body: { error: expect.stringMatching(/bot\.tradeGrant must be true or false/) } });
+    expect((await call("/api/settings/plugins")).body.plugins[1].tradeGrant).toBe(false);
   });
 });

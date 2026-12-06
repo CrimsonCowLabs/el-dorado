@@ -1,8 +1,10 @@
 // The core's order path (ADR-0011, #199): the one place every order to a Broker goes through,
 // whoever asks for it. The order ticket's routes are one caller, a confirmed Pending Order
-// (#202, pendingOrders.ts) another, and a Plugin holding a Trade Grant (#203) is to be one, each passing its own
-// cause. Order safety lives here, not in each Broker:
+// (#202, pendingOrders.ts) another, and a Plugin holding a Trade Grant (#203, plugins/trading.ts) a
+// third, each passing its own cause. Order safety lives here, not in each Broker:
 //
+//   0. a Plugin's call (cause `plugin`) passes its `admit` check: the Plugin is switched on and
+//      holds a Trade Grant, read fresh on every call; a Plugin's call without one is refused;
 //   1. the Trading Switch (the TRADING_ENABLED Setting) is on;
 //   2. the order targets a Linked Portfolio whose Broker is available (isBrokerAvailable);
 //   3. the order is well formed and within the Broker's declared limits;
@@ -62,6 +64,8 @@ export type OrderDraft = Omit<BrokerOrderRequest, "clientOrderId">;
 
 /** Why the core refused an order, or why it failed. */
 export type OrderRefusalReason =
+  | "no_trade_grant"
+  | "plugin_off"
   | "trading_off"
   | "not_linked"
   | "broker_unavailable"
@@ -95,7 +99,19 @@ export type OpenOrder = BrokerOrder & { placedBy: OrderCause | null };
 
 export type OpenOrdersResult = { ok: true; environment: OrderEnvironment; orders: OpenOrder[] } | OrderRefusal;
 
-export type OrderOptions = { now?: () => Date; sendTimeoutMs?: number; sendAttempts?: number };
+/** Why a Plugin may not trade right now (#203), or null when it may. */
+export type AdmitRefusal = { reason: "no_trade_grant" | "plugin_off"; error: string };
+
+export type OrderOptions = {
+  now?: () => Date;
+  sendTimeoutMs?: number;
+  sendAttempts?: number;
+  /**
+   * Step 0 (#203): asked first on every call whose cause is a Plugin, before the Trading Switch.
+   * A Plugin's call without one is refused, so no path lets a Plugin trade unchecked.
+   */
+  admit?: () => AdmitRefusal | null;
+};
 
 export const TRADING_OFF_MESSAGE =
   "The Trading Switch is off, so no order can be previewed or placed. Switch it on in Settings › Advanced.";
@@ -260,15 +276,37 @@ function reach(registry: BrokerRegistry, portfolioId: number) {
   return { refusal: null, link, broker };
 }
 
-/** Steps 1 and 2, shared by every order action: the Trading Switch, then the link and its Broker. */
-function reachToTrade(registry: BrokerRegistry, portfolioId: number) {
-  if (!tradingEnabled()) return { refusal: refuse(403, "trading_off", TRADING_OFF_MESSAGE), link: null };
+/** An `admit` check's answer as a refusal, or null when it lets the call in. */
+function askAdmit(admit: NonNullable<OrderOptions["admit"]>): OrderRefusal | null {
+  const refusal = admit();
+  return refusal ? refuse(403, refusal.reason, refusal.error) : null;
+}
+
+/** Step 0: whether a Plugin's call is let in (#203). Every other cause passes. */
+function admitted(cause: OrderCause, admit: OrderOptions["admit"]): OrderRefusal | null {
+  if (cause.kind !== "plugin") return null;
+  if (!admit) return refuse(403, "no_trade_grant", "a Plugin trades only through its trading API, with a Trade Grant");
+  return askAdmit(admit);
+}
+
+/** Steps 0 and 1, asked before an order action and again before each retried send. */
+function mayTrade(cause: OrderCause, admit: OrderOptions["admit"]): OrderRefusal | null {
+  return admitted(cause, admit) ?? (tradingEnabled() ? null : refuse(403, "trading_off", TRADING_OFF_MESSAGE));
+}
+
+/** Steps 0 to 2, shared by every order action: a Plugin's grant, the Trading Switch, then the link and its Broker. */
+function reachToTrade(registry: BrokerRegistry, portfolioId: number, cause: OrderCause, admit: OrderOptions["admit"]) {
+  const stopped = mayTrade(cause, admit);
+  if (stopped) return { refusal: stopped, link: null };
   return reach(registry, portfolioId);
 }
 
-/** Steps 1 to 3, shared by preview, place and replace: the order's link, its Broker and the order in checked form. */
-function gate(registry: BrokerRegistry, portfolioId: number, raw: unknown) {
-  const reached = reachToTrade(registry, portfolioId);
+/** The Plugin a cause names, or null for the user or a Pending Order. */
+const pluginOf = (cause: OrderCause) => (cause.kind === "plugin" ? cause.pluginId : null);
+
+/** Steps 0 to 3, shared by preview, place and replace: the order's link, its Broker and the order in checked form. */
+function gate(registry: BrokerRegistry, portfolioId: number, raw: unknown, cause: OrderCause, admit: OrderOptions["admit"]) {
+  const reached = reachToTrade(registry, portfolioId, cause, admit);
   if (reached.refusal) return { refusal: reached.refusal, link: reached.link };
   const { link, broker } = reached;
   const checked = checkOrder(raw, broker.limits);
@@ -299,9 +337,9 @@ function toPreview(raw: unknown): BrokerOrderPreview {
 export async function previewOrder(
   registry: BrokerRegistry,
   { portfolioId, order: raw, cause, replaces }: { portfolioId: number; order: unknown; cause: OrderCause; replaces?: string },
-  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS }: OrderOptions = {}
+  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, admit }: OrderOptions = {}
 ): Promise<PreviewResult> {
-  const g = gate(registry, portfolioId, raw);
+  const g = gate(registry, portfolioId, raw, cause, admit);
   if (g.refusal) {
     auditOrder("order_preview", { cause, portfolioId, link: g.link, requested: raw, replaces }, { outcome: "refused", reason: g.refusal.reason, error: g.refusal.error });
     return g.refusal;
@@ -409,11 +447,11 @@ async function send(
     cause,
     replaces,
   }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause; replaces: string | null },
-  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, sendAttempts = ORDER_SEND_ATTEMPTS }: OrderOptions
+  { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, sendAttempts = ORDER_SEND_ATTEMPTS, admit }: OrderOptions
 ): Promise<PlaceResult> {
   const eventType = replaces === null ? "order_place" : "order_replace";
   const sent = replaces === null ? "placed" : "sent";
-  const g = gate(registry, portfolioId, raw);
+  const g = gate(registry, portfolioId, raw, cause, admit);
   const ctx: AuditContext = { cause, portfolioId, link: g.link, clientOrderId, order: g.order, requested: raw, replaces: replaces ?? undefined };
   const refused = (refusal: OrderRefusal): OrderRefusal => {
     auditOrder(eventType, ctx, { outcome: "refused", reason: refusal.reason, error: refusal.error });
@@ -425,8 +463,15 @@ async function send(
   const row = db.prepare("SELECT * FROM orders WHERE client_order_id = ? AND portfolio_id = ?").get(clientOrderId, portfolioId) as
     | OrderRow
     | undefined;
-  // A preview is for a new order or for replacing one particular working order, never both.
-  if (!row || row.broker_id !== link.brokerId || row.account_id !== link.accountId || row.replaces !== replaces) {
+  // A preview is for a new order or for replacing one particular working order, never both. A
+  // Plugin sends only its own previews, and no one else sends a Plugin's (#203).
+  if (
+    !row ||
+    row.broker_id !== link.brokerId ||
+    row.account_id !== link.accountId ||
+    row.replaces !== replaces ||
+    pluginOf(JSON.parse(row.cause) as OrderCause) !== pluginOf(cause)
+  ) {
     const what = replaces === null ? "an order is placed" : "a replacement is sent";
     return refused(refuse(409, "no_preview", `${what} only after an Order Preview of it: preview it first`));
   }
@@ -453,7 +498,10 @@ async function send(
   const attempt = () => (replaces === null ? broker.placeOrder(link.accountId, request) : broker.replaceOrder(link.accountId, replaces, request));
   let lastError: unknown;
   for (let i = 0; i < sendAttempts; i++) {
-    if (i > 0 && !tradingEnabled()) return refused(refuse(403, "trading_off", TRADING_OFF_MESSAGE));
+    if (i > 0) {
+      const stopped = mayTrade(cause, admit);
+      if (stopped) return refused(stopped);
+    }
     try {
       const placed = await withTimeout(Promise.resolve().then(attempt), sendTimeoutMs);
       recordPlaced(portfolioId, clientOrderId, placed);
@@ -493,13 +541,16 @@ export function sentOrder(clientOrderId: string): { sentAt: string | null; broke
 /**
  * A Linked Portfolio's working orders as its Broker reports them (#200), including ones placed
  * outside OpenTerminal, each with who placed it through the core (null when no one did). A
- * read, so the Trading Switch doesn't block it; it needs the Broker to be available.
+ * read, so the Trading Switch doesn't block it; it needs the Broker to be available. Given an
+ * `admit` check (a Plugin asking, #203), that is asked first.
  */
 export async function listOpenOrders(
   registry: BrokerRegistry,
   portfolioId: number,
-  { sendTimeoutMs = ORDER_SEND_TIMEOUT_MS }: OrderOptions = {}
+  { sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, admit }: OrderOptions = {}
 ): Promise<OpenOrdersResult> {
+  const notAdmitted = admit ? askAdmit(admit) : null;
+  if (notAdmitted) return notAdmitted;
   const reached = reach(registry, portfolioId);
   if (reached.refusal) return reached.refusal;
   const { link, broker } = reached;
@@ -547,9 +598,9 @@ function auditCancel(ctx: { cause: OrderCause; portfolioId: number; link: Portfo
 export async function cancelOrder(
   registry: BrokerRegistry,
   { portfolioId, brokerOrderId, cause }: { portfolioId: number; brokerOrderId: string; cause: OrderCause },
-  { sendTimeoutMs = ORDER_SEND_TIMEOUT_MS }: OrderOptions = {}
+  { sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, admit }: OrderOptions = {}
 ): Promise<PlaceResult> {
-  const reached = reachToTrade(registry, portfolioId);
+  const reached = reachToTrade(registry, portfolioId, cause, admit);
   const ctx = { cause, portfolioId, link: reached.link, brokerOrderId };
   if (reached.refusal) {
     auditCancel(ctx, { outcome: "refused", reason: reached.refusal.reason, error: reached.refusal.error });

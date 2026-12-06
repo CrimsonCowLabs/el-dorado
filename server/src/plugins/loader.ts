@@ -18,7 +18,9 @@
 // Plugin API 1.2.0 (ADR-0011, #193) adds registerMarketDataSource: a plugin's source goes into the
 // Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on. It
 // also adds registerBroker (#196): a plugin's Broker goes into the Broker registry (brokers.ts),
-// reachable only while the plugin is on.
+// reachable only while the plugin is on. And it adds declareTrading (#203): a plugin that trades
+// gets a trading API (trading.ts) that reaches Brokers only through the core order path, and
+// only while the plugin is on and holds a Trade Grant, which Settings › Plugins offers it.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -36,6 +38,7 @@ import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
 import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
+import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
@@ -67,6 +70,9 @@ export interface LoadedPlugin {
   /** Where its hosted API answers whether the License Key covers it, when its server entry
    * declared a `statusPath` (Plugin API 1.1.0, #180); Settings › Plugins shows and checks it. */
   statusProbe?: StatusProbe;
+  /** Whether its server entry declared that it trades (Plugin API 1.2.0, #203), so Settings ›
+   * Plugins offers it a Trade Grant. */
+  trades: boolean;
 }
 
 /** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */
@@ -90,14 +96,16 @@ interface Staged {
   statusProbe?: StatusProbe;
   marketDataSource?: MarketDataSource;
   broker?: Broker;
+  trades: boolean;
 }
 
-async function runEntry(mod: unknown, id: string): Promise<Staged> {
+/** `trading` is what the plugin's trading API (#203) asks about it, and the registry it trades through. */
+async function runEntry(mod: unknown, id: string, trading: { state: TradingPluginState; brokers: BrokerRegistry }): Promise<Staged> {
   const entry = (mod as { default?: unknown } | null)?.default;
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
-  const staged: Staged = { tools: [], router: null, settings: [] };
+  const staged: Staged = { tools: [], router: null, settings: [], trades: false };
   let loading = true;
   const api: ServerPluginApi = {
     pluginId: id,
@@ -150,6 +158,14 @@ async function runEntry(mod: unknown, id: string): Promise<Staged> {
       if (!loading) throw new Error("registerBroker must be called while the plugin loads, before its entry returns");
       if (staged.broker) throw new Error("a plugin can register only one Broker");
       staged.broker = validateBroker(broker);
+    },
+    // Plugin API 1.2.0 (ADR-0011, #203): declared while the entry runs; the API it returns is
+    // used at any time after, and checks the plugin's Trade Grant on every call.
+    declareTrading() {
+      if (!loading) throw new Error("declareTrading must be called while the plugin loads, before its entry returns");
+      if (staged.trades) throw new Error("a plugin can declare that it trades only once");
+      staged.trades = true;
+      return createPluginTradingApi(trading.state, trading.brokers);
     },
   };
   try {
@@ -220,13 +236,17 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       id: accepted.id,
       enabledByDefault: enabledByDefault.get(accepted.name) ?? true,
       settings: [],
+      trades: false,
     };
     if (!accepted.hasServer) {
       loaded.push(plugin);
       continue;
     }
     try {
-      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id);
+      // Its trading API (#203) refuses until its registrations have landed, and for good if they never do.
+      let landed = false;
+      const state: TradingPluginState = { pluginId: plugin.id, loaded: () => landed, enabled: () => isPluginEnabled(plugin) };
+      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, { state, brokers: opts.brokers });
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       plugin.settings = staged.settings;
@@ -247,7 +267,9 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
         parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);
         mounted = true;
       }
+      plugin.trades = staged.trades;
       loaded.push(plugin);
+      landed = true;
     } catch (err) {
       opts.log(`[plugins] Skipping plugin "${plugin.name}": its server entry failed: ${oneLine(err)}`);
     }

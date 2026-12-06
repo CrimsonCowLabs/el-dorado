@@ -45,6 +45,9 @@ export type PluginView = {
   /** What its hosted API last said about the License Key, only for a Plugin that declared a
    * `statusPath` (Plugin API 1.1.0, #180). */
   status?: PluginStatus;
+  /** Whether the user gave it a Trade Grant (ADR-0011, #203), only for a Plugin that declared it
+   * trades. Separate from `enabled`: switching a Plugin on never grants it. */
+  tradeGrant?: boolean;
 };
 
 /** A paid Plugin's status as its hosted API reported it (see hostedApiStatus on the server). */
@@ -95,6 +98,16 @@ export function isPluginOnInForm(plugin: PluginView, draft: PluginsDraft): boole
   return draft[plugin.id] ?? plugin.enabled;
 }
 
+/** Unsaved Trade Grant choices (#203), by Plugin id. */
+export type TradeGrantsDraft = Record<string, boolean>;
+
+/** Whether the form shows a Plugin's Trade Grant given: the draft's choice, else the saved state.
+ * Always false for a Plugin that doesn't trade. */
+export function isTradeGrantedInForm(plugin: PluginView, draft: TradeGrantsDraft): boolean {
+  if (plugin.tradeGrant === undefined) return false;
+  return draft[plugin.id] ?? plugin.tradeGrant;
+}
+
 /** What a save sends for one Plugin Setting's edit, or undefined when there's nothing to send. */
 function settingChange(setting: PluginSettingView, edit: PluginSettingEdit): string | boolean | null | undefined {
   if (edit === undefined || !setting.editable) return undefined;
@@ -109,18 +122,22 @@ function settingChange(setting: PluginSettingView, edit: PluginSettingEdit): str
   return next === "" ? null : next;
 }
 
-/** The changes a save sends: each editable Plugin the draft switches away from its state, and
- * each editable Plugin Setting the draft changes. */
+/** The changes a save sends: each editable Plugin the draft switches away from its state, each
+ * trading Plugin's Trade Grant the draft changes (#203), and each editable Plugin Setting the
+ * draft changes. */
 export function buildPluginsUpdate(
   plugins: PluginView[],
   draft: PluginsDraft,
-  settingsDraft: PluginSettingsDraft = {}
+  settingsDraft: PluginSettingsDraft = {},
+  tradeGrantsDraft: TradeGrantsDraft = {}
 ): PluginsUpdate {
   const update: PluginsUpdate = {};
   for (const plugin of plugins) {
     const changes: PluginsUpdate[string] = {};
     const on = isPluginOnInForm(plugin, draft);
     if (plugin.editable && on !== plugin.enabled) changes.enabled = on;
+    const granted = isTradeGrantedInForm(plugin, tradeGrantsDraft);
+    if (plugin.tradeGrant !== undefined && granted !== plugin.tradeGrant) changes.tradeGrant = granted;
     const edits = settingsDraft[plugin.id] ?? {};
     for (const setting of plugin.settings) {
       const change = settingChange(setting, edits[setting.key]);

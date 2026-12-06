@@ -29,6 +29,7 @@ import {
   type PluginsDraft,
   type PluginsResponse,
   type PluginsUpdate,
+  type TradeGrantsDraft,
 } from "../../lib/pluginSettings";
 import {
   buildSettingsUpdate,
@@ -49,8 +50,9 @@ import { useTerminal } from "../../store/terminal";
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
  * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
  * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
- * /api/settings/plugins with its own drafts. The License Key shown in PluginSettings (#179) is a
- * core Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
+ * /api/settings/plugins with its own drafts, and gives or revokes a trading Plugin's Trade
+ * Grant (#203) in the same request. The License Key shown in PluginSettings (#179) is a core
+ * Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
  * Plugins is the order of Market Data Sources (#195), with its own draft, saved with PUT
  * /api/settings/plugins/market-data-sources. Save sends whichever of the updates has changes.
  */
@@ -61,6 +63,7 @@ export default function SettingsModal() {
   const [draft, setDraft] = useState<SettingsDraft>({});
   const [pluginsDraft, setPluginsDraft] = useState<PluginsDraft>({});
   const [pluginSettingsDraft, setPluginSettingsDraft] = useState<PluginSettingsDraft>({});
+  const [tradeGrantsDraft, setTradeGrantsDraft] = useState<TradeGrantsDraft>({});
   const [marketDataDraft, setMarketDataDraft] = useState<MarketDataOrderDraft>({});
 
   const { data, error, isLoading } = useQuery({
@@ -132,6 +135,7 @@ export default function SettingsModal() {
     setDraft({});
     setPluginsDraft({});
     setPluginSettingsDraft({});
+    setTradeGrantsDraft({});
     setMarketDataDraft({});
     resetSave();
     resetConnectionTest();
@@ -148,7 +152,9 @@ export default function SettingsModal() {
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
-  const pluginsUpdate = plugins.data ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft) : {};
+  const pluginsUpdate = plugins.data
+    ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft, tradeGrantsDraft)
+    : {};
   const marketDataUpdate = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, marketDataDraft) : {};
   const dirty =
     Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0 || Object.keys(marketDataUpdate).length > 0;
@@ -207,6 +213,8 @@ export default function SettingsModal() {
                 onLicenseKeyChange={(value) => onChange(LICENSE_KEY_SETTING, value)}
                 onCheck={(id) => check.mutate(id)}
                 checking={check.isPending ? check.variables : null}
+                tradeGrantsDraft={tradeGrantsDraft}
+                onTradeGrantChange={(id, granted) => setTradeGrantsDraft((d) => ({ ...d, [id]: granted }))}
               />
             )}
             {check.error && <div className="down mt-2">Couldn&apos;t check: {(check.error as Error).message}</div>}

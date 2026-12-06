@@ -86,11 +86,12 @@ const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
 // append-only triggers -- can't drift apart from one another (a code-review catch on an
 // earlier draft of this migration, which duplicated both verbatim).
 // The order event types (#199) record Order Previews, placed orders and their fills, and
-// (#200) replaced and cancelled orders. pending_order (#202) is a Pending Order's lifecycle.
+// (#200) replaced and cancelled orders. pending_order (#202) is a Pending Order's lifecycle, and
+// trade_grant (#203) a Plugin's Trade Grant given or revoked.
 const AUDIT_LOG_EVENT_TYPES =
-  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel','pending_order'";
+  "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel','pending_order','trade_grant'";
 /** The newest event type, which the CHECK-widening migration below sniffs for. */
-const NEWEST_AUDIT_LOG_EVENT_TYPE = "'pending_order'";
+const NEWEST_AUDIT_LOG_EVENT_TYPE = "'trade_grant'";
 const AUDIT_LOG_COLUMNS_DDL = `
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

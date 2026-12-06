@@ -213,3 +213,42 @@ describe("PluginSettings: a paid plugin's status (#180)", () => {
     expect(html).not.toContain("Check");
   });
 });
+
+describe("PluginSettings: a trading plugin's Trade Grant (#203)", () => {
+  const bot = (tradeGrant: boolean, enabled = true): PluginView => ({ ...plugin("bot", enabled), tradeGrant });
+  const renderGrants = (plugins: PluginView[], tradeGrantsDraft = {}) =>
+    renderToStaticMarkup(
+      <PluginSettings
+        plugins={plugins}
+        draft={{}}
+        onToggle={() => {}}
+        settingsDraft={{}}
+        onSettingChange={() => {}}
+        onLicenseKeyChange={() => {}}
+        tradeGrantsDraft={tradeGrantsDraft}
+        onTradeGrantChange={() => {}}
+      />
+    );
+  const grant = (html: string, id: string) => {
+    const match = html.match(new RegExp(`<input[^>]*id="plugin-${id}-trade-grant"[^>]*>`));
+    if (!match) throw new Error(`no Trade Grant for ${id}`);
+    return match[0];
+  };
+
+  it("offers a Trade Grant, off, apart from the plugin's own switch, and says what it allows", () => {
+    const html = block(renderGrants([bot(false)]), "bot");
+    expect(grant(html, "bot")).not.toContain("checked");
+    expect(toggle(html, "bot")).toContain("checked");
+    expect(html).toContain("Trade Grant");
+    expect(html).toMatch(/place, replace and cancel orders/);
+  });
+
+  it("shows a saved grant, and the unsaved choice from the draft", () => {
+    expect(grant(renderGrants([bot(true)]), "bot")).toContain("checked");
+    expect(grant(renderGrants([bot(true)], { bot: false }), "bot")).not.toContain("checked");
+  });
+
+  it("offers none to a plugin that doesn't trade", () => {
+    expect(renderGrants([plugin("example", true)])).not.toContain("Trade Grant");
+  });
+});

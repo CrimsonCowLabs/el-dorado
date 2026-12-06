@@ -215,6 +215,19 @@ describe("sending an order again", () => {
     expect(placeCalls).toBe(1);
   });
 
+  it("stops retrying a Plugin's order once its Trade Grant is revoked (#203)", async () => {
+    lostAnswers = orders.ORDER_SEND_ATTEMPTS;
+    let granted = true;
+    const plugin = { kind: "plugin", pluginId: "bot" } as const;
+    const admit = () => (granted ? null : { reason: "no_trade_grant" as const, error: "revoked" });
+    const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: plugin }, { ...opts(), admit });
+    if (!preview.ok) throw new Error(preview.error);
+    const placing = orders.placeOrder(registry, { portfolioId, clientOrderId: preview.clientOrderId, order: buyAapl(), cause: plugin }, { ...opts(), admit });
+    granted = false;
+    expect(await placing).toMatchObject({ ok: false, reason: "no_trade_grant" });
+    expect(placeCalls).toBe(1);
+  });
+
   it("doesn't send an order the Broker already confirmed", async () => {
     const { preview, placed } = await previewThenPlace();
     if (!placed.ok) throw new Error(placed.error);
@@ -233,6 +246,22 @@ describe("sending an order again", () => {
 });
 
 describe("the safety checks, before anything reaches the Broker", () => {
+  it("refuses a Plugin's order that comes without a Trade Grant check (#203), and audits it as the Plugin's", async () => {
+    const plugin = { kind: "plugin", pluginId: "bot" } as const;
+    const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: plugin }, opts());
+    expect(preview).toMatchObject({ ok: false, status: 403, reason: "no_trade_grant" });
+    const cancel = await orders.cancelOrder(registry, { portfolioId, brokerOrderId: "x", cause: plugin }, opts());
+    expect(cancel).toMatchObject({ ok: false, reason: "no_trade_grant" });
+    expect(auditRows("order_preview")).toMatchObject([{ detail: { cause: plugin, outcome: "refused", reason: "no_trade_grant" } }]);
+  });
+
+  it("checks a Plugin's Trade Grant before the Trading Switch", async () => {
+    config.setStoredSetting("TRADING_ENABLED", "false");
+    const admit = () => ({ reason: "plugin_off" as const, error: "off" });
+    const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: { kind: "plugin", pluginId: "bot" } }, { ...opts(), admit });
+    expect(preview).toMatchObject({ ok: false, reason: "plugin_off" });
+  });
+
   it("records what was asked for when an order is refused before it could be checked", async () => {
     config.setStoredSetting("TRADING_ENABLED", "false");
     await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());

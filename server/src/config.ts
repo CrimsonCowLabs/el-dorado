@@ -280,6 +280,30 @@ export function setMarketDataSourceOrder(kind: string, ids: readonly string[] | 
   else store.set(name, JSON.stringify(ids));
 }
 
+// Trade Grants (ADR-0011, #203): whether the user lets a Plugin that declared it trades place,
+// replace and cancel orders through the core, stored as `plugin.<id>.tradeGrant` ("true" or
+// "false") in the same `settings` table. Off unless stored as on: there is deliberately no env
+// var and no default from the plugins config, so only the user, in Settings › Plugins, grants
+// one. The capital G keeps it apart from a Plugin's own Settings, whose keys are lower-case.
+// Read on every call and never cached, so a revoked grant stops the Plugin's very next call.
+
+/** Where a Plugin's Trade Grant is stored: `plugin.<id>.tradeGrant`. */
+export function tradeGrantName(pluginId: string): string {
+  return pluginSettingName(pluginId, "tradeGrant");
+}
+
+/** Whether the user has given a Plugin a Trade Grant. Anything but a stored yes is no. */
+export function getTradeGrant(pluginId: string): boolean {
+  return parseFlag(store?.get(tradeGrantName(pluginId))) === true;
+}
+
+/** Grants or revokes a Plugin's Trade Grant. It applies to the Plugin's next call. */
+export function setTradeGrant(pluginId: string, granted: boolean): void {
+  const name = tradeGrantName(pluginId);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  store.set(name, String(granted));
+}
+
 /** A yes/no value as "true" or "false", or undefined for anything else. */
 export function normalizeFlag(value: string): string | undefined {
   const flag = parseFlag(value);

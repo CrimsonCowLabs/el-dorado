@@ -9,7 +9,10 @@
 //
 // Plugin API 1.2.0 adds Market Data Sources (registerMarketDataSource) to the server entry,
 // serving quotes, Price Bars and option chains (ADR-0011), and Brokers (registerBroker): accounts,
-// balances, positions, orders and fills behind a broker-neutral contract (ADR-0011).
+// balances, positions, orders and fills behind a broker-neutral contract (ADR-0011). It also adds
+// Trade Grants (#203): a plugin declares that it trades (declareTrading), and while the user has
+// given it a Trade Grant in Settings › Plugins it previews, places, replaces and cancels orders
+// through the core's order path, never by reaching a Broker itself. All of these are additive.
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -517,6 +520,125 @@ export interface Broker {
   subscribeFills?(accountId: string, onFill: (fill: BrokerFill) => void): BrokerUnsubscribe;
 }
 
+// ---------------------------------------------------------------------------------------
+// Trading through the core (Plugin API 1.2.0, ADR-0011, Trade Grants, #203)
+// ---------------------------------------------------------------------------------------
+
+/** An order as a Plugin asks for it: a `BrokerOrderRequest` before the core gives it its Client Order ID. */
+export type PluginOrderDraft = Omit<BrokerOrderRequest, "clientOrderId">;
+
+/**
+ * Why the core refused a Plugin's trading call, or why it failed (Plugin API 1.2.0):
+ * - `no_trade_grant`: the user hasn't given the plugin a Trade Grant (or revoked it), or the
+ *   plugin hasn't finished loading;
+ * - `plugin_off`: the plugin is switched off;
+ * - `trading_off`: the Trading Switch is off;
+ * - `not_linked`: the Portfolio isn't a Linked Portfolio;
+ * - `broker_unavailable`: the Linked Portfolio's Broker can't be reached (its plugin is off);
+ * - `invalid` / `outside_limits`: the order isn't well formed, or the Broker can't carry it;
+ * - `no_preview` / `stale_preview` / `changed_since_preview`: an order is sent only within 2
+ *   minutes of an Order Preview of exactly that order, under its Client Order ID;
+ * - `already_placed` / `resend_expired`: that Client Order ID can't be sent again;
+ * - `broker_failed`: the Broker didn't answer, or failed.
+ * Later 1.x versions may add reasons.
+ */
+export type PluginTradingRefusalReason =
+  | "no_trade_grant"
+  | "plugin_off"
+  | "trading_off"
+  | "not_linked"
+  | "broker_unavailable"
+  | "invalid"
+  | "outside_limits"
+  | "no_preview"
+  | "stale_preview"
+  | "changed_since_preview"
+  | "already_placed"
+  | "resend_expired"
+  | "broker_failed";
+
+/** A trading call the core refused, or that failed. The trading API never throws for these. */
+export interface PluginTradingRefusal {
+  ok: false;
+  reason: PluginTradingRefusalReason;
+  /** One line saying why, for the plugin's own log or UI. */
+  error: string;
+}
+
+/** Who placed an order through the core: the user, a confirmed Pending Order or a Plugin (by id). */
+export type PluginOrderCause =
+  | { kind: "user" }
+  | { kind: "pending_order"; pendingOrderId: number }
+  | { kind: "plugin"; pluginId: string };
+
+/** A Linked Portfolio a Plugin can trade against (Plugin API 1.2.0). */
+export interface PluginLinkedPortfolio {
+  /** The Portfolio's id, which every other trading call takes. */
+  id: number;
+  name: string;
+  /** The id of the plugin whose Broker it is linked to. */
+  brokerId: string;
+  accountId: string;
+  accountName: string;
+  /** Where its orders go: `sandbox` (paper) or `production` (real money). */
+  environment: OrderEnvironment;
+  /** Whether its Broker can be reached now; while it can't, it takes no orders. */
+  brokerAvailable: boolean;
+}
+
+/** An Order Preview, or why there is none (Plugin API 1.2.0). */
+export type PluginTradingPreviewResult =
+  | {
+      ok: true;
+      /** The Client Order ID to place (or replace) the order under, within 2 minutes. */
+      clientOrderId: string;
+      environment: OrderEnvironment;
+      preview: BrokerOrderPreview;
+      /** Until when the order may first be sent on this preview, ISO 8601. */
+      expiresAt: string;
+    }
+  | PluginTradingRefusal;
+
+/** An order as its Broker answered a place, replace or cancel, or why there is none (Plugin API 1.2.0). */
+export type PluginTradingOrderResult = { ok: true; environment: OrderEnvironment; order: BrokerOrder } | PluginTradingRefusal;
+
+/** A Linked Portfolio's working orders, or why they couldn't be read (Plugin API 1.2.0). */
+export type PluginOpenOrdersResult =
+  | { ok: true; environment: OrderEnvironment; orders: Array<BrokerOrder & { placedBy: PluginOrderCause | null }> }
+  | PluginTradingRefusal;
+
+/**
+ * The core's trading API for a plugin that declared it trades (Plugin API 1.2.0, ADR-0011, #203).
+ * A plugin never gets a Broker itself: every call goes through the core's order path, as the
+ * user's own orders do (the Trading Switch, the Broker's availability and limits, an Order
+ * Preview and its Client Order ID, a retried send), and every order event is an Audit Log Entry
+ * naming the plugin's id as its cause. Every call is checked first against whether the plugin
+ * is switched on and holds a Trade Grant, read fresh each time, so a grant revoked in Settings ›
+ * Plugins takes effect on the very next call. A refusal resolves; it never throws.
+ */
+export interface PluginTradingApi {
+  /** The Linked Portfolios there are to trade against. */
+  linkedPortfolios(): Promise<{ ok: true; portfolios: PluginLinkedPortfolio[] } | PluginTradingRefusal>;
+  /** A Linked Portfolio's working orders as its Broker reports them, each with who placed it through the core. */
+  openOrders(portfolioId: number): Promise<PluginOpenOrdersResult>;
+  /**
+   * The Broker's Order Preview of an order, which gives it its Client Order ID. With `replaces`
+   * (the Broker's id of a working order), it previews a replacement only `replaceOrder` sends.
+   */
+  previewOrder(request: { portfolioId: number; order: PluginOrderDraft; replaces?: string }): Promise<PluginTradingPreviewResult>;
+  /** Sends exactly the order previewed under `clientOrderId`, within 2 minutes of its preview. */
+  placeOrder(request: { portfolioId: number; clientOrderId: string; order: PluginOrderDraft }): Promise<PluginTradingOrderResult>;
+  /** Replaces the working order `orderId` with the replacement previewed for it under `clientOrderId`. */
+  replaceOrder(request: {
+    portfolioId: number;
+    orderId: string;
+    clientOrderId: string;
+    order: PluginOrderDraft;
+  }): Promise<PluginTradingOrderResult>;
+  /** Cancels the working order `orderId`. Sent once. */
+  cancelOrder(request: { portfolioId: number; orderId: string }): Promise<PluginTradingOrderResult>;
+}
+
 export interface ServerPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -564,6 +686,15 @@ export interface ServerPluginApi {
    * switched off, the core doesn't call its Broker.
    */
   registerBroker(broker: Broker): void;
+  /**
+   * Declares that this plugin trades (Plugin API 1.2.0, ADR-0011, #203) and returns its trading
+   * API (see `PluginTradingApi`). Call it while the entry runs; keep the API and use it at any
+   * time after. Declaring is what puts a Trade Grant switch beside the plugin in Settings ›
+   * Plugins; the grant is off until the user turns it on, and is separate from switching the
+   * plugin on. Until then every trading call is refused with `no_trade_grant`. At most once per
+   * plugin.
+   */
+  declareTrading(): PluginTradingApi;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

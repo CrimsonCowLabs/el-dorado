@@ -225,8 +225,8 @@ describe("loadServerPlugins", () => {
     });
     const result = await load(["@acme/hello", { name: "webby", enabled: false }]);
     expect(result.loaded).toEqual([
-      { name: "@acme/hello", id: "hello", enabledByDefault: true, settings: [] },
-      { name: "webby", id: "webby", enabledByDefault: false, settings: [] },
+      { name: "@acme/hello", id: "hello", enabledByDefault: true, settings: [], trades: false },
+      { name: "webby", id: "webby", enabledByDefault: false, settings: [], trades: false },
     ]);
   });
 });
