@@ -5,6 +5,15 @@
 //   PUT /api/settings/plugins  { "<id>": { "enabled"?: true | false, "<key>"?: value | null }, ... }
 //                              -> { plugins: PluginView[] }
 //   POST /api/settings/plugins/:id/check -> { plugins: PluginView[] }
+//   GET /api/settings/plugins/market-data-sources -> { kinds: MarketDataKindView[] }
+//   PUT /api/settings/plugins/market-data-sources  { "<kind>": ["<id>", ...] | null, ... }
+//                              -> { kinds: MarketDataKindView[] }
+//
+// The order of Market Data Sources (ADR-0011, #195): for each data kind some Plugin serves,
+// its sources first choice first, switched on or off, and whether that order was saved or is
+// the `plugins` config order. A PUT saves a kind's order (Plugin ids, each one that serves the
+// kind, at most once; any it leaves out keep their default order after it), or null clears it.
+// The registry reads the stored order on every request.
 //
 // A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) is listed with its
 // `status`, as its hosted API last answered through the proxy (see hostedApiStatus in
@@ -25,10 +34,18 @@
 // is saved, and one set by environment can't be written. A change applies to the next
 // request; the web app picks it up on its next page load.
 import express, { Router, type Express } from "express";
+import { MARKET_DATA_KINDS, type MarketDataKind } from "@openterminal/plugin-api";
 import { requireApiKey } from "../auth.js";
-import { resolvePluginEnabled, setPluginEnabled, setStoredPluginSetting, type SettingSource } from "../config.js";
+import {
+  resolvePluginEnabled,
+  setMarketDataSourceOrder,
+  setPluginEnabled,
+  setStoredPluginSetting,
+  type SettingSource,
+} from "../config.js";
 import { checkHostedApiStatus, hostedApiStatus, type HostedApiStatus } from "../plugins/hostedApiClient.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
+import { marketDataSourceRegistry, type MarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { acceptPluginSettingValue, resolveDeclaredPluginSetting, type PluginSetting } from "../plugins/settings.js";
 import { secretView } from "./settings.js";
 
@@ -147,9 +164,79 @@ function parseChanges(
   return { changes };
 }
 
-function pluginSettingsRouter(plugins: readonly LoadedPlugin[]): Router {
+/** One data kind's Market Data Sources as Settings › Plugins lists them (#195). */
+export interface MarketDataKindView {
+  kind: MarketDataKind;
+  /** `stored` when an order was saved for the kind, `default` for the plugins config order. */
+  order: "stored" | "default";
+  /** Every source serving the kind, first choice first; `name` is its Plugin's npm name. */
+  sources: Array<{ id: string; name: string; enabled: boolean }>;
+}
+
+function marketDataKindViews(plugins: readonly LoadedPlugin[], registry: MarketDataSourceRegistry): MarketDataKindView[] {
+  return MARKET_DATA_KINDS.flatMap((kind) => {
+    const { order, sources } = registry.sources(kind);
+    if (sources.length === 0) return [];
+    return [
+      {
+        kind,
+        order,
+        sources: sources.map(({ pluginId, enabled }) => ({
+          id: pluginId,
+          name: plugins.find((p) => p.id === pluginId)?.name ?? pluginId,
+          enabled,
+        })),
+      },
+    ];
+  });
+}
+
+/** Validates a market-data-sources PUT body into the orders to save (null clears one), or an error. */
+function parseOrders(
+  registry: MarketDataSourceRegistry,
+  body: unknown
+): { orders: Array<[MarketDataKind, string[] | null]> } | { error: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { error: 'Expected an object of data kinds to lists of Plugin ids, like { "quotes": ["a", "b"] }.' };
+  }
+  const orders: Array<[MarketDataKind, string[] | null]> = [];
+  for (const [kind, ids] of Object.entries(body)) {
+    if (!(MARKET_DATA_KINDS as readonly string[]).includes(kind)) {
+      return { error: `${kind} isn't a data kind (they are: ${MARKET_DATA_KINDS.join(", ")}).` };
+    }
+    const k = kind as MarketDataKind;
+    if (ids === null) {
+      orders.push([k, null]);
+      continue;
+    }
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+      return { error: `${kind} must be a list of Plugin ids, or null to go back to the plugins config order.` };
+    }
+    const serving = new Set(registry.sources(k).sources.map((s) => s.pluginId));
+    const seen = new Set<string>();
+    for (const id of ids as string[]) {
+      if (seen.has(id)) return { error: `${kind} names ${id} twice.` };
+      if (!serving.has(id)) return { error: `${id} doesn't serve ${kind}.` };
+      seen.add(id);
+    }
+    orders.push([k, ids as string[]]);
+  }
+  return { orders };
+}
+
+function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: MarketDataSourceRegistry): Router {
   const router = Router();
   const list = () => ({ plugins: plugins.map(view) });
+  const kinds = () => ({ kinds: marketDataKindViews(plugins, registry) });
+  router.get("/market-data-sources", (_req, res) => {
+    res.json(kinds());
+  });
+  router.put("/market-data-sources", (req, res) => {
+    const parsed = parseOrders(registry, req.body);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    for (const [kind, ids] of parsed.orders) setMarketDataSourceOrder(kind, ids);
+    res.json(kinds());
+  });
   router.get("/", (_req, res) => {
     res.json(list());
   });
@@ -173,7 +260,12 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[]): Router {
 }
 
 /** Mounts Settings › Plugins' API at /api/settings/plugins behind the X-Api-Key check, for
- * the Plugins the server loaded. With none, it lists none. */
-export function mountPluginSettingsRoutes(app: Express, plugins: readonly LoadedPlugin[]): void {
-  app.use("/api/settings/plugins", requireApiKey, express.json(), pluginSettingsRouter(plugins));
+ * the Plugins the server loaded and the Market Data Sources they registered. With none, it
+ * lists none. */
+export function mountPluginSettingsRoutes(
+  app: Express,
+  plugins: readonly LoadedPlugin[],
+  registry: MarketDataSourceRegistry = marketDataSourceRegistry
+): void {
+  app.use("/api/settings/plugins", requireApiKey, express.json(), pluginSettingsRouter(plugins, registry));
 }

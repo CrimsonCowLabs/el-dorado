@@ -5,9 +5,11 @@
 // Quotes (#193), Price Bars and option chains (#194) are routed. A later kind adds a key to
 // MARKET_DATA_KINDS, an optional function to MarketDataSource and a `<kind>Sources()` here;
 // nothing a plugin already does changes. Sources are kept in registration order, which is the
-// `plugins` config order; a user-set order in Settings › Plugins (#195) can reorder them here.
+// `plugins` config order. The order the user sets in Settings › Plugins (#195), a stored
+// Setting per kind, is read on every call and puts the sources it names first, in its order.
 import {
   MARKET_DATA_KINDS,
+  type MarketDataKind,
   type MarketDataBarsRequest,
   type MarketDataOptionChainRequest,
   type MarketDataOptionContract,
@@ -15,6 +17,7 @@ import {
   type MarketDataSource,
 } from "@openterminal/plugin-api";
 import { cacheGet, cacheSet } from "../cache.js";
+import { getMarketDataSourceOrder } from "../config.js";
 import { tracked } from "../providers/registry.js";
 import type { NasdaqChain, NasdaqOptionRow } from "../providers/nasdaq.js";
 import type { Candle, Quote } from "../providers/yahoo.js";
@@ -53,8 +56,18 @@ export interface OptionChainSource {
   optionChains: OptionChainFetcher;
 }
 
+/** One kind's sources as Settings › Plugins lists them (#195). */
+export interface MarketDataSourceOrder {
+  /** `stored` when the user saved an order for the kind, else `default` (the plugins config order). */
+  order: "stored" | "default";
+  /** Every registered source that serves the kind, switched on or off, first choice first. */
+  sources: Array<{ pluginId: string; enabled: boolean }>;
+}
+
 export interface MarketDataSourceRegistry {
   register(entry: RegisteredMarketDataSource): void;
+  /** Every registered source of one kind, switched on or off, in the order they're asked. */
+  sources(kind: MarketDataKind): MarketDataSourceOrder;
   /** Every switched-on plugin's quote source, first choice first. */
   quoteSources(): QuoteSource[];
   /** Every switched-on plugin's Price Bar source, first choice first. */
@@ -73,24 +86,61 @@ export function marketDataSourceName(pluginId: string): string {
   return `plugin:${pluginId}`;
 }
 
-export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
+export interface MarketDataSourceRegistryOptions {
+  /** A kind's stored order (Plugin ids), or undefined for none. Defaults to the stored Setting. */
+  storedOrder?: (kind: MarketDataKind) => readonly string[] | undefined;
+}
+
+/**
+ * Puts the entries the stored order names first, in its order, then the rest in registration
+ * (plugins config) order. An id that no registered entry has, such as a Plugin since removed
+ * from the plugins config, is skipped.
+ */
+function ordered<T extends { pluginId: string }>(entries: readonly T[], storedOrder: readonly string[] | undefined): T[] {
+  if (!storedOrder) return [...entries];
+  const rank = new Map<string, number>();
+  storedOrder.forEach((id, i) => {
+    if (!rank.has(id)) rank.set(id, i);
+  });
+  const last = storedOrder.length;
+  return entries
+    .map((entry, i) => ({ entry, i, r: rank.get(entry.pluginId) ?? last }))
+    .sort((x, y) => x.r - y.r || x.i - y.i)
+    .map(({ entry }) => entry);
+}
+
+export function createMarketDataSourceRegistry({
+  storedOrder = getMarketDataSourceOrder,
+}: MarketDataSourceRegistryOptions = {}): MarketDataSourceRegistry {
   const entries: RegisteredMarketDataSource[] = [];
+  /** The entries serving one kind, switched on or off, first choice first. */
+  const serving = (kind: MarketDataKind) =>
+    ordered(
+      entries.filter((e) => e.source[kind] !== undefined),
+      storedOrder(kind)
+    );
   return {
     register(entry) {
       entries.push(entry);
     },
+    sources(kind) {
+      return {
+        order: storedOrder(kind) ? "stored" : "default",
+        sources: serving(kind).map(({ pluginId, enabled }) => ({ pluginId, enabled: enabled() })),
+      };
+    },
     quoteSources() {
-      return entries.flatMap(({ pluginId, enabled, source }) =>
+      return serving("quotes").flatMap(({ pluginId, enabled, source }) =>
         source.quotes && enabled() ? [{ name: marketDataSourceName(pluginId), quotes: source.quotes }] : []
       );
     },
     priceBarSources() {
-      return entries.flatMap(({ pluginId, enabled, source }) =>
+      return serving("priceBars").flatMap(({ pluginId, enabled, source }) =>
         source.priceBars && enabled() ? [{ name: marketDataSourceName(pluginId), priceBars: source.priceBars }] : []
       );
     },
     optionChainSources() {
-      return entries.flatMap(({ pluginId, enabled, source }) =>
+      return serving("optionChains").flatMap(({ pluginId, enabled, source }) =>
         source.optionChains && enabled()
           ? [{ name: marketDataSourceName(pluginId), optionChains: source.optionChains }]
           : []

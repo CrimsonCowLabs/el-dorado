@@ -245,6 +245,38 @@ export function setStoredPluginSetting(pluginId: string, key: string, value: str
   else store.set(name, value);
 }
 
+// The order of Market Data Sources (ADR-0011, #195): for each data kind, the Plugin ids whose
+// sources the user put first in Settings › Plugins, stored as a JSON array under
+// `marketData.<kind>.order` in the same `settings` table. It is stored only (no env var), and
+// with none stored the `plugins` config order applies. Read on every call and never cached.
+
+/** Where a data kind's Market Data Source order is stored: `marketData.<kind>.order`. */
+export function marketDataSourceOrderName(kind: string): string {
+  return `marketData.${kind}.order`;
+}
+
+/** A data kind's stored Market Data Source order (Plugin ids, first choice first), or
+ * undefined when none is stored or the stored value isn't a list of ids. */
+export function getMarketDataSourceOrder(kind: string): string[] | undefined {
+  const raw = store?.get(marketDataSourceOrderName(kind));
+  if (!raw) return undefined;
+  try {
+    const ids: unknown = JSON.parse(raw);
+    return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? ids : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Stores a data kind's Market Data Source order; null clears it, so the `plugins` config
+ * order applies again. It applies to the next request. */
+export function setMarketDataSourceOrder(kind: string, ids: readonly string[] | null): void {
+  const name = marketDataSourceOrderName(kind);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  if (ids === null) store.delete(name);
+  else store.set(name, JSON.stringify(ids));
+}
+
 /** A yes/no value as "true" or "false", or undefined for anything else. */
 export function normalizeFlag(value: string): string | undefined {
   const flag = parseFlag(value);

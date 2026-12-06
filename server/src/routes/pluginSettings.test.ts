@@ -383,3 +383,89 @@ describe("the example plugin's Proverb topic Setting", () => {
     });
   });
 });
+
+// The order of Market Data Sources (ADR-0011, #195): Settings › Plugins lists, for each data
+// kind, the sources that serve it, and saves the order the user sets as a stored Setting the
+// registry reads on the next request.
+describe("/api/settings/plugins/market-data-sources", () => {
+  const ORDER_PATH = "/api/settings/plugins/market-data-sources";
+  const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, enabledByDefault: true, settings: [] });
+  const quotes = async () => [];
+  const priceBars = async () => [];
+
+  /** Plugins a, b and c in plugins config order: all three serve quotes, b and c Price Bars; c is off. */
+  function appWithSources() {
+    const registry = createMarketDataSourceRegistry();
+    registry.register({ pluginId: "a", enabled: () => true, source: { quotes } });
+    registry.register({ pluginId: "b", enabled: () => true, source: { quotes, priceBars } });
+    registry.register({ pluginId: "c", enabled: () => false, source: { quotes, priceBars } });
+    app = express();
+    mountPluginSettingsRoutes(app, [plugin("a"), plugin("b"), plugin("c")], registry);
+    return registry;
+  }
+
+  const source = (id: string, enabled = true) => ({ id, name: `@acme/plugin-${id}`, enabled });
+
+  it("needs the API key", async () => {
+    appWithSources();
+    expect((await call(ORDER_PATH, "GET", undefined, {})).status).toBe(401);
+  });
+
+  it("lists each served kind's sources in the plugins config order by default", async () => {
+    appWithSources();
+    expect(await call(ORDER_PATH)).toEqual({
+      status: 200,
+      body: {
+        kinds: [
+          { kind: "quotes", order: "default", sources: [source("a"), source("b"), source("c", false)] },
+          { kind: "priceBars", order: "default", sources: [source("b"), source("c", false)] },
+        ],
+      },
+    });
+  });
+
+  it("lists no kinds when no Plugin serves market data", async () => {
+    app = express();
+    mountPluginSettingsRoutes(app, [EXAMPLE], createMarketDataSourceRegistry());
+    expect((await call(ORDER_PATH)).body).toEqual({ kinds: [] });
+  });
+
+  it("saves an order, which routing follows on the next request, and null puts the default back", async () => {
+    const registry = appWithSources();
+    const saved = await call(ORDER_PATH, "PUT", { quotes: ["c", "b", "a"] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.kinds[0]).toEqual({ kind: "quotes", order: "stored", sources: [source("c", false), source("b"), source("a")] });
+    expect(registry.quoteSources().map((s) => s.name)).toEqual(["plugin:b", "plugin:a"]);
+    expect((await call(ORDER_PATH)).body).toEqual(saved.body);
+
+    const reset = await call(ORDER_PATH, "PUT", { quotes: null });
+    expect(reset.body.kinds[0]).toMatchObject({ kind: "quotes", order: "default" });
+    expect(registry.quoteSources().map((s) => s.name)).toEqual(["plugin:a", "plugin:b"]);
+  });
+
+  it("skips a Plugin a saved order names that has since been removed", async () => {
+    const registry = appWithSources();
+    // As if saved while a Plugin "gone", since removed from the plugins config, was installed.
+    sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run("marketData.quotes.order", JSON.stringify(["gone", "b", "a"]));
+    expect((await call(ORDER_PATH)).body.kinds[0]).toEqual({
+      kind: "quotes",
+      order: "stored",
+      sources: [source("b"), source("a"), source("c", false)],
+    });
+    expect(registry.quoteSources().map((s) => s.name)).toEqual(["plugin:b", "plugin:a"]);
+  });
+
+  it.each([
+    [["quotes"], /Expected an object/],
+    [{ priceBars: ["c", "b"], news: ["a"] }, /news isn't a data kind/],
+    [{ priceBars: ["c", "b"], quotes: "a,b" }, /quotes must be a list of Plugin ids, or null/],
+    [{ priceBars: ["c", "b"], quotes: ["a", "a"] }, /quotes names a twice/],
+    [{ priceBars: ["c", "b", "a"] }, /a doesn't serve priceBars/],
+  ])("refuses %j and saves nothing", async (body, error) => {
+    appWithSources();
+    const res = await call(ORDER_PATH, "PUT", body);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(error);
+    expect((await call(ORDER_PATH)).body.kinds.map((k: { order: string }) => k.order)).toEqual(["default", "default"]);
+  });
+});

@@ -3,11 +3,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import MarketDataSourceOrder from "./MarketDataSourceOrder";
 import PluginSettings from "./PluginSettings";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
+import {
+  buildMarketDataOrderUpdate,
+  MARKET_DATA_SOURCES_PATH,
+  MARKET_DATA_SOURCES_QUERY_KEY,
+  moveMarketDataSource,
+  type MarketDataOrderDraft,
+  type MarketDataOrderUpdate,
+  type MarketDataSourcesResponse,
+} from "../../lib/marketDataSourceOrder";
 import { useConnectionTest } from "../../lib/useConnectionTest";
 import {
   buildPluginsUpdate,
@@ -40,8 +50,9 @@ import { useTerminal } from "../../store/terminal";
  * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
  * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
  * /api/settings/plugins with its own drafts. The License Key shown in PluginSettings (#179) is a
- * core Setting, so it lives in the core draft and is saved with PUT /api/settings. Save sends
- * whichever of the two updates has changes.
+ * core Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
+ * Plugins is the order of Market Data Sources (#195), with its own draft, saved with PUT
+ * /api/settings/plugins/market-data-sources. Save sends whichever of the updates has changes.
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -50,6 +61,7 @@ export default function SettingsModal() {
   const [draft, setDraft] = useState<SettingsDraft>({});
   const [pluginsDraft, setPluginsDraft] = useState<PluginsDraft>({});
   const [pluginSettingsDraft, setPluginSettingsDraft] = useState<PluginSettingsDraft>({});
+  const [marketDataDraft, setMarketDataDraft] = useState<MarketDataOrderDraft>({});
 
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -68,6 +80,13 @@ export default function SettingsModal() {
     refetchInterval: (query) => (query.state.data && hasPluginStatus(query.state.data.plugins) ? 5000 : false),
   });
 
+  const marketData = useQuery({
+    queryKey: MARKET_DATA_SOURCES_QUERY_KEY,
+    queryFn: () => apiGet<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH),
+    enabled: open,
+    staleTime: 0,
+  });
+
   // Check (#180): asks one Plugin's hosted API for its status again; the answer is the new list.
   const check = useMutation({
     mutationFn: (id: string) => apiPost<PluginsResponse>(pluginCheckPath(id), {}),
@@ -75,14 +94,24 @@ export default function SettingsModal() {
   });
 
   const save = useMutation({
-    mutationFn: async (changes: { settings: Record<string, string | null>; plugins: PluginsUpdate }) => {
-      // Two requests, one after the other. Each one saves all or nothing, and each response
+    mutationFn: async (changes: {
+      settings: Record<string, string | null>;
+      plugins: PluginsUpdate;
+      marketData: MarketDataOrderUpdate;
+    }) => {
+      // Up to three requests, one after the other. Each one saves all or nothing, and each response
       // refreshes its own section, so after a failure Save retries only what is still unsaved.
       if (Object.keys(changes.plugins).length > 0) {
         queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, await apiPut<PluginsResponse>(PLUGINS_PATH, changes.plugins));
       }
       if (Object.keys(changes.settings).length > 0) {
         queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", changes.settings));
+      }
+      if (Object.keys(changes.marketData).length > 0) {
+        queryClient.setQueryData(
+          MARKET_DATA_SOURCES_QUERY_KEY,
+          await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, changes.marketData)
+        );
       }
     },
     onSuccess: () => {
@@ -103,6 +132,7 @@ export default function SettingsModal() {
     setDraft({});
     setPluginsDraft({});
     setPluginSettingsDraft({});
+    setMarketDataDraft({});
     resetSave();
     resetConnectionTest();
     resetCheck();
@@ -119,7 +149,9 @@ export default function SettingsModal() {
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
   const pluginsUpdate = plugins.data ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft) : {};
-  const dirty = Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0;
+  const marketDataUpdate = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, marketDataDraft) : {};
+  const dirty =
+    Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0 || Object.keys(marketDataUpdate).length > 0;
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
   const testWarning = connectionSaveWarning(connectionTest.result);
 
@@ -142,7 +174,7 @@ export default function SettingsModal() {
           className="flex flex-col flex-1 overflow-hidden"
           onSubmit={(e) => {
             e.preventDefault();
-            if (dirty) save.mutate({ settings: update, plugins: pluginsUpdate });
+            if (dirty) save.mutate({ settings: update, plugins: pluginsUpdate, marketData: marketDataUpdate });
           }}
         >
           <div className="p-3 overflow-auto flex-1">
@@ -178,6 +210,18 @@ export default function SettingsModal() {
               />
             )}
             {check.error && <div className="down mt-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
+            {marketData.error && (
+              <div className="down mt-4">
+                Couldn&apos;t load the Market Data Sources: {(marketData.error as Error).message}
+              </div>
+            )}
+            {marketData.data && (
+              <MarketDataSourceOrder
+                kinds={marketData.data.kinds}
+                draft={marketDataDraft}
+                onMove={(kind, id, delta) => setMarketDataDraft((d) => moveMarketDataSource(kind, d, id, delta))}
+              />
+            )}
           </div>
           <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
             <span className="flex-1 dim">
