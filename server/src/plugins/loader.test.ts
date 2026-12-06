@@ -503,7 +503,7 @@ describe("a Market Data Source", () => {
     });
     await load(["b", "a"]);
     expect(log).not.toHaveBeenCalled();
-    expect(marketDataSources.quoteSources().map((s) => s.pluginId)).toEqual(["b", "a"]);
+    expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:b", "plugin:a"]);
   });
 
   it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
@@ -514,7 +514,7 @@ describe("a Market Data Source", () => {
     setPluginEnabled("a", false);
     expect(marketDataSources.quoteSources()).toEqual([]);
     setPluginEnabled("a", true);
-    expect(marketDataSources.quoteSources().map((s) => s.pluginId)).toEqual(["a"]);
+    expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:a"]);
   });
 
   it.each([
@@ -536,6 +536,24 @@ describe("a Market Data Source", () => {
     expect(log.mock.calls[0][0]).toMatch(message);
     expect(toolRegistry.get("bad_source_tool")).toBeUndefined();
     expect(marketDataSources.quoteSources()).toEqual([]);
+  });
+
+  it("accepts a class instance's method, and a routed kind left undefined", async () => {
+    class Feed {
+      price = 7;
+      async quotes(symbols: readonly string[]) {
+        return symbols.map((symbol) => ({ symbol, price: this.price }));
+      }
+    }
+    const { marketDataSources, log, load } = setup({
+      cls: { pkg: manifest("cls"), entry: async () => ({ default: registering(new Feed()) }) },
+      undef: { pkg: manifest("undef"), entry: async () => ({ default: registering({ quotes, priceBars: undefined }) }) },
+    });
+    await load(["cls", "undef"]);
+    expect(log).not.toHaveBeenCalled();
+    const [cls] = marketDataSources.quoteSources();
+    expect(cls.name).toBe("plugin:cls");
+    expect(await cls.quotes(["X"])).toEqual([{ symbol: "X", price: 7 }]);
   });
 
   it("keeps a failed plugin's source out", async () => {

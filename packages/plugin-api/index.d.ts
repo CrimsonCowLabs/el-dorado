@@ -144,7 +144,10 @@ export type MarketDataKind = "quotes";
 /**
  * One quote a Market Data Source answers with (Plugin API 1.2.0). `symbol` must be one the
  * core asked for and `price` a finite number; any other entry is ignored, so that symbol goes
- * on to the built-in sources. Every other field is optional and shows as unknown when left out.
+ * on to the built-in sources. Every other field is optional and shows as unknown when left out,
+ * except that a quote with an `exchange` and no `pe` may get its missing fundamentals (open, P/E,
+ * EPS, dividend yield, beta, shares outstanding) filled in by the core, as built-in quotes do.
+ * Once the plugin is switched off, quotes it served are never served from the cache.
  */
 export interface MarketDataQuote {
   symbol: string;

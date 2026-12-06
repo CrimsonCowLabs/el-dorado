@@ -82,4 +82,14 @@ describe("the example plugin's demo quote source", () => {
     setPluginEnabled("example", true);
     expect((await getQuotes([DEMO_SYMBOL]))[0].source).toBe("plugin:example");
   });
+
+  it("stops serving its cached quotes, fresh or last-known, once the plugin is switched off", async () => {
+    expect((await getQuotes([DEMO_SYMBOL]))[0].source).toBe("plugin:example");
+    setPluginEnabled("example", false);
+    // Every built-in source fails for the made-up symbol, as it would for real.
+    nasdaq.mockRejectedValue(new Error("no such symbol"));
+    expect(await getQuotes([DEMO_SYMBOL])).toEqual([]);
+    cacheDeletePrefix("quote:");
+    expect(await getQuotes([DEMO_SYMBOL])).toEqual([]);
+  });
 });

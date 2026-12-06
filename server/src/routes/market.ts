@@ -132,10 +132,16 @@ export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
 /** Same as getQuotes, keyed by the symbol each quote was requested as
  * (a provider may report a different symbol string, e.g. VIX -> ^VIX). */
 export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, yahoo.Quote>> {
+  // A quote a plugin's Market Data Source served is never served from the cache once that
+  // plugin is switched off (ADR-0011): it counts as a miss, fresh or last-known.
+  const cachedQuote = (get: typeof cacheGet, sym: string) => {
+    const q = get<yahoo.Quote>(`quote:${sym}`);
+    return q && !marketDataSourceRegistry.isFromSwitchedOffSource(q) ? q : undefined;
+  };
   const fresh = new Map<string, yahoo.Quote>();
   const missing: string[] = [];
   for (const sym of symbols) {
-    const hit = cacheGet<yahoo.Quote>(`quote:${sym}`);
+    const hit = cachedQuote(cacheGet, sym);
     if (hit) fresh.set(sym, hit);
     else missing.push(sym);
   }
@@ -166,7 +172,7 @@ export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, 
 
   const out = new Map<string, yahoo.Quote>();
   for (const sym of symbols) {
-    const q = fresh.get(sym) ?? fetched.get(sym) ?? staleGet<yahoo.Quote>(`quote:${sym}`);
+    const q = fresh.get(sym) ?? fetched.get(sym) ?? cachedQuote(staleGet, sym);
     if (q) out.set(sym, q);
   }
   return out;

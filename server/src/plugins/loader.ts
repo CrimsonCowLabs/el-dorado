@@ -31,11 +31,7 @@ import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/lo
 import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
-import {
-  marketDataSourceName,
-  validateMarketDataSource,
-  type MarketDataSourceRegistry,
-} from "./marketDataSources.js";
+import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
@@ -227,7 +223,6 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       if (staged.marketDataSource) {
         opts.marketDataSources.register({
           pluginId: plugin.id,
-          name: marketDataSourceName(plugin.id),
           enabled: () => isPluginEnabled(plugin),
           source: staged.marketDataSource,
         });

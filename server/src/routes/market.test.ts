@@ -1574,7 +1574,6 @@ describe("getQuotes with a plugin's Market Data Source", () => {
     const spy = vi.fn(quotes);
     marketDataSourceRegistry.register({
       pluginId,
-      name: `plugin:${pluginId}`,
       enabled: () => state.on,
       source: { quotes: spy as never },
     });
@@ -1653,7 +1652,7 @@ describe("getQuotes with a plugin's Market Data Source", () => {
 
 describe("quotesFromSources", () => {
   it("gives up on a source that takes too long, and counts it as a failure", async () => {
-    const slow = { pluginId: "slow", name: "plugin:slowtest", quotes: () => new Promise<never>(() => {}) };
+    const slow = { name: "plugin:slowtest", quotes: () => new Promise<never>(() => {}) };
     const out = await quotesFromSources([slow], ["MDSSLOW"], { timeoutMs: 10 });
     expect(out.size).toBe(0);
     expect(allStats().find((s) => s.name === "plugin:slowtest")).toMatchObject({

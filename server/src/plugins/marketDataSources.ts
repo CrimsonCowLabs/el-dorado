@@ -12,12 +12,10 @@ import type { Quote } from "../providers/yahoo.js";
 
 type QuoteFetcher = NonNullable<MarketDataSource["quotes"]>;
 
-/** A plugin's source as the core keeps it. */
+/** A plugin's source as the loader hands it over. */
 export interface RegisteredMarketDataSource {
   /** The plugin's manifest id. */
   pluginId: string;
-  /** Its name in the provider health stats: `plugin:<id>`. */
-  name: string;
   /** Whether its plugin is switched on right now, asked on every request. */
   enabled: () => boolean;
   source: MarketDataSource;
@@ -25,7 +23,7 @@ export interface RegisteredMarketDataSource {
 
 /** A switched-on source that serves quotes. */
 export interface QuoteSource {
-  pluginId: string;
+  /** Its name in the provider health stats and in its quotes' `source`: `plugin:<id>`. */
   name: string;
   quotes: QuoteFetcher;
 }
@@ -34,6 +32,16 @@ export interface MarketDataSourceRegistry {
   register(entry: RegisteredMarketDataSource): void;
   /** Every switched-on plugin's quote source, first choice first. */
   quoteSources(): QuoteSource[];
+  /**
+   * Whether a quote, cached or fresh, came from a plugin's source that is switched off now
+   * (its `source` is `plugin:<id>` and that plugin isn't on), so it must not be served.
+   */
+  isFromSwitchedOffSource(quote: { source: string }): boolean;
+}
+
+/** A plugin's source's name in the provider health stats and in its quotes' `source`. */
+export function marketDataSourceName(pluginId: string): string {
+  return `plugin:${pluginId}`;
 }
 
 export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
@@ -43,20 +51,19 @@ export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
       entries.push(entry);
     },
     quoteSources() {
-      return entries.flatMap(({ pluginId, name, enabled, source }) =>
-        source.quotes && enabled() ? [{ pluginId, name, quotes: source.quotes }] : []
+      return entries.flatMap(({ pluginId, enabled, source }) =>
+        source.quotes && enabled() ? [{ name: marketDataSourceName(pluginId), quotes: source.quotes }] : []
       );
+    },
+    isFromSwitchedOffSource(quote) {
+      const entry = entries.find((e) => marketDataSourceName(e.pluginId) === quote.source);
+      return entry !== undefined && !entry.enabled();
     },
   };
 }
 
 /** The server's one registry, filled by the plugin loader at start-up. */
 export const marketDataSourceRegistry = createMarketDataSourceRegistry();
-
-/** Its name in the provider health stats. */
-export function marketDataSourceName(pluginId: string): string {
-  return `plugin:${pluginId}`;
-}
 
 /**
  * Checks what a plugin passed to registerMarketDataSource and returns it as a MarketDataSource.
@@ -67,24 +74,33 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   if (typeof source !== "object" || source === null || Array.isArray(source)) {
     throw new Error("a Market Data Source must be an object with one function per data kind it serves");
   }
-  const kinds = Object.keys(source);
+  const fields = source as Record<string, unknown>;
   const routed = MARKET_DATA_KINDS.join(", ");
-  if (kinds.length === 0) throw new Error(`a Market Data Source must serve at least one kind (${routed})`);
-  for (const kind of kinds) {
-    if (!(MARKET_DATA_KINDS as readonly string[]).includes(kind)) {
-      throw new Error(`its Market Data Source names "${kind}", a kind this OpenTerminal doesn't route (it routes: ${routed})`);
-    }
-    if (typeof (source as Record<string, unknown>)[kind] !== "function") {
-      throw new Error(`its Market Data Source's "${kind}" must be a function`);
+  // A function under any other own key names a kind the core doesn't route. Other own fields
+  // (a class's state, a kind left undefined) are just ignored.
+  for (const key of Object.keys(source)) {
+    if (!(MARKET_DATA_KINDS as readonly string[]).includes(key) && typeof fields[key] === "function") {
+      throw new Error(`its Market Data Source names "${key}", a kind this OpenTerminal doesn't route (it routes: ${routed})`);
     }
   }
-  // A copy, so a kind added to the plugin's object later never reaches the core unchecked.
-  return Object.fromEntries(kinds.map((kind) => [kind, (source as Record<string, unknown>)[kind]])) as MarketDataSource;
+  // Routed kinds are read with `[]`, so a class instance's methods count too.
+  const kinds = MARKET_DATA_KINDS.filter((kind) => fields[kind] !== undefined);
+  if (kinds.length === 0) throw new Error(`a Market Data Source must serve at least one kind (${routed})`);
+  for (const kind of kinds) {
+    if (typeof fields[kind] !== "function") throw new Error(`its Market Data Source's "${kind}" must be a function`);
+  }
+  // A copy with each function bound to the plugin's object, so a kind added to that object
+  // later never reaches the core unchecked, and a class's methods keep their `this`.
+  return Object.fromEntries(
+    kinds.map((kind) => [kind, (fields[kind] as (...args: unknown[]) => unknown).bind(source)])
+  ) as MarketDataSource;
 }
 
 /** How long the core waits for one source's quotes before asking the next source instead. */
 export const QUOTE_SOURCE_TIMEOUT_MS = 5_000;
 
+/** Rejects after `ms`. The plugin's call isn't cancelled (the contract has no way to); its
+ * late answer is just ignored. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
