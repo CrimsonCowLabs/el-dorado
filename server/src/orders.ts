@@ -478,13 +478,16 @@ async function send(
 }
 
 /**
- * Whether the order previewed under `clientOrderId` was ever sent to its Broker, so that it may
- * have reached it: a caller that keeps a Client Order ID (a Pending Order, #202) must then send
- * the order again under that id rather than preview it afresh as a second order.
+ * How far the order previewed under `clientOrderId` got: when it was first sent to its Broker
+ * (null if never, so it can't have reached it), and the Broker's id and status once it answered.
+ * A caller that keeps a Client Order ID (a Pending Order, #202) must send a sent order again under
+ * that id rather than preview it afresh as a second order. Null for an unknown id.
  */
-export function wasOrderSent(clientOrderId: string): boolean {
-  const row = db.prepare("SELECT sent_at FROM orders WHERE client_order_id = ?").get(clientOrderId) as { sent_at: string | null } | undefined;
-  return row?.sent_at != null;
+export function sentOrder(clientOrderId: string): { sentAt: string | null; brokerOrderId: string | null; status: string | null } | null {
+  const row = db.prepare("SELECT sent_at, broker_order_id, status FROM orders WHERE client_order_id = ?").get(clientOrderId) as
+    | { sent_at: string | null; broker_order_id: string | null; status: string | null }
+    | undefined;
+  return row ? { sentAt: row.sent_at, brokerOrderId: row.broker_order_id, status: row.status } : null;
 }
 
 /**

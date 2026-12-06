@@ -54,7 +54,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
   const choices = offeredChoices(limits);
   const built = !dirty ? null : single ? buildOrder(single) : multi ? buildMultiLegOrder(multi, maxLegsOf(limits)) : null;
   const order: AnyOrder | null = !dirty ? po.order : built && "order" in built ? built.order : null;
-  const edit = dirty ? { order } : {};
+  const editBody = dirty ? { order } : {};
   // A send the Broker didn't confirm is resent unchanged, under its Client Order ID, with no new preview.
   const resend = po.clientOrderId !== null;
   const confirmable = resend || canPlace(order, previewed, po.portfolioId, now);
@@ -69,7 +69,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
 
   const preview = useMutation({
     mutationFn: (o: AnyOrder) =>
-      apiPost<OrderPreviewResponse>(`/api/pending-orders/${po.id}/preview`, edit).then((response) => ({ order: o, response })),
+      apiPost<OrderPreviewResponse>(`/api/pending-orders/${po.id}/preview`, editBody).then((response) => ({ order: o, response })),
     onSuccess: ({ order: o, response }) => {
       setPreviewed({ order: o, portfolioId: po.portfolioId, response });
       setNow(new Date());
@@ -77,7 +77,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
     },
   });
   const confirm = useMutation({
-    mutationFn: () => apiPost<ConfirmedPendingOrder>(`/api/pending-orders/${po.id}/confirm`, edit),
+    mutationFn: () => apiPost<ConfirmedPendingOrder>(`/api/pending-orders/${po.id}/confirm`, editBody),
     onSuccess: (result) => {
       setConfirmed(result);
       for (const key of ["positions", "balances", "transactions", "open-orders"]) void qc.invalidateQueries({ queryKey: [key, po.portfolioId] });

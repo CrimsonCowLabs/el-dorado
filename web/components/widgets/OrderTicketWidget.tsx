@@ -108,13 +108,12 @@ export function MultiLegFields({
 export function SingleLegFields({
   form,
   choices,
-  onChange,
+  onChange: edit,
 }: {
   form: OrderTicketForm;
   choices: ReturnType<typeof offeredChoices>;
   onChange: (patch: Partial<OrderTicketForm>) => void;
 }) {
-  const edit = onChange;
   return (
     <>
       <div className="flex gap-1 items-center flex-wrap">

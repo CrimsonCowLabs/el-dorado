@@ -23,7 +23,7 @@ import {
   describeOrder,
   placeOrder,
   previewOrder,
-  wasOrderSent,
+  sentOrder,
   type OrderCause,
   type OrderDraft,
   type OrderOptions,
@@ -138,21 +138,25 @@ function audit(action: "proposed" | "edited" | "confirmed" | "rejected", po: Pen
 }
 
 /** The Linked Portfolio named by id or by name (case ignored), or why there is none to propose against. */
-function findLinkedPortfolio(portfolio: unknown): { id: number } | { error: string } {
+function findLinkedPortfolio(portfolio: unknown): { id: number } | PendingOrderRefusal {
   const links = allPortfolioLinks();
   const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
   const linkedNames = all.filter((p) => links.has(p.id)).map((p) => `"${p.name}" (id ${p.id})`);
   const choices = linkedNames.length ? `Linked Portfolios: ${linkedNames.join(", ")}` : "There is no Linked Portfolio: the user links a Broker account in the Portfolio widget first";
   const byId = typeof portfolio === "number" || (typeof portfolio === "string" && /^\d+$/.test(portfolio.trim())) ? Number(portfolio) : null;
-  const found =
-    byId !== null
-      ? all.find((p) => p.id === byId)
-      : typeof portfolio === "string"
-        ? all.find((p) => p.name.toLowerCase() === portfolio.trim().toLowerCase())
-        : undefined;
-  if (!found) return { error: `no Portfolio ${JSON.stringify(portfolio)}. ${choices}.` };
+  let matches: Array<{ id: number; name: string }> = [];
+  if (byId !== null) matches = all.filter((p) => p.id === byId);
+  else if (typeof portfolio === "string") {
+    const name = portfolio.trim();
+    // Names are unique as stored; ignoring case could still match two, which is no explicit target.
+    const exact = all.filter((p) => p.name === name);
+    matches = exact.length ? exact : all.filter((p) => p.name.toLowerCase() === name.toLowerCase());
+  }
+  if (matches.length > 1) return refuse(409, `${JSON.stringify(portfolio)} names more than one Portfolio: give its exact name or id. ${choices}.`);
+  const [found] = matches;
+  if (!found) return refuse(404, `no Portfolio ${JSON.stringify(portfolio)}. ${choices}.`);
   if (!links.has(found.id)) {
-    return { error: `"${found.name}" is a manual Portfolio: a Pending Order goes to a Broker, so it targets a Linked Portfolio. ${choices}.` };
+    return refuse(409, `"${found.name}" is a manual Portfolio: a Pending Order goes to a Broker, so it targets a Linked Portfolio. ${choices}.`);
   }
   return { id: found.id };
 }
@@ -176,7 +180,7 @@ export function proposePendingOrder(
   { portfolio, order: raw, rationale }: { portfolio: unknown; order: unknown; rationale?: unknown }
 ): PendingOrderResult {
   const target = findLinkedPortfolio(portfolio);
-  if ("error" in target) return refuse(404, target.error);
+  if (!("id" in target)) return target;
   const checked = checkFor(registry, target.id, raw);
   if (!checked.ok) return checked;
   const note = typeof rationale === "string" && rationale.trim() ? rationale.trim() : null;
@@ -188,8 +192,12 @@ export function proposePendingOrder(
   return { ok: true, pendingOrder: po };
 }
 
-/** The Pending Order `id` while it is still pending, or why not. */
+/** Pending Orders a confirm is under way for: they can't be confirmed again, edited or rejected until it ends. */
+const confirming = new Set<number>();
+
+/** The Pending Order `id` while it is still pending and no confirm is under way for it, or why not. */
 function stillPending(registry: BrokerRegistry, id: number): PendingOrderResult {
+  if (confirming.has(id)) return refuse(409, "this Pending Order is being confirmed");
   const po = getPendingOrder(registry, id);
   if (!po) return refuse(404, "pending order not found");
   if (po.status !== "pending") return refuse(409, `this Pending Order was already ${po.status}`);
@@ -213,10 +221,15 @@ function applyEdit(registry: BrokerRegistry, po: PendingOrder, raw: unknown): Pe
   return { ok: true, pendingOrder: edited };
 }
 
+/** The Pending Order `id` while still pending, with `order` saved first when given as an edit. */
+function pendingWithEdit(registry: BrokerRegistry, id: number, order: unknown): PendingOrderResult {
+  const found = stillPending(registry, id);
+  return found.ok && order !== undefined ? applyEdit(registry, found.pendingOrder, order) : found;
+}
+
 /** Replaces a pending Pending Order's order with the user's edit, checked against the Broker's limits. */
 export function editPendingOrder(registry: BrokerRegistry, id: number, raw: unknown): PendingOrderResult {
-  const found = stillPending(registry, id);
-  return found.ok ? applyEdit(registry, found.pendingOrder, raw) : found;
+  return pendingWithEdit(registry, id, raw);
 }
 
 const causeOf = (po: PendingOrder): OrderCause => ({ kind: "pending_order", pendingOrderId: po.id });
@@ -231,21 +244,25 @@ export async function previewPendingOrder(
   { order }: { order?: unknown },
   options: OrderOptions = {}
 ): Promise<PreviewResult | PendingOrderRefusal> {
-  let found = stillPending(registry, id);
-  if (found.ok && order !== undefined) found = applyEdit(registry, found.pendingOrder, order);
+  const found = pendingWithEdit(registry, id, order);
   if (!found.ok) return found;
   const po = found.pendingOrder;
   return previewOrder(registry, { portfolioId: po.portfolioId, order: po.order, cause: causeOf(po) }, options);
 }
 
-/** Pending Orders a confirm is under way for, so one can't be confirmed (and placed) twice at once. */
-const confirming = new Set<number>();
+function markConfirmed(registry: BrokerRegistry, id: number, clientOrderId: string, brokerOrderId: string, brokerStatus: string | null): PendingOrder {
+  db.prepare("UPDATE pending_orders SET status = 'confirmed', broker_order_id = ?, resolved_at = datetime('now') WHERE id = ?").run(brokerOrderId, id);
+  const confirmed = getPendingOrder(registry, id) as PendingOrder;
+  audit("confirmed", confirmed, { order: confirmed.order, clientOrderId, brokerOrderId, brokerStatus });
+  return confirmed;
+}
 
 /**
  * Confirms a Pending Order, saving `order` first when given as an edit: previews it afresh and
  * places it through the core order path, caused by the Pending Order. A send the Broker didn't
- * confirm is kept under its Client Order ID and resent unchanged by the next confirm. It stays
- * pending whenever it wasn't placed.
+ * confirm is kept under its Client Order ID and resent unchanged by the next confirm, until the
+ * core's resend window ends; after that the next confirm previews it afresh, so the user is told
+ * to check the open orders first. It stays pending whenever it wasn't placed.
  */
 export async function confirmPendingOrder(
   registry: BrokerRegistry,
@@ -253,12 +270,10 @@ export async function confirmPendingOrder(
   { order }: { order?: unknown },
   options: OrderOptions = {}
 ): Promise<ConfirmResult> {
-  if (confirming.has(id)) return refuse(409, "this Pending Order is already being confirmed");
+  const found = pendingWithEdit(registry, id, order);
+  if (!found.ok) return found;
   confirming.add(id);
   try {
-    let found = stillPending(registry, id);
-    if (found.ok && order !== undefined) found = applyEdit(registry, found.pendingOrder, order);
-    if (!found.ok) return found;
     const po = found.pendingOrder;
     const cause = causeOf(po);
 
@@ -273,18 +288,30 @@ export async function confirmPendingOrder(
     }
 
     const placed = await placeOrder(registry, { portfolioId: po.portfolioId, clientOrderId, order: po.order, cause }, options);
-    if (!placed.ok) {
-      // An order never sent can be previewed afresh by the next confirm; one that was sent keeps its id.
-      if (!wasOrderSent(clientOrderId)) db.prepare("UPDATE pending_orders SET client_order_id = NULL WHERE id = ?").run(po.id);
+    if (placed.ok) {
+      const confirmed = markConfirmed(registry, po.id, clientOrderId, placed.order.id, placed.order.status);
+      return { ok: true, pendingOrder: confirmed, environment: placed.environment, order: placed.order, preview };
+    }
+    const sent = sentOrder(clientOrderId);
+    // The Broker took it after all (an answer recorded since): it is placed, so no longer pending.
+    if (placed.reason === "already_placed" && sent?.brokerOrderId) {
+      markConfirmed(registry, po.id, clientOrderId, sent.brokerOrderId, sent.status);
       return placed;
     }
-    db.prepare("UPDATE pending_orders SET status = 'confirmed', broker_order_id = ?, resolved_at = datetime('now') WHERE id = ?").run(
-      placed.order.id,
-      po.id
-    );
-    const confirmed = getPendingOrder(registry, po.id) as PendingOrder;
-    audit("confirmed", confirmed, { order: confirmed.order, clientOrderId, brokerOrderId: placed.order.id, brokerStatus: placed.order.status });
-    return { ok: true, pendingOrder: confirmed, environment: placed.environment, order: placed.order, preview };
+    // An order never sent can be previewed afresh by the next confirm; one that was sent keeps its
+    // id, until it is too old to send again under it.
+    if (!sent?.sentAt || placed.reason === "resend_expired") {
+      db.prepare("UPDATE pending_orders SET client_order_id = NULL WHERE id = ?").run(po.id);
+    }
+    if (placed.reason === "resend_expired") {
+      return {
+        ...placed,
+        error:
+          "this Pending Order was sent over an hour ago and its Broker never confirmed it. Check the open orders: if it is there, reject this " +
+          "Pending Order; if not, confirm it again to preview and place it afresh.",
+      };
+    }
+    return placed;
   } finally {
     confirming.delete(id);
   }
@@ -292,7 +319,6 @@ export async function confirmPendingOrder(
 
 /** Rejects a Pending Order: nothing reaches the Broker. Works while the Broker is unavailable. */
 export function rejectPendingOrder(registry: BrokerRegistry, id: number): PendingOrderResult {
-  if (confirming.has(id)) return refuse(409, "this Pending Order is being confirmed");
   const found = stillPending(registry, id);
   if (!found.ok) return found;
   db.prepare("UPDATE pending_orders SET status = 'rejected', resolved_at = datetime('now') WHERE id = ?").run(id);

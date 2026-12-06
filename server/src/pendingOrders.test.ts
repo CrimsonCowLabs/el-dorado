@@ -134,7 +134,7 @@ describe("proposePendingOrder", () => {
 
   it("refuses a manual Portfolio, naming the Linked Portfolios it could target", () => {
     const result = pending.proposePendingOrder(registry, { portfolio: manualId, order: buyAapl() });
-    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/manual Portfolio.*Paper margin/s) });
+    expect(result).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/manual Portfolio.*Paper margin/s) });
   });
 
   it("refuses a Portfolio that doesn't exist", () => {
@@ -247,6 +247,37 @@ describe("confirmPendingOrder", () => {
     expect(previewCalls).toBe(1);
     const madeNow = await paper.fills("PAPER-MARGIN", { since: now.toISOString() });
     expect(new Set(madeNow.map((f) => f.orderId)).size).toBe(1);
+  });
+
+  it("after the resend window, lets the next confirm preview it afresh once the user has checked the open orders", async () => {
+    const po = await propose();
+    lostAnswers = 3;
+    await pending.confirmPendingOrder(registry, po.id, {}, opts());
+    now = new Date(now.getTime() + 2 * 60 * 60_000);
+    const expired = await pending.confirmPendingOrder(registry, po.id, {}, opts());
+    expect(expired).toMatchObject({ ok: false, reason: "resend_expired", error: expect.stringMatching(/open orders/i) });
+    expect(pending.getPendingOrder(registry, po.id)).toMatchObject({ status: "pending", clientOrderId: null });
+    expect(pending.editPendingOrder(registry, po.id, buyAapl({ limitPrice: 149 }))).toMatchObject({ ok: true });
+  });
+
+  it("is confirmed, not left pending, when the Broker's answer to a lost send was recorded since", async () => {
+    const po = await propose();
+    lostAnswers = 3;
+    await pending.confirmPendingOrder(registry, po.id, {}, opts());
+    const { clientOrderId } = pending.getPendingOrder(registry, po.id) ?? {};
+    // As if the server had stopped between recording the Broker's answer and confirming the Pending Order.
+    db.prepare("UPDATE orders SET broker_order_id = 'PAPER-LATE', status = 'filled' WHERE client_order_id = ?").run(clientOrderId);
+    expect(await pending.confirmPendingOrder(registry, po.id, {}, opts())).toMatchObject({ ok: false, reason: "already_placed" });
+    expect(pending.getPendingOrder(registry, po.id)).toMatchObject({ status: "confirmed", brokerOrderId: "PAPER-LATE", clientOrderId });
+  });
+
+  it("can't be edited, previewed or rejected while a confirm is under way", async () => {
+    const po = await propose();
+    const confirming = pending.confirmPendingOrder(registry, po.id, {}, opts());
+    expect(pending.editPendingOrder(registry, po.id, buyAapl({ limitPrice: 1 }))).toMatchObject({ ok: false, status: 409 });
+    expect(await pending.previewPendingOrder(registry, po.id, { order: buyAapl({ limitPrice: 1 }) }, opts())).toMatchObject({ ok: false, status: 409 });
+    expect(pending.rejectPendingOrder(registry, po.id)).toMatchObject({ ok: false, status: 409 });
+    expect(await confirming).toMatchObject({ ok: true, pendingOrder: { order: { limitPrice: 150 } } });
   });
 
   it("can't be confirmed twice at once", async () => {

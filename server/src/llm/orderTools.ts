@@ -15,7 +15,7 @@ export const PROPOSE_ORDER_TOOL: ToolDef = {
   name: "propose_order",
   description:
     "Propose an order to the Broker of one of the user's Linked Portfolios. This does NOT send the order: it creates a " +
-    "Pending Order that the user must review, preview and confirm (or reject) in the Pending Orders panel before " +
+    "Pending Order that the user must review, preview and confirm (or reject) in the Pending Orders widget before " +
     "anything reaches the Broker. Name the Linked Portfolio by its name or id; a manual Portfolio can't take orders. " +
     "An order is 1 Leg, or 2 to 4 option Legs at one net limit price that is a debit or a credit.",
   parameters: {
@@ -70,6 +70,6 @@ export async function runProposeOrderTool(args: Record<string, unknown>): Promis
     portfolio: po.portfolioName,
     environment: po.environment,
     status: "pending",
-    note: "Held for the user to review and confirm in the Pending Orders panel; nothing was sent to the Broker.",
+    note: "Held for the user to review and confirm in the Pending Orders widget; nothing was sent to the Broker.",
   };
 }
