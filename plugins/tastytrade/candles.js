@@ -6,14 +6,15 @@
 // `fromTime`: dxFeed sends the history as a snapshot, newest first, the first event flagged
 // SNAPSHOT_BEGIN and the last SNAPSHOT_END (or SNAPSHOT_SNIP when the history was cut short).
 // So each request subscribes on the shared DXLink session, collects until the snapshot ends,
-// answers, and unsubscribes at once. A snapshot that hasn't ended by `waitMs` fails the request
-// rather than answering a part of it, since the part missing would be the oldest bars and the
-// core would record the range as complete; the core then asks the built-in sources.
+// answers, and unsubscribes at once. A snapshot that hasn't ended by `waitMs`, or that DXLink
+// cut short, fails the request rather than answering a part of it, since the part missing
+// would be the oldest bars and the core would record the range as complete; the core then
+// asks the built-in sources.
 //
 // tastytrade allows 100 Candle subscriptions a session (docs/research/tastytrade-api.md); this
-// source holds at most `maxCandles` at once and fails any request beyond them. Candles are
-// regular trading hours only (`tho=true`), as the built-in sources' bars are, and 1h candles
-// are aligned to the session (`a=s`), so they start at 9:30 like Yahoo's.
+// source holds at most `maxCandles` at once and fails any request beyond them. Its Price Bars
+// are regular trading hours only (`tho=true`), as the built-in sources' are, and 1h bars are
+// aligned to the session (`a=s`), so they start at 9:30 like Yahoo's.
 import { EVENT_FLAGS } from "./dxlink.js";
 import { toStreamerSymbol } from "./quotes.js";
 
@@ -59,14 +60,35 @@ function canonicalCandleSymbol(symbol) {
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /**
- * One request's collection of a candle snapshot.
+ * How a candle snapshot ended: in full (SNAPSHOT_END), cut short by DXLink (SNAPSHOT_SNIP),
+ * or not by the deadline.
+ * @typedef {"complete" | "snipped" | "unfinished"} Outcome
+ */
+
+/**
+ * One request's collection of a candle snapshot. `from` is in epoch seconds, as the core asks;
+ * `fromTimeMs` is the same time in the epoch milliseconds DXLink's `fromTime` takes.
  * @typedef {{
+ *   symbol: string;
  *   from: number;
- *   candles: Map<number, Bar>;
- *   done: Promise<{ complete: boolean }>;
- *   finish: (result: { complete: boolean }) => void;
+ *   fromTimeMs: number;
+ *   bars: Map<number, Bar>;
+ *   done: Promise<Outcome>;
+ *   finish: (outcome: Outcome) => void;
  * }} Collection
  */
+
+/**
+ * Why a snapshot that didn't end in full can't be answered.
+ * @param {Outcome} outcome
+ * @param {string} symbol
+ * @param {number} waitMs
+ */
+function incomplete(outcome, symbol, waitMs) {
+  return outcome === "snipped"
+    ? new Error(`tastytrade cut short the Candle history for ${symbol}; the built-in sources have the rest.`)
+    : new Error(`tastytrade's Candle history for ${symbol} didn't finish within ${Math.round(waitMs / 1000)}s.`);
+}
 
 /**
  * @param {{
@@ -76,7 +98,7 @@ const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
  * }} options
  */
 export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, maxCandles = DEFAULT_MAX_CANDLES }) {
-  /** @type {Map<string, Collection & { symbol: string; fromTime: number }>} by canonical candle symbol */
+  /** @type {Map<string, Collection>} by canonical Candle symbol */
   const collecting = new Map();
 
   /** @param {import("./dxlink.js").DxEvent} event */
@@ -85,7 +107,7 @@ export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, m
     const collection = collecting.get(canonicalCandleSymbol(event.symbol));
     if (!collection) return;
     const flags = num(event.eventFlags) ?? 0;
-    if (flags & EVENT_FLAGS.SNAPSHOT_BEGIN) collection.candles.clear();
+    if (flags & EVENT_FLAGS.SNAPSHOT_BEGIN) collection.bars.clear();
     const time = num(event.time);
     if (time !== null) {
       const bar = {
@@ -97,26 +119,25 @@ export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, m
         volume: num(event.volume),
       };
       if (flags & EVENT_FLAGS.REMOVE_EVENT || bar.open === null || bar.high === null || bar.low === null || bar.close === null) {
-        collection.candles.delete(time);
+        collection.bars.delete(time);
       } else {
-        collection.candles.set(time, /** @type {Bar} */ (bar));
+        collection.bars.set(time, /** @type {Bar} */ (bar));
       }
     }
-    if (flags & (EVENT_FLAGS.SNAPSHOT_END | EVENT_FLAGS.SNAPSHOT_SNIP)) {
-      collection.finish({ complete: true });
-    }
+    if (flags & EVENT_FLAGS.SNAPSHOT_SNIP) collection.finish("snipped");
+    else if (flags & EVENT_FLAGS.SNAPSHOT_END) collection.finish("complete");
   }
 
   const stream = createStream(onEvent);
 
   function subscribe() {
-    stream.setSubscriptions([...collecting.values()].map(({ symbol, fromTime }) => ({ type: "Candle", symbol, fromTime })));
+    stream.setSubscriptions([...collecting.values()].map(({ symbol, fromTimeMs }) => ({ type: "Candle", symbol, fromTime: fromTimeMs })));
   }
 
   /**
-   * Collects one candle snapshot from `from` (epoch seconds), sharing one already under way
+   * Collects one Candle snapshot from `from` (epoch seconds), sharing one already under way
    * from as far back.
-   * @param {string} symbol DXLink candle symbol
+   * @param {string} symbol DXLink Candle symbol
    * @param {number} from
    * @returns {Promise<Bar[]>}
    */
@@ -125,38 +146,29 @@ export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, m
     const current = collecting.get(key);
     if (current) {
       if (current.from > from) throw new Error(`tastytrade is already fetching ${symbol} from a later time; try again shortly.`);
-      if (!(await current.done).complete) {
-        throw new Error(`tastytrade's Candle history for ${symbol} didn't finish within ${Math.round(waitMs / 1000)}s.`);
-      }
-      return [...current.candles.values()];
+      const outcome = await current.done;
+      if (outcome !== "complete") throw incomplete(outcome, symbol, waitMs);
+      return [...current.bars.values()];
     }
     if (collecting.size >= maxCandles) {
       throw new Error(`tastytrade's Candle subscriptions are all in use (${maxCandles}); try again shortly.`);
     }
-    /** @type {(result: { complete: boolean }) => void} */
+    /** @type {(outcome: Outcome) => void} */
     let finish = () => {};
-    /** @type {Promise<{ complete: boolean }>} */
+    /** @type {Promise<Outcome>} */
     const done = new Promise((resolve) => (finish = resolve));
-    const collection = { symbol, from, fromTime: from * 1000, candles: new Map(), done, finish };
+    /** @type {Collection} */
+    const collection = { symbol, from, fromTimeMs: from * 1000, bars: new Map(), done, finish };
     collecting.set(key, collection);
     subscribe();
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
+    const timer = setTimeout(() => finish("unfinished"), waitMs);
+    timer.unref?.();
     try {
-      const outcome = await Promise.race([
-        done,
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve("timeout"), waitMs);
-        }),
-      ]);
-      if (outcome === "timeout") {
-        throw new Error(`tastytrade's Candle history for ${symbol} didn't finish within ${Math.round(waitMs / 1000)}s.`);
-      }
-      return [...collection.candles.values()];
+      const outcome = await done;
+      if (outcome !== "complete") throw incomplete(outcome, symbol, waitMs);
+      return [...collection.bars.values()];
     } finally {
       clearTimeout(timer);
-      // Settles anyone sharing this collection, then lets the subscription go.
-      finish({ complete: false });
       collecting.delete(key);
       subscribe();
     }
@@ -171,14 +183,14 @@ export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, m
       const dx = toStreamerSymbol(symbol);
       if (dx === null || !Object.hasOwn(CANDLE_ATTRIBUTES, interval)) return [];
       if (stream.status() === "failed") throw stream.lastError() ?? new Error("tastytrade's quote stream can't connect.");
-      const candles = await collect(candleSymbol(dx, interval), from);
+      const bars = await collect(candleSymbol(dx, interval), from);
       const end = to ?? Infinity;
       /** @type {Map<number, Bar>} */
       const byTime = new Map();
-      for (const candle of candles) {
+      for (const bar of bars) {
         // A 1d bar's time is the UTC midnight of its trading day, whatever time of day dxFeed stamps it with.
-        const time = interval === "1d" ? Math.floor(candle.time / 86_400) * 86_400 : candle.time;
-        if (time >= from && time < end) byTime.set(time, { ...candle, time });
+        const time = interval === "1d" ? Math.floor(bar.time / 86_400) * 86_400 : bar.time;
+        if (time >= from && time < end) byTime.set(time, { ...bar, time });
       }
       return [...byTime.values()].sort((a, b) => a.time - b.time);
     },

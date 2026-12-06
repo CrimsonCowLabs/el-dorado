@@ -90,13 +90,21 @@ describe("tastytrade Price Bars", () => {
     await expect(pending).resolves.toEqual([{ time: T0, open: 1, high: 2, low: 0.5, close: 1.5, volume: null }]);
   });
 
-  it("answers a snipped snapshot with the history there is", async () => {
+  it("stamps a 1d bar with the UTC midnight of its trading day", async () => {
     const { stream, source } = setup();
-    const pending = source.priceBars({ symbol: "AAPL", interval: "1d", from: 0 });
-    // A daily candle stamped at midnight New York time is the UTC midnight of its trading day.
     const day = Date.UTC(2024, 3, 29) / 1000;
-    stream.candle("AAPL{=1d,tho=true}", at(day + 4 * 3600), [1, 2, 0.5, 1.5, 10], BEGIN | SNIP);
+    const pending = source.priceBars({ symbol: "AAPL", interval: "1d", from: day });
+    // dxFeed may stamp a daily Candle at midnight New York time.
+    stream.candle("AAPL{=1d,tho=true}", at(day + 4 * 3600), [1, 2, 0.5, 1.5, 10], BEGIN | END);
     await expect(pending).resolves.toEqual([{ time: day, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
+  });
+
+  it("fails a snapshot DXLink cut short, so the core doesn't store a part of the history as all of it", async () => {
+    const { stream, source } = setup();
+    const pending = source.priceBars({ symbol: "IBM", interval: "1d", from: 0 });
+    stream.candle("IBM{=1d,tho=true}", at(Date.UTC(1994, 0, 3) / 1000), [1, 2, 0.5, 1.5, 10], BEGIN | SNIP);
+    await expect(pending).rejects.toThrow(/cut short/);
+    expect(stream.subscriptions).toEqual([]);
   });
 
   it("fails, and unsubscribes, when the snapshot doesn't end before its deadline", async () => {

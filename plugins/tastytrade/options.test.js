@@ -81,7 +81,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("tastytrade option chains", () => {
-  it("answers the nearest expiration's strikes, with bid/ask and greeks streamed for the strikes nearest the money", async () => {
+  it("answers the nearest expiration with the strikes nearest the money, each with bid/ask and greeks from DXLink", async () => {
     const { stream, api, source } = setup();
     const pending = source.optionChains({ symbol: "SPY" });
     await settle();
@@ -112,11 +112,11 @@ describe("tastytrade option chains", () => {
     expect(chain.expiration).toBe("2025-01-10");
     // Only the standard chain's expirations: the adjusted SPY1 root is left out.
     expect(chain.expirationDates).toEqual(["2025-01-10", "2025-01-17"]);
-    expect(chain.calls.map((c) => c.strike)).toEqual([480, 490, 500, 510, 520]);
-    expect(chain.calls[2]).toEqual({ strike: 500, bid: 5.1, ask: 5.2, delta: 0.55, gamma: 0.01, theta: -0.2, vega: 0.3, impliedVolatility: 0.15 });
-    expect(chain.puts[3]).toEqual({ strike: 510, bid: 10.3, ask: 10.4, delta: -0.75, gamma: 0.01, theta: -0.2, vega: 0.3, impliedVolatility: 0.15 });
-    // Strikes outside the streamed ones carry the structure only.
-    expect(chain.calls[0]).toEqual({ strike: 480 });
+    // Only the streamed strikes: 480, 490 and 520 are further from the money.
+    expect(chain.calls.map((c) => c.strike)).toEqual([500, 510]);
+    expect(chain.puts.map((c) => c.strike)).toEqual([500, 510]);
+    expect(chain.calls[0]).toEqual({ strike: 500, bid: 5.1, ask: 5.2, delta: 0.55, gamma: 0.01, theta: -0.2, vega: 0.3, impliedVolatility: 0.15 });
+    expect(chain.puts[1]).toEqual({ strike: 510, bid: 10.3, ask: 10.4, delta: -0.75, gamma: 0.01, theta: -0.2, vega: 0.3, impliedVolatility: 0.15 });
   });
 
   it("answers at the deadline with what has arrived, leaving greeks out where they haven't", async () => {
@@ -196,6 +196,8 @@ describe("tastytrade option chains", () => {
     expect(stream.subscriptions.map((s) => s.symbol)).toEqual([".SPY250110C500", ".SPY250110C500", ".SPY250110P500", ".SPY250110P500"]);
     stream.quote(".SPY250110C500", 5, 5.1);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect((await pending).calls[2]).toEqual({ strike: 500, bid: 5, ask: 5.1 });
+    const chain = await pending;
+    expect(chain.calls).toEqual([{ strike: 500, bid: 5, ask: 5.1 }]);
+    expect(chain.puts).toEqual([{ strike: 500 }]);
   });
 });

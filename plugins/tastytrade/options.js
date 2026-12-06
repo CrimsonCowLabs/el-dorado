@@ -8,8 +8,9 @@
 // prices and greeks come from DXLink Quote and Greeks events on the plugin's one session, for
 // the `strikesPerChain` strikes nearest the underlying's price only (each strike a call and a
 // put, each contract two subscriptions), so a chain of hundreds of strikes doesn't become
-// hundreds of subscriptions. Every strike is in the answer; those outside the streamed ones
-// carry no prices. A call answers once every streamed contract has its quote and greeks, or
+// hundreds of subscriptions. Only the streamed contracts are in the answer: the core caches it
+// as the whole chain for a minute, and a row with no price can't even have its delta worked
+// out. A call answers once every streamed contract has its quote and greeks, or
 // at `waitMs` with whatever has arrived, leaving out what hasn't; if nothing at all has, it
 // fails, so the core asks the built-in sources.
 //
@@ -263,7 +264,8 @@ export function createOptionChainSource({
       const at = now();
       /** @type {string[]} */
       const streamed = [];
-      for (const { call, put } of nearestStrikes(strikes, underlying, strikesPerChain)) {
+      const chosen = nearestStrikes(strikes, underlying, strikesPerChain).sort((a, b) => a.strike - b.strike);
+      for (const { call, put } of chosen) {
         for (const contract of [call, put]) {
           if (contract === null) continue;
           if (!lastAsked.has(contract) && lastAsked.size >= maxContracts) sweep();
@@ -277,13 +279,14 @@ export function createOptionChainSource({
       if (!streamed.some((s) => latest.has(s))) {
         throw new Error(`tastytrade sent no quotes or greeks for ${symbol}'s ${expiration} options in time.`);
       }
+      const asked = new Set(streamed);
       return {
         symbol,
         underlyingPrice: underlying,
         expirationDates: [...structure.keys()],
         expiration,
-        calls: strikes.flatMap(({ strike, call }) => (call === null ? [] : [toContract(strike, latest.get(call))])),
-        puts: strikes.flatMap(({ strike, put }) => (put === null ? [] : [toContract(strike, latest.get(put))])),
+        calls: chosen.flatMap(({ strike, call }) => (call !== null && asked.has(call) ? [toContract(strike, latest.get(call))] : [])),
+        puts: chosen.flatMap(({ strike, put }) => (put !== null && asked.has(put) ? [toContract(strike, latest.get(put))] : [])),
       };
     },
     close() {
