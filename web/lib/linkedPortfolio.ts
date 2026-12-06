@@ -15,6 +15,11 @@ export type PortfolioLink = {
   fillsFrom: string | null;
   /** Up to when the Broker's fills were last fetched; null before the first import. */
   fillsThrough: string | null;
+  /**
+   * Whether its Broker is available (#198): its Plugin is switched on. While it isn't, the
+   * Linked Portfolio is frozen at its last sync and takes no orders.
+   */
+  brokerAvailable: boolean;
 };
 
 /** A Portfolio, with its `link` when it is a Linked Portfolio. */
@@ -39,6 +44,8 @@ export type LinkedBalances = {
   netLiquidation: number | null;
   currency: string;
   syncedAt: string | null;
+  /** Whether this read reached the Broker (#198); when it didn't, these are from `syncedAt`. */
+  reachable: boolean;
 };
 
 /** The Brokers whose Plugin is switched on: the only ones an account can be linked from. */
@@ -50,6 +57,22 @@ export function linkableBrokers(brokers: readonly BrokerSummary[]): BrokerSummar
 export function describeLink(link: PortfolioLink, brokers: readonly BrokerSummary[]): string {
   const broker = brokers.find((b) => b.id === link.brokerId)?.name ?? link.brokerId;
   return `${broker} · ${link.accountName} (${link.environment})`;
+}
+
+/**
+ * Whether a Linked Portfolio shows "Broker unavailable" (#198): its Broker's Plugin is off, or
+ * the last read of its balances didn't reach the Broker. Either way it shows its last sync.
+ */
+export function showsBrokerUnavailable(link: PortfolioLink, balances: Pick<LinkedBalances, "reachable"> | undefined): boolean {
+  return !link.brokerAvailable || balances?.reachable === false;
+}
+
+/** What the user confirms before unlinking a Linked Portfolio (#198). */
+export function unlinkConfirmation(portfolioName: string): string {
+  return (
+    `Unlink "${portfolioName}" from its Broker? It becomes a manual Portfolio that keeps every Transaction, ` +
+    "which you can then edit, and its Positions are worked out from them. It stops following the Broker's account."
+  );
 }
 
 /** One row group of the Transactions list: a lone Transaction, or the Legs sharing a `spread_id`. */

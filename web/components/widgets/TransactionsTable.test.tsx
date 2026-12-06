@@ -31,6 +31,12 @@ describe("TransactionsTable", () => {
     expect(html).not.toContain("✕");
   });
 
+  it("offers a delete for one imported from a Broker once its Portfolio is unlinked, still marked BROKER (#198)", () => {
+    const html = renderToStaticMarkup(<TransactionsTable txs={[msft]} onDelete={() => undefined} />);
+    expect(html).toContain("BROKER");
+    expect(html).toContain("✕");
+  });
+
   it("offers a delete for a manual Transaction when given onDelete", () => {
     const manual: Tx = { ...msft, source: "manual" };
     const html = renderToStaticMarkup(<TransactionsTable txs={[manual]} onDelete={() => undefined} />);

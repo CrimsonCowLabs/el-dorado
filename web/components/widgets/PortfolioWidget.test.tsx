@@ -66,6 +66,34 @@ describe("PortfolioWidget", () => {
     expect(html).toContain(`History from ${new Date("2025-12-05T12:00:00.000Z").toLocaleDateString()}`);
   });
 
+  it("shows a Linked Portfolio whose Broker's Plugin is off as frozen at its last sync (#198)", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
+    answers.balances = { ...(answers.balances as object), syncedAt: "2026-01-02T15:00:00.000Z", reachable: false };
+    const html = renderToStaticMarkup(<PortfolioWidget />).replace(/<!-- -->/g, "");
+    expect(html).toContain('data-testid="broker-unavailable"');
+    expect(html).toContain("BROKER UNAVAILABLE");
+    expect(html).toContain(new Date("2026-01-02T15:00:00.000Z").toLocaleString());
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>IMPORT OLDER HISTORY/);
+    // Still frozen at the last sync: its Positions and balances show.
+    expect(html).toContain("MSFT");
+    expect(html).toContain("25,000.00");
+  });
+
+  it("shows the banner while the Broker can't be reached, and none while it can", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: true } }];
+    answers.balances = { ...(answers.balances as object), reachable: false };
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toContain('data-testid="broker-unavailable"');
+    answers.balances = { ...(answers.balances as object), reachable: true };
+    expect(renderToStaticMarkup(<PortfolioWidget />)).not.toContain('data-testid="broker-unavailable"');
+  });
+
+  it("offers to unlink a Linked Portfolio, and not a manual one (#198)", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toContain(">UNLINK<");
+    answers.portfolios = [{ id: 1, name: "Main", link: null }];
+    expect(renderToStaticMarkup(<PortfolioWidget />)).not.toContain(">UNLINK<");
+  });
+
   it("refreshes a Linked Portfolio's Transactions and Positions on its own, so live fills appear without a reload", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link }];
     renderToStaticMarkup(<PortfolioWidget />);

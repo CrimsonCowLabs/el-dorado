@@ -85,6 +85,8 @@ beforeEach(() => {
   positions = [];
   balances = { cash: 0 };
   // Each test links afresh; deleting the portfolios drops their links (ON DELETE CASCADE).
+  // A confirmed Pending Action and its Transaction point at each other.
+  db.prepare("UPDATE transactions SET pending_action_id = NULL").run();
   db.prepare("DELETE FROM pending_actions").run();
   db.prepare("DELETE FROM transactions").run();
   db.prepare("DELETE FROM portfolios WHERE name != 'Main'").run();
@@ -310,5 +312,300 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
     expect((result as { error: string }).error).toMatch(/Linked Portfolio/);
     expect(db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE portfolio_id = ?").get(id)).toEqual({ n: 0 });
     db.prepare("INSERT INTO portfolios (name) VALUES ('Main')").run();
+  });
+});
+
+describe("a Linked Portfolio whose Broker's Plugin is off (#198)", () => {
+  it("is listed with whether its Broker is available", async () => {
+    const id = await link();
+    const find = async () => (await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id);
+    expect((await find()).link.brokerAvailable).toBe(true);
+    brokerOn = false;
+    expect((await find()).link.brokerAvailable).toBe(false);
+    const main = (await call("GET", "/api/portfolios")).body.find((p: { name: string }) => p.name === "Main");
+    expect(main.link).toBeNull();
+  });
+
+  it("answers whether its Broker is available, for the order path to check", async () => {
+    const { isBrokerAvailable } = await import("../linkedPortfolios.js");
+    const id = await link();
+    const main = db.prepare("SELECT id FROM portfolios WHERE name = 'Main'").get() as { id: number };
+    expect(isBrokerAvailable(brokerRegistry, id)).toBe(true);
+    expect(isBrokerAvailable(brokerRegistry, main.id)).toBe(false);
+    brokerOn = false;
+    expect(isBrokerAvailable(brokerRegistry, id)).toBe(false);
+  });
+
+  it("is frozen at its last synced Positions and balances, and says its Broker wasn't reached", async () => {
+    positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300 }];
+    balances = { cash: 100, buyingPower: 200, netLiquidation: 3100 };
+    const id = await link();
+    const synced = await call("GET", `/api/portfolios/${id}/balances`);
+    expect(synced.body).toMatchObject({ cash: 100, reachable: true });
+
+    brokerOn = false;
+    positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 99, averagePrice: 300 }];
+    balances = { cash: 999 };
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toMatchObject([{ symbol: "MSFT", quantity: 10 }]);
+    const frozen = await call("GET", `/api/portfolios/${id}/balances`);
+    expect(frozen.body).toMatchObject({ cash: 100, buyingPower: 200, netLiquidation: 3100, reachable: false, syncedAt: synced.body.syncedAt });
+  });
+
+  it("resumes syncing when its Plugin is switched back on, with no data lost", async () => {
+    positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300 }];
+    const id = await link();
+    db.prepare(
+      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id) VALUES (?, 'MSFT', 'BUY', 10, 300, '2026-01-01', 'broker', 'F-1')"
+    ).run(id);
+    brokerOn = false;
+    await call("GET", `/api/portfolios/${id}/positions`);
+    brokerOn = true;
+    positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 12, averagePrice: 301 }];
+    balances = { cash: 50 };
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toMatchObject([{ symbol: "MSFT", quantity: 12 }]);
+    expect((await call("GET", `/api/portfolios/${id}/balances`)).body).toMatchObject({ cash: 50, reachable: true });
+    expect((await call("GET", `/api/portfolios/${id}/transactions`)).body).toMatchObject([{ broker_fill_id: "F-1" }]);
+    expect((await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id).link).toMatchObject({
+      brokerId: "fake",
+      accountId: "M-1",
+      brokerAvailable: true,
+    });
+  });
+});
+
+/** Inserts a Transaction as the fill import (#197) writes one. */
+function brokerFill(
+  portfolioId: number,
+  fill: { id: string; order: string; symbol: string; side: "BUY" | "SELL"; quantity: number; price: number; at: string; option?: [string, number, string]; spread?: boolean }
+) {
+  const [optionType, strike, expiration] = fill.option ?? [null, null, null];
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, broker_fill_id, broker_order_id, spread_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'broker', ?, ?, ?)`
+      )
+      .run(
+        portfolioId,
+        fill.symbol,
+        fill.side,
+        fill.quantity,
+        fill.price,
+        fill.at,
+        fill.option ? "OPTION" : "EQUITY",
+        optionType,
+        strike,
+        expiration,
+        fill.id,
+        fill.order,
+        fill.spread ? `broker-order:${fill.order}` : null
+      ).lastInsertRowid
+  );
+}
+
+describe("unlinking a Linked Portfolio (#198)", () => {
+  it("turns it into a manual Portfolio that keeps every Transaction, even while its Plugin is off", async () => {
+    positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 99, averagePrice: 1 }];
+    const id = await link();
+    brokerFill(id, { id: "F-1", order: "O-1", symbol: "MSFT", side: "BUY", quantity: 10, price: 300, at: "2026-01-01T15:00:00.000Z" });
+    brokerFill(id, { id: "F-2", order: "O-2", symbol: "MSFT", side: "SELL", quantity: 4, price: 310, at: "2026-01-02T15:00:00.000Z" });
+    brokerOn = false;
+
+    const res = await call("DELETE", `/api/portfolios/${id}/link`);
+    expect(res.status).toBe(204);
+
+    const listed = (await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id);
+    expect(listed).toMatchObject({ name: "Fake broker Margin", link: null });
+    // Still marked as imported from the Broker, which stays true.
+    expect((await call("GET", `/api/portfolios/${id}/transactions`)).body).toMatchObject([
+      { broker_fill_id: "F-2", source: "broker" },
+      { broker_fill_id: "F-1", source: "broker" },
+    ]);
+    // Its Positions are worked out from its Transactions again, by average cost.
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toEqual([
+      { symbol: "MSFT", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 6, avgCost: 300, realizedPnl: 40, multiplier: 1 },
+    ]);
+    expect((await call("GET", `/api/portfolios/${id}/balances`)).status).toBe(404);
+  });
+
+  it("answers 404 for a Portfolio that isn't linked", async () => {
+    const main = db.prepare("SELECT id FROM portfolios WHERE name = 'Main'").get() as { id: number };
+    expect((await call("DELETE", `/api/portfolios/${main.id}/link`)).status).toBe(404);
+    expect((await call("DELETE", "/api/portfolios/99999/link")).status).toBe(404);
+  });
+
+  it("makes its Transactions editable by hand and by a confirmed Pending Action", async () => {
+    const id = await link();
+    const fill = brokerFill(id, { id: "F-1", order: "O-1", symbol: "AAPL", side: "BUY", quantity: 5, price: 100, at: "2026-01-01T15:00:00.000Z" });
+    const other = brokerFill(id, { id: "F-2", order: "O-2", symbol: "MSFT", side: "BUY", quantity: 1, price: 1, at: "2026-01-01T16:00:00.000Z" });
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+
+    expect((await call("POST", `/api/portfolios/${id}/transactions`, aTransaction)).status).toBe(201);
+    expect((await call("DELETE", `/api/portfolios/${id}/transactions/${other}`)).status).toBe(204);
+    const edit = { ...aTransaction, quantity: 2, transaction_id: fill };
+    const pa = db
+      .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, 'EDIT', ?, ?)")
+      .run(id, fill, JSON.stringify(edit));
+    const confirmed = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, edit);
+    expect(confirmed.status).toBe(200);
+    const positionsNow = (await call("GET", `/api/portfolios/${id}/positions`)).body;
+    expect(positionsNow).toEqual([
+      { symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 3, avgCost: 100, realizedPnl: 0, multiplier: 1 },
+    ]);
+  });
+
+  /** Links an account, imports `fills` as the fill import would, unlinks, and answers the Positions. */
+  async function positionsAfterUnlink(fills: Array<Parameters<typeof brokerFill>[1]>) {
+    const id = await link();
+    for (const fill of fills) brokerFill(id, fill);
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+    return (await call("GET", `/api/portfolios/${id}/positions`)).body;
+  }
+  const exp = "2026-03-20";
+  const put = (strike: number): [string, number, string] => ["PUT", strike, exp];
+  const call_ = (strike: number): [string, number, string] => ["CALL", strike, exp];
+  const at = (day: number) => `2026-01-0${day}T15:00:00.000Z`;
+  const option = (strike: number, optionType: "PUT" | "CALL", quantity: number, avgCost: number, realizedPnl = 0) => ({
+    symbol: "SPY",
+    instrumentType: "OPTION",
+    optionType,
+    strike,
+    expiration: exp,
+    quantity,
+    avgCost,
+    realizedPnl,
+    multiplier: 100,
+  });
+
+  it("makes a Credit Spread order's two Legs one Credit Spread Position", async () => {
+    const body = await positionsAfterUnlink([
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 2, price: 3, at: at(1), option: put(500), spread: true },
+      { id: "F-2", order: "O-1", symbol: "SPY", side: "BUY", quantity: 2, price: 1, at: at(1), option: put(495), spread: true },
+    ]);
+    expect(body).toEqual([
+      {
+        symbol: "SPY",
+        instrumentType: "CREDIT_SPREAD",
+        optionType: "PUT",
+        expiration: exp,
+        shortStrike: 500,
+        longStrike: 495,
+        quantity: 2,
+        shortQuantity: 2,
+        longQuantity: 2,
+        netCredit: 400,
+        maxRisk: 600,
+        realizedPnl: 0,
+        multiplier: 100,
+      },
+    ]);
+  });
+
+  it("nets a Credit Spread out against the later order that closed it", async () => {
+    const body = await positionsAfterUnlink([
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 2, price: 3, at: at(1), option: put(500), spread: true },
+      { id: "F-2", order: "O-1", symbol: "SPY", side: "BUY", quantity: 2, price: 1, at: at(1), option: put(495), spread: true },
+      { id: "F-3", order: "O-2", symbol: "SPY", side: "BUY", quantity: 2, price: 1, at: at(2), option: put(500), spread: true },
+      { id: "F-4", order: "O-2", symbol: "SPY", side: "SELL", quantity: 2, price: 0.5, at: at(2), option: put(495), spread: true },
+    ]);
+    // Closed: no contracts left, and (3 − 1) × 200 on the short Leg less (1 − 0.5) × 200 on the long one.
+    expect(body).toEqual([
+      expect.objectContaining({ instrumentType: "CREDIT_SPREAD", shortStrike: 500, longStrike: 495, quantity: 0, realizedPnl: 300 }),
+    ]);
+  });
+
+  it("keeps a short Leg left over from a partly closed Credit Spread as its own Position", async () => {
+    const body = await positionsAfterUnlink([
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 2, price: 3, at: at(1), option: put(500), spread: true },
+      { id: "F-2", order: "O-1", symbol: "SPY", side: "BUY", quantity: 2, price: 1, at: at(1), option: put(495), spread: true },
+      // The long Leg alone, sold in a single-instrument order.
+      { id: "F-3", order: "O-2", symbol: "SPY", side: "SELL", quantity: 1, price: 2, at: at(2), option: put(495) },
+    ]);
+    expect(body).toEqual([
+      option(500, "PUT", -1, 3),
+      expect.objectContaining({ instrumentType: "CREDIT_SPREAD", quantity: 1, shortQuantity: 1, longQuantity: 1, netCredit: 200, realizedPnl: 100 }),
+    ]);
+  });
+
+  it("doesn't make an iron condor, a 3-Leg order or a debit spread a Credit Spread, and keeps their short Legs", async () => {
+    const body = await positionsAfterUnlink([
+      // An iron condor: four Legs of one order.
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 1, price: 3, at: at(1), option: put(500), spread: true },
+      { id: "F-2", order: "O-1", symbol: "SPY", side: "BUY", quantity: 1, price: 1, at: at(1), option: put(495), spread: true },
+      { id: "F-3", order: "O-1", symbol: "SPY", side: "SELL", quantity: 1, price: 3, at: at(1), option: call_(520), spread: true },
+      { id: "F-4", order: "O-1", symbol: "SPY", side: "BUY", quantity: 1, price: 1, at: at(1), option: call_(525), spread: true },
+      // A put ratio: three Legs of one order, two of them at one strike.
+      { id: "F-5", order: "O-2", symbol: "SPY", side: "BUY", quantity: 1, price: 4, at: at(2), option: put(480), spread: true },
+      { id: "F-6", order: "O-2", symbol: "SPY", side: "SELL", quantity: 1, price: 2, at: at(2), option: put(470), spread: true },
+      { id: "F-7", order: "O-2", symbol: "SPY", side: "SELL", quantity: 1, price: 2, at: at(2), option: put(470), spread: true },
+      // A debit spread: bought for more than the sold Leg.
+      { id: "F-8", order: "O-3", symbol: "SPY", side: "BUY", quantity: 1, price: 5, at: at(3), option: call_(540), spread: true },
+      { id: "F-9", order: "O-3", symbol: "SPY", side: "SELL", quantity: 1, price: 2, at: at(3), option: call_(545), spread: true },
+    ]);
+    expect(body).toEqual([
+      option(500, "PUT", -1, 3),
+      option(495, "PUT", 1, 1),
+      option(520, "CALL", -1, 3),
+      option(525, "CALL", 1, 1),
+      option(480, "PUT", 1, 4),
+      option(470, "PUT", -2, 2),
+      option(540, "CALL", 1, 5),
+      option(545, "CALL", -1, 2),
+    ]);
+  });
+
+  it("doesn't make an order of shares and an option a Credit Spread", async () => {
+    // A covered call bought as one order.
+    const body = await positionsAfterUnlink([
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "BUY", quantity: 100, price: 510, at: at(1), spread: true },
+      { id: "F-2", order: "O-1", symbol: "SPY", side: "SELL", quantity: 1, price: 4, at: at(1), option: call_(520), spread: true },
+    ]);
+    expect(body).toEqual([
+      { symbol: "SPY", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 100, avgCost: 510, realizedPnl: 0, multiplier: 1 },
+      option(520, "CALL", -1, 4),
+    ]);
+  });
+
+  it("closes an imported short option with a Transaction entered by hand", async () => {
+    const id = await link();
+    brokerFill(id, { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 1, price: 4, at: at(1), option: call_(520) });
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+    const buyBack = { symbol: "SPY", side: "BUY", quantity: 1, price: 1, executed_at: at(2), instrument_type: "OPTION", option_type: "CALL", strike: 520, expiration: exp };
+    expect((await call("POST", `/api/portfolios/${id}/transactions`, buyBack)).status).toBe(201);
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toEqual([option(520, "CALL", 0, 0, 300)]);
+  });
+
+  it("keeps a Credit Spread whole when a Transaction entered by hand joins its order's group", async () => {
+    const id = await link();
+    brokerFill(id, { id: "F-1", order: "O-1", symbol: "SPY", side: "SELL", quantity: 2, price: 3, at: at(1), option: put(500), spread: true });
+    brokerFill(id, { id: "F-2", order: "O-1", symbol: "SPY", side: "BUY", quantity: 2, price: 1, at: at(1), option: put(495), spread: true });
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+    const buyBack = { symbol: "SPY", side: "BUY", quantity: 1, price: 1, executed_at: at(2), instrument_type: "OPTION", option_type: "PUT", strike: 500, expiration: exp, spread_id: "broker-order:O-1" };
+    expect((await call("POST", `/api/portfolios/${id}/transactions`, buyBack)).status).toBe(201);
+    expect((await call("GET", `/api/portfolios/${id}/positions`)).body).toEqual([
+      option(495, "PUT", 1, 1),
+      expect.objectContaining({ instrumentType: "CREDIT_SPREAD", quantity: 1, netCredit: 200, realizedPnl: 200 }),
+    ]);
+  });
+
+  it("closes a fractional-share Position out to nothing", async () => {
+    const body = await positionsAfterUnlink([
+      { id: "F-1", order: "O-1", symbol: "SPY", side: "BUY", quantity: 0.1, price: 500, at: at(1) },
+      { id: "F-2", order: "O-2", symbol: "SPY", side: "BUY", quantity: 0.2, price: 500, at: at(2) },
+      { id: "F-3", order: "O-3", symbol: "SPY", side: "SELL", quantity: 0.3, price: 510, at: at(3) },
+    ]);
+    expect(body).toEqual([expect.objectContaining({ symbol: "SPY", quantity: 0, avgCost: 0 })]);
+    expect(body[0].realizedPnl).toBeCloseTo(3);
+  });
+
+  it("stops importing its Broker's fills", async () => {
+    const { importFills } = await import("../linkedPortfolioFills.js");
+    const id = await link();
+    expect((await call("DELETE", `/api/portfolios/${id}/link`)).status).toBe(204);
+    const imported = importFills(id, [
+      { id: "F-9", orderId: "O-9", symbol: "AAPL", instrumentType: "EQUITY", side: "BUY", quantity: 1, price: 1, executedAt: "2026-01-01T00:00:00Z" },
+    ]);
+    expect(imported).toBe(0);
+    expect((await call("POST", `/api/portfolios/${id}/fills/import-older`)).status).toBe(404);
   });
 });

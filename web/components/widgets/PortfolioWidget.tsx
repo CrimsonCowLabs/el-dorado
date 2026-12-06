@@ -8,7 +8,14 @@ import { validateCreditSpreadForm, type CreditSpreadFormInput } from "../../lib/
 import { computeCreditSpreadPnl } from "../../lib/creditSpreadPnl";
 import { recommendationClass, recommendationLabel } from "../../lib/creditSpreadRecommendation";
 import { useTerminal } from "../../store/terminal";
-import { describeLink, type BrokerSummary, type LinkedBalances, type Portfolio } from "../../lib/linkedPortfolio";
+import {
+  showsBrokerUnavailable,
+  describeLink,
+  unlinkConfirmation,
+  type BrokerSummary,
+  type LinkedBalances,
+  type Portfolio,
+} from "../../lib/linkedPortfolio";
 import LinkAccountForm from "./LinkAccountForm";
 import TransactionsTable, { type Tx } from "./TransactionsTable";
 
@@ -116,7 +123,8 @@ export default function PortfolioWidget() {
     queryFn: () => apiGet<Portfolio[]>("/api/portfolios"),
   });
   const pid = portfolioId ?? portfolios[0]?.id;
-  const link = portfolios.find((p) => p.id === pid)?.link ?? null;
+  const portfolio = portfolios.find((p) => p.id === pid);
+  const link = portfolio?.link ?? null;
 
   const { data: brokers = [] } = useQuery({
     queryKey: ["brokers"],
@@ -152,6 +160,20 @@ export default function PortfolioWidget() {
       qc.invalidateQueries({ queryKey: ["transactions", pid] });
     },
   });
+
+  // Unlinking (#198): the Portfolio becomes a manual one that keeps its Transactions.
+  const unlink = useMutation({
+    mutationFn: () => apiDelete(`/api/portfolios/${pid}/link`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["portfolios"] });
+      qc.invalidateQueries({ queryKey: ["positions", pid] });
+      qc.invalidateQueries({ queryKey: ["transactions", pid] });
+      qc.invalidateQueries({ queryKey: ["balances", pid] });
+      qc.invalidateQueries({ queryKey: ["broker-accounts"] });
+    },
+  });
+  // While its Broker is unavailable (#198), a Linked Portfolio is frozen at its last sync.
+  const frozen = link !== null && showsBrokerUnavailable(link, balances);
 
   const symbols = [...new Set(positions.filter((p) => p.instrumentType === "EQUITY").map((p) => p.symbol))];
   const { bySymbol: quotesBySymbol } = useQuotes(symbols, { intervalMs: 30_000 });
@@ -371,12 +393,33 @@ export default function PortfolioWidget() {
           <span className="dim">BP</span> <span>{fmt(balances?.buyingPower)}</span>
           <span className="dim">Net Liq</span> <span>{fmt(balances?.netLiquidation)}</span>
           {link.fillsFrom && <span className="dim">History from {new Date(link.fillsFrom).toLocaleDateString()}</span>}
-          <button className="term-btn" disabled={importOlder.isPending} onClick={() => importOlder.mutate()}>
+          <button className="term-btn" disabled={importOlder.isPending || frozen} onClick={() => importOlder.mutate()}>
             IMPORT OLDER HISTORY
           </button>
           {importOlder.error && <span className="down">{(importOlder.error as Error).message}</span>}
           {importOlder.data && <span className="dim">{importOlder.data.imported} imported</span>}
+          <button
+            className="term-btn"
+            disabled={unlink.isPending}
+            onClick={() => {
+              if (window.confirm(unlinkConfirmation(portfolio?.name ?? "this Portfolio"))) unlink.mutate();
+            }}
+          >
+            UNLINK
+          </button>
+          {unlink.error && <span className="down">{(unlink.error as Error).message}</span>}
           <span className="dim ml-auto">Positions and balances come from the Broker; its fills are imported as Transactions, which can&apos;t be edited here.</span>
+          {frozen && (
+            // #198: its Plugin is off or it can't be reached. Nothing is lost, and syncing resumes once it's back.
+            <div className="w-full down" data-testid="broker-unavailable">
+              BROKER UNAVAILABLE{" "}
+              <span className="dim">
+                Frozen at the last sync
+                {balances?.syncedAt ? ` (${new Date(balances.syncedAt).toLocaleString()})` : ""}. No orders can be placed
+                until it&apos;s back{link.brokerAvailable ? "" : ": its Plugin is switched off in Settings › Plugins"}.
+              </span>
+            </div>
+          )}
         </div>
       ) : (
       <>

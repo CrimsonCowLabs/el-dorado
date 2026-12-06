@@ -93,6 +93,38 @@ export function allPortfolioLinks(): Map<number, PortfolioLink> {
   return new Map(rows.map((row) => [row.portfolio_id, toLink(row)]));
 }
 
+/** A Linked Portfolio's link as the API lists it, with whether its Broker is available (#198). */
+export type PortfolioLinkView = PortfolioLink & { brokerAvailable: boolean };
+
+/** `link` with whether its Broker is available right now (see isBrokerAvailable). */
+export function viewLink(registry: BrokerRegistry, link: PortfolioLink): PortfolioLinkView {
+  return { ...link, brokerAvailable: registry.get(link.brokerId) !== undefined };
+}
+
+/**
+ * Whether a Linked Portfolio's Broker is available (#198): registered by a Plugin that is
+ * switched on. While it isn't, the Linked Portfolio is frozen at its last sync and takes no
+ * orders, so the order path (#199, not built yet) is to check this before anything reaches a Broker. False for a
+ * manual Portfolio, which has no Broker.
+ */
+export function isBrokerAvailable(registry: BrokerRegistry, portfolioId: number | string): boolean {
+  const link = getPortfolioLink(portfolioId);
+  return link !== null && viewLink(registry, link).brokerAvailable;
+}
+
+/**
+ * Unlinks a Linked Portfolio (ADR-0011, #198), whether or not its Broker is available: it
+ * becomes a manual Portfolio of the same name that keeps every Transaction. Its imported ones
+ * stay marked as from the Broker (`source = 'broker'`, with the Broker's fill and order ids),
+ * which is still true, but they can now be edited like any other, and its Positions are worked
+ * out from them again. Only the link and the Broker's last-synced report go; nothing else is
+ * deleted. The fill importer stops at its next round, and a fill arriving before then isn't
+ * imported. Returns false when the Portfolio isn't linked.
+ */
+export function unlinkPortfolio(portfolioId: number | string): boolean {
+  return db.prepare("DELETE FROM portfolio_links WHERE portfolio_id = ?").run(portfolioId).changes > 0;
+}
+
 /**
  * Answers 409 and returns true when the Portfolio is a Linked Portfolio, whose Transactions
  * come from its Broker and can't be added, edited or deleted by hand or by a Pending Action.

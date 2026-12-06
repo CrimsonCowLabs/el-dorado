@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeLink, groupTransactions, linkableBrokers, type PortfolioLink } from "./linkedPortfolio";
+import { showsBrokerUnavailable, describeLink, groupTransactions, linkableBrokers, unlinkConfirmation, type PortfolioLink } from "./linkedPortfolio";
 
 const link: PortfolioLink = {
   brokerId: "paper-broker",
@@ -9,6 +9,7 @@ const link: PortfolioLink = {
   linkedAt: "2026-06-01 15:00:00",
   fillsFrom: "2025-06-01T15:00:00.000Z",
   fillsThrough: "2026-06-01T15:00:00.000Z",
+  brokerAvailable: true,
 };
 
 describe("describeLink", () => {
@@ -51,5 +52,23 @@ describe("groupTransactions", () => {
       { spreadId: null, legs: [tx(3)] },
       { spreadId: "t", legs: [tx(5, "t"), tx(7, "t")] },
     ]);
+  });
+});
+
+describe("showsBrokerUnavailable (#198)", () => {
+  it("is true while the Broker's Plugin is off, or its last read didn't reach it", () => {
+    expect(showsBrokerUnavailable(link, { reachable: true })).toBe(false);
+    expect(showsBrokerUnavailable(link, undefined)).toBe(false);
+    expect(showsBrokerUnavailable({ ...link, brokerAvailable: false }, undefined)).toBe(true);
+    expect(showsBrokerUnavailable(link, { reachable: false })).toBe(true);
+  });
+});
+
+describe("unlinkConfirmation (#198)", () => {
+  it("says the Portfolio keeps its Transactions and stops following its Broker", () => {
+    const text = unlinkConfirmation("Paper broker Paper margin");
+    expect(text).toContain("Paper broker Paper margin");
+    expect(text).toMatch(/keeps every Transaction/);
+    expect(text).toMatch(/manual Portfolio/);
   });
 });

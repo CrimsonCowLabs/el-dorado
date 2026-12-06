@@ -12,12 +12,13 @@ import { brokerRegistry } from "../plugins/brokers.js";
 // Linked Portfolios (ADR-0011, #196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
-  getPortfolioLink,
   linkAccount,
   refuseIfLinked,
   linkedBalances,
   linkedPositions,
   syncLinkedPortfolio,
+  unlinkPortfolio,
+  viewLink,
 } from "../linkedPortfolios.js";
 // A Linked Portfolio's Transactions are imported from its Broker's fills (#197).
 import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
@@ -25,10 +26,15 @@ import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
 export const portfolioRouter = Router();
 
 // Each Portfolio with its `link` to a Broker account (ADR-0011, #196), or null for a manual one.
+// A link says whether its Broker is available (#198): while its Plugin is off, it isn't.
+const linkOf = (portfolioId: number, links = allPortfolioLinks()) => {
+  const link = links.get(portfolioId);
+  return link ? viewLink(brokerRegistry, link) : null;
+};
 portfolioRouter.get("/", (_req, res) => {
   const links = allPortfolioLinks();
   const rows = db.prepare("SELECT * FROM portfolios ORDER BY id").all() as Array<{ id: number }>;
-  res.json(rows.map((p) => ({ ...p, link: links.get(p.id) ?? null })));
+  res.json(rows.map((p) => ({ ...p, link: linkOf(p.id, links) })));
 });
 
 /**
@@ -45,7 +51,7 @@ portfolioRouter.post("/linked", async (req, res) => {
   const result = await linkAccount(brokerRegistry, parsed.data);
   if (!result.ok) return res.status(result.status).json({ error: result.error });
   await catchUpFills(brokerRegistry, result.portfolio.id);
-  res.status(201).json({ ...result.portfolio, link: getPortfolioLink(result.portfolio.id) });
+  res.status(201).json({ ...result.portfolio, link: linkOf(result.portfolio.id) });
 });
 
 /**
@@ -58,6 +64,16 @@ portfolioRouter.post("/:id/fills/import-older", async (req, res) => {
   const result = await importOlderFills(brokerRegistry, Number(req.params.id));
   if (!result.ok) return res.status(result.status).json({ error: result.error });
   res.json({ imported: result.imported, fillsFrom: result.fillsFrom });
+});
+
+/**
+ * DELETE /:id/link (#198): unlinks a Linked Portfolio, even while its Broker's Plugin is off.
+ * It becomes a manual Portfolio that keeps every Transaction (see unlinkPortfolio). 404 for a
+ * Portfolio that isn't linked.
+ */
+portfolioRouter.delete("/:id/link", (req, res) => {
+  if (!unlinkPortfolio(req.params.id)) return res.status(404).json({ error: "not a Linked Portfolio" });
+  res.status(204).end();
 });
 
 portfolioRouter.post("/", (req, res) => {
@@ -223,6 +239,7 @@ function multiplierFor(instrumentType: string): number {
 type TxRow = {
   symbol: string;
   side: string;
+  source: string;
   quantity: number;
   price: number;
   instrument_type: string;
@@ -294,6 +311,87 @@ function classifySpreadGroup(group: TxRow[]): { shortStrike: number; longStrike:
   return { shortStrike: shortLeg.strike, longStrike: longLeg.strike };
 }
 
+/**
+ * The spread_id the fill import (#197) gives the Legs of one multi-leg Broker order. Such a
+ * group is an order, not an ADR-0004 Credit Spread: it may have up to 4 Legs, mix shares and
+ * options, or close a spread opened by an earlier order. So once its Portfolio is unlinked
+ * (#198) it is never folded as a spread group; see brokerCreditSpreadOrder for when it makes
+ * a Credit Spread Position.
+ */
+const isBrokerOrderGroup = (spreadId: string | null): spreadId is string => spreadId?.startsWith("broker-order:") ?? false;
+
+/**
+ * Keys one instrument's Position: by symbol for an EQUITY, or by
+ * symbol/option_type/strike/expiration for an OPTION. JSON-encoded (rather
+ * than joined with a plain separator) so a symbol can't be crafted to
+ * collide with another position's key — e.g. a plain `${symbol}|${strike}`
+ * join would let an EQUITY symbol like "AAPL|150|2026-01-01" collide with a
+ * real option's key; JSON.stringify of an array with differing lengths/types
+ * can't.
+ */
+function instrumentKey(tx: TxRow): string {
+  return tx.instrument_type === "OPTION"
+    ? JSON.stringify(["OPTION", tx.symbol, tx.option_type, tx.strike, tx.expiration])
+    : JSON.stringify(["EQUITY", tx.symbol]);
+}
+
+/** Below this, a signed position's quantity is float residue, and it is flat. */
+const FLAT_EPSILON = 1e-9;
+
+/**
+ * Advances a position that can be long or short by one Transaction (#198): a BUY adds to a
+ * long position or covers a short one, a SELL reduces a long one or opens or adds to a short
+ * one, and one that goes past flat opens the other way at its own price. `qty` is negative
+ * while short, and `avgPrice` is the average entry price either way. Used for an instrument
+ * with Transactions imported from a Broker, since a Broker account holds short options (the
+ * short Leg of a Credit Spread, a covered call), which the long-only fold (stepLeg with
+ * opens="BUY") would drop.
+ */
+function stepSigned(pos: LegFold, tx: TxRow): LegFold {
+  const delta = tx.side === "BUY" ? tx.quantity : -tx.quantity;
+  // A Broker may fill fractional shares, whose sums carry float residue (0.1 + 0.2 − 0.3).
+  const raw = pos.qty + delta;
+  const qty = Math.abs(raw) < FLAT_EPSILON ? 0 : raw;
+  if (qty === 0 && pos.qty === 0) return pos;
+  if (pos.qty === 0 || Math.sign(pos.qty) === Math.sign(delta)) {
+    const avgPrice = (pos.avgPrice * Math.abs(pos.qty) + tx.price * tx.quantity) / Math.abs(qty);
+    return { qty, avgPrice, realizedPnl: pos.realizedPnl };
+  }
+  const closed = Math.min(tx.quantity, Math.abs(pos.qty));
+  const perUnit = pos.qty > 0 ? tx.price - pos.avgPrice : pos.avgPrice - tx.price;
+  const realizedPnl = pos.realizedPnl + perUnit * closed * multiplierFor(tx.instrument_type);
+  if (qty === 0) return { qty, avgPrice: 0, realizedPnl };
+  // Still on the same side, or flipped past flat to open the other way at this price.
+  return { qty, avgPrice: Math.sign(qty) === Math.sign(pos.qty) ? pos.avgPrice : tx.price, realizedPnl };
+}
+
+/**
+ * The short and long Legs of a Broker order that opened a Credit Spread (#198): exactly two
+ * OPTION instruments, each only sold or only bought, in equal quantities, meeting ADR-0004's
+ * invariants (same symbol, option_type and expiration, different strikes, a net credit).
+ * Null for any other order: an iron condor, a 3-Leg ratio, shares with an option, a debit
+ * spread, or the order that closed a Credit Spread. Only the order's own fills count: a
+ * Transaction entered by hand with its spread_id (to close part of it, say) doesn't change
+ * what the order was.
+ */
+function brokerCreditSpreadOrder(group: TxRow[]): { shortKey: string; longKey: string; shortStrike: number; longStrike: number } | null {
+  const byKey = new Map<string, TxRow[]>();
+  for (const tx of group.filter((t) => t.source === "broker")) byKey.set(instrumentKey(tx), [...(byKey.get(instrumentKey(tx)) ?? []), tx]);
+  if (byKey.size !== 2) return null;
+  const legs = [...byKey.entries()].map(([key, txs]) => {
+    const quantity = txs.reduce((n, t) => n + t.quantity, 0);
+    const side = txs.every((t) => t.side === "SELL") ? "SELL" : txs.every((t) => t.side === "BUY") ? "BUY" : null;
+    return { key, first: txs[0], side, quantity, price: txs.reduce((n, t) => n + t.price * t.quantity, 0) / quantity };
+  });
+  const [a, b] = legs;
+  if (a.first.instrument_type !== "OPTION" || b.first.instrument_type !== "OPTION") return null;
+  if (a.side === null || b.side === null || a.quantity !== b.quantity) return null;
+  const asLeg = (l: (typeof legs)[number]) => ({ ...l.first, side: l.side as "BUY" | "SELL", option_type: l.first.option_type as "CALL" | "PUT" | null, price: l.price });
+  if (validateCreditSpreadLegs(asLeg(a), asLeg(b)).length > 0) return null;
+  const [short, long] = a.side === "SELL" ? [a, b] : [b, a];
+  return { shortKey: short.key, longKey: long.key, shortStrike: short.first.strike as number, longStrike: long.first.strike as number };
+}
+
 export type SingleLegPosition = {
   symbol: string;
   instrumentType: string;
@@ -349,18 +447,27 @@ export function computePositions(portfolioId: number | string): Position[] {
   // First pass: group by spread_id and classify each group's shape, so the
   // main loop below can decide per-transaction, in one pass, whether to fold
   // it as a spread Leg or through the ordinary composite-key path.
+  // The Legs of a multi-leg Broker order (#197) are kept apart: they fold per instrument, and
+  // may make a Credit Spread Position afterwards (#198).
   const spreadGroups = new Map<string, TxRow[]>();
+  const brokerOrders = new Map<string, TxRow[]>();
   for (const tx of txs) {
     if (tx.spread_id == null) continue;
-    const group = spreadGroups.get(tx.spread_id) ?? [];
+    const groups = isBrokerOrderGroup(tx.spread_id) ? brokerOrders : spreadGroups;
+    const group = groups.get(tx.spread_id) ?? [];
     group.push(tx);
-    spreadGroups.set(tx.spread_id, group);
+    groups.set(tx.spread_id, group);
   }
   const validSpreads = new Map<string, { shortStrike: number; longStrike: number }>();
   for (const [spreadId, group] of spreadGroups) {
     const classified = classifySpreadGroup(group);
     if (classified) validSpreads.set(spreadId, classified);
   }
+  // An instrument with Transactions imported from a Broker (an unlinked Portfolio's, #198)
+  // folds long or short, as a Broker account holds it; any other keeps the long-only fold.
+  const signedKeys = new Set(
+    txs.filter((tx) => tx.source === "broker" && !(tx.spread_id != null && validSpreads.has(tx.spread_id))).map(instrumentKey)
+  );
 
   const positions = new Map<
     string,
@@ -412,15 +519,7 @@ export function computePositions(portfolioId: number | string): Position[] {
       continue;
     }
 
-    // JSON-encode the composite key (rather than joining with a plain
-    // separator) so a symbol can't be crafted to collide with another
-    // position's key — e.g. a plain `${symbol}|${strike}` join would let an
-    // EQUITY symbol like "AAPL|150|2026-01-01" collide with a real option's
-    // key; JSON.stringify of an array with differing lengths/types can't.
-    const key =
-      tx.instrument_type === "OPTION"
-        ? JSON.stringify(["OPTION", tx.symbol, tx.option_type, tx.strike, tx.expiration])
-        : JSON.stringify(["EQUITY", tx.symbol]);
+    const key = instrumentKey(tx);
     let p = positions.get(key);
     if (!p) {
       p = {
@@ -438,14 +537,50 @@ export function computePositions(portfolioId: number | string): Position[] {
     // Reuses stepLeg (opens="BUY": every non-spread position, like a spread's
     // long Leg, only ever opens via BUY) instead of re-inlining the same
     // average-cost math a second time.
-    const stepped = stepLeg({ qty: p.qty, avgPrice: p.avgCost, realizedPnl: p.realizedPnl }, tx, "BUY");
+    const fold = { qty: p.qty, avgPrice: p.avgCost, realizedPnl: p.realizedPnl };
+    const stepped = signedKeys.has(key) ? stepSigned(fold, tx) : stepLeg(fold, tx, "BUY");
     p.qty = stepped.qty;
     p.avgCost = stepped.avgPrice;
     p.realizedPnl = stepped.realizedPnl;
   }
 
+  // A Broker order that opened a Credit Spread makes one Credit Spread Position of its two
+  // instruments, while the short one is still short (or flat) and the long one long (or flat),
+  // whatever later orders closed of them (#198). Each instrument goes into one spread at most,
+  // the first such order's. Their paired contracts make the spread, and what is left over on
+  // either Leg stays its own Position, so a naked short is never hidden inside a spread.
+  const claimed = new Set<string>();
+  for (const [spreadId, group] of brokerOrders) {
+    const order = brokerCreditSpreadOrder(group);
+    if (!order || claimed.has(order.shortKey) || claimed.has(order.longKey)) continue;
+    const short = positions.get(order.shortKey);
+    const long = positions.get(order.longKey);
+    if (!short || !long || short.qty > 0 || long.qty < 0) continue;
+    const paired = Math.min(-short.qty, long.qty);
+    claimed.add(order.shortKey).add(order.longKey);
+    spreadStates.set(spreadId, {
+      symbol: short.symbol,
+      optionType: short.optionType,
+      expiration: short.expiration,
+      shortStrike: order.shortStrike,
+      longStrike: order.longStrike,
+      shortLeg: { qty: paired, avgPrice: short.avgCost, realizedPnl: short.realizedPnl },
+      longLeg: { qty: paired, avgPrice: long.avgCost, realizedPnl: long.realizedPnl },
+    });
+    // What's left over on each Leg, with its realized P&L already counted in the spread. As
+    // for a Credit Spread entered by hand, the spread's average prices and realized P&L are
+    // its instruments' whole history, including any trades in them outside this order.
+    for (const [key, leg, left] of [
+      [order.shortKey, short, short.qty + paired],
+      [order.longKey, long, long.qty - paired],
+    ] as const) {
+      positions.set(key, { ...leg, qty: left, avgCost: left === 0 ? 0 : leg.avgCost, realizedPnl: 0 });
+    }
+  }
+
   const singleLegPositions = [...positions.values()]
-    .filter((p) => p.qty > 0 || p.realizedPnl !== 0)
+    // A short position (qty < 0, #198) is held as much as a long one.
+    .filter((p) => p.qty !== 0 || p.realizedPnl !== 0)
     .map((p) => ({
       symbol: p.symbol,
       instrumentType: p.instrumentType,
@@ -526,12 +661,16 @@ portfolioRouter.get("/:id/positions", async (req, res) => {
   res.json(computePositions(req.params.id));
 });
 
-/** GET /:id/balances (ADR-0011, #196): a Linked Portfolio's balances, as its Broker reports them. */
+/**
+ * GET /:id/balances (ADR-0011, #196): a Linked Portfolio's balances, as its Broker reports them.
+ * `reachable` (#198) says whether this read reached the Broker; when it didn't (its Plugin is
+ * off, or it failed), they are the last sync's, from `syncedAt`.
+ */
 portfolioRouter.get("/:id/balances", async (req, res) => {
-  await syncLinkedPortfolio(brokerRegistry, req.params.id);
+  const reachable = await syncLinkedPortfolio(brokerRegistry, req.params.id);
   const balances = linkedBalances(req.params.id);
   if (!balances) return res.status(404).json({ error: "a manual Portfolio has no Broker balances" });
-  res.json(balances);
+  res.json({ ...balances, reachable });
 });
 
 /**

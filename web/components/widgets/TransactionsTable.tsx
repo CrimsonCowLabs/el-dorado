@@ -33,14 +33,13 @@ function Row({ t, spreadId, onDelete }: { t: Tx; spreadId: string | null; onDele
       <td>{fmt(t.quantity, 4)}</td>
       <td>{fmt(t.price)}</td>
       <td>
-        {t.source === "broker" ? (
+        {t.source === "broker" && (
           <span className="dim" title="Imported from the Broker">BROKER</span>
-        ) : (
-          onDelete && (
-            <button className="dim hover:text-[var(--down)]" onClick={() => onDelete(t)}>
-              ✕
-            </button>
-          )
+        )}
+        {onDelete && (
+          <button className="dim hover:text-[var(--down)]" onClick={() => onDelete(t)}>
+            ✕
+          </button>
         )}
       </td>
     </tr>
@@ -51,7 +50,8 @@ function Row({ t, spreadId, onDelete }: { t: Tx; spreadId: string | null; onDele
  * A Portfolio's Transactions, newest first as the server sends them. The Legs sharing a
  * `spread_id` show as one group under a heading (a Credit Spread, or a multi-leg order filled
  * at a Broker, #197); a Transaction imported from a Broker is marked as such. `onDelete` is left
- * out for a Linked Portfolio, whose Transactions can't be deleted by hand.
+ * out for a Linked Portfolio, whose Transactions can't be deleted by hand; once it is unlinked
+ * (#198), its imported ones can be, and stay marked as from the Broker.
  */
 export default function TransactionsTable({ txs, onDelete }: { txs: readonly Tx[]; onDelete?: (t: Tx) => void }) {
   return (
