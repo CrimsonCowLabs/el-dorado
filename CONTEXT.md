@@ -8,10 +8,10 @@ A terminal-style financial dashboard: a Next.js frontend backed by an Express/SQ
 The base ledger unit: one row in `transactions`, representing a single fill — a BUY or SELL of an EQUITY or an OPTION (with `option_type`, `strike`, and `expiration` set), at a given quantity, price, and `executed_at` time. A Transaction is either entered manually or AI-proposed and confirmed; see Pending Action, which already describes confirming one as "adding, editing, or deleting a Transaction".
 
 **Position**:
-An aggregated holding, computed on the fly from a portfolio's Transactions rather than stored in its own table. `GET /api/portfolios/:id/positions` in `server/src/routes/portfolio.ts` folds Transactions in execution order into one Position per distinct instrument (keyed by symbol for an EQUITY, or by symbol/`option_type`/strike/expiration for an OPTION), using an average-cost method (not FIFO).
+An aggregated holding, computed on the fly from a portfolio's Transactions rather than stored in its own table. `GET /api/portfolios/:id/positions` in `server/src/routes/portfolio.ts` folds Transactions in execution order into one Position per distinct instrument (keyed by symbol for an EQUITY, or by symbol/`option_type`/strike/expiration for an OPTION), using an average-cost method (not FIFO). A Linked Portfolio is the exception: its Positions are the ones its Broker reports, not computed from its Transactions.
 
 **Leg**:
-A single Transaction that is one side of a multi-transaction options strategy, rather than standing on its own. Currently only Credit Spread groups Legs, by each Leg's Transaction sharing a `spread_id` value — a column decided in ADR-0004 but not yet added to `transactions`; a lone option Transaction is not a Leg of anything.
+A single Transaction that is one side of a multi-transaction options strategy, rather than standing on its own. A Leg's Transaction shares a `spread_id` value with its strategy's other Legs: the two Legs of a Credit Spread (ADR-0004), or the up-to-4 Legs of any multi-leg order filled at a Broker and imported into a Linked Portfolio. In a Linked Portfolio the grouping is only for display, since the Broker still reports one Position per option. A lone option Transaction is not a Leg of anything.
 
 **Credit Spread**:
 A 2-Transaction options strategy: selling one option and buying another of the same underlying/`option_type`/expiration at a different strike, for a net credit (the SELL leg's price exceeds the BUY leg's). ADR-0004 decides that its two Legs will share a `spread_id` value so they aggregate into one Position instead of two independent ones — that column and the aggregation change are not implemented yet, so today both legs still land as two independent Transactions and resolve to two independent Positions (see the "keeps two OPTION positions with different strikes ... separate" test in `server/src/routes/portfolio.test.ts`). It's the only multi-leg strategy currently named in the domain vocabulary; N-leg strategies (iron condors, etc.) are future work, per ADR-0004.
@@ -56,6 +56,37 @@ The generic surface a Plugin builds against: registries for widgets, AI tools an
 **Plugin Setting**:
 A Setting a Plugin declares for itself with `registerSetting({ key, label, description, type, options?, default? })`, where `type` is `text`, `secret`, `select` or `boolean`, and reads with `getSetting(key)`. It is stored as `plugin.<id>.<key>`, so two Plugins can use the same key, and resolves like a core Setting: env `OPENTERMINAL_PLUGIN_<ID>_<KEY>`, else the stored value, else its default, on every read. The key `enabled` is reserved for the Plugin's on/off switch. Settings › Plugins draws each one under its Plugin's heading from its declared type; a Plugin can't supply its own settings UI. A `secret` one is write-only, like the core API keys. Decided in ADR-0010 ("Plugin API 1.1.0"); declared in `server/src/plugins/settings.ts`, served by `/api/settings/plugins`.
 _Avoid_: "plugin config", which is the `plugins` list in `openterminal.config.json`.
+
+**Market Data Source**:
+A source of quotes, Price Bars or option chains that a Plugin registers through the Plugin API, naming which of those data kinds it serves. While its Plugin is enabled, the core asks it first for those kinds, and the built-in market-data sources (Yahoo, Nasdaq, Finnhub, etc.) are the fallback when it fails. Kinds it doesn't name (news, congress trades, FX, macro) never reach it. When several enabled Plugins serve the same kind, the user sets their order in Settings › Plugins, and the order of the `plugins` config is the default. The first one is tastytrade's.
+_Avoid_: "data provider" (see LLM Provider's note on "Provider")
+
+**Broker**:
+A brokerage that OpenTerminal can read accounts from and send orders to, registered by a Plugin through the Plugin API (tastytrade first; Alpaca, IBKR, etc. later). The contract is broker-neutral and lives in the core, so the core's own UI and any other Plugin (such as a future automation Plugin) trade through whichever Broker is registered and never import a Broker's Plugin directly. A Broker covers accounts, balances, positions, orders (preview, place, replace, cancel) and fills.
+_Avoid_: "execution provider", "Provider"
+
+**Linked Portfolio**:
+A Portfolio tied to exactly one account at one Broker. The Broker is the source of truth for its Positions and balances. Its Transactions are imported from the Broker's fills and can't be entered, edited or deleted by hand. A manual Portfolio has no Broker and works as before. One Broker login with several accounts (say, a margin account and an IRA) gives one Linked Portfolio per linked account. Every order targets one Linked Portfolio, never a Broker in general. While its Broker's Plugin is disabled, a Linked Portfolio is frozen at its last sync and takes no orders. Unlinking turns it into a manual Portfolio that keeps its Transactions. Decided in ADR-0011.
+
+**Pending Order**:
+An order the AI assistant proposes for a Broker, held for human review the way a Pending Action is. Nothing reaches the Broker until the user confirms it, and the user can edit or reject it first. Not a Pending Action: a Pending Action writes the ledger, while a Pending Order goes to a Broker, and its fills reach a Linked Portfolio only as imported Transactions.
+
+**Order Environment**:
+Which of a Broker's environments orders and account data go to: `sandbox` (paper trading against simulated fills) or `production` (real money). Market data doesn't follow it: tastytrade's sandbox has no usable market data, so the tastytrade Market Data Source always reads from production. The Order Environment defaults to `sandbox`, and every order ticket shows which one an order will go to.
+_Avoid_: "paper mode", "live mode"
+
+**Client Order ID**:
+The id the core gives every order before it reaches a Broker. The Broker must treat a repeat of an id it has already seen as the same order, never a second one, so a timed-out send can be retried safely. For tastytrade it is the order's `external-identifier`.
+
+**Order Preview**:
+A Broker's estimate of an order before it is sent: its buying-power effect, fees and the Broker's warnings. The core sends no order without one, whether the order comes from the user, a confirmed Pending Order or a Plugin.
+
+**Trade Grant**:
+A user's permission, given per Plugin in Settings › Plugins, for that Plugin to place, replace or cancel orders through a Broker. A Plugin must declare that it trades to be offered one. It is separate from the Plugin being enabled, and the Trading Switch overrides it.
+
+**Trading Switch**:
+One global on/off Setting that, when off, blocks every order from every source (the user, Pending Orders and Plugins with a Trade Grant). It doesn't affect market data or reading accounts.
+_Avoid_: "kill switch"
 
 **Batteries-included image**:
 The Docker images built with every first-party Plugin (each folder in `plugins/`) installed and switched off, so a user who isn't a developer turns one on in Settings › Plugins and never touches npm or Docker. The Plugins are listed in `openterminal.batteries.json`; `docker-compose.batteries.yml` sets the `PLUGIN_SET=batteries` build arg that makes both Dockerfiles install them. The **stock image** (the default `docker compose up --build`) has no Plugins. Decided in ADR-0010; built in #181.
