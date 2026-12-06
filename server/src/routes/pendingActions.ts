@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import { db } from "../db.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
-import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
+import { refuseIfLinked } from "../linkedPortfolios.js";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
 // review. This router is mounted on the same "/api/portfolios" prefix as
@@ -73,7 +73,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   if (!pa) return res.status(404).json({ error: "pending action not found" });
   // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, #196). Left
   // pending, like a gone target below, so the user can still reject it.
-  if (isLinkedPortfolio(req.params.id)) return res.status(409).json({ error: LINKED_PORTFOLIO_LOCKED });
+  if (refuseIfLinked(res, req.params.id)) return;
 
   if (pa.operation === "DELETE") {
     const info = db.prepare("DELETE FROM transactions WHERE id = ? AND portfolio_id = ?").run(pa.transaction_id, req.params.id);

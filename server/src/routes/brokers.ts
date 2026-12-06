@@ -2,7 +2,7 @@
 // linking an account makes a Linked Portfolio, which lives under /api/portfolios.
 import { Router } from "express";
 import { brokerRegistry } from "../plugins/brokers.js";
-import { linkedAccountIds, readBrokerAccounts } from "../linkedPortfolios.js";
+import { readBrokerAccounts, withLinkedPortfolios } from "../linkedPortfolios.js";
 
 export const brokersRouter = Router();
 
@@ -16,9 +16,7 @@ brokersRouter.get("/:id/accounts", async (req, res) => {
   const broker = brokerRegistry.get(req.params.id);
   if (!broker) return res.status(404).json({ error: `no switched-on Broker "${req.params.id}"` });
   try {
-    const accounts = await readBrokerAccounts(broker);
-    const linked = linkedAccountIds(req.params.id);
-    res.json(accounts.map((a) => ({ ...a, linkedPortfolioId: linked.get(a.id) ?? null })));
+    res.json(withLinkedPortfolios(req.params.id, await readBrokerAccounts(broker)));
   } catch (err) {
     res.status(502).json({ error: `the Broker's accounts couldn't be read: ${err instanceof Error ? err.message : String(err)}` });
   }

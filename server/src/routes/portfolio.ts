@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.js";
@@ -9,27 +9,17 @@ import { getOptionChain } from "./market.js";
 import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
+// Linked Portfolios (ADR-0011, #196): refuseIfLinked guards every hand-entered ledger write.
 import {
-  LINKED_PORTFOLIO_LOCKED,
   allPortfolioLinks,
-  isLinkedPortfolio,
   linkAccount,
+  refuseIfLinked,
   linkedBalances,
   linkedPositions,
   syncLinkedPortfolio,
 } from "../linkedPortfolios.js";
 
 export const portfolioRouter = Router();
-
-/**
- * Answers 409 and returns true when the Portfolio is a Linked Portfolio (ADR-0011, #196),
- * whose Transactions come from its Broker and can't be added, edited or deleted by hand.
- */
-export function refuseIfLinked(res: Response, portfolioId: string): boolean {
-  if (!isLinkedPortfolio(portfolioId)) return false;
-  res.status(409).json({ error: LINKED_PORTFOLIO_LOCKED });
-  return true;
-}
 
 // Each Portfolio with its `link` to a Broker account (ADR-0011, #196), or null for a manual one.
 portfolioRouter.get("/", (_req, res) => {

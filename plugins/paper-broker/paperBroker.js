@@ -70,7 +70,14 @@ const cents = (n) => Math.round(n * 100) / 100;
  * @param {Omit<BrokerFill, "id" | "optionType" | "strike" | "expiration"> & Partial<BrokerFill>} fill
  * @returns {BrokerFill}
  */
-const seedFill = (id, fill) => ({ optionType: null, strike: null, expiration: null, ...fill, id });
+const seedFill = (id, fill) => ({
+  optionType: null,
+  strike: null,
+  expiration: null,
+  fees: fill.instrumentType === "OPTION" ? cents(fill.quantity * OPTION_FEE_PER_CONTRACT) : 0,
+  ...fill,
+  id,
+});
 
 /**
  * The accounts every paper broker starts with: one login with a margin account and an IRA.
@@ -280,6 +287,7 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
         quantity: leg.quantity,
         price: priced.prices[i],
         executedAt: submittedAt,
+        fees: leg.instrumentType === "OPTION" ? cents(leg.quantity * OPTION_FEE_PER_CONTRACT) : 0,
       };
       a.fills.push(fill);
       applyToPositions(a.positions, fill);

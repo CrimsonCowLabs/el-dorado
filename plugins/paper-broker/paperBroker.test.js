@@ -125,6 +125,7 @@ describe("the paper broker", () => {
           quantity: 10,
           price: 200,
           executedAt: NOW.toISOString(),
+          fees: 0,
         },
       ]);
     });

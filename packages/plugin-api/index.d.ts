@@ -308,7 +308,7 @@ export type BrokerTimeInForce = "day" | "gtc";
  * Which of a Broker's environments an account lives in (the Order Environment, ADR-0011):
  * `sandbox` is paper trading against simulated fills, `production` is real money.
  */
-export type BrokerEnvironment = "sandbox" | "production";
+export type OrderEnvironment = "sandbox" | "production";
 
 /**
  * What a Broker can carry (Plugin API 1.2.0). The core refuses an order outside these before
@@ -327,12 +327,18 @@ export interface BrokerLimits {
 
 /** One account at a Broker (Plugin API 1.2.0). Linking one makes a Linked Portfolio. */
 export interface BrokerAccount {
-  /** The Broker's own id for the account, stable across restarts. What a Linked Portfolio stores. */
+  /**
+   * The Broker's own id for the account, stable across restarts. What a Linked Portfolio stores,
+   * and what every other method is called with. It must be unique across all of the Broker's
+   * environments: a Broker that serves both `sandbox` and `production` lists both environments'
+   * accounts, and routes each call by the account id alone (prefixing ids, e.g. "sandbox:5WT01",
+   * if its own ids could collide).
+   */
   id: string;
   /** A label for the account picker, e.g. "Individual margin" or "Roth IRA". */
   name: string;
   /** The Order Environment the account is in. Left out, it is taken as `sandbox`. */
-  environment?: BrokerEnvironment;
+  environment?: OrderEnvironment;
 }
 
 /** An account's balances as its Broker reports them (Plugin API 1.2.0). The Broker's numbers are the truth. */
@@ -454,6 +460,8 @@ export interface BrokerFill {
   price: number;
   /** ISO 8601. */
   executedAt: string;
+  /** The fees the Broker charged for the fill, if it says. */
+  fees?: number | null;
 }
 
 /** Which fills the core asks a Broker for (Plugin API 1.2.0): executed at `since` <= time < `until`, ISO 8601. */
@@ -468,6 +476,9 @@ export interface BrokerFillsRequest {
  * the core, which keeps order safety (Order Preview, Client Order ID, the Trading Switch) in
  * one place. Every method takes the Broker's own account id. A method that throws is a failed
  * call; the core never resends an order except with the same Client Order ID.
+ *
+ * Every method below is required. Later 1.x versions add only optional methods and fields
+ * (such as a stream of live fills), so a Broker built for 1.2.0 keeps loading.
  */
 export interface Broker {
   /** The Broker's name in the account picker, e.g. "tastytrade" or "Paper broker". */

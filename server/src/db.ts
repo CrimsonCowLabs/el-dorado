@@ -173,7 +173,8 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
   positions TEXT,
   balances TEXT,
   synced_at TEXT,
-  UNIQUE (broker_id, environment, account_id)
+  -- A Broker's account ids are unique across its environments (see BrokerAccount.id).
+  UNIQUE (broker_id, account_id)
 );
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing

@@ -6,7 +6,8 @@
 // Brokers are reached only through the Broker registry (plugins/brokers.ts), and only while
 // their plugin is switched on. While one can't be reached (switched off, failing or slow), its
 // Linked Portfolios keep showing their last sync.
-import type { Broker, BrokerAccount, BrokerBalances, BrokerEnvironment, BrokerPosition } from "@openterminal/plugin-api";
+import type { Response } from "express";
+import type { Broker, BrokerAccount, BrokerBalances, BrokerPosition, OrderEnvironment } from "@openterminal/plugin-api";
 import { BROKER_INSTRUMENT_TYPES } from "@openterminal/plugin-api";
 import { db } from "./db.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
@@ -25,7 +26,7 @@ export interface PortfolioLink {
   brokerId: string;
   accountId: string;
   accountName: string;
-  environment: BrokerEnvironment;
+  environment: OrderEnvironment;
   linkedAt: string;
 }
 
@@ -44,7 +45,7 @@ type LinkRow = {
   broker_id: string;
   account_id: string;
   account_name: string;
-  environment: BrokerEnvironment;
+  environment: OrderEnvironment;
   linked_at: string;
   positions: string | null;
   balances: string | null;
@@ -81,21 +82,42 @@ export function allPortfolioLinks(): Map<number, PortfolioLink> {
   return new Map(rows.map((row) => [row.portfolio_id, toLink(row)]));
 }
 
-/** The Linked Portfolio an account is linked to, keyed by account id, for one Broker. */
-export function linkedAccountIds(brokerId: string): Map<string, number> {
+/**
+ * Answers 409 and returns true when the Portfolio is a Linked Portfolio, whose Transactions
+ * come from its Broker and can't be added, edited or deleted by hand or by a Pending Action.
+ */
+export function refuseIfLinked(res: Response, portfolioId: number | string): boolean {
+  if (!isLinkedPortfolio(portfolioId)) return false;
+  res.status(409).json({ error: LINKED_PORTFOLIO_LOCKED });
+  return true;
+}
+
+/** One of a Broker's accounts as the core uses it: a usable id and name, and its Order Environment. */
+export interface LinkableAccount {
+  id: string;
+  name: string;
+  environment: OrderEnvironment;
+}
+
+/** One Broker's accounts, each with the Linked Portfolio it is linked to, if any. */
+export function withLinkedPortfolios(
+  brokerId: string,
+  accounts: readonly LinkableAccount[]
+): Array<LinkableAccount & { linkedPortfolioId: number | null }> {
   const rows = db.prepare("SELECT account_id, portfolio_id FROM portfolio_links WHERE broker_id = ?").all(brokerId) as Array<{
     account_id: string;
     portfolio_id: number;
   }>;
-  return new Map(rows.map((r) => [r.account_id, r.portfolio_id]));
+  const linked = new Map(rows.map((r) => [r.account_id, r.portfolio_id]));
+  return accounts.map((a) => ({ ...a, linkedPortfolioId: linked.get(a.id) ?? null }));
 }
 
-function environmentOf(account: BrokerAccount): BrokerEnvironment {
+function environmentOf(account: BrokerAccount): OrderEnvironment {
   return account.environment === "production" ? "production" : "sandbox";
 }
 
 /** A Broker's accounts as the account picker lists them: the usable ones, with their environment. */
-export function normalizeAccounts(raw: unknown): Array<{ id: string; name: string; environment: BrokerEnvironment }> {
+export function normalizeAccounts(raw: unknown): LinkableAccount[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((a) => {
     if (typeof a !== "object" || a === null) return [];
@@ -114,7 +136,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 /** A Broker's usable accounts. Throws when the Broker throws or takes longer than BROKER_SYNC_TIMEOUT_MS. */
-export async function readBrokerAccounts(broker: Broker): Promise<Array<{ id: string; name: string; environment: BrokerEnvironment }>> {
+export async function readBrokerAccounts(broker: Broker): Promise<LinkableAccount[]> {
   return normalizeAccounts(await withTimeout(Promise.resolve().then(() => broker.accounts()), BROKER_SYNC_TIMEOUT_MS));
 }
 
@@ -239,8 +261,8 @@ export async function linkAccount(
 
   const create = db.transaction(() => {
     const taken = db
-      .prepare("SELECT portfolio_id FROM portfolio_links WHERE broker_id = ? AND environment = ? AND account_id = ?")
-      .get(brokerId, account.environment, account.id);
+      .prepare("SELECT portfolio_id FROM portfolio_links WHERE broker_id = ? AND account_id = ?")
+      .get(brokerId, account.id);
     if (taken) return { error: "that account is already linked to a Portfolio" };
     if (db.prepare("SELECT 1 FROM portfolios WHERE name = ?").get(portfolioName)) return { error: "portfolio name already exists" };
     const id = Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(portfolioName).lastInsertRowid);
