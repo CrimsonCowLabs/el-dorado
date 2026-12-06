@@ -488,6 +488,41 @@ describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
   });
 });
 
+describe("a connection check (Plugin API 1.2.0, #204)", () => {
+  const check = async () => ({ ok: true as const, message: "connected" });
+
+  it("is kept on the loaded plugin; a plugin without one has none", async () => {
+    const { load } = setup({
+      checked: { pkg: manifest("checked"), entry: async () => ({ default: ((api) => api.registerConnectionCheck(check)) as ServerPluginEntry }) },
+      plain: { pkg: manifest("plain"), entry: async () => ({ default: (() => {}) as ServerPluginEntry }) },
+    });
+    const { loaded } = await load(["checked", "plain"]);
+    expect(loaded.find((p) => p.id === "checked")?.connectionCheck).toBe(check);
+    expect(loaded.find((p) => p.id === "plain")).not.toHaveProperty("connectionCheck");
+  });
+
+  it("fails a plugin that registers two, or one that isn't a function", async () => {
+    for (const [entry, message] of [
+      [((api) => {
+        api.registerConnectionCheck(check);
+        api.registerConnectionCheck(check);
+      }) as ServerPluginEntry, /only one connection check/],
+      [((api) => api.registerConnectionCheck("nope" as never)) as ServerPluginEntry, /must be a function/],
+    ] as const) {
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: entry }) } });
+      expect((await load(["a"])).loaded).toEqual([]);
+      expect(log.mock.calls[0][0]).toMatch(message);
+    }
+  });
+
+  it("refuses one registered after the entry has finished", async () => {
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    const { load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: ((api) => void (given = api)) as ServerPluginEntry }) } });
+    await load(["a"]);
+    expect(() => given!.registerConnectionCheck(check)).toThrow(/while the plugin loads/);
+  });
+});
+
 // Plugin API 1.2.0 (ADR-0011, #193): a server entry registers a Market Data Source naming the
 // data kinds it serves: quotes (#193), Price Bars and option chains (#194).
 describe("a Market Data Source", () => {

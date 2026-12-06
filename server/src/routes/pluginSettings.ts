@@ -19,7 +19,12 @@
 // A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) is listed with its
 // `status`, as its hosted API last answered through the proxy (see hostedApiStatus in
 // plugins/hostedApiClient.ts). Check calls that path through the proxy, bypassing the cache, and
-// answers with the list. A Plugin without one has no `status`, and Check answers 404 for it.
+// answers with the list.
+//
+// A Plugin that registered a connection check (Plugin API 1.2.0, #204) is listed with its
+// `connection`: not checked yet, or the check's last answer (ok or failed, its message, and when
+// it ran). Check runs it too, whether or not the Plugin is switched on. A Plugin with neither a
+// `statusPath` nor a connection check has no `status` or `connection`, and Check answers 404.
 //
 // Each Plugin's own Settings (Plugin API 1.1.0, #177) are listed under it and saved beside
 // `enabled`, by key: a string for a text, secret or select ("" or null clears the stored
@@ -54,6 +59,7 @@ import {
   type SettingSource,
 } from "../config.js";
 import { checkHostedApiStatus, hostedApiStatus, type HostedApiStatus } from "../plugins/hostedApiClient.js";
+import { pluginConnectionStatus, runConnectionCheck, type PluginConnectionStatus } from "../plugins/connectionChecks.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { marketDataSourceRegistry, type MarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { acceptPluginSettingValue, resolveDeclaredPluginSetting, type PluginSetting } from "../plugins/settings.js";
@@ -91,6 +97,8 @@ export interface PluginView {
   status?: HostedApiStatus;
   /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (#203). */
   tradeGrant?: boolean;
+  /** Its connection check's last answer, only for a Plugin that registered one (#204). */
+  connection?: PluginConnectionStatus;
 }
 
 type Change =
@@ -124,6 +132,7 @@ function view(plugin: LoadedPlugin): PluginView {
     settings: plugin.settings.map((s) => settingView(plugin.id, s)),
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(plugin.id) } : {}),
+    ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),
   };
 }
 
@@ -286,9 +295,14 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
   });
   router.post("/:id/check", async (req, res) => {
     const plugin = plugins.find((p) => p.id === req.params.id);
-    if (!plugin?.statusProbe) return res.status(404).json({ error: `${req.params.id} has no status to check.` });
-    const { baseUrl, statusPath } = plugin.statusProbe;
-    await checkHostedApiStatus(plugin.id, baseUrl, statusPath);
+    if (!plugin?.statusProbe && !plugin?.connectionCheck) {
+      return res.status(404).json({ error: `${req.params.id} has no status to check.` });
+    }
+    const { statusProbe, connectionCheck } = plugin;
+    await Promise.all([
+      statusProbe ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
+      connectionCheck ? runConnectionCheck(plugin.id, connectionCheck) : undefined,
+    ]);
     res.json(list());
   });
   return router;

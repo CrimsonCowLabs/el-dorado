@@ -2,6 +2,7 @@
 
 import SettingField from "./SettingField";
 import {
+  describePluginConnection,
   describePluginSource,
   describePluginStatus,
   isPluginOnInForm,
@@ -29,7 +30,7 @@ type Props = {
   /** Its unsaved edit, kept in the core Settings draft and saved with PUT /api/settings. */
   licenseKeyDraft?: string | null;
   onLicenseKeyChange: (value: string | null | undefined) => void;
-  /** Asks a paid Plugin's hosted API for its status again (#180). */
+  /** Asks a paid Plugin's hosted API for its status again (#180), and runs a Plugin's connection check (#204). */
   onCheck?: (id: string) => void;
   /** The id of the Plugin whose Check is under way, if any. */
   checking?: string | null;
@@ -53,6 +54,9 @@ type Props = {
  *
  * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) shows its status as its
  * hosted API last answered, and a Check button that asks again. The core decides nothing here.
+ *
+ * A Plugin that registered a connection check (Plugin API 1.2.0, #204) shows its last answer,
+ * in the check's own words, and a Check button that runs it again, switched on or not.
  *
  * A Plugin that declared it trades (Plugin API 1.2.0, ADR-0011, #203) shows a Trade Grant switch,
  * off until the user turns it on and separate from the Plugin's own switch. With it, the Plugin
@@ -142,6 +146,33 @@ export default function PluginSettings({
                     >
                       {checking === plugin.id ? "Checking…" : "Check"}
                     </button>
+                  </div>
+                )}
+                {plugin.connection && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        <span className="dim">Connection: </span>
+                        <span className={plugin.connection.state === "failed" ? "down" : undefined}>
+                          {describePluginConnection(plugin.connection)}
+                        </span>
+                      </span>
+                      {!plugin.status && (
+                        <button
+                          type="button"
+                          className="term-btn"
+                          disabled={checking === plugin.id}
+                          onClick={() => onCheck?.(plugin.id)}
+                        >
+                          {checking === plugin.id ? "Checking…" : "Check"}
+                        </button>
+                      )}
+                    </div>
+                    {plugin.connection.state !== "not-checked" && (
+                      <span className="dim" title={`Checked ${new Date(plugin.connection.checkedAt).toLocaleString()}`}>
+                        {plugin.connection.message}
+                      </span>
+                    )}
                   </div>
                 )}
                 {plugin.settings.length > 0 && (

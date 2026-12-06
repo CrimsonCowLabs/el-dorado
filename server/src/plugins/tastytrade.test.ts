@@ -1,0 +1,55 @@
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readInstalledPackageJson } from "@openterminal/plugin-api/loader";
+import { setSettingsStore } from "../config.js";
+import { createAiToolRegistry } from "../llm/toolRegistry.js";
+import { createBrokerRegistry } from "./brokers.js";
+import { loadServerPlugins } from "./loader.js";
+import { createMarketDataSourceRegistry } from "./marketDataSources.js";
+
+// The tastytrade plugin (ADR-0011, #204), loaded through the real loader from its installed
+// package, the way the batteries-included image loads it: switched off, with no credentials.
+// Its own tests (plugins/tastytrade) cover OAuth, DXLink and quotes against fixtures.
+const here = dirname(fileURLToPath(import.meta.url));
+const NAME = "@openterminal/plugin-tastytrade";
+
+describe("the tastytrade plugin", () => {
+  afterEach(() => {
+    setSettingsStore(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("loads switched off, with its secret Settings, a quote source and a connection check", async () => {
+    const values = new Map<string, string>();
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    const marketDataSources = createMarketDataSourceRegistry();
+    const { loaded } = await loadServerPlugins({
+      plugins: [{ name: NAME, enabled: false }],
+      readPackageJson: (name) => readInstalledPackageJson(name, here),
+      importServerEntry: (name) => import(`${name}/server`),
+      toolRegistry: createAiToolRegistry(),
+      marketDataSources,
+      brokers: createBrokerRegistry(),
+      log: (line) => {
+        throw new Error(line);
+      },
+    });
+    const [plugin] = loaded;
+    expect(plugin.id).toBe("tastytrade");
+    expect(plugin.settings.map((s) => [s.key, s.type])).toEqual([
+      ["production_client_secret", "secret"],
+      ["production_refresh_token", "secret"],
+      ["sandbox_client_secret", "secret"],
+      ["sandbox_refresh_token", "secret"],
+    ]);
+    expect(marketDataSources.sources("quotes").sources).toEqual([expect.objectContaining({ pluginId: "tastytrade", enabled: false })]);
+    expect(marketDataSources.sources("priceBars").sources).toEqual([]);
+
+    // With nothing set, the check says what to set and calls nobody.
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect(await plugin.connectionCheck!()).toMatchObject({ ok: false, message: expect.stringMatching(/client secret and refresh token/) });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

@@ -12,7 +12,10 @@
 // balances, positions, orders and fills behind a broker-neutral contract (ADR-0011). It also adds
 // Trade Grants (#203): a plugin declares that it trades (declareTrading), and while the user has
 // given it a Trade Grant in Settings › Plugins it previews, places, replaces and cancels orders
-// through the core's order path, never by reaching a Broker itself. All of these are additive.
+// through the core's order path, never by reaching a Broker itself. And it adds connection
+// checks (registerConnectionCheck, #204): a plugin that talks to an outside service says whether
+// it can reach it, and Settings › Plugins shows the answer with a Check button. All of these are
+// additive.
 //
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
@@ -149,6 +152,22 @@ export interface PluginSettingDefinition {
    * default applies again. */
   default?: string | boolean;
 }
+
+/**
+ * What a plugin's connection check answers (Plugin API 1.2.0, #204): whether the plugin can
+ * reach the outside service it depends on with the credentials in its Settings, and one or two
+ * readable sentences saying so (or why not), which Settings › Plugins shows as they are. The
+ * message must never contain a secret.
+ */
+export type PluginConnectionCheckResult = { ok: true; message?: string } | { ok: false; message: string };
+
+/**
+ * A plugin's connection check (Plugin API 1.2.0, #204), run on the API server when the user
+ * clicks Check under the plugin in Settings › Plugins, whether or not the plugin is switched on
+ * (so credentials can be checked before switching it on). A check that throws, or takes longer
+ * than 15 seconds, is shown as failed.
+ */
+export type PluginConnectionCheck = () => Promise<PluginConnectionCheckResult>;
 
 /** A data kind a Market Data Source can serve (Plugin API 1.2.0): quotes, Price Bars, option chains. */
 export type MarketDataKind = "quotes" | "priceBars" | "optionChains";
@@ -695,6 +714,13 @@ export interface ServerPluginApi {
    * plugin.
    */
   declareTrading(): PluginTradingApi;
+  /**
+   * Registers this plugin's connection check (Plugin API 1.2.0, #204; see `PluginConnectionCheck`).
+   * Call it while the entry runs. At most one per plugin. Settings › Plugins then shows the
+   * plugin's connection (not checked yet, connected, or failed, with the check's message and when
+   * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.
+   */
+  registerConnectionCheck(check: PluginConnectionCheck): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

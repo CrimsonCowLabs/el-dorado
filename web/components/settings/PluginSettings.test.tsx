@@ -214,6 +214,33 @@ describe("PluginSettings: a paid plugin's status (#180)", () => {
   });
 });
 
+describe("PluginSettings: a plugin's connection check (#204)", () => {
+  const broker = (connection: NonNullable<PluginView["connection"]>): PluginView => ({ ...plugin("broker", false), connection });
+  const AT = "2026-12-05T18:30:00.000Z";
+
+  it("says it hasn't been checked yet, with a Check button", () => {
+    const html = block(render([broker({ state: "not-checked" })]), "broker");
+    expect(html).toMatch(/Connection:.*not checked yet/);
+    expect(html).toMatch(/<button type="button"[^>]*>Check<\/button>/);
+  });
+
+  it("shows the check's own words, whether it connected or not", () => {
+    const ok = block(render([broker({ state: "ok", message: "Production: connected, 2 accounts.", checkedAt: AT })]), "broker");
+    expect(ok).toMatch(/Connection:.*connected/);
+    expect(ok).toContain("Production: connected, 2 accounts.");
+    const failed = block(
+      render([broker({ state: "failed", message: "tastytrade rejected the client secret or refresh token.", checkedAt: AT })]),
+      "broker"
+    );
+    expect(failed).toMatch(/Connection:.*failed/);
+    expect(failed).toContain("tastytrade rejected the client secret or refresh token.");
+  });
+
+  it("shows no connection row for a plugin without a check", () => {
+    expect(block(render([plugin("free", true)]), "free")).not.toContain("Connection:");
+  });
+});
+
 describe("PluginSettings: a trading plugin's Trade Grant (#203)", () => {
   const bot = (tradeGrant: boolean, enabled = true): PluginView => ({ ...plugin("bot", enabled), tradeGrant });
   const renderGrants = (plugins: PluginView[], tradeGrantsDraft = {}) =>

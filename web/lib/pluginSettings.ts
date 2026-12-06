@@ -48,7 +48,20 @@ export type PluginView = {
   /** Whether the user gave it a Trade Grant (ADR-0011, #203), only for a Plugin that declared it
    * trades. Separate from `enabled`: switching a Plugin on never grants it. */
   tradeGrant?: boolean;
+  /** Its connection check's last answer, only for a Plugin that registered one (Plugin API
+   * 1.2.0, #204). */
+  connection?: PluginConnection;
 };
+
+/** A Plugin's connection as its own check last reported it (see connectionChecks.ts on the server). */
+export type PluginConnection =
+  | { state: "not-checked" }
+  | { state: "ok" | "failed"; message: string; checkedAt: string };
+
+/** The connection's state in words; the check's own message is shown beside it. */
+export function describePluginConnection(connection: PluginConnection): string {
+  return { "not-checked": "not checked yet", ok: "connected", failed: "failed" }[connection.state];
+}
 
 /** A paid Plugin's status as its hosted API reported it (see hostedApiStatus on the server). */
 export type PluginStatus = "active" | "not-included" | "unreachable" | "rate-limited" | "missing-key" | "not-checked";
@@ -67,7 +80,7 @@ export function describePluginStatus(status: PluginStatus): string {
   return PLUGIN_STATUS_LABELS[status];
 }
 
-/** Where the Check button asks a Plugin's hosted API for its status again. */
+/** Where the Check button asks a Plugin's hosted API for its status, and runs its connection check, again. */
 export function pluginCheckPath(id: string): string {
   return `${PLUGINS_PATH}/${encodeURIComponent(id)}/check`;
 }

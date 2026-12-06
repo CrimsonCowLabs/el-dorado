@@ -1,0 +1,22 @@
+{
+  "name": "@openterminal/plugin-tastytrade",
+  "version": "0.1.0",
+  "private": true,
+  "description": "tastytrade OpenTerminal plugin: your own OAuth credentials, a connection check, and live quotes over tastytrade's DXLink stream. Not enabled by default.",
+  "license": "MIT",
+  "type": "module",
+  "openterminal": {
+    "id": "tastytrade",
+    "pluginApi": 1
+  },
+  "exports": {
+    "./server": "./server.js"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@openterminal/plugin-api": "file:../../packages/plugin-api"
+  }
+}

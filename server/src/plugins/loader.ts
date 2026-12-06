@@ -20,7 +20,9 @@
 // also adds registerBroker (#196): a plugin's Broker goes into the Broker registry (brokers.ts),
 // reachable only while the plugin is on. And it adds declareTrading (#203): a plugin that trades
 // gets a trading API (trading.ts) that reaches Brokers only through the core order path, and
-// only while the plugin is on and holds a Trade Grant, which Settings › Plugins offers it.
+// only while the plugin is on and holds a Trade Grant, which Settings › Plugins offers it. And it
+// adds registerConnectionCheck (#204): Settings › Plugins shows the check's last answer and runs
+// it again on Check (see connectionChecks.ts).
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -28,6 +30,7 @@ import {
   type HostedApiClientOptions,
   type MarketDataSource,
   type PluginAiTool,
+  type PluginConnectionCheck,
   type PluginRouter,
   type PluginSettingDefinition,
   type ServerPluginApi,
@@ -73,6 +76,9 @@ export interface LoadedPlugin {
   /** Whether its server entry declared that it trades (Plugin API 1.2.0, #203), so Settings ›
    * Plugins offers it a Trade Grant. */
   trades: boolean;
+  /** Its connection check, when its server entry registered one (Plugin API 1.2.0, #204);
+   * Settings › Plugins shows its last answer and runs it on Check. */
+  connectionCheck?: PluginConnectionCheck;
 }
 
 /** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */
@@ -97,6 +103,7 @@ interface Staged {
   marketDataSource?: MarketDataSource;
   broker?: Broker;
   trades: boolean;
+  connectionCheck?: PluginConnectionCheck;
 }
 
 /** `trading` is what the plugin's trading API (#203) asks about it, and the registry it trades through. */
@@ -166,6 +173,13 @@ async function runEntry(mod: unknown, id: string, trading: { state: TradingPlugi
       if (staged.trades) throw new Error("a plugin can declare that it trades only once");
       staged.trades = true;
       return createPluginTradingApi(trading.state, trading.brokers);
+    },
+    // Plugin API 1.2.0 (#204): declared while the entry runs; run only from Settings › Plugins.
+    registerConnectionCheck(check: PluginConnectionCheck) {
+      if (!loading) throw new Error("registerConnectionCheck must be called while the plugin loads, before its entry returns");
+      if (typeof check !== "function") throw new Error("a connection check must be a function () => Promise<{ ok, message }>");
+      if (staged.connectionCheck) throw new Error("a plugin can register only one connection check");
+      staged.connectionCheck = check;
     },
   };
   try {
@@ -251,6 +265,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       plugin.settings = staged.settings;
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
+      if (staged.connectionCheck) plugin.connectionCheck = staged.connectionCheck;
       for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);
       for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
       if (staged.marketDataSource) {

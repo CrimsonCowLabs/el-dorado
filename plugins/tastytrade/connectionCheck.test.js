@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { checkConnection } from "./connectionCheck.js";
+import { createTastytradeApi } from "./tastytradeApi.js";
+import { fakeFetch, json, quoteTokenResponse, tokenResponse } from "./testing/fakeTastytrade.js";
+
+const SET = { clientSecret: "s", refreshToken: "r" };
+const UNSET = {};
+
+const ACCOUNTS = json(200, {
+  data: {
+    items: [
+      { account: { "account-number": "5WT00001", nickname: "Individual" }, "authority-level": "owner" },
+      { account: { "account-number": "5WT00002", nickname: "Roth IRA" }, "authority-level": "owner" },
+    ],
+  },
+});
+
+function healthyRoutes(quoteToken = quoteTokenResponse()) {
+  return {
+    "POST /oauth/token": () => tokenResponse("a"),
+    "GET /customers/me": () => json(200, { data: { id: "me" } }),
+    "GET /customers/me/accounts": () => ACCOUNTS,
+    "GET /api-quote-tokens": () => quoteToken,
+  };
+}
+
+function apis({ production = SET, sandbox = UNSET, productionFetch, sandboxFetch }) {
+  return {
+    production: createTastytradeApi({ environment: "production", credentials: () => production, fetch: productionFetch ?? fakeFetch({}) }),
+    sandbox: createTastytradeApi({ environment: "sandbox", credentials: () => sandbox, fetch: sandboxFetch ?? fakeFetch({}) }),
+  };
+}
+
+describe("the tastytrade connection check", () => {
+  it("fails, saying what to set, when neither environment has credentials", async () => {
+    const result = await checkConnection(apis({ production: UNSET }));
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/client secret and refresh token/i);
+  });
+
+  it("reports production's accounts and a real-time quote feed", async () => {
+    const result = await checkConnection(apis({ productionFetch: fakeFetch(healthyRoutes()) }));
+    expect(result).toEqual({
+      ok: true,
+      message: 'Production: connected, 2 accounts; quotes stream in real time (DXLink level "api"). Sandbox: not set up.',
+    });
+  });
+
+  it("says so when tastytrade hands out a delayed quote feed", async () => {
+    const delayed = quoteTokenResponse("t", { url: "wss://dxlink.test/delayed", level: "demo" });
+    const result = await checkConnection(apis({ productionFetch: fakeFetch(healthyRoutes(delayed)) }));
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain('quotes are delayed (DXLink level "demo")');
+  });
+
+  it("checks the sandbox's accounts but never asks it for quotes", async () => {
+    const sandboxFetch = fakeFetch(healthyRoutes());
+    const result = await checkConnection(apis({ production: UNSET, sandbox: SET, sandboxFetch }));
+    expect(result).toEqual({
+      ok: true,
+      message: "Production: not set up, so no quotes. Sandbox: connected, 2 accounts.",
+    });
+    expect(sandboxFetch.calls.some((c) => c.url.endsWith("/api-quote-tokens"))).toBe(false);
+  });
+
+  it("fails with each environment's readable reason", async () => {
+    const result = await checkConnection(
+      apis({
+        sandbox: SET,
+        productionFetch: fakeFetch({ "POST /oauth/token": () => json(401, { error: "invalid_grant" }) }),
+        sandboxFetch: fakeFetch(healthyRoutes()),
+      })
+    );
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/^Production: tastytrade rejected the client secret or refresh token/);
+    expect(result.message).toContain("Sandbox: connected, 2 accounts.");
+  });
+
+  it("names a missing customer record from the quote-token call", async () => {
+    const routes = {
+      ...healthyRoutes(),
+      "GET /api-quote-tokens": () => json(404, { error: { code: "quote_streamer.customer_not_found_error", message: "nope" } }),
+    };
+    const result = await checkConnection(apis({ productionFetch: fakeFetch(routes) }));
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/no customer record/i);
+  });
+});

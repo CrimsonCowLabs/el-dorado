@@ -1,6 +1,7 @@
 {
   "plugins": [
     { "name": "@openterminal/plugin-example", "enabled": false },
-    { "name": "@openterminal/plugin-paper-broker", "enabled": false }
+    { "name": "@openterminal/plugin-paper-broker", "enabled": false },
+    { "name": "@openterminal/plugin-tastytrade", "enabled": false }
   ]
 }

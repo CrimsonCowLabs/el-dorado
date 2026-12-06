@@ -528,3 +528,52 @@ describe("Trade Grants in /api/settings/plugins", () => {
     expect((await call("/api/settings/plugins")).body.plugins[1].tradeGrant).toBe(false);
   });
 });
+
+describe("connection checks in /api/settings/plugins (Plugin API 1.2.0, #204)", () => {
+  afterEach(async () => {
+    const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
+    resetPluginConnections();
+  });
+
+  function checked(id: string, connectionCheck: LoadedPlugin["connectionCheck"]): LoadedPlugin {
+    return { name: `@acme/plugin-${id}`, id, enabledByDefault: false, settings: [], trades: false, connectionCheck };
+  }
+
+  it("lists a checked Plugin's connection as not checked yet, and none for a Plugin without a check", async () => {
+    appWith([EXAMPLE, checked("broker", async () => ({ ok: true }))]);
+    const { plugins } = (await call("/api/settings/plugins")).body;
+    expect(plugins[0]).not.toHaveProperty("connection");
+    expect(plugins[1].connection).toEqual({ state: "not-checked" });
+  });
+
+  it("runs the check on Check, even with the Plugin switched off, and keeps its answer", async () => {
+    const check = vi.fn(async () => ({ ok: true as const, message: "Production: connected, 2 accounts." }));
+    appWith([checked("broker", check)]);
+    const res = await call("/api/settings/plugins/broker/check", "POST", {});
+    expect(res.status).toBe(200);
+    expect(res.body.plugins[0].connection).toEqual({
+      state: "ok",
+      message: "Production: connected, 2 accounts.",
+      checkedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+    });
+    expect((await call("/api/settings/plugins")).body.plugins[0].connection.state).toBe("ok");
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed check's reason, and a check that throws or answers nonsense as failed", async () => {
+    for (const [check, message] of [
+      [async () => ({ ok: false as const, message: "Bad credentials." }), "Bad credentials."],
+      [async () => Promise.reject(new Error("socket hang up")), "The check failed: socket hang up"],
+      [async () => "yes" as never, "The check gave no answer."],
+    ] as const) {
+      appWith([checked("broker", check)]);
+      const res = await call("/api/settings/plugins/broker/check", "POST", {});
+      expect(res.body.plugins[0].connection).toMatchObject({ state: "failed", message });
+    }
+  });
+
+  it("answers 404 for a Plugin with neither a status nor a connection check", async () => {
+    appWith([EXAMPLE]);
+    expect((await call("/api/settings/plugins/example/check", "POST", {})).status).toBe(404);
+  });
+});

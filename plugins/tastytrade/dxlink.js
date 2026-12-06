@@ -1,0 +1,360 @@
+// @ts-check
+// One DXLink session to tastytrade's quote provider (#204), kept to exactly the symbols the
+// quote source currently wants. The stream never decides what to subscribe to: it is told.
+//
+// Protocol (docs/research/tastytrade-api.md): open the `dxlink-url` from an API quote token;
+// send SETUP; on AUTH_STATE UNAUTHORIZED send AUTH with the token; on AUTHORIZED open a FEED
+// channel with CHANNEL_REQUEST; on CHANNEL_OPENED send FEED_SETUP (COMPACT data, the fields
+// below) and FEED_SUBSCRIPTION. FEED_DATA then carries [eventType, values, ...] where values
+// is the requested fields of one or more events, flat. A KEEPALIVE goes on channel 0 every 30
+// seconds, since DXLink closes a session it hears nothing from for 60.
+//
+// The quote token lasts 24 hours: it is reused on reconnects and renewed, on a fresh session,
+// before then. A dropped session reconnects with backoff while any symbol is wanted; once none
+// is, the session is closed, so an idle plugin holds none of tastytrade's 5 sessions.
+import { USER_AGENT } from "./tastytradeApi.js";
+
+/** The FEED channel's number; any number but 0 (the control channel) would do. */
+export const FEED_CHANNEL = 1;
+/** Quote tokens last 24 hours; a fresh one is fetched, and the session reopened, after 23. */
+export const QUOTE_TOKEN_RENEW_MS = 23 * 3_600_000;
+const KEEPALIVE_MS = 30_000;
+/** DXLink's keepalive timeout: a session silent for longer than this is taken as dead. */
+const KEEPALIVE_TIMEOUT_S = 60;
+const FIRST_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
+
+/** The fields asked for per event type, in the order COMPACT data carries them. */
+export const EVENT_FIELDS = /** @type {const} */ ({
+  Quote: ["eventType", "eventSymbol", "bidPrice", "askPrice", "bidSize", "askSize"],
+  Trade: ["eventType", "eventSymbol", "price", "dayVolume", "time"],
+  Summary: ["eventType", "eventSymbol", "dayOpenPrice", "dayHighPrice", "dayLowPrice", "prevDayClosePrice"],
+});
+const EVENT_TYPES = /** @type {Array<keyof typeof EVENT_FIELDS>} */ (Object.keys(EVENT_FIELDS));
+
+/**
+ * One market event: its type, its DXLink symbol and the fields asked for (a missing or NaN
+ * number is null).
+ * @typedef {{ type: string; symbol: string; [field: string]: string | number | null }} DxEvent
+ */
+
+/**
+ * The part of a WebSocket the stream uses: Node 22's global WebSocket in the plugin, a fake in tests.
+ * @typedef {{
+ *   send(data: string): void;
+ *   close(): void;
+ *   onopen: ((ev: any) => void) | null;
+ *   onmessage: ((ev: { data: any }) => void) | null;
+ *   onclose: ((ev: any) => void) | null;
+ *   onerror: ((ev: any) => void) | null;
+ * }} SocketLike
+ * @typedef {new (url: string) => SocketLike} SocketClass
+ */
+
+/**
+ * @typedef {object} DxLinkStream
+ * @property {(symbols: Iterable<string>) => void} setSymbols The DXLink symbols to stream, all of them; none closes the session.
+ * @property {() => "idle" | "connecting" | "ready" | "failed" | "closed"} status
+ * @property {() => unknown} lastError Why the last attempt to connect failed, if it did.
+ * @property {() => void} close Stops for good.
+ */
+
+/** @param {unknown} v */
+function value(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string") {
+    if (v === "NaN" || v === "Infinity" || v === "-Infinity") return null;
+    return v;
+  }
+  return null;
+}
+
+/**
+ * Turns one FEED_DATA payload into events, COMPACT ([type, flatValues, ...]) or FULL (objects).
+ * @param {unknown} data
+ * @param {Record<string, readonly string[]>} fieldsByType
+ * @returns {DxEvent[]}
+ */
+export function parseFeedData(data, fieldsByType) {
+  /** @type {DxEvent[]} */
+  const events = [];
+  if (!Array.isArray(data)) return events;
+  /** @param {Record<string, unknown>} raw */
+  const push = (raw) => {
+    const { eventType, eventSymbol, ...rest } = raw;
+    if (typeof eventType !== "string" || typeof eventSymbol !== "string") return;
+    /** @type {DxEvent} */
+    const event = { type: eventType, symbol: eventSymbol };
+    for (const [k, v] of Object.entries(rest)) event[k] = value(v);
+    events.push(event);
+  };
+  if (data.every((d) => d !== null && typeof d === "object" && !Array.isArray(d))) {
+    for (const raw of data) push(raw);
+    return events;
+  }
+  for (let i = 0; i + 1 < data.length; i += 2) {
+    const fields = fieldsByType[data[i]];
+    const values = data[i + 1];
+    if (!fields || !Array.isArray(values)) continue;
+    for (let j = 0; j + fields.length <= values.length; j += fields.length) {
+      push(Object.fromEntries(fields.map((f, k) => [f, values[j + k]])));
+    }
+  }
+  return events;
+}
+
+/** @param {Iterable<string>} symbols */
+function subscriptions(symbols) {
+  return [...symbols].flatMap((symbol) => EVENT_TYPES.map((type) => ({ type, symbol })));
+}
+
+/**
+ * @param {{
+ *   quoteToken: () => Promise<import("./quoteToken.js").QuoteToken>;
+ *   WebSocket: SocketClass;
+ *   onEvent: (event: DxEvent) => void;
+ *   log?: (line: string) => void;
+ *   now?: () => number;
+ * }} options
+ * @returns {DxLinkStream}
+ */
+export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () => {}, now = Date.now }) {
+  /** @type {Set<string>} */
+  let wanted = new Set();
+  /** What the current FEED channel is subscribed to. */
+  const subscribed = new Set();
+  /** @type {"idle" | "connecting" | "ready" | "failed" | "closed"} */
+  let phase = "idle";
+  /** @type {unknown} */
+  let error;
+  /** @type {{ value: import("./quoteToken.js").QuoteToken; fetchedAt: number } | null} */
+  let token = null;
+  /** @type {SocketLike | null} */
+  let socket = null;
+  let retryMs = FIRST_RETRY_MS;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let retryTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let renewTimer;
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let keepaliveTimer;
+  /** @type {Record<string, readonly string[]>} */
+  let fieldsByType = { ...EVENT_FIELDS };
+  /** Bumped by each connect and teardown, so a stale attempt or socket does nothing. */
+  let generation = 0;
+
+  /** @param {Record<string, unknown>} message */
+  function send(message) {
+    socket?.send(JSON.stringify(message));
+  }
+
+  function clearTimers() {
+    clearTimeout(retryTimer);
+    clearTimeout(renewTimer);
+    clearInterval(keepaliveTimer);
+    retryTimer = renewTimer = keepaliveTimer = undefined;
+  }
+
+  /** Closes the session without reconnecting. */
+  function teardown() {
+    generation++;
+    clearTimers();
+    const old = socket;
+    socket = null;
+    subscribed.clear();
+    if (old) {
+      old.onclose = old.onmessage = old.onerror = old.onopen = null;
+      old.close();
+    }
+  }
+
+  function scheduleRetry() {
+    clearTimeout(retryTimer);
+    const delay = retryMs;
+    retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (phase !== "closed" && wanted.size > 0 && !socket) void connect();
+    }, delay);
+  }
+
+  /** @param {boolean} reset */
+  function sendSubscriptions(reset) {
+    const add = [...wanted].filter((s) => !subscribed.has(s));
+    const remove = reset ? [] : [...subscribed].filter((s) => !wanted.has(s));
+    for (const s of add) subscribed.add(s);
+    for (const s of remove) subscribed.delete(s);
+    if (reset) {
+      send({ type: "FEED_SUBSCRIPTION", channel: FEED_CHANNEL, reset: true, add: subscriptions(add) });
+    } else if (add.length > 0 || remove.length > 0) {
+      send({
+        type: "FEED_SUBSCRIPTION",
+        channel: FEED_CHANNEL,
+        ...(add.length > 0 ? { add: subscriptions(add) } : {}),
+        ...(remove.length > 0 ? { remove: subscriptions(remove) } : {}),
+      });
+    }
+  }
+
+  async function freshToken() {
+    if (token && now() - token.fetchedAt < QUOTE_TOKEN_RENEW_MS) return token;
+    token = { value: await quoteToken(), fetchedAt: now() };
+    return token;
+  }
+
+  async function connect() {
+    const attempt = ++generation;
+    if (phase !== "failed") phase = "connecting";
+    let current;
+    try {
+      current = await freshToken();
+    } catch (err) {
+      if (attempt !== generation) return;
+      error = err;
+      phase = "failed";
+      log(`[tastytrade] Couldn't get a quote token: ${err instanceof Error ? err.message : String(err)}`);
+      scheduleRetry();
+      return;
+    }
+    if (attempt !== generation || wanted.size === 0) return;
+    phase = "connecting";
+    try {
+      open(current, attempt);
+    } catch (err) {
+      error = err;
+      phase = "failed";
+      log(`[tastytrade] Couldn't open DXLink: ${err instanceof Error ? err.message : String(err)}`);
+      teardown();
+      scheduleRetry();
+    }
+  }
+
+  /**
+   * @param {{ value: import("./quoteToken.js").QuoteToken; fetchedAt: number }} current
+   * @param {number} attempt
+   */
+  function open(current, attempt) {
+    const ws = new WebSocket(current.value.url);
+    socket = ws;
+    let authSent = false;
+    let lastHeard = now();
+    renewTimer = setTimeout(renew, Math.max(0, current.fetchedAt + QUOTE_TOKEN_RENEW_MS - now()));
+
+    ws.onopen = () => {
+      if (attempt !== generation) return;
+      lastHeard = now();
+      send({
+        type: "SETUP",
+        channel: 0,
+        version: `0.1-${USER_AGENT}`,
+        keepaliveTimeout: KEEPALIVE_TIMEOUT_S,
+        acceptKeepaliveTimeout: KEEPALIVE_TIMEOUT_S,
+      });
+      keepaliveTimer = setInterval(() => {
+        if (now() - lastHeard > KEEPALIVE_TIMEOUT_S * 1000) {
+          log("[tastytrade] DXLink went silent; reconnecting.");
+          ws.close();
+          return;
+        }
+        send({ type: "KEEPALIVE", channel: 0 });
+      }, KEEPALIVE_MS);
+    };
+
+    ws.onmessage = (ev) => {
+      if (attempt !== generation) return;
+      lastHeard = now();
+      let message;
+      try {
+        message = JSON.parse(typeof ev.data === "string" ? ev.data : String(ev.data));
+      } catch {
+        return;
+      }
+      switch (message?.type) {
+        case "AUTH_STATE":
+          if (message.state === "AUTHORIZED") {
+            retryMs = FIRST_RETRY_MS;
+            error = undefined;
+            send({ type: "CHANNEL_REQUEST", channel: FEED_CHANNEL, service: "FEED", parameters: { contract: "AUTO" } });
+          } else if (!authSent) {
+            authSent = true;
+            send({ type: "AUTH", channel: 0, token: current.value.token });
+          } else {
+            // DXLink refused the token: drop it, so the reconnect fetches a new one.
+            error = new Error("DXLink refused the API quote token.");
+            log("[tastytrade] DXLink refused the API quote token; fetching a new one.");
+            token = null;
+            ws.close();
+          }
+          break;
+        case "CHANNEL_OPENED":
+          if (message.channel !== FEED_CHANNEL) break;
+          send({
+            type: "FEED_SETUP",
+            channel: FEED_CHANNEL,
+            acceptAggregationPeriod: 0.1,
+            acceptDataFormat: "COMPACT",
+            acceptEventFields: EVENT_FIELDS,
+          });
+          phase = "ready";
+          subscribed.clear();
+          sendSubscriptions(true);
+          break;
+        case "FEED_CONFIG":
+          if (message.eventFields && typeof message.eventFields === "object") {
+            fieldsByType = { ...fieldsByType, ...message.eventFields };
+          }
+          break;
+        case "FEED_DATA":
+          if (message.channel === FEED_CHANNEL) for (const event of parseFeedData(message.data, fieldsByType)) onEvent(event);
+          break;
+        case "ERROR":
+          log(`[tastytrade] DXLink error: ${message.error ?? ""} ${message.message ?? ""}`.trim());
+          break;
+      }
+    };
+
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (attempt !== generation) return;
+      clearTimers();
+      socket = null;
+      subscribed.clear();
+      if (phase === "closed") return;
+      if (wanted.size === 0) {
+        phase = "idle";
+        return;
+      }
+      phase = "connecting";
+      scheduleRetry();
+    };
+  }
+
+  /** The quote token is near its 24 hours: reopen the session with a new one. */
+  function renew() {
+    token = null;
+    teardown();
+    if (phase !== "closed" && wanted.size > 0) void connect();
+  }
+
+  return {
+    setSymbols(symbols) {
+      wanted = new Set(symbols);
+      if (phase === "closed") return;
+      if (wanted.size === 0) {
+        if (phase !== "idle") {
+          teardown();
+          phase = "idle";
+        }
+        return;
+      }
+      if (phase === "ready") sendSubscriptions(false);
+      else if (phase === "idle") void connect();
+    },
+    status: () => phase,
+    lastError: () => error,
+    close() {
+      phase = "closed";
+      teardown();
+    },
+  };
+}
