@@ -8,7 +8,7 @@ import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
 import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
 import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
-import { coreHours, etMinutesSinceMidnight } from "@openterminal/market-calendar";
+import { coreHours, etClock, etMinutesSinceMidnight } from "@openterminal/market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**
@@ -386,17 +386,12 @@ export function storeWindowStart(window: ChartWindow, now: Date): number {
   return dailyWindowStart(window, now);
 }
 
-/** Today's calendar date on the ET wall clock, which is what the trading day
- * (and so "year to date") is keyed to. */
+/** Today's calendar date on the ET wall clock (from the market calendar,
+ * ADR-0012), which is what the trading day (and so "year to date") is keyed to.
+ * `month` is 0-based, as Date.UTC takes it. */
 function etCalendarDate(now: Date): { year: number; month: number; day: number } {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  }).formatToParts(now);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)!.value);
-  return { year: get("year"), month: get("month") - 1, day: get("day") };
+  const [year, month, day] = etClock(now).date.split("-").map(Number);
+  return { year, month: month - 1, day };
 }
 
 /** The first bar time (UTC epoch seconds) a daily Chart Window shows: 6M is

@@ -39,9 +39,8 @@ vi.mock("./congressTradesIngest.js", () => ({
 
 // Partial-mock routes/market.js: scanUniverse and getOptionChain are swapped
 // out (the provider-hitting steps this file's tests want to control),
-// everything else (marketLikelyOpenedToday, the
-// Express router, etc.) stays real -- shouldRunDailyScan's tests below
-// exercise the real marketLikelyOpenedToday.
+// everything else (the Express router, etc.) stays real. The should* tests
+// below run on the real market calendar (@openterminal/market-calendar).
 vi.mock("./routes/market.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./routes/market.js")>();
   return { ...actual, scanUniverse: scanUniverseMock, getOptionChain: getOptionChainMock };

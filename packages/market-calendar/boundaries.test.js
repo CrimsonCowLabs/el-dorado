@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const SCANNED = ["server/src", "web/app", "web/components", "web/lib", "web/store", "web/scripts", "plugins", "scripts", "packages"];
+const SCANNED = ["server", "web", "plugins", "scripts", "packages"];
 const SKIP_DIRS = new Set(["node_modules", "dist", ".next", "generated", "market-calendar"]);
 const SOURCE = /\.(ts|tsx|js|mjs|cjs)$/;
 const TEST = /\.test\.[a-z]+$/;

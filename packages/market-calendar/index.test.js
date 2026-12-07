@@ -40,20 +40,27 @@ const cases = [
   ["Saturday noon", "2026-12-12T12:00:00-05:00", closed],
   ["Sunday 20:59", "2026-12-13T20:59:00-05:00", closed],
 
-  // Thanksgiving (Thu 2026-11-26) and the early close after it (Fri 2026-11-27).
-  ["Wednesday before Thanksgiving, 19:59", "2026-11-25T19:59:00-05:00", late],
-  ["Wednesday before Thanksgiving, 21:00: no overnight", "2026-11-25T21:00:00-05:00", closed],
-  ["Thanksgiving 02:00", "2026-11-26T02:00:00-05:00", closed],
-  ["Thanksgiving 10:00", "2026-11-26T10:00:00-05:00", closed],
-  ["Thanksgiving 20:59", "2026-11-26T20:59:00-05:00", closed],
-  ["Thanksgiving 21:00: overnight resumes", "2026-11-26T21:00:00-05:00", overnight],
-  ["Black Friday 03:00", "2026-11-27T03:00:00-05:00", overnight],
-  ["Black Friday 09:30", "2026-11-27T09:30:00-05:00", core],
-  ["Black Friday 12:59", "2026-11-27T12:59:00-05:00", core],
-  ["Black Friday 13:00: core and options close", "2026-11-27T13:00:00-05:00", late],
-  ["Black Friday 16:00: late runs on", "2026-11-27T16:00:00-05:00", late],
-  ["Black Friday 16:59", "2026-11-27T16:59:00-05:00", late],
-  ["Black Friday 17:00: late closes", "2026-11-27T17:00:00-05:00", closed],
+  // The overnight session launched Sunday 2026-12-06 at 21:00 (ADR-0012). Before that, the same
+  // hours were closed; early and late already traded.
+  ["Sunday 21:00 the week before launch", "2026-11-29T21:00:00-05:00", closed],
+  ["Monday 03:00 the week before launch", "2026-11-30T03:00:00-05:00", closed],
+  ["Monday 04:00 the week before launch", "2026-11-30T04:00:00-05:00", early],
+  ["Wednesday 21:00 the week before launch", "2026-12-02T21:00:00-05:00", closed],
+
+  // Thanksgiving (Thu 2027-11-25) and the early close after it (Fri 2027-11-26).
+  ["Wednesday before Thanksgiving, 19:59", "2027-11-24T19:59:00-05:00", late],
+  ["Wednesday before Thanksgiving, 21:00: no overnight", "2027-11-24T21:00:00-05:00", closed],
+  ["Thanksgiving 02:00", "2027-11-25T02:00:00-05:00", closed],
+  ["Thanksgiving 10:00", "2027-11-25T10:00:00-05:00", closed],
+  ["Thanksgiving 20:59", "2027-11-25T20:59:00-05:00", closed],
+  ["Thanksgiving 21:00: overnight resumes", "2027-11-25T21:00:00-05:00", overnight],
+  ["Black Friday 03:00", "2027-11-26T03:00:00-05:00", overnight],
+  ["Black Friday 09:30", "2027-11-26T09:30:00-05:00", core],
+  ["Black Friday 12:59", "2027-11-26T12:59:00-05:00", core],
+  ["Black Friday 13:00: core and options close", "2027-11-26T13:00:00-05:00", late],
+  ["Black Friday 16:00: late runs on", "2027-11-26T16:00:00-05:00", late],
+  ["Black Friday 16:59", "2027-11-26T16:59:00-05:00", late],
+  ["Black Friday 17:00: late closes", "2027-11-26T17:00:00-05:00", closed],
 
   // Christmas Eve 2026 is an early close and the evening before a holiday.
   ["Christmas Eve 13:00", "2026-12-24T13:00:00-05:00", late],
@@ -61,27 +68,28 @@ const cases = [
   ["Christmas Eve 21:00: no overnight before Christmas", "2026-12-24T21:00:00-05:00", closed],
   ["Christmas Day noon", "2026-12-25T12:00:00-05:00", closed],
 
-  // A Monday holiday (MLK Day 2026-01-19): no Sunday open, overnight resumes Monday 21:00.
-  ["Sunday 21:00 before MLK Day", "2026-01-18T21:00:00-05:00", closed],
-  ["MLK Day 10:00", "2026-01-19T10:00:00-05:00", closed],
-  ["MLK Day 21:00", "2026-01-19T21:00:00-05:00", overnight],
-  ["Tuesday after MLK Day 09:30", "2026-01-20T09:30:00-05:00", core],
+  // A Monday holiday (MLK Day 2027-01-18): no Sunday open, overnight resumes Monday 21:00.
+  ["Sunday 21:00 before MLK Day", "2027-01-17T21:00:00-05:00", closed],
+  ["MLK Day 10:00", "2027-01-18T10:00:00-05:00", closed],
+  ["MLK Day 21:00", "2027-01-18T21:00:00-05:00", overnight],
+  ["Tuesday after MLK Day 09:30", "2027-01-19T09:30:00-05:00", core],
 
-  // DST starts Sunday 2026-03-08 (EST -> EDT).
-  ["Friday before spring-forward, 16:00 EST", "2026-03-06T16:00:00-05:00", late],
-  ["spring-forward Sunday 20:59 EDT", "2026-03-08T20:59:00-04:00", closed],
-  ["spring-forward Sunday 21:00 EDT", "2026-03-08T21:00:00-04:00", overnight],
-  ["Monday after spring-forward 09:29 EDT", "2026-03-09T09:29:00-04:00", early],
-  ["Monday after spring-forward 09:30 EDT", "2026-03-09T09:30:00-04:00", core],
-  ["Monday after spring-forward 16:00 EDT", "2026-03-09T16:00:00-04:00", late],
+  // DST starts Sunday 2027-03-14 (EST -> EDT).
+  ["Friday before spring-forward, 16:00 EST", "2027-03-12T16:00:00-05:00", late],
+  ["spring-forward Sunday 20:59 EDT", "2027-03-14T20:59:00-04:00", closed],
+  ["spring-forward Sunday 21:00 EDT", "2027-03-14T21:00:00-04:00", overnight],
+  ["Monday after spring-forward 03:59 EDT", "2027-03-15T03:59:00-04:00", overnight],
+  ["Monday after spring-forward 09:29 EDT", "2027-03-15T09:29:00-04:00", early],
+  ["Monday after spring-forward 09:30 EDT", "2027-03-15T09:30:00-04:00", core],
+  ["Monday after spring-forward 16:00 EDT", "2027-03-15T16:00:00-04:00", late],
 
-  // DST ends Sunday 2026-11-01 (EDT -> EST).
-  ["Friday before fall-back, 15:59 EDT", "2026-10-30T15:59:00-04:00", core],
-  ["fall-back Sunday 01:30 EST, the repeated hour", "2026-11-01T01:30:00-05:00", closed],
-  ["fall-back Sunday 20:59 EST", "2026-11-01T20:59:00-05:00", closed],
-  ["fall-back Sunday 21:00 EST", "2026-11-01T21:00:00-05:00", overnight],
-  ["Monday after fall-back 09:29 EST", "2026-11-02T09:29:00-05:00", early],
-  ["Monday after fall-back 09:30 EST", "2026-11-02T09:30:00-05:00", core],
+  // DST ends Sunday 2027-11-07 (EDT -> EST).
+  ["Friday before fall-back, 15:59 EDT", "2027-11-05T15:59:00-04:00", core],
+  ["fall-back Sunday 01:30 EST, the repeated hour", "2027-11-07T01:30:00-05:00", closed],
+  ["fall-back Sunday 20:59 EST", "2027-11-07T20:59:00-05:00", closed],
+  ["fall-back Sunday 21:00 EST", "2027-11-07T21:00:00-05:00", overnight],
+  ["Monday after fall-back 09:29 EST", "2027-11-08T09:29:00-05:00", early],
+  ["Monday after fall-back 09:30 EST", "2027-11-08T09:30:00-05:00", core],
 ];
 
 describe("marketSession", () => {
@@ -118,7 +126,7 @@ describe("coreHours", () => {
   });
 
   it("closes at 13:00 on an early-close day", () => {
-    expect(coreHours(new Date("2026-11-27T08:00:00-05:00"))).toEqual({ open: 9 * 60 + 30, close: 13 * 60 });
+    expect(coreHours(new Date("2027-11-26T08:00:00-05:00"))).toEqual({ open: 9 * 60 + 30, close: 13 * 60 });
   });
 
   it("is null on a holiday", () => {

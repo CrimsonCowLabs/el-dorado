@@ -37,6 +37,12 @@ export const EARLY_CLOSES = Object.freeze(["2026-11-27", "2026-12-24", "2027-11-
 /** The last calendar year the tables above cover. */
 export const CALENDAR_LAST_YEAR = 2028;
 
+/**
+ * The ET evening the first overnight session opened at 21:00 (NYSE Regulation memo RM-26-08).
+ * Before it those hours were closed. If the launch had slipped, this would move with it.
+ */
+export const OVERNIGHT_LAUNCH = "2026-12-06";
+
 const holidaySet = new Set(HOLIDAYS);
 const earlyCloseSet = new Set(EARLY_CLOSES);
 
@@ -110,20 +116,21 @@ export function coreHours(now) {
  * The Market Session at `now`: the equity session on NYSE Arca's 23/5 schedule and whether
  * equity options are open. An overnight session belongs to the trading day it runs into, so
  * it runs on the evening before a trading day only: none into a weekend or a holiday, and it
- * resumes at 21:00 on a holiday when the next day trades.
+ * resumes at 21:00 on a holiday when the next day trades. None ran before OVERNIGHT_LAUNCH.
  * @param {Date} now
  * @returns {import("./index.js").MarketSession}
  */
 export function marketSession(now) {
   const { date, minutes } = etClock(now);
   if (minutes >= OVERNIGHT_OPEN) {
-    return { equity: isTradingDay(nextDate(date)) ? "overnight" : "closed", optionsOpen: false };
+    const overnight = date >= OVERNIGHT_LAUNCH && isTradingDay(nextDate(date));
+    return { equity: overnight ? "overnight" : "closed", optionsOpen: false };
   }
   if (!isTradingDay(date)) return { equity: "closed", optionsOpen: false };
   const earlyClose = earlyCloseSet.has(date);
   const coreClose = earlyClose ? EARLY_CLOSE_CORE_CLOSE : CORE_CLOSE;
   const lateClose = earlyClose ? EARLY_CLOSE_LATE_CLOSE : LATE_CLOSE;
-  if (minutes < EARLY_OPEN) return { equity: "overnight", optionsOpen: false };
+  if (minutes < EARLY_OPEN) return { equity: date > OVERNIGHT_LAUNCH ? "overnight" : "closed", optionsOpen: false };
   if (minutes < CORE_OPEN) return { equity: "early", optionsOpen: false };
   if (minutes < coreClose) return { equity: "core", optionsOpen: true };
   if (minutes < lateClose) return { equity: "late", optionsOpen: false };

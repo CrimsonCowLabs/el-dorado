@@ -1,5 +1,6 @@
 "use client";
 
+import { marketSession } from "@openterminal/market-calendar";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -16,7 +17,6 @@ import {
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { chartTimeOptions } from "../../lib/chartTime";
-import { marketSession } from "@openterminal/market-calendar";
 import { asOfLabel, fetchHistory } from "../../lib/history";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";

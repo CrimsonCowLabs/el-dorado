@@ -25,6 +25,8 @@ export declare const HOLIDAYS: readonly string[];
 export declare const EARLY_CLOSES: readonly string[];
 /** The last calendar year HOLIDAYS and EARLY_CLOSES cover. */
 export declare const CALENDAR_LAST_YEAR: number;
+/** The ET evening (YYYY-MM-DD) the first overnight session opened at 21:00. */
+export declare const OVERNIGHT_LAUNCH: string;
 
 export declare function etClock(now: Date): EtClock;
 export declare function etMinutesSinceMidnight(now: Date): number;

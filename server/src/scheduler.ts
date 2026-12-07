@@ -15,7 +15,7 @@ import { mapWithConcurrency } from "./concurrency.js";
 import universe from "./data/sp500-nasdaq100.json" with { type: "json" };
 import { envNumber } from "./env.js";
 
-// How long after 09:30 ET to wait before running the scan (default 5 minutes,
+// How long after core opens to wait before running the scan (default 5 minutes,
 // i.e. ~09:35 ET) -- gives the market a few minutes to actually start quoting
 // before the scanner hits option chains for ~500 tickers. Env-only (see env.ts:
 // empty or non-numeric keeps the default), not a Setting in config.ts.
@@ -24,7 +24,7 @@ const SCAN_SCHEDULE_DELAY_MINUTES = envNumber("SCAN_SCHEDULE_DELAY_MINUTES", 5);
 // Issue #94: scheduled re-evaluation of every open Credit Spread Position.
 // Core's open and close (16:00 ET, or 13:00 on an early close) and whether
 // today trades at all come from the market calendar package (ADR-0012, #208).
-// How long after 09:30 ET to wait before the first intraday management-eval
+// How long after core opens to wait before the first intraday management-eval
 // run (default 5 minutes), same reasoning as SCAN_SCHEDULE_DELAY_MINUTES.
 const MANAGEMENT_EVAL_OPEN_DELAY_MINUTES = envNumber("MANAGEMENT_EVAL_OPEN_DELAY_MINUTES", 5);
 // How often, in minutes, the intraday sweep re-runs during market hours
@@ -169,7 +169,7 @@ export function shouldRunIntradayManagementEval(now: Date, lastRunAt: Date | nul
  * management-eval run fire right now? Shaped like shouldRunDailyScan (an
  * ET-calendar-day dedup key, since this is a once-per-day cadence, not an
  * hourly one), but gated on being past market close (plus a short delay)
- * instead of past market open.
+ * instead of past core's open.
  */
 export function shouldRunAfterCloseManagementEval(now: Date, lastRunDateKey: string | null): boolean {
   const core = coreHours(now);

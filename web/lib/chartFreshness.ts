@@ -18,7 +18,7 @@ export type FreshnessState = "live" | "closed" | "stale";
  *     "stale". Tied to `core` on purpose (ADR-0012): Price Bars and quotes
  *     are regular-hours only, so a chart following the 23-hour session would
  *     read STALE all night while the top bar reads OVERNIGHT.
- *  3. Market open but the quote feed is erroring, hasn't produced a
+ *  3. In core but the quote feed is erroring, hasn't produced a
  *     successful update recently (within `staleAfterMs` of `now`), or the
  *     chart's own history fetch is erroring (e.g. the intraday provider
  *     failed over to cached/fallback data per #7) -> "stale". This is what
