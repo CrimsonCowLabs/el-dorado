@@ -16,10 +16,10 @@ import {
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { chartTimeOptions } from "../../lib/chartTime";
+import { marketSession } from "@openterminal/market-calendar";
 import { asOfLabel, fetchHistory } from "../../lib/history";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
-import { nyseMarketStatus } from "../../lib/marketHours";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 
@@ -80,13 +80,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     return () => clearInterval(t);
   }, [range]);
 
-  // Freshness indicator state (1D/5D only) — "live" during market hours with a
-  // healthy, recently-updated quote feed; "closed" outside market hours;
+  // Freshness indicator state (1D/5D only) — "live" during the core session with a
+  // healthy, recently-updated quote feed; "closed" outside core (ADR-0012);
   // "stale" if the feed is erroring or hasn't ticked recently, which is what
   // keeps a dead/rate-limited provider from showing a misleading "LIVE" tag.
   const freshness: FreshnessState | null = chartFreshnessState({
     range,
-    marketOpen: nyseMarketStatus(new Date(nowTick)).open,
+    equitySession: marketSession(new Date(nowTick)).equity,
     quoteHasError: !!liveQuoteError,
     historyHasError: !!error || !!history?.stale,
     lastQuoteUpdatedAt: liveQuoteUpdatedAt || null,

@@ -8,7 +8,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1M",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         now: NOW,
@@ -17,7 +17,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "6M",
-        marketOpen: false,
+        equitySession: "closed",
         quoteHasError: true,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -29,7 +29,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "5D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -41,7 +41,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: false,
+        equitySession: "closed",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         now: NOW,
@@ -49,12 +49,29 @@ describe("chartFreshnessState", () => {
     ).toBe("closed");
   });
 
+  // Price Bars and quotes are regular-hours only (ADR-0012), so the chart reads CLOSED in every
+  // session but core even while the top bar shows the equity market trading.
+  it.each(["overnight", "early", "late"] as const)(
+    "is 'closed' in the %s session, even with a healthy quote",
+    (equitySession) => {
+      expect(
+        chartFreshnessState({
+          range: "1D",
+          equitySession,
+          quoteHasError: false,
+          lastQuoteUpdatedAt: NOW,
+          now: NOW,
+        })
+      ).toBe("closed");
+    }
+  );
+
   it("is 'closed' (not 'stale') when the market is closed and the quote is also erroring", () => {
     // Off-hours a quote error is unsurprising — "closed" takes priority.
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: false,
+        equitySession: "closed",
         quoteHasError: true,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -66,7 +83,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -78,7 +95,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: true,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -90,7 +107,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 6_000,
         now: NOW,
@@ -102,7 +119,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -114,7 +131,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 5_000,
         now: NOW,
@@ -124,7 +141,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 5_001,
         now: NOW,
@@ -137,7 +154,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 2_000,
         now: NOW,
@@ -150,7 +167,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         historyHasError: true,
@@ -163,7 +180,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: false,
+        equitySession: "closed",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         historyHasError: true,
@@ -176,7 +193,7 @@ describe("chartFreshnessState", () => {
     expect(
       chartFreshnessState({
         range: "1D",
-        marketOpen: true,
+        equitySession: "core",
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,

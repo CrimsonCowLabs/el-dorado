@@ -1,0 +1,22 @@
+{
+  "name": "@openterminal/market-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The only source of truth for US market time (ADR-0012): the Market Session on NYSE Arca's 23/5 schedule, the options window, NYSE holidays and early closes, and the ET wall clock.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

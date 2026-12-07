@@ -182,6 +182,12 @@ describe("missingTodaysBar / marketLikelyOpenedToday", () => {
     expect(marketLikelyOpenedToday(now)).toBe(false);
     expect(missingTodaysBar(candleOn("2026-10-09T00:00:00Z"), now)).toBe(false);
   });
+
+  it("never flags staleness on an NYSE holiday (Thanksgiving 2026)", () => {
+    const now = new Date("2026-11-26T16:00:00Z"); // 11:00 ET, Thursday
+    expect(marketLikelyOpenedToday(now)).toBe(false);
+    expect(missingTodaysBar(candleOn("2026-11-25T00:00:00Z"), now)).toBe(false);
+  });
 });
 
 describe("appendTodaysBar", () => {

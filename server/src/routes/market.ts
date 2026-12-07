@@ -35,7 +35,6 @@ import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } f
 // (issue #157); re-exported so existing importers (scheduler.ts) keep working.
 export {
   appendTodaysBar,
-  etMinutesSinceMidnight,
   marketLikelyOpenedToday,
   missingTodaysBar,
 } from "../priceHistory.js";

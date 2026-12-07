@@ -39,7 +39,7 @@ vi.mock("./congressTradesIngest.js", () => ({
 
 // Partial-mock routes/market.js: scanUniverse and getOptionChain are swapped
 // out (the provider-hitting steps this file's tests want to control),
-// everything else (marketLikelyOpenedToday, etMinutesSinceMidnight, the
+// everything else (marketLikelyOpenedToday, the
 // Express router, etc.) stays real -- shouldRunDailyScan's tests below
 // exercise the real marketLikelyOpenedToday.
 vi.mock("./routes/market.js", async (importOriginal) => {
@@ -332,6 +332,48 @@ describe("shouldRunAfterCloseManagementEval", () => {
   it("is false on a weekend even well past the after-close delay", () => {
     const now = new Date("2026-12-06T23:00:00Z"); // 18:00 ET, Sat
     expect(shouldRunAfterCloseManagementEval(now, null)).toBe(false);
+  });
+});
+
+// The market calendar (ADR-0012, #208): Thanksgiving, Thu 2026-11-26, is an NYSE holiday and
+// Fri 2026-11-27 is an early close, when core ends at 13:00 ET. Both are EST (UTC-5).
+describe("scheduler on an NYSE holiday", () => {
+  const thanksgiving = (etTime: string) => new Date(`2026-11-26T${etTime}:00-05:00`);
+
+  it("does not run the daily scan", () => {
+    expect(shouldRunDailyScan(thanksgiving("10:00"), null)).toBe(false);
+  });
+
+  it("does not run the intraday management eval", () => {
+    expect(shouldRunIntradayManagementEval(thanksgiving("11:00"), null)).toBe(false);
+  });
+
+  it("does not run the after-close management eval", () => {
+    expect(shouldRunAfterCloseManagementEval(thanksgiving("17:00"), null)).toBe(false);
+  });
+});
+
+describe("scheduler on an early-close day", () => {
+  const blackFriday = (etTime: string) => new Date(`2026-11-27T${etTime}:00-05:00`);
+
+  it("still runs the daily scan after the delayed open", () => {
+    expect(shouldRunDailyScan(blackFriday("09:35"), null)).toBe(true);
+  });
+
+  it("runs the intraday management eval before the 13:00 close", () => {
+    expect(shouldRunIntradayManagementEval(blackFriday("12:59"), null)).toBe(true);
+  });
+
+  it("stops the intraday management eval at the 13:00 close", () => {
+    expect(shouldRunIntradayManagementEval(blackFriday("13:00"), null)).toBe(false);
+  });
+
+  it("does not run the after-close management eval before 13:00 plus its delay (13:09 ET)", () => {
+    expect(shouldRunAfterCloseManagementEval(blackFriday("13:09"), null)).toBe(false);
+  });
+
+  it("runs the after-close management eval once 13:00 plus its delay has passed (13:10 ET)", () => {
+    expect(shouldRunAfterCloseManagementEval(blackFriday("13:10"), null)).toBe(true);
   });
 });
 

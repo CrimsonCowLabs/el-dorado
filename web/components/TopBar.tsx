@@ -1,10 +1,11 @@
 "use client";
 
+import { marketSession } from "@openterminal/market-calendar";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
-import { nyseMarketStatus } from "../lib/marketHours";
+import { marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
 import { hasNewTourSteps } from "../lib/tour";
@@ -51,13 +52,13 @@ export default function TopBar() {
     seenTourSteps
   );
 
-  const market = nyseMarketStatus();
+  const market = marketStatusLabel(marketSession(new Date()));
   const healthy = status?.providers.filter((p) => p.ok > 0) ?? [];
 
   return (
     <header data-tour="topbar" className="flex items-center gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] shrink-0">
       <span className="amber font-bold tracking-widest">OPENTERMINAL</span>
-      <span className={market.open ? "up" : "down"}>● {market.label}</span>
+      <span className={market.className}>● {market.text}</span>
       <Clock tz="America/New_York" label="NY" />
       <Clock tz="Europe/Rome" label="MIL" />
       <Clock tz="Europe/London" label="LDN" />

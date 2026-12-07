@@ -1,4 +1,5 @@
-import { etMinutesSinceMidnight, getOptionChain, marketLikelyOpenedToday, scanUniverse } from "./routes/market.js";
+import { coreHours, etClock } from "@openterminal/market-calendar";
+import { getOptionChain, scanUniverse } from "./routes/market.js";
 import { allOpenCreditSpreadPositions, heldCreditSpreadPairs } from "./routes/portfolio.js";
 import {
   readLatestUniverseScan,
@@ -21,11 +22,8 @@ import { envNumber } from "./env.js";
 const SCAN_SCHEDULE_DELAY_MINUTES = envNumber("SCAN_SCHEDULE_DELAY_MINUTES", 5);
 
 // Issue #94: scheduled re-evaluation of every open Credit Spread Position.
-// 16:00 ET -- the first time a market-close concept exists anywhere in
-// server/ (routes/market.ts's marketLikelyOpenedToday only ever checked an
-// open-side lower bound; web/lib/marketHours.ts has its own close-time
-// check, but that's the other npm workspace and not importable from here).
-const MARKET_CLOSE_MINUTES = 960;
+// Core's open and close (16:00 ET, or 13:00 on an early close) and whether
+// today trades at all come from the market calendar package (ADR-0012, #208).
 // How long after 09:30 ET to wait before the first intraday management-eval
 // run (default 5 minutes), same reasoning as SCAN_SCHEDULE_DELAY_MINUTES.
 const MANAGEMENT_EVAL_OPEN_DELAY_MINUTES = envNumber("MANAGEMENT_EVAL_OPEN_DELAY_MINUTES", 5);
@@ -43,25 +41,20 @@ const MANAGEMENT_EVAL_CONCURRENCY = 8;
 /** ET calendar-day key (YYYY-MM-DD), used to dedup "already ran today" regardless
  * of how often the scheduler's interval ticks. */
 export function etDateKey(now: Date): string {
-  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-  const y = ny.getFullYear();
-  const m = String(ny.getMonth() + 1).padStart(2, "0");
-  const d = String(ny.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return etClock(now).date;
 }
 
 /**
  * Pure decision function: should the daily universe scan run right now?
- * Reuses marketLikelyOpenedToday's weekday + 09:30 ET gate (routes/market.ts),
- * adds a configurable extra delay past that, and dedups via an ET-calendar-day
+ * Gated on today being a trading day (no weekends or NYSE holidays) and core
+ * having opened, plus a configurable extra delay past that, and dedups via an ET-calendar-day
  * key so it only fires once per day no matter how often the caller's interval
  * ticks.
  */
 export function shouldRunDailyScan(now: Date, lastRunDateKey: string | null): boolean {
-  if (!marketLikelyOpenedToday(now)) return false;
-  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-  const mins = ny.getHours() * 60 + ny.getMinutes();
-  if (mins < 570 + SCAN_SCHEDULE_DELAY_MINUTES) return false;
+  const core = coreHours(now);
+  if (core === null) return false;
+  if (etClock(now).minutes < core.open + SCAN_SCHEDULE_DELAY_MINUTES) return false;
   return lastRunDateKey !== etDateKey(now);
 }
 
@@ -156,17 +149,18 @@ export function startDailyUniverseScan(intervalMs = 60_000): NodeJS.Timeout {
 /**
  * Pure decision function: should the intraday (hourly) management-eval
  * sweep run right now? Market-hours only (false once past
- * MARKET_CLOSE_MINUTES -- the after-close run below covers the period past
+ * core's close -- the after-close run below covers the period past
  * that), gated by the same delayed-open pattern as shouldRunDailyScan, and
  * then re-fires every MANAGEMENT_EVAL_INTERVAL_MINUTES rather than once a
  * day: `lastRunAt` (not an ET-calendar-day key) is the right dedup shape
  * here since this cadence can fire more than once per day.
  */
 export function shouldRunIntradayManagementEval(now: Date, lastRunAt: Date | null): boolean {
-  if (!marketLikelyOpenedToday(now)) return false;
-  const mins = etMinutesSinceMidnight(now);
-  if (mins >= MARKET_CLOSE_MINUTES) return false;
-  if (mins < 570 + MANAGEMENT_EVAL_OPEN_DELAY_MINUTES) return false;
+  const core = coreHours(now);
+  if (core === null) return false;
+  const mins = etClock(now).minutes;
+  if (mins >= core.close) return false;
+  if (mins < core.open + MANAGEMENT_EVAL_OPEN_DELAY_MINUTES) return false;
   return lastRunAt === null || now.getTime() - lastRunAt.getTime() >= MANAGEMENT_EVAL_INTERVAL_MINUTES * 60_000;
 }
 
@@ -178,8 +172,9 @@ export function shouldRunIntradayManagementEval(now: Date, lastRunAt: Date | nul
  * instead of past market open.
  */
 export function shouldRunAfterCloseManagementEval(now: Date, lastRunDateKey: string | null): boolean {
-  if (!marketLikelyOpenedToday(now)) return false;
-  if (etMinutesSinceMidnight(now) < MARKET_CLOSE_MINUTES + MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES) return false;
+  const core = coreHours(now);
+  if (core === null) return false;
+  if (etClock(now).minutes < core.close + MANAGEMENT_EVAL_AFTER_CLOSE_DELAY_MINUTES) return false;
   return lastRunDateKey !== etDateKey(now);
 }
 

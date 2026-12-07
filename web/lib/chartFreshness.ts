@@ -1,3 +1,4 @@
+import type { EquitySession } from "@openterminal/market-calendar";
 import { LIVE_TICK_RANGES } from "./liveTick";
 
 export type FreshnessState = "live" | "closed" | "stale";
@@ -11,9 +12,12 @@ export type FreshnessState = "live" | "closed" | "stale";
  *
  * Precedence, in order:
  *  1. Not an intraday range -> null (nothing to show).
- *  2. Market closed -> "closed". This takes priority even over an erroring
- *     quote feed: off-hours a quote poll failing (or just not being fresh)
- *     is expected and benign, not something to flag as "stale".
+ *  2. Outside the `core` equity session -> "closed". This takes priority even
+ *     over an erroring quote feed: off-hours a quote poll failing (or just
+ *     not being fresh) is expected and benign, not something to flag as
+ *     "stale". Tied to `core` on purpose (ADR-0012): Price Bars and quotes
+ *     are regular-hours only, so a chart following the 23-hour session would
+ *     read STALE all night while the top bar reads OVERNIGHT.
  *  3. Market open but the quote feed is erroring, hasn't produced a
  *     successful update recently (within `staleAfterMs` of `now`), or the
  *     chart's own history fetch is erroring (e.g. the intraday provider
@@ -27,18 +31,19 @@ export type FreshnessState = "live" | "closed" | "stale";
  */
 export function chartFreshnessState(params: {
   range: string;
-  marketOpen: boolean;
+  /** The equity part of the Market Session at `now` (packages/market-calendar). */
+  equitySession: EquitySession;
   quoteHasError: boolean;
   lastQuoteUpdatedAt: number | null;
   historyHasError?: boolean;
   now: number;
   staleAfterMs?: number;
 }): FreshnessState | null {
-  const { range, marketOpen, quoteHasError, lastQuoteUpdatedAt, historyHasError = false, now, staleAfterMs = 5_000 } =
+  const { range, equitySession, quoteHasError, lastQuoteUpdatedAt, historyHasError = false, now, staleAfterMs = 5_000 } =
     params;
 
   if (!LIVE_TICK_RANGES.has(range)) return null;
-  if (!marketOpen) return "closed";
+  if (equitySession !== "core") return "closed";
 
   if (quoteHasError) return "stale";
   if (historyHasError) return "stale";

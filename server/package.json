@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
+    "@openterminal/market-calendar": "file:../packages/market-calendar",
     "@openterminal/plugin-api": "file:../packages/plugin-api",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",
