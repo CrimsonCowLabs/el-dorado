@@ -12,7 +12,7 @@ vi.mock("../../lib/useQuotes", () => ({ useQuotes: () => ({ bySymbol: new Map() 
 /** What each query answers, by the first part of its key. */
 let answers: Record<string, unknown> = {};
 /** The options each query was made with, by the first part of its key. */
-let asked: Record<string, { refetchInterval?: unknown }> = {};
+const asked: Record<string, { refetchInterval?: unknown }> = {};
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: unknown[]; refetchInterval?: unknown }) => {
     asked[String(options.queryKey[0])] = options;

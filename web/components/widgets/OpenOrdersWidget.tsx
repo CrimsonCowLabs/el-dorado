@@ -153,11 +153,11 @@ export default function OpenOrdersWidget() {
 
       {tradingOff && (
         <div className="down" data-testid="trading-switch-off">
-          The Trading Switch is off, so orders can't be replaced or cancelled. Switch it on in Settings › Advanced.
+          The Trading Switch is off, so orders can&apos;t be replaced or cancelled. Switch it on in Settings › Advanced.
         </div>
       )}
       {!target.link.brokerAvailable && (
-        <div className="down">BROKER UNAVAILABLE: its Plugin is switched off in Settings › Plugins, so this Linked Portfolio's orders can't be read or changed.</div>
+        <div className="down">BROKER UNAVAILABLE: its Plugin is switched off in Settings › Plugins, so this Linked Portfolio&apos;s orders can&apos;t be read or changed.</div>
       )}
       {listError && <div className="down">{(listError as Error).message}</div>}
 
@@ -212,7 +212,7 @@ export default function OpenOrdersWidget() {
           <div>
             Replace {replacing.order.id}: <span className="dim">{describeOpenOrder(replacing.order)}</span>
           </div>
-          {replacingGone && <div className="down">This order is no longer working, so it can't be replaced.</div>}
+          {replacingGone && <div className="down">This order is no longer working, so it can&apos;t be replaced.</div>}
           <div className="flex gap-1 items-center flex-wrap">
             {replacing.order.legs.length === 1 && (
               <input placeholder="Quantity" value={replacing.form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />

@@ -171,6 +171,8 @@ export default function AiWidget() {
           <div key={i}>
             <span className={m.role === "user" ? "amber" : "up"}>{m.role === "user" ? "YOU" : "AI"} ›</span>{" "}
             {m.image && (
+              // A data: URL of a pasted screenshot; next/image has nothing to optimise.
+              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={toDataUrl(m.image)}
                 alt="attached screenshot"
@@ -199,6 +201,8 @@ export default function AiWidget() {
       {attachError && <div className="down text-xs px-1">{attachError}</div>}
       {attachedImage && (
         <div className="flex items-center gap-2 px-1 pb-1 shrink-0">
+          {/* A data: URL of a pasted screenshot; next/image has nothing to optimise. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={toDataUrl(attachedImage)}
             alt="attached screenshot preview"

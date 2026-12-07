@@ -21,9 +21,9 @@ function run(config: unknown) {
   if (config !== undefined) writeFileSync(configPath, typeof config === "string" ? config : JSON.stringify(config));
   const log = vi.fn<(line: string) => void>();
   const result = generateWebPlugins({ configPath, outDir: join(dir, "generated"), fromDir: dir, log });
-  const module = readFileSync(join(dir, "generated", "webPlugins.ts"), "utf8");
+  const generated = readFileSync(join(dir, "generated", "webPlugins.ts"), "utf8");
   const transpile = JSON.parse(readFileSync(join(dir, "generated", "webPlugins.json"), "utf8")).transpilePackages;
-  return { result, log, module, transpile };
+  return { result, log, module: generated, transpile };
 }
 
 beforeEach(() => {

@@ -22,10 +22,11 @@ export default function WatchlistWidget() {
 
   // Reset to the default sort (Sym ascending) whenever the watched symbol
   // set itself changes (add/remove), rather than only on first mount.
+  const watchedKey = watchlist.join(",");
   useEffect(() => {
     setSort("symbol");
     setDir("asc");
-  }, [watchlist.join(",")]);
+  }, [watchedKey]);
 
   const rows = watchlist.map((sym) => {
     const q = bySymbol.get(sym);

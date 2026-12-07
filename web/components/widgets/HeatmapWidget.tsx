@@ -41,7 +41,9 @@ export default function HeatmapWidget() {
         .sum((d) => d.data?.marketCap ?? 0)
         .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
 
-      d3.treemap<Node>().size([width, height]).paddingInner(1).paddingTop(12)(root);
+      const laid = d3.treemap<Node>().size([width, height]).paddingInner(1).paddingTop(12)(root);
+      // Every leaf wraps a Cell that passed `valid`, so changePercent is set.
+      const cell = (d: d3.HierarchyRectangularNode<Node>) => d.data.data as Cell & { changePercent: number };
 
       const color = (chg: number) => {
         const clamped = Math.max(-3, Math.min(3, chg));
@@ -58,63 +60,63 @@ export default function HeatmapWidget() {
 
       svg
         .selectAll("clipPath.sector-clip")
-        .data(root.children ?? [])
+        .data(laid.children ?? [])
         .join("clipPath")
         .attr("class", "sector-clip")
-        .attr("id", (d: any) => sectorClipId(d.data.name))
+        .attr("id", (d) => sectorClipId(d.data.name))
         .append("rect")
-        .attr("x", (d: any) => d.x0)
-        .attr("y", (d: any) => d.y0)
-        .attr("width", (d: any) => Math.max(0, d.x1 - d.x0 - 4))
+        .attr("x", (d) => d.x0)
+        .attr("y", (d) => d.y0)
+        .attr("width", (d) => Math.max(0, d.x1 - d.x0 - 4))
         .attr("height", 12);
 
       svg
         .selectAll("text.sector")
-        .data((root.children ?? []).filter((d: any) => d.x1 - d.x0 > 20))
+        .data((laid.children ?? []).filter((d) => d.x1 - d.x0 > 20))
         .join("text")
         .attr("class", "sector")
-        .attr("x", (d: any) => d.x0 + 3)
-        .attr("y", (d: any) => d.y0 + 9)
-        .attr("clip-path", (d: any) => `url(#${sectorClipId(d.data.name)})`)
+        .attr("x", (d) => d.x0 + 3)
+        .attr("y", (d) => d.y0 + 9)
+        .attr("clip-path", (d) => `url(#${sectorClipId(d.data.name)})`)
         .attr("fill", "#808080")
         .attr("font-size", 8)
-        .text((d: any) => d.data.name.toUpperCase());
+        .text((d) => d.data.name.toUpperCase());
 
       const leaf = svg
         .selectAll("g.leaf")
-        .data(root.leaves())
+        .data(laid.leaves())
         .join("g")
         .attr("class", "leaf")
-        .attr("transform", (d: any) => `translate(${d.x0},${d.y0})`)
+        .attr("transform", (d) => `translate(${d.x0},${d.y0})`)
         .style("cursor", "pointer")
-        .on("click", (_e, d: any) => setActiveSymbol(d.data.data.symbol));
+        .on("click", (_e, d) => setActiveSymbol(cell(d).symbol));
 
       leaf
         .append("rect")
-        .attr("width", (d: any) => Math.max(0, d.x1 - d.x0))
-        .attr("height", (d: any) => Math.max(0, d.y1 - d.y0))
-        .attr("fill", (d: any) => color(d.data.data.changePercent))
+        .attr("width", (d) => Math.max(0, d.x1 - d.x0))
+        .attr("height", (d) => Math.max(0, d.y1 - d.y0))
+        .attr("fill", (d) => color(cell(d).changePercent))
         .append("title")
-        .text((d: any) => `${d.data.data.symbol} ${d.data.data.name ?? ""}: ${d.data.data.changePercent?.toFixed(2)}%`);
+        .text((d) => `${cell(d).symbol} ${cell(d).name ?? ""}: ${cell(d).changePercent?.toFixed(2)}%`);
 
       leaf
-        .filter((d: any) => d.x1 - d.x0 > 32 && d.y1 - d.y0 > 18)
+        .filter((d) => d.x1 - d.x0 > 32 && d.y1 - d.y0 > 18)
         .append("text")
         .attr("x", 3)
         .attr("y", 11)
         .attr("fill", "#fff")
         .attr("font-size", 9)
         .attr("font-weight", "bold")
-        .text((d: any) => d.data.data.symbol);
+        .text((d) => cell(d).symbol);
 
       leaf
-        .filter((d: any) => d.x1 - d.x0 > 40 && d.y1 - d.y0 > 30)
+        .filter((d) => d.x1 - d.x0 > 40 && d.y1 - d.y0 > 30)
         .append("text")
         .attr("x", 3)
         .attr("y", 22)
         .attr("fill", "#ddd")
         .attr("font-size", 8)
-        .text((d: any) => `${d.data.data.changePercent >= 0 ? "+" : ""}${d.data.data.changePercent.toFixed(2)}%`);
+        .text((d) => `${cell(d).changePercent >= 0 ? "+" : ""}${cell(d).changePercent.toFixed(2)}%`);
     };
 
     render();

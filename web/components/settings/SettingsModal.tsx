@@ -185,7 +185,7 @@ export default function SettingsModal() {
         >
           <div className="p-3 overflow-auto flex-1">
             {isLoading && <div className="dim">Loading settings…</div>}
-            {error && <div className="down">Couldn't load settings: {(error as Error).message}</div>}
+            {error && <div className="down">Couldn&apos;t load settings: {(error as Error).message}</div>}
             {data && (
               <>
                 <SettingsForm

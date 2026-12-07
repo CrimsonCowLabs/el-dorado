@@ -56,5 +56,6 @@ export function useQuotes(
     }
     return { data: [...bySymbol.values()], bySymbol, error, dataUpdatedAt };
     // `version` is the change signal: it bumps whenever the hub has new data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, version]);
 }

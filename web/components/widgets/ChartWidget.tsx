@@ -12,6 +12,7 @@ import {
   BarSeries,
   type IChartApi,
   type ISeriesApi,
+  type SeriesType,
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
@@ -47,7 +48,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [legend, setLegend] = useState<Candle | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const priceSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const priceSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   // Baseline for merging live ticks: the last authoritative candle, extended
   // in place as ticks come in, until the next history refetch replaces it.
   const lastMergedCandleRef = useRef<Candle | null>(null);
@@ -201,7 +202,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const upColor = "#00c853";
     const downColor = "#ff3d3d";
 
-    let priceSeries: ISeriesApi<any>;
+    let priceSeries: ISeriesApi<SeriesType>;
     if (chartType === "candles") {
       priceSeries = chart.addSeries(CandlestickSeries, {
         upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
