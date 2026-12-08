@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import PortfolioWidget from "./PortfolioWidget";
+import PortfolioWidget, { SpreadEvaluationCell } from "./PortfolioWidget";
 
 // Linked Portfolios (ADR-0011, #196): a Linked Portfolio shows its Broker account and balances,
 // and offers no way to add or delete a Transaction by hand. Server-rendered with
@@ -114,5 +114,46 @@ describe("PortfolioWidget", () => {
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
     renderToStaticMarkup(<PortfolioWidget />);
     expect(asked.transactions.refetchInterval).toBeFalsy();
+  });
+  it("shows an open Credit Spread as evaluating while its evaluation is pending without fetching", () => {
+    // TanStack Query v5 while offline: no data, and neither isLoading nor isError.
+    answers.portfolios = [{ id: 1, name: "Main", link: null }];
+    answers.positions = [
+      { symbol: "SPY", instrumentType: "CREDIT_SPREAD", optionType: "PUT", expiration: "2026-12-18", quantity: 1, shortStrike: 580, longStrike: 575, shortQuantity: 1, longQuantity: 1, netCredit: 100, maxRisk: 400, realizedPnl: 0, multiplier: 100 },
+    ];
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toContain("Evaluating…");
+  });
+});
+
+// The recommendation cell of an open Credit Spread row (#93).
+const evaluated = {
+  ok: true as const,
+  recommendation: "LET_EXPIRE" as const,
+  currentCostToClose: 0.1,
+  unrealizedPnl: 0.9,
+  pctMaxProfitCaptured: 0.9,
+  shortLegDelta: 0.05,
+  shortLegInTheMoney: false,
+  daysToExpiration: 3,
+};
+const cell = (evaluation: Parameters<typeof SpreadEvaluationCell>[0]["evaluation"]) =>
+  renderToStaticMarkup(<SpreadEvaluationCell evaluation={evaluation} />);
+
+describe("SpreadEvaluationCell", () => {
+  it("waits while there is no data and no error, or no query yet", () => {
+    expect(cell({ data: undefined, isError: false, error: null })).toContain("Evaluating…");
+    expect(cell(undefined)).toContain("Evaluating…");
+  });
+
+  it("shows the server's error", () => {
+    const html = cell({ data: undefined, isError: true, error: new Error("chain unavailable") });
+    expect(html).toContain("Couldn&#x27;t evaluate");
+    expect(html).toContain('title="chain unavailable"');
+  });
+
+  it("shows the recommendation with profit captured and days left", () => {
+    const html = cell({ data: evaluated, isError: false, error: null }).replace(/<!-- -->/g, "");
+    expect(html).toContain("LET EXPIRE");
+    expect(html).toContain("90% captured, 3d");
   });
 });
