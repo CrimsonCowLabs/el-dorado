@@ -38,7 +38,7 @@ Upstream shows you the market. This fork turns it into a workspace that also tra
 
 The core stays MIT and self‑hosted, and nothing that is free today moves behind a paywall ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)). Add‑ons are Plugins: npm packages compiled into the build that add widgets, AI tools, API routes, Market Data Sources and Brokers through the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)).
 
-A paid Plugin sells access to a hosted API. Its client package is MIT like any other Plugin; its premium features call the hosted API with your License Key, one key per account that covers every Plugin on it ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)). The hosted API is the only place a key is checked. The core has no licensing or enforcement code, and a missing or rejected key only disables the panels that need it.
+A paid Plugin sells access to a hosted API. Its client package is MIT like any other Plugin; its premium features call the hosted API with your License Key, one key per account, covering every Plugin that account has bought ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)). The hosted API is the only place a key is checked. The core has no licensing or enforcement code, and a missing or rejected key only disables the panels that need it.
 
 ### How it differs from upstream
 
@@ -55,7 +55,7 @@ A paid Plugin sells access to a hosted API. Its client package is MIT like any o
 
 Real trading terminals cost **$2,000+ a month**. Most retail dashboards either lock the good stuff behind a paywall or run on a single flaky data source that breaks the moment you actually need it.
 
-OpenTerminal takes a different approach: it stitches together several **free, publicly documented (or reverse‑engineered but widely used) market data endpoints** — the same ones that power major finance sites' own front ends — into one fast, keyboard‑first, widget‑based dashboard that runs entirely on your machine. Every data endpoint has an automatic fallback chain, so a single provider hiccup never takes the whole app down.
+OpenTerminal takes a different approach: it stitches together several **free, publicly documented (or reverse‑engineered but widely used) market data endpoints** — the same ones that power major finance sites' own front ends — into one fast, keyboard‑first, widget‑based dashboard that runs entirely on your machine. The core market data (quotes, Price Bars, option chains, crypto, news) has automatic fallback chains, so a single source's hiccup never takes the whole app down.
 
 No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`, and you have a live terminal in under a minute.
 
@@ -90,7 +90,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 
 ### Charting
 
-Candlesticks, bars, line, or area — 8 timeframes, six technical indicators, and a live legend under your cursor showing OHLC, volume, and every active indicator's value for the candle you're pointing at.
+Candlesticks, bars, line, or area — 8 Chart Windows, six technical indicators, and a live legend under your cursor showing OHLC, volume, and every active indicator's value for the bar you're pointing at.
 
 <img src="docs/screenshots/chart.png" alt="Candlestick chart with SMA/RSI/MACD indicators and hover legend" width="100%" />
 
@@ -120,7 +120,7 @@ Headlines aggregated and de‑duplicated across multiple sources, filterable per
 
 <br/>
 
-## 🗂️ Data sources
+## 🗂 Data sources
 
 No paid API, no keys, and no single point of failure — the core endpoints have fallback chains, and results are cached with a stale‑while‑revalidate strategy so a temporary outage never blanks out the UI. The last‑known values are kept in `DATA_DIR/cache.db`, so they survive a restart. Price Bars are kept in their own store, `DATA_DIR/price-bars.db` ([ADR-0009](docs/adr/0009-price-bars-live-in-their-own-sqlite-file-behind-a-narrow-store-interface.md)): daily series are refreshed incrementally, 1D, 5D and 1M bars are stored too, and when every source fails the chart shows the stored bars with an "as of" time. A switched‑on plugin's Market Data Source (such as [tastytrade](#use-tastytrade-for-market-data-and-your-accounts)) is asked first for quotes, Price Bars and option chains, ahead of the sources below.
 
@@ -136,9 +136,9 @@ No paid API, no keys, and no single point of failure — the core endpoints have
 | Options trading windows | Snapshot of Cboe's underlying reference file, bundled with the app | — |
 | News (per‑symbol) | Yahoo Finance RSS, Google News RSS, Nasdaq press releases, SEC EDGAR filings, all merged | Finnhub company news is merged in with a key |
 | News (global) | Google News RSS, Federal Reserve press releases, MarketWatch, CNBC, all merged | Finnhub market news is merged in with a key |
-| Crypto quotes | Binance public API | — |
+| Crypto quotes | Binance public API | The stock quote chain above |
 | Crypto board | CoinGecko | Binance public API → Kraken |
-| Crypto candles | Binance public API (klines) | — |
+| Crypto Price Bars | Binance public API (klines) | — |
 | Congress trades (Senate) | Bargo API (daily sync) | Senate eFD (also used for backfill) |
 | Congress trades (House) | House Clerk disclosure filings | Bargo API |
 | Macro (Treasury yields, VIX) | FRED (Federal Reserve) | — |
