@@ -325,16 +325,14 @@ Then open **http://localhost:3000**; the Setup Wizard works the same as above. P
 
 There are two images:
 
-- **Stock** (`docker compose up --build`, above): the app with no plugins.
-- **Batteries-included**: the same app with every first-party [plugin](#-plugins) installed and switched off. Today that's the example plugin, the paper broker and tastytrade. Build and start it with:
+- **Batteries-included** (`docker compose up --build`, above, the default): the app with every first-party [plugin](#-plugins) installed and switched off. Today that's the example plugin, the paper broker and tastytrade. Open **Settings › Plugins** and switch a plugin on. Its routes and AI tools work from the next request and its widgets appear from the next page load, with no rebuild or restart. The plugins come from `openterminal.batteries.json`, and each starts switched off.
+- **Stock**: the same app with no plugins. Build and start it with:
 
   ```bash
-  docker compose -f docker-compose.yml -f docker-compose.batteries.yml up -d --build
+  PLUGIN_SET=none docker compose up -d --build
   ```
 
-  Open **Settings › Plugins** and switch a plugin on. Its routes and AI tools work from the next request and its widgets appear from the next page load, with no rebuild or restart. The plugins come from `openterminal.batteries.json`, and each starts switched off.
-
-Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. To update the batteries-included image, run its command again after `git pull`.
+Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them.
 
 ### Updating
 
@@ -454,7 +452,7 @@ Types and the `PLUGIN_API_VERSION` constant come from `@openterminal/plugin-api`
 
 ### Plugins in Docker
 
-The stock images contain no `openterminal.config.json`, so they run with no plugins. The [batteries-included images](#-docker) have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (set by `docker-compose.batteries.yml`) makes both Dockerfiles install the plugins listed in `openterminal.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks. Each plugin's folder is copied in as-is, so it may depend only on `@openterminal/plugin-api` and `@openterminal/market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
+The stock images contain no `openterminal.config.json`, so they run with no plugins. The [batteries-included images](#-docker), the default, have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (the default in both Dockerfiles and in `docker-compose.yml`) makes both Dockerfiles install the plugins listed in `openterminal.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks. Each plugin's folder is copied in as-is, so it may depend only on `@openterminal/plugin-api` and `@openterminal/market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
 
 To bake in other plugins:
 
