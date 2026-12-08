@@ -54,7 +54,7 @@ services:
       # usually entered under Settings › Advanced instead.
       - BARGO_API_KEY=${BARGO_API_KEY:-}
       # A paid plugin's License Key; usually pasted into Settings › Plugins instead.
-      - OPENTERMINAL_LICENSE_KEY=${OPENTERMINAL_LICENSE_KEY:-}
+      - ELDORADO_LICENSE_KEY=${ELDORADO_LICENSE_KEY:-}
       - DATA_DIR=/app/data
       # Leave unset unless you put your own trusted reverse proxy in front of
       # the web service (see README > Security defaults) — otherwise a caller

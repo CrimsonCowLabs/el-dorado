@@ -47,7 +47,7 @@ export const SETTINGS = {
   FALLBACK_LLM_PROVIDER: { tier: "advanced" },
   FINNHUB_API_KEY: { tier: "setup", secret: true },
   BARGO_API_KEY: { tier: "advanced", secret: true },
-  OPENTERMINAL_LICENSE_KEY: { tier: "plugins", secret: true },
+  ELDORADO_LICENSE_KEY: { tier: "plugins", secret: true },
   // The Trading Switch (ADR-0011, #199): "false" blocks every order from every source. Read on
   // every order through tradingEnabled() in orders.ts.
   TRADING_ENABLED: { tier: "advanced", default: "true" },
@@ -157,7 +157,7 @@ function requireStore(name: SettingName): SettingsStore {
 // their own small API rather than widening SettingName. Each is stored as
 // `plugin.<id>.<key>` in the same `settings` table (the dot keeps it apart from both the
 // env-var-style Setting names and the Markers), and resolves in the same order as a core
-// Setting: the env var OPENTERMINAL_PLUGIN_<ID>_<KEY>, then the stored value, then the
+// Setting: the env var ELDORADO_PLUGIN_<ID>_<KEY>, then the stored value, then the
 // default. The one every Plugin has is `enabled` (#176); Plugin Settings a Plugin declares
 // itself (#177) use the same naming.
 
@@ -166,10 +166,10 @@ export function pluginSettingName(pluginId: string, key: string): string {
   return `plugin.${pluginId}.${key}`;
 }
 
-/** The env var that overrides a Plugin Setting: OPENTERMINAL_PLUGIN_<ID>_<KEY>, upper-cased,
+/** The env var that overrides a Plugin Setting: ELDORADO_PLUGIN_<ID>_<KEY>, upper-cased,
  * with every character that isn't a letter or digit as `_`. */
 export function pluginSettingEnvVar(pluginId: string, key: string): string {
-  return `OPENTERMINAL_PLUGIN_${pluginId}_${key}`.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  return `ELDORADO_PLUGIN_${pluginId}_${key}`.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 }
 
 export interface ResolvedPluginEnabled {
@@ -191,7 +191,7 @@ function parseFlag(value: string | undefined): boolean | undefined {
 }
 
 /**
- * Whether a Plugin is switched on: OPENTERMINAL_PLUGIN_<ID>_ENABLED, else the stored
+ * Whether a Plugin is switched on: ELDORADO_PLUGIN_<ID>_ENABLED, else the stored
  * `plugin.<id>.enabled`, else `enabledByDefault` from its plugins config entry. Read on every
  * call and never cached, so the server can gate each request on it with no restart.
  */
@@ -219,7 +219,7 @@ export interface ResolvedPluginSetting {
 
 /**
  * Resolves one of a Plugin's own Settings (Plugin API 1.1.0, #177): its env var
- * OPENTERMINAL_PLUGIN_<ID>_<KEY>, else the stored `plugin.<id>.<key>`, else `fallback`.
+ * ELDORADO_PLUGIN_<ID>_<KEY>, else the stored `plugin.<id>.<key>`, else `fallback`.
  * `accept` turns a raw env or stored value into the value to use, or undefined when it isn't
  * a valid one (a select value that isn't an option, say), which then doesn't count as set.
  * Read on every call and never cached.

@@ -205,7 +205,7 @@ describe("loadServerPlugins", () => {
   it("gives each plugin's entry a working hostedApiClient scoped to its own plugin id (ADR-0008, #146)", async () => {
     const seen: unknown[] = [];
     const usesHostedClient: ServerPluginEntry = async (api) => {
-      delete process.env.OPENTERMINAL_LICENSE_KEY;
+      delete process.env.ELDORADO_LICENSE_KEY;
       seen.push(await api.hostedApiClient("https://hosted.example.invalid").get("/thing"));
     };
     const { load } = setup({ licensed: { pkg: manifest("licensed"), entry: async () => ({ default: usesHostedClient }) } });
@@ -350,7 +350,7 @@ describe("Plugin Settings", () => {
     expect(p.api().getSetting("topic")).toBe("any");
     values.set(pluginSettingName("a", "topic"), "risk");
     expect(p.api().getSetting("topic")).toBe("risk");
-    setEnv("OPENTERMINAL_PLUGIN_A_TOPIC", "any");
+    setEnv("ELDORADO_PLUGIN_A_TOPIC", "any");
     expect(p.api().getSetting("topic")).toBe("any");
   });
 
@@ -360,10 +360,10 @@ describe("Plugin Settings", () => {
     const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
     await load(["a"]);
     values.set("plugin.a.topic", "nonsense");
-    setEnv("OPENTERMINAL_PLUGIN_A_LOUD", "maybe");
+    setEnv("ELDORADO_PLUGIN_A_LOUD", "maybe");
     expect(p.api().getSetting("topic")).toBe("any");
     expect(p.api().getSetting("loud")).toBe("true");
-    setEnv("OPENTERMINAL_PLUGIN_A_LOUD", "off");
+    setEnv("ELDORADO_PLUGIN_A_LOUD", "off");
     expect(p.api().getSetting("loud")).toBe("false");
   });
 
@@ -376,7 +376,7 @@ describe("Plugin Settings", () => {
     expect(log).not.toHaveBeenCalled();
     expect([a.api().getSetting("name"), b.api().getSetting("name")]).toEqual(["A", "B"]);
     values.set("plugin.a.name", "stored for a");
-    setEnv("OPENTERMINAL_PLUGIN_B_NAME", "env for b");
+    setEnv("ELDORADO_PLUGIN_B_NAME", "env for b");
     expect(a.api().getSetting("name")).toBe("stored for a");
     expect(b.api().getSetting("name")).toBe("env for b");
   });
@@ -432,10 +432,10 @@ describe("Plugin Settings", () => {
       z: { pkg: manifest("a"), entry: enabledClash.entry },
     });
     expect((await load(["a-b", "a"])).loaded.map((p) => p.id)).toEqual(["a-b"]);
-    expect(log.mock.calls[0][0]).toMatch(/OPENTERMINAL_PLUGIN_A_B_C is already used by "a-b"/);
+    expect(log.mock.calls[0][0]).toMatch(/ELDORADO_PLUGIN_A_B_C is already used by "a-b"/);
     log.mockClear();
     expect((await load(["z", "a-b"])).loaded.map((p) => p.id)).toEqual(["a-b"]);
-    expect(log.mock.calls[0][0]).toMatch(/OPENTERMINAL_PLUGIN_A_B_ENABLED is already used by "a-b"/);
+    expect(log.mock.calls[0][0]).toMatch(/ELDORADO_PLUGIN_A_B_ENABLED is already used by "a-b"/);
   });
 
   it("refuses a setting registered after the entry has finished", async () => {

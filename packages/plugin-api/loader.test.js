@@ -13,15 +13,15 @@ describe("PLUGIN_API_VERSION", () => {
 
 describe("parsePluginsConfig", () => {
   it("treats a missing config as no plugins", () => {
-    expect(parsePluginsConfig(undefined, "openterminal.config.json")).toEqual({ plugins: [] });
+    expect(parsePluginsConfig(undefined, "eldorado.config.json")).toEqual({ plugins: [] });
   });
 
   it("accepts an empty plugins list", () => {
-    expect(parsePluginsConfig('{ "plugins": [] }', "openterminal.config.json")).toEqual({ plugins: [] });
+    expect(parsePluginsConfig('{ "plugins": [] }', "eldorado.config.json")).toEqual({ plugins: [] });
   });
 
   it("treats an object without a plugins key as no plugins", () => {
-    expect(parsePluginsConfig("{}", "openterminal.config.json")).toEqual({ plugins: [] });
+    expect(parsePluginsConfig("{}", "eldorado.config.json")).toEqual({ plugins: [] });
   });
 
   it("returns the listed package names in order, each enabled by default", () => {
@@ -66,8 +66,8 @@ describe("parsePluginsConfig", () => {
   });
 
   it("throws, naming the file, on JSON that doesn't parse", () => {
-    expect(() => parsePluginsConfig("{ plugins: [", "/repo/openterminal.config.json")).toThrow(
-      /\/repo\/openterminal\.config\.json.*not valid JSON/
+    expect(() => parsePluginsConfig("{ plugins: [", "/repo/eldorado.config.json")).toThrow(
+      /\/repo\/eldorado\.config\.json.*not valid JSON/
     );
   });
 
@@ -100,7 +100,7 @@ describe("readPluginsConfig", () => {
   });
 
   it("reads and parses an existing file", () => {
-    const file = join(dir, "openterminal.config.json");
+    const file = join(dir, "eldorado.config.json");
     writeFileSync(file, JSON.stringify({ plugins: ["a"] }));
     expect(readPluginsConfig(file)).toEqual({ plugins: [{ name: "a", enabled: true }] });
   });

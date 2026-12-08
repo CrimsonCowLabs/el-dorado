@@ -73,7 +73,7 @@ export default function PluginsList({ list, currentId, onSwitch, switching = nul
       <div>
         <h2 className="dim uppercase tracking-wider text-[10px] pb-1">Plugins</h2>
         {list.plugins.length === 0 ? (
-          <p className="dim">No plugins are installed. Plugins are listed in openterminal.config.json and built into the app.</p>
+          <p className="dim">No plugins are installed. Plugins are listed in eldorado.config.json and built into the app.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {list.plugins.map((plugin) => (

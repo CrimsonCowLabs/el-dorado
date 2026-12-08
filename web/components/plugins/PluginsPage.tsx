@@ -200,7 +200,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
       case "none":
         return (
           <p className="dim">
-            No plugins are installed. Plugins are listed in openterminal.config.json and built into the app.
+            No plugins are installed. Plugins are listed in eldorado.config.json and built into the app.
           </p>
         );
       case "unknown":

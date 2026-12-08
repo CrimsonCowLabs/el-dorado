@@ -17,7 +17,7 @@ function installPackage(name: string, pkg: Record<string, unknown>) {
 }
 
 function run(config: unknown) {
-  const configPath = join(dir, "openterminal.config.json");
+  const configPath = join(dir, "eldorado.config.json");
   if (config !== undefined) writeFileSync(configPath, typeof config === "string" ? config : JSON.stringify(config));
   const log = vi.fn<(line: string) => void>();
   const result = generateWebPlugins({ configPath, outDir: join(dir, "generated"), fromDir: dir, log });
@@ -95,7 +95,7 @@ describe("generateWebPlugins", () => {
   });
 
   it("throws on a malformed config so the build stops loudly", () => {
-    expect(() => run("{ not json")).toThrow(/openterminal\.config\.json is not valid JSON/);
+    expect(() => run("{ not json")).toThrow(/eldorado\.config\.json is not valid JSON/);
   });
 
   // Rewriting an identical file would make `next dev` see a change and reload for nothing.
@@ -106,14 +106,19 @@ describe("generateWebPlugins", () => {
 });
 
 describe("pluginsConfigPath", () => {
-  const repoConfig = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "openterminal.config.json");
+  const repoConfig = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "eldorado.config.json");
 
-  it("defaults to the repo-root openterminal.config.json when OPENTERMINAL_CONFIG is unset or empty", () => {
+  it("defaults to the repo-root eldorado.config.json when ELDORADO_CONFIG is unset or empty", () => {
     expect(pluginsConfigPath({})).toBe(repoConfig);
-    expect(pluginsConfigPath({ OPENTERMINAL_CONFIG: "" })).toBe(repoConfig);
+    expect(pluginsConfigPath({ ELDORADO_CONFIG: "" })).toBe(repoConfig);
   });
 
-  it("uses a set OPENTERMINAL_CONFIG", () => {
-    expect(pluginsConfigPath({ OPENTERMINAL_CONFIG: "/etc/openterminal.json" })).toBe("/etc/openterminal.json");
+  it("uses a set ELDORADO_CONFIG", () => {
+    expect(pluginsConfigPath({ ELDORADO_CONFIG: "/etc/eldorado.json" })).toBe("/etc/eldorado.json");
+  });
+
+  // ADR-0015: a clean break to El Dorado names, with no fallback to the old ones.
+  it("ignores the old OPENTERMINAL_CONFIG", () => {
+    expect(pluginsConfigPath({ OPENTERMINAL_CONFIG: "/etc/openterminal.json" })).toBe(repoConfig);
   });
 });

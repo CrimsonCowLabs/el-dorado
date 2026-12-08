@@ -122,7 +122,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   }
 }
 
-const saveLicenseKey = (value: string | null) => call("/api/settings", "PUT", { OPENTERMINAL_LICENSE_KEY: value });
+const saveLicenseKey = (value: string | null) => call("/api/settings", "PUT", { ELDORADO_LICENSE_KEY: value });
 type Listed = { id: string; status?: string };
 const pluginIn = (body: { plugins: Listed[] }, id: string) => body.plugins.find((p) => p.id === id);
 const statusOf = async (id = "example") => pluginIn((await call("/api/settings/plugins")).body, id)?.status;

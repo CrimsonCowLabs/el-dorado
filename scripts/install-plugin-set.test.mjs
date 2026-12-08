@@ -22,7 +22,7 @@ function scratch(pluginNames, config) {
     writeJson(join(pluginsDir, `p${i}`, "package.json"), { name, openterminal: { id: `p${i}`, pluginApi: 1 } });
     writeFileSync(join(pluginsDir, `p${i}`, "server.js"), "export default () => {};\n");
   });
-  const configPath = join(dir, "openterminal.config.json");
+  const configPath = join(dir, "eldorado.config.json");
   if (config !== undefined) writeJson(configPath, config);
   return { configPath, pluginsDir, nodeModulesDir: join(dir, "out", "node_modules") };
 }
@@ -82,9 +82,9 @@ test("a plugin may depend on the market calendar, which both images already inst
   assert.deepEqual(installPluginSet(paths), ["plugin-b"]);
 });
 
-test("openterminal.batteries.json lists every first-party plugin, switched off", () => {
+test("eldorado.batteries.json lists every first-party plugin, switched off", () => {
   const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
-  const batteries = JSON.parse(readFileSync(join(repoRoot, "openterminal.batteries.json"), "utf8"));
+  const batteries = JSON.parse(readFileSync(join(repoRoot, "eldorado.batteries.json"), "utf8"));
 
   assert.ok(firstParty.includes("@openterminal/plugin-example"));
   assert.deepEqual(

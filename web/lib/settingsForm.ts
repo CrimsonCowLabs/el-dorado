@@ -131,7 +131,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
   },
   // The Plugins page (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
-  OPENTERMINAL_LICENSE_KEY: {
+  ELDORADO_LICENSE_KEY: {
     label: "License Key",
     hint: "One key for every paid plugin on your account; buying another plugin doesn't change it. Free features never need it.",
   },
@@ -140,7 +140,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
 /** The License Key (ADR-0010, "The License Key becomes a UI setting, one per account"): the
  * one core Setting in the plugins tier, shown on the Plugins page and saved with PUT
  * /api/settings like the rest. There is no per-plugin key. */
-export const LICENSE_KEY_SETTING = "OPENTERMINAL_LICENSE_KEY";
+export const LICENSE_KEY_SETTING = "ELDORADO_LICENSE_KEY";
 
 /** The License Key as the server reports it, if it does. */
 export function licenseKeySetting(settings: SettingView[]): SettingView | undefined {

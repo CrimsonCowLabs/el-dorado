@@ -114,7 +114,7 @@ describe("GET /api/settings", () => {
         "GROQ_VISION_MODEL",
         "OLLAMA_MODEL",
         "OLLAMA_VISION_MODEL",
-        "OPENTERMINAL_LICENSE_KEY",
+        "ELDORADO_LICENSE_KEY",
         "TRADING_ENABLED",
       ].sort()
     );
@@ -285,18 +285,18 @@ describe("PUT /api/settings", () => {
   });
 
   it("refuses env-only names", async () => {
-    for (const name of ["API_KEY", "DATA_DIR", "OPENTERMINAL_CONFIG"]) {
+    for (const name of ["API_KEY", "DATA_DIR", "ELDORADO_CONFIG"]) {
       const res = await call("PUT", { [name]: "x" });
       expect(res.status, name).toBe(400);
     }
   });
 
   it("saves and clears the License Key (#179), shown only as set with its last 4 characters", async () => {
-    const res = await call("PUT", { OPENTERMINAL_LICENSE_KEY: "ot_live_license_key_K9pQ" });
+    const res = await call("PUT", { ELDORADO_LICENSE_KEY: "ot_live_license_key_K9pQ" });
     expect(res.status).toBe(200);
-    expect(getSetting("OPENTERMINAL_LICENSE_KEY")).toBe("ot_live_license_key_K9pQ");
-    expect(byName(res.body).OPENTERMINAL_LICENSE_KEY).toEqual({
-      name: "OPENTERMINAL_LICENSE_KEY",
+    expect(getSetting("ELDORADO_LICENSE_KEY")).toBe("ot_live_license_key_K9pQ");
+    expect(byName(res.body).ELDORADO_LICENSE_KEY).toEqual({
+      name: "ELDORADO_LICENSE_KEY",
       tier: "plugins",
       source: "stored",
       editable: true,
@@ -305,8 +305,8 @@ describe("PUT /api/settings", () => {
       last4: "K9pQ",
     });
     expect(res.text).not.toContain("ot_live_license_key");
-    expect((await call("PUT", { OPENTERMINAL_LICENSE_KEY: null })).status).toBe(200);
-    expect(getSetting("OPENTERMINAL_LICENSE_KEY")).toBeUndefined();
+    expect((await call("PUT", { ELDORADO_LICENSE_KEY: null })).status).toBe(200);
+    expect(getSetting("ELDORADO_LICENSE_KEY")).toBeUndefined();
   });
 
   it("saves the Advanced Settings, applied on the next read with no restart", async () => {

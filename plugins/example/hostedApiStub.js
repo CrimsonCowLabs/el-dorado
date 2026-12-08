@@ -93,6 +93,6 @@ export function startHostedApiStub() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { baseUrl } = await startHostedApiStub();
   console.log(`[example-plugin hosted API stub] listening at ${baseUrl}`);
-  console.log(`Try: EXAMPLE_PLUGIN_HOSTED_BASE_URL=${baseUrl} OPENTERMINAL_LICENSE_KEY=${DEMO_HOSTED_TOKEN} npm run dev -w server`);
+  console.log(`Try: EXAMPLE_PLUGIN_HOSTED_BASE_URL=${baseUrl} ELDORADO_LICENSE_KEY=${DEMO_HOSTED_TOKEN} npm run dev -w server`);
 }
 /* c8 ignore stop */

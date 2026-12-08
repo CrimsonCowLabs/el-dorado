@@ -1,8 +1,8 @@
 # The plugin set (#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
 # (the default) installs every first-party plugin in plugins/, switched off, from
-# openterminal.batteries.json; PLUGIN_SET=none (the stock image) installs none. Either
+# eldorado.batteries.json; PLUGIN_SET=none (the stock image) installs none. Either
 # stage leaves an overlay in /out that the stages below copy onto /: the config at
-# /openterminal.config.json and each plugin under /app/node_modules. Only the chosen stage
+# /eldorado.config.json and each plugin under /app/node_modules. Only the chosen stage
 # is built, so the stock build doesn't read plugins/ at all.
 ARG PLUGIN_SET=batteries
 
@@ -13,8 +13,8 @@ FROM node:22-slim AS plugins-batteries
 COPY packages/plugin-api /packages/plugin-api
 COPY scripts/install-plugin-set.mjs /scripts/
 COPY plugins /plugins
-COPY openterminal.batteries.json /out/openterminal.config.json
-RUN node /scripts/install-plugin-set.mjs /out/openterminal.config.json /plugins /out/app/node_modules
+COPY eldorado.batteries.json /out/eldorado.config.json
+RUN node /scripts/install-plugin-set.mjs /out/eldorado.config.json /plugins /out/app/node_modules
 
 FROM plugins-${PLUGIN_SET} AS plugin-set
 
@@ -52,7 +52,7 @@ COPY --from=build /app/server/dist ./dist
 # Read by dist/buildInfo.js and served at GET /api/version.
 COPY --from=build-info /build-info.json ./build-info.json
 # The plugin set chosen above: nothing in the stock image, so the loader finds no
-# /openterminal.config.json and loads no plugins. For other plugins, see "Plugins" in the README.
+# /eldorado.config.json and loads no plugins. For other plugins, see "Plugins" in the README.
 COPY --from=plugin-set /out/ /
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

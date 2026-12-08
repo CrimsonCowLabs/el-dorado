@@ -13,14 +13,14 @@ import { marketDataSourceRegistry } from "./marketDataSources.js";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /**
- * The repo-root openterminal.config.json, the same file the web app's build reads.
+ * The repo-root eldorado.config.json, the same file the web app's build reads.
  * src/plugins (or dist/plugins once compiled) sits three levels below the repo root. In the
- * Docker image that resolves to /openterminal.config.json, which doesn't exist unless the
- * image copies one there, so a stock image runs with no plugins. OPENTERMINAL_CONFIG
+ * Docker image that resolves to /eldorado.config.json, which doesn't exist unless the
+ * image copies one there, so a stock image runs with no plugins. ELDORADO_CONFIG
  * overrides the path; set but empty, it keeps the default.
  */
 export function pluginsConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  return envString("OPENTERMINAL_CONFIG", env) ?? join(here, "..", "..", "..", "openterminal.config.json");
+  return envString("ELDORADO_CONFIG", env) ?? join(here, "..", "..", "..", "eldorado.config.json");
 }
 
 /** Loads every configured plugin's server entry. Must run after the built-in AI tools are registered. */

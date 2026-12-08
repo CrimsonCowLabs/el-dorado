@@ -52,9 +52,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setSettingsStore(null);
   sqlite.close();
-  delete process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED;
+  delete process.env.ELDORADO_PLUGIN_EXAMPLE_ENABLED;
   for (const name of Object.keys(process.env)) {
-    if (name.startsWith("OPENTERMINAL_PLUGIN_")) delete process.env[name];
+    if (name.startsWith("ELDORADO_PLUGIN_")) delete process.env[name];
   }
 });
 
@@ -114,7 +114,7 @@ describe("GET /api/settings/plugins", () => {
 
   it("reports one switched by environment as not editable", async () => {
     appWith([EXAMPLE]);
-    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED = "false";
+    process.env.ELDORADO_PLUGIN_EXAMPLE_ENABLED = "false";
     expect((await call("/api/settings/plugins")).body.plugins[0]).toMatchObject({ enabled: false, source: "env", editable: false });
   });
 });
@@ -150,7 +150,7 @@ describe("PUT /api/settings/plugins", () => {
 
   it("refuses to switch a plugin set by environment", async () => {
     appWith([EXAMPLE]);
-    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED = "true";
+    process.env.ELDORADO_PLUGIN_EXAMPLE_ENABLED = "true";
     const res = await call("/api/settings/plugins", "PUT", { example: { enabled: false } });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/set|environment/);
@@ -245,8 +245,8 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   it("shows one set by environment as such, winning over the stored value, and refuses to write it", async () => {
     appWith([ALL_TYPES]);
     await call("/api/settings/plugins", "PUT", { all: { name: "stored name", token: "stored-token-0000" } });
-    process.env.OPENTERMINAL_PLUGIN_ALL_NAME = "env name";
-    process.env.OPENTERMINAL_PLUGIN_ALL_TOKEN = "env-token-secret-4321";
+    process.env.ELDORADO_PLUGIN_ALL_NAME = "env name";
+    process.env.ELDORADO_PLUGIN_ALL_TOKEN = "env-token-secret-4321";
     const read = await call("/api/settings/plugins");
     expect(settingsOf(read.body, "all")[0]).toMatchObject({ value: "env name", source: "env", editable: false });
     expect(settingsOf(read.body, "all")[1]).toMatchObject({ set: true, last4: "4321", source: "env", editable: false });
@@ -262,7 +262,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
     const res = await call("/api/settings/plugins", "PUT", { all: { name: "for all" }, other: { name: "for other" } });
     expect(settingsOf(res.body, "all")[0].value).toBe("for all");
     expect(settingsOf(res.body, "other")[0].value).toBe("for other");
-    process.env.OPENTERMINAL_PLUGIN_OTHER_NAME = "env for other";
+    process.env.ELDORADO_PLUGIN_OTHER_NAME = "env for other";
     const read = await call("/api/settings/plugins");
     expect(settingsOf(read.body, "all")[0]).toMatchObject({ value: "for all", source: "stored" });
     expect(settingsOf(read.body, "other")[0]).toMatchObject({ value: "env for other", source: "env" });
@@ -381,7 +381,7 @@ describe("the example plugin's Proverb topic Setting", () => {
     expect((await call("/api/settings/plugins", "PUT", { example: { topic: "patience" } })).status).toBe(200);
     expect(await proverbTopic()).toBe("patience");
 
-    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_TOPIC = "risk";
+    process.env.ELDORADO_PLUGIN_EXAMPLE_TOPIC = "risk";
     expect(await proverbTopic()).toBe("risk");
     expect((await call("/api/settings/plugins")).body.plugins[0].settings[0]).toMatchObject({
       value: "risk",

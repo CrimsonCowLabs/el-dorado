@@ -204,7 +204,7 @@ function assertNoToolClash(registry: AiToolRegistry, tools: AiTool[]): void {
 /**
  * Throws if one of a plugin's Settings would be overridden by the same env var as another
  * plugin's Setting or on/off switch (ids and keys map to env vars with `-` and `_` alike, so
- * plugin "a-b" key "c" and plugin "a" key "b_c" both read OPENTERMINAL_PLUGIN_A_B_C).
+ * plugin "a-b" key "c" and plugin "a" key "b_c" both read ELDORADO_PLUGIN_A_B_C).
  */
 function assertNoEnvVarClash(envVarOwners: ReadonlyMap<string, string>, id: string, settings: PluginSetting[]): void {
   for (const { key } of settings) {

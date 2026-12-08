@@ -1,5 +1,5 @@
 // The hosted-API proxy client ADR-0008 promises every plugin's server routes: it attaches
-// the License Key (the OPENTERMINAL_LICENSE_KEY Setting: env, else the key saved on the
+// the License Key (the ELDORADO_LICENSE_KEY Setting: env, else the key saved on the
 // Plugins page, per ADR-0010) as a bearer token to calls against the plugin's own hosted base
 // URL, caches successful responses briefly, purges that plugin's whole cache immediately on
 // a 401/403 (a lapsed subscription must lose access right away, never serve stale premium
@@ -38,7 +38,7 @@ const DEPRECATION_HEADER = "deprecation";
  * every call, never once at module scope or when a client is built, so a key saved, replaced
  * or cleared in Settings applies to the very next call with no restart (ADR-0010, #179). */
 function readLicenseKey(): string | null {
-  return getSetting("OPENTERMINAL_LICENSE_KEY") || null;
+  return getSetting("ELDORADO_LICENSE_KEY") || null;
 }
 
 /** A short one-way fingerprint of the License Key, never the key itself, that scopes cache

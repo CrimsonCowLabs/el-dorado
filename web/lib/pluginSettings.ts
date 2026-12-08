@@ -38,7 +38,7 @@ export type PluginView = {
   /** Its package `description`, its pane's intro on the Plugins page (#253); "" when it has none. */
   description: string;
   enabled: boolean;
-  /** Where `enabled` comes from; `default` is its entry in openterminal.config.json. */
+  /** Where `enabled` comes from; `default` is its entry in eldorado.config.json. */
   source: SettingSource;
   /** False when set by environment: shown as such, and the switch is disabled. */
   editable: boolean;

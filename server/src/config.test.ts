@@ -118,7 +118,7 @@ describe("listSettings", () => {
     expect(byName.LLM_PROVIDER).toMatchObject({ value: "anthropic", source: "default" });
     expect(all.map((s) => s.name)).toEqual(
       expect.arrayContaining([
-        "OPENTERMINAL_LICENSE_KEY",
+        "ELDORADO_LICENSE_KEY",
         "ANTHROPIC_BASE_URL",
         "OLLAMA_VISION_MODEL",
         "FALLBACK_LLM_PROVIDER",
@@ -189,22 +189,31 @@ describe("plugin enabled Setting (plugin.<id>.enabled)", () => {
     expect(resolvePluginEnabled("two", true)).toEqual({ enabled: true, source: "default" });
   });
 
-  it("OPENTERMINAL_PLUGIN_<ID>_ENABLED wins over a stored value, like any Setting's env var", () => {
+  it("ELDORADO_PLUGIN_<ID>_ENABLED wins over a stored value, like any Setting's env var", () => {
     setPluginEnabled("my-plugin", true);
-    process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "false";
+    process.env.ELDORADO_PLUGIN_MY_PLUGIN_ENABLED = "false";
     expect(resolvePluginEnabled("my-plugin", true)).toEqual({ enabled: false, source: "env" });
-    process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "1";
+    process.env.ELDORADO_PLUGIN_MY_PLUGIN_ENABLED = "1";
     expect(resolvePluginEnabled("my-plugin", false)).toEqual({ enabled: true, source: "env" });
   });
 
+  it("ignores the old OPENTERMINAL_PLUGIN_<ID>_ENABLED name (ADR-0015, no fallback)", () => {
+    process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "false";
+    try {
+      expect(resolvePluginEnabled("my-plugin", true)).toEqual({ enabled: true, source: "default" });
+    } finally {
+      delete process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED;
+    }
+  });
+
   it("ignores an env value that isn't a yes or no", () => {
-    process.env.OPENTERMINAL_PLUGIN_EXAMPLE_ENABLED = "maybe";
+    process.env.ELDORADO_PLUGIN_EXAMPLE_ENABLED = "maybe";
     expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
   });
 
   it("names a Plugin Setting's store key and env var the way Plugin Settings will (#177)", () => {
     expect(pluginSettingName("my-plugin", "enabled")).toBe("plugin.my-plugin.enabled");
-    expect(pluginSettingEnvVar("my-plugin", "apiRegion")).toBe("OPENTERMINAL_PLUGIN_MY_PLUGIN_APIREGION");
+    expect(pluginSettingEnvVar("my-plugin", "apiRegion")).toBe("ELDORADO_PLUGIN_MY_PLUGIN_APIREGION");
   });
 
   it("can't be changed without a Settings store", () => {

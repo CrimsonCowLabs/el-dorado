@@ -102,7 +102,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   }
 }
 
-const saveLicenseKey = (value: string | null) => call("/api/settings", "PUT", { OPENTERMINAL_LICENSE_KEY: value });
+const saveLicenseKey = (value: string | null) => call("/api/settings", "PUT", { ELDORADO_LICENSE_KEY: value });
 // Each test asks for its own topic, so it gets its own cache entry rather than one an
 // earlier test's successful call left in the plugin's (module-wide) hosted-API cache.
 const proverb = (topic: string) => call(`/api/plugins/example/proverb?topic=${topic}`);
@@ -125,7 +125,7 @@ function chatCallingTheProverbTool() {
 }
 
 const licenseKeyView = async () =>
-  (await call("/api/settings")).body.settings.find((s: { name: string }) => s.name === "OPENTERMINAL_LICENSE_KEY");
+  (await call("/api/settings")).body.settings.find((s: { name: string }) => s.name === "ELDORADO_LICENSE_KEY");
 
 describe("the License Key saved in Settings", () => {
   it("is sent as the bearer token on the next proxied hosted-API call, with no restart", async () => {
@@ -141,7 +141,7 @@ describe("the License Key saved in Settings", () => {
   it("is shown only as set, with its last 4 characters, and as editable", async () => {
     await saveLicenseKey(DEMO_HOSTED_TOKEN);
     expect(await licenseKeyView()).toEqual({
-      name: "OPENTERMINAL_LICENSE_KEY",
+      name: "ELDORADO_LICENSE_KEY",
       tier: "plugins",
       source: "stored",
       editable: true,
@@ -162,7 +162,7 @@ describe("the License Key saved in Settings", () => {
   });
 
   it("set by environment, shows as such, can't be changed, and is the key that's sent", async () => {
-    process.env.OPENTERMINAL_LICENSE_KEY = DEMO_HOSTED_TOKEN;
+    process.env.ELDORADO_LICENSE_KEY = DEMO_HOSTED_TOKEN;
     expect(await licenseKeyView()).toMatchObject({ source: "env", editable: false, set: true });
 
     const refused = await saveLicenseKey(OTHER_KEY);
@@ -171,7 +171,7 @@ describe("the License Key saved in Settings", () => {
     expect((await proverb("patience")).body).toMatchObject({ status: "ok" });
 
     // Even with a different key stored underneath, the env value is the one sent.
-    sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run("OPENTERMINAL_LICENSE_KEY", OTHER_KEY);
+    sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run("ELDORADO_LICENSE_KEY", OTHER_KEY);
     expect((await proverb("crowd")).body).toMatchObject({ status: "ok" });
   });
 
@@ -203,7 +203,7 @@ describe("the License Key saved in Settings", () => {
     await record(saveLicenseKey(OTHER_KEY));
     await record(proverb("risk"));
     await record(saveLicenseKey(null));
-    process.env.OPENTERMINAL_LICENSE_KEY = DEMO_HOSTED_TOKEN;
+    process.env.ELDORADO_LICENSE_KEY = DEMO_HOSTED_TOKEN;
     await record(call("/api/settings"));
     await record(saveLicenseKey(OTHER_KEY));
     // A chat with a plugin Tool Call writes Audit Log Entries while the key is set.

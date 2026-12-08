@@ -109,7 +109,7 @@ export type HostedApiResult<T> =
 
 /**
  * A core-provided client for calling this plugin's own hosted API (ADR-0008, #146): attaches
- * `OPENTERMINAL_LICENSE_KEY` as a bearer token (read on the server, never sent to or exposed
+ * `ELDORADO_LICENSE_KEY` as a bearer token (read on the server, never sent to or exposed
  * in the browser), caches a successful response for a few hours, and purges this plugin's
  * whole cache the moment the hosted API answers 401 or 403, so a lapsed subscription loses
  * access immediately instead of serving stale premium data. Contains no licensing or
@@ -143,7 +143,7 @@ export type PluginSettingOption = string | { value: string; label: string };
 /**
  * A Plugin Setting a server entry declares with `registerSetting` (Plugin API 1.1.0, ADR-0010).
  * The Plugins page draws the field itself, under the plugin's heading. Its value is stored
- * as `plugin.<id>.<key>`, and the env var `OPENTERMINAL_PLUGIN_<ID>_<KEY>` (upper-cased, other
+ * as `plugin.<id>.<key>`, and the env var `ELDORADO_PLUGIN_<ID>_<KEY>` (upper-cased, other
  * characters as `_`) overrides it: env, then the stored value, then `default`.
  */
 export interface PluginSettingDefinition {
