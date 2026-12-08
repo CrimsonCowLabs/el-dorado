@@ -30,7 +30,9 @@ import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } fr
  * of their own: 1D and 5D read 5-minute bars (5D aggregated into 15-minute
  * ones on read) and 1M reads 1-hour bars, refreshed incrementally by range
  * and only ever from a true intraday source. Crypto and VIX still go
- * straight to their providers. The intraday series hold every Market Session
+ * straight to their providers, as does every window when no store is
+ * attached; with warmup bars asked for, they fetch a longer range (#228).
+ * The intraday series hold every Market Session
  * a source has (#215): each bar's session is derived from its time on read,
  * and the intraday windows show `core` only unless all sessions are asked for.
  */
@@ -75,14 +77,25 @@ export type Sessions = MarketDataBarSessions;
 /** What an equity source can be asked for: a Chart Window, a daily range or an intraday range. */
 export type CandleRequest = ChartWindow | DailyRange | IntradayRange;
 
-/** One upstream fetch of a symbol's candles for a Chart Window. */
-export type CandleSource = (symbol: string, window: ChartWindow) => Promise<Candle[]>;
+/**
+ * A request for up to `bars` bars at a Chart Window's Bar Interval, all
+ * starting before `before` (UTC epoch seconds): the warmup bars before a
+ * window that a provider serves by count, as Binance and FRED's VIX do (#228).
+ */
+export type BarsBefore = { window: ChartWindow; before: number; bars: number };
+
+/** One upstream fetch of a symbol's candles for a Chart Window, or for the bars before one. */
+export type CandleSource = (symbol: string, request: ChartWindow | BarsBefore) => Promise<Candle[]>;
 
 /** One upstream fetch of an equity's candles for a Chart Window or a daily range. */
 export type EquityCandleSource = (symbol: string, request: CandleRequest) => Promise<Candle[]>;
 
 export function isDailyRange(request: CandleRequest): request is DailyRange {
   return typeof request === "object" && request !== null && "dailyFrom" in request;
+}
+
+export function isBarsBefore(request: ChartWindow | BarsBefore): request is BarsBefore {
+  return typeof request === "object" && request !== null && "before" in request;
 }
 
 export function isIntradayRange(request: CandleRequest): request is IntradayRange {
@@ -163,7 +176,9 @@ export type PriceHistoryService = {
    * 1Y), 5Y (weekly bars, #225), 1M (1h bars in `sessions`, #226), 1D and
    * 5D (5m and 15m bars in `sessions`, #227) have warmup bars; MAX already
    * holds all the history there is, and any other window serves itself
-   * alone.
+   * alone. Crypto, VIX and windows served with no store attached (#228) have
+   * them too, fetched as a longer range from their sources; one that can't
+   * serve it serves the window alone, its first bar marked.
    */
   getHistoryWithFreshness(
     symbol: string,
@@ -229,13 +244,16 @@ const VIX_RANGE_N: Record<string, number> = {
   MAX: 20_000,
 };
 
-async function vixHistory(rangeKey: string): Promise<Candle[]> {
-  const n = VIX_RANGE_N[rangeKey] ?? 130;
+/** A VIX Chart Window: its latest daily closes. For the bars before one
+ * (#228), the closes before `before`: FRED serves the whole series either way. */
+async function vixHistory(request: ChartWindow | BarsBefore): Promise<Candle[]> {
+  const n = isBarsBefore(request) ? Number.MAX_SAFE_INTEGER : VIX_RANGE_N[request] ?? 130;
   const points = await fred.series("VIXCLS", n);
-  return points.map((p) => {
+  const candles = points.map((p) => {
     const time = Math.floor(new Date(p.date + "T00:00:00Z").getTime() / 1000);
     return { time, open: p.value, high: p.value, low: p.value, close: p.value, volume: 0 };
   });
+  return isBarsBefore(request) ? candles.filter((c) => c.time < request.before).slice(-request.bars) : candles;
 }
 
 export function yahooRange(rangeKey: string): { range: string; interval: string } {
@@ -355,11 +373,19 @@ function dailyWarmupDays(bars: number): number {
  * (#226), 1D's 5m and 5D's 15m bars (#227). With EXT on, every session's
  * bars count, so the same reach holds more than enough. */
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
+  if (!hasWarmupBars(window)) return null;
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
   if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
   const intraday = INTRADAY_STORE_WINDOWS[window];
   if (intraday) return from - dailyWarmupDays(Math.ceil(warmup / intraday.coreBarsPerDay)) * DAY_SECONDS;
   return null;
+}
+
+/** Whether a Chart Window is served with warmup bars when they are asked
+ * for: every window but MAX, which already holds all the history there is
+ * (and a window key the service doesn't know, which serves itself alone). */
+function hasWarmupBars(window: ChartWindow): boolean {
+  return isDailyStoreWindow(window) || AGGREGATED_STORE_WINDOWS[window] === "1wk" || isIntradayStoreWindow(window);
 }
 
 /** How far back the first fetch of a symbol's daily series reaches: the
@@ -633,6 +659,92 @@ export function isIntradayStoreWindow(window: ChartWindow): boolean {
   return Object.hasOwn(INTRADAY_STORE_WINDOWS, window);
 }
 
+/** The Bar Interval, in seconds, each Chart Window with warmup bars is shown
+ * at when it is shaped like a stored window: 1D at 5m, 5D at 15m, 1M at 1h,
+ * 6M/YTD/1Y daily and 5Y weekly. */
+const SHOWN_BAR_SECONDS: Record<string, number> = {
+  "1D": 300,
+  "5D": 900,
+  "1M": 3600,
+  "6M": DAY_SECONDS,
+  YTD: DAY_SECONDS,
+  "1Y": DAY_SECONDS,
+  "5Y": WEEK_SECONDS,
+};
+
+/** warmupReadFrom() for crypto, which trades around the clock (#228): every
+ * Bar Interval it is shown at is filled all day, every day, so `warmup` bars
+ * are just `warmup` intervals back. One interval more covers a partial first
+ * period (a 15m quarter), which the cut then drops. */
+function aroundTheClockReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
+  const seconds = SHOWN_BAR_SECONDS[window];
+  return hasWarmupBars(window) && seconds !== undefined ? from - (warmup + 1) * seconds : null;
+}
+
+/** How a symbol's bars fall into days, for a window shaped like a stored one
+ * but served straight from its sources (#228): `lastDays` takes a window's
+ * days, `everyDay` shapes the bars before them into warmup bars, and
+ * `readFrom` is how far back to ask for `warmup` bars before the window. */
+type DayCounting = {
+  lastDays: LastDays;
+  everyDay: LastDays;
+  readFrom: (window: ChartWindow, from: number, warmup: number) => number | null;
+};
+
+/** US equities (and VIX): trading days, as the stored windows count them. */
+const TRADING_DAYS: DayCounting = { lastDays: lastTradingDays, everyDay: everyTradingDay, readFrom: warmupReadFrom };
+
+/** Crypto: no trading days, every bar counts. */
+const AROUND_THE_CLOCK: DayCounting = {
+  lastDays: aroundTheClock,
+  everyDay: aroundTheClock,
+  readFrom: aroundTheClockReadFrom,
+};
+
+/** Candles for a Chart Window and, when it has warmup bars, the time of its first bar. */
+type WindowBars = { candles: Candle[]; windowStart?: number };
+
+/** An intraday window's bars (oldest first, read from far enough back),
+ * shaped from `start` exactly as without warmup, kept to the bars in
+ * `sessions`. With `warmup`, the bars before the window's first one are
+ * shaped the same way (5D's into 15m bars on the same clock quarters), up to
+ * `warmup` of them lead it, and `windowStart` marks its first bar. */
+function shapeIntradayWindow(
+  spec: IntradayWindowSpec,
+  bars: PriceBar[],
+  start: number,
+  sessions: Sessions,
+  warmup: number,
+  days: DayCounting
+): WindowBars {
+  const candles = spec.shape(inSessions(bars.filter((b) => b.time >= start), sessions), days.lastDays);
+  if (warmup === 0 || candles.length === 0) return { candles };
+  const windowStart = candles[0].time;
+  const before = spec.shape(inSessions(bars.filter((b) => b.time < windowStart), sessions), days.everyDay);
+  return { candles: [...before.slice(-warmup), ...candles], windowStart };
+}
+
+/** A daily or 5Y window's candles shaped as the store shapes them: keyed to
+ * UTC midnight, one bar a day, from `readFrom` on (the window's start `from`
+ * without warmup), and aggregated into weekly bars for 5Y. With `readFrom`,
+ * cut to `warmup` bars before the window (#228). */
+function shapeDailyWindow(
+  window: ChartWindow,
+  candles: Candle[],
+  from: number,
+  readFrom: number | null,
+  warmup: number
+): WindowBars {
+  const byTime = new Map<number, PriceBar>();
+  for (const b of candles.map(toDailyBar)) if (b.time >= (readFrom ?? from)) byTime.set(b.time, b);
+  const daily = [...byTime.values()].sort((a, b) => a.time - b.time);
+  const aggregate = AGGREGATED_STORE_WINDOWS[window];
+  const shaped = aggregate ? aggregateBars(daily, aggregate) : daily;
+  if (readFrom === null) return { candles: shaped };
+  const cut = sliceWithWarmup(shaped, from, warmup);
+  return cut.windowStart === null ? { candles: cut.candles } : { candles: cut.candles, windowStart: cut.windowStart };
+}
+
 /** Where an interval's stored series may be pruned up to: the earliest bar
  * any window that reads it may read, its warmup bars included (for 5m, 5D's
  * warmup reach, #227; for 1h, 1M's, #226). Nothing older is read. */
@@ -708,8 +820,11 @@ const liveSources: PriceHistorySources = {
       : isDailyRange(req)
       ? finnhub.dailyHistory(symbol, req.dailyFrom)
       : finnhub.history(symbol, req),
-  binance: (symbol, window) => binance.history(symbol, window),
-  vix: (_symbol, window) => vixHistory(window),
+  binance: (symbol, request) =>
+    isBarsBefore(request)
+      ? binance.history(symbol, request.window, { before: request.before, bars: request.bars })
+      : binance.history(symbol, request),
+  vix: (_symbol, request) => vixHistory(request),
   appendTodaysBar: (symbol, candles) => appendTodaysBar(symbol, candles),
 };
 
@@ -759,55 +874,162 @@ export function createPriceHistoryService(
     });
   }
 
-  /** A Chart Window not read from the store (no store attached, crypto, VIX)
-   * from the plugins' Price Bar sources: asked for the window's range at its
-   * stored Bar Interval and shaped as the store would shape it, with crypto's
-   * 1D and 5D taking every bar rather than equities' trading days, and an
-   * intraday window keeping its bars in `sessions` only (crypto passes `all`).
-   * Falls back to `builtIn` when no plugin serves it, or for a window with no
-   * such range. */
+  /** How to ask for a Chart Window not read from the store (no store
+   * attached, crypto, VIX) by range, at its stored Bar Interval, and shape
+   * the answer as the store would shape it: `days` says how its bars fall
+   * into days (crypto's 1D and 5D take every bar rather than equities'
+   * trading days), and an intraday window keeps its bars in `sessions` only
+   * (crypto passes `all`). With `warmup` (#228), the range reaches back far
+   * enough for that many bars before the window, which `warmed` says, and
+   * the shaped answer marks the window's first bar. Null for a window with
+   * no such range. */
+  function windowPlan(
+    symbol: string,
+    window: ChartWindow,
+    days: DayCounting,
+    sessions: Sessions,
+    warmup: number
+  ): { request: MarketDataBarsRequest; warmed: boolean; shape: (candles: Candle[]) => WindowBars } | null {
+    if (isIntradayStoreWindow(window)) {
+      const spec = INTRADAY_STORE_WINDOWS[window];
+      const start = spec.start(now());
+      const readFrom = warmup > 0 ? days.readFrom(window, start, warmup) : null;
+      const from = readFrom ?? start;
+      return {
+        request: { symbol, interval: spec.interval, from },
+        warmed: readFrom !== null,
+        shape: (candles) => {
+          const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
+          if (looksDaily(bars)) throw new Error(`daily bars for the ${window} window`);
+          return shapeIntradayWindow(spec, bars, start, sessions, readFrom === null ? 0 : warmup, days);
+        },
+      };
+    }
+    if (isStoreWindow(window)) {
+      const from = storeWindowStart(window, now());
+      const readFrom = warmup > 0 ? days.readFrom(window, from, warmup) : null;
+      return {
+        request: { symbol, interval: "1d", from: readFrom ?? from },
+        warmed: readFrom !== null,
+        shape: (candles) => shapeDailyWindow(window, candles, from, readFrom, warmup),
+      };
+    }
+    return null;
+  }
+
+  /** A Chart Window not read from the store, from the plugins' Price Bar
+   * sources: asked for the window's range (windowPlan()) and shaped as the
+   * store would shape it. Falls back to `builtIn` when no plugin serves it,
+   * or for a window with no such range. */
   async function pluginsFirst(
     symbol: string,
     window: ChartWindow,
-    builtIn: () => Promise<Candle[]>,
-    lastDays: LastDays = lastTradingDays,
-    sessions: Sessions = "core"
-  ): Promise<Candle[]> {
-    const spec = isIntradayStoreWindow(window) ? INTRADAY_STORE_WINDOWS[window] : undefined;
-    const plan: { request: MarketDataBarsRequest; shape: (candles: Candle[]) => PriceBar[] } | null = spec
-      ? (() => {
-          const from = spec.start(now());
-          return {
-            request: { symbol, interval: spec.interval, from },
-            shape: (candles) => {
-              const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
-              if (looksDaily(bars)) throw new Error(`daily bars for the ${window} window`);
-              return spec.shape(inSessions(bars, sessions), lastDays);
-            },
-          };
-        })()
-      : isStoreWindow(window)
-      ? (() => {
-          const from = storeWindowStart(window, now());
-          const aggregate = AGGREGATED_STORE_WINDOWS[window];
-          return {
-            request: { symbol, interval: "1d", from },
-            shape: (candles) => {
-              const daily = candles.map(toDailyBar).filter((b) => b.time >= from);
-              return aggregate ? aggregateBars(daily, aggregate) : daily;
-            },
-          };
-        })()
-      : null;
-    const attempts = plan ? pluginAttempts(plan.request, spec ? sessions : "core") : [];
+    builtIn: () => Promise<WindowBars>,
+    days: DayCounting,
+    sessions: Sessions
+  ): Promise<WindowBars> {
+    const plan = windowPlan(symbol, window, days, sessions, 0);
+    const attempts = plan ? pluginAttempts(plan.request, plan.request.interval === "1d" ? "core" : sessions) : [];
     if (!plan || attempts.length === 0) return builtIn();
     try {
       return await withFallback(
-        attempts.map(([name, fetch]): [string, () => Promise<Candle[]>] => [name, async () => plan.shape(await fetch())])
+        attempts.map(([name, fetch]): [string, () => Promise<WindowBars>] => [name, async () => plan.shape(await fetch())])
       );
     } catch {
       return builtIn();
     }
+  }
+
+  /**
+   * A Chart Window not read from the store (no store attached, crypto, VIX).
+   * With `warmup` asked for (#228), the window's range is first asked for
+   * reaching back far enough for that many bars before it: of the plugins'
+   * Price Bar sources, then of `byRange`'s built-in sources (the equity
+   * providers, which serve a range), and shaped and cut as the store-served
+   * windows are, marking the window's first bar. When none of them can serve
+   * that longer range, or for a window without warmup bars, the window is
+   * served as it is without warmup: pluginsFirst(), then `builtIn` (which for
+   * crypto and VIX fetches its warmup bars itself).
+   */
+  async function notStored(
+    symbol: string,
+    window: ChartWindow,
+    days: DayCounting,
+    sessions: Sessions,
+    warmup: number,
+    builtIn: () => Promise<WindowBars>,
+    byRange: (request: MarketDataBarsRequest) => Array<[string, () => Promise<Candle[]>]> = () => []
+  ): Promise<WindowBars> {
+    const plan = warmup > 0 ? windowPlan(symbol, window, days, sessions, warmup) : null;
+    if (plan?.warmed) {
+      const attempts: Array<[string, () => Promise<Candle[]>]> = [
+        ...pluginAttempts(plan.request, plan.request.interval === "1d" ? "core" : sessions).map(
+          ([name, fetch]): [string, () => Promise<Candle[]>] => [name, fetch]
+        ),
+        ...byRange(plan.request),
+      ];
+      if (attempts.length > 0) {
+        try {
+          return await withFallback(
+            attempts.map(([name, fetch]): [string, () => Promise<WindowBars>] => [
+              name,
+              async () => {
+                const shaped = plan.shape(await fetch());
+                if (shaped.windowStart === undefined) throw new Error(`no bars in the ${window} window`);
+                return shaped;
+              },
+            ])
+          );
+        } catch {
+          // Served below as without warmup.
+        }
+      }
+    }
+    return pluginsFirst(symbol, window, builtIn, days, sessions);
+  }
+
+  /** A window a provider serves by count (crypto through Binance, VIX
+   * through FRED), with up to `warmup` bars before its first one fetched
+   * from the same source at the same Bar Interval (#228), and that first
+   * bar marked. If those can't be fetched, the window is served alone. */
+  async function withBarsBefore(
+    source: CandleSource,
+    symbol: string,
+    window: ChartWindow,
+    warmup: number
+  ): Promise<WindowBars> {
+    const candles = await source(symbol, window);
+    if (warmup === 0 || !hasWarmupBars(window) || candles.length === 0) return { candles };
+    const windowStart = candles[0].time;
+    try {
+      const before = await source(symbol, { window, before: windowStart, bars: warmup });
+      return { candles: [...before.filter((c) => c.time < windowStart).slice(-warmup), ...candles], windowStart };
+    } catch (err) {
+      console.warn(
+        `[price-history] warmup bars for ${symbol} ${window} failed, serving the window alone:`,
+        err instanceof Error ? err.message : err
+      );
+      return { candles };
+    }
+  }
+
+  /** The built-in equity sources that serve a range, for a no-store window's
+   * warmup (#228): the daily range providers for 1d bars, Nasdaq's answer
+   * patched with today's bar as its window is; the true intraday sources for
+   * 5m and 1h bars. */
+  function equityRangeAttempts(symbol: string, request: MarketDataBarsRequest): Array<[string, () => Promise<Candle[]>]> {
+    if (request.interval === "1d") {
+      const range: DailyRange = { dailyFrom: request.from };
+      return DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [
+        name,
+        async () => {
+          const candles = await sources[name](symbol, range);
+          return name === "nasdaq" ? sources.appendTodaysBar(symbol, candles) : candles;
+        },
+      ]);
+    }
+    const range: IntradayRange = { interval: request.interval, from: request.from };
+    return INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [name, () => sources[name](symbol, range)]);
   }
 
   function equityProviders(symbol: string, window: ChartWindow): Array<[string, () => Promise<Candle[]>]> {
@@ -1173,13 +1395,10 @@ export function createPriceHistoryService(
     const fetched = intradayPlan(symbol, store, spec.interval, from)
       ? await fetchIntradaySeries(symbol, store, spec.interval, from)
       : [];
-    const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => {
-      const candles = spec.shape(inSessions(bars.filter((b) => b.time >= start), sessions), lastTradingDays);
-      if (readFrom === null || candles.length === 0) return { candles, ...freshness };
-      const windowStart = candles[0].time;
-      const before = spec.shape(inSessions(bars.filter((b) => b.time < windowStart), sessions), everyTradingDay);
-      return { candles: [...before.slice(-warmup), ...candles], ...freshness, windowStart };
-    };
+    const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => ({
+      ...shapeIntradayWindow(spec, bars, start, sessions, readFrom === null ? 0 : warmup, TRADING_DAYS),
+      ...freshness,
+    });
     const stored = store.getBars(symbol, spec.interval, from, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
       const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
@@ -1201,9 +1420,9 @@ export function createPriceHistoryService(
   }
 
   /** Candles loaded straight from a provider: fetched just now, so fresh. */
-  const loadedNow = async (candles: Promise<Candle[]>): Promise<HistoryResult> => {
+  const loadedNow = async (bars: Promise<WindowBars>): Promise<HistoryResult> => {
     const asOf = now().getTime();
-    return { candles: await candles, asOf, stale: false };
+    return { ...(await bars), asOf, stale: false };
   };
 
   async function getHistoryWithFreshness(
@@ -1240,15 +1459,18 @@ export function createPriceHistoryService(
     const value = await cached<HistoryResult | Candle[]>(key, ttl, () => {
       if (binance.CRYPTO_SYMBOLS.has(symbol)) {
         // Crypto trades around the clock: it has no Market Sessions to keep to.
-        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window), aroundTheClock, "all"));
+        const builtIn = () => withBarsBefore(sources.binance, symbol, window, warmup);
+        return loadedNow(notStored(symbol, window, AROUND_THE_CLOCK, "all", warmup, builtIn));
       }
       if (isVix(symbol)) {
-        return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window), lastTradingDays, shown));
+        const builtIn = () => withBarsBefore(sources.vix, symbol, window, warmup);
+        return loadedNow(notStored(symbol, window, TRADING_DAYS, shown, warmup, builtIn));
       }
       if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store, warmup);
       if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store, shown, warmup);
+      const builtIn = async () => ({ candles: await withFallback(equityProviders(symbol, window)) });
       return loadedNow(
-        pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window)), lastTradingDays, shown)
+        notStored(symbol, window, TRADING_DAYS, shown, warmup, builtIn, (request) => equityRangeAttempts(symbol, request))
       );
     });
     // A value cached (and persisted) before #162 is a bare candle array.

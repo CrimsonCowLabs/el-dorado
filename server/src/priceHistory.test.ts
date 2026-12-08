@@ -2160,3 +2160,236 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     expect(result.candles[0].time).toBe(at("2026-11-24T14:30:00Z"));
   });
 });
+
+// ---- warmup bars on the paths that don't read the store: crypto, VIX, no store (#228) ----
+
+describe("price-history service: warmup bars for crypto, VIX and store-less windows (#228)", () => {
+  /** `n` bars `step` seconds apart, the last one starting `step` before `end`. */
+  const spaced = (n: number, step: number, end: number): Candle[] =>
+    Array.from({ length: n }, (_, i) => end - (n - i) * step).map((t) => ({
+      time: t,
+      open: 1,
+      high: 2,
+      low: 0.5,
+      close: 1.5,
+      volume: 1,
+    }));
+  const WINDOW_END = 1_800_000_000;
+  const windowIndex = (result: { candles: Candle[]; windowStart?: number }) =>
+    result.candles.findIndex((c) => c.time === result.windowStart);
+
+  /** A count-based source (Binance, FRED's VIX): the latest `n` bars for a window, and up
+   * to `bars` bars before `before` for its warmup, from `history` bars `step` apart. */
+  const byCount =
+    (n: number, step: number, history = 1000): PriceHistorySources["binance"] =>
+    async (_symbol, request) => {
+      const all = spaced(history, step, WINDOW_END);
+      if (typeof request === "string") return all.slice(-n);
+      return all.filter((c) => c.time < request.before).slice(-request.bars);
+    };
+
+  describe("crypto through Binance", () => {
+    it("serves a window with 200 bars before its first one, at the window's Bar Interval", async () => {
+      const { sources: s } = sources({ binance: byCount(288, 300) });
+      cacheDeletePrefix("history:SOL:");
+      const service = createPriceHistoryService(s);
+
+      const plain = await service.getHistoryWithFreshness("SOL", "1D");
+      const warmed = await service.getHistoryWithFreshness("SOL", "1D", "core", 200);
+
+      expect(s.binance).toHaveBeenCalledWith("SOL", { window: "1D", before: plain.candles[0].time, bars: 200 });
+      expect(warmed.windowStart).toBe(plain.candles[0].time);
+      expect(windowIndex(warmed)).toBe(200);
+      expect(warmed.candles.slice(200)).toEqual(plain.candles);
+      expect(warmed.candles[0].time).toBe(plain.candles[0].time - 200 * 300);
+      expect(plain.windowStart).toBeUndefined();
+    });
+
+    it("serves the window alone, without an error, when Binance can't serve the bars before it", async () => {
+      const window = byCount(52, 7 * DAY);
+      const { sources: s } = sources({
+        binance: async (symbol, request) => {
+          if (typeof request !== "string") throw new Error("binance klines 400");
+          return window(symbol, request);
+        },
+      });
+      cacheDeletePrefix("history:ADA:");
+
+      const result = await createPriceHistoryService(s).getHistoryWithFreshness("ADA", "5Y", "core", 200);
+
+      expect(result.candles).toHaveLength(52);
+      expect(result.windowStart).toBe(result.candles[0].time);
+    });
+
+    it("serves fewer warmup bars, without an error, when Binance has less history", async () => {
+      const { sources: s } = sources({ binance: byCount(365, DAY, 400) });
+      cacheDeletePrefix("history:DOT:");
+
+      const result = await createPriceHistoryService(s).getHistoryWithFreshness("DOT", "1Y", "core", 200);
+
+      expect(windowIndex(result)).toBe(35);
+      expect(result.candles).toHaveLength(400);
+    });
+
+    it("asks for no bars before MAX, which holds all the history there is", async () => {
+      const { sources: s } = sources({ binance: byCount(100, 30 * DAY) });
+      cacheDeletePrefix("history:LTC:");
+
+      const result = await createPriceHistoryService(s).getHistoryWithFreshness("LTC", "MAX", "core", 200);
+
+      expect(s.binance).toHaveBeenCalledTimes(1);
+      expect(result.windowStart).toBe(result.candles[0].time);
+    });
+  });
+  describe("VIX through FRED", () => {
+    it.each(["1M", "6M", "1Y", "5Y"])("serves %s with 200 daily closes before its first one", async (window) => {
+      const { sources: s } = sources({ vix: byCount(130, DAY, 2000) });
+      cacheDeletePrefix("history:^VIX:");
+      const service = createPriceHistoryService(s);
+
+      const plain = await service.getHistoryWithFreshness("^VIX", window);
+      const warmed = await service.getHistoryWithFreshness("^VIX", window, "core", 200);
+
+      expect(s.vix).toHaveBeenCalledWith("^VIX", { window, before: plain.candles[0].time, bars: 200 });
+      expect(warmed.windowStart).toBe(plain.candles[0].time);
+      expect(windowIndex(warmed)).toBe(200);
+      expect(warmed.candles.slice(200)).toEqual(plain.candles);
+    });
+
+    it("serves the window alone, without an error, when FRED can't serve the closes before it", async () => {
+      const window = byCount(252, DAY);
+      const { sources: s } = sources({
+        vix: async (symbol, request) => {
+          if (typeof request !== "string") throw new Error("fred 503 for VIXCLS");
+          return window(symbol, request);
+        },
+      });
+      cacheDeletePrefix("history:VIX:");
+
+      const result = await createPriceHistoryService(s).getHistoryWithFreshness("VIX", "1Y", "core", 200);
+
+      expect(result.candles).toHaveLength(252);
+      expect(result.windowStart).toBe(result.candles[0].time);
+    });
+  });
+
+  describe("equities with no store attached", () => {
+    const deep = dailySeries("2015-01-01", "2026-12-03");
+    const service = (s: PriceHistorySources, plugins: PriceBarSource[] = []) =>
+      createPriceHistoryService(s, { now: () => NOW, priceBarSources: () => plugins });
+
+    it.each([
+      ["6M", "2026-06-03"],
+      ["YTD", "2026-01-02"],
+      ["1Y", "2025-12-03"],
+    ])("serves %s with 200 daily bars before the window, from one longer range", async (window, first) => {
+      const { sources: s, calls } = sources({ nasdaq: ranged(deep), appendTodaysBar: vi.fn(async (_s, c) => c) });
+      const symbol = `NOSTORE${window}`;
+
+      const result = await service(s).getHistoryWithFreshness(symbol, window, "core", 200);
+
+      expect(calls).toEqual(["nasdaq"]);
+      expect(s.nasdaq).toHaveBeenCalledWith(symbol, { dailyFrom: expect.any(Number) });
+      expect(result.windowStart).toBe(utc(first));
+      expect(windowIndex(result)).toBe(200);
+      expect(result.candles.at(-1)!.time).toBe(utc("2026-12-03"));
+      expect(s.appendTodaysBar).toHaveBeenCalledTimes(1);
+    });
+
+    it("serves 5Y with 200 whole weekly bars before the window", async () => {
+      const { sources: s } = sources({ nasdaq: ranged(deep), appendTodaysBar: vi.fn(async (_s, c) => c) });
+
+      const result = await service(s).getHistoryWithFreshness("NOSTORE5Y", "5Y", "core", 200);
+
+      // 5Y starts on the Monday of the week five years back; its warmup on the Monday 200 weeks before.
+      expect(result.windowStart).toBe(utc("2021-11-29"));
+      expect(windowIndex(result)).toBe(200);
+      expect(result.candles[0].time).toBe(utc("2021-11-29") - 200 * 7 * DAY);
+    });
+
+    it("serves 1D with 200 core 5m bars before its trading day, from the intraday sources", async () => {
+      // Core 5m bars, Mon 2026-11-02 up to Thu 2026-12-03 15:00 UTC (10:00 ET).
+      const core: Candle[] = [];
+      for (let t = utc("2026-11-02"); t < NOW.getTime() / 1000; t += 300) {
+        if (marketSession(new Date(t * 1000)).equity === "core") core.push({ ...bar(t), volume: 1 });
+      }
+      const yahoo: EquityCandleSource = async (_symbol, req) => {
+        if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+        return core.filter((c) => c.time >= req.from);
+      };
+      const { sources: s, calls } = sources({ yahoo });
+
+      const result = await service(s).getHistoryWithFreshness("NOSTORE1D", "1D", "core", 200);
+
+      expect(calls).toEqual(["yahoo"]);
+      // 1D's 4-day start, less 19 calendar days: enough trading days for 200 core 5m bars.
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE1D", { interval: "5m", from: NOW.getTime() / 1000 - 23 * DAY });
+      expect(result.windowStart).toBe(Date.parse("2026-12-03T14:30:00Z") / 1000);
+      expect(windowIndex(result)).toBe(200);
+      expect(result.candles.slice(200)).toHaveLength(6); // 09:30 through 09:55 ET
+    });
+
+    it("serves today's window without warmup, and without an error, when no source serves the longer range", async () => {
+      const window = byCount(126, DAY);
+      // Answers its window, but refuses a range.
+      const yahoo: EquityCandleSource = async (symbol, req) => {
+        if (typeof req !== "string") throw new Error("range not supported");
+        return window(symbol, req);
+      };
+      const { sources: s, calls } = sources({ yahoo });
+
+      const result = await service(s).getHistoryWithFreshness("NOSTOREFALL", "6M", "core", 200);
+
+      expect(calls).toEqual(["nasdaq", "yahoo", "stooq", "finnhub", "nasdaq", "yahoo"]);
+      expect(result.candles).toHaveLength(126);
+      expect(result.windowStart).toBe(result.candles[0].time);
+    });
+
+    it("asks a plugin's Price Bar source first for the same longer range", async () => {
+      const { sources: s, calls } = sources();
+      const priceBars = vi.fn(async (req: MarketDataBarsRequest) => deep.filter((c) => c.time >= req.from));
+
+      const result = await service(s, [{ name: "plugin:warm", priceBars } as PriceBarSource]).getHistoryWithFreshness(
+        "NOSTOREPLUGIN",
+        "6M",
+        "core",
+        200
+      );
+
+      expect(calls).toEqual([]);
+      expect(priceBars).toHaveBeenCalledTimes(1);
+      expect(priceBars.mock.calls[0][0]).toMatchObject({ interval: "1d" });
+      expect(priceBars.mock.calls[0][0].from).toBeLessThan(utc("2026-06-03") - 280 * DAY);
+      expect(result.windowStart).toBe(utc("2026-06-03"));
+      expect(windowIndex(result)).toBe(200);
+    });
+  });
+
+  describe("crypto through a plugin's Price Bar source", () => {
+    /** Round-the-clock 5m bars up to now. */
+    const allDay = async (req: MarketDataBarsRequest): Promise<Candle[]> => {
+      const out: Candle[] = [];
+      for (let t = req.from; t < NOW.getTime() / 1000; t += 300) out.push({ ...bar(t), volume: 1 });
+      return out;
+    };
+
+    it("asks for 200 more 5m bars around the clock, not trading days' worth", async () => {
+      const { sources: s, calls } = sources();
+      const priceBars = vi.fn(allDay);
+      cacheDeletePrefix("history:XRP:");
+      const service = createPriceHistoryService(s, {
+        now: () => NOW,
+        priceBarSources: () => [{ name: "plugin:cryptowarm", priceBars } as PriceBarSource],
+      });
+
+      const result = await service.getHistoryWithFreshness("XRP", "1D", "core", 200);
+
+      const start = NOW.getTime() / 1000 - 4 * DAY; // crypto's 1D: every bar from 4 days back
+      expect(calls).toEqual([]);
+      expect(priceBars).toHaveBeenCalledWith(expect.objectContaining({ interval: "5m", from: start - 201 * 300 }));
+      expect(result.windowStart).toBe(start);
+      expect(windowIndex(result)).toBe(200);
+      expect(result.candles[0].time).toBe(start - 200 * 300);
+    });
+  });
+});

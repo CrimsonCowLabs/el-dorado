@@ -44,6 +44,15 @@ describe("binance provider URL encoding", () => {
     expect(url.split("&").length).toBe(3); // symbol, interval, limit only
   });
 
+  it("asks history() for the klines before a window's first one, at its interval, for warmup bars (#228)", async () => {
+    const fetchMock = mockFetchOnce([]);
+    await history("BTC", "1D", { before: 1_800_000_000, bars: 200 });
+    const url = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(url.searchParams.get("interval")).toBe("5m");
+    expect(url.searchParams.get("endTime")).toBe("1799999999999");
+    expect(url.searchParams.get("limit")).toBe("200");
+  });
+
   it("fails fast when a request hangs past PROVIDER_FETCH_TIMEOUT_MS instead of hanging forever", async () => {
     const ORIGINAL_TIMEOUT = process.env.PROVIDER_FETCH_TIMEOUT_MS;
     process.env.PROVIDER_FETCH_TIMEOUT_MS = "50";

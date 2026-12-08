@@ -94,11 +94,27 @@ const RANGE_TO_KLINE: Record<string, { interval: string; limit: number }> = {
   MAX: { interval: "1M", limit: 200 },
 };
 
-export async function history(symbol: string, rangeKey: string): Promise<Candle[]> {
+/** Most klines Binance returns for one request. */
+const MAX_KLINES = 1000;
+
+/**
+ * A Chart Window's klines: the latest ones at the window's interval. With
+ * `warmup`, instead up to `warmup.bars` klines at the same interval that open
+ * before `warmup.before` (epoch seconds): the warmup bars before the window
+ * (#228).
+ */
+export async function history(
+  symbol: string,
+  rangeKey: string,
+  warmup?: { before: number; bars: number }
+): Promise<Candle[]> {
   const { interval, limit } = RANGE_TO_KLINE[rangeKey] ?? RANGE_TO_KLINE["6M"];
   const pair = symbol.toUpperCase() + "USDT";
+  const range = warmup
+    ? `&endTime=${warmup.before * 1000 - 1}&limit=${Math.min(MAX_KLINES, Math.max(1, warmup.bars))}`
+    : `&limit=${limit}`;
   const res = await fetch(
-    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${interval}&limit=${limit}`,
+    `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${interval}${range}`,
     { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
   );
   if (!res.ok) throw new Error(`binance klines ${res.status}`);
