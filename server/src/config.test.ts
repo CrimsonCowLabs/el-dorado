@@ -197,13 +197,10 @@ describe("plugin enabled Setting (plugin.<id>.enabled)", () => {
     expect(resolvePluginEnabled("my-plugin", false)).toEqual({ enabled: true, source: "env" });
   });
 
-  it("ignores the old OPENTERMINAL_PLUGIN_<ID>_ENABLED name (ADR-0015, no fallback)", () => {
+  // ADR-0015: a clean break to El Dorado names, with no fallback to the old ones.
+  it("ignores the old OPENTERMINAL_PLUGIN_<ID>_ENABLED", () => {
     process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED = "false";
-    try {
-      expect(resolvePluginEnabled("my-plugin", true)).toEqual({ enabled: true, source: "default" });
-    } finally {
-      delete process.env.OPENTERMINAL_PLUGIN_MY_PLUGIN_ENABLED;
-    }
+    expect(resolvePluginEnabled("my-plugin", true)).toEqual({ enabled: true, source: "default" });
   });
 
   it("ignores an env value that isn't a yes or no", () => {

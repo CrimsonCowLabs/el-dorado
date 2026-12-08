@@ -70,7 +70,8 @@ describe("createHostedApiClient", () => {
     expect(stub.hits["/proverb"]).toBeUndefined();
   });
 
-  it("ignores the old OPENTERMINAL_LICENSE_KEY name (ADR-0015, no fallback)", async () => {
+  // ADR-0015: a clean break to El Dorado names, with no fallback to the old ones.
+  it("ignores the old OPENTERMINAL_LICENSE_KEY", async () => {
     delete process.env.ELDORADO_LICENSE_KEY;
     process.env.OPENTERMINAL_LICENSE_KEY = "old-name-key-1234";
     try {
