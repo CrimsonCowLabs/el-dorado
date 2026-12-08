@@ -89,8 +89,8 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   }
 
   return (
-    <div className={`flex flex-col gap-1${popover ? " relative" : ""}`}>
-      <div className="flex justify-between">
+    <div className="flex flex-col gap-1">
+      <div className={`flex justify-between${popover ? " relative" : ""}`}>
         <span className="flex items-center gap-1">
           <label htmlFor={id} className="amber">
             {meta.label}

@@ -1,23 +1,24 @@
 // The ⓘ help popover beside a field on the Plugins page (#253), kept free of React so its
 // opening and closing can be tested without a DOM. A click on the ⓘ, or Enter/Space with it
-// focused, opens or closes it; Escape or a click elsewhere closes it. Hover never opens it.
+// focused, opens or closes it; Escape, a click elsewhere or focus moving elsewhere closes it.
+// Hover never opens it.
 
 export type HelpPopoverEvent =
   /** A click on the ⓘ. */
   | { type: "click" }
-  /** A click anywhere outside the ⓘ and its popover. */
-  | { type: "click-outside" }
-  /** A key pressed with the ⓘ focused (Escape: anywhere on the page while it's open). */
+  /** A click, or focus, landing outside the ⓘ and its popover. */
+  | { type: "outside" }
+  /** A key: Enter/Space with the ⓘ focused, or Escape anywhere on the page. */
   | { type: "key"; key: string };
 
 const TOGGLE_KEYS = new Set(["Enter", " "]);
 
 /** Whether the popover is open after `event`. */
-export function helpPopoverEvent(open: boolean, event: HelpPopoverEvent): boolean {
+export function nextHelpPopoverOpen(open: boolean, event: HelpPopoverEvent): boolean {
   switch (event.type) {
     case "click":
       return !open;
-    case "click-outside":
+    case "outside":
       return false;
     case "key":
       if (TOGGLE_KEYS.has(event.key)) return !open;
@@ -26,11 +27,15 @@ export function helpPopoverEvent(open: boolean, event: HelpPopoverEvent): boolea
   }
 }
 
-/** A key on the ⓘ: whether the popover is open after it, and whether the ⓘ took the key, so
- * its default (the button's own click for Enter/Space) should be prevented. */
-export function helpPopoverKeyEvent(open: boolean, key: string): { open: boolean; handled: boolean } {
-  const handled = TOGGLE_KEYS.has(key) || (key === "Escape" && open);
-  return { open: helpPopoverEvent(open, { type: "key", key }), handled };
+/** Whether the ⓘ takes a key pressed on it (Enter/Space), so the button's own click for that
+ * key should be prevented. Escape is taken by the page-wide listener while it's open. */
+export function helpPopoverTakesKey(key: string): boolean {
+  return TOGGLE_KEYS.has(key);
+}
+
+/** Whether the page-wide listener takes Escape: only while open, leaving it to the page otherwise. */
+export function helpPopoverTakesEscape(open: boolean, key: string): boolean {
+  return open && key === "Escape";
 }
 
 /** The popover's id, named after its field's control, which points at it with aria-describedby. */

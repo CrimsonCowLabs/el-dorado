@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { helpPopoverEvent, helpPopoverId, helpPopoverKeyEvent } from "../../lib/helpPopover";
+import { helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "../../lib/helpPopover";
 
 type Props = {
   /** The id of the field's control, which should point at helpPopoverId(controlId) with aria-describedby. */
@@ -14,32 +14,40 @@ type Props = {
 
 /**
  * The ⓘ beside a field on the Plugins page (#253): a click, or Enter/Space with it focused,
- * opens a popover with the field's description; Escape or a click elsewhere closes it. Hover
- * never opens it. The popover is always in the markup (hidden while closed) so that the field's
- * control and the ⓘ can name it as their description for screen readers.
+ * opens a popover with the field's description (a disclosure: the ⓘ says whether it's
+ * expanded); Escape, a click elsewhere or focus moving elsewhere closes it. Hover never opens
+ * it. The popover is always in the markup (hidden while closed) so that the field's control and
+ * the ⓘ can name it as their description for screen readers.
  *
- * The popover spans its nearest positioned ancestor, which the caller makes the field itself
- * (`relative`), so it is never wider than the field and stays within a narrow screen.
+ * The popover spans its nearest positioned ancestor, which the caller makes the field's label
+ * row (`relative`), so it opens just under the ⓘ, is never wider than the field and stays within
+ * a narrow screen. Opening it scrolls it into view if it fell below the fold.
  */
 export default function FieldHelp({ controlId, label, description }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const popoverRef = useRef<HTMLSpanElement>(null);
   const id = helpPopoverId(controlId);
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen((o) => helpPopoverEvent(o, { type: "click-outside" }));
+    popoverRef.current?.scrollIntoView?.({ block: "nearest" });
+    const onOutside = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen((o) => nextHelpPopoverOpen(o, { type: "outside" }));
     };
-    // Escape closes it wherever focus has gone; the ⓘ handles its own keys below.
+    // In the capture phase, so the page's own Escape handlers don't also act on it.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen((o) => helpPopoverEvent(o, { type: "key", key: e.key }));
+      if (!helpPopoverTakesEscape(true, e.key)) return;
+      e.stopPropagation();
+      setOpen((o) => nextHelpPopoverOpen(o, { type: "key", key: e.key }));
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("focusin", onOutside);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("focusin", onOutside);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open]);
 
@@ -53,14 +61,12 @@ export default function FieldHelp({ controlId, label, description }: Props) {
         aria-expanded={open}
         aria-controls={id}
         aria-describedby={id}
-        onClick={() => setOpen((o) => helpPopoverEvent(o, { type: "click" }))}
+        onClick={() => setOpen((o) => nextHelpPopoverOpen(o, { type: "click" }))}
         onKeyDown={(e) => {
-          const next = helpPopoverKeyEvent(open, e.key);
-          if (!next.handled) return;
+          if (!helpPopoverTakesKey(e.key)) return;
           // Enter/Space would also click the button, toggling it twice.
           e.preventDefault();
-          e.stopPropagation();
-          setOpen(next.open);
+          setOpen((o) => nextHelpPopoverOpen(o, { type: "key", key: e.key }));
         }}
         onKeyUp={(e) => {
           // Some browsers click a button on Space's keyup even when its keydown was prevented.
@@ -70,8 +76,8 @@ export default function FieldHelp({ controlId, label, description }: Props) {
         ⓘ
       </button>
       <span
+        ref={popoverRef}
         id={id}
-        role="tooltip"
         hidden={!open}
         className="absolute left-0 right-0 top-full z-20 mt-1 block border border-[var(--border)] bg-[var(--panel)] p-2 font-normal normal-case text-[var(--text)]"
       >

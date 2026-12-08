@@ -35,6 +35,10 @@ describe("FieldHelp", () => {
     expect(popover(html)).toContain("What the proverbs are about.");
   });
 
+  it("is a disclosure the ⓘ toggles, not a hover tooltip", () => {
+    expect(popover(render("What the proverbs are about."))).not.toContain('role="tooltip"');
+  });
+
   it("describes the ⓘ itself by the popover, so focusing it reads the description", () => {
     expect(button(render("What the proverbs are about."))).toContain('aria-describedby="setting-plugin.example.topic-help"');
   });
