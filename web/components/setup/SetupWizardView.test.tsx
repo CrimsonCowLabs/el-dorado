@@ -35,6 +35,9 @@ const render = (overrides: Partial<SetupWizardViewProps>) =>
     />
   );
 
+/** The markup's text, without its tags. */
+const text = (html: string) => html.replace(/<[^>]+>/g, "");
+
 /** The buttons' labels, in order. */
 function buttons(html: string): string[] {
   return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
@@ -118,14 +121,37 @@ describe("SetupWizardView", () => {
     expect(render({ step: "finnhub" })).toContain("Step 4 of 5");
   });
 
-  it("ends with pointers, the add-ons note and Finish", () => {
+  it("ends with pointers and Finish", () => {
     const html = render({ step: "done" });
     expect(html).toContain("Here’s what you can do");
     expect(html).toContain("Add a portfolio");
     expect(html).toContain("The chart");
     expect(html).toContain("Ask the AI");
-    expect(html).toContain("Add-ons can be enabled in Settings.");
     expect(buttons(html)).toEqual(["Take the tour", "Back", "Finish"]);
+  });
+
+  it("points to the Plugins command, naming the installed Plugins, only when one is installed (#255)", () => {
+    const plugins = [
+      { id: "tastytrade", enabled: false },
+      { id: "paper-broker", enabled: false },
+    ];
+    const html = render({ step: "done", plugins });
+    expect(text(html)).toContain(
+      "Add-ons such as tastytrade and paper broker are off until you switch them on: press Ctrl+K (⌘K on a Mac) and run Plugins."
+    );
+    // The wizard gains no Plugin steps or buttons (ADR-0010).
+    expect(buttons(html)).toEqual(["Take the tour", "Back", "Finish"]);
+    for (const none of [render({ step: "done" }), render({ step: "done", plugins: [] })]) {
+      expect(text(none)).not.toContain("Add-ons");
+      expect(text(none)).not.toContain("run Plugins");
+    }
+  });
+
+  it("still points to the Plugins command when every installed Plugin is already on", () => {
+    const html = render({ step: "done", plugins: [{ id: "example", enabled: true }] });
+    expect(text(html)).toContain(
+      "Add-ons such as example are switched on and off with the Plugins command: press Ctrl+K (⌘K on a Mac) and run Plugins."
+    );
   });
 
   it("shows Take the tour as a disabled placeholder until the Tour wires it up, then offers it or Not now", () => {

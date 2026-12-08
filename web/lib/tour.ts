@@ -48,7 +48,7 @@ const BEFORE_EXTRA: TourStep[] = [
     target: "command-palette",
     title: "Command Palette",
     body:
-      "Press Ctrl+K (⌘K on a Mac) to search for any ticker, company, ETF, crypto or index. Type a command such as Settings to run it.",
+      "Press Ctrl+K (⌘K on a Mac) to search for any ticker, company, ETF, crypto or index. Type a command such as Settings or Plugins to run it.",
   },
   {
     id: "chart",

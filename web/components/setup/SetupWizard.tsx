@@ -7,6 +7,7 @@ import ChatGptSignIn from "../settings/ChatGptSignIn";
 import TestConnection from "../settings/TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
+import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../../lib/pluginSettings";
 import {
   nextStep,
   previousStep,
@@ -67,6 +68,12 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
     staleTime: 0,
   });
   const settings = data?.settings;
+  // The installed Plugins, for the last step's line about the Plugins command (#255). Until they
+  // load, or if they can't, that line isn't shown.
+  const { data: plugins } = useQuery({
+    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
+    queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
+  });
   const provider = settings ? chosenProvider(settings, draft) : "anthropic";
 
   const save = useMutation({
@@ -148,6 +155,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
       onChange={(name, value) => setDraft((d) => (settings ? editDraft(settings, d, name, value) : d))}
       provider={provider}
       aiSkipped={aiSkipped}
+      plugins={plugins?.plugins}
       connectionTest={<TestConnection test={connectionTest} />}
       providerSignIn={<ChatGptSignIn />}
       saving={save.isPending}

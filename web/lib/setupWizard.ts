@@ -72,3 +72,25 @@ const AI_FIELDS = new Set(
 export function skipAiDraft(draft: SettingsDraft): SettingsDraft {
   return Object.fromEntries(Object.entries(draft).filter(([name]) => !AI_FIELDS.has(name)));
 }
+
+/** What the last step's line about the Plugins command names (#255): installed Plugins by id,
+ * hyphens read as spaces ("paper-broker" is "paper broker"), and whether they are switched off. */
+export type PluginsNote = { names: string; off: boolean };
+
+/** The last step's line about the Plugins command, or null when no Plugin is installed (or the
+ * list hasn't loaded). It names the switched-off Plugins, or every Plugin when all are already
+ * on. The wizard only points to the command: it gains no Plugin steps (ADR-0010). */
+export function pluginsNote(
+  plugins: ReadonlyArray<{ id: string; enabled: boolean }> | undefined
+): PluginsNote | null {
+  if (!plugins || plugins.length === 0) return null;
+  const off = plugins.filter((p) => !p.enabled);
+  const named = off.length > 0 ? off : plugins;
+  return { names: listOf(named.map((p) => p.id.replace(/-/g, " "))), off: off.length > 0 };
+}
+
+/** "a", "a and b", "a, b and c". */
+function listOf(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}

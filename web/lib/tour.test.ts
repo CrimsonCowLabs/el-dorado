@@ -18,6 +18,11 @@ describe("tourSteps", () => {
     const ids = tourSteps([{ id: "plugin-x", target: "plugin-x-table", title: "X", body: "x" }]).map((s) => s.id);
     expect(ids.slice(-3)).toEqual(["ai", "plugin-x", "topbar"]);
   });
+
+  it("names the Settings and Plugins commands on the Command Palette step (#255)", () => {
+    const palette = tourSteps().find((s) => s.id === "command-palette");
+    expect(palette?.body).toContain("Type a command such as Settings or Plugins to run it.");
+  });
 });
 
 describe("tourCard", () => {

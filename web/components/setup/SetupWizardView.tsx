@@ -2,7 +2,7 @@
 
 import type { ReactNode, Ref, KeyboardEvent } from "react";
 import SettingField from "../settings/SettingField";
-import { stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
+import { pluginsNote, stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
 import { signsIn, type SettingsDraft, type SettingView } from "../../lib/settingsForm";
 
 export type SetupWizardViewProps = {
@@ -15,6 +15,9 @@ export type SetupWizardViewProps = {
   /** The chosen Active Provider (the draft's, else the saved one). */
   provider: string;
   aiSkipped: boolean;
+  /** The installed Plugins, for the last step's line about the Plugins command (#255). Undefined
+   * while they load (or if they can't), which shows no line, as none installed does. */
+  plugins?: ReadonlyArray<{ id: string; enabled: boolean }>;
   /** Shown under the connection step's fields: the wizard passes <TestConnection />. */
   connectionTest?: ReactNode;
   /** Shown on the connection step in place of a key field when the chosen provider signs in to
@@ -192,6 +195,7 @@ function StepBody(props: SetupWizardViewProps) {
       );
     case "done": {
       const aiOff = props.aiSkipped || props.provider === "none";
+      const note = pluginsNote(props.plugins);
       return (
         <>
           <StepTitle>Here’s what you can do</StepTitle>
@@ -211,7 +215,13 @@ function StepBody(props: SetupWizardViewProps) {
                 : "add the AI Assistant widget from the sidebar and ask about a symbol or your portfolio."}
             </li>
           </ul>
-          <p className="dim">Add-ons can be enabled in Settings.</p>
+          {note && (
+            <p className="dim">
+              Add-ons such as {note.names}{" "}
+              {note.off ? "are off until you switch them on" : "are switched on and off with the Plugins command"}:
+              press Ctrl+K (⌘K on a Mac) and run <span className="amber">Plugins</span>.
+            </p>
+          )}
           {/* Terminal passes onTakeTour (#175); without it this stays a disabled placeholder. */}
           <div className="flex items-center gap-2">
             <button type="button" className="term-btn" onClick={props.onTakeTour} disabled={!props.onTakeTour}>

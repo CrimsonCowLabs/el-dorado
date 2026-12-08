@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   nextStep,
+  pluginsNote,
   previousStep,
   shouldShowSetupWizard,
   skipAiDraft,
@@ -77,5 +78,32 @@ describe("skipAiDraft", () => {
     expect(
       skipAiDraft({ LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_1", LLM_MODEL: "", FINNHUB_API_KEY: "fh" })
     ).toEqual({ FINNHUB_API_KEY: "fh" });
+  });
+});
+
+describe("pluginsNote", () => {
+  const off = (id: string) => ({ id, enabled: false });
+  const on = (id: string) => ({ id, enabled: true });
+
+  it("is absent when no Plugin is installed, or the Plugins haven't loaded", () => {
+    expect(pluginsNote([])).toBeNull();
+    expect(pluginsNote(undefined)).toBeNull();
+  });
+
+  it("names the switched-off Plugins by id, hyphens read as spaces", () => {
+    expect(pluginsNote([off("tastytrade")])).toEqual({ names: "tastytrade", off: true });
+    expect(pluginsNote([off("tastytrade"), off("paper-broker")])).toEqual({
+      names: "tastytrade and paper broker",
+      off: true,
+    });
+    expect(pluginsNote([off("a"), off("b"), off("c")])?.names).toBe("a, b and c");
+  });
+
+  it("leaves out Plugins already on while any is off", () => {
+    expect(pluginsNote([on("example"), off("tastytrade")])).toEqual({ names: "tastytrade", off: true });
+  });
+
+  it("names every Plugin, as not off, when all are already on", () => {
+    expect(pluginsNote([on("example"), on("paper-broker")])).toEqual({ names: "example and paper broker", off: false });
   });
 });
