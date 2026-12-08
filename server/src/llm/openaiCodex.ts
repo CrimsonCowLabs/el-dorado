@@ -7,14 +7,16 @@
 // non-streaming. The endpoint is unofficial and may change. The request and event shapes were
 // checked against a real account in the spike (#236).
 //
+// chat() gets its tokens from credentialsForChat(), which renews them first when they are due
+// (#239, renewProviderSignIn() in openaiCodexAuth.ts).
+//
 // Seams for later issues:
-// - Token refresh (#239): chat() gets its tokens from credentialsForChat(); refreshing before it
-//   reads them belongs there.
 // - Images (#240): resolveVisionModel() declines image-bearing turns and toInputContent()
 //   rejects image parts. Native images replace both.
 // - Usage limits (#241): CodexError keeps the HTTP status and the error code from the body,
 //   for isRateLimitError(). httpError() is where the reset time can be read.
 import { getSetting } from "../config.js";
+import { renewProviderSignIn } from "./openaiCodexAuth.js";
 import { hasUsableProviderSignIn, idTokenClaims, readProviderSignIn } from "./providerSignIn.js";
 import {
   withContext,
@@ -62,9 +64,12 @@ class CodexNotSignedInError extends Error {
   }
 }
 
-/** The credentials one chat call sends. #239 refreshes the tokens here, before they are read. */
-function credentialsForChat(): { accessToken: string; accountId: string } {
-  const signIn = readProviderSignIn("openai-codex");
+/** The credentials one chat call sends, renewed first when the access token is due (#239). A
+ * sign-in the refresh marked expired is not signed in, so the chat gets the 503 asking the user
+ * to sign in again. A refresh that may pass and left no working token throws
+ * TokenRefreshFailedError, which is not an auth error. */
+async function credentialsForChat(): Promise<{ accessToken: string; accountId: string }> {
+  const signIn = await renewProviderSignIn();
   if (!signIn || signIn.expired) throw new CodexNotSignedInError();
   // The backend needs the account id. A sign-in without one can't chat, and signing in again
   // is the fix, so it counts as not signed in.
@@ -261,7 +266,7 @@ export const openaiCodexProvider: LlmProvider = {
   },
 
   async chat(request: LlmChatRequest): Promise<LlmChatResponse> {
-    const credentials = credentialsForChat();
+    const credentials = await credentialsForChat();
     const body = requestBody(request);
     const res = await fetch(CODEX_RESPONSES_URL, {
       method: "POST",

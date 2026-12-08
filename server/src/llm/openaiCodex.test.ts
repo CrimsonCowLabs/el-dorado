@@ -2,11 +2,19 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore, setStoredSetting } from "../config.js";
 import { activeProvider, fallbackProvider, FALLBACK_LLM_PROVIDER_CHOICES, isAiAvailable, LLM_PROVIDER_CHOICES } from "./index.js";
-import { deleteProviderSignIn, markProviderSignInExpired, saveProviderSignIn } from "./providerSignIn.js";
+import { CODEX_CLIENT_ID, OAUTH_TOKEN_URL } from "./openaiCodexAuth.js";
+import {
+  deleteProviderSignIn,
+  markProviderSignInExpired,
+  providerSignInStatus,
+  readProviderSignIn,
+  saveProviderSignIn,
+} from "./providerSignIn.js";
 import { CODEX_RESPONSES_URL, OPENAI_CODEX_DEFAULT_MODEL, openaiCodexProvider, parseCodexStream } from "./openaiCodex.js";
 
 // The openai-codex LLM Provider (ADR-0014): chosen like any other, with a Provider Sign-in for
-// its credentials (#237), chatting through the Codex backend's Responses API (#238).
+// its credentials (#237), chatting through the Codex backend's Responses API (#238), and
+// renewing its sign-in before the access token expires (#239).
 
 let sqlite: Database.Database;
 const ORIGINAL_ENV = { ...process.env };
@@ -347,5 +355,207 @@ describe("parseCodexStream", () => {
     expect(thrown(sse({ type: "response.output_text.delta", delta: "Hel" }))).toMatchObject({
       message: expect.stringMatching(/ended before the response completed/),
     });
+  });
+});
+
+// --- keeping the sign-in alive (#239): refresh before expiry, one at a time ---
+
+describe("openai-codex sign-in refresh", () => {
+  const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
+  const HOUR = 3_600_000;
+  const ACCOUNT = { "https://api.openai.com/auth": { chatgpt_account_id: "acct", chatgpt_plan_type: "plus" } };
+  const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+  /** A JWT-shaped access token whose `exp` is `expiresAt` (epoch ms). */
+  const accessToken = (name: string, expiresAt: number) => jwt({ jti: name, exp: Math.floor(expiresAt / 1000) });
+  const ID_TOKEN = jwt({ email: "trader@example.com", ...ACCOUNT });
+
+  const OLD_ACCESS = accessToken("old", NOW + 2 * 60_000); // inside the renewal margin
+  const NEW_ACCESS = accessToken("new", NOW + 240 * HOUR);
+  const SIGNED_IN_AT = new Date(NOW - 240 * HOUR);
+  const EARLIEST_REFRESH_AT = NOW + 120 * HOUR;
+
+  const store = (access: string, extra: { earliestRefreshAt?: number } = {}) =>
+    saveProviderSignIn(
+      "openai-codex",
+      { accessToken: access, refreshToken: "refresh-old", idToken: ID_TOKEN, accountId: "acct", ...extra },
+      SIGNED_IN_AT
+    );
+
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  // The shape the spike (#236) saw.
+  const REFRESHED = {
+    access_token: NEW_ACCESS,
+    token_type: "Bearer",
+    expires_in: 864000,
+    scope: "openid profile email offline_access",
+    id_token: ID_TOKEN,
+    earliest_refresh_at: EARLIEST_REFRESH_AT / 1000,
+    refresh_token: "refresh-new",
+  };
+
+  /** Routes the refresh call to `refresh` and every chat call to a text stream. */
+  function route(refresh: () => Response | Promise<Response>) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) =>
+      String(input) === OAUTH_TOKEN_URL ? refresh() : new Response(TEXT_STREAM)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return {
+      refreshCalls: () => fetchMock.mock.calls.filter(([url]) => String(url) === OAUTH_TOKEN_URL),
+      chatCalls: () => fetchMock.mock.calls.filter(([url]) => String(url) === CODEX_RESPONSES_URL),
+    };
+  }
+
+  const bearer = (call: [RequestInfo | URL, RequestInit?]) =>
+    (call[1]?.headers as Record<string, string>).Authorization;
+  const stored = () => readProviderSignIn("openai-codex");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("leaves a token far from its expiry alone", async () => {
+    store(accessToken("fresh", NOW + 10 * HOUR));
+    const { refreshCalls } = route(() => json(200, REFRESHED));
+    await openaiCodexProvider.chat(hi);
+    expect(refreshCalls()).toHaveLength(0);
+  });
+
+  it("refreshes a token within its renewal margin first, then chats with the new one", async () => {
+    store(OLD_ACCESS);
+    const { refreshCalls, chatCalls } = route(() => json(200, REFRESHED));
+
+    expect((await openaiCodexProvider.chat(hi)).text).toBe("Hello");
+
+    expect(refreshCalls()).toHaveLength(1);
+    const [, init] = refreshCalls()[0];
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      grant_type: "refresh_token",
+      client_id: CODEX_CLIENT_ID,
+      refresh_token: "refresh-old",
+    });
+    expect(bearer(chatCalls()[0])).toBe(`Bearer ${NEW_ACCESS}`);
+    expect(stored()).toEqual({
+      accessToken: NEW_ACCESS,
+      refreshToken: "refresh-new",
+      idToken: ID_TOKEN,
+      accountId: "acct",
+      earliestRefreshAt: EARLIEST_REFRESH_AT,
+      signedInAt: SIGNED_IN_AT.toISOString(),
+    });
+  });
+
+  it("refreshes a token already past its expiry", async () => {
+    store(accessToken("dead", NOW - HOUR));
+    const { refreshCalls, chatCalls } = route(() => json(200, REFRESHED));
+    await openaiCodexProvider.chat(hi);
+    expect(refreshCalls()).toHaveLength(1);
+    expect(bearer(chatCalls()[0])).toBe(`Bearer ${NEW_ACCESS}`);
+  });
+
+  it("waits for the server's earliest_refresh_at while the token still works, but not once it has expired", async () => {
+    store(OLD_ACCESS, { earliestRefreshAt: NOW + HOUR });
+    const { refreshCalls } = route(() => json(200, REFRESHED));
+    await openaiCodexProvider.chat(hi);
+    expect(refreshCalls()).toHaveLength(0);
+
+    vi.setSystemTime(NOW + 3 * 60_000); // past the old token's exp, before earliest_refresh_at
+    await openaiCodexProvider.chat(hi);
+    expect(refreshCalls()).toHaveLength(1);
+  });
+
+  it("makes exactly one refresh call for concurrent chats, and both use the new token", async () => {
+    store(OLD_ACCESS);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { refreshCalls, chatCalls } = route(async () => {
+      await gate;
+      return json(200, REFRESHED);
+    });
+
+    const both = Promise.all([openaiCodexProvider.chat(hi), openaiCodexProvider.chat(hi)]);
+    await vi.waitFor(() => expect(refreshCalls()).toHaveLength(1));
+    release();
+    await both;
+
+    expect(refreshCalls()).toHaveLength(1);
+    expect(chatCalls().map(bearer)).toEqual([`Bearer ${NEW_ACCESS}`, `Bearer ${NEW_ACCESS}`]);
+  });
+
+  describe.each([
+    ["refresh_token_expired", { error: { code: "refresh_token_expired", message: "expired" } }],
+    ["refresh_token_reused", { error: { code: "refresh_token_reused" } }],
+    ["refresh_token_invalidated", { error: { code: "refresh_token_invalidated" } }],
+    ["invalid_grant", { error: "invalid_grant", error_description: "bad refresh token" }],
+  ])("a terminal refresh error (%s)", (_code, body) => {
+    it("marks the sign-in expired, not deleted, and the chat gets the sign-in-again auth error", async () => {
+      store(OLD_ACCESS);
+      const { chatCalls } = route(() => json(401, body));
+
+      const err = await openaiCodexProvider.chat(hi).catch((e: unknown) => e);
+      expect(openaiCodexProvider.isAuthError(err)).toBe(true);
+      expect(openaiCodexProvider.missingCredentialHint()).toMatch(/expired\. Sign in again/);
+      expect(chatCalls()).toHaveLength(0);
+      expect(stored()).toMatchObject({ refreshToken: "refresh-old", expired: true });
+      expect(providerSignInStatus("openai-codex")).toEqual({ state: "expired", email: "trader@example.com", plan: "plus" });
+      expect(openaiCodexProvider.hasCredentials()).toBe(false);
+    });
+  });
+
+  it("clears the expired mark when the user signs in again", async () => {
+    store(OLD_ACCESS);
+    route(() => json(400, { error: "invalid_grant" }));
+    await openaiCodexProvider.chat(hi).catch(() => undefined);
+    expect(providerSignInStatus("openai-codex").state).toBe("expired");
+
+    saveProviderSignIn("openai-codex", { accessToken: NEW_ACCESS, refreshToken: "r2", idToken: ID_TOKEN, accountId: "acct" });
+    expect(providerSignInStatus("openai-codex").state).toBe("signed-in");
+    expect(openaiCodexProvider.hasCredentials()).toBe(true);
+    expect((await openaiCodexProvider.chat(hi)).text).toBe("Hello");
+  });
+
+  describe.each([
+    ["a network failure", () => Promise.reject(new TypeError("fetch failed"))],
+    ["a 500", () => json(500, { error: "server_error" })],
+    ["a 503", () => new Response("<html>unavailable</html>", { status: 503 })],
+    ["a 4xx with another error code", () => json(400, { error: { code: "something_else" } })],
+  ])("%s on refresh", (_name, refresh: () => Response | Promise<Response>) => {
+    it("keeps the stored sign-in and chats with the still-working token", async () => {
+      store(OLD_ACCESS);
+      const before = stored();
+      const { chatCalls } = route(refresh);
+
+      expect((await openaiCodexProvider.chat(hi)).text).toBe("Hello");
+      expect(bearer(chatCalls()[0])).toBe(`Bearer ${OLD_ACCESS}`);
+      expect(stored()).toEqual(before);
+    });
+
+    it("keeps the stored sign-in once the token has expired, failing the chat without calling it an auth error", async () => {
+      store(accessToken("dead", NOW - 60_000));
+      const before = stored();
+      const { chatCalls } = route(refresh);
+
+      const err = (await openaiCodexProvider.chat(hi).catch((e: unknown) => e)) as Error;
+      expect(err.message).toMatch(/^Couldn't renew the ChatGPT sign-in for OpenAI Codex: .*Try again shortly\.$/);
+      expect(err.message).not.toMatch(/html|refresh-old/);
+      expect(openaiCodexProvider.isAuthError(err)).toBe(false);
+      expect(chatCalls()).toHaveLength(0);
+      expect(stored()).toEqual(before);
+    });
+  });
+
+  it("keeps a sign-in made while the refresh ran rather than overwriting or expiring it", async () => {
+    store(OLD_ACCESS);
+    route(() => {
+      saveProviderSignIn("openai-codex", { accessToken: "brand-new", refreshToken: "refresh-brand-new", idToken: ID_TOKEN, accountId: "acct" });
+      return json(400, { error: "invalid_grant" });
+    });
+    await openaiCodexProvider.chat(hi);
+    expect(stored()).toMatchObject({ accessToken: "brand-new", refreshToken: "refresh-brand-new" });
+    expect(stored()?.expired).toBeUndefined();
   });
 });

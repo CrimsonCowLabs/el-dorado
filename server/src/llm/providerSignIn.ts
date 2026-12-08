@@ -22,6 +22,9 @@ export interface ProviderSignInTokens {
   idToken: string;
   /** The ChatGPT account the tokens act for (`chatgpt_account_id`), sent as ChatGPT-Account-ID. */
   accountId?: string;
+  /** When the server allows the next refresh (`earliest_refresh_at`, as epoch ms), if it said
+   * (#239). A refresh before then is skipped while the access token still works. */
+  earliestRefreshAt?: number;
 }
 
 /** A stored Provider Sign-in. */
@@ -54,7 +57,8 @@ export function readProviderSignIn(provider: SignInLlmProvider): ProviderSignIn 
   }
 }
 
-/** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). */
+/** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). A refresh
+ * (#239) passes the original `at`, so signedInAt stays when the user signed in. */
 export function saveProviderSignIn(provider: SignInLlmProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
   const value: ProviderSignIn = { ...tokens, signedInAt: at.toISOString() };
   setStoredProviderSignIn(provider, JSON.stringify(value));
@@ -105,6 +109,12 @@ export function idTokenClaims(idToken: string): { email?: string; plan?: string;
     plan: str(authClaims.chatgpt_plan_type),
     accountId: str(authClaims.chatgpt_account_id),
   };
+}
+
+/** When a JWT expires (its `exp` claim, as epoch ms), or undefined when it can't be read. */
+export function jwtExpiresAt(token: string): number | undefined {
+  const exp = decodeJwtPayload(token)?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : undefined;
 }
 
 function decodeJwtPayload(token: string): Record<string, unknown> | undefined {
