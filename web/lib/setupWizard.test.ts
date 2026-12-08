@@ -91,19 +91,19 @@ describe("pluginsNote", () => {
   });
 
   it("names the switched-off Plugins by id, hyphens read as spaces", () => {
-    expect(pluginsNote([off("tastytrade")])).toEqual({ names: "tastytrade", off: true });
+    expect(pluginsNote([off("tastytrade")])).toEqual({ names: "tastytrade", namesOff: true });
     expect(pluginsNote([off("tastytrade"), off("paper-broker")])).toEqual({
       names: "tastytrade and paper broker",
-      off: true,
+      namesOff: true,
     });
     expect(pluginsNote([off("a"), off("b"), off("c")])?.names).toBe("a, b and c");
   });
 
   it("leaves out Plugins already on while any is off", () => {
-    expect(pluginsNote([on("example"), off("tastytrade")])).toEqual({ names: "tastytrade", off: true });
+    expect(pluginsNote([on("example"), off("tastytrade")])).toEqual({ names: "tastytrade", namesOff: true });
   });
 
   it("names every Plugin, as not off, when all are already on", () => {
-    expect(pluginsNote([on("example"), on("paper-broker")])).toEqual({ names: "example and paper broker", off: false });
+    expect(pluginsNote([on("example"), on("paper-broker")])).toEqual({ names: "example and paper broker", namesOff: false });
   });
 });

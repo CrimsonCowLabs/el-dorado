@@ -4,6 +4,7 @@
 // shows an Advanced Setting. Its LLM Provider choices are Settings' own, OpenAI Codex included:
 // for a provider that signs in, the connection step shows the Settings sign-in panel where the
 // key field would be (#242).
+import type { PluginView } from "./pluginSettings";
 import { LLM_PROVIDER_CHOICES, settingsFieldsFor, type SettingsDraft } from "./settingsForm";
 
 /** The marker that records the Setup Wizard was finished or skipped. */
@@ -75,18 +76,23 @@ export function skipAiDraft(draft: SettingsDraft): SettingsDraft {
 
 /** What the last step's line about the Plugins command names (#255): installed Plugins by id,
  * hyphens read as spaces ("paper-broker" is "paper broker"), and whether they are switched off. */
-export type PluginsNote = { names: string; off: boolean };
+export type PluginsNote = {
+  names: string;
+  /** True when the names are the switched-off Plugins; false when every Plugin is already on. */
+  namesOff: boolean;
+};
+
+/** What the line needs to know about each installed Plugin. */
+export type InstalledPlugin = Pick<PluginView, "id" | "enabled">;
 
 /** The last step's line about the Plugins command, or null when no Plugin is installed (or the
  * list hasn't loaded). It names the switched-off Plugins, or every Plugin when all are already
  * on. The wizard only points to the command: it gains no Plugin steps (ADR-0010). */
-export function pluginsNote(
-  plugins: ReadonlyArray<{ id: string; enabled: boolean }> | undefined
-): PluginsNote | null {
+export function pluginsNote(plugins: readonly InstalledPlugin[] | undefined): PluginsNote | null {
   if (!plugins || plugins.length === 0) return null;
   const off = plugins.filter((p) => !p.enabled);
   const named = off.length > 0 ? off : plugins;
-  return { names: listOf(named.map((p) => p.id.replace(/-/g, " "))), off: off.length > 0 };
+  return { names: listOf(named.map((p) => p.id.replace(/-/g, " "))), namesOff: off.length > 0 };
 }
 
 /** "a", "a and b", "a, b and c". */

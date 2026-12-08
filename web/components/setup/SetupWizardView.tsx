@@ -2,7 +2,7 @@
 
 import type { ReactNode, Ref, KeyboardEvent } from "react";
 import SettingField from "../settings/SettingField";
-import { pluginsNote, stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
+import { pluginsNote, stepFields, wizardSteps, type InstalledPlugin, type WizardStep } from "../../lib/setupWizard";
 import { signsIn, type SettingsDraft, type SettingView } from "../../lib/settingsForm";
 
 export type SetupWizardViewProps = {
@@ -17,7 +17,7 @@ export type SetupWizardViewProps = {
   aiSkipped: boolean;
   /** The installed Plugins, for the last step's line about the Plugins command (#255). Undefined
    * while they load (or if they can't), which shows no line, as none installed does. */
-  plugins?: ReadonlyArray<{ id: string; enabled: boolean }>;
+  plugins?: readonly InstalledPlugin[];
   /** Shown under the connection step's fields: the wizard passes <TestConnection />. */
   connectionTest?: ReactNode;
   /** Shown on the connection step in place of a key field when the chosen provider signs in to
@@ -218,7 +218,7 @@ function StepBody(props: SetupWizardViewProps) {
           {note && (
             <p className="dim">
               Add-ons such as {note.names}{" "}
-              {note.off ? "are off until you switch them on" : "are switched on and off with the Plugins command"}:
+              {note.namesOff ? "are off until you switch them on" : "are switched on and off with the Plugins command"}:
               press Ctrl+K (⌘K on a Mac) and run <span className="amber">Plugins</span>.
             </p>
           )}
