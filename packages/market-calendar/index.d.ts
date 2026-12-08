@@ -33,3 +33,29 @@ export declare function etMinutesSinceMidnight(now: Date): number;
 /** Core hours of the ET day at `now` in minutes since ET midnight, or null on a weekend or holiday. */
 export declare function coreHours(now: Date): { open: number; close: number } | null;
 export declare function marketSession(now: Date): MarketSession;
+
+/**
+ * Where one option class is at an instant (#211): `gth` (Cboe C1's 07:30–09:25 session),
+ * `rth` (the regular session), `curb` (Cboe C1's 16:00–16:15 session) or `closed`.
+ */
+export type OptionsPhase = "gth" | "rth" | "curb" | "closed";
+
+/** An option class's session at an instant, and when it ends in minutes since ET midnight (null when closed). */
+export interface OptionsSession {
+  phase: OptionsPhase;
+  closesAt: number | null;
+}
+
+/** The ET date (YYYY-MM-DD) of the snapshot of Cboe's option class lists. */
+export declare const OPTION_CLASSES_AS_OF: string;
+/** Option classes with a 16:15 regular close, a GTH session, and a Curb session, from that snapshot. */
+export declare const OPTION_CLASSES: {
+  readonly lateClose: readonly string[];
+  readonly gth: readonly string[];
+  readonly curb: readonly string[];
+};
+
+/** The options session of `underlying`'s option class at `now`. Index classes are not covered. */
+export declare function optionsSession(now: Date, underlying: string): OptionsSession;
+/** Minutes since ET midnight as HH:MM, e.g. 975 as "16:15". */
+export declare function formatEtMinutes(minutes: number): string;

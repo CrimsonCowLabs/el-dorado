@@ -32,6 +32,7 @@ import {
   type TimeInForce,
 } from "../../lib/orderTicket";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
+import OptionsSessionStatus from "../OptionsSessionStatus";
 
 type PlacedOrder = { environment: string; order: { id: string; clientOrderId: string; status: string; rejectReason?: string | null } };
 
@@ -58,6 +59,7 @@ export function MultiLegFields({
         <span className="dim">
           {form.legs.length} of at most {maxLegs} Legs
         </span>
+        <OptionsSessionStatus underlying={form.symbol} />
       </div>
       {form.legs.map((leg, i) => (
         <div key={i} className="flex gap-1 items-center flex-wrap" data-testid="order-leg">
@@ -138,6 +140,7 @@ export function SingleLegFields({
           </select>
           <input placeholder="Strike" value={form.strike} onChange={(e) => edit({ strike: e.target.value })} className="w-20 px-1" />
           <input type="date" value={form.expiration} onChange={(e) => edit({ expiration: e.target.value })} className="px-1" />
+          <OptionsSessionStatus underlying={form.symbol} />
         </div>
       )}
 

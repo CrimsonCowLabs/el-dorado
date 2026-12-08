@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import OptionsWidget from "./OptionsWidget";
 import type { WidgetInstance } from "../../store/terminal";
@@ -7,7 +7,8 @@ import type { WidgetInstance } from "../../store/terminal";
 // the widget shows delta, gamma, theta, vega and IV when they are present. Server-rendered
 // with renderToStaticMarkup, as CongressTradesWidget.test.tsx does (no DOM in this suite).
 
-vi.mock("../../store/terminal", () => ({ useWidgetSymbol: () => "OTDEMO" }));
+let symbol = "OTDEMO";
+vi.mock("../../store/terminal", () => ({ useWidgetSymbol: () => symbol }));
 const useQueryMock = vi.fn();
 vi.mock("@tanstack/react-query", () => ({ useQuery: (...args: unknown[]) => useQueryMock(...args) }));
 
@@ -25,7 +26,7 @@ const row = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 const chain = (calls: unknown[], puts: unknown[]) => ({
-  symbol: "OTDEMO",
+  symbol,
   underlyingPrice: 100,
   expirationDates: ["2027-01-15"],
   selectedDate: "2027-01-15",
@@ -67,5 +68,24 @@ describe("OptionsWidget", () => {
     expect(html).not.toContain("<th>Γ</th>");
     expect(html).toContain("<th>OI · IV</th>");
     expect(firstRowCells(html)).toContain("20 · 25%");
+  });
+});
+
+// Per-class options sessions (#211): the chain shows its underlying's options phase and close.
+describe("OptionsWidget options session", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    symbol = "OTDEMO";
+  });
+
+  it("shows SPY's options still open after 16:00, until 16:15", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-07T16:05:00-05:00") });
+    symbol = "SPY";
+    expect(render(chain([row()], [row()]))).toMatch(/data-testid="options-session"[^>]*>● SPY OPTIONS OPEN · RTH UNTIL 16:15/);
+  });
+
+  it("shows a class on no list closed after 16:00", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-07T16:05:00-05:00") });
+    expect(render(chain([row()], [row()]))).toMatch(/data-testid="options-session"[^>]*>● OTDEMO OPTIONS CLOSED/);
   });
 });

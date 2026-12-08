@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EMPTY_LEG, EMPTY_MULTI_LEG_TICKET } from "../../lib/orderTicket";
-import OrderTicketWidget, { MultiLegFields } from "./OrderTicketWidget";
+import { EMPTY_LEG, EMPTY_MULTI_LEG_TICKET, EMPTY_TICKET, offeredChoices, type OrderTicketForm } from "../../lib/orderTicket";
+import OrderTicketWidget, { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
 
 // The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 
@@ -101,5 +101,32 @@ describe("MultiLegFields", () => {
     expect(full.match(/data-testid="remove-leg"/g)).toHaveLength(3);
     expect(full).toMatch(/<button[^>]*data-testid="add-leg"[^>]*disabled/);
     expect(full).toContain("3 of at most 3 Legs");
+  });
+});
+
+// Per-class options sessions (#211): an option Leg shows its underlying's options phase and close.
+describe("order ticket options session", () => {
+  const choices = offeredChoices(undefined);
+  const singleLeg = (patch: Partial<OrderTicketForm>) =>
+    renderToStaticMarkup(<SingleLegFields form={{ ...EMPTY_TICKET, ...patch }} choices={choices} onChange={() => undefined} />);
+  const multiLeg = (symbol: string) =>
+    renderToStaticMarkup(<MultiLegFields form={{ ...EMPTY_MULTI_LEG_TICKET, symbol }} maxLegs={4} timeInForce={["day"]} onChange={() => undefined} />);
+
+  beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-07T16:05:00-05:00") }));
+  afterEach(() => vi.useRealTimers());
+
+  it("shows SPY's options still open after 16:00, until 16:15, on an option Leg", () => {
+    expect(singleLeg({ instrumentType: "OPTION", symbol: "SPY" })).toMatch(/data-testid="options-session"[^>]*>● SPY OPTIONS OPEN · RTH UNTIL 16:15/);
+    expect(multiLeg("spy")).toMatch(/data-testid="options-session"[^>]*>● SPY OPTIONS OPEN · RTH UNTIL 16:15/);
+  });
+
+  it("shows a class on no list closed after 16:00", () => {
+    expect(singleLeg({ instrumentType: "OPTION", symbol: "OTDEMO" })).toMatch(/data-testid="options-session"[^>]*>● OTDEMO OPTIONS CLOSED/);
+  });
+
+  it("shows nothing for an equity order or before a symbol is typed", () => {
+    expect(singleLeg({ instrumentType: "EQUITY", symbol: "SPY" })).not.toContain("options-session");
+    expect(singleLeg({ instrumentType: "OPTION", symbol: "" })).not.toContain("options-session");
+    expect(multiLeg("")).not.toContain("options-session");
   });
 });

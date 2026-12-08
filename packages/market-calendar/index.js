@@ -5,6 +5,19 @@
 // Plain JavaScript with hand-written types in index.d.ts and no dependencies, so the server
 // and the Next.js web app both import it with no build step.
 
+import { CURB_CLASSES, GTH_CLASSES, LATE_CLOSE_CLASSES, OPTION_CLASSES_AS_OF } from "./optionClasses.generated.js";
+
+export { OPTION_CLASSES_AS_OF };
+
+/**
+ * The option classes that trade outside 09:30–16:00 ET, from the generated snapshot of Cboe's C1
+ * underlying reference file (scripts/refresh-option-classes.mjs).
+ */
+export const OPTION_CLASSES = Object.freeze({ lateClose: LATE_CLOSE_CLASSES, gth: GTH_CLASSES, curb: CURB_CLASSES });
+const lateCloseSet = new Set(LATE_CLOSE_CLASSES);
+const gthSet = new Set(GTH_CLASSES);
+const curbSet = new Set(CURB_CLASSES);
+
 /** Session boundaries, as minutes since midnight ET. NYSE Arca's 23/5 schedule. */
 const EARLY_OPEN = 4 * 60; // 04:00
 const CORE_OPEN = 9 * 60 + 30; // 09:30
@@ -13,6 +26,12 @@ const LATE_CLOSE = 20 * 60; // 20:00
 const OVERNIGHT_OPEN = 21 * 60; // 21:00
 const EARLY_CLOSE_CORE_CLOSE = 13 * 60; // 13:00 on an early-close day
 const EARLY_CLOSE_LATE_CLOSE = 17 * 60; // 17:00 on an early-close day
+
+/** Per-class options boundaries (Cboe C2026100602 and NYSE's late-close list). */
+const OPTIONS_GTH_OPEN = 7 * 60 + 30; // 07:30
+const OPTIONS_GTH_CLOSE = 9 * 60 + 25; // 09:25
+const OPTIONS_LATE_CLOSE = 16 * 60 + 15; // 16:15: late-close RTH, and the end of Curb
+const EARLY_CLOSE_OPTIONS_LATE_CLOSE = 13 * 60 + 15; // 13:15: late-close RTH on an early-close day
 
 /**
  * Days NYSE is closed, copied from nyse.com/markets/hours-calendars. Add each new year as NYSE
@@ -135,4 +154,53 @@ export function marketSession(now) {
   if (minutes < coreClose) return { equity: "core", optionsOpen: true };
   if (minutes < lateClose) return { equity: "late", optionsOpen: false };
   return { equity: "closed", optionsOpen: false };
+}
+
+/**
+ * The options session of one underlying's option class at `now` (#211): its phase and when that
+ * phase ends, in minutes since ET midnight (null when closed). `marketSession().optionsOpen`
+ * stays the generic answer for a class on no list.
+ *
+ * - Every class: RTH 09:30–16:00, or 09:30–13:00 on an early-close day.
+ * - Late-close ETF classes (NYSE's and Cboe's lists agree): RTH runs to 16:15, or 13:15 on an
+ *   early-close day ("1:15 p.m. for eligible options", nyse.com/markets/hours-calendars).
+ * - GTH classes: GTH 07:30–09:25 on Cboe C1. Curb classes: Curb 16:00–16:15 on Cboe C1.
+ *   Neither runs on a holiday (Cboe C2026100602). Neither exchange says whether they run on an
+ *   early-close day, so the calendar claims neither then: a conservative guess, not a published
+ *   rule. Late-close ETFs have no Curb; their 16:00–16:15 is RTH.
+ *
+ * Index classes (SPX, XSP, RUT, VIX) have their own Global Trading Hours and are left out, as is
+ * a contract's earlier stop on its expiry day.
+ * @param {Date} now
+ * @param {string} underlying
+ * @returns {import("./index.js").OptionsSession}
+ */
+export function optionsSession(now, underlying) {
+  const symbol = underlying.trim().toUpperCase();
+  const { date, minutes } = etClock(now);
+  if (!isTradingDay(date)) return { phase: "closed", closesAt: null };
+  const earlyClose = earlyCloseSet.has(date);
+  const rthClose = lateCloseSet.has(symbol)
+    ? earlyClose
+      ? EARLY_CLOSE_OPTIONS_LATE_CLOSE
+      : OPTIONS_LATE_CLOSE
+    : earlyClose
+      ? EARLY_CLOSE_CORE_CLOSE
+      : CORE_CLOSE;
+  if (!earlyClose && gthSet.has(symbol) && minutes >= OPTIONS_GTH_OPEN && minutes < OPTIONS_GTH_CLOSE) {
+    return { phase: "gth", closesAt: OPTIONS_GTH_CLOSE };
+  }
+  if (minutes >= CORE_OPEN && minutes < rthClose) return { phase: "rth", closesAt: rthClose };
+  if (!earlyClose && curbSet.has(symbol) && minutes >= rthClose && minutes < OPTIONS_LATE_CLOSE) {
+    return { phase: "curb", closesAt: OPTIONS_LATE_CLOSE };
+  }
+  return { phase: "closed", closesAt: null };
+}
+
+/**
+ * Minutes since ET midnight written as HH:MM, e.g. 975 as "16:15".
+ * @param {number} minutes
+ */
+export function formatEtMinutes(minutes) {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }

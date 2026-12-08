@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, fmt, fmtBig } from "../../lib/api";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
+import OptionsSessionStatus from "../OptionsSessionStatus";
 
 type OptionRow = {
   strike: number | null; lastPrice: number | null; bid: number | null; ask: number | null;
@@ -107,6 +108,9 @@ export default function OptionsWidget({ widget }: { widget: WidgetInstance }) {
             <option key={d} value={d}>{d}</option>
           ))}
         </select>
+        <span className="ml-auto">
+          <OptionsSessionStatus underlying={data.symbol || symbol} />
+        </span>
       </div>
       <table className="data-table">
         <thead>

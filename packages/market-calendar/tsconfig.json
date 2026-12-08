@@ -9,6 +9,6 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["*.js", "*.d.ts"],
-  "exclude": ["*.test.js"]
+  "include": ["*.js", "*.d.ts", "scripts/*.mjs"],
+  "exclude": ["*.test.js", "scripts/*.test.mjs"]
 }

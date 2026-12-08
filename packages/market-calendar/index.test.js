@@ -3,10 +3,14 @@ import {
   CALENDAR_LAST_YEAR,
   EARLY_CLOSES,
   HOLIDAYS,
+  OPTION_CLASSES,
+  OPTION_CLASSES_AS_OF,
   coreHours,
   etClock,
   etMinutesSinceMidnight,
+  formatEtMinutes,
   marketSession,
+  optionsSession,
 } from "./index.js";
 
 // Every instant below is written as ET wall-clock time with its UTC offset (-05:00 for EST,
@@ -164,5 +168,99 @@ describe("holiday table", () => {
       expect(weekday, d).toBeGreaterThanOrEqual(1);
       expect(weekday, d).toBeLessThanOrEqual(5);
     }
+  });
+});
+
+// Per-class options sessions (#211). SPY is a 16:15 late-close ETF with GTH, AAPL a single stock
+// with GTH and Curb, and OTDEMO a class on no list. Closes are minutes since ET midnight.
+const at = (/** @type {number} */ h, /** @type {number} */ m) => h * 60 + m;
+const gth = (/** @type {number} */ closesAt) => ({ phase: "gth", closesAt });
+const rth = (/** @type {number} */ closesAt) => ({ phase: "rth", closesAt });
+const curb = (/** @type {number} */ closesAt) => ({ phase: "curb", closesAt });
+const optionsClosed = { phase: "closed", closesAt: null };
+
+/** @type {[string, string, string, { phase: string, closesAt: number | null }][]} */
+const optionsCases = [
+  // An ordinary Monday (2026-12-07, EST).
+  ["SPY 07:29, before GTH", "SPY", "2026-12-07T07:29:00-05:00", optionsClosed],
+  ["SPY 07:30, GTH opens", "SPY", "2026-12-07T07:30:00-05:00", gth(at(9, 25))],
+  ["SPY 07:45", "SPY", "2026-12-07T07:45:00-05:00", gth(at(9, 25))],
+  ["SPY 09:25, the gap before RTH", "SPY", "2026-12-07T09:25:00-05:00", optionsClosed],
+  ["SPY 09:30", "SPY", "2026-12-07T09:30:00-05:00", rth(at(16, 15))],
+  ["SPY 16:10, RTH runs to 16:15", "SPY", "2026-12-07T16:10:00-05:00", rth(at(16, 15))],
+  ["SPY 16:15", "SPY", "2026-12-07T16:15:00-05:00", optionsClosed],
+  ["SPY 16:16", "SPY", "2026-12-07T16:16:00-05:00", optionsClosed],
+  ["AAPL 07:45", "AAPL", "2026-12-07T07:45:00-05:00", gth(at(9, 25))],
+  ["AAPL 09:27", "AAPL", "2026-12-07T09:27:00-05:00", optionsClosed],
+  ["AAPL 15:59", "AAPL", "2026-12-07T15:59:00-05:00", rth(at(16, 0))],
+  ["AAPL 16:00, Curb opens", "AAPL", "2026-12-07T16:00:00-05:00", curb(at(16, 15))],
+  ["AAPL 16:10", "AAPL", "2026-12-07T16:10:00-05:00", curb(at(16, 15))],
+  ["AAPL 16:15", "AAPL", "2026-12-07T16:15:00-05:00", optionsClosed],
+  ["unlisted 07:45", "OTDEMO", "2026-12-07T07:45:00-05:00", optionsClosed],
+  ["unlisted 09:30", "OTDEMO", "2026-12-07T09:30:00-05:00", rth(at(16, 0))],
+  ["unlisted 16:10", "OTDEMO", "2026-12-07T16:10:00-05:00", optionsClosed],
+  ["a lower-case symbol", "spy", "2026-12-07T16:10:00-05:00", rth(at(16, 15))],
+  ["surrounding spaces", " aapl ", "2026-12-07T16:10:00-05:00", curb(at(16, 15))],
+
+  // Weekends and holidays: no session at all (Cboe C2026100602: "No trading sessions on holidays").
+  ["SPY on a Saturday", "SPY", "2026-12-12T10:00:00-05:00", optionsClosed],
+  ["AAPL GTH on a Saturday", "AAPL", "2026-12-12T07:45:00-05:00", optionsClosed],
+  ["SPY on Christmas", "SPY", "2026-12-25T10:00:00-05:00", optionsClosed],
+  ["AAPL GTH on Christmas", "AAPL", "2026-12-25T07:45:00-05:00", optionsClosed],
+
+  // Early close (Christmas Eve 2026). NYSE's calendar says each market closes "early at 1:00 p.m.
+  // (1:15 p.m. for eligible options)", so late-close classes run to 13:15. Neither exchange says
+  // whether GTH or Curb run on an early-close day, so the calendar claims neither.
+  ["unlisted 12:59 on an early close", "OTDEMO", "2026-12-24T12:59:00-05:00", rth(at(13, 0))],
+  ["unlisted 13:00 on an early close", "OTDEMO", "2026-12-24T13:00:00-05:00", optionsClosed],
+  ["SPY 13:10 on an early close", "SPY", "2026-12-24T13:10:00-05:00", rth(at(13, 15))],
+  ["SPY 13:15 on an early close", "SPY", "2026-12-24T13:15:00-05:00", optionsClosed],
+  ["SPY 16:10 on an early close", "SPY", "2026-12-24T16:10:00-05:00", optionsClosed],
+  ["AAPL 12:00 on an early close", "AAPL", "2026-12-24T12:00:00-05:00", rth(at(13, 0))],
+  ["AAPL 13:05 on an early close: no Curb claimed", "AAPL", "2026-12-24T13:05:00-05:00", optionsClosed],
+  ["AAPL 07:45 on an early close: no GTH claimed", "AAPL", "2026-12-24T07:45:00-05:00", optionsClosed],
+
+  // Summer time (EDT).
+  ["SPY 16:10 EDT", "SPY", "2027-06-01T16:10:00-04:00", rth(at(16, 15))],
+];
+
+describe("optionsSession", () => {
+  it.each(optionsCases)("%s", (_name, underlying, instant, expected) => {
+    expect(optionsSession(new Date(instant), underlying)).toEqual(expected);
+  });
+
+  it("agrees with marketSession().optionsOpen for a class on no list", () => {
+    const instants = [...cases.map((c) => c[1]), ...optionsCases.map((c) => c[2])];
+    for (const instant of instants) {
+      const now = new Date(instant);
+      expect(optionsSession(now, "OTDEMO").phase !== "closed", instant).toBe(marketSession(now).optionsOpen);
+    }
+  });
+});
+
+describe("formatEtMinutes", () => {
+  it("writes minutes since ET midnight as HH:MM", () => {
+    expect(formatEtMinutes(at(16, 15))).toBe("16:15");
+    expect(formatEtMinutes(at(9, 25))).toBe("09:25");
+  });
+});
+
+describe("option class snapshot", () => {
+  it("is at most 90 days old (refresh it with npm run refresh-option-classes -w packages/market-calendar)", () => {
+    const today = Date.parse(`${etClock(new Date()).date}T00:00:00Z`);
+    const ageDays = Math.round((today - Date.parse(`${OPTION_CLASSES_AS_OF}T00:00:00Z`)) / 86_400_000);
+    expect(
+      ageDays,
+      `The option class snapshot is from ${OPTION_CLASSES_AS_OF}, ${ageDays} days ago. Run: npm run refresh-option-classes -w packages/market-calendar`
+    ).toBeLessThanOrEqual(90);
+  });
+
+  it("holds the classes Cboe and NYSE name, and no index or test symbol", () => {
+    expect(OPTION_CLASSES.lateClose).toEqual(expect.arrayContaining(["SPY", "QQQ", "IWM", "DIA", "XLF", "OEF"]));
+    expect(OPTION_CLASSES.gth).toEqual(expect.arrayContaining(["AAPL", "NVDA", "SPY", "QQQ"]));
+    expect(OPTION_CLASSES.curb).toEqual(expect.arrayContaining(["AAPL", "TSLA"]));
+    expect(OPTION_CLASSES.curb).not.toContain("SPY");
+    const all = [...OPTION_CLASSES.lateClose, ...OPTION_CLASSES.gth, ...OPTION_CLASSES.curb];
+    for (const symbol of ["SPX", "XSP", "RUT", "VIX", "PTEST", "NTEST", "ZBZX", "ZVZZT"]) expect(all).not.toContain(symbol);
   });
 });
