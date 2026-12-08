@@ -5,23 +5,14 @@ export const INDICATORS = ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP", "BOLL", 
 export type Indicator = (typeof INDICATORS)[number];
 
 /**
- * How many warmup bars (#224) the chart asks `/history` for: the longest
- * lookback among its indicators (SMA200). The server serves up to that many
- * Price Bars from before the Chart Window's start, so the indicators are
- * warmed up from the window's first bar.
+ * How many warmup bars (#224) the chart asks `/history` for, on every Chart
+ * Window: the longest lookback among its indicators (SMA200). The server
+ * serves up to that many Price Bars from before the window's start, so the
+ * indicators are warmed up from the window's first bar. Which windows can
+ * serve them is the server's call alone (#232): MAX, already all the history
+ * there is, is served with none.
  */
 export const INDICATOR_WARMUP_BARS = 200;
-
-/** The Chart Windows served with warmup bars so far: the daily ones, 5Y's
- * weekly bars (#225), and the intraday windows' bars counted in the sessions
- * shown: 1M's 1h (#226), 1D's 5m and 5D's 15m (#227). MAX already holds all
- * the history there is. */
-const WARMUP_RANGES = new Set(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y"]);
-
-/** The warmup bars to ask for on `range`: 0 (none, so not sent) where the server has none. */
-export function historyWarmup(range: string): number {
-  return WARMUP_RANGES.has(range) ? INDICATOR_WARMUP_BARS : 0;
-}
 
 export type IndicatorData = {
   SMA20: Point[] | null;

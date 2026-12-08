@@ -96,20 +96,12 @@ describe("ChartWidget as-of label", () => {
   });
 });
 
-// #224: the daily windows (and 5Y, #225, 1M, #226, 1D and 5D, #227) ask for warmup bars; indicators use them, drawing doesn't.
+// #224: the chart asks for warmup bars on every Chart Window, and the server
+// alone decides which windows serve them (#232); indicators use them, drawing doesn't.
 describe("ChartWidget warmup bars", () => {
   const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
-  it.each([
-    ["6M", "&warmup=200"],
-    ["YTD", "&warmup=200"],
-    ["1Y", "&warmup=200"],
-    ["1D", "&warmup=200"],
-    ["5D", "&warmup=200"],
-    ["1M", "&warmup=200"],
-    ["5Y", "&warmup=200"],
-    ["MAX", ""],
-  ])("on %s asks /history for %s", async (range, param) => {
+  it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"])("on %s asks /history for 200 warmup bars", async (range) => {
     initial.range = range;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
     vi.stubGlobal("fetch", fetchMock);
@@ -117,7 +109,29 @@ describe("ChartWidget warmup bars", () => {
 
     await queryFn()();
 
-    expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}${param}`);
+    expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}&warmup=200`);
+  });
+
+  // The server answers MAX with no warmup bars, its first bar marked as the
+  // window's start, so MAX draws every bar it is served, as before (#232).
+  it("on MAX draws every bar served, with no warmup bars", async () => {
+    initial.range = "MAX";
+    const headers = { "x-window-start": String(storedBars[0].time) };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(storedBars), { headers })));
+    render(undefined);
+
+    const history = await queryFn()();
+
+    expect(history.candles).toEqual(storedBars);
+    expect(history.warmup).toEqual([]);
+  });
+
+  it("on MAX computes the indicators over the window's bars alone", () => {
+    initial.range = "MAX";
+    const html = render({ candles: storedBars, warmup: [], asOf: AS_OF, stale: false });
+
+    expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
+    expect(html).not.toContain("Error:");
   });
 
   it.each(["1D", "5D", "1M"])("on %s with EXT on asks for every session's warmup bars (#226, #227)", async (range) => {

@@ -20,7 +20,7 @@ import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshne
 import { chartTimeOptions } from "../../lib/chartTime";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchHistory } from "../../lib/history";
-import { historyWarmup, INDICATORS, windowIndicators, type Indicator } from "../../lib/chartIndicators";
+import { INDICATOR_WARMUP_BARS, INDICATORS, windowIndicators, type Indicator } from "../../lib/chartIndicators";
 import type { Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
@@ -61,10 +61,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   const { data: history, error } = useQuery({
     queryKey: ["history", symbol, range, sessions],
-    // Every window but MAX asks for warmup bars too (#224-#227): the
-    // indicators are computed over them and the window, while only the
-    // window is drawn (and the live tick merges into its last bar).
-    queryFn: () => fetchHistory(symbol, range, sessions, historyWarmup(range)),
+    // Every window asks for warmup bars too (#224, #232), and the server
+    // decides which windows serve them (MAX doesn't): the indicators are
+    // computed over them and the window, while only the window is drawn
+    // (and the live tick merges into its last bar).
+    queryFn: () => fetchHistory(symbol, range, sessions, INDICATOR_WARMUP_BARS),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });
   // The window's bars: everything drawn (candles, volume, the legend) reads these.

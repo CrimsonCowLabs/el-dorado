@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./api";
-import { historyWarmup, INDICATORS, windowIndicators } from "./chartIndicators";
+import { INDICATORS, windowIndicators } from "./chartIndicators";
 import { bollinger, ema, macd, rsi, sma, vwap } from "./indicators";
 
 // #224: the chart computes its indicators over the warmup bars and the window
@@ -13,16 +13,6 @@ const bars = (n: number, start = 1_700_000_000): Candle[] =>
     return { time: start + i * DAY, open: close - 1, high: close + 2, low: close - 2, close, volume: 1000 + i };
   });
 const all = new Set(INDICATORS);
-
-describe("historyWarmup", () => {
-  it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y"])("asks for 200 warmup bars on %s", (range) => {
-    expect(historyWarmup(range)).toBe(200);
-  });
-
-  it.each(["MAX"])("asks for none on %s", (range) => {
-    expect(historyWarmup(range)).toBe(0);
-  });
-});
 
 describe("windowIndicators", () => {
   const served = bars(330);
