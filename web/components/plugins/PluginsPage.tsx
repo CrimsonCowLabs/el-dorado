@@ -32,7 +32,6 @@ import {
 import {
   confirmLeaving,
   LICENSE_KEY_ITEM,
-  MARKET_DATA_ITEM,
   pluginsPageHref,
   pluginsPageList,
   pluginSwitchUpdate,
