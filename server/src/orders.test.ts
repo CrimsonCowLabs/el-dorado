@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Broker, BrokerOrderRequest } from "@openterminal/plugin-api";
+import type { Broker, BrokerOrderRequest, BrokerSession } from "@openterminal/plugin-api";
 import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
 import { createBrokerRegistry } from "./plugins/brokers.js";
 
@@ -334,6 +334,105 @@ describe("the safety checks, before anything reaches the Broker", () => {
       const result = await orders.previewOrder(registry, { portfolioId, order, cause: user }, opts());
       expect(result).toMatchObject({ ok: false, status: 400, reason: "invalid" });
     }
+  });
+});
+
+// Order sessions (Plugin API 1.4.0, ADR-0013, #219): an order may name the Market Sessions it
+// works in. The paper broker declares all three sets ADR-0013 names.
+describe("order sessions", () => {
+  const ext = ["early", "core", "late"] as const;
+  const allDay = ["overnight", "early", "core", "late"] as const;
+  const withSessions = (sessions: readonly string[] | undefined, over: Partial<Omit<BrokerOrderRequest, "clientOrderId">> = {}) =>
+    ({ ...buyAapl(over), sessions: sessions as BrokerSession[] | undefined });
+
+  /** A registry whose paper broker declares no limits.sessions, as every Broker built before 1.4.0. */
+  function coreOnlyRegistry() {
+    const coreOnly = createBrokerRegistry();
+    const { sessions: _declared, ...limits } = paper.limits;
+    coreOnly.register({ pluginId: "paper-broker", enabled: () => true, broker: { ...paper, limits, placeOrder: (...args) => (placeCalls++, paper.placeOrder(...args)) } });
+    return coreOnly;
+  }
+
+  it("refuses any order beyond core to a Broker that declared no sessions, and never places it", async () => {
+    const coreOnly = coreOnlyRegistry();
+    for (const sessions of [ext, allDay]) {
+      const order = withSessions(sessions);
+      const preview = await orders.previewOrder(coreOnly, { portfolioId, order, cause: user }, opts());
+      expect(preview).toMatchObject({ ok: false, status: 400, reason: "outside_limits", error: expect.stringContaining("only in core") });
+      // Even with a Client Order ID from a preview of a core order, the order outside core isn't sent.
+      const corePreview = await orders.previewOrder(coreOnly, { portfolioId, order: buyAapl(), cause: user }, opts());
+      if (!corePreview.ok) throw new Error(corePreview.error);
+      const placed = await orders.placeOrder(coreOnly, { portfolioId, clientOrderId: corePreview.clientOrderId, order, cause: user }, opts());
+      expect(placed).toMatchObject({ ok: false, reason: "outside_limits" });
+    }
+    expect(placeCalls).toBe(0);
+    expect(await paper.orders("PAPER-MARGIN")).toEqual([]);
+  });
+
+  it("takes a core order with no sessions, or with [\"core\"], from a Broker that declared none, and sends no sessions", async () => {
+    const coreOnly = coreOnlyRegistry();
+    for (const order of [buyAapl(), withSessions(["core"])]) {
+      const preview = await orders.previewOrder(coreOnly, { portfolioId, order, cause: user }, opts());
+      expect(preview).toMatchObject({ ok: true });
+    }
+    const { limits } = coreOnly.list()[0];
+    const checked = orders.checkOrder(withSessions(["core"]), limits);
+    expect(checked).toEqual(orders.checkOrder(buyAapl(), limits));
+    expect(checked.ok && "sessions" in checked.order).toBe(false);
+  });
+
+  it("previews and places a limit equity order in a declared set, in trading-day order whatever order it was named in", async () => {
+    const { placed } = await previewThenPlace(withSessions(["late", "early", "core"]));
+    if (!placed.ok) throw new Error(placed.error);
+    expect(placed.order.sessions).toEqual(["early", "core", "late"]);
+    expect(auditRows("order_place")[0].summary).toContain("BUY 10 AAPL limit 150 day early+core+late");
+  });
+
+  it("refuses a set the Broker didn't declare, as outside its limits", async () => {
+    const result = await orders.previewOrder(registry, { portfolioId, order: withSessions(["core", "late"]), cause: user }, opts());
+    expect(result).toMatchObject({ ok: false, status: 400, reason: "outside_limits", error: expect.stringContaining("core+late") });
+  });
+
+  it("refuses sessions beyond core on anything but a single-leg EQUITY limit order, whatever the Broker declares", async () => {
+    const option = { instrumentType: "OPTION" as const, symbol: "AAPL", optionType: "CALL" as const, strike: 200, expiration: "2027-01-15", side: "BUY" as const, quantity: 1 };
+    const cases: unknown[] = [
+      withSessions(ext, { type: "market", limitPrice: null }),
+      withSessions(ext, { type: "stop_limit", stopPrice: 149 }),
+      withSessions(ext, { type: "stop", limitPrice: null, stopPrice: 149 }),
+      withSessions(ext, { legs: [option] }),
+      { ...putSpread(), sessions: [...allDay] },
+    ];
+    for (const order of cases) {
+      const result = await orders.previewOrder(registry, { portfolioId, order, cause: user }, opts());
+      expect(result).toMatchObject({ ok: false, status: 400, reason: "invalid", error: expect.stringContaining("single-leg EQUITY limit") });
+    }
+  });
+
+  it("refuses sessions that aren't a set of Market Session names", async () => {
+    for (const sessions of [[], ["core", "core"], ["afterhours"], "core", [1]]) {
+      const result = await orders.previewOrder(registry, { portfolioId, order: { ...buyAapl(), sessions }, cause: user }, opts());
+      expect(result).toMatchObject({ ok: false, status: 400, reason: "invalid", error: expect.stringContaining("sessions") });
+    }
+  });
+
+  it("refuses an order whose sessions changed since its preview, and treats no sessions and [\"core\"] as the same order", async () => {
+    const preview = await orders.previewOrder(registry, { portfolioId, order: withSessions(ext), cause: user }, opts());
+    if (!preview.ok) throw new Error(preview.error);
+    const changed = await orders.placeOrder(registry, { portfolioId, clientOrderId: preview.clientOrderId, order: withSessions(allDay), cause: user }, opts());
+    expect(changed).toMatchObject({ ok: false, status: 409, reason: "changed_since_preview" });
+    const narrowed = await orders.placeOrder(registry, { portfolioId, clientOrderId: preview.clientOrderId, order: buyAapl(), cause: user }, opts());
+    expect(narrowed).toMatchObject({ ok: false, status: 409, reason: "changed_since_preview" });
+
+    const core = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
+    if (!core.ok) throw new Error(core.error);
+    const same = await orders.placeOrder(registry, { portfolioId, clientOrderId: core.clientOrderId, order: withSessions(["core"]), cause: user }, opts());
+    expect(same).toMatchObject({ ok: true });
+    expect(placeCalls).toBe(1);
+  });
+
+  it("is in the Audit Log's description only when it goes beyond core", () => {
+    expect(orders.describeOrder(buyAapl())).toBe("BUY 10 AAPL limit 150 day");
+    expect(orders.describeOrder({ ...buyAapl(), sessions: [...allDay] })).toBe("BUY 10 AAPL limit 150 day overnight+early+core+late");
   });
 });
 

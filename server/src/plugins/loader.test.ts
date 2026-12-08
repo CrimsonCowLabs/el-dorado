@@ -117,7 +117,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.3.0'
+      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("future");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -762,6 +762,19 @@ describe("a Broker", () => {
   });
 
   const withLimits = (l: Record<string, unknown>) => broker({ limits: { ...limits, ...l } });
+
+  it("keeps the session sets a Broker declares (Plugin API 1.4.0, ADR-0013), each in trading-day order, and leaves them out when it declares none", async () => {
+    const { brokers, log, load } = setup({
+      ext: { pkg: manifest("ext"), entry: async () => ({ default: registering(withLimits({ sessions: [["core"], ["late", "core", "early"], ["overnight", "early", "core", "late"]] })) }) },
+      plain: { pkg: manifest("plain"), entry: async () => ({ default: registering(broker()) }) },
+    });
+    await load(["ext", "plain"]);
+    expect(log).not.toHaveBeenCalled();
+    const [ext, plain] = brokers.list();
+    expect(ext.limits.sessions).toEqual([["core"], ["early", "core", "late"], ["overnight", "early", "core", "late"]]);
+    expect(plain.limits.sessions).toBeUndefined();
+  });
+
   it.each([
     [broker({ subscribeFills: "yes" }), /its Broker's "subscribeFills" must be a function when given/],
     [null, /a Broker must be an object/],
@@ -775,6 +788,13 @@ describe("a Broker", () => {
     [withLimits({ instrumentTypes: ["FUTURE"] }), /instrumentTypes must list some of EQUITY, OPTION/],
     [withLimits({ orderTypes: [] }), /orderTypes must list some of market, limit, stop, stop_limit/],
     [withLimits({ timeInForce: ["ioc"] }), /timeInForce must list some of day, gtc/],
+    [withLimits({ sessions: [] }), /limits.sessions must list session sets, one of them \["core"\]/],
+    [withLimits({ sessions: "all" }), /limits.sessions must list session sets/],
+    [withLimits({ sessions: [["early", "core", "late"]] }), /limits.sessions must list session sets, one of them \["core"\]/],
+    [withLimits({ sessions: [["core"], ["core", "afterhours"]] }), /each of its Broker's limits.sessions must list some of overnight, early, core, late/],
+    [withLimits({ sessions: [["core"], []] }), /each of its Broker's limits.sessions must list some of/],
+    [withLimits({ sessions: [["core"], ["late", "core", "late"]] }), /each of its Broker's limits.sessions must list some of/],
+    [withLimits({ sessions: [["core"], ["core", "late"], ["late", "core"]] }), /limits.sessions lists the same set twice/],
   ])("refuses %o with one log line, keeping the plugin's other registrations out", async (b, message) => {
     const entry: ServerPluginEntry = (api) => {
       api.registerAiTool(tool("bad_broker_tool"));

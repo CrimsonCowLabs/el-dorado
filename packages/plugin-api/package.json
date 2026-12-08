@@ -1,6 +1,6 @@
 {
   "name": "@openterminal/plugin-api",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "The OpenTerminal Plugin API: the version constant and types a plugin builds against, plus the config and version check the core's loaders share.",
   "license": "MIT",
   "type": "module",

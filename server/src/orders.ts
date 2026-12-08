@@ -27,19 +27,21 @@ import { randomUUID } from "node:crypto";
 import {
   BROKER_INSTRUMENT_TYPES,
   BROKER_ORDER_TYPES,
+  BROKER_SESSIONS,
   BROKER_TIME_IN_FORCE,
   type BrokerLimits,
   type BrokerOrder,
   type BrokerOrderLeg,
   type BrokerOrderPreview,
   type BrokerOrderRequest,
+  type BrokerSession,
   type OrderEnvironment,
 } from "@openterminal/plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { getSetting, normalizeFlag } from "./config.js";
 import { db } from "./db.js";
 import { getPortfolioLink, isBrokerAvailable, withTimeout, type PortfolioLink } from "./linkedPortfolios.js";
-import type { BrokerRegistry } from "./plugins/brokers.js";
+import { declaredSessions, sessionSet, type BrokerRegistry } from "./plugins/brokers.js";
 
 /** How long an Order Preview stays fresh: an order is first sent only within this of its preview. */
 export const ORDER_PREVIEW_TTL_MS = 2 * 60_000;
@@ -193,6 +195,20 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
     const instruments = new Set(legs.map((l) => `${l.symbol}|${l.optionType}|${l.strike}|${l.expiration}`));
     if (instruments.size < legs.length) return refuse(400, "invalid", "two Legs trade the same option: make them one Leg");
   }
+  // Order sessions (Plugin API 1.4.0, ADR-0013): left out or `["core"]`, the order works in core
+  // only and carries no `sessions`, so both spellings compare equal and a Broker built before
+  // 1.4.0 gets the order it always got. Beyond core, only a single-leg EQUITY limit order.
+  let sessions: BrokerSession[] | undefined;
+  if (o.sessions !== undefined && o.sessions !== null) {
+    const set = sessionSet(o.sessions);
+    if (!set) return refuse(400, "invalid", `an order's sessions must be some of ${BROKER_SESSIONS.join(", ")}, without repeats`);
+    if (!isCoreOnly(set)) {
+      if (type !== "limit" || legs.length !== 1 || legs[0].instrumentType !== "EQUITY") {
+        return refuse(400, "invalid", "only a single-leg EQUITY limit order may work outside core");
+      }
+      sessions = set;
+    }
+  }
   const order: OrderDraft = {
     legs,
     type,
@@ -200,6 +216,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
     limitPrice: needsLimit ? (o.limitPrice as number) : null,
     stopPrice: needsStop ? (o.stopPrice as number) : null,
     priceEffect: (o.priceEffect as OrderDraft["priceEffect"]) ?? null,
+    ...(sessions ? { sessions } : {}),
   };
 
   if (legs.length > limits.maxLegs) return refuse(400, "outside_limits", `this Broker takes orders of at most ${limits.maxLegs} ${limits.maxLegs === 1 ? "Leg" : "Legs"}`);
@@ -209,8 +226,21 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
   if (!limits.timeInForce.includes(order.timeInForce)) {
     return refuse(400, "outside_limits", `this Broker doesn't take ${order.timeInForce.toUpperCase()} orders`);
   }
+  if (order.sessions) {
+    const declared = declaredSessions(limits);
+    const wanted = JSON.stringify(order.sessions);
+    if (!declared.some((set) => JSON.stringify(sessionSet(set)) === wanted)) {
+      const takes = declared.length === 1 ? "orders only in core" : `orders in ${declared.map(sessionLabel).join(", ")}`;
+      return refuse(400, "outside_limits", `this Broker doesn't take orders in ${sessionLabel(order.sessions)}: it takes ${takes}`);
+    }
+  }
   return { ok: true, order };
 }
+
+const isCoreOnly = (set: readonly BrokerSession[]) => set.length === 1 && set[0] === "core";
+
+/** A set of Market Sessions as the Audit Log and refusals name it, e.g. "early+core+late". */
+const sessionLabel = (set: readonly BrokerSession[]) => set.join("+");
 
 /** How an order reads in the Audit Log, e.g. "BUY 10 AAPL limit 150 day", or for a spread "… limit 1.5 credit day". */
 export function describeOrder(order: OrderDraft): string {
@@ -223,7 +253,8 @@ export function describeOrder(order: OrderDraft): string {
   const price = [order.stopPrice != null ? `stop ${order.stopPrice}` : null, order.limitPrice != null ? `limit ${order.limitPrice}` : null]
     .filter(Boolean)
     .join(" ");
-  return [legs, order.type === "market" ? "market" : price || order.type, order.priceEffect, order.timeInForce].filter(Boolean).join(" ");
+  const sessions = order.sessions && !isCoreOnly(order.sessions) ? sessionLabel(order.sessions) : null;
+  return [legs, order.type === "market" ? "market" : price || order.type, order.priceEffect, order.timeInForce, sessions].filter(Boolean).join(" ");
 }
 
 type AuditContext = {

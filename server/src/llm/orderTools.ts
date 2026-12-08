@@ -6,7 +6,7 @@
 //
 // Unlike propose_transaction, which works on the first Portfolio, it takes the Linked Portfolio
 // explicitly, by name or id, and refuses a manual Portfolio.
-import { BROKER_INSTRUMENT_TYPES, BROKER_ORDER_TYPES, BROKER_TIME_IN_FORCE } from "@openterminal/plugin-api";
+import { BROKER_INSTRUMENT_TYPES, BROKER_ORDER_TYPES, BROKER_SESSIONS, BROKER_TIME_IN_FORCE } from "@openterminal/plugin-api";
 import { proposePendingOrder } from "../pendingOrders.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import type { ToolDef } from "./types.js";
@@ -45,6 +45,13 @@ export const PROPOSE_ORDER_TOOL: ToolDef = {
       limitPrice: { type: "number", description: "Required for limit and stop_limit orders (the net price, for a multi-leg order)." },
       stopPrice: { type: "number", description: "Required for stop and stop_limit orders." },
       priceEffect: { type: "string", enum: ["debit", "credit"], description: "Required for a multi-leg order: whether its net price is a debit or a credit." },
+      sessions: {
+        type: "array",
+        items: { type: "string", enum: [...BROKER_SESSIONS] },
+        description:
+          "Optional: the Market Sessions the order works in, one of the sets the Broker declares (e.g. early, core, late for " +
+          "extended hours). Left out, core (regular hours) only. Beyond core, only a single-leg EQUITY limit order.",
+      },
       rationale: { type: "string", description: "Briefly, why you propose this order; shown to the user beside it." },
     },
     required: ["portfolio", "legs", "type", "timeInForce"],

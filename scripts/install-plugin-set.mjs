@@ -8,8 +8,9 @@
 // Each config entry is matched by package name to a folder in plugins/. The plugin's
 // manifest and pluginApi check are left to the loaders, which run at start-up and at build
 // time as for any plugin. A listed name with no folder fails the build. So does a plugin
-// with npm dependencies other than the Plugin API: only its folder is copied, so they
-// wouldn't be in the image. (express and react, as peer dependencies, already are.)
+// with npm dependencies other than the Plugin API and the market calendar: only its folder
+// is copied, so they wouldn't be in the image. (express and react, as peer dependencies,
+// already are.)
 //
 // Usage: node scripts/install-plugin-set.mjs <config> <plugins dir> <node_modules dir>
 
@@ -18,8 +19,12 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readPluginsConfig } from "../packages/plugin-api/loader.js";
 
-/** The only dependency a plugin may have: both images already install it. */
-const PROVIDED_DEPENDENCIES = new Set(["@openterminal/plugin-api"]);
+/**
+ * The only dependencies a plugin may have: both images already install them. The market
+ * calendar (ADR-0012) is an internal package, not part of the Plugin API; the paper broker
+ * uses it to know the Market Session (ADR-0013).
+ */
+const PROVIDED_DEPENDENCIES = new Set(["@openterminal/plugin-api", "@openterminal/market-calendar"]);
 
 /**
  * The plugins in `pluginsDir`, one per folder with a package.json, keyed by package name.

@@ -15,6 +15,8 @@ let db: (typeof import("../db.js"))["db"];
 let baseUrl: string;
 let close: () => void;
 let portfolioId: number;
+/** The paper broker's clock: 10:00 ET, in core, so it fills a limit order at once (ADR-0013). */
+const IN_CORE = new Date("2026-12-08T15:00:00.000Z");
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "openterminal-order-routes-test-"));
@@ -23,7 +25,7 @@ beforeAll(async () => {
   const { brokerRegistry } = await import("../plugins/brokers.js");
   const { linkAccount } = await import("../linkedPortfolios.js");
   const { ordersRouter } = await import("./orders.js");
-  brokerRegistry.register({ pluginId: "paper-broker", enabled: () => true, broker: createPaperBroker() });
+  brokerRegistry.register({ pluginId: "paper-broker", enabled: () => true, broker: createPaperBroker({ now: () => IN_CORE }) });
   const linked = await linkAccount(brokerRegistry, { brokerId: "paper-broker", accountId: "PAPER-MARGIN" });
   if (!linked.ok) throw new Error(linked.error);
   portfolioId = linked.portfolio.id;

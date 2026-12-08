@@ -72,6 +72,16 @@ test("a plugin with npm dependencies of its own fails, since only its folder is 
   assert.throws(() => installPluginSet(paths), /plugin-b.*left-pad/);
 });
 
+test("a plugin may depend on the market calendar, which both images already install (ADR-0013)", () => {
+  const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
+  writeJson(join(paths.pluginsDir, "p0", "package.json"), {
+    name: "plugin-b",
+    dependencies: { "@openterminal/plugin-api": "file:../../packages/plugin-api", "@openterminal/market-calendar": "file:../../packages/market-calendar" },
+  });
+
+  assert.deepEqual(installPluginSet(paths), ["plugin-b"]);
+});
+
 test("openterminal.batteries.json lists every first-party plugin, switched off", () => {
   const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "openterminal.batteries.json"), "utf8"));

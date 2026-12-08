@@ -75,7 +75,7 @@ describe("generateWebPlugins", () => {
     const { module, log } = run({ plugins: ["future", "ok"] });
 
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith('[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.3.0');
+    expect(log).toHaveBeenCalledWith('[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0');
     expect(module).not.toContain("future");
     expect(module).toContain('"ok/web"');
   });

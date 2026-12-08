@@ -23,6 +23,12 @@
 // as before and treated as answering `core` only. Both fields are optional, so a plugin built
 // for 1.2.0 loads and behaves unchanged.
 //
+// Plugin API 1.4.0 adds order sessions (ADR-0013, #219): an order may name the Market Sessions
+// it works in (`sessions` on BrokerOrderRequest, BrokerOrder and so PluginOrderDraft), and a
+// Broker may declare the session sets it takes (`limits.sessions`). Left out, an order works in
+// `core` only and a Broker takes only that, as before, so the core never sends an order outside
+// `core` to a Broker built for an earlier version. Both fields are optional.
+//
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -33,7 +39,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "1.3.0";
+export declare const PLUGIN_API_VERSION: "1.4.0";
 /** The major a plugin must declare as `openterminal.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -45,6 +51,8 @@ export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
 export declare const MARKET_DATA_KINDS: readonly MarketDataKind[];
 /** The Market Sessions a Price Bar request or `priceBarSessions` can name (Plugin API 1.3.0, #215). */
 export declare const MARKET_DATA_BAR_SESSIONS: readonly MarketDataBarSessions[];
+/** The Market Sessions an order may work in, in trading-day order (Plugin API 1.4.0, ADR-0013). */
+export declare const BROKER_SESSIONS: readonly BrokerSession[];
 /** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
 export declare const BROKER_MAX_LEGS: 4;
 /** The instrument types a Broker may declare (Plugin API 1.2.0). */
@@ -357,6 +365,14 @@ export type BrokerOrderType = "market" | "limit" | "stop" | "stop_limit";
 export type BrokerTimeInForce = "day" | "gtc";
 
 /**
+ * A Market Session an order may work in (Plugin API 1.4.0, ADR-0013): NYSE Arca's names
+ * (ADR-0012), `overnight` 21:00-04:00, `early` 04:00-09:30, `core` 09:30-16:00 and `late`
+ * 16:00-20:00 ET. A Broker's own hours may be narrower (tastytrade's pre-market opens at 07:00);
+ * the contract doesn't carry them, and the Broker's Order Preview says what it accepts.
+ */
+export type BrokerSession = "overnight" | "early" | "core" | "late";
+
+/**
  * Which of a Broker's environments an account lives in (the Order Environment, ADR-0011):
  * `sandbox` is paper trading against simulated fills, `production` is real money.
  */
@@ -375,6 +391,15 @@ export interface BrokerLimits {
   orderTypes: readonly BrokerOrderType[];
   /** At least one of `BROKER_TIME_IN_FORCE`. */
   timeInForce: readonly BrokerTimeInForce[];
+  /**
+   * Optional (Plugin API 1.4.0, ADR-0013): the exact session sets an order may name, each a set
+   * of `BROKER_SESSIONS`, one of them `["core"]`, e.g.
+   * `[["core"], ["early", "core", "late"], ["overnight", "early", "core", "late"]]`. Left out,
+   * `[["core"]]`: the core refuses this Broker any order whose sessions go beyond `core`. The core
+   * also refuses one that isn't a single-leg EQUITY limit order. Which symbols may trade in a
+   * session is the Broker's to say, in its Order Preview.
+   */
+  sessions?: readonly (readonly BrokerSession[])[];
 }
 
 /** One account at a Broker (Plugin API 1.2.0). Linking one makes a Linked Portfolio. */
@@ -464,6 +489,13 @@ export interface BrokerOrderRequest {
   /** Required for `stop` and `stop_limit`. */
   stopPrice?: number | null;
   priceEffect?: "debit" | "credit" | null;
+  /**
+   * Optional (Plugin API 1.4.0, ADR-0013): the Market Sessions the order works in, an exact set
+   * the Broker declared in `limits.sessions`, in `BROKER_SESSIONS` order. Left out, `core` only.
+   * The core sends it only when it goes beyond `core`, and then only for a single-leg EQUITY
+   * limit order.
+   */
+  sessions?: BrokerSession[];
 }
 
 /** A Broker's estimate of an order before it is sent: the Order Preview (Plugin API 1.2.0). */
@@ -492,6 +524,8 @@ export interface BrokerOrder {
   limitPrice?: number | null;
   stopPrice?: number | null;
   priceEffect?: "debit" | "credit" | null;
+  /** Optional (Plugin API 1.4.0, ADR-0013): the Market Sessions it works in. Left out, `core` only. */
+  sessions?: BrokerSession[];
   /** When the Broker took the order, ISO 8601. */
   submittedAt: string;
   /** Why the Broker rejected it, when `status` is `rejected`. */
@@ -737,8 +771,8 @@ export interface ServerPluginApi {
    * Registers this plugin's Broker (Plugin API 1.2.0, ADR-0011), under the plugin's id. Call it
    * while the entry runs. At most one per plugin. A Broker missing one of the contract's
    * methods, or with `limits` outside `BROKER_MAX_LEGS`, `BROKER_INSTRUMENT_TYPES`,
-   * `BROKER_ORDER_TYPES` or `BROKER_TIME_IN_FORCE`, fails the plugin. While the plugin is
-   * switched off, the core doesn't call its Broker.
+   * `BROKER_ORDER_TYPES`, `BROKER_TIME_IN_FORCE` or (Plugin API 1.4.0) `BROKER_SESSIONS`, fails
+   * the plugin. While the plugin is switched off, the core doesn't call its Broker.
    */
   registerBroker(broker: Broker): void;
   /**

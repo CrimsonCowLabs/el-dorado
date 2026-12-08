@@ -33,6 +33,7 @@ describe("the paper broker", () => {
       instrumentTypes: ["EQUITY", "OPTION"],
       orderTypes: ["market", "limit", "stop", "stop_limit"],
       timeInForce: ["day", "gtc"],
+      sessions: [["core"], ["early", "core", "late"], ["overnight", "early", "core", "late"]],
     });
   });
 
@@ -235,6 +236,115 @@ describe("the paper broker", () => {
       const b = broker();
       await b.placeOrder("PAPER-MARGIN", order());
       expect((await b.balances("PAPER-IRA")).cash).toBe(10_000);
+    });
+  });
+
+  // Order sessions (Plugin API 1.4.0, ADR-0013, #219): a limit order fills at once only in one of
+  // its sessions, from the market calendar's Market Session at the injected clock; otherwise it
+  // rests open until an orders, positions or fills call made during one of them.
+  describe("sessions", () => {
+    // Tuesday, December 8, 2026, ET: Arca's overnight session runs from Monday 21:00.
+    const AT = {
+      overnight: new Date("2026-12-08T03:00:00.000Z"), // 22:00 ET Monday
+      early: new Date("2026-12-08T10:00:00.000Z"), // 05:00 ET
+      core: new Date("2026-12-08T15:00:00.000Z"), // 10:00 ET
+      late: new Date("2026-12-08T22:00:00.000Z"), // 17:00 ET
+      closed: new Date("2026-12-09T01:30:00.000Z"), // 20:30 ET
+    };
+    const EXT = /** @type {import("@openterminal/plugin-api").BrokerSession[]} */ (["early", "core", "late"]);
+    const ALL = /** @type {import("@openterminal/plugin-api").BrokerSession[]} */ (["overnight", "early", "core", "late"]);
+    /** A broker whose clock the test moves. @param {Date} start */
+    function clocked(start) {
+      const clock = { now: start };
+      return { clock, b: createPaperBroker({ now: () => clock.now }) };
+    }
+
+    it("declares all three session sets", () => {
+      expect(broker().limits.sessions).toEqual([["core"], EXT, ALL]);
+    });
+
+    it.each(/** @type {const} */ (["overnight", "early", "core", "late"]))("fills an all-sessions limit order at once in %s", async (session) => {
+      const { b } = clocked(AT[session]);
+      const placed = await b.placeOrder("PAPER-MARGIN", order({ sessions: ALL }));
+      expect(placed).toMatchObject({ status: "filled", sessions: ALL });
+      expect(await b.fills("PAPER-MARGIN", { since: AT[session].toISOString() })).toMatchObject([{ price: 200, executedAt: AT[session].toISOString() }]);
+    });
+
+    it.each(
+      /** @type {Array<[string, keyof typeof AT, import("@openterminal/plugin-api").BrokerSession[] | undefined]>} */ ([
+        ["core", "early", undefined],
+        ["core", "late", undefined],
+        ["core", "overnight", undefined],
+        ["core", "closed", undefined],
+        ["early+core+late", "overnight", EXT],
+        ["early+core+late", "closed", EXT],
+        ["all-sessions", "closed", ALL],
+      ])
+    )("rests a %s limit order placed in %s, open, with no fill", async (_name, session, sessions) => {
+      const { b } = clocked(AT[session]);
+      const placed = await b.placeOrder("PAPER-MARGIN", order(sessions ? { sessions } : {}));
+      expect(placed.status).toBe("open");
+      expect(await b.orders("PAPER-MARGIN")).toMatchObject([{ id: placed.id, status: "open" }]);
+      expect(await b.fills("PAPER-MARGIN", { since: AT.overnight.toISOString() })).toEqual([]);
+      expect((await b.balances("PAPER-MARGIN")).cash).toBe(25_000);
+    });
+
+    it.each(/** @type {const} */ (["orders", "positions", "fills"]))("fills a resting order on the first %s call made in one of its sessions", async (read) => {
+      const { clock, b } = clocked(AT.overnight);
+      const placed = await b.placeOrder("PAPER-MARGIN", order({ sessions: EXT }));
+      clock.now = AT.closed;
+      await b[read]("PAPER-MARGIN", {});
+      expect((await b.balances("PAPER-MARGIN")).cash).toBe(25_000);
+      clock.now = AT.early;
+      await b[read]("PAPER-MARGIN", {});
+      expect((await b.balances("PAPER-MARGIN")).cash).toBe(23_000);
+      clock.now = AT.late;
+      expect(await b.orders("PAPER-MARGIN")).toEqual([]);
+      expect(await b.fills("PAPER-MARGIN", { since: AT.overnight.toISOString() })).toEqual([
+        expect.objectContaining({ orderId: placed.id, price: 200, quantity: 10, executedAt: AT.early.toISOString() }),
+      ]);
+      expect((await b.positions("PAPER-MARGIN"))[0]).toMatchObject({ symbol: "AAPL", quantity: 110 });
+    });
+
+    it("streams a resting order's fill when it fills", async () => {
+      const { clock, b } = clocked(AT.late);
+      /** @type {unknown[]} */
+      const streamed = [];
+      b.subscribeFills?.("PAPER-MARGIN", (f) => streamed.push(f));
+      await b.placeOrder("PAPER-MARGIN", order());
+      expect(streamed).toEqual([]);
+      clock.now = AT.core;
+      await b.orders("PAPER-MARGIN");
+      expect(streamed).toMatchObject([{ symbol: "AAPL", executedAt: AT.core.toISOString() }]);
+    });
+
+    it("can cancel a resting order, which then never fills", async () => {
+      const { clock, b } = clocked(AT.closed);
+      const placed = await b.placeOrder("PAPER-MARGIN", order());
+      await b.cancelOrder("PAPER-MARGIN", placed.id);
+      clock.now = AT.core;
+      expect(await b.orders("PAPER-MARGIN")).toEqual([]);
+      expect((await b.balances("PAPER-MARGIN")).cash).toBe(25_000);
+    });
+
+    it("refuses in its Order Preview, and rejects if sent, an order outside core for a symbol it trades only in core", async () => {
+      const { b } = clocked(AT.overnight);
+      const vti = order({ sessions: ALL, legs: [{ instrumentType: "EQUITY", symbol: "VTI", side: "BUY", quantity: 1 }] });
+      await expect(b.previewOrder("PAPER-IRA", vti)).rejects.toThrow("the paper broker trades VTI only in core, not overnight+early+core+late");
+      expect(await b.placeOrder("PAPER-IRA", vti)).toMatchObject({ status: "rejected", rejectReason: expect.stringContaining("VTI only in core") });
+      // With no sessions, VTI is previewed as before.
+      expect((await clocked(AT.core).b.previewOrder("PAPER-IRA", order({ legs: vti.legs }))).warnings).toEqual([]);
+    });
+
+    it("previews an eligible order outside core like any other", async () => {
+      const preview = await clocked(AT.overnight).b.previewOrder("PAPER-MARGIN", order({ sessions: ALL }));
+      expect(preview).toEqual({ buyingPowerEffect: -2_000, fees: 0, warnings: [] });
+    });
+
+    it("refuses a set it didn't declare, or anything but a single-leg equity limit order outside core", async () => {
+      const b = broker();
+      await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: ["core", "late"] }))).rejects.toThrow("doesn't take orders in core+late");
+      await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: EXT, type: "market", limitPrice: null }))).rejects.toThrow("single-leg equity limit");
     });
   });
 });

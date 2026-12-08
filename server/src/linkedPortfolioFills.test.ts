@@ -29,8 +29,11 @@ let pollOnly: Broker;
 let pollOnlyFills: BrokerFill[] = [];
 let pollOnlyFailing = false;
 
-/** "Today", for the 365-day window: one year after 2026-02-01, so AAPL is older than that. */
-const TODAY = new Date("2027-02-01T12:00:00.000Z");
+/**
+ * "Today", for the 365-day window: one year after 2026-02-01, so AAPL is older than that. At
+ * 10:00 ET, in core, so the paper broker fills a limit order at once (ADR-0013).
+ */
+const TODAY = new Date("2027-02-01T15:00:00.000Z");
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "openterminal-linked-fills-test-"));
@@ -164,7 +167,7 @@ describe("linking an account", () => {
     await link();
     const list = await call("GET", "/api/portfolios");
     const linked = list.body.find((p: { link: unknown }) => p.link);
-    expect(linked.link.fillsFrom).toBe("2026-02-01T12:00:00.000Z");
+    expect(linked.link.fillsFrom).toBe("2026-02-01T15:00:00.000Z");
   });
 });
 
@@ -173,11 +176,11 @@ describe("importing older history", () => {
     const id = await link();
     const res = await call("POST", `/api/portfolios/${id}/fills/import-older`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ imported: 1, fillsFrom: "2025-02-01T12:00:00.000Z" });
+    expect(res.body).toEqual({ imported: 1, fillsFrom: "2025-02-01T15:00:00.000Z" });
     expect(symbols(await transactions(id))).toEqual(["AAPL", "MSFT", "SPY", "SPY"]);
 
     const again = await call("POST", `/api/portfolios/${id}/fills/import-older`);
-    expect(again.body).toEqual({ imported: 0, fillsFrom: "2024-02-02T12:00:00.000Z" });
+    expect(again.body).toEqual({ imported: 0, fillsFrom: "2024-02-02T15:00:00.000Z" });
     expect(await transactions(id)).toHaveLength(4);
   });
 
@@ -200,7 +203,7 @@ describe("importing older history", () => {
       { id: "R-1", symbol: "AMD", instrumentType: "EQUITY", side: "BUY", quantity: 1, price: 1, executedAt: "2026-12-01T00:00:00.000Z" },
     ];
     const res = await call("POST", `/api/portfolios/${id}/fills/import-older`);
-    expect(res.body).toEqual({ imported: 1, fillsFrom: "2026-02-01T12:00:00.000Z" });
+    expect(res.body).toEqual({ imported: 1, fillsFrom: "2026-02-01T15:00:00.000Z" });
   });
 
   it("answers 502 and imports nothing when the Broker fails", async () => {

@@ -4,7 +4,12 @@
 // Broker work is tested against, and a paper-trading Broker in its own right.
 //
 // It has no market data, so it fills simply:
-//   - a limit order fills at once, in full, at its limit price;
+//   - a limit order fills in full at its limit price, at once if the Market Session now (from
+//     @openterminal/market-calendar, ADR-0012) is one of the order's sessions (`core` when it
+//     names none, Plugin API 1.4.0, ADR-0013); otherwise it rests `open` and fills on the first
+//     `orders`, `positions` or `fills` call made during one of them. Day orders never expire;
+//   - outside `core` it takes only the symbols in PAPER_24H_SYMBOLS, refusing the rest in its
+//     Order Preview, as a real Broker refuses a symbol it doesn't trade overnight;
 //   - a market order fills at the average price of the account's position in that instrument,
 //     and is rejected when the account doesn't hold it (there is no price to fill at);
 //   - a stop or stop-limit order stays working until it is replaced or cancelled;
@@ -22,6 +27,9 @@
 /** @typedef {import("@openterminal/plugin-api").BrokerOrderLeg} BrokerOrderLeg */
 /** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
 /** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@openterminal/plugin-api").BrokerSession} BrokerSession */
+
+import { marketSession } from "@openterminal/market-calendar";
 
 /**
  * @typedef {{
@@ -55,7 +63,19 @@ export const PAPER_BROKER_LIMITS = Object.freeze({
   instrumentTypes: Object.freeze(/** @type {const} */ (["EQUITY", "OPTION"])),
   orderTypes: Object.freeze(/** @type {const} */ (["market", "limit", "stop", "stop_limit"])),
   timeInForce: Object.freeze(/** @type {const} */ (["day", "gtc"])),
+  // Plugin API 1.4.0 (ADR-0013): core only, core with early and late, or all four sessions.
+  sessions: Object.freeze([
+    Object.freeze(/** @type {BrokerSession[]} */ (["core"])),
+    Object.freeze(/** @type {BrokerSession[]} */ (["early", "core", "late"])),
+    Object.freeze(/** @type {BrokerSession[]} */ (["overnight", "early", "core", "late"])),
+  ]),
 });
+
+/**
+ * The symbols the paper broker trades outside `core`, a small fixed stand-in for a real Broker's
+ * list (tastytrade's overnight list is S&P 500 and Nasdaq-100 names and select ETFs).
+ */
+export const PAPER_24H_SYMBOLS = Object.freeze(["SPY", "QQQ", "IWM", "DIA", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"]);
 
 /** Fees per option contract; equity trades are free. */
 export const OPTION_FEE_PER_CONTRACT = 0.65;
@@ -184,6 +204,30 @@ function orderProblem(order) {
   return null;
 }
 
+/** @param {{ sessions?: readonly BrokerSession[] | null }} order @returns {readonly BrokerSession[]} */
+const sessionsOf = (order) => (order.sessions && order.sessions.length > 0 ? order.sessions : ["core"]);
+
+/** @param {readonly BrokerSession[]} set */
+const setKey = (set) => [...set].sort().join("+");
+
+/**
+ * Why the paper broker can't take `order` in the sessions it names, or null when it can.
+ * @param {BrokerOrderRequest} order
+ * @returns {string | null}
+ */
+function sessionsProblem(order) {
+  const sessions = sessionsOf(order);
+  if (sessions.length === 1 && sessions[0] === "core") return null;
+  const declared = PAPER_BROKER_LIMITS.sessions ?? [];
+  if (!declared.some((set) => setKey(set) === setKey(sessions))) return `the paper broker doesn't take orders in ${sessions.join("+")}`;
+  if (order.type !== "limit" || !Array.isArray(order.legs) || order.legs.length !== 1 || order.legs[0].instrumentType !== "EQUITY") {
+    return "outside core the paper broker takes only single-leg equity limit orders";
+  }
+  const { symbol } = order.legs[0];
+  if (!PAPER_24H_SYMBOLS.includes(symbol)) return `the paper broker trades ${symbol} only in core, not ${sessions.join("+")}`;
+  return null;
+}
+
 /**
  * Builds a paper broker with fresh seeded accounts.
  * @param {{ now?: () => Date }} [options] `now` is the clock fills and orders are stamped with.
@@ -248,13 +292,18 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
   const copy = (o) => structuredClone(o);
 
   /**
+   * Whether a limit order may fill now: the Market Session now is one of its sessions.
+   * @param {BrokerOrder} order
+   */
+  const inSession = (order) => sessionsOf(order).some((s) => s === marketSession(now()).equity);
+
+  /**
    * Takes an order: rejects it, fills it at once, or leaves it working.
    * @param {PaperAccount} a @param {BrokerOrderRequest} request @returns {BrokerOrder}
    */
   function take(a, request) {
     const existing = a.orders.find((o) => o.clientOrderId === request.clientOrderId);
     if (existing) return existing;
-    const submittedAt = now().toISOString();
     /** @type {BrokerOrder} */
     const order = {
       id: `PAPER-${nextId++}`,
@@ -266,18 +315,43 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
       limitPrice: request.limitPrice ?? null,
       stopPrice: request.stopPrice ?? null,
       priceEffect: request.priceEffect ?? null,
-      submittedAt,
+      ...(request.sessions ? { sessions: [...request.sessions] } : {}),
+      submittedAt: now().toISOString(),
       rejectReason: null,
     };
     a.orders.push(order);
-    const problem = orderProblem(request);
+    const problem = orderProblem(request) ?? sessionsProblem(request);
     if (problem) return Object.assign(order, { status: "rejected", rejectReason: problem });
     if (order.type === "stop" || order.type === "stop_limit") return order;
-    const priced = fillPrices(a, request);
+    const priced = fillPrices(a, order);
     if ("reason" in priced) return Object.assign(order, { status: "rejected", rejectReason: priced.reason });
+    if (order.type === "limit" && !inSession(order)) return order;
+    fill(a, order, priced.prices);
+    return order;
+  }
+
+  /**
+   * Fills the limit orders resting until one of their sessions, now that it is one.
+   * @param {PaperAccount} a
+   */
+  function fillResting(a) {
+    for (const order of a.orders) {
+      if (order.status !== "open" || order.type !== "limit" || !inSession(order)) continue;
+      const priced = fillPrices(a, order);
+      if ("reason" in priced) Object.assign(order, { status: "rejected", rejectReason: priced.reason });
+      else fill(a, order, priced.prices);
+    }
+  }
+
+  /**
+   * Books an order's fills now, at `prices`, one per Leg, and marks it filled.
+   * @param {PaperAccount} a @param {BrokerOrder} order @param {number[]} prices
+   */
+  function fill(a, order, prices) {
+    const executedAt = now().toISOString();
     order.legs.forEach((leg, i) => {
       /** @type {BrokerFill} */
-      const fill = {
+      const booked = {
         id: `PAPER-F${nextId++}`,
         orderId: order.id,
         symbol: leg.symbol,
@@ -287,23 +361,22 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
         expiration: leg.instrumentType === "OPTION" ? leg.expiration ?? null : null,
         side: leg.side,
         quantity: leg.quantity,
-        price: priced.prices[i],
-        executedAt: submittedAt,
+        price: prices[i],
+        executedAt,
         fees: leg.instrumentType === "OPTION" ? cents(leg.quantity * OPTION_FEE_PER_CONTRACT) : 0,
       };
-      a.fills.push(fill);
-      applyToPositions(a.positions, fill);
+      a.fills.push(booked);
+      applyToPositions(a.positions, booked);
       for (const listener of a.listeners) {
         try {
-          listener(structuredClone(fill));
+          listener(structuredClone(booked));
         } catch {
           // A subscriber's failure is its own; the order has filled either way.
         }
       }
     });
-    a.cash = cents(a.cash + cashEffect(request, priced.prices) - feesOf(request));
+    a.cash = cents(a.cash + cashEffect(order, prices) - feesOf(order));
     order.status = "filled";
-    return order;
   }
 
   /** @param {PaperAccount} a @param {string} orderId */
@@ -325,19 +398,28 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
       const positionsValue = a.positions.reduce((sum, p) => sum + p.quantity * p.averagePrice * p.multiplier, 0);
       return { cash: a.cash, buyingPower: cents(a.cash * a.marginMultiple), netLiquidation: cents(a.cash + positionsValue), currency: "USD" };
     },
+    // positions, fills and orders first fill the limit orders resting until one of their sessions.
     async positions(accountId) {
-      return structuredClone(account(accountId).positions);
+      const a = account(accountId);
+      fillResting(a);
+      return structuredClone(a.positions);
     },
     async fills(accountId, { since, until } = {}) {
-      return structuredClone(
-        account(accountId).fills.filter((f) => (since === undefined || f.executedAt >= since) && (until === undefined || f.executedAt < until))
-      );
+      const a = account(accountId);
+      fillResting(a);
+      return structuredClone(a.fills.filter((f) => (since === undefined || f.executedAt >= since) && (until === undefined || f.executedAt < until)));
     },
     async orders(accountId) {
-      return account(accountId).orders.filter((o) => WORKING.has(o.status)).map(copy);
+      const a = account(accountId);
+      fillResting(a);
+      return a.orders.filter((o) => WORKING.has(o.status)).map(copy);
     },
     async previewOrder(accountId, order) {
       const a = account(accountId);
+      // An order it can't take in its sessions is refused outright, as a real Broker's Order
+      // Preview refuses a symbol it doesn't trade overnight, so the core never places it.
+      const refused = sessionsProblem(order);
+      if (refused) throw new Error(refused);
       const problem = orderProblem(order);
       if (problem) return { buyingPowerEffect: null, fees: null, warnings: [problem] };
       const fees = feesOf(order);

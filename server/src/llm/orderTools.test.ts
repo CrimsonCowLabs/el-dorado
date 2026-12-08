@@ -73,6 +73,25 @@ describe("propose_order", () => {
     expect(row).toEqual({ portfolio_id: portfolioId, status: "pending" });
   });
 
+  it("offers the Market Sessions an order may work in, and keeps them on the Pending Order (ADR-0013, #219)", async () => {
+    const sessions = tools.PROPOSE_ORDER_TOOL.parameters.properties.sessions;
+    expect(sessions).toMatchObject({ type: "array", items: { type: "string", enum: ["overnight", "early", "core", "late"] } });
+    const order = {
+      legs: [{ instrumentType: "EQUITY", symbol: "SPY", side: "BUY", quantity: 1 }],
+      type: "limit",
+      timeInForce: "day",
+      limitPrice: 600,
+      sessions: ["late", "core", "early"],
+    };
+    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...order });
+    if (!result.ok) throw new Error(result.error);
+    const row = db.prepare("SELECT request FROM pending_orders WHERE id = ?").get(result.pendingOrderId) as { request: string };
+    expect(JSON.parse(row.request).sessions).toEqual(["early", "core", "late"]);
+    expect(brokerCalls).toEqual([]);
+    const market = await tools.runProposeOrderTool({ portfolio: "IRA", ...order, type: "market", limitPrice: undefined });
+    expect(market).toMatchObject({ ok: false, error: expect.stringContaining("single-leg EQUITY limit") });
+  });
+
   it("takes the Linked Portfolio by id", async () => {
     expect(await tools.runProposeOrderTool({ portfolio: String(portfolioId), ...spread })).toMatchObject({ ok: true });
   });

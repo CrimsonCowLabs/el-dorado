@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@openterminal/market-calendar": "file:../../packages/market-calendar",
     "@openterminal/plugin-api": "file:../../packages/plugin-api"
   }
 }

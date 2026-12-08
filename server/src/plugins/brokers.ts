@@ -6,9 +6,11 @@ import {
   BROKER_INSTRUMENT_TYPES,
   BROKER_MAX_LEGS,
   BROKER_ORDER_TYPES,
+  BROKER_SESSIONS,
   BROKER_TIME_IN_FORCE,
   type Broker,
   type BrokerLimits,
+  type BrokerSession,
 } from "@openterminal/plugin-api";
 
 /** A plugin's Broker as the loader hands it over. */
@@ -87,6 +89,36 @@ function someOf<T extends string>(value: unknown, allowed: readonly T[], field: 
   return [...(value as T[])];
 }
 
+/**
+ * A set of Market Sessions in its one canonical form, `BROKER_SESSIONS` order (overnight, early,
+ * core, late), or null when `value` isn't a non-empty list of session names without repeats.
+ * Two spellings of the same set give the same answer, so sets compare by their JSON.
+ */
+export function sessionSet(value: unknown): BrokerSession[] | null {
+  if (!Array.isArray(value) || value.length === 0 || new Set(value).size !== value.length) return null;
+  if (!value.every((v) => (BROKER_SESSIONS as readonly unknown[]).includes(v))) return null;
+  return BROKER_SESSIONS.filter((s) => value.includes(s));
+}
+
+/** The session sets a Broker takes (Plugin API 1.4.0, ADR-0013): what it declared, or `core` alone. */
+export function declaredSessions(limits: BrokerLimits): ReadonlyArray<readonly BrokerSession[]> {
+  return limits.sessions ?? [["core"]];
+}
+
+/** Checks a Broker's optional limits.sessions: distinct session sets, `["core"]` among them. */
+function validateSessions(raw: unknown): ReadonlyArray<readonly BrokerSession[]> {
+  if (!Array.isArray(raw)) throw new Error(`its Broker's limits.sessions must list session sets, one of them ["core"]`);
+  const sets = raw.map((set) => {
+    const canonical = sessionSet(set);
+    if (!canonical) throw new Error(`each of its Broker's limits.sessions must list some of ${BROKER_SESSIONS.join(", ")}, without repeats`);
+    return canonical;
+  });
+  const keys = sets.map((s) => JSON.stringify(s));
+  if (!keys.includes(JSON.stringify(["core"]))) throw new Error(`its Broker's limits.sessions must list session sets, one of them ["core"]`);
+  if (new Set(keys).size !== keys.length) throw new Error("its Broker's limits.sessions lists the same set twice");
+  return Object.freeze(sets.map((s) => Object.freeze(s)));
+}
+
 function validateLimits(raw: unknown): BrokerLimits {
   if (typeof raw !== "object" || raw === null) throw new Error("its Broker must declare its limits");
   const l = raw as Record<string, unknown>;
@@ -99,6 +131,8 @@ function validateLimits(raw: unknown): BrokerLimits {
     instrumentTypes: Object.freeze(someOf(l.instrumentTypes, BROKER_INSTRUMENT_TYPES, "instrumentTypes")),
     orderTypes: Object.freeze(someOf(l.orderTypes, BROKER_ORDER_TYPES, "orderTypes")),
     timeInForce: Object.freeze(someOf(l.timeInForce, BROKER_TIME_IN_FORCE, "timeInForce")),
+    // Optional (Plugin API 1.4.0, ADR-0013): left out, the Broker takes `core` orders only.
+    ...(l.sessions !== undefined ? { sessions: validateSessions(l.sessions) } : {}),
   });
 }
 

@@ -10,7 +10,7 @@
  * for any breaking change to the surface in index.d.ts; the core refuses plugins that
  * declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "1.3.0";
+export const PLUGIN_API_VERSION = "1.4.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);
@@ -31,6 +31,15 @@ export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", 
  * @type {readonly import("./index.js").MarketDataBarSessions[]}
  */
 export const MARKET_DATA_BAR_SESSIONS = Object.freeze(/** @type {const} */ (["core", "all"]));
+
+/**
+ * The Market Sessions an order may work in (Plugin API 1.4.0, ADR-0013, #219), in the order they
+ * run in one trading day: NYSE Arca's `overnight`, `early`, `core` and `late` (ADR-0012). An
+ * order's `sessions` and a Broker's `limits.sessions` are sets of these. It is separate from
+ * MARKET_DATA_BAR_SESSIONS, whose `core` or `all` is a Price Bar request's scope, not a session.
+ * @type {readonly import("./index.js").BrokerSession[]}
+ */
+export const BROKER_SESSIONS = Object.freeze(/** @type {const} */ (["overnight", "early", "core", "late"]));
 
 /** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
 export const BROKER_MAX_LEGS = 4;

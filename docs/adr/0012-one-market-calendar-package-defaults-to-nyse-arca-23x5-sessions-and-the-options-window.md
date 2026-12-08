@@ -32,7 +32,7 @@ Arca, not the NYSE floor, is the NYSE Group venue that trades 23 hours. Nasdaq a
 
 - **Put the calendar in `@openterminal/plugin-api`.** Rejected for now: it would become part of the Plugin contract with its versioning promises before any Plugin needs it.
 - **Server-only, with the web asking over HTTP.** Rejected: it's a pure function of the clock, and a round trip adds a failure mode to the top bar for nothing.
-- **Each Broker or Market Data Source declares its own hours.** Deferred: brokers' extended windows differ (tastytrade's pre-market starts at 07:00), but that belongs with extended-hours orders, not with the status display.
+- **Each Broker or Market Data Source declares its own hours.** Deferred: brokers' extended windows differ (tastytrade's pre-market starts at 07:00), but that belongs with extended-hours orders, not with the status display. (Decided against for now in ADR-0013: per-Broker hours stay out of the contract, and the Broker's Order Preview decides.)
 - **Nasdaq's 23/5 terms (a Day session from 04:00 to 20:00 plus a Night session).** Rejected: the user chose NYSE times. Nasdaq's windows are the same anyway; only the names differ.
 
 ## Consequences
