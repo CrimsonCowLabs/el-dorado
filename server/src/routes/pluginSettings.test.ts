@@ -88,8 +88,8 @@ function appWith(plugins: LoadedPlugin[]) {
   mountPluginSettingsRoutes(app, plugins);
 }
 
-const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", enabledByDefault: true, settings: [], trades: false };
-const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", enabledByDefault: false, settings: [], trades: false };
+const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", description: "Example plugin.", enabledByDefault: true, settings: [], trades: false };
+const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", description: "", enabledByDefault: false, settings: [], trades: false };
 
 describe("GET /api/settings/plugins", () => {
   it("needs the API key", async () => {
@@ -102,12 +102,12 @@ describe("GET /api/settings/plugins", () => {
     expect(await call("/api/settings/plugins")).toEqual({ status: 200, body: { plugins: [] } });
   });
 
-  it("lists every installed plugin, on or off as its config entry says", async () => {
+  it("lists every installed plugin, with its package description, on or off as its config entry says", async () => {
     appWith([EXAMPLE, OFF_BY_DEFAULT]);
     expect((await call("/api/settings/plugins")).body).toEqual({
       plugins: [
-        { id: "example", name: "@openterminal/plugin-example", enabled: true, source: "default", editable: true, settings: [] },
-        { id: "off", name: "@acme/plugin-off", enabled: false, source: "default", editable: true, settings: [] },
+        { id: "example", name: "@openterminal/plugin-example", description: "Example plugin.", enabled: true, source: "default", editable: true, settings: [] },
+        { id: "off", name: "@acme/plugin-off", description: "", enabled: false, source: "default", editable: true, settings: [] },
       ],
     });
   });
@@ -163,6 +163,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   const ALL_TYPES: LoadedPlugin = {
     name: "@acme/plugin-all",
     id: "all",
+    description: "",
     enabledByDefault: true,
     trades: false,
     settings: [
@@ -175,6 +176,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   const OTHER: LoadedPlugin = {
     name: "@acme/plugin-other",
     id: "other",
+    description: "",
     enabledByDefault: true,
     trades: false,
     settings: [definePluginSetting({ key: "name", label: "Name", type: "text" })],
@@ -394,7 +396,7 @@ describe("the example plugin's Proverb topic Setting", () => {
 // registry reads on the next request.
 describe("/api/settings/plugins/market-data-sources", () => {
   const ORDER_PATH = "/api/settings/plugins/market-data-sources";
-  const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, enabledByDefault: true, settings: [], trades: false });
+  const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, description: "", enabledByDefault: true, settings: [], trades: false });
   const quotes = async () => [];
   const priceBars = async () => [];
 
@@ -479,7 +481,7 @@ describe("/api/settings/plugins/market-data-sources", () => {
 // off by default and apart from its on/off switch, and the user grants or revokes it in the same
 // PUT. Each grant or revoke is an Audit Log Entry of type trade_grant.
 describe("Trade Grants in /api/settings/plugins", () => {
-  const BOT: LoadedPlugin = { name: "@acme/plugin-bot", id: "bot", enabledByDefault: true, settings: [], trades: true };
+  const BOT: LoadedPlugin = { name: "@acme/plugin-bot", id: "bot", description: "", enabledByDefault: true, settings: [], trades: true };
 
   async function tradeGrantAudits(from: number) {
     const { db } = await import("../db.js");
@@ -500,7 +502,7 @@ describe("Trade Grants in /api/settings/plugins", () => {
     appWith([EXAMPLE, BOT]);
     const { plugins } = (await call("/api/settings/plugins")).body;
     expect(plugins[0]).not.toHaveProperty("tradeGrant");
-    expect(plugins[1]).toEqual({ id: "bot", name: "@acme/plugin-bot", enabled: true, source: "default", editable: true, settings: [], tradeGrant: false });
+    expect(plugins[1]).toEqual({ id: "bot", name: "@acme/plugin-bot", description: "", enabled: true, source: "default", editable: true, settings: [], tradeGrant: false });
   });
 
   it("grants and revokes it apart from switching the Plugin, auditing each change once", async () => {
@@ -536,7 +538,7 @@ describe("connection checks in /api/settings/plugins (Plugin API 1.2.0, #204)", 
   });
 
   function checked(id: string, connectionCheck: LoadedPlugin["connectionCheck"]): LoadedPlugin {
-    return { name: `@acme/plugin-${id}`, id, enabledByDefault: false, settings: [], trades: false, connectionCheck };
+    return { name: `@acme/plugin-${id}`, id, description: "", enabledByDefault: false, settings: [], trades: false, connectionCheck };
   }
 
   it("lists a checked Plugin's connection as not checked yet, and none for a Plugin without a check", async () => {

@@ -66,6 +66,8 @@ export interface LoadedPlugin {
   name: string;
   /** Its manifest id: its routes live under /api/plugins/<id>, its Settings under plugin.<id>. */
   id: string;
+  /** Its package.json `description`, the Plugins page's intro for it (#253); "" when it has none. */
+  description: string;
   /** Its plugins config entry's `enabled`, which a stored or env Setting overrides. */
   enabledByDefault: boolean;
   /** The Plugin Settings its server entry declared (Plugin API 1.1.0, #177), in order. */
@@ -248,6 +250,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
     const plugin: LoadedPlugin = {
       name: accepted.name,
       id: accepted.id,
+      description: accepted.description,
       enabledByDefault: enabledByDefault.get(accepted.name) ?? true,
       settings: [],
       trades: false,

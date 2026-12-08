@@ -45,7 +45,15 @@ describe("LicenseKeyPane", () => {
     expect(licenseKeyInput(html)).not.toMatch(/value="[^"]/);
     expect(html).toContain("saved · ••••K9pQ");
     expect(html).toContain(">Clear<");
-    expect(html).toMatch(/one key/i);
+  });
+
+  it("puts what the License Key is behind an ⓘ beside it, announced as the field's description", () => {
+    const html = render(licenseKey("stored"));
+    const help = `setting-${LICENSE_KEY_SETTING}-help`;
+    expect(html).toMatch(/<button[^>]*aria-label="About License Key"[^>]*>ⓘ<\/button>/);
+    expect(licenseKeyInput(html)).toContain(`aria-describedby="${help}"`);
+    expect(html).toMatch(new RegExp(`<span[^>]*id="${help}"[^>]*hidden=""[^>]*>One key for every paid plugin`));
+    expect(html).not.toMatch(/<span class="dim">One key/);
   });
 
   it("shows a License Key set by environment as such, and won't let it be edited", () => {

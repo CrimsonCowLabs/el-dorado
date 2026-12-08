@@ -218,15 +218,15 @@ describe("loadServerPlugins", () => {
     expect(seen).toEqual([{ ok: false, reason: "missing-key", deprecated: false }]);
   });
 
-  it("reports each loaded plugin's id and its config default for being switched on", async () => {
+  it("reports each loaded plugin's id, its package description and its config default for being switched on", async () => {
     const { load } = setup({
-      "@acme/hello": { pkg: manifest("hello"), entry: async () => ({ default: helloPlugin }) },
+      "@acme/hello": { pkg: { ...manifest("hello"), description: "Says hello." }, entry: async () => ({ default: helloPlugin }) },
       webby: { pkg: { openterminal: { id: "webby", pluginApi: 1 }, exports: { "./web": "./web.js" } } },
     });
     const result = await load(["@acme/hello", { name: "webby", enabled: false }]);
     expect(result.loaded).toEqual([
-      { name: "@acme/hello", id: "hello", enabledByDefault: true, settings: [], trades: false },
-      { name: "webby", id: "webby", enabledByDefault: false, settings: [], trades: false },
+      { name: "@acme/hello", id: "hello", description: "Says hello.", enabledByDefault: true, settings: [], trades: false },
+      { name: "webby", id: "webby", description: "", enabledByDefault: false, settings: [], trades: false },
     ]);
   });
 });

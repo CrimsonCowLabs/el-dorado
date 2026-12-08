@@ -1,6 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
+import FieldHelp from "./FieldHelp";
+import { helpPopoverId } from "../../lib/helpPopover";
 import { describeSetting, SETTING_FIELDS, type SettingFieldMeta, type SettingView } from "../../lib/settingsForm";
 
 type Props = {
@@ -10,6 +12,9 @@ type Props = {
   onChange: (value: string | null | undefined) => void;
   /** How to show it, for a field not in SETTING_FIELDS (a Plugin Setting, #177). */
   meta?: SettingFieldMeta;
+  /** Show its hint behind an ⓘ beside the label instead of as dim text under the field, as the
+   * Plugins page does (#253). */
+  helpPopover?: boolean;
 };
 
 /**
@@ -18,19 +23,21 @@ type Props = {
  * (the server never sends it): typing replaces it, and Clear removes the stored one.
  * Used by the main section, the Advanced section, and the Setup Wizard (#174). A field
  * with `choices` in SETTING_FIELDS is a select. The Plugins page draws a Plugin's own text,
- * select and secret Settings with it too, passing their `meta`.
+ * select and secret Settings with it too, passing their `meta`, with `helpPopover`.
  */
-export default function SettingField({ setting, draft, onChange, meta: givenMeta }: Props) {
+export default function SettingField({ setting, draft, onChange, meta: givenMeta, helpPopover = false }: Props) {
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
+  const popover = helpPopover && !!meta.hint?.trim();
+  const describedBy = popover ? helpPopoverId(id) : undefined;
 
   let controlEl: ReactNode;
   if (meta.choices && !setting.secret) {
     const current = draft ?? setting.value ?? "";
     const known = meta.choices.some((c) => c.id === current);
     controlEl = (
-      <select id={id} className="w-full px-2 py-1" value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} aria-describedby={describedBy} className="w-full px-2 py-1" value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
         {meta.choices.map((c) => (
           <option key={c.id} value={c.id}>
             {c.label}
@@ -45,6 +52,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
       <div className="flex gap-2 items-center">
         <input
           id={id}
+          aria-describedby={describedBy}
           type="password"
           autoComplete="off"
           className="flex-1 px-2 py-1"
@@ -69,6 +77,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
     controlEl = (
       <input
         id={id}
+        aria-describedby={describedBy}
         type="text"
         className="w-full px-2 py-1"
         value={draft ?? setting.value ?? ""}
@@ -80,17 +89,20 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   }
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className={`flex flex-col gap-1${popover ? " relative" : ""}`}>
       <div className="flex justify-between">
-        <label htmlFor={id} className="amber">
-          {meta.label}
-        </label>
+        <span className="flex items-center gap-1">
+          <label htmlFor={id} className="amber">
+            {meta.label}
+          </label>
+          {popover && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
+        </span>
         <span className="dim">
           {draft === null && setting.secret ? "will be cleared when you save" : describeSetting(setting)}
         </span>
       </div>
       {controlEl}
-      {meta.hint && <span className="dim">{meta.hint}</span>}
+      {meta.hint && !helpPopover && <span className="dim">{meta.hint}</span>}
     </div>
   );
 }

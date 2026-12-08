@@ -20,6 +20,7 @@ import { LICENSE_KEY_SETTING, type SettingView } from "./settingsForm";
 const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): PluginView => ({
   id,
   name: `@acme/plugin-${id}`,
+  description: "",
   enabled,
   source: "default",
   editable: true,

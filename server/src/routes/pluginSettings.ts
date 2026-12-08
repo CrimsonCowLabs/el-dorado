@@ -86,6 +86,8 @@ export interface PluginView {
   id: string;
   /** Its npm package name. */
   name: string;
+  /** Its package.json `description`, the Plugins page's intro for it (#253); "" when it has none. */
+  description: string;
   enabled: boolean;
   /** Where `enabled` came from; `default` is the plugins config entry. */
   source: SettingSource;
@@ -126,6 +128,7 @@ function view(plugin: LoadedPlugin): PluginView {
   return {
     id: plugin.id,
     name: plugin.name,
+    description: plugin.description,
     enabled,
     source,
     editable: source !== "env",

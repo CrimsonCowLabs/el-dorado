@@ -2,7 +2,9 @@
 
 import SaveForm from "./SaveForm";
 import { StatusDot } from "./PluginsList";
+import FieldHelp from "../settings/FieldHelp";
 import SettingField from "../settings/SettingField";
+import { helpPopoverId } from "../../lib/helpPopover";
 import {
   describePluginConnection,
   describePluginSource,
@@ -38,7 +40,8 @@ type Props = {
 
 /**
  * One Plugin on the Plugins page (#252; formerly Settings › Plugins, ADR-0010, #176). Its header
- * has the Plugin's on/off switch, which applies at once like the one in the list. A trading
+ * has the Plugin's on/off switch, which applies at once like the one in the list, and its
+ * package `description`, when it has one, is the pane's intro (#253). A trading
  * Plugin (Plugin API 1.2.0, ADR-0011, #203) shows a Trade Grant switch, off until the user turns
  * it on and separate from the Plugin's own switch; granting asks first, then applies at once.
  * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
@@ -49,7 +52,8 @@ type Props = {
  * #204) shows its last answer in the check's own words; Check asks again, switched on or not.
  *
  * Below are the Settings the Plugin declared (Plugin API 1.1.0, #177), drawn from their declared
- * type (a Plugin can't supply its own settings UI), with their own Save.
+ * type (a Plugin can't supply its own settings UI), with their own Save. Each one's
+ * `description` is behind an ⓘ beside it (#253).
  */
 export default function PluginPane({
   plugin,
@@ -85,6 +89,7 @@ export default function PluginPane({
           On
         </label>
       </div>
+      {plugin.description.trim() && <p>{plugin.description}</p>}
       <div className="dim text-[10px]">
         {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
         you go back to the workspace.
@@ -188,26 +193,29 @@ function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
         meta={meta}
         draft={typeof edit === "boolean" ? undefined : edit}
         onChange={onChange}
+        helpPopover
       />
     );
   }
   const id = `setting-${view.name}`;
+  const help = !!meta.hint?.trim();
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex justify-between">
+    <div className="relative flex justify-between">
+      <span className="flex items-center gap-1">
         <label htmlFor={id} className="amber flex items-center gap-1">
           <input
             id={id}
             type="checkbox"
+            aria-describedby={help ? helpPopoverId(id) : undefined}
             checked={typeof edit === "boolean" ? edit : setting.value}
             disabled={!setting.editable}
             onChange={(e) => onChange(e.target.checked)}
           />
           {meta.label}
         </label>
-        <span className="dim">{describePluginSource(setting)}</span>
-      </div>
-      {meta.hint && <span className="dim">{meta.hint}</span>}
+        {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
+      </span>
+      <span className="dim">{describePluginSource(setting)}</span>
     </div>
   );
 }

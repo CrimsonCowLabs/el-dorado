@@ -16,6 +16,7 @@ import {
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
   id,
   name: `@acme/plugin-${id}`,
+  description: "",
   enabled,
   source,
   editable: source !== "env",

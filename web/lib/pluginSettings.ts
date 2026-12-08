@@ -35,6 +35,8 @@ export type PluginView = {
   id: string;
   /** Its npm package name. */
   name: string;
+  /** Its package `description`, its pane's intro on the Plugins page (#253); "" when it has none. */
+  description: string;
   enabled: boolean;
   /** Where `enabled` comes from; `default` is its entry in openterminal.config.json. */
   source: SettingSource;
@@ -173,7 +175,8 @@ export function pluginSettingAsSettingView(pluginId: string, setting: PluginSett
   return { ...base, secret: false, value };
 }
 
-/** A Plugin Setting's label, help line and (for a select) choices, as SettingField takes them. */
+/** A Plugin Setting's label, help (its `description`, shown in the ⓘ popover, #253) and (for a
+ * select) choices, as SettingField takes them. */
 export function pluginSettingFieldMeta(setting: PluginSettingView): SettingFieldMeta {
   const meta: SettingFieldMeta = { label: setting.label };
   if (setting.description) meta.hint = setting.description;

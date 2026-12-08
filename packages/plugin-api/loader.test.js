@@ -145,7 +145,7 @@ describe("checkPluginManifest", () => {
 
 describe("planPlugins", () => {
   const packages = {
-    good: { name: "good", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js", "./web": "./w.js" } },
+    good: { name: "good", description: "A good plugin.", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js", "./web": "./w.js" } },
     webOnly: { name: "webOnly", openterminal: { id: "web-only", pluginApi: 1 }, exports: { "./web": "./w.js" } },
     future: { name: "future", openterminal: { id: "future", pluginApi: 2 }, exports: { "./server": "./s.js" } },
     sameId: { name: "sameId", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js" } },
@@ -153,14 +153,19 @@ describe("planPlugins", () => {
   /** @param {string} name */
   const read = (name) => /** @type {Record<string, unknown>} */ (packages)[name] ?? null;
 
-  it("accepts compatible plugins in config order, noting which entries each has", () => {
+  it("accepts compatible plugins in config order, noting which entries each has and their package description", () => {
     expect(planPlugins(["good", "webOnly"], read)).toEqual({
       accepted: [
-        { name: "good", id: "good", hasServer: true, hasWeb: true },
-        { name: "webOnly", id: "web-only", hasServer: false, hasWeb: true },
+        { name: "good", id: "good", description: "A good plugin.", hasServer: true, hasWeb: true },
+        { name: "webOnly", id: "web-only", description: "", hasServer: false, hasWeb: true },
       ],
       skipped: [],
     });
+  });
+
+  it("takes a description that isn't a string as none", () => {
+    const odd = { name: "odd", description: 42, openterminal: { id: "odd", pluginApi: 1 } };
+    expect(planPlugins(["odd"], () => odd).accepted[0].description).toBe("");
   });
 
   it("skips a mismatched plugin with one line and keeps the rest", () => {

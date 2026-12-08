@@ -155,11 +155,17 @@ function hasExport(packageJson, subpath) {
   return typeof exports === "object" && exports !== null && subpath in exports;
 }
 
+/** Its package.json `description`, or "" when it has none. @param {unknown} packageJson */
+function packageDescription(packageJson) {
+  const description = /** @type {{ description?: unknown }} */ (packageJson).description;
+  return typeof description === "string" ? description.trim() : "";
+}
+
 /**
  * Decides which configured plugins to load, in config order. A plugin is skipped (with one
  * log line in `skipped`) if it isn't installed, fails the manifest check, or reuses an id.
  * Whether it has a server and/or web entry is read from its package.json `exports`
- * (`./server`, `./web`).
+ * (`./server`, `./web`); its `description` is the Plugins page's intro for it.
  *
  * @param {readonly string[]} names
  * @param {(name: string) => unknown} readPackageJson returns null when the package isn't installed
@@ -187,7 +193,13 @@ export function planPlugins(names, readPackageJson) {
       continue;
     }
     ids.set(check.id, name);
-    plan.accepted.push({ name, id: check.id, hasServer: hasExport(pkg, "./server"), hasWeb: hasExport(pkg, "./web") });
+    plan.accepted.push({
+      name,
+      id: check.id,
+      description: packageDescription(pkg),
+      hasServer: hasExport(pkg, "./server"),
+      hasWeb: hasExport(pkg, "./web"),
+    });
   }
   return plan;
 }

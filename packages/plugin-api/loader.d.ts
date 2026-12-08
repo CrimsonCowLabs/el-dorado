@@ -20,6 +20,8 @@ export interface PlannedPlugin {
   name: string;
   /** The plugin's own id from its manifest; its routes live under /api/plugins/<id>. */
   id: string;
+  /** Its package.json `description`, the Plugins page's intro for it; "" when it has none. */
+  description: string;
   hasServer: boolean;
   hasWeb: boolean;
 }

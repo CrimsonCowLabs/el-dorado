@@ -9,6 +9,7 @@ import type { PluginSettingEdit, PluginSettingView, PluginView } from "../../lib
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
   id,
   name: `@acme/plugin-${id}`,
+  description: "",
   enabled,
   source,
   editable: source !== "env",
@@ -88,7 +89,6 @@ describe("PluginPane", () => {
   it("draws the Plugin's declared Settings (#177) with their own Save", () => {
     const html = render({ ...plugin("example", true), settings: [TOPIC, TOKEN, LOUD] });
     expect(html).toContain("Proverb topic");
-    expect(html).toContain("What the proverbs are about.");
     expect(html).toMatch(/<select[^>]*id="setting-plugin\.example\.topic"/);
     expect(html).toContain("Any topic");
     expect(input(html, "setting-plugin.example.token")).toContain('type="password"');
@@ -97,6 +97,46 @@ describe("PluginPane", () => {
     expect(html).toContain("Shout it");
     expect(html).toMatch(/<form aria-label="@acme\/plugin-example settings"/);
     expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);
+  });
+
+  it("starts with the Plugin's package description as its intro", () => {
+    const html = render({ ...plugin("example", true), description: "Example OpenTerminal plugin: a route, a tool and a widget." });
+    expect(html).toMatch(/<\/h2>.*<p[^>]*>Example OpenTerminal plugin: a route, a tool and a widget\.<\/p>/);
+    expect(html.indexOf("Example OpenTerminal plugin")).toBeLessThan(html.indexOf("Switching applies"));
+  });
+
+  it("shows no intro for a Plugin without a description", () => {
+    expect(render(plugin("example", true))).not.toMatch(/<p[^>]*><\/p>/);
+  });
+
+  it("puts a Setting's description behind an ⓘ beside it, not as dim text under it", () => {
+    const html = render({ ...plugin("example", true), settings: [TOPIC] });
+    expect(html).toMatch(/<button[^>]*aria-label="About Proverb topic"[^>]*>ⓘ<\/button>/);
+    expect(html).toMatch(/<span[^>]*id="setting-plugin\.example\.topic-help"[^>]*hidden=""[^>]*>What the proverbs are about\.<\/span>/);
+    expect(html).not.toContain('<span class="dim">What the proverbs are about.</span>');
+  });
+
+  it("announces the description as the field's own, for a select, a secret, a text and a boolean", () => {
+    const described = (s: PluginSettingView) => ({ ...s, description: `About ${s.key}.` });
+    const html = render({ ...plugin("example", true), settings: [TOPIC, described(TOKEN), described(LOUD), described(NAME)] });
+    expect(html).toMatch(/<select[^>]*id="setting-plugin\.example\.topic"[^>]*aria-describedby="setting-plugin\.example\.topic-help"/);
+    for (const key of ["token", "loud", "name"]) {
+      expect(input(html, `setting-plugin.example.${key}`)).toContain(`aria-describedby="setting-plugin.example.${key}-help"`);
+      expect(html).toContain(`id="setting-plugin.example.${key}-help"`);
+      expect(html).toContain(`About ${key}.`);
+    }
+  });
+
+  it("keeps a field's short state inline beside its label", () => {
+    const html = render({ ...plugin("example", true), settings: [{ ...TOKEN, description: "The token." }, { ...NAME, description: "Your name." }] });
+    expect(html).toContain("saved · ••••9876");
+    expect(html).toContain("set by environment");
+  });
+
+  it("has no ⓘ for a Setting with no description", () => {
+    const html = render({ ...plugin("example", true), settings: [TOKEN, LOUD, NAME] });
+    expect(html).not.toContain("ⓘ");
+    expect(html).not.toContain("aria-describedby");
   });
 
   it("offers no Save for a Plugin without Settings", () => {

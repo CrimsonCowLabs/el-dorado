@@ -11,6 +11,7 @@ const AT = "2026-12-05T18:30:00.000Z";
 const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): PluginView => ({
   id,
   name: `@acme/plugin-${id}`,
+  description: "",
   enabled,
   source: "default",
   editable: true,
