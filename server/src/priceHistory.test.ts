@@ -2079,6 +2079,45 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
     expect(result.candles.findIndex((c) => c.time === result.windowStart)).toBe(42);
     expect(result.candles[0].time).toBe(at("2026-10-26T13:30:00Z"));
   });
+
+  // The same bars served straight from the sources, with no store to read (#228, #233).
+  describe("with no store attached", () => {
+    const noStore = (s: PriceHistorySources) =>
+      createPriceHistoryService(s, { now: () => NOW, priceBarSources: () => [] });
+
+    it("serves 1M with 200 core 1h bars before the window, as the store serves them", async () => {
+      const { sources: s, calls } = sources({ yahoo: hourlySource(ALL) });
+
+      const result = await warmed(noStore(s), "NOSTORE1M", "core");
+
+      expect(calls).toEqual(["yahoo"]);
+      // One fetch reaching 34 trading days (200 bars at 6 a full core day) of calendar days (62)
+      // before 1M's start, one calendar month back.
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE1M", { interval: "1h", from: utc("2026-11-03") - 62 * DAY });
+      expect(result.windowStart).toBe(at("2026-11-03T14:30:00Z"));
+      const startIdx = result.candles.findIndex((c) => c.time === result.windowStart);
+      expect(startIdx).toBe(200);
+      // 28 whole trading days of 7 core bars back to Thu 2026-09-24, then Wed 09-23's last four.
+      expect(result.candles[0].time).toBe(at("2026-09-23T16:30:00Z"));
+      expect(result.candles.every((b) => b.volume === 1)).toBe(true);
+      expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE1M", "core")).candles);
+    });
+
+    it("counts 1M's warmup in every session's bars with EXT on", async () => {
+      const { sources: s } = sources({ yahoo: hourlySource(ALL) });
+
+      const result = await warmed(noStore(s), "NOSTORE1MEXT", "all");
+
+      // One calendar month back is Mon 2026-11-02 19:00 ET, a late bar.
+      expect(result.windowStart).toBe(at("2026-11-03T00:00:00Z"));
+      const startIdx = result.candles.findIndex((c) => c.time === result.windowStart);
+      expect(startIdx).toBe(200);
+      // Mon 11-02's 16 bars before 19:00, ten whole days of 17, then Fri 10-16's last 14 (from 07:00 ET).
+      expect(result.candles[0].time).toBe(at("2026-10-16T11:00:00Z"));
+      expect(result.candles.slice(0, startIdx).some((b) => b.volume === 0)).toBe(true);
+      expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE1MEXT", "all")).candles);
+    });
+  });
 });
 
 // ---- warmup bars before 1D's and 5D's 5m windows (#227) ----
@@ -2322,6 +2361,64 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     // Tue 11-24 and Wed 11-25 (78 each) and Fri 11-27 (42), and nothing older.
     expect(windowIndex(result)).toBe(198);
     expect(result.candles[0].time).toBe(at("2026-11-24T14:30:00Z"));
+  });
+
+  // The same bars served straight from the sources, with no store to read (#228, #233).
+  // 1D in core is covered with the other no-store windows below.
+  describe("with no store attached", () => {
+    const noStore = (s: PriceHistorySources) =>
+      createPriceHistoryService(s, { now: () => MONDAY, priceBarSources: () => [] });
+
+    it("serves 5D with 200 core 15m bars before its five trading days, on the window's quarters", async () => {
+      const { sources: s, calls } = sources({ yahoo: fiveMinuteSource() });
+
+      const result = await warmed(noStore(s), "NOSTORE5D", "5D", "core");
+
+      expect(calls).toEqual(["yahoo"]);
+      // One fetch reaching 8 trading days' worth of calendar days (26) before 5D's 10-day start.
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE5D", { interval: "5m", from: MONDAY_S - 36 * DAY });
+      expect(result.windowStart).toBe(at("2026-11-23T14:30:00Z"));
+      expect(windowIndex(result)).toBe(200);
+      // Seven whole days of 26 bars (11-12 to 11-20), then Wed 11-11's last 18 (from 11:30 ET).
+      expect(result.candles[0].time).toBe(at("2026-11-11T16:30:00Z"));
+      // Every bar, warmup and window alike, starts on a 15m clock quarter; each warmup bar
+      // aggregates that quarter's three core 5m bars.
+      expect(result.candles.every((b) => b.time % 900 === 0)).toBe(true);
+      const warmup = result.candles.slice(0, 200);
+      expect(warmup.every((b) => b.volume === 3)).toBe(true);
+      expect(warmup.at(-1)!.time).toBe(at("2026-11-20T20:45:00Z"));
+      expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE5D", "5D", "core")).candles);
+    });
+
+    it("counts 5D's warmup in every session's 15m bars with EXT on", async () => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource() });
+
+      const result = await warmed(noStore(s), "NOSTORE5DEXT", "5D", "all");
+
+      // The five trading days start at 04:00 ET on 11-23.
+      expect(result.windowStart).toBe(at("2026-11-23T09:00:00Z"));
+      expect(windowIndex(result)).toBe(200);
+      // 11-18 to 11-20's 64 bars a day, then Tue 11-17's last 8 (from 18:00 ET).
+      expect(result.candles[0].time).toBe(at("2026-11-17T23:00:00Z"));
+      const warmup = result.candles.slice(0, 200);
+      expect(warmup.every((b) => b.time % 900 === 0)).toBe(true);
+      expect(warmup.some((b) => b.volume === 0)).toBe(true);
+      expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE5DEXT", "5D", "all")).candles);
+    });
+
+    it("counts 1D's warmup in every session's 5m bars with EXT on", async () => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource() });
+
+      const result = await warmed(noStore(s), "NOSTORE1DEXT", "1D", "all");
+
+      // Today's session starts at 04:00 ET.
+      expect(result.windowStart).toBe(at("2026-11-30T09:00:00Z"));
+      expect(windowIndex(result)).toBe(200);
+      // Fri 11-27's 156 bars (04:00 to its 17:00 late close), then Wed 11-25's last 44 (from 16:20 ET).
+      expect(result.candles[0].time).toBe(at("2026-11-25T21:20:00Z"));
+      expect(result.candles.slice(0, 200).some((b) => b.volume === 0)).toBe(true);
+      expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE1DEXT", "1D", "all")).candles);
+    });
   });
 });
 
