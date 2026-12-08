@@ -27,8 +27,9 @@ import { marketSession } from "@openterminal/market-calendar";
 
 const bar = (close: number): Candle => ({ time: close, open: close, high: close, low: close, close, volume: 0 });
 
-const failing = (name: string): EquityCandleSource =>
-  vi.fn(async () => Promise.reject(new Error(`${name} down`)));
+/** A source of any kind (equity, Binance, VIX) that always fails. */
+const failing = (name: string) =>
+  vi.fn(async (_symbol: string, _request: unknown): Promise<Candle[]> => Promise.reject(new Error(`${name} down`)));
 
 /** Sources that all fail, recording call order; override the ones a test needs. */
 function sources(overrides: Partial<PriceHistorySources> = {}) {
@@ -2241,6 +2242,7 @@ describe("price-history service: warmup bars for crypto, VIX and store-less wind
       expect(result.windowStart).toBe(result.candles[0].time);
     });
   });
+
   describe("VIX through FRED", () => {
     it.each(["1M", "6M", "1Y", "5Y"])("serves %s with 200 daily closes before its first one", async (window) => {
       const { sources: s } = sources({ vix: byCount(130, DAY, 2000) });

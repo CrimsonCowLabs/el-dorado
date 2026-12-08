@@ -84,7 +84,7 @@ export type CandleRequest = ChartWindow | DailyRange | IntradayRange;
  */
 export type BarsBefore = { window: ChartWindow; before: number; bars: number };
 
-/** One upstream fetch of a symbol's candles for a Chart Window, or for the bars before one. */
+/** One upstream fetch of a symbol's Price Bars for a Chart Window, or for the bars before one. */
 export type CandleSource = (symbol: string, request: ChartWindow | BarsBefore) => Promise<Candle[]>;
 
 /** One upstream fetch of an equity's candles for a Chart Window or a daily range. */
@@ -247,13 +247,32 @@ const VIX_RANGE_N: Record<string, number> = {
 /** A VIX Chart Window: its latest daily closes. For the bars before one
  * (#228), the closes before `before`: FRED serves the whole series either way. */
 async function vixHistory(request: ChartWindow | BarsBefore): Promise<Candle[]> {
-  const n = isBarsBefore(request) ? Number.MAX_SAFE_INTEGER : VIX_RANGE_N[request] ?? 130;
-  const points = await fred.series("VIXCLS", n);
-  const candles = points.map((p) => {
-    const time = Math.floor(new Date(p.date + "T00:00:00Z").getTime() / 1000);
-    return { time, open: p.value, high: p.value, low: p.value, close: p.value, volume: 0 };
+  const candles = await vixSeries();
+  return isBarsBefore(request)
+    ? candles.filter((c) => c.time < request.before).slice(-request.bars)
+    : candles.slice(-(VIX_RANGE_N[request] ?? 130));
+}
+
+/** The last download of FRED's whole VIX series, kept for a few seconds so a
+ * window and the warmup bars before it share one download (#228). */
+let vixDownload: { at: number; series: Promise<Candle[]> } | undefined;
+const VIX_DOWNLOAD_TTL_MS = 5_000;
+
+function vixSeries(): Promise<Candle[]> {
+  if (vixDownload && Date.now() - vixDownload.at < VIX_DOWNLOAD_TTL_MS) return vixDownload.series;
+  const series = fred.series("VIXCLS", Number.MAX_SAFE_INTEGER).then((points) =>
+    points.map((p) => {
+      const time = Math.floor(new Date(p.date + "T00:00:00Z").getTime() / 1000);
+      return { time, open: p.value, high: p.value, low: p.value, close: p.value, volume: 0 };
+    })
+  );
+  const entry = { at: Date.now(), series };
+  vixDownload = entry;
+  // A failed download isn't kept.
+  series.catch(() => {
+    if (vixDownload === entry) vixDownload = undefined;
   });
-  return isBarsBefore(request) ? candles.filter((c) => c.time < request.before).slice(-request.bars) : candles;
+  return series;
 }
 
 export function yahooRange(rangeKey: string): { range: string; interval: string } {
@@ -701,8 +720,11 @@ const AROUND_THE_CLOCK: DayCounting = {
   readFrom: aroundTheClockReadFrom,
 };
 
-/** Candles for a Chart Window and, when it has warmup bars, the time of its first bar. */
+/** A Chart Window's Price Bars and, when it has warmup bars, the time of its first bar. */
 type WindowBars = { candles: Candle[]; windowStart?: number };
+
+/** One named source attempt for withFallback(). */
+type Attempt = [string, () => Promise<Candle[]>];
 
 /** An intraday window's bars (oldest first, read from far enough back),
  * shaped from `start` exactly as without warmup, kept to the bars in
@@ -724,7 +746,7 @@ function shapeIntradayWindow(
   return { candles: [...before.slice(-warmup), ...candles], windowStart };
 }
 
-/** A daily or 5Y window's candles shaped as the store shapes them: keyed to
+/** A daily or 5Y window's Price Bars shaped as the store shapes them: keyed to
  * UTC midnight, one bar a day, from `readFrom` on (the window's start `from`
  * without warmup), and aggregated into weekly bars for 5Y. With `readFrom`,
  * cut to `warmup` bars before the window (#228). */
@@ -822,7 +844,7 @@ const liveSources: PriceHistorySources = {
       : finnhub.history(symbol, req),
   binance: (symbol, request) =>
     isBarsBefore(request)
-      ? binance.history(symbol, request.window, { before: request.before, bars: request.bars })
+      ? binance.history(symbol, request.window, request)
       : binance.history(symbol, request),
   vix: (_symbol, request) => vixHistory(request),
   appendTodaysBar: (symbol, candles) => appendTodaysBar(symbol, candles),
@@ -889,7 +911,13 @@ export function createPriceHistoryService(
     days: DayCounting,
     sessions: Sessions,
     warmup: number
-  ): { request: MarketDataBarsRequest; warmed: boolean; shape: (candles: Candle[]) => WindowBars } | null {
+  ): {
+    request: MarketDataBarsRequest;
+    /** The Market Sessions to ask a plugin for: `core` for 1d bars. */
+    sessions: Sessions;
+    warmed: boolean;
+    shape: (candles: Candle[]) => WindowBars;
+  } | null {
     if (isIntradayStoreWindow(window)) {
       const spec = INTRADAY_STORE_WINDOWS[window];
       const start = spec.start(now());
@@ -897,6 +925,7 @@ export function createPriceHistoryService(
       const from = readFrom ?? start;
       return {
         request: { symbol, interval: spec.interval, from },
+        sessions,
         warmed: readFrom !== null,
         shape: (candles) => {
           const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
@@ -910,6 +939,7 @@ export function createPriceHistoryService(
       const readFrom = warmup > 0 ? days.readFrom(window, from, warmup) : null;
       return {
         request: { symbol, interval: "1d", from: readFrom ?? from },
+        sessions: "core",
         warmed: readFrom !== null,
         shape: (candles) => shapeDailyWindow(window, candles, from, readFrom, warmup),
       };
@@ -929,7 +959,7 @@ export function createPriceHistoryService(
     sessions: Sessions
   ): Promise<WindowBars> {
     const plan = windowPlan(symbol, window, days, sessions, 0);
-    const attempts = plan ? pluginAttempts(plan.request, plan.request.interval === "1d" ? "core" : sessions) : [];
+    const attempts = plan ? pluginAttempts(plan.request, plan.sessions) : [];
     if (!plan || attempts.length === 0) return builtIn();
     try {
       return await withFallback(
@@ -958,14 +988,13 @@ export function createPriceHistoryService(
     sessions: Sessions,
     warmup: number,
     builtIn: () => Promise<WindowBars>,
-    byRange: (request: MarketDataBarsRequest) => Array<[string, () => Promise<Candle[]>]> = () => []
+    byRange: (request: MarketDataBarsRequest) => Attempt[] = () => []
   ): Promise<WindowBars> {
     const plan = warmup > 0 ? windowPlan(symbol, window, days, sessions, warmup) : null;
     if (plan?.warmed) {
-      const attempts: Array<[string, () => Promise<Candle[]>]> = [
-        ...pluginAttempts(plan.request, plan.request.interval === "1d" ? "core" : sessions).map(
-          ([name, fetch]): [string, () => Promise<Candle[]>] => [name, fetch]
-        ),
+      const attempts: Attempt[] = [
+        // Each plugin attempt, without the sessions it answers: the plan keeps its own.
+        ...pluginAttempts(plan.request, plan.sessions).map(([name, fetch]): Attempt => [name, fetch]),
         ...byRange(plan.request),
       ];
       if (attempts.length > 0) {
@@ -980,8 +1009,11 @@ export function createPriceHistoryService(
               },
             ])
           );
-        } catch {
-          // Served below as without warmup.
+        } catch (err) {
+          console.warn(
+            `[price-history] warmup range for ${symbol} ${window} failed, serving the window alone:`,
+            err instanceof Error ? err.message : err
+          );
         }
       }
     }
@@ -1017,10 +1049,10 @@ export function createPriceHistoryService(
    * warmup (#228): the daily range providers for 1d bars, Nasdaq's answer
    * patched with today's bar as its window is; the true intraday sources for
    * 5m and 1h bars. */
-  function equityRangeAttempts(symbol: string, request: MarketDataBarsRequest): Array<[string, () => Promise<Candle[]>]> {
+  function equityRangeAttempts(symbol: string, request: MarketDataBarsRequest): Attempt[] {
     if (request.interval === "1d") {
       const range: DailyRange = { dailyFrom: request.from };
-      return DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [
+      return DAILY_RANGE_PROVIDERS.map((name): Attempt => [
         name,
         async () => {
           const candles = await sources[name](symbol, range);
@@ -1029,7 +1061,7 @@ export function createPriceHistoryService(
       ]);
     }
     const range: IntradayRange = { interval: request.interval, from: request.from };
-    return INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [name, () => sources[name](symbol, range)]);
+    return INTRADAY_PROVIDERS.map((name): Attempt => [name, () => sources[name](symbol, range)]);
   }
 
   function equityProviders(symbol: string, window: ChartWindow): Array<[string, () => Promise<Candle[]>]> {
