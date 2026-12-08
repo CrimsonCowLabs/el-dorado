@@ -1099,7 +1099,8 @@ export function createPriceHistoryService(
 
   /** Where a refresh of the symbol's daily series starts. A backfill starts
    * at FULL_HISTORY_FROM. With nothing stored (or only bars older than a full
-   * fetch reaches) it's a full fetch, FULL_SERIES_DAYS back; otherwise
+   * fetch reaches, or with no coverage recorded or one that reaches less far)
+   * it's a full fetch, FULL_SERIES_DAYS back; otherwise
    * CORRECTION_DAYS before the newest stored bar. `coveredFrom` is what to
    * record as the series' complete-from time once the fetch is saved: the
    * start of a backfill or a full fetch (after a gap, the older bars are
@@ -1117,9 +1118,10 @@ export function createPriceHistoryService(
     if (latest === null) return { from: fullFrom, hasStored: false, coveredFrom: fullFrom };
     if (latest < fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
     // A series first fetched when a full fetch reached less far back (before
-    // #224's warmup bars) is fetched in full once, to the current reach.
+    // #224's warmup bars), or stored before its coverage was recorded at all
+    // (#229), is fetched in full once, to the current reach.
     const covered = store.coveredFrom(symbol, "1d");
-    if (covered !== null && covered > fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
+    if (covered === null || covered > fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
     return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), hasStored: true, coveredFrom: null };
   }
 

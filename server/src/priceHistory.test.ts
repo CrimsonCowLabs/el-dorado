@@ -391,10 +391,14 @@ describe("price-history service: incremental refresh of the stored daily series"
   const TODAY = utc("2026-12-03");
   const YESTERDAY = utc("2026-12-02");
 
-  /** Stores a year of daily bars through yesterday, fetched a minute before NOW: stale. */
+  /** Stores a year of daily bars through yesterday, fetched a minute before NOW: stale.
+   * Recorded as the symbol's whole history, as a full fetch records it, so a
+   * refresh is incremental (a series with no coverage recorded is fetched in
+   * full once, #229). */
   function seed(symbol: string) {
     store.upsertBars(symbol, "1d", dailySeries("2025-11-28", "2026-12-02"));
     store.recordFetch(symbol, "1d", NOW.getTime() - 60_000);
+    store.recordCoveredFrom(symbol, "1d", 0);
   }
 
   /** A bar for one day with a given close. */
@@ -1763,6 +1767,52 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     await svc.getHistory("WARMDEEP", "1Y", "core", 200);
     expect(calls).toEqual(["nasdaq", "nasdaq"]);
     expect(s.nasdaq).toHaveBeenLastCalledWith("WARMDEEP", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+  });
+
+  it("deepens, once, a series stored before its coverage date was recorded (#229)", async () => {
+    const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
+    store.upsertBars("WARMNOCOV", "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
+    store.recordFetch("WARMNOCOV", "1d", NOW.getTime() - 60_000);
+    const { sources: s, calls } = deepSources();
+    let now = NOW;
+    const svc = service(s, () => now);
+
+    const warmed = await svc.getHistoryWithFreshness("WARMNOCOV", "1Y", "core", 200);
+
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(200);
+    const fullFrom = (vi.mocked(s.nasdaq).mock.calls[0][1] as { dailyFrom: number }).dailyFrom;
+    expect(fullFrom).toBeLessThan(shallowFrom);
+    expect(store.coveredFrom("WARMNOCOV", "1d")).toBe(fullFrom);
+    // The next refreshes are incremental again.
+    for (const later of [21_000, 42_000]) {
+      cacheDeletePrefix("history:WARMNOCOV:");
+      now = new Date(NOW.getTime() + later);
+      await svc.getHistory("WARMNOCOV", "1Y", "core", 200);
+      expect(s.nasdaq).toHaveBeenLastCalledWith("WARMNOCOV", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+    }
+    expect(calls).toEqual(["nasdaq", "nasdaq", "nasdaq"]);
+  });
+
+  it("fetches a recently listed symbol stored before coverage tracking in full only once (#229)", async () => {
+    store.upsertBars("WARMNEW", "1d", dailySeries("2026-09-01", "2026-12-02"));
+    store.recordFetch("WARMNEW", "1d", NOW.getTime() - 60_000);
+    const { sources: s, calls } = deepSources(dailySeries("2026-09-01", "2026-12-03"));
+    let now = NOW;
+    const svc = service(s, () => now);
+
+    const first = await svc.getHistoryWithFreshness("WARMNEW", "1Y", "core", 200);
+
+    expect(isoDay(first.candles[0].time)).toBe("2026-09-01");
+    const fullFrom = (vi.mocked(s.nasdaq).mock.calls[0][1] as { dailyFrom: number }).dailyFrom;
+    expect(fullFrom).toBeLessThan(utc("2026-09-01"));
+    expect(store.coveredFrom("WARMNEW", "1d")).toBe(fullFrom);
+    for (const later of [21_000, 42_000]) {
+      cacheDeletePrefix("history:WARMNEW:");
+      now = new Date(NOW.getTime() + later);
+      await svc.getHistory("WARMNEW", "1Y", "core", 200);
+      expect(s.nasdaq).toHaveBeenLastCalledWith("WARMNEW", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+    }
+    expect(calls).toEqual(["nasdaq", "nasdaq", "nasdaq"]);
   });
 
   it("serves 5Y with 200 whole weekly bars before the window, aggregated from the daily series (#225)", async () => {
