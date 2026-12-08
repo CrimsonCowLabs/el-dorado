@@ -118,6 +118,13 @@ describe("ChatGPT device-code sign-in", () => {
     expect(sleeps).toEqual([5000, 5000]);
   });
 
+  it("keeps polling through a rate limit", async () => {
+    const { flow, saved } = setup(openAi([() => json(429, {}), () => json(200, APPROVED)]));
+    await flow.start();
+    await flow.settled();
+    expect(saved).toHaveLength(1);
+  });
+
   it("keeps polling through a network failure or a 5xx", async () => {
     const { flow, saved } = setup(
       openAi([

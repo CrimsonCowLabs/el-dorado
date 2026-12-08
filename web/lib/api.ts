@@ -22,12 +22,18 @@ export class ApiError extends Error {
   }
 }
 
-async function sendJson<T>(method: "POST" | "PUT", path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+/** A DELETE whose answer is JSON (unlike apiDelete, which ignores the answer). */
+export async function apiDeleteJson<T>(path: string): Promise<T> {
+  return sendJson<T>("DELETE", path);
+}
+
+async function sendJson<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  const res = await fetch(
+    path,
+    body === undefined
+      ? { method }
+      : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status);

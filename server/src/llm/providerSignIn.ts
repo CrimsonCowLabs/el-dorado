@@ -13,7 +13,7 @@
 import { deleteStoredProviderSignIn, getStoredProviderSignIn, setStoredProviderSignIn } from "../config.js";
 
 /** The LLM Providers that sign in rather than take an API key. */
-export type SignInProvider = "openai-codex";
+export type SignInLlmProvider = "openai-codex";
 
 /** The tokens a sign-in returns. They never leave the server. */
 export interface ProviderSignInTokens {
@@ -40,7 +40,7 @@ export type ProviderSignInStatus =
   | { state: "not-signed-in" };
 
 /** The stored Provider Sign-in, or undefined when there is none (or it can't be read). */
-export function readProviderSignIn(provider: SignInProvider): ProviderSignIn | undefined {
+export function readProviderSignIn(provider: SignInLlmProvider): ProviderSignIn | undefined {
   const raw = getStoredProviderSignIn(provider);
   if (!raw) return undefined;
   try {
@@ -55,13 +55,13 @@ export function readProviderSignIn(provider: SignInProvider): ProviderSignIn | u
 }
 
 /** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). */
-export function saveProviderSignIn(provider: SignInProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
+export function saveProviderSignIn(provider: SignInLlmProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
   const value: ProviderSignIn = { ...tokens, signedInAt: at.toISOString() };
   setStoredProviderSignIn(provider, JSON.stringify(value));
 }
 
 /** Marks the sign-in expired: it stays stored, so Settings can say "Expired: sign in again". */
-export function markProviderSignInExpired(provider: SignInProvider): void {
+export function markProviderSignInExpired(provider: SignInLlmProvider): void {
   const current = readProviderSignIn(provider);
   if (!current) return;
   setStoredProviderSignIn(provider, JSON.stringify({ ...current, expired: true }));
@@ -69,18 +69,18 @@ export function markProviderSignInExpired(provider: SignInProvider): void {
 
 /** Signs out: deletes the sign-in from OpenTerminal. The session itself can only be ended from
  * the account's own side (no revocation endpoint is known). */
-export function deleteProviderSignIn(provider: SignInProvider): void {
+export function deleteProviderSignIn(provider: SignInLlmProvider): void {
   deleteStoredProviderSignIn(provider);
 }
 
 /** Whether the LLM Provider has a sign-in it can use: stored and not expired. */
-export function hasUsableProviderSignIn(provider: SignInProvider): boolean {
+export function hasUsableProviderSignIn(provider: SignInLlmProvider): boolean {
   const signIn = readProviderSignIn(provider);
   return signIn !== undefined && !signIn.expired;
 }
 
 /** What Settings shows: the account's email and plan from the ID token, and whether it expired. */
-export function providerSignInStatus(provider: SignInProvider): ProviderSignInStatus {
+export function providerSignInStatus(provider: SignInLlmProvider): ProviderSignInStatus {
   const signIn = readProviderSignIn(provider);
   if (!signIn) return { state: "not-signed-in" };
   const { email, plan } = idTokenClaims(signIn.idToken);

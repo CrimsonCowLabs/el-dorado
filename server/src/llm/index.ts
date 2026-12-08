@@ -76,7 +76,10 @@ export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[])
 export function fallbackProvider(): LlmProvider | undefined {
   const key = getSetting("FALLBACK_LLM_PROVIDER");
   if (!key) return undefined;
-  const provider = FALLBACK_LLM_PROVIDER_CHOICES.includes(key) ? PROVIDERS[key] : undefined;
+  if (NOT_YET_FALLBACK.has(key)) {
+    throw new LlmConfigError(`FALLBACK_LLM_PROVIDER "${key}" can't be the Fallback Provider yet. Choose another.`);
+  }
+  const provider = PROVIDERS[key];
   if (!provider) {
     throw new LlmConfigError(
       `Unrecognized FALLBACK_LLM_PROVIDER "${key}". Expected one of: ${FALLBACK_LLM_PROVIDER_CHOICES.join(", ")}.`

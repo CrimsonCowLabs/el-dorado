@@ -174,8 +174,8 @@ export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> 
           continue;
         }
         if (!isCurrent()) return;
-        // 403/404 mean "not approved yet"; a 5xx may pass, so keep polling for those too.
-        if (res.status === 403 || res.status === 404 || res.status >= 500) continue;
+        // 403/404 mean "not approved yet"; a 429 or 5xx may pass, so keep polling for those too.
+        if (res.status === 403 || res.status === 404 || res.status === 429 || res.status >= 500) continue;
         if (!res.ok) {
           const notEnabled = mentionsDeviceCodeNotEnabled(await readJson(res));
           state = notEnabled

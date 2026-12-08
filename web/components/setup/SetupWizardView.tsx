@@ -2,7 +2,7 @@
 
 import type { ReactNode, Ref, KeyboardEvent } from "react";
 import SettingField from "../settings/SettingField";
-import { stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
+import { stepFields, WIZARD_PROVIDER_FIELD, wizardSteps, type WizardStep } from "../../lib/setupWizard";
 import type { SettingsDraft, SettingView } from "../../lib/settingsForm";
 
 export type SetupWizardViewProps = {
@@ -123,7 +123,13 @@ function Fields({ step, settings, draft, onChange, provider }: SetupWizardViewPr
         .map((name) => byName.get(name))
         .filter((s): s is SettingView => s !== undefined)
         .map((s) => (
-          <SettingField key={s.name} setting={s} draft={draft[s.name]} onChange={(v) => onChange(s.name, v)} />
+          <SettingField
+            key={s.name}
+            setting={s}
+            draft={draft[s.name]}
+            onChange={(v) => onChange(s.name, v)}
+            meta={s.name === "LLM_PROVIDER" ? WIZARD_PROVIDER_FIELD : undefined}
+          />
         ))}
     </>
   );

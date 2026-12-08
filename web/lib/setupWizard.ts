@@ -2,7 +2,15 @@
 // detected", #174), kept free of React. Its fields come from settingsFieldsFor, the same
 // list the Settings modal's main section shows, so the two can't drift apart; it never
 // shows an Advanced Setting.
-import { LLM_PROVIDER_CHOICES, settingsFieldsFor, type SettingsDraft } from "./settingsForm";
+import { LLM_PROVIDER_CHOICES, SETTING_FIELDS, settingsFieldsFor, type SettingFieldMeta, type SettingsDraft } from "./settingsForm";
+
+/** The wizard's LLM Provider select. It leaves out providers that sign in to an account
+ * (OpenAI Codex): the wizard has no Sign in with ChatGPT step yet (#242), so they are
+ * chosen in Settings, where the sign-in is. */
+export const WIZARD_PROVIDER_FIELD: SettingFieldMeta = {
+  ...SETTING_FIELDS.LLM_PROVIDER,
+  choices: LLM_PROVIDER_CHOICES.filter((c) => !c.signIn),
+};
 
 /** The marker that records the Setup Wizard was finished or skipped. */
 export const SETUP_MARKER = "setup.completedAt";

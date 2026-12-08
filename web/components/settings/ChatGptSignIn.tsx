@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import ChatGptSignInView from "./ChatGptSignInView";
-import { apiGet, apiPost } from "../../lib/api";
+import { apiDeleteJson, apiGet, apiPost } from "../../lib/api";
 import {
   DEVICE_CODE_PATH,
   isWaitingForApproval,
@@ -13,15 +13,6 @@ import {
   SIGN_IN_POLL_MS,
   type ProviderSignInResponse,
 } from "../../lib/providerSignIn";
-
-async function apiDeleteJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: "DELETE" });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error ?? `HTTP ${res.status}`);
-  }
-  return res.json();
-}
 
 /**
  * Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, #237), shown in Settings

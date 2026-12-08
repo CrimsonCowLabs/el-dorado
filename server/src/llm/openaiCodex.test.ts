@@ -37,7 +37,7 @@ describe("openai-codex LLM Provider", () => {
   it("isn't a Fallback Provider choice until it can chat (#238, #241)", () => {
     expect(FALLBACK_LLM_PROVIDER_CHOICES).not.toContain("openai-codex");
     process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
-    expect(() => fallbackProvider()).toThrow(/Unrecognized FALLBACK_LLM_PROVIDER/);
+    expect(() => fallbackProvider()).toThrow(/can't be the Fallback Provider yet/);
   });
 
   it("has credentials only while signed in and not expired", () => {
