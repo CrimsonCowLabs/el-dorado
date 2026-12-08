@@ -331,6 +331,7 @@ export type AggregateInterval = "15m" | "1wk" | "1mo";
 const AGGREGATED_STORE_WINDOWS: Record<string, AggregateInterval> = { "5Y": "1wk", MAX: "1mo" };
 
 const DAY_SECONDS = 86_400;
+const WEEK_SECONDS = 7 * DAY_SECONDS;
 
 /** The most warmup bars a Chart Window is served before its start (#224):
  * the longest lookback among the chart's indicators (SMA200). */
@@ -350,7 +351,7 @@ function dailyWarmupDays(bars: number): number {
  * history there is. */
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
-  if (window === "5Y") return from - warmup * 7 * DAY_SECONDS;
+  if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
   return null;
 }
 

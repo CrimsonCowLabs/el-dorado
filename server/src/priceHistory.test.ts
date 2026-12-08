@@ -1654,7 +1654,7 @@ describe("price-history service: extended-hours bars (#215)", () => {
 
 // ---- warmup bars before a daily Chart Window (#224) ----
 
-describe("price-history service: warmup bars for the daily windows (#224)", () => {
+describe("price-history service: warmup bars for the daily windows (#224) and 5Y (#225)", () => {
   let dir: string;
   let store: PriceBarStore;
   beforeEach(() => {
