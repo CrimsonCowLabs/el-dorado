@@ -1,5 +1,7 @@
+import { marketSession } from "@openterminal/market-calendar";
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./api";
+import { chartFreshnessState } from "./chartFreshness";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "./extendedHours";
 
 // Mon 2026-12-07 (EST, UTC-5), a trading day after the overnight launch.
@@ -45,6 +47,33 @@ describe("shownSessions", () => {
   it("counts overnight only once the served bars include overnight ones", () => {
     expect(shownSessions({ ext: true, candles: [EARLY, CORE, LATE] }).has("overnight")).toBe(false);
     expect(shownSessions({ ext: true, candles: [CORE, OVERNIGHT] }).has("overnight")).toBe(true);
+  });
+});
+
+describe("shownSessions feeding the freshness label", () => {
+  const label = (ext: boolean, candles: Candle[], nowIso: string) => {
+    const now = Date.parse(nowIso);
+    return chartFreshnessState({
+      range: "1D",
+      equitySession: marketSession(new Date(now)).equity,
+      shownSessions: shownSessions({ ext, candles }),
+      quoteHasError: false,
+      lastQuoteUpdatedAt: now - 500,
+      now,
+    });
+  };
+
+  it("reads LIVE in early with EXT on and early bars served, CLOSED with EXT off", () => {
+    expect(label(true, [EARLY, CORE, LATE], "2026-12-07T10:30:00Z")).toBe("live");
+    expect(label(false, [CORE], "2026-12-07T10:30:00Z")).toBe("closed");
+  });
+
+  it("reads CLOSED in early with EXT on when the source served core bars only", () => {
+    expect(label(true, [CORE], "2026-12-07T10:30:00Z")).toBe("closed");
+  });
+
+  it("reads CLOSED overnight with EXT on and Yahoo-like bars (no overnight ones)", () => {
+    expect(label(true, [EARLY, CORE, LATE], "2026-12-08T03:30:00Z")).toBe("closed");
   });
 });
 

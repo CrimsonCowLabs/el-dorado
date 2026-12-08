@@ -32,7 +32,7 @@ const EXTENDED_SESSIONS: readonly EquitySession[] = ["early", "late", "overnight
  * the served bars actually include. So a source that serves no extended-hours
  * bars (a core-only Market Data Source first in the order, or no Price Bar
  * store) leaves the label on `core`, and `overnight` counts only once a source
- * serves overnight bars; none does today (Yahoo has none, #209).
+ * serves overnight bars; none does today (Yahoo has none; tastytrade is #217).
  */
 export function shownSessions(params: { ext: boolean; candles: readonly Candle[] | undefined }): ReadonlySet<EquitySession> {
   const shown = new Set<EquitySession>(["core"]);

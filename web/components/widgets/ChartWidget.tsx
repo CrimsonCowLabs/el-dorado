@@ -50,6 +50,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // so the chart and its indicators stay on regular-hours (`core`) bars.
   const [ext, setExt] = useState(false);
   const sessions = historySessions(range, ext);
+  // EXT is in effect only on the windows that offer it.
+  const showExtended = sessions === "all";
   const [legend, setLegend] = useState<Candle | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -88,7 +90,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // The Market Sessions the chart is showing: `core`, plus with EXT on each
   // extended session the served bars cover (extendedHours.ts).
-  const shown = useMemo(() => shownSessions({ ext: sessions === "all", candles }), [sessions, candles]);
+  const shown = useMemo(() => shownSessions({ ext: showExtended, candles }), [showExtended, candles]);
 
   // Freshness indicator state (1D/5D only) — "live" during a shown session with a
   // healthy, recently-updated quote feed; "closed" outside the shown sessions (#216);
@@ -213,18 +215,17 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const downColor = "#ff3d3d";
 
     // With EXT on, bars outside `core` carry dimmed per-bar colours (#216).
-    const dimExtended = sessions === "all";
     let priceSeries: ISeriesApi<SeriesType>;
     if (chartType === "candles") {
       priceSeries = chart.addSeries(CandlestickSeries, {
         upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
         wickUpColor: upColor, wickDownColor: downColor,
       });
-      priceSeries.setData(priceBarData(candles, dimExtended));
+      priceSeries.setData(priceBarData(candles, showExtended));
     } else if (chartType === "bars") {
       priceSeries = chart.addSeries(BarSeries, { upColor, downColor });
       // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
-      priceSeries.setData(priceBarData(candles, dimExtended));
+      priceSeries.setData(priceBarData(candles, showExtended));
     } else if (chartType === "line") {
       priceSeries = chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 });
       priceSeries.setData(candles.map((c) => ({ time: ts(c.time), value: c.close })));
@@ -293,7 +294,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       chartRef.current = null;
       priceSeriesRef.current = null;
     };
-  }, [candles, chartType, indicatorData, byTime, sessions]);
+  }, [candles, chartType, indicatorData, byTime, showExtended]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
@@ -342,7 +343,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           <button
             className={`term-btn ${ext ? "active" : ""}`}
             onClick={() => setExt((on) => !on)}
-            title="Show extended-hours bars (dimmed)"
+            title="Show extended-hours bars (dimmed); indicators then include them"
             aria-pressed={ext}
           >
             EXT
