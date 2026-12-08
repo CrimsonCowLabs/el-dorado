@@ -33,6 +33,11 @@ export declare function etMinutesSinceMidnight(now: Date): number;
 /** Core hours of the ET day at `now` in minutes since ET midnight, or null on a weekend or holiday. */
 export declare function coreHours(now: Date): { open: number; close: number } | null;
 export declare function marketSession(now: Date): MarketSession;
+/**
+ * The trading day (YYYY-MM-DD, ET) the Market Session at `instant` belongs to, or null when it is
+ * `closed`. An overnight session from 21:00 belongs to the next trading day, as exchanges date it.
+ */
+export declare function tradingDayOf(instant: Date): string | null;
 
 /**
  * Where one option class is at an instant (#211): `gth` (Cboe C1's 07:30–09:25 session),

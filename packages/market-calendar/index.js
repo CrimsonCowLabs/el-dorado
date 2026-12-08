@@ -137,20 +137,49 @@ export function coreHours(now) {
  * @returns {import("./index.js").MarketSession}
  */
 export function marketSession(now) {
+  return sessionAt(now).session;
+}
+
+/**
+ * The trading day (YYYY-MM-DD, ET) that the Market Session at `instant` belongs to, or null when
+ * it is `closed`. An overnight session belongs to the trading day it runs into, as the exchanges
+ * date overnight trades (Cboe notice C2026102701): 21:00–24:00 is the next date, and every other
+ * session is its own ET date.
+ * @param {Date} instant
+ * @returns {string | null}
+ */
+export function tradingDayOf(instant) {
+  return sessionAt(instant).tradingDay;
+}
+
+/**
+ * The Market Session at `now` and the trading day it belongs to (null when `closed`): the one
+ * place the 23/5 rule lives, behind marketSession and tradingDayOf.
+ * @param {Date} now
+ * @returns {{ session: import("./index.js").MarketSession, tradingDay: string | null }}
+ */
+function sessionAt(now) {
   const { date, minutes } = etClock(now);
+  /** @type {{ session: import("./index.js").MarketSession, tradingDay: null }} */
+  const closed = { session: { equity: "closed", optionsOpen: false }, tradingDay: null };
+  /**
+   * @param {import("./index.js").EquitySession} equity
+   * @param {string} tradingDay
+   */
+  const open = (equity, tradingDay) => ({ session: { equity, optionsOpen: equity === "core" }, tradingDay });
   if (minutes >= OVERNIGHT_OPEN) {
-    const overnight = date >= OVERNIGHT_LAUNCH && isTradingDay(nextDate(date));
-    return { equity: overnight ? "overnight" : "closed", optionsOpen: false };
+    const next = nextDate(date);
+    return date >= OVERNIGHT_LAUNCH && isTradingDay(next) ? open("overnight", next) : closed;
   }
-  if (!isTradingDay(date)) return { equity: "closed", optionsOpen: false };
+  if (!isTradingDay(date)) return closed;
   const earlyClose = earlyCloseSet.has(date);
   const coreClose = earlyClose ? EARLY_CLOSE_CORE_CLOSE : CORE_CLOSE;
   const lateClose = earlyClose ? EARLY_CLOSE_LATE_CLOSE : LATE_CLOSE;
-  if (minutes < EARLY_OPEN) return { equity: date > OVERNIGHT_LAUNCH ? "overnight" : "closed", optionsOpen: false };
-  if (minutes < CORE_OPEN) return { equity: "early", optionsOpen: false };
-  if (minutes < coreClose) return { equity: "core", optionsOpen: true };
-  if (minutes < lateClose) return { equity: "late", optionsOpen: false };
-  return { equity: "closed", optionsOpen: false };
+  if (minutes < EARLY_OPEN) return date > OVERNIGHT_LAUNCH ? open("overnight", date) : closed;
+  if (minutes < CORE_OPEN) return open("early", date);
+  if (minutes < coreClose) return open("core", date);
+  if (minutes < lateClose) return open("late", date);
+  return closed;
 }
 
 /**

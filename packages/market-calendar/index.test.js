@@ -10,6 +10,7 @@ import {
   formatEtMinutes,
   marketSession,
   optionsSession,
+  tradingDayOf,
 } from "./index.js";
 import { CURB_CLASSES, GTH_CLASSES, LATE_CLOSE_CLASSES } from "./optionClasses.generated.js";
 
@@ -99,6 +100,62 @@ const cases = [
 describe("marketSession", () => {
   it.each(cases)("%s (%s)", (_name, instant, expected) => {
     expect(marketSession(new Date(instant))).toEqual(expected);
+  });
+});
+
+/** @type {[string, string, string | null][]} */
+const tradingDayCases = [
+  // An ordinary week: an overnight before midnight belongs to the next trading day.
+  ["Sunday 20:59, before the week opens", "2026-12-06T20:59:00-05:00", null],
+  ["Sunday 21:00 is Monday's overnight", "2026-12-06T21:00:00-05:00", "2026-12-07"],
+  ["Sunday 23:59 is Monday's overnight", "2026-12-06T23:59:00-05:00", "2026-12-07"],
+  ["Monday 00:00", "2026-12-07T00:00:00-05:00", "2026-12-07"],
+  ["Monday 03:59", "2026-12-07T03:59:00-05:00", "2026-12-07"],
+  ["Monday 09:30", "2026-12-07T09:30:00-05:00", "2026-12-07"],
+  ["Monday 19:59", "2026-12-07T19:59:00-05:00", "2026-12-07"],
+  ["Monday 20:30, the pause", "2026-12-07T20:30:00-05:00", null],
+  ["Monday 21:00 is Tuesday's overnight", "2026-12-07T21:00:00-05:00", "2026-12-08"],
+  ["Friday 21:00, no overnight into Saturday", "2026-12-11T21:00:00-05:00", null],
+  ["Saturday noon", "2026-12-12T12:00:00-05:00", null],
+
+  // Holidays and early closes.
+  ["Christmas Eve 21:00, the evening before a holiday", "2026-12-24T21:00:00-05:00", null],
+  ["Christmas Day noon", "2026-12-25T12:00:00-05:00", null],
+  ["MLK Day 21:00 is Tuesday's overnight", "2027-01-18T21:00:00-05:00", "2027-01-19"],
+  ["Thanksgiving 21:00 is Black Friday's overnight", "2027-11-25T21:00:00-05:00", "2027-11-26"],
+  ["Black Friday 16:30, late on an early-close day", "2027-11-26T16:30:00-05:00", "2027-11-26"],
+  ["Black Friday 17:00, after `late` ends on an early-close day", "2027-11-26T17:00:00-05:00", null],
+
+  // No overnight session before OVERNIGHT_LAUNCH (Sunday 2026-12-06 21:00). The evening before
+  // launch is a Saturday, closed anyway; the weekday cases exercise the launch rule itself.
+  ["Saturday 21:00, the evening before launch", "2026-12-05T21:00:00-05:00", null],
+  ["Wednesday 21:00 the week before launch", "2026-12-02T21:00:00-05:00", null],
+  ["Monday 03:00 the week before launch", "2026-11-30T03:00:00-05:00", null],
+  ["Monday 04:00 the week before launch", "2026-11-30T04:00:00-05:00", "2026-11-30"],
+
+  // DST starts Sunday 2027-03-14 (EST -> EDT).
+  ["spring-forward Sunday 20:59 EDT", "2027-03-14T20:59:00-04:00", null],
+  ["spring-forward Sunday 21:00 EDT", "2027-03-14T21:00:00-04:00", "2027-03-15"],
+  ["spring-forward Sunday 23:30 EDT, already Monday in UTC", "2027-03-14T23:30:00-04:00", "2027-03-15"],
+  ["Monday after spring-forward 03:59 EDT", "2027-03-15T03:59:00-04:00", "2027-03-15"],
+
+  // DST ends Sunday 2027-11-07 (EDT -> EST).
+  ["fall-back Sunday 01:30 EST, the repeated hour", "2027-11-07T01:30:00-05:00", null],
+  ["fall-back Sunday 21:00 EST", "2027-11-07T21:00:00-05:00", "2027-11-08"],
+  ["fall-back Sunday 23:30 EST, already Monday in UTC", "2027-11-07T23:30:00-05:00", "2027-11-08"],
+  ["Monday after fall-back 03:59 EST", "2027-11-08T03:59:00-05:00", "2027-11-08"],
+];
+
+describe("tradingDayOf", () => {
+  it.each(tradingDayCases)("%s (%s)", (_name, instant, expected) => {
+    expect(tradingDayOf(new Date(instant))).toBe(expected);
+  });
+
+  it("is null exactly when the Market Session is closed", () => {
+    for (const [, instant] of [...cases, ...tradingDayCases]) {
+      const now = new Date(instant);
+      expect(tradingDayOf(now) === null, instant).toBe(marketSession(now).equity === "closed");
+    }
   });
 });
 
