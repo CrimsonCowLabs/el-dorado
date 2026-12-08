@@ -1,6 +1,6 @@
 // Test connection for an LLM Provider (ADR-0010, "The Setup Wizard and how a first run is
 // detected"; #172). Sends the LLM Provider's cheapest request with the values given, which
-// may not be saved yet, and turns the answer into a readable result. It never saves anything.
+// may not be saved yet, and turns the answer into a readable result. It never saves a Setting.
 //
 //   anthropic     GET  {ANTHROPIC_BASE_URL}/v1/models/{model}   (checks key and model)
 //   groq          GET  api.groq.com/openai/v1/models            (checks key; model must be listed)
@@ -11,9 +11,12 @@
 //                 Sign-in's headers, as chat sends them; model must be a listed one, #242)
 //
 // A failed test is a warning, not a verdict: the LLM Provider may only be down for now, so
-// the caller still lets the user save. openai-codex has no key: it reports `not-signed-in` without
-// a Provider Sign-in, and its credentials are renewed first when due, exactly as for a chat. Messages never contain the key, never repeat the
+// the caller still lets the user save. Messages never contain the key, never repeat the
 // response body (which could), and show a base URL without any credentials in it.
+//
+// openai-codex has no key: it reports `not-signed-in` without a usable Provider Sign-in. Its
+// credentials come through the same path as a chat's, so a sign-in that is due is renewed (and
+// the renewed tokens kept) first, exactly as the next chat would.
 import type { SettingName } from "../config.js";
 import { ANTHROPIC_DEFAULT_MODEL } from "./anthropic.js";
 import { GROQ_DEFAULT_MODEL } from "./groq.js";
@@ -56,11 +59,21 @@ export type ConnectionTestResult =
 const TIMEOUT_MS = 15_000;
 const ANTHROPIC_VERSION = "2023-06-01";
 
-type Probe = { url: string; init: RequestInit };
+type Probe = { url: string; init: RequestInit & { headers: Record<string, string> } };
 
 /** What a 2xx or 404 answer means: the model is there, isn't, or the URL isn't this API.
  * A string array is "unknown-model" along with the models the server does have. */
 type Verdict = "found" | "unknown-model" | "wrong-api" | string[];
+
+/** The headers a Provider Sign-in adds to the probe, or the failure to report without calling it. */
+type SignInHeaders = { headers: Record<string, string> } | { failure: ConnectionTestResult };
+
+/** How Test connection uses a Provider Sign-in in place of a key. */
+interface SignInCheck {
+  headers(): Promise<SignInHeaders>;
+  /** The message when the provider answers 401/403: the sign-in was rejected, not a key. */
+  rejected: string;
+}
 
 /** Everything Test connection knows about one LLM Provider. */
 interface ProviderCheck {
@@ -73,10 +86,10 @@ interface ProviderCheck {
    * Provider's own chat(). */
   model(given: string | undefined): string;
   probe(base: string, apiKey: string, model: string): Probe;
-  /** For an LLM Provider that signs in to an account instead of taking a key (ADR-0014): the
-   * headers its Provider Sign-in adds to the probe, or the failure to report without calling
-   * it. A 401/403 then means the sign-in was rejected, not a key. */
-  signIn?(): Promise<{ headers: Record<string, string> } | { failure: ConnectionTestResult }>;
+  /** For an LLM Provider that signs in to an account instead of taking a key (ADR-0014). */
+  signIn?: SignInCheck;
+  /** What a "wrong-api" answer tells the user to do. Default: check the base URL. */
+  wrongApiHint?: string;
   /** Reads a 2xx or 404 answer. 401/403, other errors and network failures are handled alike for all. */
   verdict(res: Response, model: string): Promise<Verdict>;
 }
@@ -161,7 +174,11 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
       url: `${base}/models?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`,
       init: { method: "GET", headers: { Accept: "application/json" } },
     }),
-    signIn: codexSignIn,
+    signIn: {
+      headers: codexSignInHeaders,
+      rejected: "OpenAI Codex rejected the ChatGPT sign-in. Sign in with ChatGPT again.",
+    },
+    wrongApiHint: "Its unofficial endpoint may have changed.",
     // {"models": [{"slug", "visibility": "list" | "hide", …}]}, as seen in the spike (#236).
     // Only "list" models are offered; a hidden one counts as missing.
     verdict: async (res, model) => {
@@ -169,17 +186,17 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
       const models = (await readJson(res))?.models;
       if (!Array.isArray(models)) return "wrong-api";
       const listed = models
-        .filter((m) => m?.visibility === undefined || m?.visibility === "list")
-        .map((m) => m?.slug ?? m?.id)
-        .filter((id): id is string => typeof id === "string");
+        .filter((m) => m?.visibility === "list")
+        .map((m) => m?.slug)
+        .filter((slug): slug is string => typeof slug === "string");
       return listed.includes(model) ? "found" : listed;
     },
   },
 };
 
 /** openai-codex's credentials, through the same path a chat takes (codexAuthHeaders), which
- * renews them first when due. */
-async function codexSignIn(): Promise<{ headers: Record<string, string> } | { failure: ConnectionTestResult }> {
+ * renews them first when due. A TokenRefreshFailedError's message holds no token or body. */
+async function codexSignInHeaders(): Promise<SignInHeaders> {
   try {
     return { headers: await codexAuthHeaders() };
   } catch (err) {
@@ -220,12 +237,14 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
   const where = displayUrl(baseUrl);
   if (!where) return fail("unreachable", "The base URL isn't a valid URL. It should start with http:// or https://.");
 
-  const probe = check.probe(baseUrl.replace(/\/+$/, ""), apiKey, model);
+  let signInHeaders: Record<string, string> = {};
   if (check.signIn) {
-    const signIn = await check.signIn();
+    const signIn = await check.signIn.headers();
     if ("failure" in signIn) return signIn.failure;
-    probe.init.headers = { ...(probe.init.headers as Record<string, string>), ...signIn.headers };
+    signInHeaders = signIn.headers;
   }
+  const probe = check.probe(baseUrl.replace(/\/+$/, ""), apiKey, model);
+  probe.init.headers = { ...probe.init.headers, ...signInHeaders };
   let res: Response;
   try {
     res = await fetch(probe.url, { ...probe.init, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -239,10 +258,8 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
     );
   }
 
-  if ((res.status === 401 || res.status === 403) && check.signIn) {
-    return fail("not-signed-in", `${capitalize(check.label)} rejected the ChatGPT sign-in. Sign in with ChatGPT again.`);
-  }
   if (res.status === 401 || res.status === 403) {
+    if (check.signIn) return fail("not-signed-in", check.signIn.rejected);
     return fail("bad-key", `${capitalize(check.label)} rejected the API key. Check that it's correct and still active.`);
   }
   if (!res.ok && res.status !== 404) {
@@ -250,9 +267,8 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
   }
   const verdict = await check.verdict(res, model);
   if (verdict === "wrong-api") {
-    // A provider with no base URL Setting can't be pointed elsewhere: its endpoint changed.
-    const fix = check.signIn ? "Its unofficial endpoint may have changed." : "Check the base URL.";
-    return fail("unreachable", `${where} answered, but not as ${check.label}'s API. ${fix}`);
+    const hint = check.wrongApiHint ?? "Check the base URL.";
+    return fail("unreachable", `${where} answered, but not as ${check.label}'s API. ${hint}`);
   }
   if (verdict !== "found") {
     const has = !Array.isArray(verdict)

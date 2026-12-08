@@ -354,6 +354,17 @@ describe("openai-codex (#242)", () => {
     expect(notTheList.message).toMatch(/unofficial endpoint may have changed/);
   });
 
+  it("renews an expired access token first, as chat does, and reports a failed renewal readably", async () => {
+    const expiredJwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString("base64url")}.s`;
+    saveProviderSignIn("openai-codex", { accessToken: expiredJwt, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    const fetchMock = respond(500, "auth down");
+    const result = await testLlmConnection({ provider: "openai-codex" });
+    expect(result).toMatchObject({ ok: false, reason: "provider-error" });
+    expect(result.message).toMatch(/Couldn't renew the ChatGPT sign-in/);
+    expect(result.message).not.toContain(expiredJwt);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/auth\.openai\.com/);
+  });
+
   it("never puts a token in a message", async () => {
     signIn();
     for (const status of [200, 400, 401, 404, 500]) {
