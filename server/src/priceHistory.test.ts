@@ -940,7 +940,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
      * from 21:00 ET the evening before (02:00 UTC) to 20:00 ET (01:00 UTC the
      * next day), with the 20:00-21:00 pause between days. Only bars before
      * `until` exist. */
-    function allSessions(days: string[], until: number): Candle[] {
+    function barsAroundTheWeek(days: string[], until: number): Candle[] {
       const out: Candle[] = [];
       for (const day of days) {
         for (let t = utc(day) + 2 * 3600; t < utc(day) + 25 * 3600 && t < until; t += 5 * MIN) {
@@ -950,22 +950,25 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       return out;
     }
 
-    const WEEKS = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"];
-    const allSessionsSource =
-      (clock: () => Date): EquityCandleSource =>
+    const TRADING_DAYS = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"];
+    /** An intraday source that honours range requests, serving the 23/5 bars
+     * of `days` that exist by `clock()`. */
+    const aroundTheWeekSource =
+      (clock: () => Date, days = TRADING_DAYS): EquityCandleSource =>
       async (_symbol, req) => {
         if (!isIntradayRange(req)) throw new Error("expected an intraday range");
-        return allSessions(WEEKS, clock().getTime() / 1000).filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
+        const all = barsAroundTheWeek(days, clock().getTime() / 1000);
+        return all.filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
       };
-    const times = (bars: Candle[]) => ({ first: bars[0].time, last: bars.at(-1)!.time, count: bars.length });
+    const span = (bars: Candle[]) => ({ first: bars[0].time, last: bars.at(-1)!.time, count: bars.length });
 
     it("splits a week of 23/5 bars into one trading day per weekday", async () => {
       let now = new Date("2026-12-09T01:30:00Z"); // Tue 20:30 ET
-      const { sources: s } = sources({ yahoo: allSessionsSource(() => now) });
+      const { sources: s } = sources({ yahoo: aroundTheWeekSource(() => now) });
       const service = svc(s, () => now);
 
       // In the pause, 1D is the trading day that just ended: Monday 21:00 to Tuesday 20:00 ET.
-      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
         first: at("2026-12-08T02:00:00Z"),
         last: at("2026-12-09T00:55:00Z"),
         count: 23 * 12,
@@ -973,7 +976,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // Wednesday's 1D starts at Tuesday 21:00 ET, after the pause.
       now = new Date("2026-12-09T17:00:00Z"); // Wed 12:00 ET
-      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
         first: at("2026-12-09T02:00:00Z"),
         last: at("2026-12-09T16:55:00Z"),
         count: 15 * 12,
@@ -981,7 +984,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // On Saturday, 1D is Friday's trading day alone, not the whole week.
       now = new Date("2026-12-12T17:00:00Z");
-      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
         first: at("2026-12-11T02:00:00Z"),
         last: at("2026-12-12T00:55:00Z"),
         count: 23 * 12,
@@ -990,7 +993,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       // 5D the following Tuesday: the latest five trading days (Wed to Tue), as 15m bars.
       now = new Date("2026-12-15T17:00:00Z"); // Tue 12:00 ET
       const fiveDay = await fresh(service, "WEEK235", "5D");
-      expect(times(fiveDay)).toEqual({
+      expect(span(fiveDay)).toEqual({
         first: at("2026-12-09T02:00:00Z"),
         last: at("2026-12-15T16:45:00Z"),
         count: (4 * 23 + 15) * 4,
@@ -1004,10 +1007,10 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
     it("puts Sunday 21:00-04:00 ET bars in Monday's 1D", async () => {
       let now = new Date("2026-12-14T09:00:00Z"); // Mon 04:00 ET
-      const { sources: s } = sources({ yahoo: allSessionsSource(() => now) });
+      const { sources: s } = sources({ yahoo: aroundTheWeekSource(() => now) });
       const service = svc(s, () => now);
 
-      expect(times(await fresh(service, "SUNDAY", "1D"))).toEqual({
+      expect(span(await fresh(service, "SUNDAY", "1D"))).toEqual({
         first: at("2026-12-14T02:00:00Z"), // Sun 21:00 ET
         last: at("2026-12-14T08:55:00Z"), // Mon 03:55 ET
         count: 7 * 12,
@@ -1015,7 +1018,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // Monday's core session joins the same trading day.
       now = new Date("2026-12-14T15:00:00Z"); // Mon 10:00 ET
-      expect(times(await fresh(service, "SUNDAY", "1D"))).toEqual({
+      expect(span(await fresh(service, "SUNDAY", "1D"))).toEqual({
         first: at("2026-12-14T02:00:00Z"),
         last: at("2026-12-14T14:55:00Z"),
         count: 13 * 12,
@@ -1025,15 +1028,12 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     it("drops bars that belong to no trading day", async () => {
       // Overnight bars before OVERNIGHT_LAUNCH (2026-12-06): no session ran then.
       const now = new Date("2026-12-03T15:00:00Z"); // Thu 10:00 ET
-      const { sources: s } = sources({
-        yahoo: async (_symbol, req) =>
-          isIntradayRange(req) ? allSessions(["2026-12-02", "2026-12-03"], now.getTime() / 1000) : [],
-      });
+      const { sources: s } = sources({ yahoo: aroundTheWeekSource(() => now, ["2026-12-02", "2026-12-03"]) });
 
       const bars = await fresh(svc(s, () => now), "PRELAUNCH", "1D");
 
       // Thursday from 04:00 ET: Wednesday evening's 21:00-24:00 and Thursday's 00:00-04:00 are gone.
-      expect(times(bars)).toEqual({ first: at("2026-12-03T09:00:00Z"), last: at("2026-12-03T14:55:00Z"), count: 6 * 12 });
+      expect(span(bars)).toEqual({ first: at("2026-12-03T09:00:00Z"), last: at("2026-12-03T14:55:00Z"), count: 6 * 12 });
     });
   });
 
@@ -1353,6 +1353,30 @@ describe("price-history service: a plugin's Price Bar source", () => {
     expect(p.priceBars).toHaveBeenCalledWith(expect.objectContaining({ symbol: "PBINTRA", interval: "5m" }));
     expect(bars.length).toBeGreaterThan(0);
     expect(store.getBars("PBINTRA", "5m", 0, Infinity).length).toBeGreaterThan(0);
+  });
+
+  it("keeps a plugin's crypto bars off the equity calendar: weekends and 20:00-21:00 ET stay", async () => {
+    const { sources: s } = sources();
+    // Round-the-clock 5m bars, Sat 2026-11-28 through now (Thu 15:00 UTC).
+    const allDay = (req: Request) => {
+      const out: Candle[] = [];
+      for (let t = Math.max(req.from, utc("2026-11-28")); t < NOW.getTime() / 1000; t += 300) {
+        out.push({ time: t, open: 1, high: 2, low: 0.5, close: 1.5, volume: 1 });
+      }
+      return out;
+    };
+    const service = svc(s, [plugin("crypto", allDay)], false);
+    cacheDeletePrefix("history:BTC:"); // an earlier test cached BTC's 5D
+
+    const oneDay = await service.getHistory("BTC", "1D");
+    const fiveDay = await service.getHistory("BTC", "5D");
+
+    // Every bar from the window's start on: Sunday, and each evening's 20:00-21:00 ET, included.
+    expect(oneDay).toHaveLength(4 * 288);
+    expect(oneDay.some((b) => isoDay(b.time) === "2026-11-29")).toBe(true);
+    expect(oneDay.some((b) => b.time === Date.parse("2026-12-02T01:30:00Z") / 1000)).toBe(true); // Tue 20:30 ET
+    expect(fiveDay[0].time).toBe(utc("2026-11-28")); // Saturday
+    expect(fiveDay.at(-1)!.time).toBe(Date.parse("2026-12-03T14:45:00Z") / 1000);
   });
 
   it("asks the plugin first without a store too, for the window's own range", async () => {

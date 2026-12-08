@@ -446,15 +446,17 @@ type IntradayWindowSpec = {
   interval: IntradayInterval;
   /** The earliest bar time the window may need; the series is kept complete from here. */
   start: (now: Date) => number;
-  /** Shapes the stored bars from `start` on into the window's candles. */
-  shape: (bars: PriceBar[]) => PriceBar[];
+  /** Shapes the stored bars from `start` on into the window's candles,
+   * taking a window's days of bars with `lastDays`. */
+  shape: (bars: PriceBar[], lastDays: LastDays) => PriceBar[];
 };
 
-/** Groups bars (oldest first) by the trading day each belongs to, as the
- * market calendar dates it: an overnight bar from 21:00 ET goes to the next
- * trading day. A bar in no session (the 20:00-21:00 pause, a weekend, a
- * holiday, overnight before the session launched) belongs to no trading day
- * and is dropped. */
+/** The bars (oldest first) of the latest `n` days that have any. */
+type LastDays = (bars: PriceBar[], n: number) => PriceBar[];
+
+/** Groups bars (oldest first) by the trading day `tradingDayOf` dates each
+ * to (ADR-0012), oldest day first. A bar it dates to no trading day is
+ * dropped. */
 function tradingDays(bars: PriceBar[]): PriceBar[][] {
   const byDay = new Map<string, PriceBar[]>();
   for (const b of bars) {
@@ -467,8 +469,12 @@ function tradingDays(bars: PriceBar[]): PriceBar[][] {
   return [...byDay.values()];
 }
 
-/** The bars of the latest `n` trading days that have any. */
-const lastTradingDays = (bars: PriceBar[], n: number) => tradingDays(bars).slice(-n).flat();
+/** US equities' days: the latest `n` trading days with bars. */
+const lastTradingDays: LastDays = (bars, n) => tradingDays(bars).slice(-n).flat();
+
+/** Crypto's days: it trades around the clock, so it has no trading days to
+ * split its bars into, and keeps every bar from the window's start. */
+const aroundTheClock: LastDays = (bars) => bars;
 
 /** `days` calendar days before now, on the 5-minute grid. */
 const daysBack = (now: Date, days: number) => Math.floor((now.getTime() / 1000 - days * DAY_SECONDS) / 300) * 300;
@@ -478,11 +484,11 @@ const daysBack = (now: Date, days: number) => Math.floor((now.getTime() / 1000 -
  * both look back far enough to find their trading days across a long weekend
  * (4 and 10 calendar days). 1M is 1h bars from one calendar month back. */
 const INTRADAY_STORE_WINDOWS: Record<string, IntradayWindowSpec> = {
-  "1D": { interval: "5m", start: (now) => daysBack(now, 4), shape: (bars) => lastTradingDays(bars, 1) },
+  "1D": { interval: "5m", start: (now) => daysBack(now, 4), shape: (bars, lastDays) => lastDays(bars, 1) },
   "5D": {
     interval: "5m",
     start: (now) => daysBack(now, 10),
-    shape: (bars) => aggregateBars(lastTradingDays(bars, 5), "15m"),
+    shape: (bars, lastDays) => aggregateBars(lastDays(bars, 5), "15m"),
   },
   "1M": {
     interval: "1h",
@@ -611,9 +617,15 @@ export function createPriceHistoryService(
 
   /** A Chart Window not read from the store (no store attached, crypto, VIX)
    * from the plugins' Price Bar sources: asked for the window's range at its
-   * stored Bar Interval and shaped as the store would shape it. Falls back to
-   * `builtIn` when no plugin serves it, or for a window with no such range. */
-  async function pluginsFirst(symbol: string, window: ChartWindow, builtIn: () => Promise<Candle[]>): Promise<Candle[]> {
+   * stored Bar Interval and shaped as the store would shape it, with crypto's
+   * 1D and 5D taking every bar rather than equities' trading days. Falls back
+   * to `builtIn` when no plugin serves it, or for a window with no such range. */
+  async function pluginsFirst(
+    symbol: string,
+    window: ChartWindow,
+    builtIn: () => Promise<Candle[]>,
+    lastDays: LastDays = lastTradingDays
+  ): Promise<Candle[]> {
     const spec = isIntradayStoreWindow(window) ? INTRADAY_STORE_WINDOWS[window] : undefined;
     const plan: { request: MarketDataBarsRequest; shape: (candles: Candle[]) => PriceBar[] } | null = spec
       ? (() => {
@@ -623,7 +635,7 @@ export function createPriceHistoryService(
             shape: (candles) => {
               const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
               if (looksDaily(bars)) throw new Error(`daily bars for the ${window} window`);
-              return spec.shape(bars);
+              return spec.shape(bars, lastDays);
             },
           };
         })()
@@ -982,10 +994,10 @@ export function createPriceHistoryService(
     const stored = store.getBars(symbol, spec.interval, start, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
       const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
-      return { candles: spec.shape(stored), ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl) };
+      return { candles: spec.shape(stored, lastTradingDays), ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl) };
     }
     // The save failed: shape what was fetched instead.
-    return { candles: spec.shape(fetched.filter((b) => b.time >= start)), asOf: fetchStartedAt, stale: false };
+    return { candles: spec.shape(fetched.filter((b) => b.time >= start), lastTradingDays), asOf: fetchStartedAt, stale: false };
   }
 
   /** How long a window's bars count as fresh after they were fetched: its
@@ -1008,7 +1020,7 @@ export function createPriceHistoryService(
     const store = getStore();
     const value = await cached<HistoryResult | Candle[]>(`history:${symbol}:${window}`, ttl, () => {
       if (binance.CRYPTO_SYMBOLS.has(symbol)) {
-        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window)));
+        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window), aroundTheClock));
       }
       if (isVix(symbol)) return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window)));
       if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
