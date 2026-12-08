@@ -2,11 +2,11 @@
 
 ### Issue tracker
 
-Issues live as GitHub issues on `eodgooch/OpenTerminal` (your fork; `origin` remote), not `upstream` (`ErTasselli/OpenTerminal`). See `docs/agents/issue-tracker.md`.
+Issues live as GitHub issues on `CrimsonCowLabs/el-dorado` (the `origin` remote), not `upstream` (`ErTasselli/OpenTerminal`). Issues filed before the move to CrimsonCowLabs, open and closed, stay on the archived `eodgooch/OpenTerminal`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`); only `wontfix` exists in the repo today. See `docs/agents/triage-labels.md`.
+Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`); all five exist in the repo. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

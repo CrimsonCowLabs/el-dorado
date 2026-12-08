@@ -1,19 +1,19 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues on `eodgooch/OpenTerminal` (your fork, tracked as the `origin` remote). Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues on `CrimsonCowLabs/el-dorado` (tracked as the `origin` remote). Use the `gh` CLI for all operations.
 
-Note: this repo is a fork of `ErTasselli/OpenTerminal` (tracked as the `upstream` remote). Unless told otherwise, issue/PR operations target `origin` (your fork), not `upstream`.
+Note: El Dorado is a hard fork of `ErTasselli/OpenTerminal` (tracked as the `upstream` remote). Issue/PR operations always target `origin`, never `upstream`. It moved from `eodgooch/OpenTerminal` on 2026-12-08. That repo is archived and keeps every issue filed before the move: open ones were recreated here as #1–#15, and older references such as `#207` in ADRs and CONTEXT.md mean `eodgooch/OpenTerminal#207`.
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --repo eodgooch/OpenTerminal --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue**: `gh issue create --repo CrimsonCowLabs/el-dorado --title "..." --body "..."`. Use a heredoc for multi-line bodies.
 - **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone. Since this repo has two remotes (`origin` and `upstream`), pass `--repo eodgooch/OpenTerminal` explicitly if there's any ambiguity.
+Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone. Since this repo has two remotes (`origin` and `upstream`), pass `--repo CrimsonCowLabs/el-dorado` explicitly if there's any ambiguity.
 
 ## Pull requests as a triage surface
 

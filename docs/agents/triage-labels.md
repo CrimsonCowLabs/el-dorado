@@ -12,6 +12,6 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-The repo's current GitHub labels are `bug`, `documentation`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `duplicate`, `accessibility`. Only `wontfix` overlaps with the canonical roles; the other four (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`) don't exist yet and should be created on first use (`gh label create <name>`).
+The repo's current GitHub labels are `bug`, `documentation`, `duplicate`, `enhancement`, `good first issue`, `help wanted`, `invalid`, `question`, `wontfix`, `accessibility`, `ready-for-agent`, `needs-triage`, `ready-for-human`, `in-progress`, `needs-human`, `needs-info`. All five canonical roles exist.
 
 Edit the right-hand column to match whatever vocabulary you actually use.

@@ -8,9 +8,9 @@ Dark. Dense. Keyboard‑driven. Zero paid API keys, zero subscriptions.
 
 [![Fork of ErTasselli/OpenTerminal](https://img.shields.io/badge/fork%20of-ErTasselli%2FOpenTerminal-lightgrey)](https://github.com/ErTasselli/OpenTerminal)
 [![Stack](https://img.shields.io/badge/stack-Next.js%20%2B%20Express%20%2B%20TypeScript-orange)](#-tech-stack)
-[![License: MIT](https://img.shields.io/github/license/eodgooch/OpenTerminal)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/CrimsonCowLabs/el-dorado)](LICENSE)
 [![No API Key Required](https://img.shields.io/badge/data-no%20API%20key%20required-brightgreen)](#-data-sources)
-[![Open issues](https://img.shields.io/github/issues/eodgooch/OpenTerminal)](https://github.com/eodgooch/OpenTerminal/issues)
+[![Open issues](https://img.shields.io/github/issues/CrimsonCowLabs/el-dorado)](https://github.com/CrimsonCowLabs/el-dorado/issues)
 
 <br/>
 
@@ -158,7 +158,7 @@ Congressional trades use Bargo's free API, which works without a key. An optiona
 ## 🚀 Quick start
 
 ```bash
-git clone https://github.com/eodgooch/OpenTerminal.git
+git clone https://github.com/CrimsonCowLabs/el-dorado.git
 cd OpenTerminal
 npm install
 npm run dev
@@ -503,21 +503,21 @@ Run every test suite with `npm test`: each workspace's Vitest suite plus the Nod
 
 ## 🗺️ Roadmap
 
-Planned work is tracked as [issues on this fork](https://github.com/eodgooch/OpenTerminal/issues). Open today:
+Planned work is tracked as [issues on this fork](https://github.com/CrimsonCowLabs/el-dorado/issues). Open today:
 
-- [ ] Overnight Price Bars and extended‑hours quotes from tastytrade ([#217](https://github.com/eodgooch/OpenTerminal/issues/217))
-- [ ] Broker time‑in‑force for extended and overnight sessions ([#210](https://github.com/eodgooch/OpenTerminal/issues/210), [#222](https://github.com/eodgooch/OpenTerminal/issues/222))
-- [ ] Verifying tastytrade orders, including extended‑session ones, against live accounts ([#207](https://github.com/eodgooch/OpenTerminal/issues/207), [#221](https://github.com/eodgooch/OpenTerminal/issues/221), [#223](https://github.com/eodgooch/OpenTerminal/issues/223))
+- [ ] Overnight Price Bars and extended‑hours quotes from tastytrade ([#4](https://github.com/CrimsonCowLabs/el-dorado/issues/4))
+- [ ] Broker time‑in‑force for extended and overnight sessions ([#3](https://github.com/CrimsonCowLabs/el-dorado/issues/3), [#6](https://github.com/CrimsonCowLabs/el-dorado/issues/6))
+- [ ] Verifying tastytrade orders, including extended‑session ones, against live accounts ([#1](https://github.com/CrimsonCowLabs/el-dorado/issues/1), [#5](https://github.com/CrimsonCowLabs/el-dorado/issues/5), [#7](https://github.com/CrimsonCowLabs/el-dorado/issues/7))
 
-Have an idea? [Open an issue](https://github.com/eodgooch/OpenTerminal/issues/new).
+Have an idea? [Open an issue](https://github.com/CrimsonCowLabs/el-dorado/issues/new).
 
 <br/>
 
 ## 🤝 Contributing
 
-This fork is maintained on its own, and its changes aren't sent upstream. Issues and pull requests go to [eodgooch/OpenTerminal](https://github.com/eodgooch/OpenTerminal):
+This fork is maintained on its own, and its changes aren't sent upstream. Issues and pull requests go to [CrimsonCowLabs/el-dorado](https://github.com/CrimsonCowLabs/el-dorado):
 
-- Open an [issue](https://github.com/eodgooch/OpenTerminal/issues) first for anything non‑trivial, so the approach is agreed before you invest the time.
+- Open an [issue](https://github.com/CrimsonCowLabs/el-dorado/issues) first for anything non‑trivial, so the approach is agreed before you invest the time.
 - Use the domain terms in [`CONTEXT.md`](CONTEXT.md) (LLM Provider, Linked Portfolio, Price Bar, Market Data Source, …), and record a hard‑to‑reverse decision as an ADR in [`docs/adr/`](docs/adr).
 - New features that fit a [plugin](#writing-a-plugin) belong in one rather than in the core.
 - There's no hosted CI, so run `npm test`, `npm run typecheck` and `npm run build` before you open a pull request.
