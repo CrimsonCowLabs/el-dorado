@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { WINDOW_START_HEADER } from "@/lib/history";
+import { AS_OF_HEADER, STALE_HEADER, WINDOW_START_HEADER } from "@/lib/history";
 import { GET } from "./route";
 
 // The proxy is how the browser reaches the API server, so any history
@@ -28,8 +28,8 @@ afterEach(() => {
 describe("API proxy", () => {
   it("relays X-Window-Start alongside the freshness headers", async () => {
     upstreamReturning({
-      "X-Data-As-Of": "1764882000",
-      "X-Data-Stale": "1",
+      "X-Data-As-Of": "2025-12-04T21:00:00.000Z",
+      "X-Data-Stale": "true",
       "X-Window-Start": "1764858600",
     });
 
@@ -37,8 +37,8 @@ describe("API proxy", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get(WINDOW_START_HEADER)).toBe("1764858600");
-    expect(res.headers.get("x-data-as-of")).toBe("1764882000");
-    expect(res.headers.get("x-data-stale")).toBe("1");
+    expect(res.headers.get(AS_OF_HEADER)).toBe("2025-12-04T21:00:00.000Z");
+    expect(res.headers.get(STALE_HEADER)).toBe("true");
   });
 
   it("adds no history header the server did not send", async () => {
@@ -47,8 +47,8 @@ describe("API proxy", () => {
     const res = await getHistory();
 
     expect(res.headers.get(WINDOW_START_HEADER)).toBeNull();
-    expect(res.headers.get("x-data-as-of")).toBeNull();
-    expect(res.headers.get("x-data-stale")).toBeNull();
+    expect(res.headers.get(AS_OF_HEADER)).toBeNull();
+    expect(res.headers.get(STALE_HEADER)).toBeNull();
   });
 
   it("forwards the path and query, warmup included, to the API server", async () => {

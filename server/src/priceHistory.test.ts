@@ -2104,9 +2104,13 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
     });
 
     it("counts 1M's warmup in every session's bars with EXT on", async () => {
-      const { sources: s } = sources({ yahoo: hourlySource(ALL) });
+      const { sources: s, calls } = sources({ yahoo: hourlySource(ALL) });
 
       const result = await warmed(noStore(s), "NOSTORE1MEXT", "all");
+
+      // One fetch, reaching back as far as for core: its reach is sized in core bars.
+      expect(calls).toEqual(["yahoo"]);
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE1MEXT", { interval: "1h", from: utc("2026-11-03") - 62 * DAY });
 
       // One calendar month back is Mon 2026-11-02 19:00 ET, a late bar.
       expect(result.windowStart).toBe(at("2026-11-03T00:00:00Z"));
@@ -2391,9 +2395,13 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     });
 
     it("counts 5D's warmup in every session's 15m bars with EXT on", async () => {
-      const { sources: s } = sources({ yahoo: fiveMinuteSource() });
+      const { sources: s, calls } = sources({ yahoo: fiveMinuteSource() });
 
       const result = await warmed(noStore(s), "NOSTORE5DEXT", "5D", "all");
+
+      // One fetch, reaching back as far as for core: its reach is sized in core bars.
+      expect(calls).toEqual(["yahoo"]);
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE5DEXT", { interval: "5m", from: MONDAY_S - 36 * DAY });
 
       // The five trading days start at 04:00 ET on 11-23.
       expect(result.windowStart).toBe(at("2026-11-23T09:00:00Z"));
@@ -2403,13 +2411,19 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
       const warmup = result.candles.slice(0, 200);
       expect(warmup.every((b) => b.time % 900 === 0)).toBe(true);
       expect(warmup.some((b) => b.volume === 0)).toBe(true);
+      // Aggregated, not just filtered: each warmup bar closes on its quarter's last 5m bar.
+      expect(warmup.every((b) => b.close === b.time + 600)).toBe(true);
       expect(result.candles).toEqual((await warmed(svc(s), "NOSTORE5DEXT", "5D", "all")).candles);
     });
 
     it("counts 1D's warmup in every session's 5m bars with EXT on", async () => {
-      const { sources: s } = sources({ yahoo: fiveMinuteSource() });
+      const { sources: s, calls } = sources({ yahoo: fiveMinuteSource() });
 
       const result = await warmed(noStore(s), "NOSTORE1DEXT", "1D", "all");
+
+      // One fetch, reaching back as far as for core: its reach is sized in core bars.
+      expect(calls).toEqual(["yahoo"]);
+      expect(s.yahoo).toHaveBeenCalledWith("NOSTORE1DEXT", { interval: "5m", from: MONDAY_S - 23 * DAY });
 
       // Today's session starts at 04:00 ET.
       expect(result.windowStart).toBe(at("2026-11-30T09:00:00Z"));
