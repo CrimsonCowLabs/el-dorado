@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildReplacement,
   cancelConfirmation,
+  declaredTimeInForce,
   describeOpenOrder,
   placedByLabel,
   replaceFormFor,
@@ -110,6 +111,8 @@ describe("an order working beyond core", () => {
 
   it("starts the replacement on a time-in-force the Broker declared", async () => {
     expect(replaceFormFor(await restingOrder(), ["day"]).timeInForce).toBe("day");
+    expect(declaredTimeInForce("gtc", ["day"])).toBe("day");
+    expect(declaredTimeInForce("gtc", ["day", "gtc"])).toBe("gtc");
   });
 });
 

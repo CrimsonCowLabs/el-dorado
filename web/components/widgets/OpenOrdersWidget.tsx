@@ -6,6 +6,7 @@ import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import {
   buildReplacement,
+  declaredTimeInForce,
   cancelConfirmation,
   describeOpenOrder,
   OPEN_ORDERS_REFRESH_MS,
@@ -72,6 +73,11 @@ export function ReplaceFields({
           ))}
         </select>
       </div>
+      {!timeInForce.includes(order.timeInForce) && timeInForce.length > 0 && (
+        <div className="amber" data-testid="replace-time-in-force-changed">
+          This Broker doesn&apos;t take {TIME_IN_FORCE_LABELS[order.timeInForce]} orders, so the replacement is {TIME_IN_FORCE_LABELS[form.timeInForce]}.
+        </div>
+      )}
       {beyondCore(order.sessions) && (
         <div className="dim" data-testid="replace-sessions">
           Sessions: {sessionsLabel(order.sessions)} (kept)
@@ -116,7 +122,9 @@ export default function OpenOrdersWidget() {
   const tradingOff = tradingSwitchOff(settings?.settings);
   const blocked = tradingOff || !target?.link.brokerAvailable;
 
-  const built = replacing ? buildReplacement(replacing.order, replacing.form) : null;
+  // The Broker's limits may arrive after REPLACE was clicked: the form keeps to what it declared.
+  const replaceForm = replacing ? { ...replacing.form, timeInForce: declaredTimeInForce(replacing.form.timeInForce, timeInForce) } : null;
+  const built = replacing && replaceForm ? buildReplacement(replacing.order, replaceForm) : null;
   const replacement = built && "order" in built ? built.order : null;
   const sendable = !!target && canPlace(replacement, previewed, target.id, now);
 
@@ -269,7 +277,7 @@ export default function OpenOrdersWidget() {
             Replace {replacing.order.id}: <span className="dim">{describeOpenOrder(replacing.order)}</span>
           </div>
           {replacingGone && <div className="down">This order is no longer working, so it can&apos;t be replaced.</div>}
-          <ReplaceFields order={replacing.order} form={replacing.form} timeInForce={timeInForce} onChange={edit} />
+          <ReplaceFields order={replacing.order} form={replaceForm!} timeInForce={timeInForce} onChange={edit} />
           <div className="flex gap-1 items-center">
             <button className="term-btn" type="submit" disabled={!replacement || blocked || replacingGone || preview.isPending}>
               PREVIEW

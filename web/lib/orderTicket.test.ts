@@ -229,6 +229,11 @@ describe("order sessions", () => {
     expect(withDeclaredSessions(ext, offeredChoices(coreOnly)).sessions).toEqual(["core"]);
   });
 
+  it("matches a set the Broker declared in another order", () => {
+    const ext = form({ sessions: [...EXT] });
+    expect(withDeclaredSessions(ext, offeredChoices({ ...coreOnly, sessions: [["core"], ["late", "core", "early"]] }))).toBe(ext);
+  });
+
   it("warns whenever the sessions go beyond core, and more for overnight", () => {
     expect(sessionsWarning(["core"])).toBeNull();
     expect(sessionsWarning([...EXT])).toBe("Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news.");

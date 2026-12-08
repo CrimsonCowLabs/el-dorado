@@ -13,7 +13,6 @@ import {
   maxLegsOf,
   offeredChoices,
   tradingSwitchOff,
-  withDeclaredSessions,
   type BrokerLimits,
   type MultiLegForm,
   type OrderPreviewResponse,
@@ -53,7 +52,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
   const [now, setNow] = useState(() => new Date());
 
   const choices = offeredChoices(limits);
-  const built = !dirty ? null : single ? buildOrder(withDeclaredSessions(single, choices)) : multi ? buildMultiLegOrder(multi, maxLegsOf(limits)) : null;
+  const built = !dirty ? null : single ? buildOrder(single) : multi ? buildMultiLegOrder(multi, maxLegsOf(limits)) : null;
   const order: AnyOrder | null = !dirty ? po.order : built && "order" in built ? built.order : null;
   const editBody = dirty ? { order } : {};
   // A send the Broker didn't confirm is resent unchanged, under its Client Order ID, with no new preview.
@@ -118,7 +117,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
         </div>
       ) : single ? (
         <SingleLegFields
-          form={withDeclaredSessions(single, choices)}
+          form={single}
           choices={choices}
           onChange={(patch) => {
             setSingle({ ...single, ...patch });

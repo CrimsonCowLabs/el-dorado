@@ -9,6 +9,7 @@ import type { SettingView } from "./settingsForm";
 
 import {
   BROKER_MAX_LEGS,
+  BROKER_SESSIONS,
   type BrokerInstrumentType,
   type BrokerLimits,
   type BrokerOrderType,
@@ -20,6 +21,9 @@ export type OrderType = BrokerOrderType;
 export type TimeInForce = BrokerTimeInForce;
 export type InstrumentType = BrokerInstrumentType;
 export type { BrokerSession };
+
+/** An order that works in `core` only, which is what an order naming no sessions means (ADR-0013). */
+export const CORE_ONLY: readonly BrokerSession[] = Object.freeze(["core"] as const);
 /** What a Broker declared it can carry, as GET /api/brokers lists it. */
 export type { BrokerLimits };
 
@@ -55,7 +59,7 @@ export const EMPTY_TICKET: OrderTicketForm = {
   optionType: "CALL",
   strike: "",
   expiration: "",
-  sessions: ["core"],
+  sessions: CORE_ONLY,
 };
 
 /** One Leg, as POST /api/portfolios/:id/orders/preview takes it. */
@@ -232,7 +236,7 @@ export function offeredChoices(limits: BrokerLimits | undefined) {
     orderTypes: limits?.orderTypes ?? (Object.keys(ORDER_TYPE_LABELS) as readonly OrderType[]),
     timeInForce: limits?.timeInForce ?? (Object.keys(TIME_IN_FORCE_LABELS) as readonly TimeInForce[]),
     // Plugin API 1.4.0 (ADR-0013): a Broker that declares no sets takes `core` orders only.
-    sessions: limits?.sessions ?? ([["core"]] as ReadonlyArray<readonly BrokerSession[]>),
+    sessions: limits?.sessions ?? [CORE_ONLY],
   };
 }
 
@@ -259,12 +263,12 @@ export function sessionsOffered(choices: ReturnType<typeof offeredChoices>, form
  */
 export function withDeclaredSessions(form: OrderTicketForm, choices: ReturnType<typeof offeredChoices>): OrderTicketForm {
   const key = sessionsKey(form.sessions);
-  return choices.sessions.some((set) => sessionsKey(set) === key) ? form : { ...form, sessions: ["core"] };
+  return choices.sessions.some((set) => sessionsKey(set) === key) ? form : { ...form, sessions: CORE_ONLY };
 }
 
 /** The sessions the ticket's order works in: its chosen set for an equity limit order, else `core`. */
 export function effectiveSessions(form: Pick<OrderTicketForm, "instrumentType" | "type" | "sessions">): readonly BrokerSession[] {
-  return mayGoBeyondCore(form) ? form.sessions : ["core"];
+  return mayGoBeyondCore(form) ? form.sessions : CORE_ONLY;
 }
 
 /** A set of Market Sessions as the UI names it, e.g. "Core only" or "Early + core + late". */
@@ -274,8 +278,11 @@ export function sessionsLabel(set: readonly BrokerSession[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A set's key, for a select's value. */
-export const sessionsKey = (set: readonly BrokerSession[]) => set.join("+");
+/**
+ * A set's key, for a select's value and for comparing sets: its sessions in `BROKER_SESSIONS`
+ * order, as the server compares them, so a set declared in another order is the same set.
+ */
+export const sessionsKey = (set: readonly BrokerSession[]) => BROKER_SESSIONS.filter((s) => set.includes(s)).join("+");
 
 const BEYOND_CORE_WARNING = "Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news.";
 const OVERNIGHT_WARNING =

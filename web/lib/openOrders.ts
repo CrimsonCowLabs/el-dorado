@@ -1,12 +1,12 @@
 // The open-orders widget's logic (ADR-0011, #200), kept free of React. The widget lists a Linked
 // Portfolio's working orders as its Broker reports them (GET /api/portfolios/:id/orders) and
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
-// every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the user changes its
-// prices, its time-in-force and, for a single-Leg order, its quantity.
+// every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the
+// user changes its prices, its time-in-force and, for a single-Leg order, its quantity.
 import type { BrokerOrder } from "@openterminal/plugin-api";
 import { fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
-import { environmentLabel, needsLimitPrice, needsStopPrice, beyondCore, ORDER_TYPE_LABELS, sessionsLabel, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";
+import { beyondCore, environmentLabel, needsLimitPrice, needsStopPrice, ORDER_TYPE_LABELS, sessionsLabel, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";
 
 /** How often the open orders are fetched again while the widget is on screen. */
 export const OPEN_ORDERS_REFRESH_MS = 5_000;
@@ -57,16 +57,20 @@ export function placedByLabel(cause: OrderCause | null): string {
 }
 
 /**
- * The replace form, filled in with the order as it stands. Its time-in-force is one the Broker
- * declared (`timeInForce`, as offeredChoices gives it): the order's own, or else the first declared,
- * since the core refuses any other.
+ * `value` when the Broker declared it (`declared`, as offeredChoices gives it), or else the first
+ * value it declared, since the core refuses any other.
  */
+export function declaredTimeInForce(value: TimeInForce, declared: readonly TimeInForce[]): TimeInForce {
+  return declared.includes(value) || declared.length === 0 ? value : declared[0];
+}
+
+/** The replace form, filled in with the order as it stands, on a time-in-force the Broker declared. */
 export function replaceFormFor(order: OpenOrder, timeInForce: readonly TimeInForce[]): ReplaceForm {
   return {
     quantity: order.legs.length === 1 ? String(order.legs[0].quantity) : "",
     limitPrice: order.limitPrice != null ? String(order.limitPrice) : "",
     stopPrice: order.stopPrice != null ? String(order.stopPrice) : "",
-    timeInForce: timeInForce.includes(order.timeInForce) || timeInForce.length === 0 ? order.timeInForce : timeInForce[0],
+    timeInForce: declaredTimeInForce(order.timeInForce, timeInForce),
   };
 }
 

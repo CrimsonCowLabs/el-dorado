@@ -8,7 +8,9 @@ import {
   addLeg,
   buildMultiLegOrder,
   buildOrder,
+  beyondCore,
   canPlace,
+  CORE_ONLY,
   effectiveSessions,
   EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
@@ -124,9 +126,13 @@ export function SingleLegFields({
   onChange: (patch: Partial<OrderTicketForm>) => void;
 }) {
   // Order sessions (ADR-0013, #220): offered only when the Broker declared more than core, for an
-  // equity limit order, with a fixed warning whenever they go beyond core.
-  const offerSessions = sessionsOffered(choices, form);
-  const warning = offerSessions ? sessionsWarning(effectiveSessions(form)) : null;
+  // equity limit order, with a fixed warning whenever they go beyond core. A set the order would
+  // carry but the choice can't show (a Pending Order's, before its Broker's limits arrive or when
+  // they don't declare it) is shown as it stands, never hidden.
+  const sessions = effectiveSessions(form);
+  const declared = choices.sessions.some((set) => sessionsKey(set) === sessionsKey(sessions));
+  const offerSessions = sessionsOffered(choices, form) && declared;
+  const warning = sessionsWarning(sessions);
   return (
     <>
       <div className="flex gap-1 items-center flex-wrap">
@@ -177,13 +183,18 @@ export function SingleLegFields({
       {form.instrumentType === "EQUITY" && (
         <div className="flex gap-1 items-center flex-wrap">
           <MarketSessionStatus />
+          {!offerSessions && beyondCore(sessions) && (
+            <span className="amber" data-testid="order-sessions-fixed">
+              Sessions: {sessionsLabel(sessions)}
+            </span>
+          )}
           {offerSessions && (
             <>
               <span className="dim">Sessions</span>
               <select
                 data-testid="order-sessions"
                 value={sessionsKey(form.sessions)}
-                onChange={(e) => edit({ sessions: choices.sessions.find((set) => sessionsKey(set) === e.target.value) ?? ["core"] })}
+                onChange={(e) => edit({ sessions: choices.sessions.find((set) => sessionsKey(set) === e.target.value) ?? CORE_ONLY })}
               >
                 {choices.sessions.map((set) => (
                   <option key={sessionsKey(set)} value={sessionsKey(set)}>{sessionsLabel(set)}</option>

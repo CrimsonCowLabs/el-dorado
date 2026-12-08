@@ -131,6 +131,13 @@ describe("Pending Orders working beyond core", () => {
     expect(html).toContain("alternative trading system (ATS) with no price protection");
   });
 
+  it("never quietly drops the proposed sessions, even before the Broker's limits arrive", () => {
+    answers.brokers = undefined;
+    const html = renderToStaticMarkup(<PendingOrdersWidget />);
+    expect(html).toMatch(/data-testid="order-sessions-fixed"[^>]*>Sessions: Overnight \+ early \+ core \+ late/);
+    expect(html).toContain("alternative trading system (ATS) with no price protection");
+  });
+
   it("offers no session choice when its Broker takes core orders only", () => {
     answers["pending-orders"] = [pendingOrder()];
     answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { ...PAPER_BROKER_LIMITS, sessions: undefined } }];

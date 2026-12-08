@@ -4,7 +4,7 @@
 // rejects it; the server re-previews a confirmed one and places it through the core order path.
 import type { BrokerOrderLeg, BrokerOrderPreview } from "@openterminal/plugin-api";
 import type { OrderEnvironment } from "./linkedPortfolio";
-import { EMPTY_TICKET, type BrokerSession, type MultiLegForm, type OrderTicketForm, type OrderType, type TimeInForce } from "./orderTicket";
+import { CORE_ONLY, EMPTY_TICKET, type BrokerSession, type MultiLegForm, type OrderTicketForm, type OrderType, type TimeInForce } from "./orderTicket";
 
 /** A Pending Order's order, in the server's checked form. */
 export type PendingOrderOrder = {
@@ -72,7 +72,7 @@ export function editFormFor(order: PendingOrderOrder): { mode: "single"; form: O
         timeInForce: order.timeInForce,
         limitPrice: str(order.limitPrice),
         stopPrice: str(order.stopPrice),
-        sessions: order.sessions ?? ["core"],
+        sessions: order.sessions ?? CORE_ONLY,
         ...(leg.instrumentType === "OPTION" ? { optionType: leg.optionType ?? "CALL", strike: str(leg.strike), expiration: leg.expiration ?? "" } : {}),
       },
     };

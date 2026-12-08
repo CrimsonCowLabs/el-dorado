@@ -141,6 +141,11 @@ describe("open orders working beyond core", () => {
     expect(dayOnly).not.toContain(">GTC<");
   });
 
+  it("says so when the order's own time-in-force isn't one the Broker declared", () => {
+    expect(replaceFields(["day"])).toMatch(/data-testid="replace-time-in-force-changed"[^>]*>This Broker doesn&#x27;t take GTC orders, so the replacement is Day\./);
+    expect(replaceFields(["day", "gtc"])).not.toContain("replace-time-in-force-changed");
+  });
+
   it("asks for the Broker's limits, to know its time-in-force values", () => {
     renderToStaticMarkup(<OpenOrdersWidget />);
     expect(queries.some((q) => q.queryKey[0] === "brokers")).toBe(true);
