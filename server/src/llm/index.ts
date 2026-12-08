@@ -16,8 +16,8 @@ const PROVIDERS: Record<string, LlmProvider> = {
   "openai-codex": openaiCodexProvider,
 };
 
-/** LLM Providers that can't be the Fallback Provider yet: `openai-codex` has no chat until
- * #238, and its rate-limit handling as a fallback comes with #241. */
+/** LLM Providers that can't be the Fallback Provider yet: `openai-codex` can chat (#238), but
+ * its usage-limit handling, which a fallback needs, comes with #241. */
 const NOT_YET_FALLBACK: ReadonlySet<string> = new Set(["openai-codex"]);
 
 /** The LLM_PROVIDER value that turns the AI assistant off ("skip AI for now", ADR-0010). */

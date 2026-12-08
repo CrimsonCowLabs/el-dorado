@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import Database from "better-sqlite3";
+import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
+import { saveProviderSignIn } from "../llm/providerSignIn.js";
 import { aiRouter } from "./ai.js";
 
 function fakeRes(): Response {
@@ -890,5 +893,175 @@ describe("POST /api/ai/chat", () => {
       const body = JSON.parse(ollamaCall![1].body);
       expect(body.model).toBe("llama3.2-vision");
     });
+  });
+});
+
+// The openai-codex LLM Provider's chat on the Codex backend (#238), end to end through the
+// route: its Provider Sign-in lives in a Settings store, and the backend answers with a
+// Responses API event stream.
+describe("POST /api/ai/chat under openai-codex (#238)", () => {
+  const ORIGINAL_ENV = { ...process.env };
+  let sqlite: Database.Database;
+
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+    process.env.LLM_PROVIDER = "openai-codex";
+    delete process.env.LLM_MODEL;
+    delete process.env.FALLBACK_LLM_PROVIDER;
+    sqlite = new Database(":memory:");
+    sqlite.exec(SETTINGS_TABLE_SQL);
+    setSettingsStore(openSettingsStore(sqlite));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setSettingsStore(null);
+    sqlite.close();
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  const signIn = () =>
+    saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+
+  const sse = (...events: Array<Record<string, unknown>>) =>
+    events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+  const completed = (input_tokens: number, output_tokens: number) => ({
+    type: "response.completed",
+    response: { status: "completed", usage: { input_tokens, output_tokens, total_tokens: input_tokens + output_tokens } },
+  });
+  const answer = (text: string, usage: [number, number]) =>
+    sse(
+      { type: "response.output_text.delta", delta: text },
+      { type: "response.output_item.done", item: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } },
+      completed(...usage)
+    );
+
+  // Codex backend calls are answered in order from `streams`; every other URL goes to the
+  // shared agentic mock, so tools run against their own (mocked) plumbing.
+  function mockCodexFetch(streams: Array<{ status?: number; body: string }>) {
+    const others = mockAgenticFetch([]);
+    let call = 0;
+    return vi.fn().mockImplementation((url: string, init: unknown) => {
+      if (String(url).startsWith("https://chatgpt.com/backend-api/codex/responses")) {
+        const s = streams[Math.min(call++, streams.length - 1)];
+        return Promise.resolve(new Response(s.body, { status: s.status ?? 200 }));
+      }
+      return others(url, init);
+    });
+  }
+
+  const codexCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.filter((c: any) => String(c[0]).startsWith("https://chatgpt.com/"));
+
+  const chat = async (content: string) => {
+    const res = fakeRes();
+    await getHandler("/chat")({ body: { messages: [{ role: "user", content }] } } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it("returns the model's answer and records the token usage on the Audit Log Entry", async () => {
+    signIn();
+    const fetchMock = mockCodexFetch([{ body: answer("Markets are calm.", [21, 4]) }]);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await chat("How are markets?");
+
+    expect(res.json).toHaveBeenCalledWith({ text: "Markets are calm." });
+    expect(codexCalls(fetchMock)).toHaveLength(1);
+    const { db } = await import("../db.js");
+    const row = db
+      .prepare("SELECT model, input_tokens, output_tokens FROM audit_log WHERE event_type = 'chat' ORDER BY id DESC LIMIT 1")
+      .get() as { model: string; input_tokens: number; output_tokens: number };
+    expect(row).toEqual({ model: "openai-codex", input_tokens: 21, output_tokens: 4 });
+  });
+
+  it("runs the Tool Call loop when the model calls a tool, and returns the final answer", async () => {
+    signIn();
+    const fetchMock = mockCodexFetch([
+      {
+        body: sse(
+          {
+            type: "response.output_item.done",
+            item: { type: "function_call", call_id: "call_1", name: "search_news", arguments: '{"symbol":"AAPL"}' },
+          },
+          completed(30, 8)
+        ),
+      },
+      { body: answer("AAPL news looks stable.", [50, 6]) },
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await chat("What's the latest on AAPL?");
+
+    expect(res.json).toHaveBeenCalledWith({
+      text: "AAPL news looks stable.",
+      toolCalls: [{ name: "search_news", arguments: { symbol: "AAPL" } }],
+    });
+    const calls = codexCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    const first = JSON.parse(calls[0][1].body);
+    expect(first.tools.map((t: { name: string }) => t.name)).toContain("search_news");
+    const lastInput = JSON.parse(calls[1][1].body).input.at(-1).content[0].text;
+    expect(lastInput).toContain("Tool results");
+    expect(lastInput).toContain("Example headline");
+    const { db } = await import("../db.js");
+    const row = db
+      .prepare("SELECT input_tokens, output_tokens FROM audit_log WHERE event_type = 'chat' ORDER BY id DESC LIMIT 1")
+      .get();
+    expect(row).toEqual({ input_tokens: 80, output_tokens: 14 });
+  });
+
+  it("503s with a sign-in hint when there's no Provider Sign-in, without calling the backend", async () => {
+    const fetchMock = mockCodexFetch([]);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await chat("hi");
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect((res.json as any).mock.calls[0][0].error).toMatch(/sign in with ChatGPT/i);
+    expect(codexCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("503s with the sign-in hint when the backend rejects the token", async () => {
+    signIn();
+    vi.stubGlobal("fetch", mockCodexFetch([{ status: 401, body: JSON.stringify({ detail: "Unauthorized" }) }]));
+
+    const res = await chat("hi");
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect((res.json as any).mock.calls[0][0].error).toMatch(/sign in with ChatGPT/i);
+  });
+
+  it("502s on a failure event in the stream", async () => {
+    signIn();
+    vi.stubGlobal(
+      "fetch",
+      mockCodexFetch([
+        { body: sse({ type: "response.failed", response: { error: { code: "server_error", message: "Something broke" } } }) },
+      ])
+    );
+
+    const res = await chat("hi");
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect((res.json as any).mock.calls[0][0].error).toMatch(/Something broke/);
+  });
+
+  it("400s an image-bearing turn until images come (#240), without calling the backend", async () => {
+    signIn();
+    const fetchMock = mockCodexFetch([]);
+    vi.stubGlobal("fetch", fetchMock);
+    const res = fakeRes();
+    const IMAGE_PART = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
+
+    await getHandler("/chat")(
+      { body: { messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }] } } as unknown as Request,
+      res,
+      () => {}
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect((res.json as any).mock.calls[0][0].error).toMatch(/Images aren't supported with OpenAI Codex/);
+    expect(codexCalls(fetchMock)).toHaveLength(0);
   });
 });
