@@ -1769,6 +1769,33 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     expect(s.nasdaq).toHaveBeenLastCalledWith("WARMDEEP", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
   });
 
+  it("serves a warmed daily window from the stored and fetched bars when saving the deeper fetch fails (#231)", async () => {
+    const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
+    for (const symbol of ["WARMDSAVED", "WARMDUNSAVED"]) {
+      store.upsertBars(symbol, "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
+      store.recordFetch(symbol, "1d", NOW.getTime() - 60_000);
+      store.recordCoveredFrom(symbol, "1d", shallowFrom);
+    }
+    const { sources: s } = deepSources();
+    const svc = service(s);
+    const saved = await svc.getHistoryWithFreshness("WARMDSAVED", "1Y", "core", 200);
+    vi.spyOn(store, "upsertBars").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const result = await svc.getHistoryWithFreshness("WARMDUNSAVED", "1Y", "core", 200);
+
+      expect(error).toHaveBeenCalledWith("[price-bars] save failed:", "disk full");
+      expect(result.candles.findIndex((c) => c.time === result.windowStart)).toBe(200);
+      expect(result.candles).toEqual(saved.candles);
+      expect(result.stale).toBe(false);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("deepens, once, a series stored before its coverage date was recorded (#229)", async () => {
     const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
     store.upsertBars("WARMNOCOV", "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
@@ -2001,6 +2028,31 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
     expect(all.candles.findIndex((c) => c.time === all.windowStart)).toBe(200);
   });
 
+  it("serves a warmed 1M from the stored and fetched bars when saving the missing older part fails (#231)", async () => {
+    const { sources: s } = sources({ yahoo: hourlySource(ALL) });
+    const service = svc(s);
+    await plain(service, "WARM1MSAVED", "core");
+    const saved = await warmed(service, "WARM1MSAVED", "core");
+    const plainResult = await plain(service, "WARM1MUNSAVED", "core");
+    vi.spyOn(store, "replaceBars").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const result = await warmed(service, "WARM1MUNSAVED", "core");
+
+      expect(s.yahoo).toHaveBeenLastCalledWith("WARM1MUNSAVED", expect.objectContaining({ to: utc("2026-11-03") }));
+      expect(error).toHaveBeenCalledWith("[price-bars] save failed:", "disk full");
+      const startIdx = result.candles.findIndex((c) => c.time === result.windowStart);
+      expect(startIdx).toBe(200);
+      expect(result.candles.slice(startIdx)).toEqual(plainResult.candles);
+      expect(result.candles).toEqual(saved.candles);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("fetches just the missing older part of a series stored before warmup bars", async () => {
     const { sources: s } = sources({ yahoo: hourlySource(ALL) });
     const service = svc(s);
@@ -2200,6 +2252,37 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     });
     expect(windowIndex(result)).toBe(200);
   });
+
+  it.each(["1D", "5D"] as const)(
+    "serves a warmed %s from the stored and fetched bars when saving the missing older part fails (#231)",
+    async (window) => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource() });
+      const service = svc(s);
+      // The same requests with the save succeeding, for comparison.
+      await plain(service, `WARMSAVED${window}`, window, "core");
+      const saved = await warmed(service, `WARMSAVED${window}`, window, "core");
+      const symbol = `WARMUNSAVED${window}`;
+      const plainResult = await plain(service, symbol, window, "core");
+      vi.spyOn(store, "replaceBars").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      try {
+        const result = await warmed(service, symbol, window, "core");
+
+        // Only the missing older part was fetched, and its save failed.
+        expect(s.yahoo).toHaveBeenLastCalledWith(symbol, expect.objectContaining({ to: expect.any(Number) }));
+        expect(error).toHaveBeenCalledWith("[price-bars] save failed:", "disk full");
+        expect(windowIndex(result)).toBe(200);
+        expect(result.candles.slice(windowIndex(result))).toEqual(plainResult.candles);
+        expect(result.candles).toEqual(saved.candles);
+        expect(result.stale).toBe(false);
+      } finally {
+        error.mockRestore();
+      }
+    }
+  );
 
   it("serves fewer warmup bars when the 5m history is short", async () => {
     const { sources: s } = sources({ yahoo: fiveMinuteSource("2026-11-24") });

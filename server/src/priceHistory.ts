@@ -723,6 +723,11 @@ const AROUND_THE_CLOCK: DayCounting = {
 /** A Chart Window's Price Bars and, when it has warmup bars, the time of its first bar. */
 type WindowBars = { candles: Candle[]; windowStart?: number };
 
+/** What a refresh of a stored series fetched (oldest first), whether it was
+ * saved to the store (true when there was nothing to save), and whether it
+ * reached now, so the bars are as fresh as the fetch (#231). */
+type SeriesFetch = { bars: PriceBar[]; saved: boolean; reachedNow: boolean };
+
 /** One named source attempt for withFallback(). */
 type Attempt = [string, () => Promise<Candle[]>];
 
@@ -860,10 +865,10 @@ export function createPriceHistoryService(
   const now = options.now ?? (() => new Date());
   // One fetch of a symbol's daily series at a time, however many windows ask.
   // `backfill` marks a full-history fetch, which also satisfies a shallower ask.
-  const dailyFetches = new Map<string, { promise: Promise<PriceBar[]>; backfill: boolean }>();
+  const dailyFetches = new Map<string, { promise: Promise<SeriesFetch>; backfill: boolean }>();
   // One fetch of a symbol's intraday series at a time, keyed by symbol and
   // interval; `start` is how far back it makes the series complete.
-  const intradayFetches = new Map<string, { promise: Promise<PriceBar[]>; start: number }>();
+  const intradayFetches = new Map<string, { promise: Promise<SeriesFetch>; start: number }>();
   const priceBarSources = options.priceBarSources ?? (() => []);
 
   /** One fallback attempt per switched-on plugin Price Bar source, each asked
@@ -1165,11 +1170,12 @@ export function createPriceHistoryService(
    * saves it: its full history for a backfill, the whole series when nothing
    * is stored, otherwise only the bars from refreshPlan() on, plus today's
    * bar once the market has opened. Returns what was fetched, as daily bars,
-   * so a store write failure still leaves something to slice. A failed fetch
-   * with bars already stored returns [] and leaves those to be served; with
-   * nothing stored it throws. A backfill asked for while a shallower refresh
-   * is in flight runs after it, rather than sharing it. */
-  function fetchDailySeries(symbol: string, store: PriceBarStore, backfill = false): Promise<PriceBar[]> {
+   * and whether it was saved, so a store write failure still leaves
+   * something to serve (#231). A failed fetch with bars already stored
+   * returns no bars and leaves those to be served; with nothing stored it
+   * throws. A backfill asked for while a shallower refresh is in flight runs
+   * after it, rather than sharing it. */
+  function fetchDailySeries(symbol: string, store: PriceBarStore, backfill = false): Promise<SeriesFetch> {
     const pending = dailyFetches.get(symbol);
     if (pending && (pending.backfill || !backfill)) return pending.promise;
     const after = pending ? pending.promise.then(noop, noop) : Promise.resolve();
@@ -1198,7 +1204,7 @@ export function createPriceHistoryService(
           `[price-bars] ${backfill ? "backfill" : "refresh"} of ${symbol} failed, serving stored bars:`,
           err instanceof Error ? err.message : err
         );
-        return [];
+        return { bars: [], saved: true, reachedNow: false };
       }
       // Keyed by day, so a provider that ignores the range (or stamps a day
       // twice) can't store anything before `from` or duplicate a day.
@@ -1210,16 +1216,18 @@ export function createPriceHistoryService(
         const todayBar = await fetchTodaysBar(symbol, answered.name, bars, today);
         if (todayBar) bars = [...bars, todayBar];
       }
+      let saved = true;
       if (bars.length > 0) {
         try {
           store.upsertBars(symbol, "1d", bars);
           store.recordFetch(symbol, "1d", fetchedAt);
           if (coveredFrom !== null) store.recordCoveredFrom(symbol, "1d", coveredFrom);
         } catch (err) {
+          saved = false;
           console.error("[price-bars] save failed:", err instanceof Error ? err.message : err);
         }
       }
-      return bars;
+      return { bars, saved, reachedNow: true };
     });
     const entry = { promise: p, backfill };
     dailyFetches.set(symbol, entry);
@@ -1270,12 +1278,20 @@ export function createPriceHistoryService(
     const fetchStartedAt = now().getTime();
     const fetched = await fetchDailySeries(symbol, store, backfill);
     const stored = store.getBars(symbol, "1d", from, OPEN_ENDED);
-    if (stored.length > 0 || fetched.length === 0) {
+    if (fetched.saved) {
       return { candles: shape(stored), ...storedFreshness(store.fetchedAt(symbol, "1d"), dailySeriesTtlMs) };
     }
-    // The save failed: slice what was fetched instead.
-    const byTime = new Map(fetched.filter((b) => b.time >= from).map((b) => [b.time, b]));
-    return { candles: shape([...byTime.values()].sort((a, b) => a.time - b.time)), asOf: fetchStartedAt, stale: false };
+    // The save failed: serve the stored bars with what was fetched laid over them (#231).
+    return { candles: shape(overlay(stored, fetched.bars, from)), asOf: fetchStartedAt, stale: false };
+  }
+
+  /** The bars from `from` on in `stored` with `fetched` laid over them, one
+   * per time, oldest first: what the store would hold had a save of
+   * `fetched` succeeded. */
+  function overlay(stored: PriceBar[], fetched: PriceBar[], from: number): PriceBar[] {
+    const byTime = new Map(stored.map((b) => [b.time, b]));
+    for (const b of fetched) if (b.time >= from) byTime.set(b.time, b);
+    return [...byTime.values()].sort((a, b) => a.time - b.time);
   }
 
   /** How fresh a stored series is once a refresh has been tried: stale when
@@ -1322,11 +1338,11 @@ export function createPriceHistoryService(
    * range. Whatever they return in the range replaces the stored bars there;
    * an answer spaced like daily bars counts as that source failing. After a
    * save, bars older than any window reads are pruned. Returns what was
-   * fetched, so a store write failure still leaves something to serve. A
-   * failed fetch with bars already stored returns [] and leaves those to be
-   * served; with nothing stored it throws. One fetch per series at a time:
-   * a request that a fetch in flight already covers shares it, a deeper one
-   * runs after it. The series holds every Market Session (#215): a source is
+   * fetched and whether it was saved, so a store write failure still leaves
+   * something to serve (#231). A failed fetch with bars already stored
+   * returns no bars and leaves those to be served; with nothing stored it
+   * throws. One fetch per series at a time: a request that a fetch in flight
+   * already covers shares it, a deeper one runs after it. The series holds every Market Session (#215): a source is
    * asked for all of them when it can serve them, and an answer from one that
    * serves `core` only replaces only the stored `core` bars in its range,
    * keeping the extended-hours bars another source stored. */
@@ -1335,14 +1351,14 @@ export function createPriceHistoryService(
     store: PriceBarStore,
     interval: IntradayInterval,
     start: number
-  ): Promise<PriceBar[]> {
+  ): Promise<SeriesFetch> {
     const key = `${symbol}:${interval}`;
     const pending = intradayFetches.get(key);
     if (pending && pending.start <= start) return pending.promise;
     const after = pending ? pending.promise.then(noop, noop) : Promise.resolve();
     const p = after.then(async () => {
       const plan = intradayPlan(symbol, store, interval, start);
-      if (!plan) return [];
+      if (!plan) return { bars: [], saved: true, reachedNow: false };
       const fetchedAt = now().getTime();
       const to = plan.to ?? OPEN_ENDED;
       const request: IntradayRange =
@@ -1376,8 +1392,9 @@ export function createPriceHistoryService(
           `[price-bars] ${interval} refresh of ${symbol} failed, serving stored bars:`,
           err instanceof Error ? err.message : err
         );
-        return [];
+        return { bars: [], saved: true, reachedNow: false };
       }
+      let saved = true;
       try {
         // An empty answer replaces nothing: it can't say the stored bars are wrong.
         // A core-only answer says nothing about the other sessions either, so the
@@ -1393,9 +1410,10 @@ export function createPriceHistoryService(
         const covered = store.coveredFrom(symbol, interval);
         if (covered !== null && covered < keepFrom) store.recordCoveredFrom(symbol, interval, keepFrom);
       } catch (err) {
+        saved = false;
         console.error("[price-bars] save failed:", err instanceof Error ? err.message : err);
       }
-      return bars;
+      return { bars, saved, reachedNow: plan.markFetched };
     });
     const entry = { promise: p, start };
     intradayFetches.set(key, entry);
@@ -1427,22 +1445,22 @@ export function createPriceHistoryService(
     const readFrom = warmup > 0 ? warmupReadFrom(window, start, warmup) : null;
     const from = readFrom ?? start;
     const fetchStartedAt = now().getTime();
-    const fetched = intradayPlan(symbol, store, spec.interval, from)
+    const fetched: SeriesFetch = intradayPlan(symbol, store, spec.interval, from)
       ? await fetchIntradaySeries(symbol, store, spec.interval, from)
-      : [];
+      : { bars: [], saved: true, reachedNow: false };
     const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => ({
       ...shapeIntradayWindow(spec, bars, start, sessions, readFrom === null ? 0 : warmup, TRADING_DAYS),
       ...freshness,
     });
     const stored = store.getBars(symbol, spec.interval, from, OPEN_ENDED);
-    if (stored.length > 0 || fetched.length === 0) {
-      const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
-      return serve(stored, storedFreshness(store.fetchedAt(symbol, spec.interval), ttl));
-    }
-    // The save failed: shape what was fetched instead.
+    const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
+    const storedFresh = () => storedFreshness(store.fetchedAt(symbol, spec.interval), ttl);
+    if (fetched.saved) return serve(stored, storedFresh());
+    // The save failed: shape the stored bars with what was fetched laid over
+    // them (#231). Only a fetch that reached now makes the bars fresh.
     return serve(
-      fetched.filter((b) => b.time >= from),
-      { asOf: fetchStartedAt, stale: false }
+      overlay(stored, fetched.bars, from),
+      fetched.reachedNow ? { asOf: fetchStartedAt, stale: false } : storedFresh()
     );
   }
 
