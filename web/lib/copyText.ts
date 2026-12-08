@@ -1,9 +1,10 @@
 /**
  * Copying text to the clipboard (#243), for the sign-in code's Copy button. Browsers turn the
  * async clipboard API off on insecure origins other than localhost, such as OpenTerminal opened
- * at a plain-http:// Tailscale or LAN address (a supported setup, ADR-0014), and it can also
- * refuse (no permission, document not focused). Then the older execCommand("copy") still works.
- * It never throws: the caller shows "Copied" or "Copy failed".
+ * at a plain-http:// Tailscale or LAN address (ADR-0014 has it often running on another
+ * machine), and it can also refuse (no permission, document not focused). Then the older
+ * execCommand("copy") often still works. It never throws: the caller shows "Copied" or
+ * "Copy failed".
  */
 
 export type CopyResult = "copied" | "failed";
@@ -48,13 +49,15 @@ function execCommandCopy(text: string): boolean {
   textarea.style.top = "0";
   textarea.style.left = "-9999px";
   textarea.style.opacity = "0";
-  const previousFocus = document.activeElement as HTMLElement | null;
+  const previousFocus = document.activeElement;
   document.body.appendChild(textarea);
   try {
     textarea.select();
+    // select() alone doesn't select a readonly textarea on iOS Safari.
+    textarea.setSelectionRange(0, text.length);
     return document.execCommand("copy");
   } finally {
     textarea.remove();
-    previousFocus?.focus?.();
+    if (previousFocus instanceof HTMLElement) previousFocus.focus();
   }
 }

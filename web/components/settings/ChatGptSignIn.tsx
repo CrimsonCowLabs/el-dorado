@@ -23,7 +23,7 @@ import {
  */
 export default function ChatGptSignIn() {
   const queryClient = useQueryClient();
-  const [copyResult, setCopyResult] = useState<CopyResult | null>(null);
+  const [copy, setCopy] = useState<{ result: CopyResult } | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -39,7 +39,7 @@ export default function ChatGptSignIn() {
   const start = useMutation({
     mutationFn: () => apiPost<ProviderSignInResponse>(DEVICE_CODE_PATH, {}),
     onSuccess: (answer) => {
-      setCopyResult(null);
+      setCopy(null);
       setSignedOut(false);
       onAnswer(answer);
     },
@@ -85,15 +85,13 @@ export default function ChatGptSignIn() {
       secondsLeft={left}
       busy={start.isPending || cancel.isPending || signOut.isPending}
       actionError={actionError?.message ?? null}
-      copyResult={copyResult}
+      copy={copy}
       signedOut={signedOut}
       onSignIn={() => start.mutate()}
       onCancel={() => cancel.mutate()}
       onSignOut={() => signOut.mutate()}
       onCopy={(code) => {
-        // Cleared first so a second failed click selects the code again.
-        setCopyResult(null);
-        void copyText(code).then(setCopyResult);
+        void copyText(code).then((result) => setCopy({ result }));
       }}
     />
   );

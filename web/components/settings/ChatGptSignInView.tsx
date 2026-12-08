@@ -17,8 +17,9 @@ export type ChatGptSignInViewProps = {
   /** A request (start, cancel, sign out) is on its way. */
   busy: boolean;
   actionError?: string | null;
-  /** How the last Copy click went; null before one (or after a new code). */
-  copyResult: CopyResult | null;
+  /** How the last Copy click went; null before one (or after a new code). Each click gives a
+   * new object, so a second failed click selects the code again. */
+  copy: { result: CopyResult } | null;
   /** Set right after signing out, to say what signing out did and didn't do. */
   signedOut: boolean;
   onSignIn: () => void;
@@ -29,15 +30,25 @@ export type ChatGptSignInViewProps = {
 
 const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 
+const COPY_BUTTON: Record<CopyResult | "idle", { label: string; className: string; title?: string }> = {
+  idle: { label: "Copy", className: "term-btn" },
+  copied: { label: "Copied", className: "term-btn" },
+  failed: {
+    label: "Copy failed",
+    className: "term-btn down",
+    title: "Couldn't copy here. The code is selected: copy it by hand.",
+  },
+};
+
 /**
  * The OpenAI Codex sign-in panel's markup (ADR-0014, #237): where other LLM Providers have a key
  * field, it shows whether a ChatGPT account is signed in, and runs the device-code sign-in: a
  * short code in large type with a copy button, the link to enter it at, and a countdown. It
- * holds no state; ChatGptSignIn owns the requests and the timer. When Copy fails it selects the
- * code, so the user can copy it by hand (#243).
+ * holds no state; ChatGptSignIn owns the requests, the timer and the copy. When Copy fails, an
+ * effect here selects the code so the user can copy it by hand (#243).
  */
 export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
-  const { data, loadError, busy, actionError, copyResult } = props;
+  const { data, loadError, busy, actionError, copy } = props;
   const signIn = data?.signIn;
   const code = data?.deviceCode;
 
@@ -45,12 +56,13 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
   useEffect(() => {
     const element = codeRef.current;
     const selection = typeof window === "undefined" ? null : window.getSelection();
-    if (copyResult !== "failed" || !element || !selection) return;
+    if (copy?.result !== "failed" || !element || !selection) return;
     const range = document.createRange();
     range.selectNodeContents(element);
     selection.removeAllRanges();
     selection.addRange(range);
-  }, [copyResult]);
+  }, [copy]);
+  const copyButton = COPY_BUTTON[copy?.result ?? "idle"];
 
   let body;
   if (!data) {
@@ -71,11 +83,11 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
           </code>
           <button
             type="button"
-            className={copyResult === "failed" ? "term-btn down" : "term-btn"}
+            className={copyButton.className}
             onClick={() => props.onCopy(code.userCode)}
-            title={copyResult === "failed" ? "Couldn't copy here. The code is selected: copy it by hand." : undefined}
+            title={copyButton.title}
           >
-            {copyResult === "copied" ? "Copied" : copyResult === "failed" ? "Copy failed" : "Copy"}
+            {copyButton.label}
           </button>
         </div>
         <div className="flex items-center gap-3">
