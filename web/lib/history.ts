@@ -19,8 +19,13 @@ export function readFreshness(headers: Headers): { asOf: number | null; stale: b
   return { asOf: Number.isFinite(asOf) ? asOf : null, stale: headers.get(STALE_HEADER) === "true" };
 }
 
-export async function fetchHistory(symbol: string, range: string): Promise<HistoryResponse> {
-  const res = await fetch(`/api/history/${encodeURIComponent(symbol)}?range=${range}`);
+/** The Market Sessions an intraday window shows (#215, #216): `core`, the
+ * server's default and so never sent, or `all` for the EXT toggle. */
+export type HistorySessions = "core" | "all";
+
+export async function fetchHistory(symbol: string, range: string, sessions: HistorySessions = "core"): Promise<HistoryResponse> {
+  const query = sessions === "all" ? `range=${range}&sessions=all` : `range=${range}`;
+  const res = await fetch(`/api/history/${encodeURIComponent(symbol)}?${query}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error ?? `HTTP ${res.status}`);

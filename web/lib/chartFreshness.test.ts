@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { EquitySession } from "@openterminal/market-calendar";
 import { chartFreshnessState } from "./chartFreshness";
 
 const NOW = 1_700_000_000_000;
+// What a chart shows with EXT off: regular-hours bars only.
+const CORE_ONLY: ReadonlySet<EquitySession> = new Set(["core"]);
+// EXT on with a source that serves early and late bars (Yahoo, #215).
+const EXT_ON: ReadonlySet<EquitySession> = new Set(["core", "early", "late"]);
 
 describe("chartFreshnessState", () => {
   it("returns null off the intraday ranges, regardless of market/quote state", () => {
@@ -9,6 +14,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1M",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         now: NOW,
@@ -18,6 +24,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "6M",
         equitySession: "closed",
+        shownSessions: CORE_ONLY,
         quoteHasError: true,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -30,6 +37,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "5D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -42,6 +50,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "closed",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         now: NOW,
@@ -49,15 +58,16 @@ describe("chartFreshnessState", () => {
     ).toBe("closed");
   });
 
-  // Price Bars and quotes are regular-hours only (ADR-0012), so the chart reads CLOSED in every
-  // session but core even while the top bar shows the equity market trading.
+  // With EXT off the chart shows regular-hours bars only, so it reads CLOSED in every
+  // session but core even while the top bar shows the equity market trading (ADR-0012).
   it.each(["overnight", "early", "late"] as const)(
-    "is 'closed' in the %s session, even with a healthy quote",
+    "is 'closed' in the %s session with EXT off, even with a healthy quote",
     (equitySession) => {
       expect(
         chartFreshnessState({
           range: "1D",
           equitySession,
+          shownSessions: CORE_ONLY,
           quoteHasError: false,
           lastQuoteUpdatedAt: NOW,
           now: NOW,
@@ -72,6 +82,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "closed",
+        shownSessions: CORE_ONLY,
         quoteHasError: true,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -84,6 +95,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -96,6 +108,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: true,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
@@ -108,6 +121,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 6_000,
         now: NOW,
@@ -120,6 +134,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: null,
         now: NOW,
@@ -132,6 +147,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 5_000,
         now: NOW,
@@ -142,6 +158,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 5_001,
         now: NOW,
@@ -155,6 +172,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 2_000,
         now: NOW,
@@ -168,6 +186,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         historyHasError: true,
@@ -181,6 +200,7 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "closed",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW,
         historyHasError: true,
@@ -194,10 +214,49 @@ describe("chartFreshnessState", () => {
       chartFreshnessState({
         range: "1D",
         equitySession: "core",
+        shownSessions: CORE_ONLY,
         quoteHasError: false,
         lastQuoteUpdatedAt: NOW - 500,
         now: NOW,
       })
     ).toBe("live");
+  });
+
+  // #216: the label follows the sessions the chart shows. Every Market Session, with EXT off and on.
+  describe("follows the shown sessions", () => {
+    const healthy = { range: "1D", quoteHasError: false, lastQuoteUpdatedAt: NOW - 500, now: NOW };
+    const expected: Record<"off" | "on", Record<EquitySession, "live" | "closed">> = {
+      off: { overnight: "closed", early: "closed", core: "live", late: "closed", closed: "closed" },
+      on: { overnight: "closed", early: "live", core: "live", late: "live", closed: "closed" },
+    };
+
+    for (const [ext, shownSessions] of [["off", CORE_ONLY], ["on", EXT_ON]] as const) {
+      it.each(["overnight", "early", "core", "late", "closed"] as const)(
+        `EXT ${ext}: a healthy quote in the %s session`,
+        (equitySession) => {
+          expect(chartFreshnessState({ ...healthy, equitySession, shownSessions })).toBe(expected[ext][equitySession]);
+        }
+      );
+    }
+
+    it.each(["early", "late"] as const)("is 'stale' in a shown %s session when the quote stops updating", (equitySession) => {
+      expect(
+        chartFreshnessState({ ...healthy, equitySession, shownSessions: EXT_ON, lastQuoteUpdatedAt: NOW - 6_000 })
+      ).toBe("stale");
+      expect(
+        chartFreshnessState({ ...healthy, equitySession, shownSessions: EXT_ON, historyHasError: true })
+      ).toBe("stale");
+    });
+
+    it("is 'closed' in early with EXT on when the source served no early bars", () => {
+      expect(
+        chartFreshnessState({ ...healthy, equitySession: "early", shownSessions: new Set<EquitySession>(["core", "late"]) })
+      ).toBe("closed");
+    });
+
+    it("is 'live' overnight only once the chart shows overnight bars", () => {
+      const withOvernight = new Set<EquitySession>(["core", "early", "late", "overnight"]);
+      expect(chartFreshnessState({ ...healthy, equitySession: "overnight", shownSessions: withOvernight })).toBe("live");
+    });
   });
 });

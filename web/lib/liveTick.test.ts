@@ -42,34 +42,48 @@ describe("applyLiveTick", () => {
   });
 });
 
+// Mon 2026-12-07 (EST): a core bar at 10:00 ET and an early one at 09:25 ET.
+const coreCandle: Candle = { ...baseCandle, time: Date.parse("2026-12-07T15:00:00Z") / 1000 };
+const earlyCandle: Candle = { ...baseCandle, time: Date.parse("2026-12-07T14:25:00Z") / 1000 };
+
 describe("shouldApplyLiveTick", () => {
   it("is true for a normal 1D tick with a baseline candle and a valid price", () => {
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: 101.5 })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: 101.5 })).toBe(true);
   });
 
   it("is true for a normal 5D tick too (also intraday)", () => {
-    expect(shouldApplyLiveTick({ range: "5D", lastCandle: baseCandle, price: 101.5 })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "5D", lastCandle: coreCandle, price: 101.5 })).toBe(true);
   });
 
   it("is false outside the intraday ranges", () => {
-    expect(shouldApplyLiveTick({ range: "6M", lastCandle: baseCandle, price: 101.5 })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1M", lastCandle: baseCandle, price: 101.5 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "6M", lastCandle: coreCandle, price: 101.5 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1M", lastCandle: coreCandle, price: 101.5 })).toBe(false);
   });
 
   it("is false without a baseline candle", () => {
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: null, price: 101.5 })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: undefined, price: 101.5 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: null, price: 101.5 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: undefined, price: 101.5 })).toBe(false);
   });
 
   it("is false for a null or undefined price", () => {
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: null })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: undefined })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: null })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: undefined })).toBe(false);
   });
 
   it("is false for a non-finite or non-positive price", () => {
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: NaN })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: Infinity })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: 0 })).toBe(false);
-    expect(shouldApplyLiveTick({ range: "1D", lastCandle: baseCandle, price: -5 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: NaN })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: Infinity })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: 0 })).toBe(false);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: -5 })).toBe(false);
+  });
+
+  // #216: quotes carry only the regular-market price, so ticking a bar outside `core`
+  // with it would show the wrong price as LIVE.
+  it.each(["overnight", "early", "late", "closed"] as const)("is false in the %s session", (equitySession) => {
+    expect(shouldApplyLiveTick({ equitySession, range: "1D", lastCandle: coreCandle, price: 101.5 })).toBe(false);
+  });
+
+  it("is false in core when the last bar is an extended-hours one (EXT on, before the first core bar)", () => {
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: earlyCandle, price: 101.5 })).toBe(false);
   });
 });

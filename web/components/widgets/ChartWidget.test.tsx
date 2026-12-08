@@ -20,6 +20,16 @@ vi.mock("../../lib/useLivePrice", () => ({
   useLivePrice: () => ({ data: undefined, error: null, dataUpdatedAt: 0 }),
 }));
 
+// No DOM here to click the range buttons or EXT, so these tests start the widget
+// on a chosen range and EXT state by overriding useState's initial "6M" and false.
+const initial = vi.hoisted(() => ({ range: "6M", ext: false }));
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  const useState = ((init: unknown) =>
+    actual.useState(init === "6M" ? initial.range : init === false ? initial.ext : init)) as typeof actual.useState;
+  return { ...actual, useState };
+});
+
 const useQueryMock = vi.fn();
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (...args: unknown[]) => useQueryMock(...args),
@@ -46,6 +56,8 @@ function render(history: HistoryResponse | undefined, error: unknown = null) {
 
 afterEach(() => {
   vi.clearAllMocks();
+  initial.range = "6M";
+  initial.ext = false;
 });
 
 describe("ChartWidget as-of label", () => {
@@ -80,5 +92,43 @@ describe("ChartWidget as-of label", () => {
     const values = vi.mocked(indicators.sma).mock.results[0].value as indicators.Point[];
     expect(values.length).toBe(storedBars.length - 19);
     expect(values.every((p) => Number.isFinite(p.value))).toBe(true);
+  });
+});
+
+// #216: the EXT toggle on the intraday Chart Windows.
+describe("ChartWidget EXT toggle", () => {
+  const extButton = /<button[^>]*>EXT<\/button>/;
+  const queryKey = () => (useQueryMock.mock.calls[0][0] as { queryKey: unknown[] }).queryKey;
+
+  it.each(["1D", "5D", "1M"])("is offered on %s, off by default, asking for core bars", (range) => {
+    initial.range = range;
+    const html = render({ candles: storedBars, asOf: AS_OF, stale: false });
+
+    expect(html).toMatch(extButton);
+    expect(html.match(extButton)![0]).toContain('aria-pressed="false"');
+    expect(queryKey()).toEqual(["history", "AAPL", range, "core"]);
+  });
+
+  it.each(["6M", "YTD", "1Y"])("is not offered on %s", (range) => {
+    initial.range = range;
+    expect(render({ candles: storedBars, asOf: AS_OF, stale: false })).not.toMatch(extButton);
+  });
+
+  it("asks for every session when on", () => {
+    initial.range = "1D";
+    initial.ext = true;
+    const html = render({ candles: storedBars, asOf: AS_OF, stale: false });
+
+    expect(html.match(extButton)![0]).toContain('aria-pressed="true"');
+    expect(queryKey()).toEqual(["history", "AAPL", "1D", "all"]);
+  });
+
+  it("copes with a source that served no extended-hours bars", () => {
+    initial.range = "5D";
+    initial.ext = true;
+    const html = render({ candles: storedBars, asOf: AS_OF, stale: false });
+
+    expect(html).not.toContain("Error:");
+    expect(html).toMatch(/● (LIVE|CLOSED|STALE)/);
   });
 });

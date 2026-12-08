@@ -1,4 +1,6 @@
+import type { EquitySession } from "@openterminal/market-calendar";
 import type { Candle } from "./api";
+import { barSession } from "./extendedHours";
 
 /**
  * The ranges with a real "currently forming" intraday bucket — live ticking
@@ -31,15 +33,24 @@ export function applyLiveTick(candle: Candle, price: number): Candle {
  * candle at all. Live-ticking only makes sense on the intraday ranges (the
  * only ones with a real "currently forming" bucket), and only when there's a
  * baseline candle and a usable price to merge in.
+ *
+ * And only in `core`, both now and for the last candle (#216): quotes carry
+ * only the regular-market price, so merging one into an extended-hours bar
+ * would draw the wrong price and look LIVE. This lifts once quotes carry
+ * extended-hours prices.
  */
 export function shouldApplyLiveTick(params: {
+  /** The equity part of the Market Session now (packages/market-calendar). */
+  equitySession: EquitySession;
   range: string;
   lastCandle: Candle | null | undefined;
   price: number | null | undefined;
 }): boolean {
-  const { range, lastCandle, price } = params;
+  const { equitySession, range, lastCandle, price } = params;
   if (!LIVE_TICK_RANGES.has(range)) return false;
+  if (equitySession !== "core") return false;
   if (!lastCandle) return false;
+  if (barSession(lastCandle.time) !== "core") return false;
   if (price === null || price === undefined) return false;
   if (!isFinite(price) || price <= 0) return false;
   return true;

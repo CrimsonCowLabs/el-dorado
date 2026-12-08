@@ -44,6 +44,21 @@ describe("fetchHistory", () => {
     expect(history).toEqual({ candles: storedBars, asOf: Date.UTC(2026, 11, 3, 14, 50), stale: true });
   });
 
+  // #216: the EXT toggle asks for every Market Session; the default URL is unchanged.
+  it("asks for sessions=all only when told to", async () => {
+    const fetchMock = stubFetch(200, storedBars);
+
+    await fetchHistory("AAPL", "1D");
+    await fetchHistory("AAPL", "1D", "core");
+    await fetchHistory("AAPL", "1D", "all");
+
+    expect(fetchMock.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      "/api/history/AAPL?range=1D",
+      "/api/history/AAPL?range=1D",
+      "/api/history/AAPL?range=1D&sessions=all",
+    ]);
+  });
+
   it("throws the server's error when nothing is stored", async () => {
     stubFetch(502, { error: "All data providers are temporarily unavailable. Try again shortly." });
 

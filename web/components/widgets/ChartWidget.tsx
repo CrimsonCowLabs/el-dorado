@@ -18,6 +18,7 @@ import {
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { chartTimeOptions } from "../../lib/chartTime";
+import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchHistory } from "../../lib/history";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
@@ -45,6 +46,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [range, setRange] = useState<Range>("6M");
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [active, setActive] = useState<Set<Indicator>>(new Set(["SMA20"]));
+  // EXT (#216): show extended-hours bars, dimmed, on 1D/5D/1M. Off by default,
+  // so the chart and its indicators stay on regular-hours (`core`) bars.
+  const [ext, setExt] = useState(false);
+  const sessions = historySessions(range, ext);
   const [legend, setLegend] = useState<Candle | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -54,8 +59,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const lastMergedCandleRef = useRef<Candle | null>(null);
 
   const { data: history, error } = useQuery({
-    queryKey: ["history", symbol, range],
-    queryFn: () => fetchHistory(symbol, range),
+    queryKey: ["history", symbol, range, sessions],
+    queryFn: () => fetchHistory(symbol, range, sessions),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });
   const candles = history?.candles;
@@ -81,13 +86,18 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     return () => clearInterval(t);
   }, [range]);
 
-  // Freshness indicator state (1D/5D only) — "live" during the core session with a
-  // healthy, recently-updated quote feed; "closed" outside core (ADR-0012);
+  // The Market Sessions the chart is showing: `core`, plus with EXT on each
+  // extended session the served bars cover (extendedHours.ts).
+  const shown = useMemo(() => shownSessions({ ext: sessions === "all", candles }), [sessions, candles]);
+
+  // Freshness indicator state (1D/5D only) — "live" during a shown session with a
+  // healthy, recently-updated quote feed; "closed" outside the shown sessions (#216);
   // "stale" if the feed is erroring or hasn't ticked recently, which is what
   // keeps a dead/rate-limited provider from showing a misleading "LIVE" tag.
   const freshness: FreshnessState | null = chartFreshnessState({
     range,
     equitySession: marketSession(new Date(nowTick)).equity,
+    shownSessions: shown,
     quoteHasError: !!liveQuoteError,
     historyHasError: !!error || !!history?.stale,
     lastQuoteUpdatedAt: liveQuoteUpdatedAt || null,
@@ -202,16 +212,19 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const upColor = "#00c853";
     const downColor = "#ff3d3d";
 
+    // With EXT on, bars outside `core` carry dimmed per-bar colours (#216).
+    const dimExtended = sessions === "all";
     let priceSeries: ISeriesApi<SeriesType>;
     if (chartType === "candles") {
       priceSeries = chart.addSeries(CandlestickSeries, {
         upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
         wickUpColor: upColor, wickDownColor: downColor,
       });
-      priceSeries.setData(candles.map((c) => ({ time: ts(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
+      priceSeries.setData(priceBarData(candles, dimExtended));
     } else if (chartType === "bars") {
       priceSeries = chart.addSeries(BarSeries, { upColor, downColor });
-      priceSeries.setData(candles.map((c) => ({ time: ts(c.time), open: c.open, high: c.high, low: c.low, close: c.close })));
+      // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
+      priceSeries.setData(priceBarData(candles, dimExtended));
     } else if (chartType === "line") {
       priceSeries = chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 });
       priceSeries.setData(candles.map((c) => ({ time: ts(c.time), value: c.close })));
@@ -280,15 +293,17 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       chartRef.current = null;
       priceSeriesRef.current = null;
     };
-  }, [candles, chartType, indicatorData, byTime]);
+  }, [candles, chartType, indicatorData, byTime, sessions]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
-  // Runs only on 1D/5D (useLivePrice is disabled otherwise, so livePrice won't change).
+  // Runs only on 1D/5D (useLivePrice is disabled otherwise, so livePrice won't change),
+  // and only in `core`: quotes carry the regular-market price only (#216).
   useEffect(() => {
     const series = priceSeriesRef.current;
     const baseline = lastMergedCandleRef.current;
-    if (!shouldApplyLiveTick({ range, lastCandle: baseline, price: livePrice })) return;
+    const equitySession = marketSession(new Date()).equity;
+    if (!shouldApplyLiveTick({ equitySession, range, lastCandle: baseline, price: livePrice })) return;
 
     const merged = applyLiveTick(baseline as Candle, livePrice as number);
     lastMergedCandleRef.current = merged;
@@ -323,6 +338,16 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             {r}
           </button>
         ))}
+        {EXT_RANGES.has(range) && (
+          <button
+            className={`term-btn ${ext ? "active" : ""}`}
+            onClick={() => setExt((on) => !on)}
+            title="Show extended-hours bars (dimmed)"
+            aria-pressed={ext}
+          >
+            EXT
+          </button>
+        )}
         <span className="w-2" />
         {CHART_TYPES.map((t) => (
           <button key={t} className={`term-btn ${chartType === t ? "active" : ""}`} onClick={() => setChartType(t)}>
