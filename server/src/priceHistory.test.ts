@@ -935,6 +935,108 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     expect(store.getBars("INTRALIVE", "5m", 0, Infinity).every((b) => b.time % 300 === 0)).toBe(true);
   });
 
+  describe("23/5 bars, grouped by trading day (#213)", () => {
+    /** 5m bars on every 23/5 trading day `days` (December, so ET is UTC-5):
+     * from 21:00 ET the evening before (02:00 UTC) to 20:00 ET (01:00 UTC the
+     * next day), with the 20:00-21:00 pause between days. Only bars before
+     * `until` exist. */
+    function allSessions(days: string[], until: number): Candle[] {
+      const out: Candle[] = [];
+      for (const day of days) {
+        for (let t = utc(day) + 2 * 3600; t < utc(day) + 25 * 3600 && t < until; t += 5 * MIN) {
+          out.push({ time: t, open: t, high: t + 1, low: t - 1, close: t, volume: 1 });
+        }
+      }
+      return out;
+    }
+
+    const WEEKS = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"];
+    const allSessionsSource =
+      (clock: () => Date): EquityCandleSource =>
+      async (_symbol, req) => {
+        if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+        return allSessions(WEEKS, clock().getTime() / 1000).filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
+      };
+    const times = (bars: Candle[]) => ({ first: bars[0].time, last: bars.at(-1)!.time, count: bars.length });
+
+    it("splits a week of 23/5 bars into one trading day per weekday", async () => {
+      let now = new Date("2026-12-09T01:30:00Z"); // Tue 20:30 ET
+      const { sources: s } = sources({ yahoo: allSessionsSource(() => now) });
+      const service = svc(s, () => now);
+
+      // In the pause, 1D is the trading day that just ended: Monday 21:00 to Tuesday 20:00 ET.
+      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+        first: at("2026-12-08T02:00:00Z"),
+        last: at("2026-12-09T00:55:00Z"),
+        count: 23 * 12,
+      });
+
+      // Wednesday's 1D starts at Tuesday 21:00 ET, after the pause.
+      now = new Date("2026-12-09T17:00:00Z"); // Wed 12:00 ET
+      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+        first: at("2026-12-09T02:00:00Z"),
+        last: at("2026-12-09T16:55:00Z"),
+        count: 15 * 12,
+      });
+
+      // On Saturday, 1D is Friday's trading day alone, not the whole week.
+      now = new Date("2026-12-12T17:00:00Z");
+      expect(times(await fresh(service, "WEEK235", "1D"))).toEqual({
+        first: at("2026-12-11T02:00:00Z"),
+        last: at("2026-12-12T00:55:00Z"),
+        count: 23 * 12,
+      });
+
+      // 5D the following Tuesday: the latest five trading days (Wed to Tue), as 15m bars.
+      now = new Date("2026-12-15T17:00:00Z"); // Tue 12:00 ET
+      const fiveDay = await fresh(service, "WEEK235", "5D");
+      expect(times(fiveDay)).toEqual({
+        first: at("2026-12-09T02:00:00Z"),
+        last: at("2026-12-15T16:45:00Z"),
+        count: (4 * 23 + 15) * 4,
+      });
+      // Each trading day starts after a one-hour pause.
+      const gaps = fiveDay.flatMap((b, i) => (i > 0 && b.time - fiveDay[i - 1].time > 15 * MIN ? [b.time] : []));
+      expect(gaps).toEqual(
+        ["2026-12-10T02:00:00Z", "2026-12-11T02:00:00Z", "2026-12-14T02:00:00Z", "2026-12-15T02:00:00Z"].map(at)
+      );
+    });
+
+    it("puts Sunday 21:00-04:00 ET bars in Monday's 1D", async () => {
+      let now = new Date("2026-12-14T09:00:00Z"); // Mon 04:00 ET
+      const { sources: s } = sources({ yahoo: allSessionsSource(() => now) });
+      const service = svc(s, () => now);
+
+      expect(times(await fresh(service, "SUNDAY", "1D"))).toEqual({
+        first: at("2026-12-14T02:00:00Z"), // Sun 21:00 ET
+        last: at("2026-12-14T08:55:00Z"), // Mon 03:55 ET
+        count: 7 * 12,
+      });
+
+      // Monday's core session joins the same trading day.
+      now = new Date("2026-12-14T15:00:00Z"); // Mon 10:00 ET
+      expect(times(await fresh(service, "SUNDAY", "1D"))).toEqual({
+        first: at("2026-12-14T02:00:00Z"),
+        last: at("2026-12-14T14:55:00Z"),
+        count: 13 * 12,
+      });
+    });
+
+    it("drops bars that belong to no trading day", async () => {
+      // Overnight bars before OVERNIGHT_LAUNCH (2026-12-06): no session ran then.
+      const now = new Date("2026-12-03T15:00:00Z"); // Thu 10:00 ET
+      const { sources: s } = sources({
+        yahoo: async (_symbol, req) =>
+          isIntradayRange(req) ? allSessions(["2026-12-02", "2026-12-03"], now.getTime() / 1000) : [],
+      });
+
+      const bars = await fresh(svc(s, () => now), "PRELAUNCH", "1D");
+
+      // Thursday from 04:00 ET: Wednesday evening's 21:00-24:00 and Thursday's 00:00-04:00 are gone.
+      expect(times(bars)).toEqual({ first: at("2026-12-03T09:00:00Z"), last: at("2026-12-03T14:55:00Z"), count: 6 * 12 });
+    });
+  });
+
   it("serves 1M from stored 1h bars from one calendar month back, refreshed after the history TTL", async () => {
     let now = NOW;
     const { sources: s, calls } = sources({ yahoo: intradaySource(() => now) });

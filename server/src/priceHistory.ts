@@ -8,7 +8,7 @@ import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
 import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
 import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
-import { coreHours, etClock, etMinutesSinceMidnight } from "@openterminal/market-calendar";
+import { coreHours, etClock, etMinutesSinceMidnight, tradingDayOf } from "@openterminal/market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**
@@ -442,11 +442,6 @@ const INTRADAY_SERIES_TTL_MS: Record<IntradayInterval, number> = { "5m": INTRADA
  * replaced by its settled version. */
 const INTRADAY_CORRECTION_BARS = 6;
 
-/** A gap between bars at least this long starts a new session (overnight, a
- * weekend). Longer than any lunch break an exchange takes, so a session is
- * found without knowing its exchange's hours or time zone. */
-const SESSION_GAP_SECONDS = 4 * 3600;
-
 type IntradayWindowSpec = {
   interval: IntradayInterval;
   /** The earliest bar time the window may need; the series is kept complete from here. */
@@ -455,33 +450,39 @@ type IntradayWindowSpec = {
   shape: (bars: PriceBar[]) => PriceBar[];
 };
 
-/** Splits bars (oldest first) into trading sessions at gaps of SESSION_GAP_SECONDS or more. */
-function sessions(bars: PriceBar[]): PriceBar[][] {
-  const out: PriceBar[][] = [];
+/** Groups bars (oldest first) by the trading day each belongs to, as the
+ * market calendar dates it: an overnight bar from 21:00 ET goes to the next
+ * trading day. A bar in no session (the 20:00-21:00 pause, a weekend, a
+ * holiday, overnight before the session launched) belongs to no trading day
+ * and is dropped. */
+function tradingDays(bars: PriceBar[]): PriceBar[][] {
+  const byDay = new Map<string, PriceBar[]>();
   for (const b of bars) {
-    const cur = out[out.length - 1];
-    const prev = cur?.[cur.length - 1];
-    if (prev && b.time - prev.time < SESSION_GAP_SECONDS) cur.push(b);
-    else out.push([b]);
+    const day = tradingDayOf(new Date(b.time * 1000));
+    if (day === null) continue;
+    const group = byDay.get(day);
+    if (group) group.push(b);
+    else byDay.set(day, [b]);
   }
-  return out;
+  return [...byDay.values()];
 }
 
-const lastSessions = (bars: PriceBar[], n: number) => sessions(bars).slice(-n).flat();
+/** The bars of the latest `n` trading days that have any. */
+const lastTradingDays = (bars: PriceBar[], n: number) => tradingDays(bars).slice(-n).flat();
 
 /** `days` calendar days before now, on the 5-minute grid. */
 const daysBack = (now: Date, days: number) => Math.floor((now.getTime() / 1000 - days * DAY_SECONDS) / 300) * 300;
 
 /** The intraday Chart Windows and the stored series each reads. 1D is the
- * latest session of 5m bars, 5D the latest five aggregated into 15m bars;
- * both look back far enough to find their sessions across a long weekend
+ * latest trading day of 5m bars, 5D the latest five aggregated into 15m bars;
+ * both look back far enough to find their trading days across a long weekend
  * (4 and 10 calendar days). 1M is 1h bars from one calendar month back. */
 const INTRADAY_STORE_WINDOWS: Record<string, IntradayWindowSpec> = {
-  "1D": { interval: "5m", start: (now) => daysBack(now, 4), shape: (bars) => lastSessions(bars, 1) },
+  "1D": { interval: "5m", start: (now) => daysBack(now, 4), shape: (bars) => lastTradingDays(bars, 1) },
   "5D": {
     interval: "5m",
     start: (now) => daysBack(now, 10),
-    shape: (bars) => aggregateBars(lastSessions(bars, 5), "15m"),
+    shape: (bars) => aggregateBars(lastTradingDays(bars, 5), "15m"),
   },
   "1M": {
     interval: "1h",
@@ -965,7 +966,7 @@ export function createPriceHistoryService(
 
   /** An intraday Chart Window from its stored series: brought up to date
    * first if it is stale or doesn't reach back to the window's start, then
-   * read from that start and shaped (1D's last session, 5D's last five as
+   * read from that start and shaped (1D's last trading day, 5D's last five as
    * 15m bars, 1M's 1h bars as stored). */
   async function intradayWindowFromStore(
     symbol: string,
