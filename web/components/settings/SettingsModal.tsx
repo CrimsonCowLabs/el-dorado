@@ -6,6 +6,7 @@ import AdvancedSettings from "./AdvancedSettings";
 import ChatGptSignIn from "./ChatGptSignIn";
 import MarketDataSourceOrder from "./MarketDataSourceOrder";
 import PluginSettings from "./PluginSettings";
+import SettingsFooter from "./SettingsFooter";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
@@ -56,6 +57,8 @@ import { useTerminal } from "../../store/terminal";
  * Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
  * Plugins is the order of Market Data Sources (#195), with its own draft, saved with PUT
  * /api/settings/plugins/market-data-sources. Save sends whichever of the updates has changes.
+ * A successful save keeps the modal open, clears the drafts and confirms it in SettingsFooter
+ * until the next edit (#244).
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -121,7 +124,6 @@ export default function SettingsModal() {
     onSuccess: () => {
       // The TopBar's AI indicator comes from /api/status.
       queryClient.invalidateQueries({ queryKey: ["status"] });
-      setOpen(false);
     },
   });
 
@@ -181,7 +183,23 @@ export default function SettingsModal() {
           className="flex flex-col flex-1 overflow-hidden"
           onSubmit={(e) => {
             e.preventDefault();
-            if (dirty) save.mutate({ settings: update, plugins: pluginsUpdate, marketData: marketDataUpdate });
+            if (!dirty) return;
+            save.mutate(
+              { settings: update, plugins: pluginsUpdate, marketData: marketDataUpdate },
+              {
+                // The modal stays open and the footer confirms the save (#244). Everything is saved, so
+                // the form shows what's stored again; a secret just saved shows as set. Passed here, not
+                // to useMutation, so a save that finishes after Settings was closed and reopened (which
+                // resets the mutation) doesn't clear the reopened form.
+                onSuccess: () => {
+                  setDraft({});
+                  setPluginsDraft({});
+                  setPluginSettingsDraft({});
+                  setTradeGrantsDraft({});
+                  setMarketDataDraft({});
+                },
+              }
+            );
           }}
         >
           <div className="p-3 overflow-auto flex-1">
@@ -234,25 +252,14 @@ export default function SettingsModal() {
               />
             )}
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
-            <span className="flex-1 dim">
-              {save.error ? (
-                <span className="down">{(save.error as Error).message}</span>
-              ) : testWarning ? (
-                <span className="amber" role="alert">
-                  ⚠ {testWarning}
-                </span>
-              ) : (
-                "Changes apply to the next request. Settings set by environment can only be changed there."
-              )}
-            </span>
-            <button type="button" className="term-btn" onClick={() => setOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="term-btn amber" disabled={!dirty || save.isPending}>
-              {save.isPending ? "Saving…" : "Save"}
-            </button>
-          </div>
+          <SettingsFooter
+            saveSucceeded={save.isSuccess}
+            saveError={save.error}
+            testWarning={testWarning}
+            dirty={dirty}
+            saving={save.isPending}
+            onClose={() => setOpen(false)}
+          />
         </form>
       </div>
     </div>
