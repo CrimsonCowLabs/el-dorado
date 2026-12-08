@@ -33,5 +33,5 @@ docs
 docker-compose*.yml
 
 # Kept on purpose: packages/ and scripts/ (used by both Dockerfiles), plugins/ and
-# openterminal.batteries.json (the batteries-included build, PLUGIN_SET=batteries), and
+# openterminal.batteries.json (the batteries-included build, the default PLUGIN_SET), and
 # openterminal.config.json (README > "Plugins in Docker" has custom builds COPY it).

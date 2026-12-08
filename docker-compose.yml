@@ -1,5 +1,6 @@
-# The stock images, with no plugins. For the batteries-included images (every first-party
-# plugin installed, switched off), add docker-compose.batteries.yml; see README > Docker.
+# The batteries-included images: every first-party plugin installed, switched off, ready to
+# switch on in Settings › Plugins. For the stock images with no plugins, build with
+# PLUGIN_SET=none (`PLUGIN_SET=none docker compose up -d --build`); see README > Docker.
 services:
   api:
     build:
@@ -10,6 +11,7 @@ services:
       # e.g. building from a git worktree or a source tarball.
       args:
         GIT_SHA: ${GIT_SHA:-}
+        PLUGIN_SET: ${PLUGIN_SET:-batteries}
     # Bound to localhost by default: only this machine can reach the API.
     # To expose it on your network/internet, bind wider here AND set API_KEY
     # below explicitly (otherwise a fresh key is generated per container).
@@ -71,6 +73,7 @@ services:
       # e.g. building from a git worktree or a source tarball.
       args:
         GIT_SHA: ${GIT_SHA:-}
+        PLUGIN_SET: ${PLUGIN_SET:-batteries}
     ports:
       - "127.0.0.1:3000:3000"
     environment:
