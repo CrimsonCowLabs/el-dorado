@@ -141,7 +141,7 @@ describe("openai-codex chat", () => {
     });
   });
 
-  it("uses LLM_MODEL, then a per-call model, and folds the terminal context in ahead of the messages", async () => {
+  it("uses LLM_MODEL unless the call names a model, and folds the terminal context in ahead of the messages", async () => {
     setStoredSetting("LLM_MODEL", "gpt-6-luna");
     const fetchMock = mockFetch({ body: TEXT_STREAM }, { body: TEXT_STREAM });
     await openaiCodexProvider.chat({ ...hi, context: { symbol: "AAPL" } });
@@ -229,6 +229,13 @@ describe("openai-codex chat", () => {
     it("reports a sign-in gone by call time as an auth error, without calling the backend", async () => {
       const fetchMock = mockFetch();
       deleteProviderSignIn("openai-codex");
+      expect(openaiCodexProvider.isAuthError(await failure())).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("reports a sign-in with no ChatGPT account id as an auth error, without calling the backend", async () => {
+      saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s" });
+      const fetchMock = mockFetch();
       expect(openaiCodexProvider.isAuthError(await failure())).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
     });

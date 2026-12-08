@@ -8,14 +8,14 @@
 // checked against a real account in the spike (#236).
 //
 // Seams for later issues:
-// - Token refresh (#239): chat() gets its tokens from signInForChat(); refreshing before it
+// - Token refresh (#239): chat() gets its tokens from credentialsForChat(); refreshing before it
 //   reads them belongs there.
 // - Images (#240): resolveVisionModel() declines image-bearing turns and toInputContent()
 //   rejects image parts. Native images replace both.
-// - Usage limits (#241): CodexHttpError keeps the HTTP status, the error code from the body and
-//   the response headers, for isRateLimitError() and the reset time.
+// - Usage limits (#241): CodexError keeps the HTTP status and the error code from the body,
+//   for isRateLimitError(). httpError() is where the reset time can be read.
 import { getSetting } from "../config.js";
-import { idTokenClaims, readProviderSignIn, hasUsableProviderSignIn, type ProviderSignIn } from "./providerSignIn.js";
+import { hasUsableProviderSignIn, idTokenClaims, readProviderSignIn } from "./providerSignIn.js";
 import {
   withContext,
   type ChatMessage,
@@ -32,29 +32,29 @@ import {
 export const OPENAI_CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
 export const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 /** Sent as `originator`. OpenTerminal names itself rather than posing as the Codex CLI. */
-export const CODEX_ORIGINATOR = "openterminal";
+const CODEX_ORIGINATOR = "openterminal";
 /** OpenTerminal's own User-Agent, never the Codex CLI's. */
-export const CODEX_USER_AGENT = `OpenTerminal (${process.platform}; ${process.arch}) Node.js/${process.versions.node}`;
+const CODEX_USER_AGENT = `OpenTerminal (${process.platform}; ${process.arch}) Node.js/${process.versions.node}`;
 /** Fixed for now (ADR-0014): there is no Setting for it. */
 const REASONING_EFFORT = "medium";
-const REQUEST_TIMEOUT_MS = 120_000;
+// Covers reading the whole stream, and a medium-effort reasoning turn can run long.
+const REQUEST_TIMEOUT_MS = 300_000;
 
-/** A failed call to the Codex backend: an HTTP error status, or a failure inside the stream
- * (status undefined). The message never repeats a token. */
-export class CodexHttpError extends Error {
+/** A failed call to the Codex backend: an HTTP error (`status` set), or a failure reported
+ * inside the event stream (`status` undefined). The message never repeats a token. */
+export class CodexError extends Error {
   constructor(
     message: string,
-    readonly status: number | undefined,
+    readonly status?: number,
     /** The error code from the body or the failure event, e.g. "model_not_found". */
-    readonly code?: string,
-    readonly headers?: Headers
+    readonly code?: string
   ) {
     super(message);
-    this.name = "CodexHttpError";
+    this.name = "CodexError";
   }
 }
 
-/** The Provider Sign-in was missing or expired when chat() ran (signed out mid-request). */
+/** The Provider Sign-in was missing, expired or without a ChatGPT account id when chat() ran. */
 class CodexNotSignedInError extends Error {
   constructor() {
     super("not signed in with ChatGPT");
@@ -62,20 +62,23 @@ class CodexNotSignedInError extends Error {
   }
 }
 
-/** The tokens one chat call uses. #239 refreshes them here, before they are read. */
-function signInForChat(): ProviderSignIn {
+/** The credentials one chat call sends. #239 refreshes the tokens here, before they are read. */
+function credentialsForChat(): { accessToken: string; accountId: string } {
   const signIn = readProviderSignIn("openai-codex");
   if (!signIn || signIn.expired) throw new CodexNotSignedInError();
-  return signIn;
+  // The backend needs the account id. A sign-in without one can't chat, and signing in again
+  // is the fix, so it counts as not signed in.
+  const accountId = signIn.accountId ?? idTokenClaims(signIn.idToken).accountId;
+  if (!accountId) throw new CodexNotSignedInError();
+  return { accessToken: signIn.accessToken, accountId };
 }
 
-function requestHeaders(signIn: ProviderSignIn): Record<string, string> {
-  const accountId = signIn.accountId ?? idTokenClaims(signIn.idToken).accountId;
+function requestHeaders({ accessToken, accountId }: { accessToken: string; accountId: string }): Record<string, string> {
   return {
     "Content-Type": "application/json",
     Accept: "text/event-stream",
-    Authorization: `Bearer ${signIn.accessToken}`,
-    ...(accountId ? { "ChatGPT-Account-ID": accountId } : {}),
+    Authorization: `Bearer ${accessToken}`,
+    "ChatGPT-Account-ID": accountId,
     originator: CODEX_ORIGINATOR,
     "User-Agent": CODEX_USER_AGENT,
   };
@@ -109,7 +112,7 @@ function requestBody({ system, messages, context, tools, model }: LlmChatRequest
     model: model || getSetting("LLM_MODEL") || OPENAI_CODEX_DEFAULT_MODEL,
     instructions: system,
     input: withContext(messages, context).map(toCodexInputItem),
-    ...(tools && tools.length > 0 ? { tools: tools.map(toCodexTool), tool_choice: "auto", parallel_tool_calls: true } : {}),
+    ...(tools && tools.length > 0 ? { tools: tools.map(toCodexTool), tool_choice: "auto" } : {}),
     reasoning: { effort: REASONING_EFFORT },
     stream: true,
     store: false,
@@ -139,6 +142,12 @@ function sseEvents(body: string): Record<string, unknown>[] {
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const asString = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/** A failure reported inside the stream: an error object's message, else its code. */
+function streamError(what: string, error: Record<string, unknown>): CodexError {
+  const code = asString(error.code);
+  return new CodexError(`openai-codex ${what}: ${asString(error.message) ?? code ?? "no reason given"}`, undefined, code);
+}
 
 function parseToolCallArguments(raw: unknown): Record<string, unknown> {
   if (typeof raw !== "string" || raw === "") return {};
@@ -189,28 +198,16 @@ export function parseCodexStream(body: string): LlmChatResponse {
       case "response.completed":
         completed = asRecord(event.response);
         break;
-      case "response.failed": {
-        const error = asRecord(asRecord(event.response).error);
-        throw new CodexHttpError(
-          `openai-codex response failed: ${asString(error.message) ?? asString(error.code) ?? "no reason given"}`,
-          undefined,
-          asString(error.code)
-        );
-      }
-      case "response.incomplete": {
-        const reason = asString(asRecord(asRecord(event.response).incomplete_details).reason);
-        throw new CodexHttpError(`openai-codex response incomplete: ${reason ?? "no reason given"}`, undefined, reason);
-      }
+      case "response.failed":
+        throw streamError("response failed", asRecord(asRecord(event.response).error));
+      case "response.incomplete":
+        throw streamError("response incomplete", { code: asRecord(asRecord(event.response).incomplete_details).reason });
       case "error":
-        throw new CodexHttpError(
-          `openai-codex stream error: ${asString(event.message) ?? asString(event.code) ?? "no reason given"}`,
-          undefined,
-          asString(event.code)
-        );
+        throw streamError("stream error", event);
     }
   }
 
-  if (!completed) throw new CodexHttpError("openai-codex stream ended before the response completed", undefined);
+  if (!completed) throw new CodexError("openai-codex stream ended before the response completed");
 
   const usageRaw = asRecord(completed.usage);
   const usage =
@@ -218,6 +215,8 @@ export function parseCodexStream(body: string): LlmChatResponse {
       ? { inputTokens: usageRaw.input_tokens, outputTokens: usageRaw.output_tokens }
       : undefined;
 
+  // Only a turn that is nothing but a refusal counts as refused. A refusal part beside real
+  // text or Tool Calls leaves those to answer.
   if (refusal !== undefined && !text && toolCalls.length === 0) {
     return { text: "The assistant declined to answer this request.", refused: true, usage };
   }
@@ -229,9 +228,9 @@ export function parseCodexStream(body: string): LlmChatResponse {
   };
 }
 
-/** A non-2xx answer from the Codex backend -> CodexHttpError. Its message comes from the body's
+/** A non-2xx answer from the Codex backend -> CodexError. Its message comes from the body's
  * error message or `detail`, never the raw body. */
-async function httpError(res: Response, model: string): Promise<CodexHttpError> {
+async function httpError(res: Response, model: string): Promise<CodexError> {
   const raw = await res.text().catch(() => "");
   let body: Record<string, unknown> = {};
   try {
@@ -245,7 +244,7 @@ async function httpError(res: Response, model: string): Promise<CodexHttpError> 
     code === "model_not_found"
       ? `the model "${model}" isn't available with this ChatGPT account. Check LLM_MODEL in Settings.`
       : asString(error.message) ?? asString(body.detail) ?? (res.statusText || "request failed");
-  return new CodexHttpError(`openai-codex ${res.status}: ${reason}`, res.status, code, res.headers);
+  return new CodexError(`openai-codex ${res.status}: ${reason}`, res.status, code);
 }
 
 export const openaiCodexProvider: LlmProvider = {
@@ -262,11 +261,11 @@ export const openaiCodexProvider: LlmProvider = {
   },
 
   async chat(request: LlmChatRequest): Promise<LlmChatResponse> {
-    const signIn = signInForChat();
+    const credentials = credentialsForChat();
     const body = requestBody(request);
     const res = await fetch(CODEX_RESPONSES_URL, {
       method: "POST",
-      headers: requestHeaders(signIn),
+      headers: requestHeaders(credentials),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -276,7 +275,7 @@ export const openaiCodexProvider: LlmProvider = {
 
   isAuthError(err: unknown): boolean {
     if (err instanceof CodexNotSignedInError) return true;
-    return err instanceof CodexHttpError && (err.status === 401 || err.status === 403);
+    return err instanceof CodexError && (err.status === 401 || err.status === 403);
   },
 
   // Images come with #240. Until then an image-bearing turn gets a clear 400 rather than
