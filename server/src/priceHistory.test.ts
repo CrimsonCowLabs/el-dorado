@@ -16,6 +16,8 @@ import {
   isDailyRange,
   isIntradayRange,
 } from "./priceHistory.js";
+import type { PriceBarSource } from "./plugins/marketDataSources.js";
+import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
 
 // Each test uses its own symbol: the service caches per symbol and window in
 // the process-wide cache, so a reused symbol would be served from cache.
@@ -818,9 +820,9 @@ describe("price-history service: intraday windows from the Price Bar store", () 
   const svc = (s: PriceHistorySources, now: () => Date = () => NOW) => createPriceHistoryService(s, { store, now });
 
   /** One request with the memory cache cleared first, so the store decides. */
-  async function fresh(service: ReturnType<typeof svc>, symbol: string, window: string) {
+  async function fresh(service: ReturnType<typeof svc>, symbol: string, window: string, sessions?: "all") {
     cacheDeletePrefix(`history:${symbol}:`);
-    return service.getHistory(symbol, window);
+    return sessions ? service.getHistory(symbol, window, sessions) : service.getHistory(symbol, window);
   }
 
   it("serves 1D as the latest session's 5m bars from one range request, and stores them", async () => {
@@ -935,6 +937,8 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     expect(store.getBars("INTRALIVE", "5m", 0, Infinity).every((b) => b.time % 300 === 0)).toBe(true);
   });
 
+  // These bars run outside `core`, so they are read with every session shown
+  // (#215); the default `core` view's days are tested with the extended-hours bars below.
   describe("23/5 bars, grouped by trading day (#213)", () => {
     /** 5m bars on every 23/5 trading day `days` (December, so ET is UTC-5):
      * from 21:00 ET the evening before (02:00 UTC) to 20:00 ET (01:00 UTC the
@@ -968,7 +972,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       const service = svc(s, () => now);
 
       // In the pause, 1D is the trading day that just ended: Monday 21:00 to Tuesday 20:00 ET.
-      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D", "all"))).toEqual({
         first: at("2026-12-08T02:00:00Z"),
         last: at("2026-12-09T00:55:00Z"),
         count: 23 * 12,
@@ -976,7 +980,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // Wednesday's 1D starts at Tuesday 21:00 ET, after the pause.
       now = new Date("2026-12-09T17:00:00Z"); // Wed 12:00 ET
-      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D", "all"))).toEqual({
         first: at("2026-12-09T02:00:00Z"),
         last: at("2026-12-09T16:55:00Z"),
         count: 15 * 12,
@@ -984,7 +988,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // On Saturday, 1D is Friday's trading day alone, not the whole week.
       now = new Date("2026-12-12T17:00:00Z");
-      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
+      expect(span(await fresh(service, "WEEK235", "1D", "all"))).toEqual({
         first: at("2026-12-11T02:00:00Z"),
         last: at("2026-12-12T00:55:00Z"),
         count: 23 * 12,
@@ -992,7 +996,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // 5D the following Tuesday: the latest five trading days (Wed to Tue), as 15m bars.
       now = new Date("2026-12-15T17:00:00Z"); // Tue 12:00 ET
-      const fiveDay = await fresh(service, "WEEK235", "5D");
+      const fiveDay = await fresh(service, "WEEK235", "5D", "all");
       expect(span(fiveDay)).toEqual({
         first: at("2026-12-09T02:00:00Z"),
         last: at("2026-12-15T16:45:00Z"),
@@ -1010,7 +1014,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       const { sources: s } = sources({ yahoo: aroundTheWeekSource(() => now) });
       const service = svc(s, () => now);
 
-      expect(span(await fresh(service, "SUNDAY", "1D"))).toEqual({
+      expect(span(await fresh(service, "SUNDAY", "1D", "all"))).toEqual({
         first: at("2026-12-14T02:00:00Z"), // Sun 21:00 ET
         last: at("2026-12-14T08:55:00Z"), // Mon 03:55 ET
         count: 7 * 12,
@@ -1018,7 +1022,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // Monday's core session joins the same trading day.
       now = new Date("2026-12-14T15:00:00Z"); // Mon 10:00 ET
-      expect(span(await fresh(service, "SUNDAY", "1D"))).toEqual({
+      expect(span(await fresh(service, "SUNDAY", "1D", "all"))).toEqual({
         first: at("2026-12-14T02:00:00Z"),
         last: at("2026-12-14T14:55:00Z"),
         count: 13 * 12,
@@ -1030,7 +1034,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       const now = new Date("2026-12-03T15:00:00Z"); // Thu 10:00 ET
       const { sources: s } = sources({ yahoo: aroundTheWeekSource(() => now, ["2026-12-02", "2026-12-03"]) });
 
-      const bars = await fresh(svc(s, () => now), "PRELAUNCH", "1D");
+      const bars = await fresh(svc(s, () => now), "PRELAUNCH", "1D", "all");
 
       // Thursday from 04:00 ET: Wednesday evening's 21:00-24:00 and Thursday's 00:00-04:00 are gone.
       expect(span(bars)).toEqual({ first: at("2026-12-03T09:00:00Z"), last: at("2026-12-03T14:55:00Z"), count: 6 * 12 });
@@ -1389,5 +1393,228 @@ describe("price-history service: a plugin's Price Bar source", () => {
     expect(p.priceBars).toHaveBeenCalledWith(expect.objectContaining({ symbol: "PBNOSTORE", interval: "1d" }));
     expect(bars.length).toBeGreaterThan(100);
     expect(bars.length).toBeLessThan(year.length);
+  });
+});
+
+// ---- extended-hours Price Bars: all sessions stored, filtered on read (#215, ADR-0009) ----
+
+describe("price-history service: extended-hours bars (#215)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const MIN = 60;
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const HOLIDAYS = ["2026-11-26"]; // Thanksgiving
+  type Session = "early" | "core" | "late";
+  // December, so ET is UTC-5: early 04:00-09:30 ET, core 09:30-16:00, late 16:00-20:00.
+  const HOURS: Record<Session, [number, number]> = { early: [9, 14.5], core: [14.5, 21], late: [21, 25] };
+  const ALL: Session[] = ["early", "core", "late"];
+
+  /** Weekday bars in `sessions` from `fromDay` up to `until` (exclusive): 5m
+   * bars, or 1h bars as Yahoo stamps them with includePrePost (on the hour in
+   * early and late, on the half hour from 09:30 ET in core). Each bar's open
+   * and close are its time; volume tells the sessions apart: 1 in core, 0 in
+   * early and late, as Yahoo's extended-hours bars have on past days. */
+  function bars(interval: "5m" | "1h", sessions: Session[], fromDay: string, until: number): Candle[] {
+    const out: Candle[] = [];
+    for (let day = utc(fromDay); day < until; day += DAY) {
+      const wd = new Date(day * 1000).getUTCDay();
+      if (wd === 0 || wd === 6 || HOLIDAYS.includes(isoDay(day))) continue;
+      for (const s of sessions) {
+        // The day after Thanksgiving closes early: core to 13:00 ET, late to 17:00.
+        const [startH, endH] =
+          isoDay(day) === "2026-11-27" ? { early: HOURS.early, core: [14.5, 18], late: [18, 22] }[s] : HOURS[s];
+        const step = interval === "5m" ? 5 * MIN : 3600;
+        for (let t = day + startH * 3600; t < day + endH * 3600 && t < until; t += step) {
+          out.push({ time: t, open: t, high: t + 1, low: t - 1, close: t, volume: s === "core" ? 1 : 0 });
+        }
+      }
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  /** A range-honouring intraday source serving `sessions`' bars that exist by
+   * `clock()`, each closing at `close` when one is given. */
+  const sourceOf =
+    (sessions: Session[], clock: () => Date = () => NOW, close?: number): EquityCandleSource =>
+    async (_symbol, req) => {
+      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      return bars(req.interval, sessions, "2026-10-01", clock().getTime() / 1000)
+        .filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity))
+        .map((c) => (close === undefined ? c : { ...c, close }));
+    };
+
+  const svc = (s: PriceHistorySources, now: () => Date = () => NOW, plugins: PriceBarSource[] = []) =>
+    createPriceHistoryService(s, { store, now, priceBarSources: () => plugins });
+  async function fresh(service: ReturnType<typeof svc>, symbol: string, window: string, sessions?: "core" | "all") {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return sessions ? service.getHistory(symbol, window, sessions) : service.getHistory(symbol, window);
+  }
+  const etTime = (t: number) =>
+    new Date(t * 1000).toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
+
+  it("stores every session in one 5m series, and serves 1D as core only by default", async () => {
+    const { sources: s } = sources({ yahoo: sourceOf(ALL) });
+
+    const core = await fresh(svc(s), "EXT1D", "1D");
+
+    // Thursday 10:00 ET: today's core bars only, 09:30 through 09:55.
+    expect(core.map((b) => etTime(b.time))).toEqual(["09:30", "09:35", "09:40", "09:45", "09:50", "09:55"]);
+    // The store holds Wednesday's late bars and Thursday's early ones too.
+    const stored = store.getBars("EXT1D", "5m", 0, Infinity);
+    expect(stored.some((b) => b.time === at("2026-12-03T00:55:00Z"))).toBe(true); // Wed 19:55 ET
+    expect(stored.some((b) => b.time === at("2026-12-03T09:00:00Z"))).toBe(true); // Thu 04:00 ET
+  });
+
+  it("serves 1D with every session on request, from the same stored series, cached apart from core", async () => {
+    const { sources: s, calls } = sources({ yahoo: sourceOf(ALL) });
+    const service = svc(s);
+
+    const core = await service.getHistory("EXTALL", "1D");
+    const all = await service.getHistory("EXTALL", "1D", "all");
+
+    expect(calls).toEqual(["yahoo"]);
+    // From 04:00 ET (early) through 09:55 (core): the trading day so far.
+    expect(all[0].time).toBe(at("2026-12-03T09:00:00Z"));
+    expect(all.at(-1)!.time).toBe(at("2026-12-03T14:55:00Z"));
+    expect(all).toHaveLength(6 * 12);
+    expect(core).toHaveLength(6);
+    // Core again is still core, not the all-sessions value cached beside it.
+    expect(await service.getHistory("EXTALL", "1D")).toHaveLength(6);
+  });
+
+  it("keeps 1D on the latest core session before the open, while all sessions show today's early bars", async () => {
+    const now = new Date("2026-12-03T10:00:00Z"); // Thu 05:00 ET
+    const { sources: s } = sources({ yahoo: sourceOf(ALL, () => now) });
+    const service = svc(s, () => now);
+
+    const core = await fresh(service, "EXTPRE", "1D");
+    const all = await fresh(service, "EXTPRE", "1D", "all");
+
+    // Core: Wednesday's whole core session, as before extended-hours bars were stored.
+    expect(core[0].time).toBe(at("2026-12-02T14:30:00Z"));
+    expect(core.at(-1)!.time).toBe(at("2026-12-02T20:55:00Z"));
+    expect(core).toHaveLength(78);
+    // All sessions: Thursday's trading day so far, 04:00 to 04:55 ET.
+    expect(all.map((b) => etTime(b.time))).toEqual(
+      ["04:00", "04:05", "04:10", "04:15", "04:20", "04:25", "04:30", "04:35", "04:40", "04:45", "04:50", "04:55"]
+    );
+  });
+
+  it.each([
+    ["1D", "2026-12-03T15:00:00Z"], // Thu 10:00 ET, core
+    ["1D", "2026-12-04T00:30:00Z"], // Thu 19:30 ET, late
+    ["1D", "2026-12-07T10:00:00Z"], // Mon 05:00 ET, early
+    ["5D", "2026-12-03T15:00:00Z"],
+    ["5D", "2026-12-07T10:00:00Z"],
+    ["1M", "2026-12-03T15:00:00Z"],
+    ["1M", "2026-12-04T00:30:00Z"],
+  ])("serves %s at %s exactly as a core-only series does, by default", async (window, iso) => {
+    const now = new Date(iso);
+    const symbol = `EXTSAME${window}${now.getTime()}`;
+    const mixed = await fresh(svc(sources({ yahoo: sourceOf(ALL, () => now) }).sources, () => now), symbol, window);
+    store.close();
+    store = openPriceBarStore(":memory:");
+    const coreOnly = await fresh(svc(sources({ yahoo: sourceOf(["core"], () => now) }).sources, () => now), symbol, window);
+
+    expect(mixed.length).toBeGreaterThan(0);
+    expect(mixed).toEqual(coreOnly);
+  });
+
+  it("serves 5D and 1M with every session on request", async () => {
+    const { sources: s } = sources({ yahoo: sourceOf(ALL) });
+    const service = svc(s);
+
+    const fiveDay = await fresh(service, "EXTWIDE", "5D", "all");
+    const month = await fresh(service, "EXTWIDE", "1M", "all");
+
+    // 5D: five trading days of 04:00-20:00 ET as 15m bars.
+    expect(fiveDay[0].time).toBe(at("2026-11-27T09:00:00Z"));
+    const tuesday5D = fiveDay.filter((b) => b.time >= at("2026-12-01T09:00:00Z") && b.time < at("2026-12-02T02:00:00Z"));
+    expect(tuesday5D).toHaveLength(16 * 4);
+    // 1M: Yahoo's early and late 1h bars around the half-hour core ones.
+    const tuesday1M = month.filter((b) => b.time >= at("2026-12-01T09:00:00Z") && b.time < at("2026-12-02T02:00:00Z"));
+    expect(tuesday1M.map((b) => etTime(b.time))).toEqual([
+      "04:00", "05:00", "06:00", "07:00", "08:00", "09:00",
+      "09:30", "10:30", "11:30", "12:30", "13:30", "14:30", "15:30",
+      "16:00", "17:00", "18:00", "19:00",
+    ]);
+  });
+
+  describe("a source that answers only core", () => {
+    /** Stores a mixed 5m series fetched a minute ago, so the next read
+     * refreshes it, and returns its extended-hours bars. */
+    async function storeMixed(symbol: string) {
+      await fresh(svc(sources({ yahoo: sourceOf(ALL) }).sources), symbol, "5D");
+      store.recordFetch(symbol, "5m", NOW.getTime() - 60_000);
+      return store.getBars(symbol, "5m", 0, Infinity).filter((b) => b.volume === 0);
+    }
+    const asked = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[0][0] as MarketDataBarsRequest;
+    const coreAt7 = (symbol: string, req: MarketDataBarsRequest) =>
+      sourceOf(["core"], () => NOW, 7)(symbol, { interval: req.interval as "5m", from: req.from, to: req.to });
+
+    it("never erases stored extended-hours bars: a plugin that doesn't declare sessions", async () => {
+      const extended = await storeMixed("EXTKEEP");
+      expect(extended.length).toBeGreaterThan(100);
+      // Force a refetch of the whole 5D range, so the answer covers every stored bar.
+      store.recordCoveredFrom("EXTKEEP", "5m", NOW.getTime() / 1000);
+      const priceBars = vi.fn(async (req: MarketDataBarsRequest) => coreAt7("EXTKEEP", req));
+      const { sources: s, calls } = sources({ yahoo: sourceOf(ALL) });
+
+      const all = await fresh(svc(s, () => NOW, [{ name: "plugin:coreonly", priceBars }]), "EXTKEEP", "5D", "all");
+
+      expect(calls).toEqual([]);
+      // Asked just as before #215, with no sessions.
+      expect(asked(priceBars)).not.toHaveProperty("sessions");
+      const stored = store.getBars("EXTKEEP", "5m", 0, Infinity);
+      expect(stored.filter((b) => b.volume === 0)).toEqual(extended);
+      // Its core bars did replace the stored core bars.
+      expect(stored.filter((b) => b.volume !== 0).every((b) => b.close === 7)).toBe(true);
+      expect(all.some((b) => etTime(b.time) === "04:00")).toBe(true);
+    });
+
+    it("never erases stored extended-hours bars: Finnhub, the built-in fallback", async () => {
+      const extended = await storeMixed("EXTFINN");
+      const early = at("2026-12-03T14:25:00Z"); // Thu 09:25 ET, inside the refresh's range
+      // Finnhub's answer even carries an extended-hours bar of its own; it is not stored.
+      const finnhub: EquityCandleSource = async (symbol, req) => [
+        ...(await sourceOf(["core"], () => NOW, 7)(symbol, req)),
+        { time: early, open: 5, high: 5, low: 5, close: 5, volume: 9 },
+      ];
+      const { sources: s, calls } = sources({ finnhub });
+
+      await fresh(svc(s), "EXTFINN", "1D");
+
+      expect(calls).toEqual(["yahoo", "finnhub"]);
+      const stored = store.getBars("EXTFINN", "5m", 0, Infinity);
+      expect(stored.filter((b) => b.volume === 0)).toEqual(extended);
+      expect(stored.find((b) => b.time === early)).toMatchObject({ close: early, volume: 0 });
+      expect(stored.find((b) => b.time === at("2026-12-03T14:30:00Z"))).toMatchObject({ close: 7 });
+    });
+
+    it("asks a plugin that declares all sessions for them, and lets its answer replace every session", async () => {
+      await storeMixed("EXTDECL");
+      const priceBars = vi.fn(async (req: MarketDataBarsRequest) => coreAt7("EXTDECL", req));
+
+      await fresh(svc(sources().sources, () => NOW, [{ name: "plugin:allsessions", priceBars, sessions: "all" }]), "EXTDECL", "1D");
+
+      expect(asked(priceBars)).toMatchObject({ interval: "5m", sessions: "all" });
+      // It answered no extended-hours bars in the range it was asked for, so none are left there.
+      const inRange = store.getBars("EXTDECL", "5m", asked(priceBars).from, Infinity);
+      expect(inRange.length).toBeGreaterThan(0);
+      expect(inRange.every((b) => b.close === 7)).toBe(true);
+    });
+
+    it("asks a plugin that declares all sessions for daily bars without them", async () => {
+      const year = dailySeries("2025-11-28", "2026-12-03");
+      const priceBars = vi.fn(async (req: MarketDataBarsRequest) => year.filter((c) => c.time >= req.from));
+
+      await fresh(svc(sources().sources, () => NOW, [{ name: "plugin:dailydecl", priceBars, sessions: "all" }]), "EXTDAILY", "6M");
+
+      expect(asked(priceBars)).toEqual({ symbol: "EXTDAILY", interval: "1d", from: NOW.getTime() / 1000 - 400 * DAY });
+    });
   });
 });

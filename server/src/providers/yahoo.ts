@@ -260,7 +260,7 @@ export async function quoteFromChart(symbol: string): Promise<Quote> {
 // ---- history ----
 
 export async function history(symbol: string, range: string, interval: string): Promise<Candle[]> {
-  return chart(symbol, `range=${range}&interval=${interval}`);
+  return chart(symbol, `range=${range}&interval=${interval}`, false);
 }
 
 /** Daily bars from `fromSec` (UTC epoch seconds) through today, asked as an
@@ -269,7 +269,7 @@ export async function history(symbol: string, range: string, interval: string): 
 export async function dailyHistory(symbol: string, fromSec: number): Promise<Candle[]> {
   // A day past now, so today's bar is inside the range.
   const period2 = Math.floor(Date.now() / 1000) + 86_400;
-  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=1d`);
+  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=1d`, false);
 }
 
 /** Intraday bars at `interval` ("5m" or "1h") from `fromSec` up to `toSec`
@@ -277,7 +277,11 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
  * is included), asked as an explicit period1/period2 range. Yahoo serves 5m
  * bars for about the last 60 days and 1h bars for about 730. Note Yahoo also
  * appends its latest live point (stamped at the last trade time) even when
- * it falls outside the period; callers keep only the bars in their range. */
+ * it falls outside the period; callers keep only the bars in their range.
+ * Every session Yahoo has is included (#215): `early` from 04:00 ET and `late`
+ * to 20:00, beside `core`. It serves no overnight bars, its extended-hours
+ * volume is 0 on past days, and it leaves small holes before 09:30 and after
+ * about 19:00 (probed 2026-12-07). Its core bars are the same either way. */
 export async function intradayHistory(
   symbol: string,
   interval: "5m" | "1h",
@@ -285,13 +289,14 @@ export async function intradayHistory(
   toSec?: number
 ): Promise<Candle[]> {
   const period2 = toSec ?? Math.floor(Date.now() / 1000) + 86_400;
-  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${Math.floor(period2)}&interval=${interval}`);
+  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${Math.floor(period2)}&interval=${interval}`, true);
 }
 
-async function chart(symbol: string, query: string): Promise<Candle[]> {
+/** `includePrePost` adds the early and late sessions' bars; daily bars are the same either way. */
+async function chart(symbol: string, query: string, includePrePost: boolean): Promise<Candle[]> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     symbol
-  )}?${query}&includePrePost=false`;
+  )}?${query}&includePrePost=${includePrePost}`;
   const json = await yfetch(url);
   const result = json?.chart?.result?.[0];
   if (!result) throw new Error("yahoo: no chart data for " + symbol);

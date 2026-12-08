@@ -117,7 +117,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.2.0'
+      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.3.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("future");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -559,6 +559,20 @@ describe("a Market Data Source", () => {
     expect(marketDataSources.optionChainSources().map((s) => s.name)).toEqual(["plugin:chains", "plugin:all"]);
   });
 
+  it("carries the Market Sessions a Price Bar source declares, core when it declares none (Plugin API 1.3.0, #215)", async () => {
+    const priceBars = async () => [];
+    const { marketDataSources, log, load } = setup({
+      ext: { pkg: manifest("ext"), entry: async () => ({ default: registering({ priceBars, priceBarSessions: "all" }) }) },
+      core: { pkg: manifest("core"), entry: async () => ({ default: registering({ priceBars }) }) },
+    });
+    await load(["ext", "core"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(marketDataSources.priceBarSources().map((s) => [s.name, s.sessions])).toEqual([
+      ["plugin:ext", "all"],
+      ["plugin:core", "core"],
+    ]);
+  });
+
   it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
     const values = new Map<string, string>();
     setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
@@ -581,6 +595,10 @@ describe("a Market Data Source", () => {
     [{ optionChains: {} }, /Market Data Source's "optionChains" must be a function/],
     [{ quotes: "yes" }, /Market Data Source's "quotes" must be a function/],
     [null, /Market Data Source must be an object/],
+    [
+      { priceBars: async () => [], priceBarSessions: "extended" },
+      /Market Data Source's "priceBarSessions" must be "core" or "all"/,
+    ],
   ])("refuses %o with one log line, keeping the plugin's other registrations out", async (source, message) => {
     const entry: ServerPluginEntry = (api) => {
       api.registerAiTool(tool("bad_source_tool"));

@@ -17,6 +17,12 @@
 // it can reach it, and Settings › Plugins shows the answer with a Check button. A Broker's
 // positions may carry the optional `markPrice` (#206). All of these are additive.
 //
+// Plugin API 1.3.0 adds extended-hours Price Bars (#215): a Market Data Source may declare
+// `priceBarSessions: "all"`, and is then asked for every Market Session's 5m and 1h bars with
+// `sessions: "all"` on its MarketDataBarsRequest. A source that doesn't declare it is asked
+// as before and treated as answering `core` only. Both fields are optional, so a plugin built
+// for 1.2.0 loads and behaves unchanged.
+//
 // A plugin is an npm package whose package.json declares
 //   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -27,7 +33,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "1.2.0";
+export declare const PLUGIN_API_VERSION: "1.3.0";
 /** The major a plugin must declare as `openterminal.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -213,6 +219,13 @@ export interface MarketDataQuote {
 export type MarketDataBarInterval = "5m" | "1h" | "1d";
 
 /**
+ * Which Market Sessions' Price Bars a request covers (Plugin API 1.3.0, #215): `core` is
+ * regular hours only (09:30-16:00 ET); `all` is every session the source has bars for (early,
+ * core, late and, where it has them, overnight).
+ */
+export type MarketDataBarSessions = "core" | "all";
+
+/**
  * What the core asks a Market Data Source's `priceBars` for (Plugin API 1.2.0): one symbol's
  * bars at one Bar Interval whose start time is `from` <= time < `to`, in UTC epoch seconds.
  * Without `to` the range runs through now, the still-forming bar included. A 1d bar's time is
@@ -223,6 +236,12 @@ export interface MarketDataBarsRequest {
   interval: MarketDataBarInterval;
   from: number;
   to?: number;
+  /**
+   * Optional (Plugin API 1.3.0, #215): the Market Sessions to answer with. Left out, it is
+   * `core`. Only a source that declares `priceBarSessions: "all"` is ever asked for `all`, and
+   * only for 5m and 1h bars: 1d bars are always `core`.
+   */
+  sessions?: MarketDataBarSessions;
 }
 
 /**
@@ -304,6 +323,15 @@ export interface MarketDataSource {
    * and the built-in sources are asked instead. Only charts ask: bulk features never do.
    */
   priceBars?: (request: MarketDataBarsRequest) => Promise<MarketDataBar[]>;
+  /**
+   * Optional (Plugin API 1.3.0, #215): the Market Sessions `priceBars` can serve. Declare
+   * `"all"` to be asked for every session's 5m and 1h bars (`sessions: "all"`); the answer then
+   * replaces the stored bars of every session in the range asked. Left out, it is `"core"`:
+   * the source is never asked for all sessions, and its answer replaces only the stored `core`
+   * bars, so extended-hours bars another source stored are kept (and any extended-hours bars
+   * in its answer are ignored).
+   */
+  priceBarSessions?: MarketDataBarSessions;
   /**
    * One expiration's option chain for one symbol. Resolve to null for a symbol (or
    * expiration) it can't serve, or throw, or take longer than a few seconds, and the

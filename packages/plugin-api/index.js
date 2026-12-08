@@ -10,7 +10,7 @@
  * for any breaking change to the surface in index.d.ts; the core refuses plugins that
  * declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "1.2.0";
+export const PLUGIN_API_VERSION = "1.3.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);

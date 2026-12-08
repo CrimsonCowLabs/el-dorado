@@ -13,8 +13,9 @@
 //
 // tastytrade allows 100 Candle subscriptions a session (docs/research/tastytrade-api.md); this
 // source holds at most `maxCandles` at once and fails any request beyond them. Its Price Bars
-// are regular trading hours only (`tho=true`), as the built-in sources' are, and 1h bars are
-// aligned to the session (`a=s`), so they start at 9:30 like Yahoo's.
+// are regular trading hours only (`tho=true`), and 1h bars are aligned to the session (`a=s`),
+// so they start at 9:30 like Yahoo's. It doesn't declare `priceBarSessions` (Plugin API 1.3.0,
+// #215), so the core takes it as `core`-only and keeps the extended-hours bars Yahoo stored.
 import { EVENT_FLAGS } from "./dxlink.js";
 import { toStreamerSymbol } from "./quotes.js";
 

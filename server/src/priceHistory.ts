@@ -7,8 +7,8 @@ import * as fred from "./providers/fred.js";
 import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
 import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
-import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
-import { coreHours, etClock, etMinutesSinceMidnight, tradingDayOf } from "@openterminal/market-calendar";
+import type { MarketDataBarSessions, MarketDataBarsRequest } from "@openterminal/plugin-api";
+import { coreHours, etClock, etMinutesSinceMidnight, marketSession, tradingDayOf } from "@openterminal/market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**
@@ -30,7 +30,9 @@ import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } fr
  * of their own: 1D and 5D read 5-minute bars (5D aggregated into 15-minute
  * ones on read) and 1M reads 1-hour bars, refreshed incrementally by range
  * and only ever from a true intraday source. Crypto and VIX still go
- * straight to their providers.
+ * straight to their providers. The intraday series hold every Market Session
+ * a source has (#215): each bar's session is derived from its time on read,
+ * and the intraday windows show `core` only unless all sessions are asked for.
  */
 
 export type Candle = yahoo.Candle;
@@ -62,6 +64,13 @@ export type IntradayInterval = "5m" | "1h";
  * and Stooq serve daily bars only, and refuse.
  */
 export type IntradayRange = { interval: IntradayInterval; from: number; to?: number };
+
+/**
+ * Which Market Sessions an intraday Chart Window shows (#215): `core` (the
+ * default, regular hours) or `all` (every session the stored bars cover).
+ * Daily windows are `core` only whatever is asked.
+ */
+export type Sessions = MarketDataBarSessions;
 
 /** What an equity source can be asked for: a Chart Window, a daily range or an intraday range. */
 export type CandleRequest = ChartWindow | DailyRange | IntradayRange;
@@ -109,8 +118,10 @@ export type PriceHistoryOptions = {
   now?: () => Date;
   /** The switched-on plugins' Price Bar sources (Plugin API 1.2.0, ADR-0011,
    * #194), read on every fetch. They are asked first, before the built-in
-   * providers, and their bars are stored like any other. None by default;
-   * the live service reads the plugin registry. */
+   * providers, and their bars are stored like any other. A source that
+   * declares all sessions (Plugin API 1.3.0, #215) is asked for them; any
+   * other answers `core` only. None by default; the live service reads the
+   * plugin registry. */
   priceBarSources?: () => PriceBarSource[];
 };
 
@@ -129,11 +140,12 @@ export type PriceHistoryService = {
    * Candles for `symbol` over `window`, cached per symbol and window. Throws
    * an error naming each provider's failure when every provider fails and
    * nothing is stored. An empty result is returned as-is; callers decide
-   * whether that's an error.
+   * whether that's an error. An intraday window (1D, 5D, 1M) shows `core`
+   * bars only unless `sessions` is `all` (#215); a daily window ignores it.
    */
-  getHistory(symbol: string, window: ChartWindow): Promise<Candle[]>;
+  getHistory(symbol: string, window: ChartWindow, sessions?: Sessions): Promise<Candle[]>;
   /** getHistory(), plus when the candles were fetched and whether they are stale. */
-  getHistoryWithFreshness(symbol: string, window: ChartWindow): Promise<HistoryResult>;
+  getHistoryWithFreshness(symbol: string, window: ChartWindow, sessions?: Sessions): Promise<HistoryResult>;
   /**
    * Daily candles for `symbol` from `from` (UTC epoch seconds) through today,
    * for readers that need a date range rather than a Chart Window (earnings
@@ -432,6 +444,15 @@ const INTERVAL_SECONDS: Record<IntradayInterval, number> = { "5m": 300, "1h": 36
  * daily bar must never fill an intraday interval. */
 const INTRADAY_PROVIDERS = ["yahoo", "finnhub"] as const;
 
+/** The Market Sessions each intraday source answers with (#215). Yahoo asks
+ * with includePrePost, so it has early and late bars too. Finnhub's extended
+ * hours aren't verified, so it is taken as `core` only: an answer from it
+ * never replaces stored extended-hours bars. */
+const INTRADAY_PROVIDER_SESSIONS: Record<(typeof INTRADAY_PROVIDERS)[number], Sessions> = {
+  yahoo: "all",
+  finnhub: "core",
+};
+
 /** How long a stored intraday series counts as fresh after it was fetched.
  * 5m backs 1D and 5D, which the chart polls every few seconds; 1h backs 1M,
  * which had the ordinary history TTL. */
@@ -467,6 +488,18 @@ function tradingDays(bars: PriceBar[]): PriceBar[][] {
     else byDay.set(day, [b]);
   }
   return [...byDay.values()];
+}
+
+/** Whether a bar starts in the `core` session, by the market calendar (ADR-0012). */
+function isCoreBar(bar: { time: number }): boolean {
+  return marketSession(new Date(bar.time * 1000)).equity === "core";
+}
+
+/** The bars in `sessions`: the `core` ones, or all of them. Filtered before
+ * the bars are grouped into trading days, so a `core` window's days are
+ * exactly what they were before extended-hours bars were stored (#215). */
+function inSessions(bars: PriceBar[], sessions: Sessions): PriceBar[] {
+  return sessions === "all" ? bars : bars.filter(isCoreBar);
 }
 
 /** US equities' days: the latest `n` trading days with bars. */
@@ -597,34 +630,48 @@ export function createPriceHistoryService(
   const priceBarSources = options.priceBarSources ?? (() => []);
 
   /** One fallback attempt per switched-on plugin Price Bar source, each asked
-   * for `request` and named `plugin:<id>` in the health stats. They go at the
-   * front of a chain, ahead of the built-in providers. An answer to a 1d
-   * request that isn't spaced like daily bars counts as that source failing,
-   * so intraday bars are never stored as daily ones (the intraday paths check
-   * the other way round). */
-  function pluginAttempts(request: MarketDataBarsRequest): Array<[string, () => Promise<Candle[]>]> {
-    return priceBarSources().map((source): [string, () => Promise<Candle[]>] => [
-      source.name,
-      async () => {
-        const candles = await priceBarsFromSource(source, request);
-        if (request.interval === "1d" && candles.length >= 2 && !looksDaily(candles)) {
-          throw new Error(`${source.name} returned intraday bars for a 1d range`);
-        }
-        return candles;
-      },
-    ]);
+   * for `request` and named `plugin:<id>` in the health stats, with the
+   * Market Sessions its answer covers. They go at the front of a chain, ahead
+   * of the built-in providers. An answer to a 1d request that isn't spaced
+   * like daily bars counts as that source failing, so intraday bars are never
+   * stored as daily ones (the intraday paths check the other way round).
+   * `sessions` is what an intraday request wants: only a source that declared
+   * all sessions (Plugin API 1.3.0, #215) is asked for `all`; the rest are
+   * asked as before 1.3.0, with no sessions, and answer `core`. */
+  function pluginAttempts(
+    request: MarketDataBarsRequest,
+    sessions: Sessions = "core"
+  ): Array<[string, () => Promise<Candle[]>, Sessions]> {
+    return priceBarSources().map((source): [string, () => Promise<Candle[]>, Sessions] => {
+      const answers: Sessions = sessions === "all" && source.sessions === "all" ? "all" : "core";
+      const asked: MarketDataBarsRequest = answers === "all" ? { ...request, sessions: "all" } : request;
+      return [
+        source.name,
+        async () => {
+          const candles = await priceBarsFromSource(source, asked);
+          if (request.interval === "1d" && candles.length >= 2 && !looksDaily(candles)) {
+            throw new Error(`${source.name} returned intraday bars for a 1d range`);
+          }
+          return candles;
+        },
+        answers,
+      ];
+    });
   }
 
   /** A Chart Window not read from the store (no store attached, crypto, VIX)
    * from the plugins' Price Bar sources: asked for the window's range at its
    * stored Bar Interval and shaped as the store would shape it, with crypto's
-   * 1D and 5D taking every bar rather than equities' trading days. Falls back
-   * to `builtIn` when no plugin serves it, or for a window with no such range. */
+   * 1D and 5D taking every bar rather than equities' trading days, and an
+   * intraday window keeping its bars in `sessions` only (crypto passes `all`).
+   * Falls back to `builtIn` when no plugin serves it, or for a window with no
+   * such range. */
   async function pluginsFirst(
     symbol: string,
     window: ChartWindow,
     builtIn: () => Promise<Candle[]>,
-    lastDays: LastDays = lastTradingDays
+    lastDays: LastDays = lastTradingDays,
+    sessions: Sessions = "core"
   ): Promise<Candle[]> {
     const spec = isIntradayStoreWindow(window) ? INTRADAY_STORE_WINDOWS[window] : undefined;
     const plan: { request: MarketDataBarsRequest; shape: (candles: Candle[]) => PriceBar[] } | null = spec
@@ -635,7 +682,7 @@ export function createPriceHistoryService(
             shape: (candles) => {
               const bars = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from);
               if (looksDaily(bars)) throw new Error(`daily bars for the ${window} window`);
-              return spec.shape(bars, lastDays);
+              return spec.shape(inSessions(bars, sessions), lastDays);
             },
           };
         })()
@@ -652,7 +699,7 @@ export function createPriceHistoryService(
           };
         })()
       : null;
-    const attempts = plan ? pluginAttempts(plan.request) : [];
+    const attempts = plan ? pluginAttempts(plan.request, spec ? sessions : "core") : [];
     if (!plan || attempts.length === 0) return builtIn();
     try {
       return await withFallback(
@@ -907,7 +954,10 @@ export function createPriceHistoryService(
    * failed fetch with bars already stored returns [] and leaves those to be
    * served; with nothing stored it throws. One fetch per series at a time:
    * a request that a fetch in flight already covers shares it, a deeper one
-   * runs after it. */
+   * runs after it. The series holds every Market Session (#215): a source is
+   * asked for all of them when it can serve them, and an answer from one that
+   * serves `core` only replaces only the stored `core` bars in its range,
+   * keeping the extended-hours bars another source stored. */
   function fetchIntradaySeries(
     symbol: string,
     store: PriceBarStore,
@@ -926,25 +976,28 @@ export function createPriceHistoryService(
       const request: IntradayRange =
         plan.to === undefined ? { interval, from: plan.from } : { interval, from: plan.from, to: plan.to };
       let bars: PriceBar[];
+      let answered: Sessions;
       try {
         // The plugins' Price Bar sources first (ADR-0011, #194), then the built-ins.
-        const attempts: Array<[string, () => Promise<Candle[]>]> = [
-          ...pluginAttempts({ symbol, ...request }),
-          ...INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>] => [
+        const attempts: Array<[string, () => Promise<Candle[]>, Sessions]> = [
+          ...pluginAttempts({ symbol, ...request }, "all"),
+          ...INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>, Sessions] => [
             name,
             () => sources[name](symbol, request),
+            INTRADAY_PROVIDER_SESSIONS[name],
           ]),
         ];
-        bars = await withFallback(
-          attempts.map(([name, fetch]): [string, () => Promise<PriceBar[]>] => [
+        ({ bars, answered } = await withFallback(
+          attempts.map(([name, fetch, sessions]): [string, () => Promise<{ bars: PriceBar[]; answered: Sessions }>] => [
             name,
             async () => {
               const inRange = toIntradayBars(await fetch(), interval).filter((b) => b.time >= plan.from && b.time < to);
               if (looksDaily(inRange)) throw new Error(`${name} returned daily bars for a ${interval} range`);
-              return inRange;
+              // A core-only source's extended-hours bars, if it has any, are not taken.
+              return { bars: inSessions(inRange, sessions), answered: sessions };
             },
           ])
-        );
+        ));
       } catch (err) {
         if (store.latestBarTime(symbol, interval) === null) throw err;
         console.warn(
@@ -955,7 +1008,12 @@ export function createPriceHistoryService(
       }
       try {
         // An empty answer replaces nothing: it can't say the stored bars are wrong.
-        if (bars.length > 0) store.replaceBars(symbol, interval, plan.from, to, bars);
+        // A core-only answer says nothing about the other sessions either, so the
+        // stored extended-hours bars in its range stay (#215).
+        if (bars.length > 0) {
+          const kept = answered === "all" ? [] : store.getBars(symbol, interval, plan.from, to).filter((b) => !isCoreBar(b));
+          store.replaceBars(symbol, interval, plan.from, to, [...kept, ...bars].sort((a, b) => a.time - b.time));
+        }
         if (plan.coveredFrom !== null) store.recordCoveredFrom(symbol, interval, plan.coveredFrom);
         if (plan.markFetched) store.recordFetch(symbol, interval, fetchedAt);
         const keepFrom = intradayRetentionStart(interval, now());
@@ -978,12 +1036,13 @@ export function createPriceHistoryService(
 
   /** An intraday Chart Window from its stored series: brought up to date
    * first if it is stale or doesn't reach back to the window's start, then
-   * read from that start and shaped (1D's last trading day, 5D's last five as
-   * 15m bars, 1M's 1h bars as stored). */
+   * read from that start, kept to the bars in `sessions` and shaped (1D's
+   * last trading day, 5D's last five as 15m bars, 1M's 1h bars as stored). */
   async function intradayWindowFromStore(
     symbol: string,
     window: ChartWindow,
-    store: PriceBarStore
+    store: PriceBarStore,
+    sessions: Sessions
   ): Promise<HistoryResult> {
     const spec = INTRADAY_STORE_WINDOWS[window];
     const start = spec.start(now());
@@ -994,10 +1053,14 @@ export function createPriceHistoryService(
     const stored = store.getBars(symbol, spec.interval, start, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
       const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
-      return { candles: spec.shape(stored, lastTradingDays), ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl) };
+      return {
+        candles: spec.shape(inSessions(stored, sessions), lastTradingDays),
+        ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl),
+      };
     }
     // The save failed: shape what was fetched instead.
-    return { candles: spec.shape(fetched.filter((b) => b.time >= start), lastTradingDays), asOf: fetchStartedAt, stale: false };
+    const inWindow = fetched.filter((b) => b.time >= start);
+    return { candles: spec.shape(inSessions(inWindow, sessions), lastTradingDays), asOf: fetchStartedAt, stale: false };
   }
 
   /** How long a window's bars count as fresh after they were fetched: its
@@ -1014,18 +1077,31 @@ export function createPriceHistoryService(
     return { candles: await candles, asOf, stale: false };
   };
 
-  async function getHistoryWithFreshness(rawSymbol: string, window: ChartWindow): Promise<HistoryResult> {
+  async function getHistoryWithFreshness(
+    rawSymbol: string,
+    window: ChartWindow,
+    sessions: Sessions = "core"
+  ): Promise<HistoryResult> {
     const symbol = rawSymbol.toUpperCase();
     const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
     const store = getStore();
-    const value = await cached<HistoryResult | Candle[]>(`history:${symbol}:${window}`, ttl, () => {
+    // Only the intraday windows have bars outside `core`. A `core` window keeps
+    // the cache key it had before #215.
+    const shown: Sessions = isIntradayStoreWindow(window) ? sessions : "core";
+    const key = `history:${symbol}:${window}${shown === "all" ? ":all" : ""}`;
+    const value = await cached<HistoryResult | Candle[]>(key, ttl, () => {
       if (binance.CRYPTO_SYMBOLS.has(symbol)) {
-        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window), aroundTheClock));
+        // Crypto trades around the clock: it has no Market Sessions to keep to.
+        return loadedNow(pluginsFirst(symbol, window, () => sources.binance(symbol, window), aroundTheClock, "all"));
       }
-      if (isVix(symbol)) return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window)));
+      if (isVix(symbol)) {
+        return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window), lastTradingDays, shown));
+      }
       if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
-      if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store);
-      return loadedNow(pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window))));
+      if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store, shown);
+      return loadedNow(
+        pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window)), lastTradingDays, shown)
+      );
     });
     // A value cached (and persisted) before #162 is a bare candle array.
     if (Array.isArray(value)) return { candles: value, asOf: null, stale: false };
@@ -1048,8 +1124,8 @@ export function createPriceHistoryService(
   }
 
   return {
-    async getHistory(symbol, window) {
-      return (await getHistoryWithFreshness(symbol, window)).candles;
+    async getHistory(symbol, window, sessions) {
+      return (await getHistoryWithFreshness(symbol, window, sessions)).candles;
     },
     getHistoryWithFreshness,
     getDailyHistory,

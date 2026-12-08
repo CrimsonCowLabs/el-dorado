@@ -1,4 +1,4 @@
-// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, #193). A plugin's server entry
+// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, #193; Price Bar sessions 1.3.0, #215). A plugin's server entry
 // registers one source naming the data kinds it serves; while the plugin is switched on, the
 // core asks it first for those kinds and the built-in sources are the fallback.
 //
@@ -10,6 +10,7 @@
 import {
   MARKET_DATA_KINDS,
   type MarketDataKind,
+  type MarketDataBarSessions,
   type MarketDataBarsRequest,
   type MarketDataOptionChainRequest,
   type MarketDataOptionContract,
@@ -47,6 +48,8 @@ export interface PriceBarSource {
   /** Its name in the provider health stats: `plugin:<id>`. */
   name: string;
   priceBars: PriceBarFetcher;
+  /** The Market Sessions it declared its bars cover (Plugin API 1.3.0, #215); left out, `core`. */
+  sessions?: MarketDataBarSessions;
 }
 
 /** A switched-on source that serves option chains. */
@@ -130,7 +133,15 @@ export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
     },
     priceBarSources() {
       return serving("priceBars", getMarketDataSourceOrder("priceBars")).flatMap(({ pluginId, enabled, source }) =>
-        source.priceBars && enabled() ? [{ name: marketDataSourceName(pluginId), priceBars: source.priceBars }] : []
+        source.priceBars && enabled()
+          ? [
+              {
+                name: marketDataSourceName(pluginId),
+                priceBars: source.priceBars,
+                sessions: source.priceBarSessions ?? "core",
+              },
+            ]
+          : []
       );
     },
     optionChainSources() {
@@ -174,11 +185,17 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   for (const kind of kinds) {
     if (typeof fields[kind] !== "function") throw new Error(`its Market Data Source's "${kind}" must be a function`);
   }
+  // Plugin API 1.3.0 (#215): the Market Sessions its Price Bars cover, `core` when left out.
+  const sessions = fields.priceBarSessions;
+  if (sessions !== undefined && sessions !== "core" && sessions !== "all") {
+    throw new Error(`its Market Data Source's "priceBarSessions" must be "core" or "all"`);
+  }
   // A copy with each function bound to the plugin's object, so a kind added to that object
   // later never reaches the core unchecked, and a class's methods keep their `this`.
-  return Object.fromEntries(
-    kinds.map((kind) => [kind, (fields[kind] as (...args: unknown[]) => unknown).bind(source)])
-  ) as MarketDataSource;
+  return {
+    ...Object.fromEntries(kinds.map((kind) => [kind, (fields[kind] as (...args: unknown[]) => unknown).bind(source)])),
+    ...(sessions === undefined ? {} : { priceBarSessions: sessions }),
+  } as MarketDataSource;
 }
 
 /** How long the core waits for one source's quotes before asking the next source instead. */

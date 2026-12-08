@@ -316,8 +316,17 @@ export const HISTORY_STALE_HEADER = "X-Data-Stale";
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const rangeKey = String(req.query.range ?? "6M");
+  // Which Market Sessions an intraday window shows (#215): `core` (regular
+  // hours) by default, so every Chart Window reads as it did before, or `all`.
+  const sessions = String(req.query.sessions ?? "core");
+  if (sessions !== "core" && sessions !== "all") {
+    return res.status(400).json({ error: 'sessions must be "core" or "all"' });
+  }
   try {
-    const { candles: data, asOf, stale } = await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
+    const { candles: data, asOf, stale } =
+      sessions === "all"
+        ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, "all")
+        : await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
     if (!Array.isArray(data) || data.length === 0) throw new Error("empty history from all providers");
     // Freshness travels in headers so the body stays the bare candle array
     // every existing caller reads (issue #162, ADR-0009).

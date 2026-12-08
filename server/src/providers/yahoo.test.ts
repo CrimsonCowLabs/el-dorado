@@ -72,6 +72,8 @@ describe("yahoo dailyHistory", () => {
     expect(Number(url.searchParams.get("period2"))).toBeGreaterThan(Date.now() / 1000);
     expect(url.searchParams.get("interval")).toBe("1d");
     expect(url.searchParams.has("range")).toBe(false);
+    // Daily bars stay regular hours only (#215).
+    expect(url.searchParams.get("includePrePost")).toBe("false");
     expect(candles).toEqual([{ time: 1700000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }]);
   });
 });
@@ -101,6 +103,15 @@ describe("yahoo intradayHistory", () => {
     expect(url.searchParams.get("period2")).toBe("1699600000");
     expect(url.searchParams.get("interval")).toBe("5m");
     expect(url.searchParams.has("range")).toBe(false);
+  });
+
+  it("asks for the early and late sessions' bars too (#215)", async () => {
+    const fetchMock = mockChart();
+
+    await intradayHistory("AAPL", "1h", 1699500000);
+
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.searchParams.getAll("includePrePost")).toEqual(["true"]);
   });
 
   it("runs an open-ended period past now, so the forming bar is inside it", async () => {

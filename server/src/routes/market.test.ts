@@ -419,6 +419,50 @@ describe("GET /history/:symbol freshness headers", () => {
   });
 });
 
+describe("GET /history/:symbol sessions (#215)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const candle = { time: 1, open: 1, high: 1, low: 1, close: 1, volume: 0 };
+  const ask = async (query: Record<string, string>) => {
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "ext" }, query } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it("asks for every session's bars with sessions=all", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [candle], asOf: 0, stale: false });
+
+    const res = await ask({ range: "1D", sessions: "all" });
+
+    expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("EXT", "1D", "all");
+    expect(res.json).toHaveBeenCalledWith([candle]);
+  });
+
+  it("asks for core bars, as before, with sessions=core or none", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [candle], asOf: 0, stale: false });
+
+    await ask({ range: "1D", sessions: "core" });
+    await ask({ range: "1D" });
+
+    expect(vi.mocked(priceHistory.getHistoryWithFreshness).mock.calls).toEqual([
+      ["EXT", "1D"],
+      ["EXT", "1D"],
+    ]);
+  });
+
+  it("refuses any other sessions value", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness");
+
+    const res = await ask({ range: "1D", sessions: "extended" });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: 'sessions must be "core" or "all"' });
+    expect(priceHistory.getHistoryWithFreshness).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /history/:symbol cache TTL", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
