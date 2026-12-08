@@ -360,7 +360,7 @@ const MIN_CORE_HOURLY_BARS_PER_DAY = 6;
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
   if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
-  if (window === "1M") {
+  if (INTRADAY_STORE_WINDOWS[window]?.interval === "1h") {
     return from - dailyWarmupDays(Math.ceil(warmup / MIN_CORE_HOURLY_BARS_PER_DAY)) * DAY_SECONDS;
   }
   return null;
@@ -417,6 +417,13 @@ export function sliceWithWarmup<T extends { time: number }>(
   const first = bars.findIndex((b) => b.time >= windowFrom);
   if (first === -1) return { candles: [], windowStart: null };
   return { candles: bars.slice(Math.max(0, first - Math.max(0, warmup))), windowStart: bars[first].time };
+}
+
+/** A result read from before its window's start, cut with sliceWithWarmup
+ * and marked with the window's first bar, if it has one. */
+function cutToWarmup(result: HistoryResult, windowFrom: number, warmup: number): HistoryResult {
+  const { candles, windowStart } = sliceWithWarmup(result.candles, windowFrom, warmup);
+  return { ...result, candles, ...(windowStart !== null && { windowStart }) };
 }
 
 /** Start (UTC midnight, epoch seconds) of the week or month a daily bar falls
@@ -971,9 +978,7 @@ export function createPriceHistoryService(
     if (readFrom !== null) {
       // Read far enough back to hold the warmup bars, shape them, then cut to
       // them (#224; 5Y's weekly ones #225).
-      const result = await dailyFromStore(symbol, readFrom, store, backfill, shape);
-      const { candles, windowStart } = sliceWithWarmup(result.candles, from, warmup);
-      return { ...result, candles, ...(windowStart !== null && { windowStart }) };
+      return cutToWarmup(await dailyFromStore(symbol, readFrom, store, backfill, shape), from, warmup);
     }
     return dailyFromStore(symbol, from, store, backfill, shape);
   }
@@ -1153,9 +1158,7 @@ export function createPriceHistoryService(
       : [];
     const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => {
       const candles = spec.shape(inSessions(bars, sessions), lastTradingDays);
-      if (readFrom === null) return { candles, ...freshness };
-      const sliced = sliceWithWarmup(candles, start, warmup);
-      return { candles: sliced.candles, ...freshness, ...(sliced.windowStart !== null && { windowStart: sliced.windowStart }) };
+      return readFrom === null ? { candles, ...freshness } : cutToWarmup({ candles, ...freshness }, start, warmup);
     };
     const stored = store.getBars(symbol, spec.interval, from, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
