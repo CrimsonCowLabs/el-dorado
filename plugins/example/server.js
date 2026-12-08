@@ -13,8 +13,8 @@
 //     purged on 401/403, every failure classified into one reason for the widget, and a
 //     Deprecation response header surfaced as a notice. Its hosted-API client declares the
 //     statusPath "/status" (Plugin API 1.1.0, #180), so the Plugins page shows its status.
-//   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" in Settings ›
-//     Plugins. The tool and the route use it whenever the caller doesn't ask for a topic. It
+//   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" on the
+//     Plugins page. The tool and the route use it whenever the caller doesn't ask for a topic. It
 //     is read with getSetting on every call, so changing it applies with no restart.
 //   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, #193, #194): quotes, Price Bars
 //     and option chains (with greeks) for the made-up

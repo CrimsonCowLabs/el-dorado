@@ -21,7 +21,7 @@ export type SettingSource = "env" | "stored" | "default";
 
 /** Where the UI offers a Setting (ADR-0010, "What the UI can change"): `setup` is the
  * Setup Wizard and the main Settings section, `advanced` is Settings › Advanced, and
- * `plugins` is Settings › Plugins. Env-only settings aren't Settings, so have no tier. */
+ * `plugins` is the Plugins page. Env-only settings aren't Settings, so have no tier. */
 export type SettingTier = "setup" | "advanced" | "plugins";
 
 export interface SettingDefinition {
@@ -249,7 +249,7 @@ export function setStoredPluginSetting(pluginId: string, key: string, value: str
 }
 
 // The order of Market Data Sources (ADR-0011, #195): for each data kind, the Plugin ids whose
-// sources the user put first in Settings › Plugins, stored as a JSON array under
+// sources the user put first on the Plugins page, stored as a JSON array under
 // `marketData.<kind>.order` in the same `settings` table. It is stored only (no env var), and
 // with none stored the `plugins` config order applies. Read on every call and never cached.
 
@@ -283,7 +283,7 @@ export function setMarketDataSourceOrder(kind: string, ids: readonly string[] | 
 // Trade Grants (ADR-0011, #203): whether the user lets a Plugin that declared it trades place,
 // replace and cancel orders through the core, stored as `plugin.<id>.tradeGrant` ("true" or
 // "false") in the same `settings` table. Off unless stored as on: there is deliberately no env
-// var and no default from the plugins config, so only the user, in Settings › Plugins, grants
+// var and no default from the plugins config, so only the user, on the Plugins page, grants
 // one. The capital G keeps it apart from a Plugin's own Settings, whose keys are lower-case.
 // Read on every call and never cached, so a revoked grant stops the Plugin's very next call.
 

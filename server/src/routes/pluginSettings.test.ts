@@ -11,7 +11,7 @@ import { definePluginSetting } from "../plugins/settings.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
-// Settings › Plugins' API (ADR-0010, #176), over real HTTP with the real requireApiKey. As in
+// the Plugins page's API (ADR-0010, #176), over real HTTP with the real requireApiKey. As in
 // settings.test.ts, auth.ts and db.ts read API_KEY and DATA_DIR at import time, so the
 // modules under test are imported only once both are set.
 
@@ -349,7 +349,7 @@ describe("switching the example plugin off in Settings, with no restart", () => 
 });
 
 // The acceptance test for #177: the real example plugin's "Proverb topic" Setting shows under
-// it in Settings › Plugins, and changing it changes what the plugin does, with no restart; an
+// it on the Plugins page, and changing it changes what the plugin does, with no restart; an
 // env var overrides it and shows as set by environment.
 describe("the example plugin's Proverb topic Setting", () => {
   it("is listed under the plugin, and saving it changes the proverb tool's topic with no restart", async () => {
@@ -389,7 +389,7 @@ describe("the example plugin's Proverb topic Setting", () => {
   });
 });
 
-// The order of Market Data Sources (ADR-0011, #195): Settings › Plugins lists, for each data
+// The order of Market Data Sources (ADR-0011, #195): the Plugins page lists, for each data
 // kind, the sources that serve it, and saves the order the user sets as a stored Setting the
 // registry reads on the next request.
 describe("/api/settings/plugins/market-data-sources", () => {

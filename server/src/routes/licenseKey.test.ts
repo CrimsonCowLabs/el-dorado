@@ -13,7 +13,7 @@ import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js"
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
 // The acceptance tests for #179 (ADR-0010, "The License Key becomes a UI setting, one per
-// account"): the License Key saved in Settings › Plugins through PUT /api/settings is what the
+// account"): the License Key saved on the Plugins page through PUT /api/settings is what the
 // real example plugin's proxied hosted-API call sends next, with no restart; the env var still
 // wins; the raw key never comes back in a response or lands in the Audit Log; and clearing it
 // leaves the plugin's premium route failing the ADR-0008 way while its free AI tool still works.

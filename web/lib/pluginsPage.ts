@@ -41,6 +41,20 @@ export type PluginsPageItem =
   | { kind: "unknown"; id: string }
   | { kind: "none" };
 
+/** The id of the item shown, the one its URL names, or undefined for none or an unknown one. */
+export function pluginsPageItemIdOf(item: PluginsPageItem | undefined): string | undefined {
+  switch (item?.kind) {
+    case "plugin":
+      return item.plugin.id;
+    case "license-key":
+      return LICENSE_KEY_ITEM;
+    case "market-data":
+      return MARKET_DATA_ITEM;
+    default:
+      return undefined;
+  }
+}
+
 /** Whether the License Key is listed: when a Plugin is installed (one may be paid), or a key is
  * already set and might want clearing. Unchanged from Settings › Plugins (#179). */
 export function showsLicenseKey(plugins: PluginView[], licenseKey: SettingView | undefined): boolean {

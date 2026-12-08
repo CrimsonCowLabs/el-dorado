@@ -144,7 +144,7 @@ app.use("/api/images", requireApiKey, imagesRouter);
 // Loaded before listen() so the first chat request already sees every plugin tool. With no
 // plugins configured this registers and mounts nothing; a bad plugin is skipped with one
 // log line instead of stopping the server. Every listed plugin is loaded, and each request
-// is gated on its plugin.<id>.enabled Setting (ADR-0010, #176): Settings › Plugins switches
+// is gated on its plugin.<id>.enabled Setting (ADR-0010, #176): the Plugins page switches
 // one off or on at /api/settings/plugins, with no restart.
 const plugins = await loadConfiguredServerPlugins();
 mountPluginRoutes(app, plugins.router);

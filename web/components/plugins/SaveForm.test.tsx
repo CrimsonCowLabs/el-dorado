@@ -31,6 +31,12 @@ describe("SaveForm", () => {
     expect(render({ saveSucceeded: true, dirty: true })).not.toContain("Settings saved");
   });
 
+  it("shows the item's own hint in place of the default one", () => {
+    const html = render({ hint: "The order applies from the next request." });
+    expect(html).toContain("The order applies from the next request.");
+    expect(html).not.toContain("set by environment");
+  });
+
   it("shows a failed save's error", () => {
     const html = render({ saveError: new Error("Couldn't reach the server"), dirty: true });
     expect(html).toContain("Couldn&#x27;t reach the server");

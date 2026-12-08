@@ -12,16 +12,16 @@
 // and its AI tools are left out of the tool list, so switching it needs no restart.
 //
 // Plugin API 1.1.0 (#177) adds registerSetting/getSetting: a plugin declares its own Settings
-// while its entry runs (see settings.ts), and Settings › Plugins draws and saves them. It also
-// lets a hosted-API client declare a statusPath (#180), which Settings › Plugins shows and checks.
+// while its entry runs (see settings.ts), and the Plugins page draws and saves them. It also
+// lets a hosted-API client declare a statusPath (#180), which the Plugins page shows and checks.
 //
 // Plugin API 1.2.0 (ADR-0011, #193) adds registerMarketDataSource: a plugin's source goes into the
 // Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on. It
 // also adds registerBroker (#196): a plugin's Broker goes into the Broker registry (brokers.ts),
 // reachable only while the plugin is on. And it adds declareTrading (#203): a plugin that trades
 // gets a trading API (trading.ts) that reaches Brokers only through the core order path, and
-// only while the plugin is on and holds a Trade Grant, which Settings › Plugins offers it. And it
-// adds registerConnectionCheck (#204): Settings › Plugins shows the check's last answer and runs
+// only while the plugin is on and holds a Trade Grant, which the Plugins page offers it. And it
+// adds registerConnectionCheck (#204): the Plugins page shows the check's last answer and runs
 // it again on Check (see connectionChecks.ts).
 import { Router, type RequestHandler } from "express";
 import {
@@ -71,13 +71,13 @@ export interface LoadedPlugin {
   /** The Plugin Settings its server entry declared (Plugin API 1.1.0, #177), in order. */
   settings: PluginSetting[];
   /** Where its hosted API answers whether the License Key covers it, when its server entry
-   * declared a `statusPath` (Plugin API 1.1.0, #180); Settings › Plugins shows and checks it. */
+   * declared a `statusPath` (Plugin API 1.1.0, #180); the Plugins page shows and checks it. */
   statusProbe?: StatusProbe;
-  /** Whether its server entry declared that it trades (Plugin API 1.2.0, #203), so Settings ›
-   * Plugins offers it a Trade Grant. */
+  /** Whether its server entry declared that it trades (Plugin API 1.2.0, #203), so the
+   * Plugins page offers it a Trade Grant. */
   trades: boolean;
   /** Its connection check, when its server entry registered one (Plugin API 1.2.0, #204);
-   * Settings › Plugins shows its last answer and runs it on Check. */
+   * The Plugins page shows its last answer and runs it on Check. */
   connectionCheck?: PluginConnectionCheck;
 }
 
@@ -127,7 +127,7 @@ async function runEntry(mod: unknown, id: string, trading: { state: TradingPlugi
     // ADR-0008/#146: the real cache-and-purge-and-classify client, scoped to this plugin's
     // own id so a 401/403 from one plugin's hosted API never purges another plugin's cache.
     // Plugin API 1.1.0 (#180) adds an optional statusPath, declared while the entry runs like a
-    // Setting, so Settings › Plugins knows from start-up which plugins have a status.
+    // Setting, so the Plugins page knows from start-up which plugins have a status.
     hostedApiClient(baseUrl: string, options?: HostedApiClientOptions) {
       if (options?.statusPath !== undefined) {
         const { statusPath } = options;
@@ -174,7 +174,7 @@ async function runEntry(mod: unknown, id: string, trading: { state: TradingPlugi
       staged.trades = true;
       return createPluginTradingApi(trading.state, trading.brokers);
     },
-    // Plugin API 1.2.0 (#204): declared while the entry runs; run only from Settings › Plugins.
+    // Plugin API 1.2.0 (#204): declared while the entry runs; run only from the Plugins page.
     registerConnectionCheck(check: PluginConnectionCheck) {
       if (!loading) throw new Error("registerConnectionCheck must be called while the plugin loads, before its entry returns");
       if (typeof check !== "function") throw new Error("a connection check must be a function () => Promise<{ ok, message }>");

@@ -3,7 +3,7 @@ import type { MarketDataSource } from "@openterminal/plugin-api";
 import { setMarketDataSourceOrder, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createMarketDataSourceRegistry, optionChainFromSources } from "./marketDataSources.js";
 
-// The order of Market Data Sources set in Settings › Plugins (ADR-0011, #195): a stored Setting
+// The order of Market Data Sources set on the Plugins page (ADR-0011, #195): a stored Setting
 // per data kind, read by the registry on every call, with the `plugins` config order (the order
 // sources were registered in) as the default.
 

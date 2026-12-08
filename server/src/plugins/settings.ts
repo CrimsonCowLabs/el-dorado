@@ -1,7 +1,7 @@
 // Plugin Settings (Plugin API 1.1.0, ADR-0010, #177): the Settings a Plugin's server entry
 // declares with `registerSetting` and reads with `getSetting`. This module checks a
 // declaration and resolves a value; config.ts does the storage and the env > stored >
-// default order, and routes/pluginSettings.ts serves them to Settings › Plugins, which draws
+// default order, and routes/pluginSettings.ts serves them to the Plugins page, which draws
 // each declared field itself (a Plugin can't supply its own settings UI).
 import type { PluginSettingType } from "@openterminal/plugin-api";
 import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";

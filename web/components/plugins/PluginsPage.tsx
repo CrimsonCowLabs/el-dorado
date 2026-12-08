@@ -36,9 +36,9 @@ import {
   pluginsPageHref,
   pluginsPageList,
   pluginSwitchUpdate,
+  pluginsPageItemIdOf,
   resolvePluginsPageItem,
   tradeGrantUpdate,
-  type PluginsPageItem,
 } from "../../lib/pluginsPage";
 import {
   buildSettingsUpdate,
@@ -48,14 +48,8 @@ import {
   type SettingsResponse,
 } from "../../lib/settingsForm";
 
-/** The id the list highlights for the item shown. */
-function currentItemId(item: PluginsPageItem | undefined): string | undefined {
-  if (!item) return undefined;
-  if (item.kind === "plugin") return item.plugin.id;
-  if (item.kind === "license-key") return LICENSE_KEY_ITEM;
-  if (item.kind === "market-data") return MARKET_DATA_ITEM;
-  return undefined;
-}
+/** The narrow screen's list, at /settings/plugins, as somewhere a link goes. */
+const LIST_ITEM = "";
 
 /**
  * The Plugins page (#252), at /settings/plugins/[id]: a list of the License Key, the Market Data
@@ -96,10 +90,14 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   // The TopBar's AI indicator comes from /api/status.
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ["status"] });
 
-  // A Plugin's switch or Trade Grant, applied at once.
+  // A Plugin's switch or Trade Grant, applied at once. A switch changes which Market Data
+  // Sources are on, so their list is asked for again.
   const switchPlugin = useMutation({
     mutationFn: ({ update }: { id: string; update: PluginsUpdate }) => putPlugins(update),
-    onSuccess: refreshStatus,
+    onSuccess: () => {
+      void refreshStatus();
+      void queryClient.invalidateQueries({ queryKey: MARKET_DATA_SOURCES_QUERY_KEY });
+    },
   });
   const savePluginSettings = useMutation({
     mutationFn: ({ update }: { id: string; update: PluginsUpdate }) => putPlugins(update),
@@ -149,7 +147,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   const anyDirty = licenseKeyDirty || marketDataDirty || (plugins.data?.plugins.some(pluginDirty) ?? false);
 
   // Each item opens with no leftover save confirmation, error or Check error.
-  const currentId = currentItemId(item);
+  const currentId = pluginsPageItemIdOf(item);
   const resets = [switchPlugin.reset, savePluginSettings.reset, saveLicenseKey.reset, saveMarketData.reset, check.reset];
   useEffect(() => {
     for (const reset of resets) reset();
@@ -167,19 +165,23 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [anyDirty]);
 
-  const discardDrafts = () => {
-    setLicenseKeyDraft(undefined);
-    setPluginSettingsDraft({});
-    setMarketDataDraft({});
+  /** Drops the unsaved edits of the item shown, or with `all`, of every item. */
+  const discardDrafts = (all: boolean) => {
+    if (all || item?.kind === "license-key") setLicenseKeyDraft(undefined);
+    if (all || item?.kind === "market-data") setMarketDataDraft({});
+    if (all) setPluginSettingsDraft({});
+    else if (item?.kind === "plugin") setPluginSettingsDraft((d) => ({ ...d, [item.plugin.id]: {} }));
   };
-  /** A link to another item, or out of the page, asks first with unsaved edits, and drops them if the user goes. */
+  /** A link to another item (or LIST_ITEM) asks first with unsaved edits in the item shown, and a
+   * link out of the page (`toItemId` undefined) with unsaved edits in any item; going on drops them. */
   const guardLeaving = (e: MouseEvent<HTMLAnchorElement>, toItemId?: string) => {
     if (toItemId !== undefined && toItemId === currentId) return;
-    if (!confirmLeaving(toItemId === undefined ? anyDirty : !!itemDirty, (q) => window.confirm(q))) {
+    const leavingPage = toItemId === undefined;
+    if (!confirmLeaving(leavingPage ? anyDirty : !!itemDirty, (q) => window.confirm(q))) {
       e.preventDefault();
       return;
     }
-    discardDrafts();
+    discardDrafts(leavingPage);
   };
 
   const onSwitch = (plugin: PluginView, on: boolean) => {
@@ -226,7 +228,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
             onCheck={() => check.mutate(plugin.id)}
             checking={check.isPending && check.variables === plugin.id}
             dirty={pluginDirty(plugin)}
-            saving={savePluginSettings.isPending}
+            saving={savePluginSettings.isPending && savePluginSettings.variables?.id === plugin.id}
             saveSucceeded={savePluginSettings.isSuccess && savePluginSettings.variables?.id === plugin.id}
             saveError={savePluginSettings.variables?.id === plugin.id ? savePluginSettings.error : null}
             onSave={() =>
@@ -270,6 +272,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
         return (
           <SaveForm
             label="Market Data Sources"
+            hint="The order applies from the next request."
             dirty={marketDataDirty}
             saving={saveMarketData.isPending}
             saveSucceeded={saveMarketData.isSuccess}
@@ -321,7 +324,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
           <Link
             href={pluginsPageHref()}
             className="min-[720px]:hidden block pb-3 dim hover:text-[var(--amber)]"
-            onClick={(e) => guardLeaving(e, "")}
+            onClick={(e) => guardLeaving(e, LIST_ITEM)}
           >
             ← Plugins
           </Link>

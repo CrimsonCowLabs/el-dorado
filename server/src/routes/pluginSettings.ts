@@ -1,4 +1,4 @@
-// Settings › Plugins (ADR-0010, "Plugins: compiled in, switched on or off at runtime", #176):
+// The Plugins page (ADR-0010, "Plugins: compiled in, switched on or off at runtime", #176):
 // list the installed Plugins and switch each one on or off.
 //
 //   GET /api/settings/plugins  -> { plugins: PluginView[] }
@@ -74,7 +74,7 @@ interface PluginSettingViewBase {
   editable: boolean;
 }
 
-/** One of a Plugin's own Settings as Settings › Plugins draws it. A secret never carries its value. */
+/** One of a Plugin's own Settings as the Plugins page draws it. A secret never carries its value. */
 export type PluginSettingView =
   | (PluginSettingViewBase & { type: "text"; value: string | null })
   | (PluginSettingViewBase & { type: "select"; options: Array<{ value: string; label: string }>; value: string | null })
@@ -196,7 +196,7 @@ function parseChanges(
   return { changes };
 }
 
-/** One data kind's Market Data Sources as Settings › Plugins lists them (#195). */
+/** One data kind's Market Data Sources as the Plugins page lists them (#195). */
 export interface MarketDataKindView {
   kind: MarketDataKind;
   /** `stored` when an order was saved for the kind, `default` for the plugins config order. */
@@ -308,7 +308,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
   return router;
 }
 
-/** Mounts Settings › Plugins' API at /api/settings/plugins behind the X-Api-Key check, for
+/** Mounts the Plugins page's API at /api/settings/plugins behind the X-Api-Key check, for
  * the Plugins the server loaded and the Market Data Sources they registered. With none, it
  * lists none. */
 export function mountPluginSettingsRoutes(

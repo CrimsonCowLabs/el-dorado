@@ -7,7 +7,7 @@
 //
 // Every tier is served here (ADR-0010, "What the UI can change"): the setup tier (the main
 // section and the Setup Wizard), the advanced tier (Settings › Advanced, #173) and the plugins
-// tier, whose one core Setting is the License Key shown in Settings › Plugins (#179). Each
+// tier, whose one core Setting is the License Key shown on the Plugins page (#179). Each
 // Setting reports its tier, and the UI picks the section that shows it by that tier (the Setup
 // Wizard shows only the setup tier's fields). Switching a Plugin on or off and a Plugin's own
 // Settings have their own API (routes/pluginSettings.ts, #176/#177), because they're named

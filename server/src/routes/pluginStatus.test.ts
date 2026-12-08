@@ -14,7 +14,7 @@ import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js"
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
 // The acceptance tests for #180 (ADR-0010, Plugin API 1.1.0, "Status path"): the real example
-// plugin declares a statusPath on its hosted-API client, and Settings › Plugins reports what the
+// plugin declares a statusPath on its hosted-API client, and the Plugins page reports what the
 // hosted API said, from proxied calls as they happen and from the Check button.
 //
 // auth.ts, db.ts and the example plugin read their env at import time, and the hosted-API
@@ -131,7 +131,7 @@ const check = async (id = "example") => {
   return { ...res, pluginStatus: res.body?.plugins ? pluginIn(res.body, id)?.status : undefined };
 };
 
-describe("a paid plugin's status in Settings › Plugins", () => {
+describe("a paid plugin's status on the Plugins page", () => {
   it("is not checked yet until a call reaches its hosted API", async () => {
     await saveLicenseKey(DEMO_HOSTED_TOKEN);
     expect(await statusOf()).toBe("not-checked");

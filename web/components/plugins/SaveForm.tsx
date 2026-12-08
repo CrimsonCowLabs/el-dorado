@@ -13,7 +13,11 @@ type Props = {
   saveSucceeded: boolean;
   saveError: Error | null;
   onSave: () => void;
+  /** The status line's hint while nothing else shows; by default, the Settings modal's. */
+  hint?: string;
 };
+
+const DEFAULT_HINT = "Changes apply to the next request. Settings set by environment can only be changed there.";
 
 /**
  * One item's fields on the Plugins page (#252) with its own Save: a Plugin's Settings, the
@@ -21,7 +25,7 @@ type Props = {
  * Settings modal's footer shows it: a failed save's error, else "✓ Settings saved" (#244) until
  * the next edit, else the hint.
  */
-export default function SaveForm({ label, children, dirty, saving, saveSucceeded, saveError, onSave }: Props) {
+export default function SaveForm({ label, children, dirty, saving, saveSucceeded, saveError, onSave, hint = DEFAULT_HINT }: Props) {
   const saved = saveSucceeded && !dirty;
   return (
     <form
@@ -42,7 +46,7 @@ export default function SaveForm({ label, children, dirty, saving, saveSucceeded
               ✓ Settings saved
             </span>
           ) : (
-            "Changes apply to the next request. Settings set by environment can only be changed there."
+            hint
           )}
         </span>
         <button type="submit" className="term-btn amber" disabled={!dirty || saving}>

@@ -702,8 +702,8 @@ export type PluginOpenOrdersResult =
  * user's own orders do (the Trading Switch, the Broker's availability and limits, an Order
  * Preview and its Client Order ID, a retried send), and every order event is an Audit Log Entry
  * naming the plugin's id as its cause. Every call is checked first against whether the plugin
- * is switched on and holds a Trade Grant, read fresh each time, so a grant revoked in Settings ›
- * Plugins takes effect on the very next call. A refusal resolves; it never throws.
+ * is switched on and holds a Trade Grant, read fresh each time, so a grant revoked on the
+ * Plugins page takes effect on the very next call. A refusal resolves; it never throws.
  */
 export interface PluginTradingApi {
   /** The Linked Portfolios there are to trade against. */
@@ -778,8 +778,8 @@ export interface ServerPluginApi {
   /**
    * Declares that this plugin trades (Plugin API 1.2.0, ADR-0011, #203) and returns its trading
    * API (see `PluginTradingApi`). Call it while the entry runs; keep the API and use it at any
-   * time after. Declaring is what puts a Trade Grant switch beside the plugin in Settings ›
-   * Plugins; the grant is off until the user turns it on, and is separate from switching the
+   * time after. Declaring is what puts a Trade Grant switch beside the plugin on the
+   * Plugins page; the grant is off until the user turns it on, and is separate from switching the
    * plugin on. Until then every trading call is refused with `no_trade_grant`. At most once per
    * plugin.
    */

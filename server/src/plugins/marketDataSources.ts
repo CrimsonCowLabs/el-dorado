@@ -6,7 +6,7 @@
 // Quotes (#193), Price Bars and option chains (#194) are routed. A later kind adds a key to
 // MARKET_DATA_KINDS, an optional function to MarketDataSource and a `<kind>Sources()` here;
 // nothing a plugin already does changes. Sources are kept in registration order, which is the
-// `plugins` config order. The order the user sets in Settings › Plugins (#195), a stored
+// `plugins` config order. The order the user sets on the Plugins page (#195), a stored
 // Setting per kind, is read on every call and puts the sources it names first, in its order.
 import {
   MARKET_DATA_BAR_SESSIONS,
@@ -61,7 +61,7 @@ export interface OptionChainSource {
   optionChains: OptionChainFetcher;
 }
 
-/** One kind's sources as Settings › Plugins lists them (#195). */
+/** One kind's sources as the Plugins page lists them (#195). */
 export interface MarketDataKindSources {
   /** `stored` when the user saved an order for the kind, else `default` (the plugins config order). */
   order: "stored" | "default";
@@ -395,7 +395,7 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
  * times out, answers null, answers a different expiration than the one asked for, or a chain
  * with no contract that has a finite strike, is skipped. An answer is reused for
  * OPTION_CHAIN_SOURCE_TTL_MS under a key naming the sources asked, in order, so a chain cached
- * before a plugin was switched off, or before the sources were reordered in Settings › Plugins
+ * before a plugin was switched off, or before the sources were reordered on the Plugins page
  * (#195), is never served; while they stay the same the cached chain is served before any
  * source is asked, so a source that keeps failing doesn't hold it up. The rows' greeks are
  * passed through as given; the caller works out any missing delta.

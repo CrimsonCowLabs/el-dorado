@@ -4,6 +4,7 @@ import {
   pluginStatusDot,
   pluginsPageHref,
   pluginsPageItemId,
+  pluginsPageItemIdOf,
   pluginsPageList,
   pluginSwitchUpdate,
   resolvePluginsPageItem,
@@ -84,6 +85,17 @@ describe("resolvePluginsPageItem", () => {
 
   it("opens on nothing with no Plugins installed", () => {
     expect(resolvePluginsPageItem(undefined, [], undefined)).toEqual({ kind: "none" });
+  });
+});
+
+describe("pluginsPageItemIdOf", () => {
+  it("names the item shown, for the list to mark, and none for no item or an unknown one", () => {
+    expect(pluginsPageItemIdOf({ kind: "plugin", plugin: plugin("tastytrade") })).toBe("tastytrade");
+    expect(pluginsPageItemIdOf({ kind: "license-key" })).toBe("license-key");
+    expect(pluginsPageItemIdOf({ kind: "market-data" })).toBe("market-data");
+    expect(pluginsPageItemIdOf({ kind: "unknown", id: "nope" })).toBeUndefined();
+    expect(pluginsPageItemIdOf({ kind: "none" })).toBeUndefined();
+    expect(pluginsPageItemIdOf(undefined)).toBeUndefined();
   });
 });
 

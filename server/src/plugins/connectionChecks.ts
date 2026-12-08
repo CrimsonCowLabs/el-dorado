@@ -1,6 +1,6 @@
 // Plugin connection checks (Plugin API 1.2.0, #204): a plugin that talks to an outside service
 // (a broker, a data vendor) registers a check that says whether it can reach that service with
-// the credentials in its Settings. Settings › Plugins shows the last answer and runs the check
+// the credentials in its Settings. The Plugins page shows the last answer and runs the check
 // again on Check. Only the last answer per plugin is kept, in memory: a restart starts again
 // from "not checked yet", and nothing is ever stored or sent anywhere but the browser.
 import type { PluginConnectionCheck } from "@openterminal/plugin-api";
@@ -8,7 +8,7 @@ import type { PluginConnectionCheck } from "@openterminal/plugin-api";
 /** How long a check may take before it is shown as failed. */
 export const CONNECTION_CHECK_TIMEOUT_MS = 15_000;
 
-/** A plugin's connection as Settings › Plugins shows it. `checkedAt` is ISO 8601. */
+/** A plugin's connection as the Plugins page shows it. `checkedAt` is ISO 8601. */
 export type PluginConnectionStatus =
   | { state: "not-checked" }
   | { state: "ok" | "failed"; message: string; checkedAt: string };

@@ -1,6 +1,6 @@
 // The hosted-API proxy client ADR-0008 promises every plugin's server routes: it attaches
-// the License Key (the OPENTERMINAL_LICENSE_KEY Setting: env, else the key saved in Settings ›
-// Plugins, per ADR-0010) as a bearer token to calls against the plugin's own hosted base
+// the License Key (the OPENTERMINAL_LICENSE_KEY Setting: env, else the key saved on the
+// Plugins page, per ADR-0010) as a bearer token to calls against the plugin's own hosted base
 // URL, caches successful responses briefly, purges that plugin's whole cache immediately on
 // a 401/403 (a lapsed subscription must lose access right away, never serve stale premium
 // data from cache), and classifies every failure into one of four reasons a widget can show
@@ -34,7 +34,7 @@ const DEPRECATION_HEADER = "deprecation";
 // here rather than redeclared, so the real client below and the type a plugin's server entry
 // sees can never drift apart.
 
-/** Reads the License Key Setting (env, else the key saved in Settings › Plugins) fresh on
+/** Reads the License Key Setting (env, else the key saved on the Plugins page) fresh on
  * every call, never once at module scope or when a client is built, so a key saved, replaced
  * or cleared in Settings applies to the very next call with no restart (ADR-0010, #179). */
 function readLicenseKey(): string | null {
@@ -65,7 +65,7 @@ export function createHostedApiClient(
 }
 
 /**
- * A plugin's status in Settings › Plugins (Plugin API 1.1.0 `statusPath`, ADR-0010, #180): what
+ * A plugin's status on the Plugins page (Plugin API 1.1.0 `statusPath`, ADR-0010, #180): what
  * its hosted API itself last answered for the current License Key, through the client that
  * declared the `statusPath` (a call answered from the cache changes nothing).
  * `active` is a 2xx, `not-included` a 401/403 ("not included in your license"), `unreachable`
@@ -90,7 +90,7 @@ const STATUS_BY_FAILURE: Record<Exclude<HostedApiFailureReason, "missing-key">, 
   unreachable: "unreachable",
 };
 
-/** The status Settings › Plugins shows for a plugin right now (see HostedApiStatus). */
+/** The status the Plugins page shows for a plugin right now (see HostedApiStatus). */
 export function hostedApiStatus(pluginId: string): HostedApiStatus {
   const key = readLicenseKey();
   if (!key) return "missing-key";

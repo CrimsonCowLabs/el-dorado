@@ -24,7 +24,7 @@ import { db } from "./db.js";
 // "pending_order" (#202) is a Pending Order's lifecycle (proposed, edited, confirmed, rejected),
 // with the action in its detail, like "pending_action"; the order events it causes name it as
 // their cause ({ kind: "pending_order" }).
-// "trade_grant" (#203) is a Plugin's Trade Grant given or revoked in Settings › Plugins, with
+// "trade_grant" (#203) is a Plugin's Trade Grant given or revoked on the Plugins page, with
 // { pluginId, granted } in its detail; the orders a Plugin then sends name it as their cause
 // ({ kind: "plugin", pluginId }).
 export type AuditEventType =
