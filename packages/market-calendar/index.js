@@ -9,11 +9,8 @@ import { CURB_CLASSES, GTH_CLASSES, LATE_CLOSE_CLASSES, OPTION_CLASSES_AS_OF } f
 
 export { OPTION_CLASSES_AS_OF };
 
-/**
- * The option classes that trade outside 09:30–16:00 ET, from the generated snapshot of Cboe's C1
- * underlying reference file (scripts/refresh-option-classes.mjs).
- */
-export const OPTION_CLASSES = Object.freeze({ lateClose: LATE_CLOSE_CLASSES, gth: GTH_CLASSES, curb: CURB_CLASSES });
+// The option classes that trade outside 09:30–16:00 ET, from the generated snapshot of Cboe's C1
+// underlying reference file (scripts/refresh-option-classes.mjs).
 const lateCloseSet = new Set(LATE_CLOSE_CLASSES);
 const gthSet = new Set(GTH_CLASSES);
 const curbSet = new Set(CURB_CLASSES);

@@ -95,7 +95,7 @@ export function optionClasses(csv) {
     const row = Object.fromEntries(header.map((name, i) => [name, (cells[i] ?? "").trim()]));
     const symbol = row["Symbol"].toUpperCase();
     if (!symbol || row["Symbol Type"] === "Index" || isTestSymbol(symbol, row)) continue;
-    if (row["Extended-Hours Eligible"] === "Yes" && row["Symbol Type"] === "ETF" && row["Curb Eligible"] !== "Yes") lateClose.add(symbol);
+    if (row["Extended-Hours Eligible"] === "Yes" && row["Symbol Type"] === "ETF") lateClose.add(symbol);
     if (row["GTH Eligible"] === "Yes") gth.add(symbol);
     if (row["Curb Eligible"] === "Yes") curb.add(symbol);
   }
@@ -160,7 +160,8 @@ async function fetchText(url) {
 async function main() {
   const classes = optionClasses(await fetchText(CBOE_URL));
   if (classes.lateClose.length === 0 || classes.gth.length === 0) throw new Error("Cboe's file lists no extended-hours classes: refusing to write an empty snapshot");
-  // The ET date, without importing ../index.js, which imports the module this writes.
+  // The ET date. Not etClock from ../index.js: that imports the module this writes, so a missing
+  // or broken snapshot would stop the script that repairs it.
   const asOf = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
   writeFileSync(OUT, renderModule({ asOf, ...classes }));
   console.log(`Wrote ${OUT} as of ${asOf}: ${classes.lateClose.length} late close, ${classes.gth.length} GTH, ${classes.curb.length} Curb.`);

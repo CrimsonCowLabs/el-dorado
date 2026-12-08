@@ -18,6 +18,11 @@ const SESSION_CONSTANT = [
   /\b9 ?\* ?60 ?\+ ?30\b/,
   /\b16 ?\* ?60\b/,
   /["'`](0?4|09|13|16|17|20|21):(00|30)["'`]/,
+  // The per-class options windows (#211): 07:30, 09:25, 13:15 and 16:15. 450 (07:30) is left out
+  // of the bare numbers: it is a common delay in milliseconds.
+  /\b(565|795|975)\b/,
+  /\b(7 ?\* ?60 ?\+ ?30|9 ?\* ?60 ?\+ ?25|1[36] ?\* ?60 ?\+ ?15)\b/,
+  /["'`](0?7:30|09:25|13:15|16:15)["'`]/,
 ];
 
 /** @param {string} dir @returns {string[]} */
@@ -58,7 +63,7 @@ describe("session boundaries live only in packages/market-calendar", () => {
   });
 
   it("would catch a hard-coded boundary", () => {
-    const caught = ["mins >= 570", "if (m < 960)", 'open: "09:30"', "9 * 60 + 30"].every((line) =>
+    const caught = ["mins >= 570", "if (m < 960)", 'open: "09:30"', "9 * 60 + 30", "m < 975", 'close: "16:15"', "16 * 60 + 15", "7 * 60 + 30"].every((line) =>
       SESSION_CONSTANT.some((re) => re.test(line))
     );
     expect(caught).toBe(true);

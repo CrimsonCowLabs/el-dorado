@@ -48,12 +48,6 @@ export interface OptionsSession {
 
 /** The ET date (YYYY-MM-DD) of the snapshot of Cboe's option class lists. */
 export declare const OPTION_CLASSES_AS_OF: string;
-/** Option classes with a 16:15 regular close, a GTH session, and a Curb session, from that snapshot. */
-export declare const OPTION_CLASSES: {
-  readonly lateClose: readonly string[];
-  readonly gth: readonly string[];
-  readonly curb: readonly string[];
-};
 
 /** The options session of `underlying`'s option class at `now`. Index classes are not covered. */
 export declare function optionsSession(now: Date, underlying: string): OptionsSession;

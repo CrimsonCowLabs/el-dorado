@@ -3,7 +3,6 @@ import {
   CALENDAR_LAST_YEAR,
   EARLY_CLOSES,
   HOLIDAYS,
-  OPTION_CLASSES,
   OPTION_CLASSES_AS_OF,
   coreHours,
   etClock,
@@ -12,6 +11,7 @@ import {
   marketSession,
   optionsSession,
 } from "./index.js";
+import { CURB_CLASSES, GTH_CLASSES, LATE_CLOSE_CLASSES } from "./optionClasses.generated.js";
 
 // Every instant below is written as ET wall-clock time with its UTC offset (-05:00 for EST,
 // -04:00 for EDT), so the expected session reads straight off NYSE Arca's published schedule.
@@ -256,11 +256,11 @@ describe("option class snapshot", () => {
   });
 
   it("holds the classes Cboe and NYSE name, and no index or test symbol", () => {
-    expect(OPTION_CLASSES.lateClose).toEqual(expect.arrayContaining(["SPY", "QQQ", "IWM", "DIA", "XLF", "OEF"]));
-    expect(OPTION_CLASSES.gth).toEqual(expect.arrayContaining(["AAPL", "NVDA", "SPY", "QQQ"]));
-    expect(OPTION_CLASSES.curb).toEqual(expect.arrayContaining(["AAPL", "TSLA"]));
-    expect(OPTION_CLASSES.curb).not.toContain("SPY");
-    const all = [...OPTION_CLASSES.lateClose, ...OPTION_CLASSES.gth, ...OPTION_CLASSES.curb];
+    expect(LATE_CLOSE_CLASSES).toEqual(expect.arrayContaining(["SPY", "QQQ", "IWM", "DIA", "XLF", "OEF"]));
+    expect(GTH_CLASSES).toEqual(expect.arrayContaining(["AAPL", "NVDA", "SPY", "QQQ"]));
+    expect(CURB_CLASSES).toEqual(expect.arrayContaining(["AAPL", "TSLA"]));
+    expect(CURB_CLASSES).not.toContain("SPY");
+    const all = [...LATE_CLOSE_CLASSES, ...GTH_CLASSES, ...CURB_CLASSES];
     for (const symbol of ["SPX", "XSP", "RUT", "VIX", "PTEST", "NTEST", "ZBZX", "ZVZZT"]) expect(all).not.toContain(symbol);
   });
 });
