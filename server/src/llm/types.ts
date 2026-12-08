@@ -222,8 +222,9 @@ export interface LlmProvider {
    * 429 or equivalent) — decides whether llm/index.ts's chatWithFallback (#85) retries the
    * same request against FALLBACK_LLM_PROVIDER instead of failing outright. Checked against
    * the provider's own typed error shape, not by guessing from error message text, same as
-   * isAuthError above. Optional, mirroring resolveVisionModel below: only groq implements
-   * this today (see its own typed HTTP error); anthropic, ollama, and ollama-cloud don't
+   * isAuthError above. Optional, mirroring resolveVisionModel below: only groq and
+   * openai-codex (its ChatGPT plan's usage limit, #241) implement this today, each on its
+   * own typed HTTP error; anthropic, ollama, and ollama-cloud don't
    * need to, and omitting it here means an error from one of them is never treated as a
    * rate limit, so FALLBACK_LLM_PROVIDER has no effect when one of them is active.
    */

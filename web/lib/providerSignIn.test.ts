@@ -59,8 +59,11 @@ describe("OpenAI Codex as an LLM Provider choice", () => {
     expect(settingsFieldsFor("openai-codex")).toEqual(["LLM_PROVIDER", "LLM_MODEL", "FINNHUB_API_KEY"]);
   });
 
-  it("isn't a Fallback Provider choice or connection-testable yet", () => {
-    expect(FALLBACK_LLM_PROVIDER_CHOICES.map((c) => c.id)).not.toContain("openai-codex");
+  it("is a Fallback Provider choice (#241)", () => {
+    expect(FALLBACK_LLM_PROVIDER_CHOICES.map((c) => c.id)).toContain("openai-codex");
+  });
+
+  it("isn't connection-testable yet", () => {
     expect(canTestConnection("openai-codex")).toBe(false);
   });
 

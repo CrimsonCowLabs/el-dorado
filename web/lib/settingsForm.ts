@@ -40,9 +40,6 @@ export type LlmProviderChoice = {
   /** Signs in to an account (a Provider Sign-in, ADR-0014) instead of taking a key or base
    * URL: the form shows a Sign in button where the key would be. */
   signIn?: boolean;
-  /** False when the server doesn't accept it as the Fallback Provider yet (OpenAI Codex,
-   * until #241; mirrors NOT_YET_FALLBACK in server/src/llm/index.ts). */
-  fallback?: false;
 };
 
 /** The Active Provider choices, in the order the select lists them. */
@@ -66,7 +63,7 @@ export const LLM_PROVIDER_CHOICES: LlmProviderChoice[] = [
     advancedConnectionSettings: ["OLLAMA_MODEL"],
   },
   { id: "groq", label: "Groq", connectionSetting: "GROQ_API_KEY" },
-  { id: "openai-codex", label: "OpenAI Codex (sign in with ChatGPT)", signIn: true, fallback: false },
+  { id: "openai-codex", label: "OpenAI Codex (sign in with ChatGPT)", signIn: true },
   { id: "none", label: "None (AI off)" },
 ];
 
@@ -75,11 +72,10 @@ export function signsIn(provider: string): boolean {
   return LLM_PROVIDER_CHOICES.some((c) => c.id === provider && c.signIn === true);
 }
 
-/** The Fallback Provider choices: no fallback, or any LLM Provider (not "AI off") the server
- * accepts as one (see LlmProviderChoice.fallback). */
+/** The Fallback Provider choices: no fallback, or any LLM Provider (not "AI off"). */
 export const FALLBACK_LLM_PROVIDER_CHOICES: Array<{ id: string; label: string }> = [
   { id: "", label: "None (no fallback)" },
-  ...LLM_PROVIDER_CHOICES.filter((c) => c.id !== "none" && c.fallback !== false).map(({ id, label }) => ({ id, label })),
+  ...LLM_PROVIDER_CHOICES.filter((c) => c.id !== "none").map(({ id, label }) => ({ id, label })),
 ];
 
 export type SettingFieldMeta = {

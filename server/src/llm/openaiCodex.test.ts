@@ -1,7 +1,14 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore, setStoredSetting } from "../config.js";
-import { activeProvider, fallbackProvider, FALLBACK_LLM_PROVIDER_CHOICES, isAiAvailable, LLM_PROVIDER_CHOICES } from "./index.js";
+import {
+  activeProvider,
+  chatWithFallback,
+  fallbackProvider,
+  FALLBACK_LLM_PROVIDER_CHOICES,
+  isAiAvailable,
+  LLM_PROVIDER_CHOICES,
+} from "./index.js";
 import { CODEX_CLIENT_ID, OAUTH_TOKEN_URL } from "./openaiCodexAuth.js";
 import {
   deleteProviderSignIn,
@@ -10,11 +17,18 @@ import {
   readProviderSignIn,
   saveProviderSignIn,
 } from "./providerSignIn.js";
-import { CODEX_RESPONSES_URL, OPENAI_CODEX_DEFAULT_MODEL, openaiCodexProvider, parseCodexStream } from "./openaiCodex.js";
+import {
+  CODEX_RESPONSES_URL,
+  OPENAI_CODEX_DEFAULT_MODEL,
+  openaiCodexProvider,
+  parseCodexStream,
+  usageLimitResetsAt,
+} from "./openaiCodex.js";
 
 // The openai-codex LLM Provider (ADR-0014): chosen like any other, with a Provider Sign-in for
 // its credentials (#237), chatting through the Codex backend's Responses API (#238), and
-// renewing its sign-in before the access token expires (#239).
+// renewing its sign-in before the access token expires (#239), and handing a request to the
+// Fallback Provider when the ChatGPT plan's usage limit is reached (#241).
 
 let sqlite: Database.Database;
 const ORIGINAL_ENV = { ...process.env };
@@ -45,10 +59,10 @@ describe("openai-codex LLM Provider", () => {
     expect(activeProvider().name).toBe("openai-codex");
   });
 
-  it("isn't a Fallback Provider choice until its usage limits are handled (#241)", () => {
-    expect(FALLBACK_LLM_PROVIDER_CHOICES).not.toContain("openai-codex");
+  it("is a Fallback Provider choice (#241)", () => {
+    expect(FALLBACK_LLM_PROVIDER_CHOICES).toContain("openai-codex");
     process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
-    expect(() => fallbackProvider()).toThrow(/can't be the Fallback Provider yet/);
+    expect(fallbackProvider()).toBe(openaiCodexProvider);
   });
 
   it("has credentials only while signed in and not expired", () => {
@@ -104,9 +118,11 @@ const TOOL_STREAM = sse(
   completed({ input_tokens: 40, output_tokens: 9 })
 );
 
-function mockFetch(...responses: Array<{ status?: number; body: string }>) {
+function mockFetch(...responses: Array<{ status?: number; body: string; headers?: Record<string, string> }>) {
   const fetchMock = vi.fn();
-  for (const r of responses) fetchMock.mockResolvedValueOnce(new Response(r.body, { status: r.status ?? 200 }));
+  for (const r of responses) {
+    fetchMock.mockResolvedValueOnce(new Response(r.body, { status: r.status ?? 200, headers: r.headers }));
+  }
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -322,6 +338,104 @@ describe("openai-codex chat", () => {
     it("never treats a generic failure as an auth error", () => {
       expect(openaiCodexProvider.isAuthError(new Error("boom"))).toBe(false);
     });
+  });
+});
+
+// --- usage limits (#241): a 429 usage_limit_reached hands off to the Fallback Provider ---
+
+/** The 429 body for a used-up plan, as the Codex source (codex-api/src/api_bridge.rs) reads it. */
+const usageLimitBody = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    error: { type: "usage_limit_reached", message: "The usage limit has been reached", plan_type: "plus", ...extra },
+  });
+
+const RESETS_AT = Date.UTC(2026, 11, 7, 14, 30) / 1000;
+
+const GROQ_ANSWER = JSON.stringify({ choices: [{ message: { content: "from groq" } }] });
+
+describe("openai-codex usage limit", () => {
+  beforeEach(signIn);
+
+  const failure = () =>
+    openaiCodexProvider.chat(hi).then(
+      () => {
+        throw new Error("expected chat() to fail");
+      },
+      (e: unknown) => e as Error
+    );
+
+  it("is a rate limit, so the request goes to the Fallback Provider", async () => {
+    process.env.FALLBACK_LLM_PROVIDER = "groq";
+    process.env.GROQ_API_KEY = "gsk_test";
+    const fetchMock = mockFetch(
+      { status: 429, body: usageLimitBody({ resets_at: RESETS_AT }) },
+      { body: GROQ_ANSWER, headers: { "content-type": "application/json" } }
+    );
+    const result = await chatWithFallback(openaiCodexProvider, hi, () => hi);
+    expect(result.usedFallback).toBe(true);
+    expect(result.provider.name).toBe("groq");
+    expect(result.response.text).toBe("from groq");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(CODEX_RESPONSES_URL);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toMatch(/groq/);
+  });
+
+  it("without a Fallback Provider, fails naming the plan limit and when it resets", async () => {
+    mockFetch({ status: 429, body: usageLimitBody({ resets_at: RESETS_AT }) });
+    const err = await chatWithFallback(openaiCodexProvider, hi, () => hi).then(
+      () => {
+        throw new Error("expected the chat to fail");
+      },
+      (e: unknown) => e as Error
+    );
+    expect(err.message).toBe(
+      "openai-codex 429: your ChatGPT plan's Codex limit was reached. It resets at 2026-12-07 14:30 UTC."
+    );
+    expect(openaiCodexProvider.isRateLimitError?.(err)).toBe(true);
+    expect(openaiCodexProvider.isAuthError(err)).toBe(false);
+  });
+
+  it("takes the reset time from the used-up window's x-codex headers when the body has none", async () => {
+    mockFetch({
+      status: 429,
+      body: usageLimitBody(),
+      headers: {
+        "x-codex-primary-used-percent": "40",
+        "x-codex-primary-reset-at": String(RESETS_AT - 3600),
+        "x-codex-secondary-used-percent": "100",
+        "x-codex-secondary-reset-at": String(RESETS_AT),
+      },
+    });
+    expect((await failure()).message).toMatch(/It resets at 2026-12-07 14:30 UTC\.$/);
+  });
+
+  it("still names the plan limit when no reset time is given", async () => {
+    mockFetch({ status: 429, body: usageLimitBody() });
+    const err = await failure();
+    expect(err.message).toMatch(/your ChatGPT plan's Codex limit was reached\. Try again once it resets\.$/);
+    expect(openaiCodexProvider.isRateLimitError?.(err)).toBe(true);
+  });
+
+  it("isn't a rate limit for other errors", async () => {
+    mockFetch({ status: 429, body: JSON.stringify({ detail: "Too many requests" }) });
+    expect(openaiCodexProvider.isRateLimitError?.(await failure())).toBe(false);
+    expect(openaiCodexProvider.isRateLimitError?.(new Error("usage_limit_reached"))).toBe(false);
+  });
+
+  it("reads resets_in_seconds when there is no resets_at", () => {
+    const now = Date.UTC(2026, 11, 7, 14, 0);
+    expect(usageLimitResetsAt({ resets_in_seconds: 1800 }, new Headers(), now)?.getTime()).toBe(now + 1_800_000);
+  });
+
+  it("can be the Fallback Provider, on its own default model rather than the Active Provider's", async () => {
+    setStoredSetting("LLM_PROVIDER", "groq");
+    setStoredSetting("LLM_MODEL", "openai/gpt-oss-120b");
+    process.env.GROQ_API_KEY = "gsk_test";
+    process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
+    const fetchMock = mockFetch({ status: 429, body: "rate limited" }, { body: TEXT_STREAM });
+    const result = await chatWithFallback(activeProvider(), hi, () => hi);
+    expect(result).toMatchObject({ usedFallback: true, provider: openaiCodexProvider, response: { text: "Hello" } });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(CODEX_RESPONSES_URL);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).model).toBe(OPENAI_CODEX_DEFAULT_MODEL);
   });
 });
 

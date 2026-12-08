@@ -74,7 +74,7 @@ describe("AdvancedSettings", () => {
 
   it("offers each LLM Provider as the Fallback Provider, or none, but not 'AI off'", () => {
     const select = render().match(/<select[^>]*id="setting-FALLBACK_LLM_PROVIDER"[\s\S]*?<\/select>/)?.[0] ?? "";
-    for (const id of ["", "anthropic", "ollama-cloud", "ollama", "groq"]) expect(select).toContain(`value="${id}"`);
+    for (const id of ["", "anthropic", "ollama-cloud", "ollama", "groq", "openai-codex"]) expect(select).toContain(`value="${id}"`);
     expect(select).not.toContain('value="none"');
   });
 
