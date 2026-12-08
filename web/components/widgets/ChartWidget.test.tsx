@@ -56,6 +56,7 @@ function render(history: HistoryResponse | undefined, error: unknown = null) {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   initial.range = "6M";
   initial.ext = false;
 });
@@ -114,7 +115,6 @@ describe("ChartWidget warmup bars", () => {
     await queryFn()();
 
     expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}${param}`);
-    vi.unstubAllGlobals();
   });
 
   // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).

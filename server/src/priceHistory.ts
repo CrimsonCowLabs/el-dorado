@@ -139,7 +139,7 @@ export type HistoryResult = {
   stale: boolean;
   /**
    * Only when warmup bars were asked for (#224): the time of the first bar
-   * inside the Chart Window; the candles before it are warmup bars, served
+   * inside the Chart Window; the Price Bars before it are warmup bars, served
    * so a chart's indicators are warmed up from the window's first bar. A
    * window with no warmup support marks its own first bar.
    */
