@@ -44,7 +44,7 @@ A paid Plugin sells access to a hosted API. Its client package is MIT like any o
 
 - **Brokers and trading**: Broker and Market Data Source contracts in the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)); Linked Portfolios that import their Broker's fills; an order ticket for single‑leg and multi‑leg (up to 4 Legs) orders; an open‑orders widget that replaces and cancels working orders; Pending Orders proposed from AI chat; Trade Grants that let a Plugin trade through the core; extended‑session orders ([ADR-0013](docs/adr/0013-orders-name-their-market-sessions-in-a-separate-optional-field.md)). Brokers come from the paper‑broker plugin and the [tastytrade plugin](#use-tastytrade-for-market-data-and-your-accounts).
 - **Plugins and setup**: the [Plugin API](#-plugins) and its [example plugin](#try-the-example-plugin) ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)); Settings › Plugins to switch plugins on and off, edit Plugin Settings, check a plugin's status and paste the License Key; the first‑run Setup Wizard and Tour; Settings stored in SQLite with env vars on top ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)); a [batteries‑included image](#-docker) with every first‑party plugin installed and switched off.
-- **AI assistant**: Ollama Cloud ([ADR-0001](docs/adr/0001-ollama-cloud-uses-native-api-not-anthropic-shim.md)), self‑hosted Ollama and Groq as LLM Providers beside Anthropic; a [Fallback Provider](#rate-limit-fallback) on rate limits; image input with a [Vision Model](#vision-models) ([ADR-0003](docs/adr/0003-image-input-adds-a-vision-model-not-a-second-active-provider.md)); Tool Calls for research (quotes, option chains, news) and ledger lookups; Memory Entries; Pending Actions; the append‑only Audit Log ([ADR-0002](docs/adr/0002-ai-assistant-expansion-is-internal-ledger-only-with-gated-writes.md)).
+- **AI assistant**: Ollama Cloud ([ADR-0001](docs/adr/0001-ollama-cloud-uses-native-api-not-anthropic-shim.md)), self‑hosted Ollama, Groq and [OpenAI Codex](#openai-codex-sign-in-with-chatgpt) (signed in with a ChatGPT account, [ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)) as LLM Providers beside Anthropic; a [Fallback Provider](#rate-limit-fallback) on rate limits; image input with a [Vision Model](#vision-models) ([ADR-0003](docs/adr/0003-image-input-adds-a-vision-model-not-a-second-active-provider.md)); Tool Calls for research (quotes, option chains, news) and ledger lookups; Memory Entries; Pending Actions; the append‑only Audit Log ([ADR-0002](docs/adr/0002-ai-assistant-expansion-is-internal-ledger-only-with-gated-writes.md)).
 - **Options and portfolio**: option positions in the ledger; Credit Spreads shown as one row with live P&L and a hold, close, roll or let‑expire recommendation ([ADR-0004](docs/adr/0004-credit-spreads-link-legs-via-spread-id-not-a-new-table.md)); a daily Credit Spread Scanner over the S&P 500 and Nasdaq 100; Black‑Scholes delta and implied volatility on the option chain.
 - **Congress trades**: Senate eFD and House Clerk disclosure scanners and the Bargo feed ([ADR-0005](docs/adr/0005-congress-trades-source-government-portals-not-third-party-aggregators.md), [ADR-0007](docs/adr/0007-bargo-is-senate-daily-sync-primary-and-house-fallback-not-a-full-replacement.md)), ingested daily, with a feed widget that can also show one symbol's trades.
 - **Charts and data**: the Price Bar store, a separate SQLite file with incrementally refreshed daily series, stored intraday bars and an "as of" fallback when every source fails ([ADR-0009](docs/adr/0009-price-bars-live-in-their-own-sqlite-file-behind-a-narrow-store-interface.md)); indicator warmup bars; extended‑hours bars behind the chart's EXT toggle; one market calendar for 23/5 Market Sessions and per‑symbol options windows ([ADR-0012](docs/adr/0012-one-market-calendar-package-defaults-to-nyse-arca-23x5-sessions-and-the-options-window.md)); a market‑data cache that survives restarts; Finnhub and Kraken fallback tiers; more news sources (see [Data sources](#-data-sources)).
@@ -78,7 +78,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 - 🎯 **Credit Spread Scanner** — a daily scan of the S&P 500 and Nasdaq 100 for credit‑spread candidates
 - 🏛️ **Congress trades** — Senate and House stock‑trade disclosures, ingested daily, as a global feed or for one symbol
 - 📅 **Calendar** — economic events (Fed, ECB, CPI, NFP and more) with consensus forecast, previous reading and, for the major US/EU releases, the actual outcome; plus a per‑watchlist earnings calendar with click‑through history showing forecast vs. actual EPS for the last several quarters and the stock's next‑day price move
-- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by the LLM Provider you choose (Claude, Ollama or Groq), fully context‑aware of the terminal's current data. It can look up quotes, option chains, news and your Transactions, read images, keep Memory Entries, and propose Transactions and orders that wait for your confirmation; every step is in the Audit Log
+- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by the LLM Provider you choose (Claude, Ollama, Groq or OpenAI Codex), fully context‑aware of the terminal's current data. It can look up quotes, option chains, news and your Transactions, read images, keep Memory Entries, and propose Transactions and orders that wait for your confirmation; every step is in the Audit Log
 - 🧩 **Plugins** — add widgets, AI tools, routes, Market Data Sources and Brokers, switched on and off in Settings › Plugins (see [Plugins](#-plugins))
 - 🧭 **Setup Wizard and Settings** — configure everything in the UI on first run, with a Tour of the workspace; no file to edit
 - ⚡ **Near real‑time updates** — quotes and indexes refresh every second with a subtle flash on change, so you always know what just moved
@@ -166,13 +166,23 @@ npm run dev
 
 Open **http://localhost:3000** and the **Setup Wizard** walks you through it. (API health: **http://localhost:4000/api/status**.)
 
-There's no file to edit. The wizard covers choosing an LLM Provider (or skipping AI for now), its key and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
+There's no file to edit. The wizard covers choosing an LLM Provider (or skipping AI for now), its key (or, for OpenAI Codex, a ChatGPT sign-in) and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
 
 ### Optional: AI assistant
 
-The AI chat assistant is powered by a pluggable **LLM Provider**: Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, or Groq. Pick one in the Setup Wizard or in Settings, paste its key (or, for self-hosted Ollama, its base URL), and use **Test connection** to check it before saving. The chat UI and behavior are identical whichever you pick. Without a configured provider, everything else still works; the AI widget just shows a friendly "unavailable" message instead of failing.
+The AI chat assistant is powered by a pluggable **LLM Provider**: Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, Groq, or OpenAI Codex. Pick one in the Setup Wizard or in Settings, paste its key (or, for self-hosted Ollama, its base URL; for OpenAI Codex, sign in with ChatGPT), and use **Test connection** to check it before saving. The chat UI and behavior are identical whichever you pick. Without a configured provider, everything else still works; the AI widget just shows a friendly "unavailable" message instead of failing.
 
-You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Claude sees images with its regular model; Ollama and Groq may need a separate vision model, set under Settings › **Advanced** (see [Vision models](#vision-models) below).
+You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Claude and OpenAI Codex see images with their regular model; Ollama and Groq may need a separate vision model, set under Settings › **Advanced** (see [Vision models](#vision-models) below).
+
+#### OpenAI Codex (sign in with ChatGPT)
+
+The `openai-codex` LLM Provider uses a ChatGPT account instead of an API key ([ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)). Choose **OpenAI Codex (sign in with ChatGPT)** in the Setup Wizard or in Settings and press **Sign in with ChatGPT**: it shows a short code to enter at OpenAI's sign-in page, on any computer, and the panel updates by itself once you do. The sign-in is kept on the server and never reaches the browser. Signing out deletes it from OpenTerminal; you can also end the session from ChatGPT's Settings › Security.
+
+- **It uses your ChatGPT plan's Codex allowance**, not API billing. When the plan's Codex limit is reached, the chat says when it resets, or hands the request to the [Fallback Provider](#rate-limit-fallback) if one is set.
+- **It needs device code login enabled** for your ChatGPT account: turn it on in ChatGPT's Settings › Security, or, on a workspace account, ask your workspace admin to allow it.
+- **It relies on an unofficial OpenAI endpoint** (the Codex backend at `chatgpt.com/backend-api/codex`), which may change or stop working without notice.
+- **Test connection** lists the models your account can use and checks `LLM_MODEL` against them (blank means the default, `gpt-6.2-sol`). It reports when you aren't signed in, and an unknown model lists the ones it found.
+- **As the Fallback Provider**: OpenAI Codex can also be the Fallback Provider. Sign in while it's the Active Provider (the sign-in panel shows only then), then switch the Active Provider back and choose OpenAI Codex under Settings › Advanced. As a fallback it uses its own default model, since `LLM_MODEL` names the Active Provider's model.
 
 ### Configuring with environment variables (advanced)
 
@@ -212,6 +222,13 @@ npm run dev
 ```
 
 ```bash
+# OpenAI Codex — no key to set: sign in with ChatGPT in Settings once the app is running
+# (see "OpenAI Codex (sign in with ChatGPT)" above).
+export LLM_PROVIDER=openai-codex
+npm run dev
+```
+
+```bash
 # Optional: fall back to a self-hosted Ollama server when the active provider
 # (Groq here) rate-limits a chat request -- see FALLBACK_LLM_PROVIDER below.
 export LLM_PROVIDER=groq
@@ -231,7 +248,7 @@ Every variable in this table can also be set in the Settings modal (gear icon in
 | `OLLAMA_API_KEY` | `ollama-cloud` | — |
 | `OLLAMA_BASE_URL` | `ollama-cloud`, `ollama` | `https://ollama.com` for `ollama-cloud`; **required** (no default) for `ollama` |
 | `GROQ_API_KEY` | `groq` | — |
-| `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) / `openai/gpt-oss-120b` (Groq) |
+| `LLM_MODEL` | whichever provider is active | `claude-opus-4-8` (Anthropic) / `gpt-oss:120b` (Ollama Cloud/self-hosted) / `openai/gpt-oss-120b` (Groq) / `gpt-6.2-sol` (OpenAI Codex) |
 | `OLLAMA_VISION_MODEL` | `ollama-cloud`, `ollama`, only when a chat turn has an image attached | falls back to `OLLAMA_MODEL`, then `LLM_MODEL` |
 | `GROQ_VISION_MODEL` | `groq`, only when a chat turn has an image attached | none — image attachments are declined with a clear error until this is set |
 | `FALLBACK_LLM_PROVIDER` | all, only when the active provider's chat request is rate-limited (HTTP 429) | unset — no fallback behavior at all |
@@ -239,7 +256,7 @@ Every variable in this table can also be set in the Settings modal (gear icon in
 
 #### Rate-limit fallback
 
-Set `FALLBACK_LLM_PROVIDER` (or the Fallback Provider under Settings › Advanced) to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it).
+Set `FALLBACK_LLM_PROVIDER` (or the Fallback Provider under Settings › Advanced) to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it). OpenAI Codex can be the fallback too, using its own default model: sign in with ChatGPT while it's the Active Provider first (see [OpenAI Codex](#openai-codex-sign-in-with-chatgpt)), since that's the only place the sign-in panel shows.
 
 #### Vision models
 

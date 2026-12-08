@@ -68,6 +68,31 @@ describe("SetupWizardView", () => {
     expect(html).not.toContain('id="setting-GROQ_API_KEY"');
   });
 
+  it("offers OpenAI Codex as an LLM Provider (#242)", () => {
+    const html = render({ step: "provider" });
+    expect(html).toContain('value="openai-codex"');
+    expect(html).toContain("OpenAI Codex (sign in with ChatGPT)");
+  });
+
+  it("shows the ChatGPT sign-in panel in place of a key for OpenAI Codex, with the model and Test connection (#242)", () => {
+    const signIn = <span>CHATGPT-SIGN-IN</span>;
+    const html = render({
+      step: "connection",
+      provider: "openai-codex",
+      providerSignIn: signIn,
+      connectionTest: <span>TEST-CONNECTION</span>,
+    });
+    expect(html).toContain("CHATGPT-SIGN-IN");
+    expect(html).toContain('id="setting-LLM_MODEL"');
+    expect(html).toContain("TEST-CONNECTION");
+    expect(html).not.toMatch(/id="setting-[A-Z_]+_API_KEY"/);
+    expect(html.indexOf("CHATGPT-SIGN-IN")).toBeLessThan(html.indexOf('id="setting-LLM_MODEL"'));
+    // Other providers keep their key field and never show the panel.
+    const anthropic = render({ step: "connection", providerSignIn: signIn });
+    expect(anthropic).not.toContain("CHATGPT-SIGN-IN");
+    expect(anthropic).toContain('id="setting-ANTHROPIC_API_KEY"');
+  });
+
   it("asks for a base URL for self-hosted Ollama", () => {
     const html = render({ step: "connection", provider: "ollama" });
     expect(html).toContain('id="setting-OLLAMA_BASE_URL"');

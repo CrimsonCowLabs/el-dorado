@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { describeSignIn, formatCountdown, isWaitingForApproval, secondsLeft } from "./providerSignIn";
 import { FALLBACK_LLM_PROVIDER_CHOICES, LLM_PROVIDER_CHOICES, settingsFieldsFor, signsIn } from "./settingsForm";
-import { canTestConnection } from "./connectionTest";
-import { WIZARD_PROVIDER_FIELD } from "./setupWizard";
+import { buildConnectionTestRequest, canTestConnection } from "./connectionTest";
+import { stepFields } from "./setupWizard";
 
 // Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, #237).
 
@@ -63,13 +63,12 @@ describe("OpenAI Codex as an LLM Provider choice", () => {
     expect(FALLBACK_LLM_PROVIDER_CHOICES.map((c) => c.id)).toContain("openai-codex");
   });
 
-  it("isn't connection-testable yet", () => {
-    expect(canTestConnection("openai-codex")).toBe(false);
+  it("is connection-testable, with its sign-in rather than a key (#242)", () => {
+    expect(canTestConnection("openai-codex")).toBe(true);
+    expect(buildConnectionTestRequest([], { LLM_PROVIDER: "openai-codex" })).toEqual({ LLM_PROVIDER: "openai-codex" });
   });
 
-  it("isn't offered by the Setup Wizard, which can't sign in yet (#242)", () => {
-    const ids = WIZARD_PROVIDER_FIELD.choices?.map((c) => c.id);
-    expect(ids).not.toContain("openai-codex");
-    expect(ids).toContain("groq");
+  it("asks only for the model on the Setup Wizard's connection step, beside the sign-in panel (#242)", () => {
+    expect(stepFields("connection", "openai-codex")).toEqual(["LLM_MODEL"]);
   });
 });

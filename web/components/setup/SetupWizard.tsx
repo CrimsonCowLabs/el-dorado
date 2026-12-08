@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import SetupWizardView from "./SetupWizardView";
+import ChatGptSignIn from "../settings/ChatGptSignIn";
 import TestConnection from "../settings/TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
@@ -148,6 +149,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
       provider={provider}
       aiSkipped={aiSkipped}
       connectionTest={<TestConnection test={connectionTest} />}
+      providerSignIn={<ChatGptSignIn />}
       saving={save.isPending}
       saveError={save.error ? (save.error as Error).message : null}
       testWarning={connectionSaveWarning(connectionTest.result)}

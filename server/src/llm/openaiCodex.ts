@@ -38,7 +38,13 @@ import {
 
 /** The model used when LLM_MODEL is unset: the first listed model in the spike (#236). */
 export const OPENAI_CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
-export const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
+/** The Codex backend: unofficial, so it may change (ADR-0014). */
+export const CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
+export const CODEX_RESPONSES_URL = `${CODEX_BASE_URL}/responses`;
+/** Sent as `client_version` when listing models (Test connection, #242). The backend requires
+ * it and picks the catalog by it: the spike (#236) got the real list from the Codex CLI release
+ * it was tested against, and only a hidden model from an older one. Set here alone. */
+export const CODEX_CLIENT_VERSION = "0.174.0";
 /** Sent as `originator`. OpenTerminal names itself rather than posing as the Codex CLI. */
 const CODEX_ORIGINATOR = "openterminal";
 /** OpenTerminal's own User-Agent, never the Codex CLI's. */
@@ -62,8 +68,9 @@ export class CodexError extends Error {
   }
 }
 
-/** The Provider Sign-in was missing, expired or without a ChatGPT account id when chat() ran. */
-class CodexNotSignedInError extends Error {
+/** The Provider Sign-in was missing, expired or without a ChatGPT account id when chat() (or
+ * Test connection) ran. */
+export class CodexNotSignedInError extends Error {
   constructor() {
     super("not signed in with ChatGPT");
     this.name = "CodexNotSignedInError";
@@ -84,15 +91,24 @@ async function credentialsForChat(): Promise<{ accessToken: string; accountId: s
   return { accessToken: signIn.accessToken, accountId };
 }
 
-function requestHeaders({ accessToken, accountId }: { accessToken: string; accountId: string }): Record<string, string> {
+/** The headers that authenticate a request to the Codex backend, from the same credentials
+ * chat uses (renewed first when due). Test connection (#242) sends them to list models.
+ * Throws CodexNotSignedInError or TokenRefreshFailedError as credentialsForChat() does. */
+export async function codexAuthHeaders(): Promise<Record<string, string>> {
+  return authHeaders(await credentialsForChat());
+}
+
+function authHeaders({ accessToken, accountId }: { accessToken: string; accountId: string }): Record<string, string> {
   return {
-    "Content-Type": "application/json",
-    Accept: "text/event-stream",
     Authorization: `Bearer ${accessToken}`,
     "ChatGPT-Account-ID": accountId,
     originator: CODEX_ORIGINATOR,
     "User-Agent": CODEX_USER_AGENT,
   };
+}
+
+function requestHeaders(credentials: { accessToken: string; accountId: string }): Record<string, string> {
+  return { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeaders(credentials) };
 }
 
 /** Neutral tool def -> a Responses API function tool. */

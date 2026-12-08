@@ -7,18 +7,30 @@
 //   ollama-cloud  POST {OLLAMA_BASE_URL}/api/chat, num_predict 1  (listing models on Ollama
 //                 Cloud doesn't need the key, so it wouldn't check it)
 //   ollama        GET  {OLLAMA_BASE_URL}/api/tags                 (no auth; model must be listed)
+//   openai-codex  GET  chatgpt.com/backend-api/codex/models?client_version=…  (the Provider
+//                 Sign-in's headers, as chat sends them; model must be a listed one, #242)
 //
 // A failed test is a warning, not a verdict: the LLM Provider may only be down for now, so
-// the caller still lets the user save. Messages never contain the key, never repeat the
+// the caller still lets the user save. openai-codex has no key: it reports `not-signed-in` without
+// a Provider Sign-in, and its credentials are renewed first when due, exactly as for a chat. Messages never contain the key, never repeat the
 // response body (which could), and show a base URL without any credentials in it.
 import type { SettingName } from "../config.js";
 import { ANTHROPIC_DEFAULT_MODEL } from "./anthropic.js";
 import { GROQ_DEFAULT_MODEL } from "./groq.js";
 import { OLLAMA_DEFAULT_BASE_URL, OLLAMA_DEFAULT_MODEL } from "./ollama.js";
+import {
+  CODEX_BASE_URL,
+  CODEX_CLIENT_VERSION,
+  codexAuthHeaders,
+  CodexNotSignedInError,
+  OPENAI_CODEX_DEFAULT_MODEL,
+} from "./openaiCodex.js";
+import { TokenRefreshFailedError } from "./openaiCodexAuth.js";
+import { readProviderSignIn } from "./providerSignIn.js";
 
 /** The values to test with, already resolved by the caller (see routes/settings.ts). */
 export interface ConnectionTestValues {
-  /** An LLM Provider id: anthropic, ollama-cloud, ollama or groq. */
+  /** An LLM Provider id: anthropic, ollama-cloud, ollama, groq or openai-codex. */
   provider: string;
   apiKey?: string;
   baseUrl?: string;
@@ -34,6 +46,7 @@ export type ConnectionTestFailure =
   | "bad-key"
   | "unreachable"
   | "unknown-model"
+  | "not-signed-in"
   | "provider-error";
 
 export type ConnectionTestResult =
@@ -60,6 +73,10 @@ interface ProviderCheck {
    * Provider's own chat(). */
   model(given: string | undefined): string;
   probe(base: string, apiKey: string, model: string): Probe;
+  /** For an LLM Provider that signs in to an account instead of taking a key (ADR-0014): the
+   * headers its Provider Sign-in adds to the probe, or the failure to report without calling
+   * it. A 401/403 then means the sign-in was rejected, not a key. */
+  signIn?(): Promise<{ headers: Record<string, string> } | { failure: ConnectionTestResult }>;
   /** Reads a 2xx or 404 answer. 401/403, other errors and network failures are handled alike for all. */
   verdict(res: Response, model: string): Promise<Verdict>;
 }
@@ -135,7 +152,52 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
       return names.some((name) => sameOllamaModel(name, model)) ? "found" : names;
     },
   },
+  "openai-codex": {
+    label: "OpenAI Codex",
+    settings: {},
+    defaultBaseUrl: CODEX_BASE_URL,
+    model: (given) => given || OPENAI_CODEX_DEFAULT_MODEL,
+    probe: (base) => ({
+      url: `${base}/models?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`,
+      init: { method: "GET", headers: { Accept: "application/json" } },
+    }),
+    signIn: codexSignIn,
+    // {"models": [{"slug", "visibility": "list" | "hide", …}]}, as seen in the spike (#236).
+    // Only "list" models are offered; a hidden one counts as missing.
+    verdict: async (res, model) => {
+      if (!res.ok) return "wrong-api";
+      const models = (await readJson(res))?.models;
+      if (!Array.isArray(models)) return "wrong-api";
+      const listed = models
+        .filter((m) => m?.visibility === undefined || m?.visibility === "list")
+        .map((m) => m?.slug ?? m?.id)
+        .filter((id): id is string => typeof id === "string");
+      return listed.includes(model) ? "found" : listed;
+    },
+  },
 };
+
+/** openai-codex's credentials, through the same path a chat takes (codexAuthHeaders), which
+ * renews them first when due. */
+async function codexSignIn(): Promise<{ headers: Record<string, string> } | { failure: ConnectionTestResult }> {
+  try {
+    return { headers: await codexAuthHeaders() };
+  } catch (err) {
+    if (err instanceof CodexNotSignedInError) {
+      const expired = readProviderSignIn("openai-codex")?.expired;
+      return {
+        failure: fail(
+          "not-signed-in",
+          expired
+            ? "The ChatGPT sign-in for OpenAI Codex has expired. Sign in with ChatGPT again, then test."
+            : "OpenAI Codex isn't signed in. Sign in with ChatGPT, then test."
+        ),
+      };
+    }
+    if (err instanceof TokenRefreshFailedError) return { failure: fail("provider-error", err.message) };
+    throw err;
+  }
+}
 
 /** The LLM Provider ids Test connection can check. */
 export const TESTABLE_PROVIDERS: readonly string[] = Object.keys(CONNECTION_CHECKS);
@@ -159,6 +221,11 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
   if (!where) return fail("unreachable", "The base URL isn't a valid URL. It should start with http:// or https://.");
 
   const probe = check.probe(baseUrl.replace(/\/+$/, ""), apiKey, model);
+  if (check.signIn) {
+    const signIn = await check.signIn();
+    if ("failure" in signIn) return signIn.failure;
+    probe.init.headers = { ...(probe.init.headers as Record<string, string>), ...signIn.headers };
+  }
   let res: Response;
   try {
     res = await fetch(probe.url, { ...probe.init, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -172,6 +239,9 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
     );
   }
 
+  if ((res.status === 401 || res.status === 403) && check.signIn) {
+    return fail("not-signed-in", `${capitalize(check.label)} rejected the ChatGPT sign-in. Sign in with ChatGPT again.`);
+  }
   if (res.status === 401 || res.status === 403) {
     return fail("bad-key", `${capitalize(check.label)} rejected the API key. Check that it's correct and still active.`);
   }
@@ -180,7 +250,9 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
   }
   const verdict = await check.verdict(res, model);
   if (verdict === "wrong-api") {
-    return fail("unreachable", `${where} answered, but not as ${check.label}'s API. Check the base URL.`);
+    // A provider with no base URL Setting can't be pointed elsewhere: its endpoint changed.
+    const fix = check.signIn ? "Its unofficial endpoint may have changed." : "Check the base URL.";
+    return fail("unreachable", `${where} answered, but not as ${check.label}'s API. ${fix}`);
   }
   if (verdict !== "found") {
     const has = !Array.isArray(verdict)

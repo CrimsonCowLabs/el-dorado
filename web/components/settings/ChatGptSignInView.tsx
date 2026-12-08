@@ -135,6 +135,14 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
         Uses your ChatGPT plan&apos;s Codex allowance, not API billing, through an unofficial OpenAI endpoint that may
         change. The sign-in stays on the server and never reaches this browser.
       </span>
+      <span className="dim">
+        Needs device code login turned on for your ChatGPT account, in{" "}
+        <a href={CHATGPT_SECURITY_URL} {...external} className="underline">
+          ChatGPT&apos;s Settings › Security
+        </a>{" "}
+        or by your workspace admin. To use OpenAI Codex as the Fallback Provider, sign in here while it&apos;s the
+        Active Provider.
+      </span>
     </div>
   );
 }

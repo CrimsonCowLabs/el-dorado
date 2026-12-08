@@ -2,8 +2,8 @@
 
 import type { ReactNode, Ref, KeyboardEvent } from "react";
 import SettingField from "../settings/SettingField";
-import { stepFields, WIZARD_PROVIDER_FIELD, wizardSteps, type WizardStep } from "../../lib/setupWizard";
-import type { SettingsDraft, SettingView } from "../../lib/settingsForm";
+import { stepFields, wizardSteps, type WizardStep } from "../../lib/setupWizard";
+import { signsIn, type SettingsDraft, type SettingView } from "../../lib/settingsForm";
 
 export type SetupWizardViewProps = {
   step: WizardStep;
@@ -17,6 +17,9 @@ export type SetupWizardViewProps = {
   aiSkipped: boolean;
   /** Shown under the connection step's fields: the wizard passes <TestConnection />. */
   connectionTest?: ReactNode;
+  /** Shown on the connection step in place of a key field when the chosen provider signs in to
+   * an account (OpenAI Codex, ADR-0014): the wizard passes <ChatGptSignIn />, as Settings does. */
+  providerSignIn?: ReactNode;
   saving?: boolean;
   saveError?: string | null;
   /** Shown after a failed Test connection. It never blocks Next. */
@@ -128,7 +131,6 @@ function Fields({ step, settings, draft, onChange, provider }: SetupWizardViewPr
             setting={s}
             draft={draft[s.name]}
             onChange={(v) => onChange(s.name, v)}
-            meta={s.name === "LLM_PROVIDER" ? WIZARD_PROVIDER_FIELD : undefined}
           />
         ))}
     </>
@@ -173,6 +175,7 @@ function StepBody(props: SetupWizardViewProps) {
       return (
         <>
           <StepTitle>Connect to your LLM Provider</StepTitle>
+          {signsIn(props.provider) && props.providerSignIn}
           <Fields {...props} />
           {props.connectionTest}
         </>

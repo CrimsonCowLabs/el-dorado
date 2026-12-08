@@ -100,8 +100,12 @@ describe("ChatGptSignInView", () => {
     expect(html).toContain("end the session from");
   });
 
-  it("says the endpoint is unofficial", () => {
-    expect(render({ signIn: notSignedIn, deviceCode: idle })).toContain("unofficial OpenAI endpoint");
+  it("says it uses the plan's Codex allowance, needs device code login and relies on an unofficial endpoint (#242)", () => {
+    const html = render({ signIn: notSignedIn, deviceCode: idle });
+    expect(html).toContain("Codex allowance");
+    expect(html).toContain("Needs device code login turned on");
+    expect(html).toContain("unofficial OpenAI endpoint");
+    expect(html).toContain("Fallback Provider");
   });
 
   it("keeps its buttons from submitting the Settings form", () => {

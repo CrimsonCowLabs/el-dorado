@@ -13,6 +13,7 @@ export type ConnectionTestFailure =
   | "bad-key"
   | "unreachable"
   | "unknown-model"
+  | "not-signed-in"
   | "provider-error"
   | "request-failed";
 
@@ -25,9 +26,10 @@ export type ConnectionTestResult =
  * ever holding it; null means none. */
 export type ConnectionTestRequest = Record<string, string | null>;
 
-/** Whether `provider` is an LLM Provider that can be tested ("none" can't). */
+/** Whether `provider` is an LLM Provider that can be tested ("none" can't): one with a key or
+ * base URL, or one that signs in (OpenAI Codex, tested with its Provider Sign-in, #242). */
 export function canTestConnection(provider: string): boolean {
-  return LLM_PROVIDER_CHOICES.some((c) => c.id === provider && c.connectionSetting !== undefined);
+  return LLM_PROVIDER_CHOICES.some((c) => c.id === provider && (c.connectionSetting !== undefined || c.signIn === true));
 }
 
 /** The request that tests what the form shows: the chosen provider, and the unsaved

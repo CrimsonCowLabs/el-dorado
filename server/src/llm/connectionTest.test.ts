@@ -1,6 +1,9 @@
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SETTINGS } from "../config.js";
+import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { testLlmConnection } from "./connectionTest.js";
+import { CODEX_CLIENT_VERSION, OPENAI_CODEX_DEFAULT_MODEL } from "./openaiCodex.js";
+import { markProviderSignInExpired, saveProviderSignIn } from "./providerSignIn.js";
 
 // Test connection (ADR-0010, #172): each LLM Provider's cheapest request, run against the
 // values given, with the provider's HTTP API stubbed through global fetch.
@@ -245,5 +248,118 @@ describe("every provider", () => {
 
   it("rejects a provider it doesn't know", async () => {
     await expect(testLlmConnection({ provider: "none" })).rejects.toThrow(/none/);
+  });
+});
+
+describe("openai-codex (#242)", () => {
+  // Its credentials are a Provider Sign-in in the settings store, not a key.
+  let sqlite: Database.Database;
+  const ACCESS_TOKEN = "codex-access-token-that-must-not-leak";
+  const MODELS = {
+    models: [
+      { slug: "gpt-6.2-sol", visibility: "list" },
+      { slug: "gpt-reserve", visibility: "hide" },
+      { slug: "gpt-6-luna", visibility: "list" },
+    ],
+  };
+
+  beforeEach(() => {
+    sqlite = new Database(":memory:");
+    sqlite.exec(SETTINGS_TABLE_SQL);
+    setSettingsStore(openSettingsStore(sqlite));
+  });
+
+  afterEach(() => {
+    setSettingsStore(null);
+    sqlite.close();
+  });
+
+  const signIn = () =>
+    saveProviderSignIn("openai-codex", { accessToken: ACCESS_TOKEN, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+
+  it("lists the account's models with the sign-in's headers, and finds the default model", async () => {
+    signIn();
+    const fetchMock = respond(200, MODELS);
+    const result = await testLlmConnection({ provider: "openai-codex" });
+    expect(result).toEqual({
+      ok: true,
+      model: OPENAI_CODEX_DEFAULT_MODEL,
+      message: expect.stringContaining(OPENAI_CODEX_DEFAULT_MODEL),
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`);
+    expect(init.method).toBe("GET");
+    expect(init.headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(init.headers["ChatGPT-Account-ID"]).toBe("acct");
+    expect(init.headers.originator).toBe("openterminal");
+  });
+
+  it("checks LLM_MODEL against the list", async () => {
+    signIn();
+    respond(200, MODELS);
+    expect(await testLlmConnection({ provider: "openai-codex", model: "gpt-6-luna" })).toMatchObject({
+      ok: true,
+      model: "gpt-6-luna",
+    });
+  });
+
+  it("calls a model that isn't listed an unknown model, and names only the listed ones", async () => {
+    signIn();
+    respond(200, MODELS);
+    for (const model of ["gpt-nope", "gpt-reserve"]) {
+      const result = await testLlmConnection({ provider: "openai-codex", model });
+      expect(result).toMatchObject({ ok: false, reason: "unknown-model" });
+      expect(result.message).toContain(`"${model}"`);
+      expect(result.message.split("It has:")[1]).toBe(" gpt-6.2-sol, gpt-6-luna.");
+    }
+  });
+
+  it("says it isn't signed in without calling anything", async () => {
+    const fetchMock = respond(200, MODELS);
+    const result = await testLlmConnection({ provider: "openai-codex" });
+    expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
+    expect(result.message).toMatch(/Sign in with ChatGPT/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says an expired sign-in needs signing in again", async () => {
+    signIn();
+    markProviderSignInExpired("openai-codex");
+    const fetchMock = respond(200, MODELS);
+    const result = await testLlmConnection({ provider: "openai-codex" });
+    expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
+    expect(result.message).toMatch(/expired/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("calls a 401 a rejected sign-in", async () => {
+    signIn();
+    respond(401, { detail: "Unauthorized" });
+    const result = await testLlmConnection({ provider: "openai-codex" });
+    expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
+    expect(result.message).toMatch(/rejected the ChatGPT sign-in/);
+  });
+
+  it("reports another HTTP status, a network failure, or an answer that isn't the list readably", async () => {
+    signIn();
+    respond(400, { detail: "client_version is required" });
+    const badRequest = await testLlmConnection({ provider: "openai-codex" });
+    expect(badRequest).toMatchObject({ ok: false, reason: "provider-error" });
+    expect(badRequest.message).toContain("400");
+    failToConnect();
+    expect(await testLlmConnection({ provider: "openai-codex" })).toMatchObject({ reason: "unreachable" });
+    respond(200, "<html>a web page</html>");
+    const notTheList = await testLlmConnection({ provider: "openai-codex" });
+    expect(notTheList).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(notTheList.message).toMatch(/unofficial endpoint may have changed/);
+  });
+
+  it("never puts a token in a message", async () => {
+    signIn();
+    for (const status of [200, 400, 401, 404, 500]) {
+      respond(status, { detail: `bad token ${ACCESS_TOKEN}`, models: [{ slug: ACCESS_TOKEN, visibility: "hide" }] });
+      const result = await testLlmConnection({ provider: "openai-codex" });
+      expect(JSON.stringify(result)).not.toContain(ACCESS_TOKEN);
+    }
   });
 });

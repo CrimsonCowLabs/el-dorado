@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSetting, openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { activeProvider } from "../llm/index.js";
+import { saveProviderSignIn } from "../llm/providerSignIn.js";
 
 // The Settings HTTP API (ADR-0010, #171), exercised over real HTTP with the real
 // requireApiKey. auth.ts resolves the API key at import time (and db.ts, which it imports,
@@ -509,6 +510,19 @@ describe("POST /api/settings/test-connection", () => {
       const res = await testConnection({ LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
       expect(res.text).not.toContain(SECRET);
     }
+  });
+
+  it("tests openai-codex with its Provider Sign-in and no key, and says when it isn't signed in (#242)", async () => {
+    const fetchMock = providerAnswers(200, { models: [{ slug: "gpt-6-luna", visibility: "list" }] });
+    const notSignedIn = await testConnection({ LLM_PROVIDER: "openai-codex" });
+    expect(notSignedIn.body).toMatchObject({ ok: false, reason: "not-signed-in" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    const res = await testConnection({ LLM_PROVIDER: "openai-codex", LLM_MODEL: "gpt-6-luna" });
+    expect(res.body).toMatchObject({ ok: true, model: "gpt-6-luna" });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/^https:\/\/chatgpt\.com\/backend-api\/codex\/models\?client_version=/);
+    expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
+    expect(getSetting("LLM_MODEL")).toBeUndefined();
   });
 
   it("refuses 'none' and unknown providers", async () => {

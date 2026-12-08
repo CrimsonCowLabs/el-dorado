@@ -93,7 +93,7 @@ describe("buildConnectionTestRequest", () => {
 
 describe("canTestConnection", () => {
   it("is true for each LLM Provider and false for none or an unknown one", () => {
-    for (const p of ["anthropic", "ollama-cloud", "ollama", "groq"]) expect(canTestConnection(p), p).toBe(true);
+    for (const p of ["anthropic", "ollama-cloud", "ollama", "groq", "openai-codex"]) expect(canTestConnection(p), p).toBe(true);
     expect(canTestConnection("none")).toBe(false);
     expect(canTestConnection("openai")).toBe(false);
   });
