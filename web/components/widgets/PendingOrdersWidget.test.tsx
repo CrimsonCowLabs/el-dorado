@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
 import PendingOrdersWidget from "./PendingOrdersWidget";
 
 // The Pending Orders widget (#202), server-rendered with renderToStaticMarkup like OpenOrdersWidget.test.tsx.
@@ -104,5 +105,35 @@ describe("PendingOrdersWidget", () => {
   it("says when there is nothing to review", () => {
     answers["pending-orders"] = [];
     expect(renderToStaticMarkup(<PendingOrdersWidget />)).toContain("No Pending Orders");
+  });
+});
+
+// Order sessions (#220, ADR-0013), for a Pending Order at the paper broker.
+describe("Pending Orders working beyond core", () => {
+  const overnight = () => pendingOrder({ order: { ...pendingOrder().order, sessions: ["overnight", "early", "core", "late"] } });
+  beforeEach(() => {
+    answers = {
+      "pending-orders": [overnight()],
+      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: PAPER_BROKER_LIMITS }],
+      settings: tradingSwitch("true"),
+    };
+  });
+
+  it("shows the order's sessions", () => {
+    expect(renderToStaticMarkup(<PendingOrdersWidget />)).toContain("BUY 10 AAPL · Limit 150.00 · Day · Overnight + early + core + late");
+  });
+
+  it("edits them in the ticket's session choice, starting from the proposed set, with the overnight warning", () => {
+    const html = renderToStaticMarkup(<PendingOrdersWidget />);
+    expect(html).toMatch(/data-testid="order-sessions"/);
+    expect(html).toMatch(/<option value="overnight\+early\+core\+late" selected="">Overnight \+ early \+ core \+ late<\/option>/);
+    expect(html).toContain(">Early + core + late<");
+    expect(html).toContain("alternative trading system (ATS) with no price protection");
+  });
+
+  it("offers no session choice when its Broker takes core orders only", () => {
+    answers["pending-orders"] = [pendingOrder()];
+    answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { ...PAPER_BROKER_LIMITS, sessions: undefined } }];
+    expect(renderToStaticMarkup(<PendingOrdersWidget />)).not.toContain('data-testid="order-sessions"');
   });
 });

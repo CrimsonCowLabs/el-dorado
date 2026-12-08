@@ -9,13 +9,18 @@ const SESSION_CLASS: Record<EquitySession, string> = {
 };
 
 /**
+ * The equity Market Session alone (ADR-0012), e.g. "NYSE ARCA LATE", for the order ticket (#220).
+ * Green in core, amber in the extended sessions, red when the equity market is closed.
+ */
+export function equitySessionLabel(equity: EquitySession): { text: string; className: string } {
+  return { text: `NYSE ARCA ${equity.toUpperCase()}`, className: SESSION_CLASS[equity] };
+}
+
+/**
  * The top bar's market status (ADR-0012): both parts of the Market Session, e.g.
- * "NYSE ARCA OVERNIGHT · OPTIONS CLOSED". Green in core, amber in the extended sessions,
- * red when the equity market is closed.
+ * "NYSE ARCA OVERNIGHT · OPTIONS CLOSED". Coloured as equitySessionLabel.
  */
 export function marketStatusLabel(session: MarketSession): { text: string; className: string } {
-  return {
-    text: `NYSE ARCA ${session.equity.toUpperCase()} · OPTIONS ${session.optionsOpen ? "OPEN" : "CLOSED"}`,
-    className: SESSION_CLASS[session.equity],
-  };
+  const equity = equitySessionLabel(session.equity);
+  return { text: `${equity.text} · OPTIONS ${session.optionsOpen ? "OPEN" : "CLOSED"}`, className: equity.className };
 }

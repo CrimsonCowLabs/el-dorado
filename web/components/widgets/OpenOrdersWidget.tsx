@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
-import type { Portfolio } from "../../lib/linkedPortfolio";
+import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import {
   buildReplacement,
   cancelConfirmation,
@@ -17,13 +17,18 @@ import {
   type ReplacementOrder,
 } from "../../lib/openOrders";
 import {
+  beyondCore,
   canPlace,
   environmentLabel,
   needsLimitPrice,
   needsStopPrice,
+  offeredChoices,
   orderablePortfolios,
+  sessionsLabel,
+  sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  type BrokerLimits,
   type OrderPreviewResponse,
   type PreviewedOrder,
   type TimeInForce,
@@ -31,6 +36,51 @@ import {
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 
 type OrderAnswer = { environment: string; order: { id: string; status: string; rejectReason?: string | null } };
+
+/**
+ * The replace form's fields: the quantity of a single-Leg order, the prices its type needs, and a
+ * time-in-force from those the Broker declared. An order working beyond `core` keeps its Market
+ * Sessions (ADR-0013, #220), shown with their warning.
+ */
+export function ReplaceFields({
+  order,
+  form,
+  timeInForce,
+  onChange: edit,
+}: {
+  order: OpenOrder;
+  form: ReplaceForm;
+  timeInForce: readonly TimeInForce[];
+  onChange: (patch: Partial<ReplaceForm>) => void;
+}) {
+  const warning = sessionsWarning(order.sessions);
+  return (
+    <>
+      <div className="flex gap-1 items-center flex-wrap">
+        {order.legs.length === 1 && (
+          <input placeholder="Quantity" value={form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
+        )}
+        {needsStopPrice(order.type) && (
+          <input placeholder="Stop price" value={form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
+        )}
+        {needsLimitPrice(order.type) && (
+          <input placeholder="Limit price" value={form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
+        )}
+        <select value={form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as TimeInForce })}>
+          {timeInForce.map((t) => (
+            <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
+          ))}
+        </select>
+      </div>
+      {beyondCore(order.sessions) && (
+        <div className="dim" data-testid="replace-sessions">
+          Sessions: {sessionsLabel(order.sessions)} (kept)
+        </div>
+      )}
+      {warning && <div className="amber">⚠ {warning}</div>}
+    </>
+  );
+}
 
 /**
  * Open orders (ADR-0011, #200): one Linked Portfolio's working orders as its Broker reports
@@ -49,8 +99,14 @@ export default function OpenOrdersWidget() {
 
   const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
   const { data: settings } = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => apiGet<SettingsResponse>("/api/settings") });
+  const { data: brokers = [] } = useQuery({
+    queryKey: ["brokers"],
+    queryFn: () => apiGet<Array<BrokerSummary & { limits?: BrokerLimits }>>("/api/brokers"),
+  });
   const linked = orderablePortfolios(portfolios);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
+  // A replacement's time-in-force is one the Broker declared; the core refuses any other.
+  const { timeInForce } = offeredChoices(brokers.find((b) => b.id === target?.link.brokerId)?.limits);
   const { data: open, error: listError } = useQuery({
     queryKey: ["open-orders", target?.id],
     queryFn: () => apiGet<OpenOrdersResponse>(`/api/portfolios/${target!.id}/orders`),
@@ -107,7 +163,7 @@ export default function OpenOrdersWidget() {
   });
 
   const startReplace = (order: OpenOrder | null) => {
-    setReplacing(order ? { order, form: replaceFormFor(order) } : null);
+    setReplacing(order ? { order, form: replaceFormFor(order, timeInForce) } : null);
     setPreviewed(null);
     preview.reset();
     replace.reset();
@@ -213,22 +269,7 @@ export default function OpenOrdersWidget() {
             Replace {replacing.order.id}: <span className="dim">{describeOpenOrder(replacing.order)}</span>
           </div>
           {replacingGone && <div className="down">This order is no longer working, so it can&apos;t be replaced.</div>}
-          <div className="flex gap-1 items-center flex-wrap">
-            {replacing.order.legs.length === 1 && (
-              <input placeholder="Quantity" value={replacing.form.quantity} onChange={(e) => edit({ quantity: e.target.value })} className="w-20 px-1" />
-            )}
-            {needsStopPrice(replacing.order.type) && (
-              <input placeholder="Stop price" value={replacing.form.stopPrice} onChange={(e) => edit({ stopPrice: e.target.value })} className="w-24 px-1" />
-            )}
-            {needsLimitPrice(replacing.order.type) && (
-              <input placeholder="Limit price" value={replacing.form.limitPrice} onChange={(e) => edit({ limitPrice: e.target.value })} className="w-24 px-1" />
-            )}
-            <select value={replacing.form.timeInForce} onChange={(e) => edit({ timeInForce: e.target.value as TimeInForce })}>
-              {(Object.keys(TIME_IN_FORCE_LABELS) as TimeInForce[]).map((t) => (
-                <option key={t} value={t}>{TIME_IN_FORCE_LABELS[t]}</option>
-              ))}
-            </select>
-          </div>
+          <ReplaceFields order={replacing.order} form={replacing.form} timeInForce={timeInForce} onChange={edit} />
           <div className="flex gap-1 items-center">
             <button className="term-btn" type="submit" disabled={!replacement || blocked || replacingGone || preview.isPending}>
               PREVIEW

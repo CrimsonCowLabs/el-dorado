@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { marketStatusLabel } from "./marketStatusLabel";
+import { equitySessionLabel, marketStatusLabel } from "./marketStatusLabel";
 
 describe("marketStatusLabel", () => {
   it("shows the equity session and the options state", () => {
@@ -29,5 +29,12 @@ describe("marketStatusLabel", () => {
       text: "NYSE ARCA CLOSED · OPTIONS CLOSED",
       className: "down",
     });
+  });
+});
+
+describe("equitySessionLabel", () => {
+  it("names the equity session alone, for the order ticket", () => {
+    expect(equitySessionLabel("late")).toEqual({ text: "NYSE ARCA LATE", className: "amber" });
+    expect(equitySessionLabel("core")).toEqual({ text: "NYSE ARCA CORE", className: "up" });
   });
 });

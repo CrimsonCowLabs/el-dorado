@@ -69,6 +69,23 @@ describe("editFormFor", () => {
     });
   });
 
+  // Order sessions (#220, ADR-0013): the ticket shows a proposed order's sessions and edits them.
+  it("fills the ticket with an extended-hours order's sessions, which build back into it, or are edited", () => {
+    const ext: PendingOrderOrder = { ...equity, type: "limit", stopPrice: null, sessions: ["overnight", "early", "core", "late"] };
+    const edit = editFormFor(ext);
+    if (edit?.mode !== "single") throw new Error("expected the single-leg ticket");
+    expect(edit.form.sessions).toEqual(["overnight", "early", "core", "late"]);
+    expect(buildOrder(edit.form)).toMatchObject({ order: { sessions: ["overnight", "early", "core", "late"] } });
+    expect(buildOrder({ ...edit.form, sessions: ["early", "core", "late"] })).toMatchObject({ order: { sessions: ["early", "core", "late"] } });
+    expect(buildOrder({ ...edit.form, sessions: ["core"] })).not.toHaveProperty("order.sessions");
+  });
+
+  it("fills a core order's sessions as core", () => {
+    const edit = editFormFor(equity);
+    if (edit?.mode !== "single") throw new Error("expected the single-leg ticket");
+    expect(edit.form.sessions).toEqual(["core"]);
+  });
+
   it("has no form for an order the ticket can't show, which is then confirmed as proposed", () => {
     expect(editFormFor({ ...spread, legs: [spread.legs[0], { ...spread.legs[1], symbol: "QQQ" }] })).toBeNull();
     expect(editFormFor({ ...equity, legs: [{ ...equity.legs[0], positionEffect: "close" }] })).toBeNull();

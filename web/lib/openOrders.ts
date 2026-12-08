@@ -1,12 +1,12 @@
 // The open-orders widget's logic (ADR-0011, #200), kept free of React. The widget lists a Linked
 // Portfolio's working orders as its Broker reports them (GET /api/portfolios/:id/orders) and
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
-// every safety check itself. A replacement keeps the order's Legs and type; the user changes its
+// every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the user changes its
 // prices, its time-in-force and, for a single-Leg order, its quantity.
 import type { BrokerOrder } from "@openterminal/plugin-api";
 import { fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
-import { environmentLabel, needsLimitPrice, needsStopPrice, ORDER_TYPE_LABELS, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";
+import { environmentLabel, needsLimitPrice, needsStopPrice, beyondCore, ORDER_TYPE_LABELS, sessionsLabel, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";
 
 /** How often the open orders are fetched again while the widget is on screen. */
 export const OPEN_ORDERS_REFRESH_MS = 5_000;
@@ -20,7 +20,7 @@ export type OpenOrder = BrokerOrder & { placedBy: OrderCause | null };
 export type OpenOrdersResponse = { environment: OrderEnvironment; orders: OpenOrder[] };
 
 /** A replacement for a working order, as the replace routes take it. */
-export type ReplacementOrder = Pick<BrokerOrder, "legs" | "type" | "timeInForce"> & {
+export type ReplacementOrder = Pick<BrokerOrder, "legs" | "type" | "timeInForce" | "sessions"> & {
   limitPrice: number | null;
   stopPrice: number | null;
   priceEffect: "debit" | "credit" | null;
@@ -34,14 +34,18 @@ const legText = (leg: BrokerOrder["legs"][number]) =>
     ? `${leg.side} ${leg.quantity} ${leg.symbol} ${leg.expiration} ${leg.strike}${leg.optionType === "CALL" ? "C" : "P"}`
     : `${leg.side} ${leg.quantity} ${leg.symbol}`;
 
-/** How the widget reads an order, e.g. "SELL 10 AAPL · Stop 120.00 · GTC". */
-export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "timeInForce" | "limitPrice" | "stopPrice" | "priceEffect">): string {
+/**
+ * How the widget reads an order, e.g. "SELL 10 AAPL · Stop 120.00 · GTC", naming its Market
+ * Sessions when they go beyond `core` (ADR-0013), e.g. "… · Day · Early + core + late".
+ */
+export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "timeInForce" | "limitPrice" | "stopPrice" | "priceEffect" | "sessions">): string {
   const prices = [
     needsStopPrice(order.type) && order.stopPrice != null ? fmt(order.stopPrice) : null,
     needsLimitPrice(order.type) && order.limitPrice != null ? fmt(order.limitPrice) : null,
   ].filter(Boolean);
   const price = [ORDER_TYPE_LABELS[order.type], ...prices, order.priceEffect ?? null].filter(Boolean).join(" ");
-  return [order.legs.map(legText).join(" / "), price, TIME_IN_FORCE_LABELS[order.timeInForce]].join(" · ");
+  const sessions = beyondCore(order.sessions) ? sessionsLabel(order.sessions) : null;
+  return [order.legs.map(legText).join(" / "), price, TIME_IN_FORCE_LABELS[order.timeInForce], sessions].filter(Boolean).join(" · ");
 }
 
 /** Who placed an order, for its row in the list. */
@@ -52,13 +56,17 @@ export function placedByLabel(cause: OrderCause | null): string {
   return `Plugin ${cause.pluginId}`;
 }
 
-/** The replace form, filled in with the order as it stands. */
-export function replaceFormFor(order: OpenOrder): ReplaceForm {
+/**
+ * The replace form, filled in with the order as it stands. Its time-in-force is one the Broker
+ * declared (`timeInForce`, as offeredChoices gives it): the order's own, or else the first declared,
+ * since the core refuses any other.
+ */
+export function replaceFormFor(order: OpenOrder, timeInForce: readonly TimeInForce[]): ReplaceForm {
   return {
     quantity: order.legs.length === 1 ? String(order.legs[0].quantity) : "",
     limitPrice: order.limitPrice != null ? String(order.limitPrice) : "",
     stopPrice: order.stopPrice != null ? String(order.stopPrice) : "",
-    timeInForce: order.timeInForce,
+    timeInForce: timeInForce.includes(order.timeInForce) || timeInForce.length === 0 ? order.timeInForce : timeInForce[0],
   };
 }
 
@@ -86,7 +94,9 @@ export function buildReplacement(order: OpenOrder, form: ReplaceForm): { order: 
     stopPrice = positive(form.stopPrice);
     if (stopPrice === null) return { error: "Enter a stop price." };
   }
-  return { order: { legs, type: order.type, timeInForce: form.timeInForce, limitPrice, stopPrice, priceEffect: order.priceEffect ?? null } };
+  // The replacement works in the same Market Sessions as the order (ADR-0013).
+  const sessions = beyondCore(order.sessions) ? { sessions: [...order.sessions] } : {};
+  return { order: { legs, type: order.type, timeInForce: form.timeInForce, limitPrice, stopPrice, priceEffect: order.priceEffect ?? null, ...sessions } };
 }
 
 /** The question the widget asks before it cancels an order. */

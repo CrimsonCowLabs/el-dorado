@@ -29,7 +29,7 @@ const refuse = async (): Promise<never> => {
 };
 const fakeBroker: Broker = {
   name: "Fake broker",
-  limits: { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] },
+  limits: { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"], sessions: [["core"], ["early", "core", "late"]] },
   accounts: async () => [
     { id: "M-1", name: "Margin" },
     { id: "IRA-1", name: "Roth IRA", environment: "sandbox" },
@@ -111,7 +111,7 @@ async function link(accountId = "M-1", name?: string): Promise<number> {
 const aTransaction = { symbol: "AAPL", side: "BUY", quantity: 1, price: 100, executed_at: "2026-01-02T15:00:00.000Z" };
 
 describe("the Broker list", () => {
-  it("lists every registered Broker with its limits, and whether its plugin is on", async () => {
+  it("lists every registered Broker with its limits (session sets included, for the order ticket), and whether its plugin is on", async () => {
     brokerOn = false;
     const res = await call("GET", "/api/brokers");
     expect(res.status).toBe(200);
@@ -120,7 +120,7 @@ describe("the Broker list", () => {
         id: "fake",
         name: "Fake broker",
         enabled: false,
-        limits: { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] },
+        limits: { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"], sessions: [["core"], ["early", "core", "late"]] },
       },
     ]);
   });

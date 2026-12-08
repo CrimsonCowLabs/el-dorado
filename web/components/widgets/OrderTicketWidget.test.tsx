@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EMPTY_LEG, EMPTY_MULTI_LEG_TICKET, EMPTY_TICKET, offeredChoices, type OrderTicketForm } from "../../lib/orderTicket";
 import OrderTicketWidget, { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
+import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
 
 // The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 
@@ -101,6 +102,57 @@ describe("MultiLegFields", () => {
     expect(full.match(/data-testid="remove-leg"/g)).toHaveLength(3);
     expect(full).toMatch(/<button[^>]*data-testid="add-leg"[^>]*disabled/);
     expect(full).toContain("3 of at most 3 Legs");
+  });
+});
+
+// Order sessions (#220, ADR-0013), with the paper broker's own declared limits.
+describe("order ticket sessions", () => {
+  const coreOnly = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] } as const;
+  const singleLeg = (patch: Partial<OrderTicketForm>, limits: Parameters<typeof offeredChoices>[0] = PAPER_BROKER_LIMITS) =>
+    renderToStaticMarkup(<SingleLegFields form={{ ...EMPTY_TICKET, symbol: "AAPL", ...patch }} choices={offeredChoices(limits)} onChange={() => undefined} />);
+
+  // Monday 2026-12-07, 18:00 ET: the late session.
+  beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-07T18:00:00-05:00") }));
+  afterEach(() => vi.useRealTimers());
+
+  it("offers no session choice for a core-only Broker", () => {
+    expect(singleLeg({}, coreOnly)).not.toContain('data-testid="order-sessions"');
+  });
+
+  it("offers the Broker's declared sets for an equity limit order, and only then", () => {
+    const html = singleLeg({});
+    expect(html).toMatch(/data-testid="order-sessions"/);
+    expect(html).toContain(">Core only<");
+    expect(html).toContain(">Early + core + late<");
+    expect(html).toContain(">Overnight + early + core + late<");
+    expect(singleLeg({ type: "market" })).not.toContain('data-testid="order-sessions"');
+    expect(singleLeg({ instrumentType: "OPTION" })).not.toContain('data-testid="order-sessions"');
+  });
+
+  it("shows the current Market Session on an equity order", () => {
+    expect(singleLeg({})).toMatch(/data-testid="market-session"[^>]*>● NYSE ARCA LATE/);
+    expect(singleLeg({}, coreOnly)).toMatch(/data-testid="market-session"[^>]*>● NYSE ARCA LATE/);
+  });
+
+  it("warns once the sessions go beyond core, and not before", () => {
+    expect(singleLeg({})).not.toContain('data-testid="sessions-warning"');
+    const ext = singleLeg({ sessions: ["early", "core", "late"] });
+    expect(ext).toMatch(/data-testid="sessions-warning"[^>]*>⚠ Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news\.</);
+    expect(ext).not.toContain("ATS");
+  });
+
+  it("adds the overnight warning when overnight is included", () => {
+    const html = singleLeg({ sessions: ["overnight", "early", "core", "late"] });
+    expect(html).toContain("Overnight, an order may be routed to an alternative trading system (ATS) with no price protection, and a fill before midnight ET is dated the next trading day.");
+  });
+
+  it("offers the choice in the ticket itself when the Linked Portfolio's Broker declares extended sets", () => {
+    answers = {
+      portfolios: [{ id: 2, name: "Paper margin", link: link("sandbox") }],
+      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: PAPER_BROKER_LIMITS }],
+      settings: tradingSwitch("true"),
+    };
+    expect(renderToStaticMarkup(<OrderTicketWidget />)).toMatch(/data-testid="order-sessions"/);
   });
 });
 

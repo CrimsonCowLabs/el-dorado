@@ -36,6 +36,6 @@ This amends ADR-0011's "v1 order shape" sentence: an order also carries an optio
 ## Consequences
 
 - No real Broker takes non-core orders yet. tastytrade declares no `limits.sessions` until its `Ext*` values are verified by hand (#221) and mapped (#222); until then its `replaceOrder` keeps refusing working `Ext*` orders (#218) and the core refuses it any non-core order.
-- The order ticket, the open-orders widget and Pending Orders don't offer sessions yet (#220). The AI's `propose_order` tool takes `sessions`, and the Audit Log's description of an order names a set beyond `core` (e.g. `BUY 10 AAPL limit 150 day early+core+late`).
+- The order ticket offers a session choice, from the Broker's declared sets, only for a single-leg equity limit order at a Broker that declares more than `["core"]`; it shows the current Market Session, and a fixed warning whenever the sessions go beyond `core` (more for `overnight`). The open-orders widget shows an order's sessions and its REPLACE keeps them; Pending Orders shows and edits them (#220). The AI's `propose_order` tool takes `sessions`, and the Audit Log's description of an order names a set beyond `core` (e.g. `BUY 10 AAPL limit 150 day early+core+late`).
 - Because the paper broker now follows the clock, a test that expects it to fill a limit order at once must give it a clock in `core`, or the order's sessions.
 - The batteries-included build lets a first-party Plugin depend on `@openterminal/market-calendar`, which both images already install.

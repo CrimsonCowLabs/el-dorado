@@ -9,6 +9,7 @@ import {
   buildMultiLegOrder,
   buildOrder,
   canPlace,
+  effectiveSessions,
   EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
   environmentLabel,
@@ -20,8 +21,13 @@ import {
   orderablePortfolios,
   ORDER_TYPE_LABELS,
   removeLeg,
+  sessionsKey,
+  sessionsLabel,
+  sessionsOffered,
+  sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  withDeclaredSessions,
   type BrokerLimits,
   type LegForm,
   type MultiLegForm,
@@ -32,6 +38,7 @@ import {
   type TimeInForce,
 } from "../../lib/orderTicket";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
+import MarketSessionStatus from "../MarketSessionStatus";
 import OptionsSessionStatus from "../OptionsSessionStatus";
 
 type PlacedOrder = { environment: string; order: { id: string; clientOrderId: string; status: string; rejectReason?: string | null } };
@@ -116,6 +123,10 @@ export function SingleLegFields({
   choices: ReturnType<typeof offeredChoices>;
   onChange: (patch: Partial<OrderTicketForm>) => void;
 }) {
+  // Order sessions (ADR-0013, #220): offered only when the Broker declared more than core, for an
+  // equity limit order, with a fixed warning whenever they go beyond core.
+  const offerSessions = sessionsOffered(choices, form);
+  const warning = offerSessions ? sessionsWarning(effectiveSessions(form)) : null;
   return (
     <>
       <div className="flex gap-1 items-center flex-wrap">
@@ -162,6 +173,29 @@ export function SingleLegFields({
           ))}
         </select>
       </div>
+
+      {form.instrumentType === "EQUITY" && (
+        <div className="flex gap-1 items-center flex-wrap">
+          <MarketSessionStatus />
+          {offerSessions && (
+            <>
+              <span className="dim">Sessions</span>
+              <select
+                data-testid="order-sessions"
+                value={sessionsKey(form.sessions)}
+                onChange={(e) => edit({ sessions: choices.sessions.find((set) => sessionsKey(set) === e.target.value) ?? ["core"] })}
+              >
+                {choices.sessions.map((set) => (
+                  <option key={sessionsKey(set)} value={sessionsKey(set)}>{sessionsLabel(set)}</option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+      )}
+      {warning && (
+        <div className="amber" data-testid="sessions-warning">⚠ {warning}</div>
+      )}
     </>
   );
 }
@@ -200,7 +234,8 @@ export default function OrderTicketWidget() {
   const maxLegs = maxLegsOf(broker?.limits);
   const multiOffered = multiLegOffered(broker?.limits);
   const multi = mode === "multi" && multiOffered;
-  const built = multi ? buildMultiLegOrder(multiForm, maxLegs) : buildOrder(form);
+  const singleForm = withDeclaredSessions(form, choices);
+  const built = multi ? buildMultiLegOrder(multiForm, maxLegs) : buildOrder(singleForm);
   const order = "order" in built ? built.order : null;
   const tradingOff = tradingSwitchOff(settings?.settings);
   const placeable = !!target && canPlace(order, previewed, target.id, now);
@@ -314,7 +349,7 @@ export default function OrderTicketWidget() {
       {multi ? (
         <MultiLegFields form={multiForm} maxLegs={maxLegs} timeInForce={choices.timeInForce} onChange={editMulti} />
       ) : (
-        <SingleLegFields form={form} choices={choices} onChange={edit} />
+        <SingleLegFields form={singleForm} choices={choices} onChange={edit} />
       )}
 
       <div className="flex gap-1 items-center">

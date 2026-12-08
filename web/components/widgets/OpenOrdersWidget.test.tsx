@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import OpenOrdersWidget from "./OpenOrdersWidget";
+import { createPaperBroker, PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
+import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
+import type { TimeInForce } from "../../lib/orderTicket";
+import OpenOrdersWidget, { ReplaceFields } from "./OpenOrdersWidget";
 
 // The open-orders widget (#200), server-rendered with renderToStaticMarkup like OrderTicketWidget.test.tsx.
 
@@ -92,5 +95,54 @@ describe("OpenOrdersWidget", () => {
   it("points to linking an account when there's no Linked Portfolio", () => {
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
     expect(renderToStaticMarkup(<OpenOrdersWidget />)).toContain("LINK ACCOUNT");
+  });
+});
+
+// Order sessions (#220, ADR-0013), on an order the paper broker is holding: placed at 21:00 ET, in
+// `overnight`, to work in early, core and late, it rests until the early session.
+describe("open orders working beyond core", () => {
+  let order: OpenOrder;
+  beforeEach(async () => {
+    const broker = createPaperBroker({ now: () => new Date("2026-12-07T21:00:00-05:00") });
+    await broker.placeOrder("PAPER-MARGIN", {
+      clientOrderId: "c-ext",
+      legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 5 }],
+      type: "limit",
+      timeInForce: "gtc",
+      limitPrice: 150,
+      sessions: ["early", "core", "late"],
+    });
+    order = { ...(await broker.orders("PAPER-MARGIN"))[0], placedBy: { kind: "user" } };
+    answers = {
+      portfolios: [{ id: 2, name: "Paper margin", link: link("sandbox") }],
+      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: PAPER_BROKER_LIMITS }],
+      settings: tradingSwitch("true"),
+      "open-orders": { environment: "sandbox", orders: [order] },
+    };
+  });
+
+  const replaceFields = (timeInForce: readonly TimeInForce[]) =>
+    renderToStaticMarkup(<ReplaceFields order={order} form={replaceFormFor(order, timeInForce)} timeInForce={timeInForce} onChange={() => undefined} />);
+
+  it("shows an order's sessions", () => {
+    expect(renderToStaticMarkup(<OpenOrdersWidget />)).toContain("BUY 5 AAPL · Limit 150.00 · GTC · Early + core + late");
+  });
+
+  it("says a REPLACE keeps them, with their warning", () => {
+    const html = replaceFields(["day", "gtc"]);
+    expect(html).toMatch(/data-testid="replace-sessions"[^>]*>Sessions: Early \+ core \+ late \(kept\)/);
+    expect(html).toContain("Outside core hours liquidity is thin");
+  });
+
+  it("lists only the time-in-force values the Broker declared", () => {
+    expect(replaceFields(["day", "gtc"])).toContain(">GTC<");
+    const dayOnly = replaceFields(["day"]);
+    expect(dayOnly).toContain(">Day<");
+    expect(dayOnly).not.toContain(">GTC<");
+  });
+
+  it("asks for the Broker's limits, to know its time-in-force values", () => {
+    renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(queries.some((q) => q.queryKey[0] === "brokers")).toBe(true);
   });
 });

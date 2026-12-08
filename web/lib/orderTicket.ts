@@ -7,11 +7,19 @@
 import type { OrderEnvironment, Portfolio, PortfolioLink } from "./linkedPortfolio";
 import type { SettingView } from "./settingsForm";
 
-import { BROKER_MAX_LEGS, type BrokerInstrumentType, type BrokerLimits, type BrokerOrderType, type BrokerTimeInForce } from "@openterminal/plugin-api";
+import {
+  BROKER_MAX_LEGS,
+  type BrokerInstrumentType,
+  type BrokerLimits,
+  type BrokerOrderType,
+  type BrokerSession,
+  type BrokerTimeInForce,
+} from "@openterminal/plugin-api";
 
 export type OrderType = BrokerOrderType;
 export type TimeInForce = BrokerTimeInForce;
 export type InstrumentType = BrokerInstrumentType;
+export type { BrokerSession };
 /** What a Broker declared it can carry, as GET /api/brokers lists it. */
 export type { BrokerLimits };
 
@@ -31,6 +39,8 @@ export type OrderTicketForm = {
   optionType: "CALL" | "PUT";
   strike: string;
   expiration: string;
+  /** The Market Sessions the order works in (ADR-0013); only a single-leg equity limit order goes beyond `core`. */
+  sessions: readonly BrokerSession[];
 };
 
 export const EMPTY_TICKET: OrderTicketForm = {
@@ -45,6 +55,7 @@ export const EMPTY_TICKET: OrderTicketForm = {
   optionType: "CALL",
   strike: "",
   expiration: "",
+  sessions: ["core"],
 };
 
 /** One Leg, as POST /api/portfolios/:id/orders/preview takes it. */
@@ -69,6 +80,8 @@ export type TicketOrder = {
   limitPrice: number | null;
   stopPrice: number | null;
   priceEffect?: "debit" | "credit";
+  /** Only a set beyond `core`; left out, the order works in `core` only, as the server checks it. */
+  sessions?: BrokerSession[];
 };
 
 /** The server's Order Preview of an order, with the Client Order ID it will be placed under. */
@@ -111,7 +124,10 @@ export function buildOrder(form: OrderTicketForm): { order: TicketOrder } | { er
     stopPrice = positive(form.stopPrice);
     if (stopPrice === null) return { error: "Enter a stop price." };
   }
-  return { order: { legs: [leg], type: form.type, timeInForce: form.timeInForce, limitPrice, stopPrice } };
+  const sessions = effectiveSessions(form);
+  return {
+    order: { legs: [leg], type: form.type, timeInForce: form.timeInForce, limitPrice, stopPrice, ...(isCoreOnly(sessions) ? {} : { sessions: [...sessions] }) },
+  };
 }
 
 /** One Leg of the multi-leg ticket (#201), as typed: an option on the ticket's underlying. */
@@ -215,5 +231,58 @@ export function offeredChoices(limits: BrokerLimits | undefined) {
     instrumentTypes: limits?.instrumentTypes ?? (["EQUITY", "OPTION"] as readonly InstrumentType[]),
     orderTypes: limits?.orderTypes ?? (Object.keys(ORDER_TYPE_LABELS) as readonly OrderType[]),
     timeInForce: limits?.timeInForce ?? (Object.keys(TIME_IN_FORCE_LABELS) as readonly TimeInForce[]),
+    // Plugin API 1.4.0 (ADR-0013): a Broker that declares no sets takes `core` orders only.
+    sessions: limits?.sessions ?? ([["core"]] as ReadonlyArray<readonly BrokerSession[]>),
   };
+}
+
+const isCoreOnly = (set: readonly BrokerSession[]) => set.length === 1 && set[0] === "core";
+
+/** Whether an order's sessions go beyond `core`; left out, they don't. */
+export const beyondCore = (set: readonly BrokerSession[] | null | undefined): set is readonly BrokerSession[] => !!set && !isCoreOnly(set);
+
+/** Whether an order of this shape may work beyond `core`: a single-leg equity limit order (ADR-0013). */
+const mayGoBeyondCore = (form: Pick<OrderTicketForm, "instrumentType" | "type">) => form.instrumentType === "EQUITY" && form.type === "limit";
+
+/**
+ * Whether the ticket offers a session choice: only when the Broker declared more than `["core"]`,
+ * and only for a single-leg equity limit order.
+ */
+export function sessionsOffered(choices: ReturnType<typeof offeredChoices>, form: Pick<OrderTicketForm, "instrumentType" | "type">): boolean {
+  return mayGoBeyondCore(form) && choices.sessions.some((set) => !isCoreOnly(set));
+}
+
+/**
+ * The form with its sessions narrowed to what the Broker declared: a set it didn't declare (the
+ * ticket moved to another Linked Portfolio's Broker) goes back to `core`, so the order never
+ * carries sessions the ticket isn't showing.
+ */
+export function withDeclaredSessions(form: OrderTicketForm, choices: ReturnType<typeof offeredChoices>): OrderTicketForm {
+  const key = sessionsKey(form.sessions);
+  return choices.sessions.some((set) => sessionsKey(set) === key) ? form : { ...form, sessions: ["core"] };
+}
+
+/** The sessions the ticket's order works in: its chosen set for an equity limit order, else `core`. */
+export function effectiveSessions(form: Pick<OrderTicketForm, "instrumentType" | "type" | "sessions">): readonly BrokerSession[] {
+  return mayGoBeyondCore(form) ? form.sessions : ["core"];
+}
+
+/** A set of Market Sessions as the UI names it, e.g. "Core only" or "Early + core + late". */
+export function sessionsLabel(set: readonly BrokerSession[]): string {
+  if (isCoreOnly(set)) return "Core only";
+  const text = set.join(" + ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A set's key, for a select's value. */
+export const sessionsKey = (set: readonly BrokerSession[]) => set.join("+");
+
+const BEYOND_CORE_WARNING = "Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news.";
+const OVERNIGHT_WARNING =
+  "Overnight, an order may be routed to an alternative trading system (ATS) with no price protection, and a fill before midnight ET is dated the next trading day.";
+
+/** The fixed warning for an order working beyond `core` (#210, Decision 3), or null for a `core` order. */
+export function sessionsWarning(set: readonly BrokerSession[] | undefined): string | null {
+  if (!beyondCore(set)) return null;
+  return set.includes("overnight") ? `${BEYOND_CORE_WARNING} ${OVERNIGHT_WARNING}` : BEYOND_CORE_WARNING;
 }

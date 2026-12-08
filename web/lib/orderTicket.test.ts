@@ -13,11 +13,16 @@ import {
   offeredChoices,
   orderablePortfolios,
   removeLeg,
+  sessionsLabel,
+  sessionsOffered,
+  sessionsWarning,
   tradingSwitchOff,
+  withDeclaredSessions,
   type BrokerLimits,
   type MultiLegForm,
   type TicketOrder,
 } from "./orderTicket";
+import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
 
 // The order ticket's form logic (#199).
 
@@ -99,6 +104,7 @@ describe("the ticket's other rules", () => {
       instrumentTypes: ["EQUITY"],
       orderTypes: ["market", "limit"],
       timeInForce: ["day"],
+      sessions: [["core"]],
     });
   });
 });
@@ -171,5 +177,64 @@ describe("the multi-leg ticket", () => {
     expect(multiLegOffered(limits({ orderTypes: ["market"] }))).toBe(false);
     expect(maxLegsOf(limits({ maxLegs: 3 }))).toBe(3);
     expect(maxLegsOf(undefined)).toBe(4);
+  });
+});
+
+// Order sessions (#220, ADR-0013), against the paper broker's own declared limits.
+describe("order sessions", () => {
+  const coreOnly: BrokerLimits = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] };
+  const paper = offeredChoices(PAPER_BROKER_LIMITS);
+  const EXT = ["early", "core", "late"] as const;
+  const ALL = ["overnight", "early", "core", "late"] as const;
+
+  it("offers no session choice for a core-only Broker", () => {
+    expect(sessionsOffered(offeredChoices(coreOnly), form())).toBe(false);
+    expect(sessionsOffered(offeredChoices(undefined), form())).toBe(false);
+  });
+
+  it("offers the paper broker's declared sets, only for a single-leg equity limit order", () => {
+    expect(paper.sessions).toEqual([["core"], EXT, ALL]);
+    expect(sessionsOffered(paper, form())).toBe(true);
+    expect(sessionsOffered(paper, form({ type: "market" }))).toBe(false);
+    expect(sessionsOffered(paper, form({ type: "stop_limit" }))).toBe(false);
+    expect(sessionsOffered(paper, form({ instrumentType: "OPTION" }))).toBe(false);
+  });
+
+  it("names each set", () => {
+    expect(paper.sessions.map(sessionsLabel)).toEqual(["Core only", "Early + core + late", "Overnight + early + core + late"]);
+  });
+
+  it("puts a set beyond core on the order, and leaves core as no sessions at all", () => {
+    expect(buildOrder(form({ sessions: [...EXT] }))).toEqual({
+      order: {
+        legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 10 }],
+        type: "limit",
+        timeInForce: "day",
+        limitPrice: 150,
+        stopPrice: null,
+        sessions: ["early", "core", "late"],
+      },
+    });
+    expect(buildOrder(form({ sessions: ["core"] }))).not.toHaveProperty("order.sessions");
+  });
+
+  it("drops the sessions once the order is no longer an equity limit order", () => {
+    expect(buildOrder(form({ sessions: [...EXT], type: "market" }))).not.toHaveProperty("order.sessions");
+    expect(buildOrder(form({ sessions: [...EXT], instrumentType: "OPTION", strike: "200", expiration: "2027-01-15" }))).not.toHaveProperty("order.sessions");
+  });
+
+  it("goes back to core when the Broker didn't declare the chosen set", () => {
+    const ext = form({ sessions: [...EXT] });
+    expect(withDeclaredSessions(ext, paper)).toBe(ext);
+    expect(withDeclaredSessions(ext, offeredChoices(coreOnly)).sessions).toEqual(["core"]);
+  });
+
+  it("warns whenever the sessions go beyond core, and more for overnight", () => {
+    expect(sessionsWarning(["core"])).toBeNull();
+    expect(sessionsWarning([...EXT])).toBe("Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news.");
+    expect(sessionsWarning([...ALL])).toBe(
+      "Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news. " +
+        "Overnight, an order may be routed to an alternative trading system (ATS) with no price protection, and a fill before midnight ET is dated the next trading day."
+    );
   });
 });
