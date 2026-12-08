@@ -6,20 +6,48 @@
 
 Dark. Dense. Keyboard‑driven. Zero paid API keys, zero subscriptions.
 
-[![Stack](https://img.shields.io/badge/stack-Next.js%20%2B%20Express%20%2B%20TypeScript-orange)](#tech-stack)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
-[![No API Key Required](https://img.shields.io/badge/data-no%20API%20key%20required-brightgreen)](#data-sources)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-ff69b4.svg)](#contributing)
-
-<a href="https://trendshift.io/repositories/215916?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-215916" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/215916/daily?language=TypeScript" alt="ErTasselli%2FOpenTerminal | Trendshift" width="250" height="55"/></a>
+[![Fork of ErTasselli/OpenTerminal](https://img.shields.io/badge/fork%20of-ErTasselli%2FOpenTerminal-lightgrey)](https://github.com/ErTasselli/OpenTerminal)
+[![Stack](https://img.shields.io/badge/stack-Next.js%20%2B%20Express%20%2B%20TypeScript-orange)](#-tech-stack)
+[![License: MIT](https://img.shields.io/github/license/eodgooch/OpenTerminal)](LICENSE)
+[![No API Key Required](https://img.shields.io/badge/data-no%20API%20key%20required-brightgreen)](#-data-sources)
+[![Open issues](https://img.shields.io/github/issues/eodgooch/OpenTerminal)](https://github.com/eodgooch/OpenTerminal/issues)
 
 <br/>
 
 <img src="docs/screenshots/dashboard.png" alt="OpenTerminal dashboard — live chart, quote panel, watchlist, news and macro indexes" width="100%" />
 
-<sub>⭐ If this is useful to you, consider starring the repo — it genuinely helps other people find it.</sub>
-
 </div>
+
+<br/>
+
+## 🍴 About this fork
+
+This is a fork of [ErTasselli/OpenTerminal](https://github.com/ErTasselli/OpenTerminal), the free, keyboard‑first market dashboard described below. Credit for that foundation goes to its author and contributors. The fork branched from upstream at commit [`aed097c`](https://github.com/ErTasselli/OpenTerminal/commit/aed097c) and is maintained on its own: none of its work is contributed back upstream.
+
+### Why it exists
+
+Upstream shows you the market. This fork turns it into a workspace that also trades and manages a portfolio:
+
+- **Brokers and Linked Portfolios**: link a brokerage account and see its Positions, balances and fills in the Portfolio widget.
+- **One core order path**: every order, whether from the order ticket, a confirmed Pending Order or a Plugin, gets an Order Preview, a Client Order ID, the Trading Switch and an Audit Log Entry.
+- **Options strategies**: option positions, Credit Spreads tracked as one Position, and multi‑leg orders.
+- **An AI assistant that can act through gated writes**: it proposes ledger changes (Pending Actions) and orders (Pending Orders), and nothing happens until you confirm ([ADR-0002](docs/adr/0002-ai-assistant-expansion-is-internal-ledger-only-with-gated-writes.md)).
+- **An extension point for add‑ons**: the [Plugin API](#-plugins).
+
+### Open core and plugins
+
+The core stays MIT and self‑hosted, and nothing that is free today moves behind a paywall ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)). Add‑ons are Plugins: npm packages compiled into the build that add widgets, AI tools, API routes, Market Data Sources and Brokers through the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)).
+
+A paid Plugin sells access to a hosted API. Its client package is MIT like any other Plugin; its premium features call the hosted API with your License Key, one key per account that covers every Plugin on it ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)). The hosted API is the only place a key is checked. The core has no licensing or enforcement code, and a missing or rejected key only disables the panels that need it.
+
+### How it differs from upstream
+
+- **Brokers and trading**: Broker and Market Data Source contracts in the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)); Linked Portfolios that import their Broker's fills; an order ticket for single‑leg and multi‑leg (up to 4 Legs) orders; an open‑orders widget that replaces and cancels working orders; Pending Orders proposed from AI chat; Trade Grants that let a Plugin trade through the core; extended‑session orders ([ADR-0013](docs/adr/0013-orders-name-their-market-sessions-in-a-separate-optional-field.md)). Brokers come from the paper‑broker plugin and the [tastytrade plugin](#use-tastytrade-for-market-data-and-your-accounts).
+- **Plugins and setup**: the [Plugin API](#-plugins) and its [example plugin](#try-the-example-plugin) ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)); Settings › Plugins to switch plugins on and off, edit Plugin Settings, check a plugin's status and paste the License Key; the first‑run Setup Wizard and Tour; Settings stored in SQLite with env vars on top ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)); a [batteries‑included image](#-docker) with every first‑party plugin installed and switched off.
+- **AI assistant**: Ollama Cloud ([ADR-0001](docs/adr/0001-ollama-cloud-uses-native-api-not-anthropic-shim.md)), self‑hosted Ollama and Groq as LLM Providers beside Anthropic; a [Fallback Provider](#rate-limit-fallback) on rate limits; image input with a [Vision Model](#vision-models) ([ADR-0003](docs/adr/0003-image-input-adds-a-vision-model-not-a-second-active-provider.md)); Tool Calls for research (quotes, option chains, news) and ledger lookups; Memory Entries; Pending Actions; the append‑only Audit Log ([ADR-0002](docs/adr/0002-ai-assistant-expansion-is-internal-ledger-only-with-gated-writes.md)).
+- **Options and portfolio**: option positions in the ledger; Credit Spreads shown as one row with live P&L and a hold, close, roll or let‑expire recommendation ([ADR-0004](docs/adr/0004-credit-spreads-link-legs-via-spread-id-not-a-new-table.md)); a daily Credit Spread Scanner over the S&P 500 and Nasdaq 100; Black‑Scholes delta and implied volatility on the option chain.
+- **Congress trades**: Senate eFD and House Clerk disclosure scanners and the Bargo feed ([ADR-0005](docs/adr/0005-congress-trades-source-government-portals-not-third-party-aggregators.md), [ADR-0007](docs/adr/0007-bargo-is-senate-daily-sync-primary-and-house-fallback-not-a-full-replacement.md)), ingested daily, with a feed widget that can also show one symbol's trades.
+- **Charts and data**: the Price Bar store, a separate SQLite file with incrementally refreshed daily series, stored intraday bars and an "as of" fallback when every source fails ([ADR-0009](docs/adr/0009-price-bars-live-in-their-own-sqlite-file-behind-a-narrow-store-interface.md)); indicator warmup bars; extended‑hours bars behind the chart's EXT toggle; one market calendar for 23/5 Market Sessions and per‑symbol options windows ([ADR-0012](docs/adr/0012-one-market-calendar-package-defaults-to-nyse-arca-23x5-sessions-and-the-options-window.md)); a market‑data cache that survives restarts; Finnhub and Kraken fallback tiers; more news sources (see [Data sources](#-data-sources)).
 
 <br/>
 
@@ -37,17 +65,22 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 
 - 🖥️ **Widget-based workspace** — drag, resize, add, and remove panels (`react-grid-layout`); your layout is saved locally and restored on reload
 - ⌘K **global command palette** — instantly search stocks, ETFs, and crypto and jump straight to them
-- 📈 **Professional charting** (via [`lightweight-charts`](https://github.com/tradingview/lightweight-charts)) — candlesticks, bars, line, area, volume, 8 timeframes (1D → MAX), and SMA / EMA / VWAP / Bollinger Bands / RSI / MACD indicators, each with a live hover legend showing OHLC, volume, and every active indicator's value under your cursor
+- 📈 **Professional charting** (via [`lightweight-charts`](https://github.com/tradingview/lightweight-charts)) — candlesticks, bars, line, area, volume, 8 Chart Windows (1D → MAX), and SMA / EMA / VWAP / Bollinger Bands / RSI / MACD indicators, each with a live hover legend showing OHLC, volume, and every active indicator's value under your cursor. Indicators are computed over warmup bars from before the window, an EXT toggle (1D, 5D, 1M) adds dimmed extended‑hours bars, and stored Price Bars are shown with an "as of" time when every source fails
 - 💹 **Quote panel** — last / bid / ask / OHLC, volume, market cap, P/E, EPS, dividend yield, 52‑week range, beta, shares outstanding
-- 📰 **News feed** — aggregated and de‑duplicated from multiple RSS sources, per‑symbol or global
+- 📰 **News feed** — aggregated and de‑duplicated from RSS feeds, press releases and SEC EDGAR filings (plus Finnhub news with a key), per‑symbol or global
 - 🔎 **Full‑market screener** — filter by sector, market cap, % change, and volume across the entire US equity market, sortable on every column
 - 🗺️ **Live sector heatmap** — treemap sized by market cap, colored by daily % change, refreshing every few seconds
-- ⛓️ **Options chain** — calls and puts side‑by‑side with strike, bid/ask, volume, open interest, and ITM highlighting
+- ⛓️ **Options chain** — calls and puts side‑by‑side with strike, bid/ask, volume, open interest, ITM highlighting, Black‑Scholes delta and implied volatility, and the underlying's options trading window
 - 🪙 **Crypto board** — top assets with 7‑day sparklines, BTC/ETH dominance, and full OHLCV charting for any listed coin
 - 🏦 **Macro dashboard** — live US Treasury yield curve, VIX, and major index/commodity proxies
-- 💼 **Portfolio tracker** — log buy/sell transactions, track average cost, realized & unrealized P&L (persisted in SQLite)
+- 💼 **Portfolio tracker** — log stock and option Transactions, track average cost, realized & unrealized P&L (persisted in SQLite); enter Credit Spreads as one Position with live P&L and a management recommendation; or link a Broker account as a Linked Portfolio
+- 🧾 **Trading** — an order ticket for single‑leg and multi‑leg orders with an Order Preview before every send, an open‑orders widget to replace or cancel working orders, and extended‑session orders, through a Broker plugin; a global Trading Switch turns all orders off
+- 🎯 **Credit Spread Scanner** — a daily scan of the S&P 500 and Nasdaq 100 for credit‑spread candidates
+- 🏛️ **Congress trades** — Senate and House stock‑trade disclosures, ingested daily, as a global feed or for one symbol
 - 📅 **Calendar** — economic events (Fed, ECB, CPI, NFP and more) with consensus forecast, previous reading and, for the major US/EU releases, the actual outcome; plus a per‑watchlist earnings calendar with click‑through history showing forecast vs. actual EPS for the last several quarters and the stock's next‑day price move
-- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by the LLM Provider you choose (Claude, Ollama or Groq), fully context‑aware of the terminal's current data
+- 🤖 **AI assistant** (optional) — ask questions about the symbol you're looking at, powered by the LLM Provider you choose (Claude, Ollama or Groq), fully context‑aware of the terminal's current data. It can look up quotes, option chains, news and your Transactions, read images, keep Memory Entries, and propose Transactions and orders that wait for your confirmation; every step is in the Audit Log
+- 🧩 **Plugins** — add widgets, AI tools, routes, Market Data Sources and Brokers, switched on and off in Settings › Plugins (see [Plugins](#-plugins))
+- 🧭 **Setup Wizard and Settings** — configure everything in the UI on first run, with a Tour of the workspace; no file to edit
 - ⚡ **Near real‑time updates** — quotes and indexes refresh every second with a subtle flash on change, so you always know what just moved
 - ⌨️ **Keyboard shortcuts** everywhere — `⌘K` to search, `⌥1`–`⌥9` to add any widget
 
@@ -89,19 +122,25 @@ Headlines aggregated and de‑duplicated across multiple sources, filterable per
 
 ## 🗂️ Data sources
 
-No paid API, no keys, and no single point of failure — every endpoint has a fallback chain, and results are cached with a stale‑while‑revalidate strategy so a temporary outage never blanks out the UI.
+No paid API, no keys, and no single point of failure — the core endpoints have fallback chains, and results are cached with a stale‑while‑revalidate strategy so a temporary outage never blanks out the UI. The last‑known values are kept in `DATA_DIR/cache.db`, so they survive a restart. Price Bars are kept in their own store, `DATA_DIR/price-bars.db` ([ADR-0009](docs/adr/0009-price-bars-live-in-their-own-sqlite-file-behind-a-narrow-store-interface.md)): daily series are refreshed incrementally, 1D, 5D and 1M bars are stored too, and when every source fails the chart shows the stored bars with an "as of" time. A switched‑on plugin's Market Data Source (such as [tastytrade](#use-tastytrade-for-market-data-and-your-accounts)) is asked first for quotes, Price Bars and option chains, ahead of the sources below.
 
 | Data | Primary source | Fallback |
 |---|---|---|
-| Quotes (stocks/ETFs) | Nasdaq public quote API | Yahoo Finance → Stooq |
+| Quotes (stocks/ETFs) | Nasdaq public quote API | Yahoo Finance → Stooq → Finnhub (with a key) |
 | Fundamentals (P/E, EPS, beta, div yield) | TradingView scanner API | — |
-| Historical candles | Nasdaq chart API | Yahoo Finance → Stooq |
+| Daily Price Bars (6M → MAX) | Nasdaq chart API | Yahoo Finance → Stooq → Finnhub (with a key) |
+| Intraday Price Bars (1D, 5D, 1M), with extended hours | Yahoo Finance | Finnhub (with a key, regular hours only) |
 | Symbol search | TradingView symbol search | Yahoo Finance |
 | Full‑market screener / heatmap | TradingView scanner API (live, whole US market) | — |
 | Options chain | Nasdaq option‑chain API | Yahoo Finance |
-| News | Yahoo Finance RSS | Google News RSS |
-| Crypto quotes & board | CoinGecko | Binance public API |
+| Options trading windows | Snapshot of Cboe's underlying reference file, bundled with the app | — |
+| News (per‑symbol) | Yahoo Finance RSS, Google News RSS, Nasdaq press releases, SEC EDGAR filings, all merged | Finnhub company news is merged in with a key |
+| News (global) | Google News RSS, Federal Reserve press releases, MarketWatch, CNBC, all merged | Finnhub market news is merged in with a key |
+| Crypto quotes | Binance public API | — |
+| Crypto board | CoinGecko | Binance public API → Kraken |
 | Crypto candles | Binance public API (klines) | — |
+| Congress trades (Senate) | Bargo API (daily sync) | Senate eFD (also used for backfill) |
+| Congress trades (House) | House Clerk disclosure filings | Bargo API |
 | Macro (Treasury yields, VIX) | FRED (Federal Reserve) | — |
 | Economic calendar (schedule, forecast, previous) | Forex Factory public feed | — |
 | Economic calendar (actual — Fed / ECB / CPI / NFP only) | FRED (Federal Reserve) | — |
@@ -119,8 +158,8 @@ Congressional trades use Bargo's free API, which works without a key. An optiona
 ## 🚀 Quick start
 
 ```bash
-git clone https://github.com/ErTasselli/openterminal.git
-cd openterminal
+git clone https://github.com/eodgooch/OpenTerminal.git
+cd OpenTerminal
 npm install
 npm run dev
 ```
@@ -425,45 +464,48 @@ To bake in other plugins:
 ├── openterminal.config.json # Plugins to load (empty by default; see Plugins)
 ├── openterminal.batteries.json # Plugins in the batteries-included image (see Docker)
 ├── packages/plugin-api/     # @openterminal/plugin-api: Plugin API version + types
+├── packages/market-calendar/ # @openterminal/market-calendar: Market Sessions and options windows
 ├── plugins/example/         # Example plugin (not enabled by default)
 ├── plugins/paper-broker/    # Paper broker plugin: the reference Broker (not enabled by default)
 ├── plugins/tastytrade/      # tastytrade plugin: quotes, Price Bars and option chains over DXLink, and a Broker for your accounts (not enabled by default)
 ├── server/                  # Express + TypeScript API
 │   └── src/
-│       ├── providers/       # nasdaq, tradingview, yahoo, stooq, fred, econcalendar, coingecko, binance, news
-│       ├── routes/          # market, portfolio, ai
-│       ├── cache.ts         # TTL cache with stale-while-revalidate fallback
+│       ├── providers/       # nasdaq, tradingview, yahoo, stooq, finnhub, fred, econcalendar, coingecko, binance, kraken, news, senateefd, houseClerk, bargo, …
+│       ├── routes/          # market, portfolio, ai, orders, pendingOrders, settings, …
+│       ├── cache.ts         # TTL cache with stale-while-revalidate fallback (kept in cache.db)
+│       ├── priceBarStore.ts # Price Bar store (price-bars.db)
 │       └── db.ts            # SQLite (better-sqlite3, WAL)
 └── web/                      # Next.js 15 + React 19 + Tailwind 4
     ├── components/           # TopBar, Sidebar, Workspace, CommandPalette
-    ├── components/widgets/   # Chart, Quote, Watchlist, News, Screener, Heatmap, Crypto, Options, Macro, Portfolio, Calendar, AI
+    ├── components/widgets/   # Chart, Quote, Watchlist, News, Screener, Heatmap, Crypto, Options, Macro, Portfolio, Calendar, AI, OrderTicket, OpenOrders, PendingOrders, CongressTrades, …
     ├── lib/                  # API client, technical indicators
     └── store/                # Zustand store (workspace layout, persisted)
 ```
 
-Run every test suite with `npm test`: each workspace's Vitest suite plus the Node tests for `scripts/` (`npm run test:scripts`). The tests call no outside services (a few start local servers). `npm run typecheck` typechecks every workspace. To run one workspace's tests, use `npm run test -w <workspace>`, e.g. `npm run test -w web`. Every workspace must define `test` and `typecheck` scripts. CI runs `npm test`, `npm run typecheck` and `npm run build` on pushes to `main` and on pull requests — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Run every test suite with `npm test`: each workspace's Vitest suite plus the Node tests for `scripts/` (`npm run test:scripts`). The tests call no outside services (a few start local servers). `npm run typecheck` typechecks every workspace. To run one workspace's tests, use `npm run test -w <workspace>`, e.g. `npm run test -w web`. Every workspace must define `test` and `typecheck` scripts. This fork runs no hosted CI (GitHub Actions is off), so `npm test`, `npm run typecheck` and `npm run build`, run locally, are the gate every change must pass before it's merged.
 
 <br/>
 
 ## 🗺️ Roadmap
 
-- [ ] Chart drawing tools & multi‑asset comparison overlay
-- [ ] Black‑Scholes Greeks on the options chain
-- [ ] Price alerts with desktop notifications
-- [ ] PostgreSQL as an alternative to SQLite
+Planned work is tracked as [issues on this fork](https://github.com/eodgooch/OpenTerminal/issues). Open today:
 
-Have an idea? [Open an issue](../../issues) — contributions are very welcome.
+- [ ] Overnight Price Bars and extended‑hours quotes from tastytrade ([#217](https://github.com/eodgooch/OpenTerminal/issues/217))
+- [ ] Broker time‑in‑force for extended and overnight sessions ([#210](https://github.com/eodgooch/OpenTerminal/issues/210), [#222](https://github.com/eodgooch/OpenTerminal/issues/222))
+- [ ] Verifying tastytrade orders, including extended‑session ones, against live accounts ([#207](https://github.com/eodgooch/OpenTerminal/issues/207), [#221](https://github.com/eodgooch/OpenTerminal/issues/221), [#223](https://github.com/eodgooch/OpenTerminal/issues/223))
+
+Have an idea? [Open an issue](https://github.com/eodgooch/OpenTerminal/issues/new).
 
 <br/>
 
 ## 🤝 Contributing
 
-Pull requests are welcome, especially:
-- New or more resilient data providers (`server/src/providers/`)
-- New widgets (`web/components/widgets/`)
-- Bug fixes and UI polish
+This fork is maintained on its own, and its changes aren't sent upstream. Issues and pull requests go to [eodgooch/OpenTerminal](https://github.com/eodgooch/OpenTerminal):
 
-Please open an issue first for anything non‑trivial so we can align on approach before you invest the time.
+- Open an [issue](https://github.com/eodgooch/OpenTerminal/issues) first for anything non‑trivial, so the approach is agreed before you invest the time.
+- Use the domain terms in [`CONTEXT.md`](CONTEXT.md) (LLM Provider, Linked Portfolio, Price Bar, Market Data Source, …), and record a hard‑to‑reverse decision as an ADR in [`docs/adr/`](docs/adr).
+- New features that fit a [plugin](#writing-a-plugin) belong in one rather than in the core.
+- There's no hosted CI, so run `npm test`, `npm run typecheck` and `npm run build` before you open a pull request.
 
 <br/>
 
@@ -484,10 +526,3 @@ This project is not affiliated with, endorsed by, or sponsored by any of the dat
 
 [MIT](LICENSE)
 
-<br/>
-
-<div align="center">
-
-**star the repo** ⭐ — it's the best way to support the project.
-
-</div>
