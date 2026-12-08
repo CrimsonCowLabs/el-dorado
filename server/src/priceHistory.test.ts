@@ -2081,6 +2081,21 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     expect(result.candles.slice(windowIndex(result))).toEqual((await plain(service, "WARM5D", "5D", "core")).candles);
   });
 
+  it("serves 5D's warmup bars across a long weekend between them and the window", async () => {
+    // Thu 2026-12-03, 10:00 ET: the five trading days start on Fri 11-27, after Thanksgiving.
+    const { sources: s } = sources({ yahoo: fiveMinuteSource("2026-09-01", () => NOW) });
+    const service = svc(s, () => NOW);
+
+    const result = await warmed(service, "WARM5DLONG", "5D", "core");
+
+    expect(result.windowStart).toBe(at("2026-11-27T14:30:00Z"));
+    expect(windowIndex(result)).toBe(200);
+    // 11-25 back to 11-17 (seven whole days of 26), then Mon 11-16's last 18 (from 11:30 ET).
+    expect(result.candles[199].time).toBe(at("2026-11-25T20:45:00Z"));
+    expect(result.candles[0].time).toBe(at("2026-11-16T16:30:00Z"));
+    expect(result.candles.slice(windowIndex(result))).toEqual((await plain(service, "WARM5DLONG", "5D", "core")).candles);
+  });
+
   it("counts 5D's warmup in every session's 15m bars with EXT on", async () => {
     const { sources: s } = sources({ yahoo: fiveMinuteSource() });
     const service = svc(s);

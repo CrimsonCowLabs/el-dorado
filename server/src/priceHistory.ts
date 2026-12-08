@@ -161,8 +161,9 @@ export type PriceHistoryService = {
    * the window's start (capped at MAX_WARMUP_BARS) come first, and
    * `windowStart` marks the window's first bar. The daily windows (6M, YTD,
    * 1Y), 5Y (weekly bars, #225), 1M (1h bars in `sessions`, #226), 1D and
-   * 5D (5m and 15m bars in `sessions`, #227) have warmup bars; MAX already holds all the history there is, and any other
-   * window serves itself alone.
+   * 5D (5m and 15m bars in `sessions`, #227) have warmup bars; MAX already
+   * holds all the history there is, and any other window serves itself
+   * alone.
    */
   getHistoryWithFreshness(
     symbol: string,
