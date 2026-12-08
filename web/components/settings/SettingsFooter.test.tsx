@@ -8,7 +8,7 @@ import SettingsFooter from "./SettingsFooter";
 const render = (state: Partial<Parameters<typeof SettingsFooter>[0]> = {}) =>
   renderToStaticMarkup(
     <SettingsFooter
-      saved={false}
+      saveSucceeded={false}
       saveError={null}
       testWarning={null}
       dirty={false}
@@ -29,11 +29,25 @@ describe("SettingsFooter", () => {
   });
 
   it("confirms a successful save in place of the hint, and Cancel reads Close", () => {
-    const html = render({ saved: true });
+    const html = render({ saveSucceeded: true });
     expect(html).toContain("✓ Settings saved");
     expect(html).not.toContain("Changes apply to the next request.");
     expect(buttons(html)).toEqual(["Close", "Save"]);
     expect(html).toMatch(/<button type="submit"[^>]*disabled/);
+  });
+
+  it("clears the confirmation once something is edited after the save, and Save is available again", () => {
+    const html = render({ saveSucceeded: true, dirty: true });
+    expect(html).not.toContain("Settings saved");
+    expect(html).toContain("Changes apply to the next request.");
+    expect(buttons(html)).toEqual(["Cancel", "Save"]);
+    expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
+  });
+
+  it("shows no leftover confirmation when Settings is reopened, which resets the save", () => {
+    const html = render({ saveSucceeded: false, dirty: false });
+    expect(html).not.toContain("Settings saved");
+    expect(buttons(html)).toEqual(["Cancel", "Save"]);
   });
 
   it("shows a failed save's error and no confirmation", () => {

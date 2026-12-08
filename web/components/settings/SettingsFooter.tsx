@@ -1,8 +1,8 @@
 "use client";
 
 type Props = {
-  /** The last save succeeded and nothing has been edited since (#244). */
-  saved: boolean;
+  /** The last save succeeded. Reopening Settings resets it. */
+  saveSucceeded: boolean;
   saveError: Error | null;
   /** Why the last Test connection failed, while its values are still the ones in the form. */
   testWarning: string | null;
@@ -15,10 +15,12 @@ type Props = {
 /**
  * The Settings modal's footer: one line of status, then Cancel and Save. The status is a failed
  * save's error, else the confirmation of a successful one ("✓ Settings saved", #244), else a
- * failed Test connection's warning, else the hint. After a save, Cancel reads Close, since there
+ * failed Test connection's warning, else the hint. The confirmation lasts while nothing differs
+ * from what was saved, so the next edit clears it. While it shows, Cancel reads Close, since there
  * is nothing left to cancel. A failed test warns but never disables Save.
  */
-export default function SettingsFooter({ saved, saveError, testWarning, dirty, saving, onClose }: Props) {
+export default function SettingsFooter({ saveSucceeded, saveError, testWarning, dirty, saving, onClose }: Props) {
+  const saved = saveSucceeded && !dirty;
   return (
     <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
       <span className="flex-1 dim">
