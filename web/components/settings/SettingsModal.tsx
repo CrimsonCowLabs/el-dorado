@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
 import ChatGptSignIn from "./ChatGptSignIn";
 import MarketDataSourceOrder from "./MarketDataSourceOrder";
 import PluginSettings from "./PluginSettings";
+import SettingsFooter from "./SettingsFooter";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
@@ -41,6 +42,7 @@ import {
   type SettingsDraft,
   type SettingsResponse,
 } from "../../lib/settingsForm";
+import { saveConfirmation } from "../../lib/settingsSave";
 import { useTerminal } from "../../store/terminal";
 
 /**
@@ -56,6 +58,8 @@ import { useTerminal } from "../../store/terminal";
  * Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
  * Plugins is the order of Market Data Sources (#195), with its own draft, saved with PUT
  * /api/settings/plugins/market-data-sources. Save sends whichever of the updates has changes.
+ * A successful save keeps the modal open, clears the drafts and confirms it in the footer
+ * until the next edit (#244).
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -66,6 +70,7 @@ export default function SettingsModal() {
   const [pluginSettingsDraft, setPluginSettingsDraft] = useState<PluginSettingsDraft>({});
   const [tradeGrantsDraft, setTradeGrantsDraft] = useState<TradeGrantsDraft>({});
   const [marketDataDraft, setMarketDataDraft] = useState<MarketDataOrderDraft>({});
+  const [saved, confirmSave] = useReducer(saveConfirmation, false);
 
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -121,8 +126,15 @@ export default function SettingsModal() {
     onSuccess: () => {
       // The TopBar's AI indicator comes from /api/status.
       queryClient.invalidateQueries({ queryKey: ["status"] });
-      setOpen(false);
+      // Everything is saved, so the form shows what's stored again; a secret just saved shows as set.
+      setDraft({});
+      setPluginsDraft({});
+      setPluginSettingsDraft({});
+      setTradeGrantsDraft({});
+      setMarketDataDraft({});
+      confirmSave("saved");
     },
+    onError: () => confirmSave("failed"),
   });
 
   const connectionTest = useConnectionTest(data?.settings, draft);
@@ -141,6 +153,7 @@ export default function SettingsModal() {
     resetSave();
     resetConnectionTest();
     resetCheck();
+    confirmSave("opened");
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
@@ -151,8 +164,12 @@ export default function SettingsModal() {
   if (!open) return null;
 
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
-  const onChange = (name: string, value: string | null | undefined) =>
+  // Any edit clears the "Settings saved" confirmation (#244).
+  const edited = () => confirmSave("edited");
+  const onChange = (name: string, value: string | null | undefined) => {
+    edited();
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
+  };
   const pluginsUpdate = plugins.data
     ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft, tradeGrantsDraft)
     : {};
@@ -205,18 +222,25 @@ export default function SettingsModal() {
               <PluginSettings
                 plugins={plugins.data.plugins}
                 draft={pluginsDraft}
-                onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
+                onToggle={(id, on) => {
+                  edited();
+                  setPluginsDraft((d) => ({ ...d, [id]: on }));
+                }}
                 settingsDraft={pluginSettingsDraft}
-                onSettingChange={(id, key, value) =>
-                  setPluginSettingsDraft((d) => ({ ...d, [id]: { ...d[id], [key]: value } }))
-                }
+                onSettingChange={(id, key, value) => {
+                  edited();
+                  setPluginSettingsDraft((d) => ({ ...d, [id]: { ...d[id], [key]: value } }));
+                }}
                 licenseKey={data ? licenseKeySetting(data.settings) : undefined}
                 licenseKeyDraft={draft[LICENSE_KEY_SETTING]}
                 onLicenseKeyChange={(value) => onChange(LICENSE_KEY_SETTING, value)}
                 onCheck={(id) => check.mutate(id)}
                 checking={check.isPending ? check.variables : null}
                 tradeGrantsDraft={tradeGrantsDraft}
-                onTradeGrantChange={(id, granted) => setTradeGrantsDraft((d) => ({ ...d, [id]: granted }))}
+                onTradeGrantChange={(id, granted) => {
+                  edited();
+                  setTradeGrantsDraft((d) => ({ ...d, [id]: granted }));
+                }}
               />
             )}
             {check.error && <div className="down mt-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
@@ -229,30 +253,25 @@ export default function SettingsModal() {
               <MarketDataSourceOrder
                 kinds={marketData.data.kinds}
                 draft={marketDataDraft}
-                onMove={(kind, id, delta) => setMarketDataDraft((d) => moveMarketDataSource(kind, d, id, delta))}
-                onReset={(kind) => setMarketDataDraft((d) => resetMarketDataOrder(kind, d))}
+                onMove={(kind, id, delta) => {
+                  edited();
+                  setMarketDataDraft((d) => moveMarketDataSource(kind, d, id, delta));
+                }}
+                onReset={(kind) => {
+                  edited();
+                  setMarketDataDraft((d) => resetMarketDataOrder(kind, d));
+                }}
               />
             )}
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
-            <span className="flex-1 dim">
-              {save.error ? (
-                <span className="down">{(save.error as Error).message}</span>
-              ) : testWarning ? (
-                <span className="amber" role="alert">
-                  ⚠ {testWarning}
-                </span>
-              ) : (
-                "Changes apply to the next request. Settings set by environment can only be changed there."
-              )}
-            </span>
-            <button type="button" className="term-btn" onClick={() => setOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="term-btn amber" disabled={!dirty || save.isPending}>
-              {save.isPending ? "Saving…" : "Save"}
-            </button>
-          </div>
+          <SettingsFooter
+            saved={saved}
+            saveError={save.error}
+            testWarning={testWarning}
+            dirty={dirty}
+            saving={save.isPending}
+            onClose={() => setOpen(false)}
+          />
         </form>
       </div>
     </div>
