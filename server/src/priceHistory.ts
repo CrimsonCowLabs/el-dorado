@@ -160,7 +160,7 @@ export type HistoryResult = {
   /**
    * The window has no bars yet, though the symbol has history before it:
    * YTD between January 1 and the year's first trading bar (#230). Served
-   * as an empty window (no candles, warmup bars included), not an error.
+   * as an empty window (no Price Bars, warmup bars included), not an error.
    */
   emptyWindow?: true;
 };
@@ -1516,29 +1516,28 @@ export function createPriceHistoryService(
   ): Promise<HistoryResult> {
     const symbol = rawSymbol.toUpperCase();
     const warmup = Math.min(MAX_WARMUP_BARS, Math.max(0, Math.floor(warmupAsked)));
-    if (warmup > 0) {
-      const result = await loadHistory(symbol, window, sessions, warmup);
-      // A window with no bars is served with no warmup bars either (#224),
-      // so an empty result is an empty window.
-      if (await beforeFirstBarOfYear(symbol, window, result)) return { ...result, emptyWindow: true };
-      // A window with no warmup bars of its own is all window.
-      return result.windowStart !== undefined || result.candles.length === 0
-        ? result
-        : { ...result, windowStart: result.candles[0].time };
-    }
-    const result = await loadHistory(symbol, window, sessions, 0);
-    return (await beforeFirstBarOfYear(symbol, window, result)) ? { ...result, emptyWindow: true } : result;
+    const result = await loadHistory(symbol, window, sessions, warmup);
+    if (await beforeFirstBarOfYear(symbol, window, result)) return { ...result, emptyWindow: true };
+    if (warmup === 0) return result;
+    // A window with no warmup bars of its own is all window.
+    return result.windowStart !== undefined || result.candles.length === 0
+      ? result
+      : { ...result, windowStart: result.candles[0].time };
   }
 
   /** Whether `result`, served for `window`, is YTD between January 1 and the
-   * year's first trading bar (#230): no bars at all, while the symbol's 1Y
-   * window (with a store, a slice of the same stored series) has some. A
-   * symbol with no history at all, or whose 1Y window can't be loaded, is
-   * not. */
+   * year's first trading bar (#230): no Price Bars at all (a window with none
+   * is served without warmup bars too, #224), while the symbol's 1Y window
+   * (with a store, a slice of the same stored series) has some, the newest
+   * from before this year. That costs a 1Y load, only while YTD is empty. A
+   * symbol with no history at all, one whose 1Y window can't be loaded, and
+   * an empty YTD beside a 1Y window that has this year's bars (a provider
+   * answering YTD wrongly) are not. */
   async function beforeFirstBarOfYear(symbol: string, window: ChartWindow, result: HistoryResult): Promise<boolean> {
     if (window !== "YTD" || result.candles.length > 0) return false;
     try {
-      return (await loadHistory(symbol, "1Y", "core", 0)).candles.length > 0;
+      const lastYear = (await loadHistory(symbol, "1Y", "core", 0)).candles;
+      return lastYear.length > 0 && lastYear[lastYear.length - 1].time < dailyWindowStart("YTD", now());
     } catch {
       return false;
     }

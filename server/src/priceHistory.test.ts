@@ -2631,4 +2631,19 @@ describe("price-history service: YTD before the year's first trading bar (#230)"
     expect(result.candles).toEqual([]);
     expect(result.emptyWindow).toBe(true);
   });
+
+  it("leaves an empty YTD later in the year, beside this year's bars, an empty result", async () => {
+    // A provider answering YTD with nothing in June, while its 1Y window has this year's bars.
+    const june = new Date("2027-06-15T15:00:00Z");
+    const series = dailySeries("2015-01-01", "2027-06-15", 0, HOLIDAYS);
+    const nasdaq: EquityCandleSource = async (symbol, request) =>
+      request === "YTD" ? [] : ranged(series)(symbol, request);
+    const { sources: s } = sources({ nasdaq, appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c) });
+    const svc = createPriceHistoryService(s, { now: () => june });
+
+    const result = await svc.getHistoryWithFreshness("YTDWRONG", "YTD");
+
+    expect(result.candles).toEqual([]);
+    expect(result.emptyWindow).toBeUndefined();
+  });
 });
