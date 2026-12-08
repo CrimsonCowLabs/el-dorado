@@ -126,14 +126,6 @@ describe("ChartWidget warmup bars", () => {
     expect(history.warmup).toEqual([]);
   });
 
-  it("on MAX computes the indicators over the window's bars alone", () => {
-    initial.range = "MAX";
-    const html = render({ candles: storedBars, warmup: [], asOf: AS_OF, stale: false });
-
-    expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
-    expect(html).not.toContain("Error:");
-  });
-
   it.each(["1D", "5D", "1M"])("on %s with EXT on asks for every session's warmup bars (#226, #227)", async (range) => {
     initial.range = range;
     initial.ext = true;
@@ -147,9 +139,18 @@ describe("ChartWidget warmup bars", () => {
   });
 
   // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).
-  it("computes SMA20 over the warmup bars and the window together", () => {
-    initial.range = "1Y";
-    const html = render({ candles: storedBars.slice(20), warmup: storedBars.slice(0, 20), asOf: AS_OF, stale: false });
+  // MAX is served no warmup bars, so its window's bars alone (#232).
+  it.each([
+    ["1Y", 20],
+    ["MAX", 0],
+  ])("on %s computes SMA20 over the warmup bars (%i) and the window together", (range, served) => {
+    initial.range = range;
+    const html = render({
+      candles: storedBars.slice(served),
+      warmup: storedBars.slice(0, served),
+      asOf: AS_OF,
+      stale: false,
+    });
 
     expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
     expect(html).not.toContain("Error:");
