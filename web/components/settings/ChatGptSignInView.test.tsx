@@ -13,7 +13,7 @@ const render = (data: ProviderSignInResponse | undefined, extra: Partial<ChatGpt
       data={data}
       secondsLeft={0}
       busy={false}
-      copied={false}
+      copyResult={null}
       signedOut={false}
       onSignIn={noop}
       onCancel={noop}
@@ -55,9 +55,19 @@ describe("ChatGptSignInView", () => {
   it("says the code was copied", () => {
     const html = render(
       { signIn: notSignedIn, deviceCode: { state: "pending", userCode: "A", verificationUrl: "https://x", expiresInSeconds: 1 } },
-      { copied: true }
+      { copyResult: "copied" }
     );
     expect(html).toContain(">Copied<");
+  });
+
+  it("says when the code couldn't be copied, and leaves it selectable to copy by hand", () => {
+    const html = render(
+      { signIn: notSignedIn, deviceCode: { state: "pending", userCode: "A", verificationUrl: "https://x", expiresInSeconds: 1 } },
+      { copyResult: "failed" }
+    );
+    expect(html).toContain(">Copy failed<");
+    expect(html).not.toContain(">Copied<");
+    expect(html).toMatch(/<code[^>]*select-all[^>]*>A<\/code>/);
   });
 
   it("shows who is signed in, and offers to sign in again or sign out, noting ChatGPT can end the session", () => {

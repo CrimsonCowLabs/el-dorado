@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import ChatGptSignInView from "./ChatGptSignInView";
 import { apiDeleteJson, apiGet, apiPost } from "../../lib/api";
+import { copyText, type CopyResult } from "../../lib/copyText";
 import {
   DEVICE_CODE_PATH,
   isWaitingForApproval,
@@ -22,7 +23,7 @@ import {
  */
 export default function ChatGptSignIn() {
   const queryClient = useQueryClient();
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<CopyResult | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -38,7 +39,7 @@ export default function ChatGptSignIn() {
   const start = useMutation({
     mutationFn: () => apiPost<ProviderSignInResponse>(DEVICE_CODE_PATH, {}),
     onSuccess: (answer) => {
-      setCopied(false);
+      setCopyResult(null);
       setSignedOut(false);
       onAnswer(answer);
     },
@@ -84,16 +85,15 @@ export default function ChatGptSignIn() {
       secondsLeft={left}
       busy={start.isPending || cancel.isPending || signOut.isPending}
       actionError={actionError?.message ?? null}
-      copied={copied}
+      copyResult={copyResult}
       signedOut={signedOut}
       onSignIn={() => start.mutate()}
       onCancel={() => cancel.mutate()}
       onSignOut={() => signOut.mutate()}
       onCopy={(code) => {
-        navigator.clipboard?.writeText(code).then(
-          () => setCopied(true),
-          () => setCopied(false)
-        );
+        // Cleared first so a second failed click selects the code again.
+        setCopyResult(null);
+        void copyText(code).then(setCopyResult);
       }}
     />
   );
