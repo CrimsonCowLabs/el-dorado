@@ -61,8 +61,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   const { data: history, error } = useQuery({
     queryKey: ["history", symbol, range, sessions],
-    // The daily windows ask for warmup bars too (#224): the indicators are
-    // computed over them and the window, while only the window is drawn.
+    // The daily windows and 5Y ask for warmup bars too (#224, #225): the
+    // indicators are computed over them and the window, while only the
+    // window is drawn.
     queryFn: () => fetchHistory(symbol, range, sessions, historyWarmup(range)),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });

@@ -15,11 +15,11 @@ const bars = (n: number, start = 1_700_000_000): Candle[] =>
 const all = new Set(INDICATORS);
 
 describe("historyWarmup", () => {
-  it.each(["6M", "YTD", "1Y"])("asks for 200 warmup bars on %s", (range) => {
+  it.each(["6M", "YTD", "1Y", "5Y"])("asks for 200 warmup bars on %s", (range) => {
     expect(historyWarmup(range)).toBe(200);
   });
 
-  it.each(["1D", "5D", "1M", "5Y", "MAX"])("asks for none on %s, not yet covered", (range) => {
+  it.each(["1D", "5D", "1M", "MAX"])("asks for none on %s", (range) => {
     expect(historyWarmup(range)).toBe(0);
   });
 });

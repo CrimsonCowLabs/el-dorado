@@ -96,7 +96,7 @@ describe("ChartWidget as-of label", () => {
   });
 });
 
-// #224: the daily windows ask for warmup bars; indicators use them, drawing doesn't.
+// #224: the daily windows (and 5Y, #225) ask for warmup bars; indicators use them, drawing doesn't.
 describe("ChartWidget warmup bars", () => {
   const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
@@ -105,7 +105,8 @@ describe("ChartWidget warmup bars", () => {
     ["YTD", "&warmup=200"],
     ["1Y", "&warmup=200"],
     ["1D", ""],
-    ["5Y", ""],
+    ["5Y", "&warmup=200"],
+    ["MAX", ""],
   ])("on %s asks /history for %s", async (range, param) => {
     initial.range = range;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));

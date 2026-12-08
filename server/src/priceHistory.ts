@@ -159,8 +159,9 @@ export type PriceHistoryService = {
    * getHistory(), plus when the candles were fetched and whether they are
    * stale. With `warmup` > 0 (#224), up to that many Price Bars from before
    * the window's start (capped at MAX_WARMUP_BARS) come first, and
-   * `windowStart` marks the window's first bar. Only the daily windows (6M,
-   * YTD, 1Y) have warmup bars so far; any other window serves itself alone.
+   * `windowStart` marks the window's first bar. The daily windows (6M, YTD,
+   * 1Y) and 5Y (weekly bars, #225) have warmup bars; MAX already holds all
+   * the history there is, and any other window serves itself alone.
    */
   getHistoryWithFreshness(
     symbol: string,
@@ -339,6 +340,18 @@ export const MAX_WARMUP_BARS = 200;
  * week, plus two weeks' margin for market holidays. */
 function dailyWarmupDays(bars: number): number {
   return Math.ceil((bars * 7) / 5) + 14;
+}
+
+/** Where a store-served Chart Window starting at `from` reads its daily bars
+ * from to hold `warmup` bars before it, or null for a window served without
+ * warmup bars. The daily windows read enough trading days (#224); 5Y reads
+ * whole weeks, from the Monday `warmup` weeks before its own first Monday, so
+ * its first warmup bar is a whole week too (#225). MAX already holds all the
+ * history there is. */
+function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
+  if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
+  if (window === "5Y") return from - warmup * 7 * DAY_SECONDS;
+  return null;
 }
 
 /** How far back the first fetch of a symbol's daily series reaches: the
@@ -936,11 +949,12 @@ export function createPriceHistoryService(
     const from = storeWindowStart(window, now());
     const aggregate = AGGREGATED_STORE_WINDOWS[window];
     const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
+    const readFrom = warmup > 0 ? warmupReadFrom(window, from, warmup) : null;
     const coveredFrom = store.coveredFrom(symbol, "1d");
-    const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > from);
-    if (warmup > 0 && isDailyStoreWindow(window)) {
-      // Read far enough back to hold the warmup bars, then cut to them (#224).
-      const readFrom = from - dailyWarmupDays(warmup) * DAY_SECONDS;
+    const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > (readFrom ?? from));
+    if (readFrom !== null) {
+      // Read far enough back to hold the warmup bars, shape them, then cut to
+      // them (#224; 5Y's weekly ones #225).
       const result = await dailyFromStore(symbol, readFrom, store, backfill, shape);
       const { candles, windowStart } = sliceWithWarmup(result.candles, from, warmup);
       return { ...result, candles, ...(windowStart !== null && { windowStart }) };

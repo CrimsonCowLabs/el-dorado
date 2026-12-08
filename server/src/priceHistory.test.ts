@@ -1761,6 +1761,57 @@ describe("price-history service: warmup bars for the daily windows (#224)", () =
     expect(s.nasdaq).toHaveBeenLastCalledWith("WARMDEEP", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
   });
 
+  it("serves 5Y with 200 whole weekly bars before the window, aggregated from the daily series (#225)", async () => {
+    const svc = service(deepSources().sources);
+
+    const plain = await svc.getHistoryWithFreshness("WARM5Y", "5Y");
+    const warmed = await svc.getHistoryWithFreshness("WARM5Y", "5Y", "core", 200);
+
+    // The window's first week is that of Mon 2021-11-29; 200 weeks before it is Mon 2018-01-29.
+    expect(isoDay(warmed.windowStart!)).toBe("2021-11-29");
+    const startIdx = warmed.candles.findIndex((c) => c.time === warmed.windowStart);
+    expect(startIdx).toBe(200);
+    expect(isoDay(warmed.candles[0].time)).toBe("2018-01-29");
+    expect(warmed.candles.every((b) => new Date(b.time * 1000).getUTCDay() === 1)).toBe(true);
+    // The first warmup bar is a whole week (five weekdays), like the window's own first bar.
+    expect(warmed.candles[0].volume).toBe(500);
+    expect(warmed.candles[startIdx].volume).toBe(500);
+    // The window itself is exactly what a request without warmup serves.
+    expect(warmed.candles.slice(startIdx)).toEqual(plain.candles);
+  });
+
+  it("serves fewer 5Y warmup bars, without an error, when the symbol has less history", async () => {
+    const svc = service(deepSources(dailySeries("2020-06-01", "2026-12-03")).sources);
+
+    const warmed = await svc.getHistoryWithFreshness("WARM5YSHORT", "5Y", "core", 200);
+
+    expect(isoDay(warmed.windowStart!)).toBe("2021-11-29");
+    expect(isoDay(warmed.candles[0].time)).toBe("2020-06-01");
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBeLessThan(200);
+  });
+
+  it("deepens a 5Y series stored by the daily windows' shallower fetch to serve its warmup", async () => {
+    const { sources: s } = deepSources();
+    const svc = service(s);
+    await svc.getHistory("WARM5YDEEP", "1Y");
+
+    const warmed = await svc.getHistoryWithFreshness("WARM5YDEEP", "5Y", "core", 200);
+
+    expect(s.nasdaq).toHaveBeenLastCalledWith("WARM5YDEEP", { dailyFrom: 0 });
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(200);
+  });
+
+  it("serves MAX with warmup asked for as it does without, its first bar marking the window's start", async () => {
+    const svc = service(deepSources().sources);
+
+    const plain = await svc.getHistoryWithFreshness("WARMMAX", "MAX");
+    const warmed = await svc.getHistoryWithFreshness("WARMMAX", "MAX", "core", 200);
+
+    expect(warmed.candles).toEqual(plain.candles);
+    expect(isoDay(warmed.windowStart!)).toBe("2015-01-01");
+    expect(warmed.windowStart).toBe(warmed.candles[0].time);
+  });
+
   it("marks the first bar as the window's start on a window it has no warmup for", async () => {
     const { sources: s } = sources({ binance: async () => [bar(3), bar(4)] });
 

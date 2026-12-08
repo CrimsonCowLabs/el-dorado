@@ -12,10 +12,11 @@ export type Indicator = (typeof INDICATORS)[number];
  */
 export const INDICATOR_WARMUP_BARS = 200;
 
-/** The Chart Windows served with warmup bars so far: the daily ones. */
-const WARMUP_RANGES = new Set(["6M", "YTD", "1Y"]);
+/** The Chart Windows served with warmup bars so far: the daily ones and 5Y's
+ * weekly bars (#225). MAX already holds all the history there is. */
+const WARMUP_RANGES = new Set(["6M", "YTD", "1Y", "5Y"]);
 
-/** The warmup bars to ask for on `range`: 0 (none, so not sent) where the server has none yet. */
+/** The warmup bars to ask for on `range`: 0 (none, so not sent) where the server has none. */
 export function historyWarmup(range: string): number {
   return WARMUP_RANGES.has(range) ? INDICATOR_WARMUP_BARS : 0;
 }
