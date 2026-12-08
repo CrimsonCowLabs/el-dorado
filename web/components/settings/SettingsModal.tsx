@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import ChatGptSignIn from "./ChatGptSignIn";
 import MarketDataSourceOrder from "./MarketDataSourceOrder";
 import PluginSettings from "./PluginSettings";
 import SettingsForm from "./SettingsForm";
@@ -193,6 +194,7 @@ export default function SettingsModal() {
                   draft={draft}
                   onChange={onChange}
                   connectionTest={<TestConnection test={connectionTest} />}
+                  providerSignIn={<ChatGptSignIn />}
                 />
                 <AdvancedSettings settings={data.settings} draft={draft} onChange={onChange} />
               </>

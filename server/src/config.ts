@@ -340,3 +340,34 @@ export function setMarker(name: MarkerName, at: Date = new Date()): string {
   store.set(name, value);
   return value;
 }
+
+// Provider Sign-ins (ADR-0014, #237): the credentials an LLM Provider holds when the user signs
+// in to an account instead of pasting an API key (today only `openai-codex`). Each is stored as
+// one JSON value under `providerSignIn.<provider>` in the same `settings` table. Like a Marker,
+// it isn't a Setting: no env var overrides it (its tokens renew themselves, so a fixed env value
+// would go stale), and the Settings API never lists or writes it. Its shape belongs to
+// llm/providerSignIn.ts, which is the only reader and writer.
+
+/** Where an LLM Provider's Provider Sign-in is stored: `providerSignIn.<provider>`. */
+export function providerSignInName(provider: string): string {
+  return `providerSignIn.${provider}`;
+}
+
+/** The stored Provider Sign-in of an LLM Provider, as its raw JSON, or undefined. */
+export function getStoredProviderSignIn(provider: string): string | undefined {
+  return store?.get(providerSignInName(provider)) || undefined;
+}
+
+/** Stores an LLM Provider's Provider Sign-in, replacing any it had. */
+export function setStoredProviderSignIn(provider: string, json: string): void {
+  const name = providerSignInName(provider);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  store.set(name, json);
+}
+
+/** Deletes an LLM Provider's Provider Sign-in. */
+export function deleteStoredProviderSignIn(provider: string): void {
+  const name = providerSignInName(provider);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  store.delete(name);
+}

@@ -1,0 +1,119 @@
+// The Provider Sign-in store (ADR-0014, CONTEXT.md "Provider Sign-in"; #237): the tokens an
+// LLM Provider holds when the user signs in to an account instead of pasting an API key.
+// Today only `openai-codex` has one, from a ChatGPT device-code sign-in (see openaiCodexAuth.ts).
+//
+// It is kept in terminal.db's `settings` table (config.ts, `providerSignIn.<provider>`), one per
+// LLM Provider; saving replaces it. Like a secret it is write-only: nothing here hands a token to
+// a route. What the browser may see is providerSignInStatus(): "signed in as <email> (<plan>)",
+// expired, or not signed in, read from the ID token's claims.
+//
+// Later issues extend this module rather than reading the stored JSON themselves: chat (#238)
+// reads the tokens with readProviderSignIn(), and refresh (#239) saves rotated tokens with
+// saveProviderSignIn() and marks a sign-in that can't be renewed with markProviderSignInExpired().
+import { deleteStoredProviderSignIn, getStoredProviderSignIn, setStoredProviderSignIn } from "../config.js";
+
+/** The LLM Providers that sign in rather than take an API key. */
+export type SignInProvider = "openai-codex";
+
+/** The tokens a sign-in returns. They never leave the server. */
+export interface ProviderSignInTokens {
+  accessToken: string;
+  refreshToken: string;
+  idToken: string;
+  /** The ChatGPT account the tokens act for (`chatgpt_account_id`), sent as ChatGPT-Account-ID. */
+  accountId?: string;
+}
+
+/** A stored Provider Sign-in. */
+export interface ProviderSignIn extends ProviderSignInTokens {
+  /** When the user signed in (ISO 8601). */
+  signedInAt: string;
+  /** Set when the sign-in can no longer be renewed (#239). Kept, not deleted, until the user
+   * signs in again or out. */
+  expired?: boolean;
+}
+
+/** What Settings shows of a Provider Sign-in. Never a token. */
+export type ProviderSignInStatus =
+  | { state: "signed-in"; email: string | null; plan: string | null }
+  | { state: "expired"; email: string | null; plan: string | null }
+  | { state: "not-signed-in" };
+
+/** The stored Provider Sign-in, or undefined when there is none (or it can't be read). */
+export function readProviderSignIn(provider: SignInProvider): ProviderSignIn | undefined {
+  const raw = getStoredProviderSignIn(provider);
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as Partial<ProviderSignIn>;
+    if (typeof value.accessToken !== "string" || typeof value.refreshToken !== "string" || typeof value.idToken !== "string") {
+      return undefined;
+    }
+    return value as ProviderSignIn;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). */
+export function saveProviderSignIn(provider: SignInProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
+  const value: ProviderSignIn = { ...tokens, signedInAt: at.toISOString() };
+  setStoredProviderSignIn(provider, JSON.stringify(value));
+}
+
+/** Marks the sign-in expired: it stays stored, so Settings can say "Expired: sign in again". */
+export function markProviderSignInExpired(provider: SignInProvider): void {
+  const current = readProviderSignIn(provider);
+  if (!current) return;
+  setStoredProviderSignIn(provider, JSON.stringify({ ...current, expired: true }));
+}
+
+/** Signs out: deletes the sign-in from OpenTerminal. The session itself can only be ended from
+ * the account's own side (no revocation endpoint is known). */
+export function deleteProviderSignIn(provider: SignInProvider): void {
+  deleteStoredProviderSignIn(provider);
+}
+
+/** Whether the LLM Provider has a sign-in it can use: stored and not expired. */
+export function hasUsableProviderSignIn(provider: SignInProvider): boolean {
+  const signIn = readProviderSignIn(provider);
+  return signIn !== undefined && !signIn.expired;
+}
+
+/** What Settings shows: the account's email and plan from the ID token, and whether it expired. */
+export function providerSignInStatus(provider: SignInProvider): ProviderSignInStatus {
+  const signIn = readProviderSignIn(provider);
+  if (!signIn) return { state: "not-signed-in" };
+  const { email, plan } = idTokenClaims(signIn.idToken);
+  return { state: signIn.expired ? "expired" : "signed-in", email: email ?? null, plan: plan ?? null };
+}
+
+/** The OpenAI auth claim inside a ChatGPT ID token. */
+const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
+
+/** What OpenTerminal reads from a ChatGPT ID token: the email, the plan
+ * (`chatgpt_plan_type`, e.g. "plus") and the account id (`chatgpt_account_id`). Anything
+ * missing or unreadable is undefined. The signature isn't checked: the token came straight
+ * from auth.openai.com over TLS, and these claims only label the sign-in. */
+export function idTokenClaims(idToken: string): { email?: string; plan?: string; accountId?: string } {
+  const payload = decodeJwtPayload(idToken);
+  if (!payload) return {};
+  const auth = payload[OPENAI_AUTH_CLAIM];
+  const authClaims = auth && typeof auth === "object" ? (auth as Record<string, unknown>) : {};
+  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
+  return {
+    email: str(payload.email),
+    plan: str(authClaims.chatgpt_plan_type),
+    accountId: str(authClaims.chatgpt_account_id),
+  };
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | undefined {
+  const part = token.split(".")[1];
+  if (!part) return undefined;
+  try {
+    const payload: unknown = JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    return payload && typeof payload === "object" ? (payload as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}

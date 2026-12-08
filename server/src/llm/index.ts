@@ -2,6 +2,7 @@ import { getSetting } from "../config.js";
 import { anthropicProvider } from "./anthropic.js";
 import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
 import { groqProvider } from "./groq.js";
+import { openaiCodexProvider } from "./openaiCodex.js";
 import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, VisionModelResolution } from "./types.js";
 import { LlmConfigError, messageHasImage } from "./types.js";
 
@@ -12,7 +13,12 @@ const PROVIDERS: Record<string, LlmProvider> = {
   "ollama-cloud": ollamaProvider,
   ollama: ollamaSelfHostedProvider,
   groq: groqProvider,
+  "openai-codex": openaiCodexProvider,
 };
+
+/** LLM Providers that can't be the Fallback Provider yet: `openai-codex` has no chat until
+ * #238, and its rate-limit handling as a fallback comes with #241. */
+const NOT_YET_FALLBACK: ReadonlySet<string> = new Set(["openai-codex"]);
 
 /** The LLM_PROVIDER value that turns the AI assistant off ("skip AI for now", ADR-0010). */
 export const NO_LLM_PROVIDER = "none";
@@ -22,7 +28,9 @@ export const LLM_PROVIDER_CHOICES: readonly string[] = [...Object.keys(PROVIDERS
 
 /** Every value FALLBACK_LLM_PROVIDER accepts: one per LLM Provider. No Fallback Provider is
  * FALLBACK_LLM_PROVIDER left unset, not "none". */
-export const FALLBACK_LLM_PROVIDER_CHOICES: readonly string[] = Object.keys(PROVIDERS);
+export const FALLBACK_LLM_PROVIDER_CHOICES: readonly string[] = Object.keys(PROVIDERS).filter(
+  (key) => !NOT_YET_FALLBACK.has(key)
+);
 
 /** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
 export function activeProvider(): LlmProvider {
@@ -68,7 +76,7 @@ export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[])
 export function fallbackProvider(): LlmProvider | undefined {
   const key = getSetting("FALLBACK_LLM_PROVIDER");
   if (!key) return undefined;
-  const provider = PROVIDERS[key];
+  const provider = FALLBACK_LLM_PROVIDER_CHOICES.includes(key) ? PROVIDERS[key] : undefined;
   if (!provider) {
     throw new LlmConfigError(
       `Unrecognized FALLBACK_LLM_PROVIDER "${key}". Expected one of: ${FALLBACK_LLM_PROVIDER_CHOICES.join(", ")}.`

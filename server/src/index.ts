@@ -10,6 +10,7 @@ import { aiRouter } from "./routes/ai.js";
 import { imagesRouter } from "./routes/images.js";
 import { mountSettingsRoutes } from "./routes/settings.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
+import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
@@ -130,6 +131,9 @@ mountSettingsRoutes(app);
 // Markers (ADR-0010, #174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
+// Provider Sign-in (ADR-0014, #237): sign in to openai-codex with a ChatGPT device code. The
+// tokens stay on the server; see routes/providerSignIn.ts.
+mountProviderSignInRoutes(app);
 // A chat-attached image persisted to disk under DATA_DIR/images (#30), served back by
 // its content-addressed id. No dedicated rate limit (unlike /api/ai's stricter one) --
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)

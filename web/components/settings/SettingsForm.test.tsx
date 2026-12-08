@@ -73,6 +73,19 @@ describe("SettingsForm", () => {
     }
   });
 
+  it("shows the Sign in with ChatGPT panel, not a key field, for OpenAI Codex", () => {
+    const withSignIn = (draft: Record<string, string>) =>
+      renderToStaticMarkup(
+        <SettingsForm settings={settings} draft={draft} onChange={() => {}} providerSignIn={<div id="sign-in-panel" />} />
+      );
+    const html = withSignIn({ LLM_PROVIDER: "openai-codex" });
+    expect(html).toContain('id="sign-in-panel"');
+    expect(html.indexOf('id="setting-LLM_PROVIDER"')).toBeLessThan(html.indexOf('id="sign-in-panel"'));
+    expect(html.indexOf('id="sign-in-panel"')).toBeLessThan(html.indexOf('id="setting-LLM_MODEL"'));
+    expect(html).not.toMatch(/id="setting-(ANTHROPIC|OLLAMA|GROQ)_/);
+    expect(withSignIn({ LLM_PROVIDER: "groq" })).not.toContain('id="sign-in-panel"');
+  });
+
   it("always shows the Finnhub key, even with AI off", () => {
     const html = render({ LLM_PROVIDER: "none" });
     expect(html).toContain('id="setting-FINNHUB_API_KEY"');
