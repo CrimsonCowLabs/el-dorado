@@ -2284,6 +2284,36 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     }
   );
 
+  it("drops a stored bar a failed-to-save refresh no longer has, as a saved one would (#231)", async () => {
+    let now = MONDAY;
+    const dropped = at("2026-11-30T14:45:00Z");
+    const yahoo = fiveMinuteSource("2026-09-01", () => now);
+    // After the first fetch, the source no longer has the 09:45 ET bar.
+    const { sources: s } = sources({
+      yahoo: async (symbol, req) =>
+        (await yahoo(symbol, req)).filter((c) => now === MONDAY || c.time !== dropped),
+    });
+    const service = svc(s, () => now);
+    await warmed(service, "WARMSAVEDFIX", "1D", "core");
+    await warmed(service, "WARMUNSAVEDFIX", "1D", "core");
+    now = new Date(MONDAY.getTime() + 6_000);
+    const saved = await warmed(service, "WARMSAVEDFIX", "1D", "core");
+    vi.spyOn(store, "replaceBars").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const result = await warmed(service, "WARMUNSAVEDFIX", "1D", "core");
+
+      expect(error).toHaveBeenCalledWith("[price-bars] save failed:", "disk full");
+      expect(saved.candles.some((c) => c.time === dropped)).toBe(false);
+      expect(result.candles).toEqual(saved.candles);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it("serves fewer warmup bars when the 5m history is short", async () => {
     const { sources: s } = sources({ yahoo: fiveMinuteSource("2026-11-24") });
 
