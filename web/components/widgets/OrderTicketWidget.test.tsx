@@ -67,6 +67,14 @@ describe("OrderTicketWidget", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("The Trading Switch is off");
   });
 
+  it("links to its Broker's Plugin on the Plugins page when that Plugin is off, and not while it's on (#254)", () => {
+    expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain('href="/settings/plugins/');
+    answers.portfolios = [{ id: 2, name: "Paper margin", link: { ...link("sandbox"), brokerAvailable: false } }];
+    const html = renderToStaticMarkup(<OrderTicketWidget />);
+    expect(html).toContain("BROKER UNAVAILABLE");
+    expect(html).toContain('href="/settings/plugins/paper-broker"');
+  });
+
   it("points to linking an account when there's no Linked Portfolio", () => {
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("LINK ACCOUNT");

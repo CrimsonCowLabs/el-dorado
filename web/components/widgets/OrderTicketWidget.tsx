@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
+import BrokerPluginLink from "./BrokerPluginLink";
 import {
   addLeg,
   buildMultiLegOrder,
@@ -334,7 +335,10 @@ export default function OrderTicketWidget() {
         </div>
       )}
       {!target.link.brokerAvailable && (
-        <div className="down">BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this Linked Portfolio takes no orders.</div>
+        <div className="down">
+          BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this Linked Portfolio takes no orders.{" "}
+          <BrokerPluginLink brokerId={target.link.brokerId} />
+        </div>
       )}
 
       {multiOffered && (

@@ -90,6 +90,18 @@ describe("PortfolioWidget", () => {
     expect(html).toContain("25,000.00");
   });
 
+  it("links the banner to its Broker's Plugin on the Plugins page, whether it's off or unreachable (#254)", () => {
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(
+      /data-testid="broker-unavailable"[\s\S]*href="\/settings\/plugins\/paper-broker"/
+    );
+    answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: true } }];
+    answers.balances = { ...(answers.balances as object), reachable: false };
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(
+      /data-testid="broker-unavailable"[\s\S]*href="\/settings\/plugins\/paper-broker"/
+    );
+  });
+
   it("shows the banner while the Broker can't be reached, and none while it can", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: true } }];
     answers.balances = { ...(answers.balances as object), reachable: false };

@@ -8,6 +8,7 @@ import { validateCreditSpreadForm, type CreditSpreadFormInput } from "../../lib/
 import { computeCreditSpreadPnl } from "../../lib/creditSpreadPnl";
 import { recommendationClass, recommendationLabel } from "../../lib/creditSpreadRecommendation";
 import { useTerminal } from "../../store/terminal";
+import BrokerPluginLink from "./BrokerPluginLink";
 import {
   showsBrokerUnavailable,
   describeLink,
@@ -451,7 +452,8 @@ export default function PortfolioWidget() {
                 Frozen at the last sync
                 {balances?.syncedAt ? ` (${new Date(balances.syncedAt).toLocaleString()})` : ""}. No orders can be placed
                 until it&apos;s back{link.brokerAvailable ? "" : ": its Plugin is switched off on the Plugins page"}.
-              </span>
+              </span>{" "}
+              <BrokerPluginLink brokerId={link.brokerId} />
             </div>
           )}
         </div>
