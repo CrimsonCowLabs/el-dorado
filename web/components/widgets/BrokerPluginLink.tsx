@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { pluginsPageHref } from "../../lib/pluginsPage";
 
-/** A Linked Portfolio's way from a Broker problem to the Plugin that registered its Broker
- * (`brokerId` is that Plugin's id) on the Plugins page (#254), where its switch and credentials
- * are. The workspace store is persisted, so coming back finds the workspace as it was. */
-export default function BrokerPluginLink({ brokerId }: { brokerId: string }) {
+/** A link from a Linked Portfolio whose Broker is unavailable to the Plugin that registered
+ * that Broker on the Plugins page (#254), where its switch and credentials are. `pluginId` is
+ * the link's `brokerId`, since a Broker is kept under its Plugin's id. The workspace store is
+ * persisted, so coming back finds the workspace as it was. */
+export default function BrokerPluginLink({ pluginId }: { pluginId: string }) {
   return (
-    <Link href={pluginsPageHref(brokerId)} className="amber underline whitespace-nowrap" data-testid="broker-plugin-link">
+    <Link href={pluginsPageHref(pluginId)} className="amber underline whitespace-nowrap" data-testid="broker-plugin-link">
       Open its Plugin →
     </Link>
   );

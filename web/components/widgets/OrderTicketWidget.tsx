@@ -337,7 +337,7 @@ export default function OrderTicketWidget() {
       {!target.link.brokerAvailable && (
         <div className="down">
           BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this Linked Portfolio takes no orders.{" "}
-          <BrokerPluginLink brokerId={target.link.brokerId} />
+          <BrokerPluginLink pluginId={target.link.brokerId} />
         </div>
       )}
 

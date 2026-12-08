@@ -91,15 +91,12 @@ describe("PortfolioWidget", () => {
   });
 
   it("links the banner to its Broker's Plugin on the Plugins page, whether it's off or unreachable (#254)", () => {
+    const bannerLink = /data-testid="broker-unavailable"[\s\S]*<a [^>]*data-testid="broker-plugin-link"[^>]*href="\/settings\/plugins\/paper-broker"/;
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
-    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(
-      /data-testid="broker-unavailable"[\s\S]*href="\/settings\/plugins\/paper-broker"/
-    );
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(bannerLink);
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: true } }];
     answers.balances = { ...(answers.balances as object), reachable: false };
-    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(
-      /data-testid="broker-unavailable"[\s\S]*href="\/settings\/plugins\/paper-broker"/
-    );
+    expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(bannerLink);
   });
 
   it("shows the banner while the Broker can't be reached, and none while it can", () => {

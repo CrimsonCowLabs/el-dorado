@@ -453,7 +453,7 @@ export default function PortfolioWidget() {
                 {balances?.syncedAt ? ` (${new Date(balances.syncedAt).toLocaleString()})` : ""}. No orders can be placed
                 until it&apos;s back{link.brokerAvailable ? "" : ": its Plugin is switched off on the Plugins page"}.
               </span>{" "}
-              <BrokerPluginLink brokerId={link.brokerId} />
+              <BrokerPluginLink pluginId={link.brokerId} />
             </div>
           )}
         </div>

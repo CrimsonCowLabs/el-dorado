@@ -68,11 +68,11 @@ describe("OrderTicketWidget", () => {
   });
 
   it("links to its Broker's Plugin on the Plugins page when that Plugin is off, and not while it's on (#254)", () => {
-    expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain('href="/settings/plugins/');
+    expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain('data-testid="broker-plugin-link"');
     answers.portfolios = [{ id: 2, name: "Paper margin", link: { ...link("sandbox"), brokerAvailable: false } }];
     const html = renderToStaticMarkup(<OrderTicketWidget />);
     expect(html).toContain("BROKER UNAVAILABLE");
-    expect(html).toContain('href="/settings/plugins/paper-broker"');
+    expect(html).toMatch(/<a [^>]*data-testid="broker-plugin-link"[^>]*href="\/settings\/plugins\/paper-broker"/);
   });
 
   it("points to linking an account when there's no Linked Portfolio", () => {
