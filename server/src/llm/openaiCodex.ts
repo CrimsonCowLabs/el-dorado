@@ -8,7 +8,7 @@
 // checked against a real account in the spike (#236).
 //
 // chat() gets its tokens from credentialsForChat(), which renews them first when they are due
-// (#239, renewProviderSignIn() in openaiCodexAuth.ts).
+// (#239, renewCodexSignIn() in openaiCodexAuth.ts).
 //
 // Seams for later issues:
 // - Images (#240): resolveVisionModel() declines image-bearing turns and toInputContent()
@@ -16,7 +16,7 @@
 // - Usage limits (#241): CodexError keeps the HTTP status and the error code from the body,
 //   for isRateLimitError(). httpError() is where the reset time can be read.
 import { getSetting } from "../config.js";
-import { renewProviderSignIn } from "./openaiCodexAuth.js";
+import { renewCodexSignIn } from "./openaiCodexAuth.js";
 import { hasUsableProviderSignIn, idTokenClaims, readProviderSignIn } from "./providerSignIn.js";
 import {
   withContext,
@@ -66,10 +66,10 @@ class CodexNotSignedInError extends Error {
 
 /** The credentials one chat call sends, renewed first when the access token is due (#239). A
  * sign-in the refresh marked expired is not signed in, so the chat gets the 503 asking the user
- * to sign in again. A refresh that may pass and left no working token throws
+ * to sign in again. A retryable refresh failure that leaves no working token throws
  * TokenRefreshFailedError, which is not an auth error. */
 async function credentialsForChat(): Promise<{ accessToken: string; accountId: string }> {
-  const signIn = await renewProviderSignIn();
+  const signIn = await renewCodexSignIn();
   if (!signIn || signIn.expired) throw new CodexNotSignedInError();
   // The backend needs the account id. A sign-in without one can't chat, and signing in again
   // is the fix, so it counts as not signed in.
