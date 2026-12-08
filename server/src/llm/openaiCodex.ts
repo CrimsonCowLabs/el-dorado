@@ -16,8 +16,8 @@
 // LLM Provider.
 //
 // Usage limits (#241): when the ChatGPT plan's Codex limit is hit, the backend answers 429 with
-// an error of type `usage_limit_reached`. isRateLimitError() says so, so the route hands the
-// request to the Fallback Provider when one is set. Without one, the chat error names the plan
+// an error of type `usage_limit_reached`. isRateLimitError() says so, so chatWithFallback (llm/index.ts)
+// hands the request to the Fallback Provider when one is set. Without one, the chat error names the plan
 // limit and when it resets (usageLimitResetsAt()).
 //
 // As the Fallback Provider it skips LLM_MODEL, which then names the Active Provider's model,
@@ -55,9 +55,7 @@ export class CodexError extends Error {
     message: string,
     readonly status?: number,
     /** The error code from the body or the failure event, e.g. "model_not_found". */
-    readonly code?: string,
-    /** For a usage limit (#241): when the plan's limit resets, if the backend said. */
-    readonly resetsAt?: Date
+    readonly code?: string
   ) {
     super(message);
     this.name = "CodexError";
@@ -128,8 +126,8 @@ function toCodexInputItem(message: ChatMessage) {
 
 /** LLM_MODEL, but only while openai-codex is the Active Provider. As the Fallback Provider
  * (#241), LLM_MODEL holds the Active Provider's model id, which the Codex backend doesn't know. */
-function configuredModel(): string {
-  return getSetting("LLM_PROVIDER") === "openai-codex" ? getSetting("LLM_MODEL") : "";
+function configuredModel(): string | undefined {
+  return getSetting("LLM_PROVIDER") === "openai-codex" ? getSetting("LLM_MODEL") : undefined;
 }
 
 /** The Responses API request body for one chat call. */
@@ -168,6 +166,11 @@ function sseEvents(body: string): Record<string, unknown>[] {
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const asString = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+/** A finite number, or a numeric string (as in a header) read as one. */
+const asNumber = (v: unknown): number | undefined => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+};
 
 /** A failure reported inside the stream: an error object's message, else its code. */
 function streamError(what: string, error: Record<string, unknown>): CodexError {
@@ -257,11 +260,6 @@ export function parseCodexStream(body: string): LlmChatResponse {
 /** The error type the Codex backend gives a 429 when the ChatGPT plan's Codex limit is hit. */
 const USAGE_LIMIT_REACHED = "usage_limit_reached";
 
-const asNumber = (v: unknown): number | undefined => {
-  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
-  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
-};
-
 /** When a usage limit resets: the error body's `resets_at` (Unix seconds) or
  * `resets_in_seconds`, as the Codex source reads them. Failing those, the `x-codex-primary-*`
  * (5-hour) and `x-codex-secondary-*` (weekly) headers seen in the spike (#236): the latest
@@ -300,8 +298,7 @@ async function httpError(res: Response, model: string): Promise<CodexError> {
     return new CodexError(
       `openai-codex 429: your ChatGPT plan's Codex limit was reached. ${when}`,
       res.status,
-      USAGE_LIMIT_REACHED,
-      resetsAt
+      USAGE_LIMIT_REACHED
     );
   }
   const code = asString(error.code);

@@ -356,13 +356,14 @@ const GROQ_ANSWER = JSON.stringify({ choices: [{ message: { content: "from groq"
 describe("openai-codex usage limit", () => {
   beforeEach(signIn);
 
-  const failure = () =>
-    openaiCodexProvider.chat(hi).then(
+  const rejection = (call: Promise<unknown>) =>
+    call.then(
       () => {
-        throw new Error("expected chat() to fail");
+        throw new Error("expected the chat to fail");
       },
       (e: unknown) => e as Error
     );
+  const failure = () => rejection(openaiCodexProvider.chat(hi));
 
   it("is a rate limit, so the request goes to the Fallback Provider", async () => {
     process.env.FALLBACK_LLM_PROVIDER = "groq";
@@ -381,12 +382,7 @@ describe("openai-codex usage limit", () => {
 
   it("without a Fallback Provider, fails naming the plan limit and when it resets", async () => {
     mockFetch({ status: 429, body: usageLimitBody({ resets_at: RESETS_AT }) });
-    const err = await chatWithFallback(openaiCodexProvider, hi, () => hi).then(
-      () => {
-        throw new Error("expected the chat to fail");
-      },
-      (e: unknown) => e as Error
-    );
+    const err = await rejection(chatWithFallback(openaiCodexProvider, hi, () => hi));
     expect(err.message).toBe(
       "openai-codex 429: your ChatGPT plan's Codex limit was reached. It resets at 2026-12-07 14:30 UTC."
     );
