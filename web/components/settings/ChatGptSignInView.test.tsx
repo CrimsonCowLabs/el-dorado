@@ -13,7 +13,7 @@ const render = (data: ProviderSignInResponse | undefined, extra: Partial<ChatGpt
       data={data}
       secondsLeft={0}
       busy={false}
-      copied={false}
+      copy={null}
       signedOut={false}
       onSignIn={noop}
       onCancel={noop}
@@ -55,9 +55,21 @@ describe("ChatGptSignInView", () => {
   it("says the code was copied", () => {
     const html = render(
       { signIn: notSignedIn, deviceCode: { state: "pending", userCode: "A", verificationUrl: "https://x", expiresInSeconds: 1 } },
-      { copied: true }
+      { copy: { result: "copied" } }
     );
     expect(html).toContain(">Copied<");
+  });
+
+  // The effect that selects the code on failure needs a browser: renderToStaticMarkup doesn't
+  // run effects, so this checks only the label and that the code stays select-all.
+  it("says when the code couldn't be copied", () => {
+    const html = render(
+      { signIn: notSignedIn, deviceCode: { state: "pending", userCode: "A", verificationUrl: "https://x", expiresInSeconds: 1 } },
+      { copy: { result: "failed" } }
+    );
+    expect(html).toContain(">Copy failed<");
+    expect(html).not.toContain(">Copied<");
+    expect(html).toMatch(/<code[^>]*select-all[^>]*>A<\/code>/);
   });
 
   it("shows who is signed in, and offers to sign in again or sign out, noting ChatGPT can end the session", () => {
