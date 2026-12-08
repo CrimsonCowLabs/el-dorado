@@ -507,6 +507,34 @@ describe("GET /history/:symbol warmup (#224)", () => {
     expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("WARM", "1D", "all", 50);
   });
 
+  // #230: YTD between January 1 and the year's first trading bar.
+  it.each<Record<string, string>>([{ range: "YTD" }, { range: "YTD", warmup: "200" }])(
+    "serves an empty window as an empty array, not an error (%o)",
+    async (query) => {
+      vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({
+        candles: [],
+        asOf: 0,
+        stale: false,
+        emptyWindow: true,
+      });
+
+      const res = await ask(query);
+
+      expect(res.status).not.toHaveBeenCalled();
+      expect(res.json).toHaveBeenCalledWith([]);
+      expect(res.set).not.toHaveBeenCalledWith("X-Window-Start", expect.anything());
+    }
+  );
+
+  it("still fails a symbol with no history at all", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [], asOf: 0, stale: false });
+
+    const res = await ask({ range: "YTD", warmup: "200" });
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).not.toHaveBeenCalledWith([]);
+  });
+
   it.each(["-1", "abc", "1.5"])("refuses warmup=%s", async (warmup) => {
     vi.spyOn(priceHistory, "getHistoryWithFreshness");
 

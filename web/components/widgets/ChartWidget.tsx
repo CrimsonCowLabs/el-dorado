@@ -369,6 +369,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         )}
       </div>
       {error && <div className="p-2 down">Error: {(error as Error).message}</div>}
+      {/* An empty window is expected, not an error: YTD before the year's
+          first trading bar (#230). Nothing is drawn, warmup bars included. */}
+      {!error && candles?.length === 0 && (
+        <div className="p-2 dim">{range === "YTD" ? "No trading yet this year" : "No bars in this window"}</div>
+      )}
       <div className="relative flex-1 min-h-0">
         {legend && (
           <div className="absolute top-1 left-2 z-10 flex flex-col gap-0.5 text-[11px] pointer-events-none bg-[rgba(10,10,10,0.7)] px-2 py-1 rounded max-w-[95%]">

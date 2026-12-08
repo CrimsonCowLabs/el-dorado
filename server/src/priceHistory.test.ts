@@ -2558,3 +2558,77 @@ describe("price-history service: warmup bars for crypto, VIX and store-less wind
     });
   });
 });
+
+// #230: between January 1 and the year's first trading bar, YTD has no bars.
+// That's expected, so it's served as an empty window rather than an error.
+describe("price-history service: YTD before the year's first trading bar (#230)", () => {
+  let dir: string;
+  let store: PriceBarStore;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "ot-price-history-ytd-empty-"));
+    store = openPriceBarStore(join(dir, "price-bars.db"));
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const JAN1 = new Date("2027-01-01T15:00:00Z"); // New Year's Day, a Friday
+  const FIRST_TRADING_DAY = new Date("2027-01-04T15:00:00Z"); // the Monday after
+  const HOLIDAYS = ["2026-01-01", "2027-01-01"];
+  const untilNewYear = dailySeries("2015-01-01", "2026-12-31", 0, HOLIDAYS);
+  const service = (series: Candle[], now: Date) =>
+    createPriceHistoryService(
+      sources({ nasdaq: ranged(series), appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c) }).sources,
+      { store, now: () => now }
+    );
+
+  it.each([0, 200])("on January 1 serves YTD as an empty window (warmup %i)", async (warmup) => {
+    const result = await service(untilNewYear, JAN1).getHistoryWithFreshness(`YTDJAN1W${warmup}`, "YTD", "core", warmup);
+
+    expect(result.candles).toEqual([]);
+    expect(result.emptyWindow).toBe(true);
+    expect(result.windowStart).toBeUndefined();
+    expect(result.stale).toBe(false);
+  });
+
+  it("on the year's first trading day serves YTD as usual", async () => {
+    const svc = service(dailySeries("2015-01-01", "2027-01-04", 0, HOLIDAYS), FIRST_TRADING_DAY);
+
+    const plain = await svc.getHistoryWithFreshness("YTDFIRST", "YTD");
+    const warmed = await svc.getHistoryWithFreshness("YTDFIRST", "YTD", "core", 200);
+
+    expect(plain.candles.map((c) => isoDay(c.time))).toEqual(["2027-01-04"]);
+    expect(plain.emptyWindow).toBeUndefined();
+    expect(isoDay(warmed.windowStart!)).toBe("2027-01-04");
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(200);
+    expect(warmed.emptyWindow).toBeUndefined();
+  });
+
+  it.each([0, 200])("leaves a symbol with no history at all an empty result, not an empty window (warmup %i)", async (warmup) => {
+    const result = await service([], JAN1).getHistoryWithFreshness(`YTDNOHIST${warmup}`, "YTD", "core", warmup);
+
+    expect(result.candles).toEqual([]);
+    expect(result.emptyWindow).toBeUndefined();
+  });
+
+  it.each(["6M", "1Y", "5Y", "MAX"])("leaves %s on January 1 as it was", async (window) => {
+    const result = await service(untilNewYear, JAN1).getHistoryWithFreshness(`YTDOTHER${window}`, window);
+
+    expect(result.candles.length).toBeGreaterThan(0);
+    expect(result.emptyWindow).toBeUndefined();
+  });
+
+  it("serves YTD as an empty window with no store attached too", async () => {
+    // Nasdaq's YTD window has no bars yet; its 1Y window has last year's.
+    const nasdaq: EquityCandleSource = async (symbol, request) =>
+      request === "YTD" ? [] : ranged(untilNewYear)(symbol, request);
+    const { sources: s } = sources({ nasdaq, appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c) });
+    const svc = createPriceHistoryService(s, { now: () => JAN1 });
+
+    const result = await svc.getHistoryWithFreshness("YTDNOSTORE", "YTD");
+
+    expect(result.candles).toEqual([]);
+    expect(result.emptyWindow).toBe(true);
+  });
+});

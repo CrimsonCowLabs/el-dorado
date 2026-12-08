@@ -335,13 +335,15 @@ marketRouter.get("/history/:symbol", async (req, res) => {
   }
   const warmup = Number(warmupRaw);
   try {
-    const { candles: data, asOf, stale, windowStart } =
+    const { candles: data, asOf, stale, windowStart, emptyWindow } =
       warmup > 0
         ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, sessions, warmup)
         : sessions === "all"
         ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, "all")
         : await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
-    if (!Array.isArray(data) || data.length === 0) throw new Error("empty history from all providers");
+    // An empty window (YTD before the year's first trading bar, #230) is
+    // expected and served as an empty array; no history at all is an error.
+    if (!Array.isArray(data) || (data.length === 0 && !emptyWindow)) throw new Error("empty history from all providers");
     // Freshness travels in headers so the body stays the bare candle array
     // every existing caller reads (issue #162, ADR-0009).
     if (asOf !== null) res.set(HISTORY_AS_OF_HEADER, new Date(asOf).toISOString());

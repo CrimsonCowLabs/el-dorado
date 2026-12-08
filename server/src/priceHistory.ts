@@ -157,6 +157,12 @@ export type HistoryResult = {
    * window with no warmup support marks its own first bar.
    */
   windowStart?: number;
+  /**
+   * The window has no bars yet, though the symbol has history before it:
+   * YTD between January 1 and the year's first trading bar (#230). Served
+   * as an empty window (no candles, warmup bars included), not an error.
+   */
+  emptyWindow?: true;
 };
 
 export type PriceHistoryService = {
@@ -178,7 +184,8 @@ export type PriceHistoryService = {
    * holds all the history there is, and any other window serves itself
    * alone. Crypto, VIX and windows served with no store attached (#228) have
    * them too, fetched as a longer range from their sources; one that can't
-   * serve it serves the window alone, its first bar marked.
+   * serve it serves the window alone, its first bar marked. YTD with no bars
+   * yet, for a symbol whose 1Y window has some, is an `emptyWindow` (#230).
    */
   getHistoryWithFreshness(
     symbol: string,
@@ -1511,12 +1518,30 @@ export function createPriceHistoryService(
     const warmup = Math.min(MAX_WARMUP_BARS, Math.max(0, Math.floor(warmupAsked)));
     if (warmup > 0) {
       const result = await loadHistory(symbol, window, sessions, warmup);
+      // A window with no bars is served with no warmup bars either (#224),
+      // so an empty result is an empty window.
+      if (await beforeFirstBarOfYear(symbol, window, result)) return { ...result, emptyWindow: true };
       // A window with no warmup bars of its own is all window.
       return result.windowStart !== undefined || result.candles.length === 0
         ? result
         : { ...result, windowStart: result.candles[0].time };
     }
-    return loadHistory(symbol, window, sessions, 0);
+    const result = await loadHistory(symbol, window, sessions, 0);
+    return (await beforeFirstBarOfYear(symbol, window, result)) ? { ...result, emptyWindow: true } : result;
+  }
+
+  /** Whether `result`, served for `window`, is YTD between January 1 and the
+   * year's first trading bar (#230): no bars at all, while the symbol's 1Y
+   * window (with a store, a slice of the same stored series) has some. A
+   * symbol with no history at all, or whose 1Y window can't be loaded, is
+   * not. */
+  async function beforeFirstBarOfYear(symbol: string, window: ChartWindow, result: HistoryResult): Promise<boolean> {
+    if (window !== "YTD" || result.candles.length > 0) return false;
+    try {
+      return (await loadHistory(symbol, "1Y", "core", 0)).candles.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   async function loadHistory(

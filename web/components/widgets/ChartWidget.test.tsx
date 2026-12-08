@@ -142,6 +142,47 @@ describe("ChartWidget warmup bars", () => {
   });
 });
 
+// #230: YTD between January 1 and the year's first trading bar has no bars.
+describe("ChartWidget empty window", () => {
+  it("shows an empty-state message on YTD, not an error, and computes no indicators", () => {
+    initial.range = "YTD";
+
+    const html = render({ candles: [], warmup: [], asOf: AS_OF, stale: false });
+
+    expect(html).toContain("No trading yet this year");
+    expect(html).not.toContain("Error:");
+    // No legend: nothing to describe.
+    expect(html).not.toMatch(/>O </);
+    expect(indicators.sma).not.toHaveBeenCalled();
+  });
+
+  it("parses an empty /history answer with warmup asked for as an empty window", async () => {
+    initial.range = "YTD";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
+    render(undefined);
+    const { queryFn } = useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> };
+
+    const history = await queryFn();
+
+    expect(history.candles).toEqual([]);
+    expect(history.warmup).toEqual([]);
+  });
+
+  it("shows no message while YTD has bars, or before the first answer", () => {
+    initial.range = "YTD";
+    expect(render({ candles: storedBars, asOf: AS_OF, stale: false })).not.toContain("No trading yet");
+    expect(render(undefined)).not.toContain("No trading yet");
+  });
+
+  it("is never confused with an error", () => {
+    initial.range = "YTD";
+    const html = render(undefined, new Error("empty history from all providers"));
+
+    expect(html).toContain("Error: empty history from all providers");
+    expect(html).not.toContain("No trading yet");
+  });
+});
+
 // #216: the EXT toggle on the intraday Chart Windows.
 describe("ChartWidget EXT toggle", () => {
   const extButton = /<button[^>]*>EXT<\/button>/;
