@@ -209,8 +209,49 @@ describe("openai-codex chat", () => {
     expect(body).not.toHaveProperty("tool_choice");
   });
 
-  it("declines image-bearing turns until #240", () => {
-    expect(openaiCodexProvider.resolveVisionModel?.()).toMatchObject({ unsupported: true });
+  // Images (#240): sent natively, as `input_image` data URIs, on the regular model.
+  it("needs no vision model: an image-bearing turn stays on the regular model", () => {
+    expect(openaiCodexProvider.resolveVisionModel).toBeUndefined();
+  });
+
+  it("sends an image part as an input_image data URI beside the text", async () => {
+    const fetchMock = mockFetch({ body: TEXT_STREAM });
+    await openaiCodexProvider.chat({
+      system: "s",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "what is this?" },
+            { type: "image", mimeType: "image/png", data: "aGVsbG8=" },
+          ],
+        },
+      ],
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe(OPENAI_CODEX_DEFAULT_MODEL);
+    expect(body.input).toEqual([
+      {
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: "what is this?" },
+          { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" },
+        ],
+      },
+    ]);
+  });
+
+  it("fails loudly on an unresolved image-ref rather than dropping it", async () => {
+    const fetchMock = mockFetch({ body: TEXT_STREAM });
+    await expect(
+      openaiCodexProvider.chat({
+        system: "s",
+        messages: [{ role: "user", content: [{ type: "image-ref", id: "abc.png", mimeType: "image/png" }] }],
+      })
+    ).rejects.toThrow(/Unresolved image-ref part \(id=abc\.png\)/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   describe("errors", () => {

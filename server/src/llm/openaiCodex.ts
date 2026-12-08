@@ -10,9 +10,12 @@
 // chat() gets its tokens from credentialsForChat(), which renews them first when they are due
 // (#239, renewCodexSignIn() in openaiCodexAuth.ts).
 //
+// Images (#240) reach the model natively, as `input_image` data URIs on the regular model, so
+// there is no resolveVisionModel() and no Vision Model. The route's capLiveImages
+// (imageHistoryCap.ts) has already turned older images into text placeholders, as for every
+// LLM Provider.
+//
 // Seams for later issues:
-// - Images (#240): resolveVisionModel() declines image-bearing turns and toInputContent()
-//   rejects image parts. Native images replace both.
 // - Usage limits (#241): CodexError keeps the HTTP status and the error code from the body,
 //   for isRateLimitError(). httpError() is where the reset time can be read.
 import { getSetting } from "../config.js";
@@ -27,7 +30,6 @@ import {
   type LlmProvider,
   type ToolCall,
   type ToolDef,
-  type VisionModelResolution,
 } from "./types.js";
 
 /** The model used when LLM_MODEL is unset: the first listed model in the spike (#236). */
@@ -94,14 +96,21 @@ function toCodexTool(tool: ToolDef) {
   return { type: "function", name: tool.name, description: tool.description, parameters: tool.parameters, strict: false };
 }
 
-type InputContent = { type: "input_text" | "output_text"; text: string };
+type InputContent =
+  | { type: "input_text" | "output_text"; text: string }
+  | { type: "input_image"; image_url: string };
 
+/** Neutral content part -> a Responses API content part. An image goes as an `input_image`
+ * data URI, as checked in the spike (#236). `mimeType` is validated upstream
+ * (validateImagePart in types.ts). */
 function toInputContent(role: ChatMessage["role"], part: ChatMessagePart): InputContent {
-  const type = role === "assistant" ? "output_text" : "input_text";
-  if (part.type === "text") return { type, text: part.text };
-  // resolveVisionModel() below declines image-bearing turns before chat() runs, so an image
-  // reaching here is a broken contract upstream: fail loudly rather than drop it (#240).
-  throw new Error(`An image part reached the openai-codex provider, which doesn't take images yet.`);
+  if (part.type === "text") return { type: role === "assistant" ? "output_text" : "input_text", text: part.text };
+  if (part.type === "image") return { type: "input_image", image_url: `data:${part.mimeType};base64,${part.data}` };
+  // llm/imageHistoryCap.ts's capLiveImages resolves every `image-ref` into either a
+  // rehydrated `image` or a text placeholder before any message list reaches a provider, so
+  // reaching here is a broken contract upstream: fail loudly rather than drop the image, as
+  // the other providers do.
+  throw new Error(`Unresolved image-ref part (id=${part.id}) reached the openai-codex provider.`);
 }
 
 /** Neutral ChatMessage -> a Responses API message input item. */
@@ -281,14 +290,5 @@ export const openaiCodexProvider: LlmProvider = {
   isAuthError(err: unknown): boolean {
     if (err instanceof CodexNotSignedInError) return true;
     return err instanceof CodexError && (err.status === 401 || err.status === 403);
-  },
-
-  // Images come with #240. Until then an image-bearing turn gets a clear 400 rather than
-  // reaching the backend.
-  resolveVisionModel(): VisionModelResolution {
-    return {
-      unsupported: true,
-      reason: "Images aren't supported with OpenAI Codex in this version yet. Send the turn without the image.",
-    };
   },
 };

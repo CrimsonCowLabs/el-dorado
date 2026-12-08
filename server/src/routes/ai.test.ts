@@ -1047,21 +1047,42 @@ describe("POST /api/ai/chat under openai-codex (#238)", () => {
     expect((res.json as any).mock.calls[0][0].error).toMatch(/Something broke/);
   });
 
-  it("400s an image-bearing turn until images come (#240), without calling the backend", async () => {
+  it("sends the newest image natively on LLM_MODEL, and older images as their text placeholders (#240)", async () => {
     signIn();
-    const fetchMock = mockCodexFetch([]);
+    process.env.LLM_MODEL = "gpt-6-luna";
+    const fetchMock = mockCodexFetch([{ body: answer("A green square.", [30, 5]) }]);
     vi.stubGlobal("fetch", fetchMock);
     const res = fakeRes();
-    const IMAGE_PART = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
+    const OLD_IMAGE = { type: "image", mimeType: "image/png", data: "b2xkLWltYWdl" };
+    const NEW_IMAGE = { type: "image", mimeType: "image/png", data: "bmV3LWltYWdl" };
 
     await getHandler("/chat")(
-      { body: { messages: [{ role: "user", content: [{ type: "text", text: "what is this?" }, IMAGE_PART] }] } } as unknown as Request,
+      {
+        body: {
+          messages: [
+            { role: "user", content: [{ type: "text", text: "what was this?" }, OLD_IMAGE] },
+            { role: "assistant", content: "A red square." },
+            { role: "user", content: [{ type: "text", text: "and this?" }, NEW_IMAGE] },
+          ],
+        },
+      } as unknown as Request,
       res,
       () => {}
     );
 
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect((res.json as any).mock.calls[0][0].error).toMatch(/Images aren't supported with OpenAI Codex/);
-    expect(codexCalls(fetchMock)).toHaveLength(0);
+    expect(res.json).toHaveBeenCalledWith({ text: "A green square." });
+    const calls = codexCalls(fetchMock);
+    expect(calls).toHaveLength(1);
+    const body = JSON.parse(calls[0][1].body);
+    expect(body.model).toBe("gpt-6-luna");
+    const [oldTurn, , newTurn] = body.input;
+    expect(oldTurn.content[0]).toEqual({ type: "input_text", text: "what was this?" });
+    expect(oldTurn.content[1].type).toBe("input_text");
+    expect(oldTurn.content[1].text).toMatch(/Image attached earlier in this conversation .* not resent/);
+    expect(JSON.stringify(oldTurn)).not.toContain("b2xkLWltYWdl");
+    expect(newTurn.content).toEqual([
+      { type: "input_text", text: "and this?" },
+      { type: "input_image", image_url: "data:image/png;base64,bmV3LWltYWdl" },
+    ]);
   });
 });
