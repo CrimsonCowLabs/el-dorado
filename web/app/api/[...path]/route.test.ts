@@ -8,8 +8,8 @@ import { GET } from "./route";
 // X-Window-Start would make every chart treat its warmup bars as window bars.
 
 function upstreamReturning(headers: Record<string, string>) {
-  const fetchMock = vi.fn(
-    async (_url: string, _init?: RequestInit) =>
+  const fetchMock = vi.fn<typeof fetch>(
+    async () =>
       new Response("[]", { status: 200, headers: { "content-type": "application/json", ...headers } }),
   );
   vi.stubGlobal("fetch", fetchMock);
