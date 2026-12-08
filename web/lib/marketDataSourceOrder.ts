@@ -9,7 +9,7 @@ import { PLUGINS_PATH } from "./pluginSettings";
 /** Where the Plugins page reads and saves the order of Market Data Sources. */
 export const MARKET_DATA_SOURCES_PATH = `${PLUGINS_PATH}/market-data-sources`;
 
-/** The react-query key the Settings modal caches GET MARKET_DATA_SOURCES_PATH under. */
+/** The react-query key the Plugins page caches GET MARKET_DATA_SOURCES_PATH under. */
 export const MARKET_DATA_SOURCES_QUERY_KEY = ["settings", "plugins", "market-data-sources"];
 
 /** One data kind's Market Data Sources as the server reports them. */

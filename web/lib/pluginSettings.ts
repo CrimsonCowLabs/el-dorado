@@ -9,7 +9,7 @@ import type { SettingFieldMeta, SettingSource, SettingView } from "./settingsFor
 /** Where the Plugins page reads and switches the installed Plugins. */
 export const PLUGINS_PATH = "/api/settings/plugins";
 
-/** The react-query key the Settings modal caches GET /api/settings/plugins under. */
+/** The react-query key the Plugins page caches GET /api/settings/plugins under. */
 export const PLUGIN_SETTINGS_QUERY_KEY = ["settings", "plugins"];
 
 type PluginSettingViewBase = {
@@ -85,7 +85,7 @@ export function pluginCheckPath(id: string): string {
   return `${PLUGINS_PATH}/${encodeURIComponent(id)}/check`;
 }
 
-/** Whether any listed Plugin shows a status, which the Settings modal then keeps fresh. */
+/** Whether any listed Plugin shows a status, which the Plugins page then keeps fresh. */
 export function hasPluginStatus(plugins: PluginView[]): boolean {
   return plugins.some((p) => p.status !== undefined);
 }
