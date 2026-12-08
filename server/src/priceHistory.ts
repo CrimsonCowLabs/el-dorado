@@ -160,8 +160,8 @@ export type PriceHistoryService = {
    * stale. With `warmup` > 0 (#224), up to that many Price Bars from before
    * the window's start (capped at MAX_WARMUP_BARS) come first, and
    * `windowStart` marks the window's first bar. The daily windows (6M, YTD,
-   * 1Y), 5Y (weekly bars, #225) and 1M (1h bars in `sessions`, #226) have
-   * warmup bars; MAX already holds all the history there is, and any other
+   * 1Y), 5Y (weekly bars, #225), 1M (1h bars in `sessions`, #226), 1D and
+   * 5D (5m and 15m bars in `sessions`, #227) have warmup bars; MAX already holds all the history there is, and any other
    * window serves itself alone.
    */
   getHistoryWithFreshness(
@@ -344,25 +344,20 @@ function dailyWarmupDays(bars: number): number {
   return Math.ceil((bars * 7) / 5) + 14;
 }
 
-/** The fewest `core` 1h bars a full trading day has from any intraday
- * source: Yahoo stamps seven, on the half hour from 09:30 ET; a source on the
- * clock hour has six (10:00 to 15:00). */
-const MIN_CORE_HOURLY_BARS_PER_DAY = 6;
-
 /** Where a store-served Chart Window starting at `from` reads its bars from
  * to hold `warmup` bars before it, or null for a window served without
  * warmup bars. The daily windows read enough trading days (#224); 5Y reads
  * whole weeks, from the Monday `warmup` weeks before its own first Monday, so
  * its first warmup bar is a whole week too (#225). MAX already holds all the
- * history there is. 1M (#226) reads enough trading days of 1h bars to hold
- * `warmup` `core` bars; with EXT on, every session's bars count, so the same
- * reach holds more than enough. */
+ * history there is. The intraday windows read enough trading days to hold
+ * `warmup` `core` bars at the Bar Interval they are shown at: 1M's 1h bars
+ * (#226), 1D's 5m and 5D's 15m bars (#227). With EXT on, every session's
+ * bars count, so the same reach holds more than enough. */
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
   if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
-  if (INTRADAY_STORE_WINDOWS[window]?.interval === "1h") {
-    return from - dailyWarmupDays(Math.ceil(warmup / MIN_CORE_HOURLY_BARS_PER_DAY)) * DAY_SECONDS;
-  }
+  const intraday = INTRADAY_STORE_WINDOWS[window];
+  if (intraday) return from - dailyWarmupDays(Math.ceil(warmup / intraday.coreBarsPerDay)) * DAY_SECONDS;
   return null;
 }
 
@@ -552,6 +547,10 @@ type IntradayWindowSpec = {
   /** Shapes the stored bars from `start` on into the window's candles,
    * taking a window's days of bars with `lastDays`. */
   shape: (bars: PriceBar[], lastDays: LastDays) => PriceBar[];
+  /** The fewest `core` bars a full trading day shows in the window, at the
+   * Bar Interval it is shown at: how far back its warmup bars are read from
+   * (#226, #227). */
+  coreBarsPerDay: number;
 };
 
 /** The bars (oldest first) of the latest `n` days that have any. */
@@ -587,6 +586,10 @@ function inSessions(bars: PriceBar[], sessions: Sessions): PriceBar[] {
 /** US equities' days: the latest `n` trading days with bars. */
 const lastTradingDays: LastDays = (bars, n) => tradingDays(bars).slice(-n).flat();
 
+/** Every trading day with bars: how the bars before a window's trading days
+ * are shaped into its warmup bars (#227). */
+const everyTradingDay: LastDays = (bars) => tradingDays(bars).flat();
+
 /** Crypto's days: it trades around the clock, so it has no trading days to
  * split its bars into, and keeps every bar from the window's start. */
 const aroundTheClock: LastDays = (bars) => bars;
@@ -597,13 +600,22 @@ const daysBack = (now: Date, days: number) => Math.floor((now.getTime() / 1000 -
 /** The intraday Chart Windows and the stored series each reads. 1D is the
  * latest trading day of 5m bars, 5D the latest five aggregated into 15m bars;
  * both look back far enough to find their trading days across a long weekend
- * (4 and 10 calendar days). 1M is 1h bars from one calendar month back. */
+ * (4 and 10 calendar days). 1M is 1h bars from one calendar month back.
+ * A full `core` day has 78 5m bars and 26 15m ones; for 1h, Yahoo stamps
+ * seven on the half hour from 09:30 ET, and a source on the clock hour six
+ * (10:00 to 15:00). */
 const INTRADAY_STORE_WINDOWS: Record<string, IntradayWindowSpec> = {
-  "1D": { interval: "5m", start: (now) => daysBack(now, 4), shape: (bars, lastDays) => lastDays(bars, 1) },
+  "1D": {
+    interval: "5m",
+    start: (now) => daysBack(now, 4),
+    shape: (bars, lastDays) => lastDays(bars, 1),
+    coreBarsPerDay: 78,
+  },
   "5D": {
     interval: "5m",
     start: (now) => daysBack(now, 10),
     shape: (bars, lastDays) => aggregateBars(lastDays(bars, 5), "15m"),
+    coreBarsPerDay: 26,
   },
   "1M": {
     interval: "1h",
@@ -612,6 +624,7 @@ const INTRADAY_STORE_WINDOWS: Record<string, IntradayWindowSpec> = {
       return Date.UTC(year, month - 1, day) / 1000;
     },
     shape: (bars) => bars,
+    coreBarsPerDay: 6,
   },
 };
 
@@ -620,8 +633,8 @@ export function isIntradayStoreWindow(window: ChartWindow): boolean {
 }
 
 /** Where an interval's stored series may be pruned up to: the earliest bar
- * any window that reads it may read, its warmup bars included (5D's start
- * for 5m; for 1h, 1M's warmup reach, #226). Nothing older is read. */
+ * any window that reads it may read, its warmup bars included (for 5m, 5D's
+ * warmup reach, #227; for 1h, 1M's, #226). Nothing older is read. */
 function intradayRetentionStart(interval: IntradayInterval, now: Date): number {
   return Math.min(
     ...Object.entries(INTRADAY_STORE_WINDOWS)
@@ -1139,8 +1152,11 @@ export function createPriceHistoryService(
    * first if it is stale or doesn't reach back to the window's start, then
    * read from that start, kept to the bars in `sessions` and shaped (1D's
    * last trading day, 5D's last five as 15m bars, 1M's 1h bars as stored).
-   * With `warmup` on 1M (#226), the series is fetched and read from far
-   * enough back, and cut to that many bars in `sessions` before the window. */
+   * With `warmup` (1M #226; 1D and 5D #227), the series is fetched and read
+   * from far enough back. The window is shaped from its start exactly as
+   * without warmup; the bars in `sessions` before its first bar are shaped
+   * the same way (5D's into 15m bars on the same clock quarters), and up to
+   * `warmup` of them lead it. */
   async function intradayWindowFromStore(
     symbol: string,
     window: ChartWindow,
@@ -1157,8 +1173,11 @@ export function createPriceHistoryService(
       ? await fetchIntradaySeries(symbol, store, spec.interval, from)
       : [];
     const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => {
-      const candles = spec.shape(inSessions(bars, sessions), lastTradingDays);
-      return readFrom === null ? { candles, ...freshness } : cutToWarmup({ candles, ...freshness }, start, warmup);
+      const candles = spec.shape(inSessions(bars.filter((b) => b.time >= start), sessions), lastTradingDays);
+      if (readFrom === null || candles.length === 0) return { candles, ...freshness };
+      const windowStart = candles[0].time;
+      const before = spec.shape(inSessions(bars.filter((b) => b.time < windowStart), sessions), everyTradingDay);
+      return { candles: [...before.slice(-warmup), ...candles], ...freshness, windowStart };
     };
     const stored = store.getBars(symbol, spec.interval, from, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
