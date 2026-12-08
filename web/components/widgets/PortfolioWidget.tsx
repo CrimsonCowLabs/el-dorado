@@ -79,6 +79,36 @@ type EvaluateCreditSpreadResult = {
   daysToExpiration: number;
 };
 
+/**
+ * An open Credit Spread's recommendation cell. It keys off `data` rather than `isLoading`: in
+ * TanStack Query v5 a query can be pending without fetching (paused while the browser is offline
+ * or just woke from sleep), so neither `isLoading` nor `isError` is set and there is still no data.
+ */
+export function SpreadEvaluationCell({
+  evaluation,
+}: {
+  evaluation: { data?: EvaluateCreditSpreadResult; isError: boolean; error: unknown } | undefined;
+}) {
+  if (evaluation?.isError) {
+    return (
+      <span className="down" title={(evaluation.error as Error | null)?.message}>
+        Couldn&apos;t evaluate
+      </span>
+    );
+  }
+  const data = evaluation?.data;
+  if (!data) return <span className="dim">Evaluating…</span>;
+  return (
+    <span className={recommendationClass(data.recommendation)}>
+      {recommendationLabel(data.recommendation)}
+      <span className="dim">
+        {" "}
+        ({fmt(data.pctMaxProfitCaptured * 100, 0)}% captured, {data.daysToExpiration}d)
+      </span>
+    </span>
+  );
+}
+
 const emptyForm = {
   symbol: "",
   side: "BUY",
@@ -548,23 +578,7 @@ export default function PortfolioWidget() {
                     <td className={pctClass(pnl.unrealizedPnl)}>{fmt(pnl.unrealizedPnl)}</td>
                     <td className={pctClass(p.realizedPnl)}>{fmt(p.realizedPnl)}</td>
                     <td>
-                      {!isOpenSpread ? (
-                        <span className="dim">—</span>
-                      ) : !evaluation || evaluation.isLoading ? (
-                        <span className="dim">Evaluating…</span>
-                      ) : evaluation.isError ? (
-                        <span className="down" title={(evaluation.error as Error).message}>
-                          Couldn&apos;t evaluate
-                        </span>
-                      ) : (
-                        <span className={recommendationClass(evaluation.data!.recommendation)}>
-                          {recommendationLabel(evaluation.data!.recommendation)}
-                          <span className="dim">
-                            {" "}
-                            ({fmt(evaluation.data!.pctMaxProfitCaptured * 100, 0)}% captured, {evaluation.data!.daysToExpiration}d)
-                          </span>
-                        </span>
-                      )}
+                      {!isOpenSpread ? <span className="dim">—</span> : <SpreadEvaluationCell evaluation={evaluation} />}
                     </td>
                   </tr>
                 );
