@@ -813,6 +813,38 @@ describe("orders: replacing and cancelling", () => {
     expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
   });
 
+  it.each([
+    ["Ext", "day"],
+    ["Ext Overnight", "day"],
+    ["GTC Ext", "gtc"],
+    ["GTC Ext Overnight", "gtc"],
+  ])(
+    "refuses to replace an order whose time-in-force is %s rather than narrow it to core hours, sending no replacement",
+    async (tif, shownAs) => {
+      const { broker, fetch } = plugin({
+        [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+        [`GET ${ORDERS}/771043`]: () => json(200, { data: { ...original(), "time-in-force": tif } }),
+      });
+      const refusal = broker.replaceOrder(ACCOUNT, "771043", replacement({ timeInForce: shownAs }));
+      await expect(refusal).rejects.toThrow(`time-in-force is "${tif}"`);
+      await expect(refusal).rejects.toThrow(/change it in tastytrade/);
+      expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
+    }
+  );
+
+  it.each([
+    ["Day", "day"],
+    ["GTC", "gtc"],
+  ])("still replaces an order whose time-in-force is %s", async (tif, timeInForce) => {
+    const { broker, fetch } = plugin({
+      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      [`GET ${ORDERS}/771043`]: () => json(200, { data: { ...original(), "time-in-force": tif } }),
+      [`PUT ${ORDERS}/771043`]: () => json(200, { data: { ...original(), id: "771044", "external-identifier": "coid-2", "time-in-force": tif } }),
+    });
+    expect(await broker.replaceOrder(ACCOUNT, "771043", replacement({ timeInForce }))).toMatchObject({ id: "771044" });
+    expect(sentBody(fetch, "PUT", `${ORDERS}/771043`)["time-in-force"]).toBe(tif);
+  });
+
   it("cancels a working order and answers it as tastytrade has it then", async () => {
     const { broker, fetch } = plugin({
       [`DELETE ${ORDERS}/771043`]: () => json(200, { data: order({ status: "Cancel Requested", cancellable: false }) }),

@@ -16,6 +16,7 @@
 import { parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
 import {
   WORKING_STATUSES,
+  extendedHoursTimeInForce,
   needsPositions,
   orderProblem,
   sameLegs,
@@ -406,6 +407,12 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
         const existing = await findOrder(id, order.clientOrderId);
         if (existing) return brokerOrder(existing);
         const original = await reading;
+        const extended = extendedHoursTimeInForce(original);
+        if (extended) {
+          throw new Error(
+            `This order's tastytrade time-in-force is "${extended}" (extended hours), and replacing it here would narrow it to core hours; change it in tastytrade instead.`
+          );
+        }
         if (!sameLegs(original, order)) {
           throw new Error(
             "tastytrade replaces only an order's price, type and time-in-force: its Legs and quantities must stay as they are; cancel it and place a new order instead."

@@ -3,7 +3,8 @@
 // order JSON (#207). Pure mapping, no I/O.
 //
 // Facts relied on (docs/research/tastytrade-api.md, "Orders"):
-// - An order is `order-type` (Market, Limit, Stop, Stop Limit), `time-in-force` (Day, GTC),
+// - An order is `order-type` (Market, Limit, Stop, Stop Limit), `time-in-force` (Day, GTC; one
+//   placed elsewhere may also be IOC, GTD, or extended-hours Ext, Ext Overnight, GTC Ext, GTC Ext Overnight),
 //   `price` with `price-effect` (Debit or Credit) for Limit and Stop Limit, `stop-trigger` for
 //   Stop and Stop Limit, `external-identifier`, and `legs`, each `instrument-type` (Equity,
 //   Equity Option), `symbol`, `quantity` and `action` (Buy to Open, Sell to Open, Buy to Close,
@@ -193,6 +194,20 @@ export function sameLegs(raw, order) {
   );
   const ours = order.legs.map((l) => key(legSymbol(l), l.side, l.quantity));
   return theirs.length === ours.length && [...theirs].sort().join("\n") === [...ours].sort().join("\n");
+}
+
+/**
+ * Order `raw`'s tastytrade time-in-force if it is an extended-hours one (`Ext`, `Ext Overnight`,
+ * `GTC Ext`, `GTC Ext Overnight`), else null. The contract has no extended-hours time-in-force
+ * yet (#210), so such an order is shown as `day` or `gtc`, and a replacement built from that
+ * would quietly narrow it to core hours. Shares its prefixes with `fromTimeInForce`; #210
+ * changes both.
+ * @param {any} raw
+ * @returns {string | null}
+ */
+export function extendedHoursTimeInForce(raw) {
+  const tif = raw?.["time-in-force"];
+  return typeof tif === "string" && (tif.startsWith("Ext") || tif.startsWith("GTC Ext")) ? tif : null;
 }
 
 /**
