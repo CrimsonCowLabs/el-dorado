@@ -15,6 +15,8 @@ import {
   aggregateBars,
   isDailyRange,
   isIntradayRange,
+  MAX_WARMUP_BARS,
+  sliceWithWarmup,
 } from "./priceHistory.js";
 import type { PriceBarSource } from "./plugins/marketDataSources.js";
 import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
@@ -193,6 +195,8 @@ describe("price-history service: failures and caching", () => {
 // ---- daily windows served from the Price Bar store (issue #158) ----
 
 const DAY = 86_400;
+/** How far back a first fetch of the daily series reaches: 1Y plus 200 trading days, with margin (#224). */
+const FULL_FETCH_DAYS = 664;
 const NOW = new Date("2026-12-03T15:00:00Z"); // a Thursday, 10:00 ET
 const utc = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
 const isoDay = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
@@ -252,8 +256,8 @@ describe("price-history service: daily windows from the Price Bar store", () => 
     const oneYear = await svc.getHistory("ONEFETCH", "1Y");
 
     expect(calls).toEqual(["nasdaq"]);
-    // Nothing stored yet: a full fetch, 400 days back.
-    expect(s.nasdaq).toHaveBeenCalledWith("ONEFETCH", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
+    // Nothing stored yet: a full fetch, FULL_FETCH_DAYS back.
+    expect(s.nasdaq).toHaveBeenCalledWith("ONEFETCH", { dailyFrom: NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY });
     expect(sixMonths.length).toBeGreaterThan(100);
     expect(ytd.length).toBeGreaterThan(sixMonths.length);
     expect(oneYear.length).toBeGreaterThan(ytd.length);
@@ -559,10 +563,10 @@ describe("price-history service: incremental refresh of the stored daily series"
 
     await refresh(s, "INCOLD", NOW);
 
-    expect(s.nasdaq).toHaveBeenCalledWith("INCOLD", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
+    expect(s.nasdaq).toHaveBeenCalledWith("INCOLD", { dailyFrom: NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY });
     // The old bars leave a gap before the new ones, so the series is only
     // known complete from where this fetch started.
-    expect(store.coveredFrom("INCOLD", "1d")).toBe(NOW.getTime() / 1000 - 400 * DAY);
+    expect(store.coveredFrom("INCOLD", "1d")).toBe(NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY);
   });
 });
 
@@ -714,7 +718,7 @@ describe("price-history service: 5Y and MAX from the stored daily series", () =>
     const svc = service(s);
 
     await svc.getHistory("AGGDEEPEN", "1Y");
-    expect(s.nasdaq).toHaveBeenLastCalledWith("AGGDEEPEN", { dailyFrom: NOW.getTime() / 1000 - 400 * DAY });
+    expect(s.nasdaq).toHaveBeenLastCalledWith("AGGDEEPEN", { dailyFrom: NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY });
 
     const max = await svc.getHistory("AGGDEEPEN", "MAX");
     await svc.getHistory("AGGDEEPEN", "5Y");
@@ -1318,7 +1322,7 @@ describe("price-history service: a plugin's Price Bar source", () => {
     const bars = await svc(s, [p]).getHistory("PBFIRST", "6M");
 
     expect(calls).toEqual([]);
-    expect(p.priceBars).toHaveBeenCalledWith({ symbol: "PBFIRST", interval: "1d", from: NOW.getTime() / 1000 - 400 * DAY });
+    expect(p.priceBars).toHaveBeenCalledWith({ symbol: "PBFIRST", interval: "1d", from: NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY });
     expect(bars.length).toBeGreaterThan(100);
     expect(bars.every((b) => b.close === 7)).toBe(true);
     // Stored: a later window is sliced from the same series with no new fetch.
@@ -1643,7 +1647,140 @@ describe("price-history service: extended-hours bars (#215)", () => {
 
       await fresh(svc(sources().sources, () => NOW, [{ name: "plugin:dailydecl", priceBars, sessions: "all" }]), "EXTDAILY", "6M");
 
-      expect(asked(priceBars)).toEqual({ symbol: "EXTDAILY", interval: "1d", from: NOW.getTime() / 1000 - 400 * DAY });
+      expect(asked(priceBars)).toEqual({ symbol: "EXTDAILY", interval: "1d", from: NOW.getTime() / 1000 - FULL_FETCH_DAYS * DAY });
     });
+  });
+});
+
+// ---- warmup bars before a daily Chart Window (#224) ----
+
+describe("price-history service: warmup bars for the daily windows (#224)", () => {
+  let dir: string;
+  let store: PriceBarStore;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "ot-price-history-warmup-"));
+    store = openPriceBarStore(join(dir, "price-bars.db"));
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Nasdaq serves daily bars back to 2015, today's included. */
+  function deepSources(series = dailySeries("2015-01-01", "2026-12-03")) {
+    return sources({ nasdaq: ranged(series), appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c) });
+  }
+  const service = (s: PriceHistorySources, now: () => Date = () => NOW) =>
+    createPriceHistoryService(s, { store, now });
+
+  it.each([
+    ["6M", "2026-06-03"],
+    ["YTD", "2026-01-02"],
+    ["1Y", "2025-12-03"],
+  ])("serves %s with 200 bars before the window and marks where the window starts", async (window, first) => {
+    const svc = service(deepSources().sources);
+    const symbol = `WARM${window}`;
+
+    const plain = await svc.getHistoryWithFreshness(symbol, window);
+    const warmed = await svc.getHistoryWithFreshness(symbol, window, "core", 200);
+
+    expect(warmed.windowStart).toBe(utc(first));
+    const startIdx = warmed.candles.findIndex((c) => c.time === utc(first));
+    expect(startIdx).toBe(200);
+    // The window itself is exactly what a request without warmup serves.
+    expect(warmed.candles.slice(startIdx)).toEqual(plain.candles);
+    expect(plain.windowStart).toBeUndefined();
+  });
+
+  it("serves YTD in early January with the previous year's bars as warmup", async () => {
+    const jan5 = new Date("2027-01-05T15:00:00Z");
+    const svc = service(deepSources(dailySeries("2015-01-01", "2027-01-05", 0, ["2026-01-01", "2027-01-01"])).sources, () => jan5);
+
+    const warmed = await svc.getHistoryWithFreshness("WARMJAN", "YTD", "core", 200);
+
+    expect(isoDay(warmed.windowStart!)).toBe("2027-01-04");
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(200);
+  });
+
+  it("serves fewer warmup bars, without an error, when the symbol has less history", async () => {
+    const svc = service(deepSources(dailySeries("2026-03-02", "2026-12-03")).sources);
+
+    const warmed = await svc.getHistoryWithFreshness("WARMSHORT", "6M", "core", 200);
+
+    expect(warmed.windowStart).toBe(utc("2026-06-03"));
+    expect(isoDay(warmed.candles[0].time)).toBe("2026-03-02");
+    expect(warmed.candles.findIndex((c) => c.time === utc("2026-06-03"))).toBeLessThan(200);
+  });
+
+  it("caches a warmed window apart from the plain one", async () => {
+    const svc = service(deepSources().sources);
+
+    const plain = await svc.getHistory("WARMKEY", "6M");
+    const warmed = await svc.getHistory("WARMKEY", "6M", "core", 50);
+    const plainAgain = await svc.getHistory("WARMKEY", "6M");
+
+    expect(warmed.length).toBe(plain.length + 50);
+    expect(plainAgain).toEqual(plain);
+  });
+
+  it("caps the warmup at the longest supported lookback", async () => {
+    const svc = service(deepSources().sources);
+
+    const warmed = await svc.getHistoryWithFreshness("WARMCAP", "6M", "core", 10_000);
+
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(MAX_WARMUP_BARS);
+  });
+
+  it("first fetches the daily series far enough back for 1Y plus 200 trading days", async () => {
+    const { sources: s } = deepSources();
+
+    await service(s).getHistory("WARMREACH", "1Y");
+
+    const from = (vi.mocked(s.nasdaq).mock.calls[0][1] as { dailyFrom: number }).dailyFrom;
+    expect(dailySeries(isoDay(from), "2025-12-02").length).toBeGreaterThanOrEqual(200);
+  });
+
+  it("deepens, once, a series an older and shallower first fetch stored", async () => {
+    const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
+    store.upsertBars("WARMDEEP", "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
+    store.recordFetch("WARMDEEP", "1d", NOW.getTime() - 60_000);
+    store.recordCoveredFrom("WARMDEEP", "1d", shallowFrom);
+    const { sources: s, calls } = deepSources();
+    let now = NOW;
+    const svc = service(s, () => now);
+
+    const warmed = await svc.getHistoryWithFreshness("WARMDEEP", "1Y", "core", 200);
+
+    expect(warmed.candles.findIndex((c) => c.time === warmed.windowStart)).toBe(200);
+    expect((vi.mocked(s.nasdaq).mock.calls[0][1] as { dailyFrom: number }).dailyFrom).toBeLessThan(shallowFrom);
+    // The next refresh is incremental again.
+    cacheDeletePrefix("history:WARMDEEP:");
+    now = new Date(NOW.getTime() + 21_000);
+    await svc.getHistory("WARMDEEP", "1Y", "core", 200);
+    expect(calls).toEqual(["nasdaq", "nasdaq"]);
+    expect(s.nasdaq).toHaveBeenLastCalledWith("WARMDEEP", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+  });
+
+  it("marks the first bar as the window's start on a window it has no warmup for", async () => {
+    const { sources: s } = sources({ binance: async () => [bar(3), bar(4)] });
+
+    const warmed = await service(s).getHistoryWithFreshness("ETH", "6M", "core", 200);
+
+    expect(warmed.candles).toEqual([bar(3), bar(4)]);
+    expect(warmed.windowStart).toBe(3);
+  });
+});
+
+describe("sliceWithWarmup", () => {
+  const bars = [1, 2, 3, 4, 5].map(bar);
+
+  it("keeps up to `warmup` bars before the window and names its first bar", () => {
+    expect(sliceWithWarmup(bars, 4, 2)).toEqual({ candles: [2, 3, 4, 5].map(bar), windowStart: 4 });
+    expect(sliceWithWarmup(bars, 2, 5)).toEqual({ candles: bars, windowStart: 2 });
+    expect(sliceWithWarmup(bars, 3, 0)).toEqual({ candles: [3, 4, 5].map(bar), windowStart: 3 });
+  });
+
+  it("serves nothing when the window holds no bars", () => {
+    expect(sliceWithWarmup(bars, 6, 2)).toEqual({ candles: [], windowStart: null });
   });
 });

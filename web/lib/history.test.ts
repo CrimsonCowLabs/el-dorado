@@ -59,6 +59,40 @@ describe("fetchHistory", () => {
     ]);
   });
 
+  // #224: warmup bars come before the window, marked by X-Window-Start.
+  it("asks for warmup bars only when told to, and splits them off the window", async () => {
+    const windowStart = storedBars[30].time;
+    const fetchMock = stubFetch(200, storedBars, { "X-Window-Start": String(windowStart) });
+
+    const history = await fetchHistory("AAPL", "1Y", "core", 200);
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/history/AAPL?range=1Y&warmup=200");
+    expect(history.warmup).toEqual(storedBars.slice(0, 30));
+    expect(history.candles).toEqual(storedBars.slice(30));
+  });
+
+  it("treats every bar as the window when the window start is missing", async () => {
+    stubFetch(200, storedBars);
+
+    const history = await fetchHistory("AAPL", "1Y", "core", 200);
+
+    expect(history.warmup).toEqual([]);
+    expect(history.candles).toEqual(storedBars);
+  });
+
+  it("sends warmup alongside sessions=all, and nothing with warmup 0", async () => {
+    const fetchMock = stubFetch(200, storedBars);
+
+    await fetchHistory("AAPL", "1D", "all", 50);
+    const plain = await fetchHistory("AAPL", "6M", "core", 0);
+
+    expect(fetchMock.mock.calls.map((c: unknown[]) => c[0])).toEqual([
+      "/api/history/AAPL?range=1D&sessions=all&warmup=50",
+      "/api/history/AAPL?range=6M",
+    ]);
+    expect(plain).not.toHaveProperty("warmup");
+  });
+
   it("throws the server's error when nothing is stored", async () => {
     stubFetch(502, { error: "All data providers are temporarily unavailable. Try again shortly." });
 

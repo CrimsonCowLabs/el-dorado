@@ -8,10 +8,20 @@ import type { Candle } from "./api";
  *  - `X-Data-Stale`: "true" when they are older than the window's normal
  *    freshness, i.e. every provider failed and stored bars were served.
  */
-export type HistoryResponse = { candles: Candle[]; asOf: number | null; stale: boolean };
+export type HistoryResponse = {
+  /** The Chart Window's bars: what the chart draws. */
+  candles: Candle[];
+  asOf: number | null;
+  stale: boolean;
+  /** Only when warmup bars were asked for (#224): the bars served from before
+   * the window, for warming up the indicators. Never drawn. */
+  warmup?: Candle[];
+};
 
 export const AS_OF_HEADER = "x-data-as-of";
 export const STALE_HEADER = "x-data-stale";
+/** The time (epoch seconds) of the window's first bar, sent with warmup bars (#224). */
+export const WINDOW_START_HEADER = "x-window-start";
 
 export function readFreshness(headers: Headers): { asOf: number | null; stale: boolean } {
   const raw = headers.get(AS_OF_HEADER);
@@ -23,14 +33,32 @@ export function readFreshness(headers: Headers): { asOf: number | null; stale: b
  * server's default and so never sent, or `all` for the EXT toggle. */
 export type HistorySessions = "core" | "all";
 
-export async function fetchHistory(symbol: string, range: string, sessions: HistorySessions = "core"): Promise<HistoryResponse> {
-  const query = sessions === "all" ? `range=${range}&sessions=all` : `range=${range}`;
+/**
+ * A Chart Window's candles. With `warmup` > 0 (#224) the server also serves
+ * up to that many bars from before the window, and marks the window's first
+ * bar in `X-Window-Start`; they are split off into `warmup`. Without that
+ * header, every bar is the window's.
+ */
+export async function fetchHistory(
+  symbol: string,
+  range: string,
+  sessions: HistorySessions = "core",
+  warmup = 0
+): Promise<HistoryResponse> {
+  let query = sessions === "all" ? `range=${range}&sessions=all` : `range=${range}`;
+  if (warmup > 0) query += `&warmup=${warmup}`;
   const res = await fetch(`/api/history/${encodeURIComponent(symbol)}?${query}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error ?? `HTTP ${res.status}`);
   }
-  return { candles: await res.json(), ...readFreshness(res.headers) };
+  const served: Candle[] = await res.json();
+  const freshness = readFreshness(res.headers);
+  if (warmup <= 0) return { candles: served, ...freshness };
+  const windowStart = Number(res.headers.get(WINDOW_START_HEADER) ?? NaN);
+  const first = Number.isFinite(windowStart) ? served.findIndex((c) => c.time >= windowStart) : 0;
+  const split = first === -1 ? served.length : first;
+  return { candles: served.slice(split), warmup: served.slice(0, split), ...freshness };
 }
 
 /** The chart's "as of" label: shown only while the served bars are stale,

@@ -312,6 +312,10 @@ export const HISTORY_AS_OF_HEADER = "X-Data-As-Of";
 /** "true" when the candles are older than the window's normal freshness:
  * every provider failed and stored or last-known bars were served. */
 export const HISTORY_STALE_HEADER = "X-Data-Stale";
+/** Sent only when warmup bars were asked for (#224): the time (epoch
+ * seconds) of the first bar inside the Chart Window. The bars before it are
+ * warmup bars, for the chart's indicators only. */
+export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
@@ -322,9 +326,19 @@ marketRouter.get("/history/:symbol", async (req, res) => {
   if (sessions !== "core" && sessions !== "all") {
     return res.status(400).json({ error: 'sessions must be "core" or "all"' });
   }
+  // How many Price Bars from before the window to serve as warmup for the
+  // chart's indicators (#224). Opt-in: without it (or with 0) the response is
+  // what it was before. The service caps it at MAX_WARMUP_BARS.
+  const warmupRaw = String(req.query.warmup ?? "0");
+  if (!/^\d+$/.test(warmupRaw)) {
+    return res.status(400).json({ error: "warmup must be a whole number of bars, 0 or more" });
+  }
+  const warmup = Number(warmupRaw);
   try {
-    const { candles: data, asOf, stale } =
-      sessions === "all"
+    const { candles: data, asOf, stale, windowStart } =
+      warmup > 0
+        ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, sessions, warmup)
+        : sessions === "all"
         ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, "all")
         : await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
     if (!Array.isArray(data) || data.length === 0) throw new Error("empty history from all providers");
@@ -332,6 +346,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     // every existing caller reads (issue #162, ADR-0009).
     if (asOf !== null) res.set(HISTORY_AS_OF_HEADER, new Date(asOf).toISOString());
     res.set(HISTORY_STALE_HEADER, String(stale));
+    if (warmup > 0 && windowStart !== undefined) res.set(HISTORY_WINDOW_START_HEADER, String(windowStart));
     res.json(data);
   } catch (err) {
     fail(req, res, err);

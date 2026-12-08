@@ -95,6 +95,38 @@ describe("ChartWidget as-of label", () => {
   });
 });
 
+// #224: the daily windows ask for warmup bars; indicators use them, drawing doesn't.
+describe("ChartWidget warmup bars", () => {
+  const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
+
+  it.each([
+    ["6M", "&warmup=200"],
+    ["YTD", "&warmup=200"],
+    ["1Y", "&warmup=200"],
+    ["1D", ""],
+    ["5Y", ""],
+  ])("on %s asks /history for %s", async (range, param) => {
+    initial.range = range;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(undefined);
+
+    await queryFn()();
+
+    expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}${param}`);
+    vi.unstubAllGlobals();
+  });
+
+  // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).
+  it("computes SMA20 over the warmup bars and the window together", () => {
+    initial.range = "1Y";
+    const html = render({ candles: storedBars.slice(20), warmup: storedBars.slice(0, 20), asOf: AS_OF, stale: false });
+
+    expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
+    expect(html).not.toContain("Error:");
+  });
+});
+
 // #216: the EXT toggle on the intraday Chart Windows.
 describe("ChartWidget EXT toggle", () => {
   const extButton = /<button[^>]*>EXT<\/button>/;

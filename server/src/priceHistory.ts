@@ -133,7 +133,18 @@ export type PriceHistoryOptions = {
  * than the window's normal freshness, because a refresh failed and stored
  * (or last-known cached) bars were served instead.
  */
-export type HistoryResult = { candles: Candle[]; asOf: number | null; stale: boolean };
+export type HistoryResult = {
+  candles: Candle[];
+  asOf: number | null;
+  stale: boolean;
+  /**
+   * Only when warmup bars were asked for (#224): the time of the first bar
+   * inside the Chart Window; the candles before it are warmup bars, served
+   * so a chart's indicators are warmed up from the window's first bar. A
+   * window with no warmup support marks its own first bar.
+   */
+  windowStart?: number;
+};
 
 export type PriceHistoryService = {
   /**
@@ -143,9 +154,20 @@ export type PriceHistoryService = {
    * whether that's an error. An intraday window (1D, 5D, 1M) shows `core`
    * bars only unless `sessions` is `all` (#215); a daily window ignores it.
    */
-  getHistory(symbol: string, window: ChartWindow, sessions?: Sessions): Promise<Candle[]>;
-  /** getHistory(), plus when the candles were fetched and whether they are stale. */
-  getHistoryWithFreshness(symbol: string, window: ChartWindow, sessions?: Sessions): Promise<HistoryResult>;
+  getHistory(symbol: string, window: ChartWindow, sessions?: Sessions, warmup?: number): Promise<Candle[]>;
+  /**
+   * getHistory(), plus when the candles were fetched and whether they are
+   * stale. With `warmup` > 0 (#224), up to that many Price Bars from before
+   * the window's start (capped at MAX_WARMUP_BARS) come first, and
+   * `windowStart` marks the window's first bar. Only the daily windows (6M,
+   * YTD, 1Y) have warmup bars so far; any other window serves itself alone.
+   */
+  getHistoryWithFreshness(
+    symbol: string,
+    window: ChartWindow,
+    sessions?: Sessions,
+    warmup?: number
+  ): Promise<HistoryResult>;
   /**
    * Daily candles for `symbol` from `from` (UTC epoch seconds) through today,
    * for readers that need a date range rather than a Chart Window (earnings
@@ -153,7 +175,7 @@ export type PriceHistoryService = {
    * refreshed through the providers only when it is stale or missing, so
    * they share bars (and fetches) with the 6M/YTD/1Y chart windows; when the
    * refresh fails, the stored bars are served. The series reaches back
-   * about 400 days from its first fetch; older bars are not backfilled.
+   * FULL_SERIES_DAYS from its first fetch; older bars are not backfilled.
    * Without a store, and for crypto and VIX, this is the 1Y window.
    */
   getDailyHistory(symbol: string, from: number): Promise<Candle[]>;
@@ -309,9 +331,20 @@ const AGGREGATED_STORE_WINDOWS: Record<string, AggregateInterval> = { "5Y": "1wk
 
 const DAY_SECONDS = 86_400;
 
-/** How far back the first fetch of a symbol's daily series reaches: enough
- * for the longest daily window (1Y), with margin. Same as Nasdaq's 1Y span. */
-const FULL_SERIES_DAYS = 400;
+/** The most warmup bars a Chart Window is served before its start (#224):
+ * the longest lookback among the chart's indicators (SMA200). */
+export const MAX_WARMUP_BARS = 200;
+
+/** Calendar days that hold at least `bars` daily bars: five trading days a
+ * week, plus two weeks' margin for market holidays. */
+function dailyWarmupDays(bars: number): number {
+  return Math.ceil((bars * 7) / 5) + 14;
+}
+
+/** How far back the first fetch of a symbol's daily series reaches: the
+ * longest daily window (1Y, with a few days' margin) plus MAX_WARMUP_BARS
+ * trading days before it, so 1Y's indicators are warmed up (#224). */
+const FULL_SERIES_DAYS = 370 + dailyWarmupDays(MAX_WARMUP_BARS);
 
 /** Where a full-history backfill starts: the epoch, so each provider returns
  * everything it has (Nasdaq back to about 1990, Yahoo to the listing). */
@@ -342,6 +375,23 @@ export function isDailyStoreWindow(window: ChartWindow): boolean {
  * (6M, YTD, 1Y) or aggregated (5Y, MAX). */
 export function isStoreWindow(window: ChartWindow): boolean {
   return isDailyStoreWindow(window) || Object.hasOwn(AGGREGATED_STORE_WINDOWS, window);
+}
+
+/**
+ * Bars (oldest first) cut to a Chart Window that starts at `windowFrom`
+ * (epoch seconds), keeping up to `warmup` bars from before it (#224).
+ * `windowStart` is the time of the window's first bar; with no bars in the
+ * window, nothing is served and it is null. Any Bar Interval: read the series
+ * from far enough back, shape it (aggregate, keep its sessions), then slice.
+ */
+export function sliceWithWarmup<T extends { time: number }>(
+  bars: T[],
+  windowFrom: number,
+  warmup: number
+): { candles: T[]; windowStart: number | null } {
+  const first = bars.findIndex((b) => b.time >= windowFrom);
+  if (first === -1) return { candles: [], windowStart: null };
+  return { candles: bars.slice(Math.max(0, first - Math.max(0, warmup))), windowStart: bars[first].time };
 }
 
 /** Start (UTC midnight, epoch seconds) of the week or month a daily bar falls
@@ -762,6 +812,10 @@ export function createPriceHistoryService(
     if (backfill) return { from: FULL_HISTORY_FROM, hasStored: latest !== null, coveredFrom: FULL_HISTORY_FROM };
     if (latest === null) return { from: fullFrom, hasStored: false, coveredFrom: fullFrom };
     if (latest < fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
+    // A series first fetched when a full fetch reached less far back (before
+    // #224's warmup bars) is fetched in full once, to the current reach.
+    const covered = store.coveredFrom(symbol, "1d");
+    if (covered !== null && covered > fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
     return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), hasStored: true, coveredFrom: null };
   }
 
@@ -873,12 +927,24 @@ export function createPriceHistoryService(
    * start, sliced for 6M/YTD/1Y and aggregated for 5Y/MAX. 5Y and MAX need
    * the series complete back to their start; until the store records that
    * (coveredFrom), they backfill full history first. */
-  async function windowFromStore(symbol: string, window: ChartWindow, store: PriceBarStore): Promise<HistoryResult> {
+  async function windowFromStore(
+    symbol: string,
+    window: ChartWindow,
+    store: PriceBarStore,
+    warmup: number
+  ): Promise<HistoryResult> {
     const from = storeWindowStart(window, now());
     const aggregate = AGGREGATED_STORE_WINDOWS[window];
     const shape = (daily: PriceBar[]) => (aggregate ? aggregateBars(daily, aggregate) : daily);
     const coveredFrom = store.coveredFrom(symbol, "1d");
     const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > from);
+    if (warmup > 0 && isDailyStoreWindow(window)) {
+      // Read far enough back to hold the warmup bars, then cut to them (#224).
+      const readFrom = from - dailyWarmupDays(warmup) * DAY_SECONDS;
+      const result = await dailyFromStore(symbol, readFrom, store, backfill, shape);
+      const { candles, windowStart } = sliceWithWarmup(result.candles, from, warmup);
+      return { ...result, candles, ...(windowStart !== null && { windowStart }) };
+    }
     return dailyFromStore(symbol, from, store, backfill, shape);
   }
 
@@ -1080,15 +1146,34 @@ export function createPriceHistoryService(
   async function getHistoryWithFreshness(
     rawSymbol: string,
     window: ChartWindow,
-    sessions: Sessions = "core"
+    sessions: Sessions = "core",
+    warmupAsked = 0
   ): Promise<HistoryResult> {
     const symbol = rawSymbol.toUpperCase();
+    const warmup = Math.min(MAX_WARMUP_BARS, Math.max(0, Math.floor(warmupAsked)));
+    if (warmup > 0) {
+      const result = await loadHistory(symbol, window, sessions, warmup);
+      // A window with no warmup bars of its own is all window.
+      return result.windowStart !== undefined || result.candles.length === 0
+        ? result
+        : { ...result, windowStart: result.candles[0].time };
+    }
+    return loadHistory(symbol, window, sessions, 0);
+  }
+
+  async function loadHistory(
+    symbol: string,
+    window: ChartWindow,
+    sessions: Sessions,
+    warmup: number
+  ): Promise<HistoryResult> {
     const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
     const store = getStore();
     // Only the intraday windows have bars outside `core`. A `core` window keeps
-    // the cache key it had before #215.
+    // the cache key it had before #215, and a window without warmup the one it
+    // had before #224.
     const shown: Sessions = isIntradayStoreWindow(window) ? sessions : "core";
-    const key = `history:${symbol}:${window}${shown === "all" ? ":all" : ""}`;
+    const key = `history:${symbol}:${window}${shown === "all" ? ":all" : ""}${warmup > 0 ? `:warmup${warmup}` : ""}`;
     const value = await cached<HistoryResult | Candle[]>(key, ttl, () => {
       if (binance.CRYPTO_SYMBOLS.has(symbol)) {
         // Crypto trades around the clock: it has no Market Sessions to keep to.
@@ -1097,7 +1182,7 @@ export function createPriceHistoryService(
       if (isVix(symbol)) {
         return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window), lastTradingDays, shown));
       }
-      if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store);
+      if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store, warmup);
       if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store, shown);
       return loadedNow(
         pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window)), lastTradingDays, shown)
@@ -1124,8 +1209,8 @@ export function createPriceHistoryService(
   }
 
   return {
-    async getHistory(symbol, window, sessions) {
-      return (await getHistoryWithFreshness(symbol, window, sessions)).candles;
+    async getHistory(symbol, window, sessions, warmup) {
+      return (await getHistoryWithFreshness(symbol, window, sessions, warmup)).candles;
     },
     getHistoryWithFreshness,
     getDailyHistory,

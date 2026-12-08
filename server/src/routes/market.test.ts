@@ -463,6 +463,61 @@ describe("GET /history/:symbol sessions (#215)", () => {
   });
 });
 
+describe("GET /history/:symbol warmup (#224)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const at = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 0 });
+  const ask = async (query: Record<string, string>) => {
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "warm" }, query } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it("asks for warmup bars and marks the window's first bar in a header", async () => {
+    const candles = [at(1), at(2), at(3)];
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles, asOf: 0, stale: false, windowStart: 3 });
+
+    const res = await ask({ range: "1Y", warmup: "200" });
+
+    expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("WARM", "1Y", "core", 200);
+    expect(res.set).toHaveBeenCalledWith("X-Window-Start", "3");
+    expect(res.json).toHaveBeenCalledWith(candles);
+  });
+
+  it("serves exactly what it did before without warmup, or with warmup=0", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [at(1)], asOf: 0, stale: false });
+
+    const plain = await ask({ range: "6M" });
+    await ask({ range: "6M", warmup: "0" });
+
+    expect(vi.mocked(priceHistory.getHistoryWithFreshness).mock.calls).toEqual([
+      ["WARM", "6M"],
+      ["WARM", "6M"],
+    ]);
+    expect(plain.set).not.toHaveBeenCalledWith("X-Window-Start", expect.anything());
+  });
+
+  it("passes sessions=all along with warmup", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [at(1)], asOf: 0, stale: false, windowStart: 1 });
+
+    await ask({ range: "1D", sessions: "all", warmup: "50" });
+
+    expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("WARM", "1D", "all", 50);
+  });
+
+  it.each(["-1", "abc", "1.5"])("refuses warmup=%s", async (warmup) => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness");
+
+    const res = await ask({ range: "6M", warmup });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: "warmup must be a whole number of bars, 0 or more" });
+    expect(priceHistory.getHistoryWithFreshness).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /history/:symbol cache TTL", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -20,18 +20,17 @@ import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshne
 import { chartTimeOptions } from "../../lib/chartTime";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchHistory } from "../../lib/history";
-import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
+import { historyWarmup, INDICATORS, windowIndicators, type Indicator } from "../../lib/chartIndicators";
+import type { Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 
 const RANGES = ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"] as const;
 const CHART_TYPES = ["candles", "bars", "line", "area"] as const;
-const INDICATORS = ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP", "BOLL", "RSI", "MACD"] as const;
 
 type Range = (typeof RANGES)[number];
 type ChartType = (typeof CHART_TYPES)[number];
-type Indicator = (typeof INDICATORS)[number];
 
 const ts = (t: number) => t as UTCTimestamp;
 const toMap = (pts: Point[]) => new Map(pts.map((p) => [p.time, p.value]));
@@ -62,10 +61,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   const { data: history, error } = useQuery({
     queryKey: ["history", symbol, range, sessions],
-    queryFn: () => fetchHistory(symbol, range, sessions),
+    // The daily windows ask for warmup bars too (#224): the indicators are
+    // computed over them and the window, while only the window is drawn.
+    queryFn: () => fetchHistory(symbol, range, sessions, historyWarmup(range)),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });
+  // The window's bars: everything drawn (candles, volume, the legend) reads these.
   const candles = history?.candles;
+  const warmupBars = history?.warmup;
   // Shown while every provider is failing and stored bars are served instead
   // (issue #162); the next fresh response hides it.
   const asOf = asOfLabel(history);
@@ -120,19 +123,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Computed once per candles/active change, shared by both the chart overlays
   // below and the hover legend — avoids recomputing the same series twice.
-  const indicatorData = useMemo(() => {
-    if (!candles || candles.length === 0) return null;
-    return {
-      SMA20: active.has("SMA20") ? sma(candles, 20) : null,
-      SMA50: active.has("SMA50") ? sma(candles, 50) : null,
-      SMA200: active.has("SMA200") ? sma(candles, 200) : null,
-      EMA20: active.has("EMA20") ? ema(candles, 20) : null,
-      VWAP: active.has("VWAP") ? vwap(candles) : null,
-      RSI: active.has("RSI") ? rsi(candles) : null,
-      BOLL: active.has("BOLL") ? bollinger(candles) : null,
-      MACD: active.has("MACD") ? macd(candles) : null,
-    };
-  }, [candles, active]);
+  // Computed over the warmup bars too, but cut to the window (#224).
+  const indicatorData = useMemo(
+    () => (candles ? windowIndicators(warmupBars ?? [], candles, active) : null),
+    [candles, warmupBars, active]
+  );
 
   const indicatorMaps = useMemo(() => {
     const maps: Record<string, Map<number, number>> = {};
