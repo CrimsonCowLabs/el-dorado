@@ -25,6 +25,13 @@ export const PLUGIN_ROUTE_PREFIX = "/api/plugins";
  */
 export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", "priceBars", "optionChains"]));
 
+/**
+ * The Market Sessions a Price Bar request or a source's `priceBarSessions` can name (Plugin API
+ * 1.3.0, #215): `core` (regular hours) or `all`.
+ * @type {readonly import("./index.js").MarketDataBarSessions[]}
+ */
+export const MARKET_DATA_BAR_SESSIONS = Object.freeze(/** @type {const} */ (["core", "all"]));
+
 /** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
 export const BROKER_MAX_LEGS = 4;
 

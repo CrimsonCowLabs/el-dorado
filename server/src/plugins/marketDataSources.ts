@@ -1,6 +1,7 @@
-// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, #193; Price Bar sessions 1.3.0, #215). A plugin's server entry
+// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, #193). A plugin's server entry
 // registers one source naming the data kinds it serves; while the plugin is switched on, the
-// core asks it first for those kinds and the built-in sources are the fallback.
+// core asks it first for those kinds and the built-in sources are the fallback. A Price Bar
+// source may declare the Market Sessions its bars cover (Plugin API 1.3.0, #215).
 //
 // Quotes (#193), Price Bars and option chains (#194) are routed. A later kind adds a key to
 // MARKET_DATA_KINDS, an optional function to MarketDataSource and a `<kind>Sources()` here;
@@ -8,6 +9,7 @@
 // `plugins` config order. The order the user sets in Settings › Plugins (#195), a stored
 // Setting per kind, is read on every call and puts the sources it names first, in its order.
 import {
+  MARKET_DATA_BAR_SESSIONS,
   MARKET_DATA_KINDS,
   type MarketDataKind,
   type MarketDataBarSessions,
@@ -187,7 +189,7 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   }
   // Plugin API 1.3.0 (#215): the Market Sessions its Price Bars cover, `core` when left out.
   const sessions = fields.priceBarSessions;
-  if (sessions !== undefined && sessions !== "core" && sessions !== "all") {
+  if (sessions !== undefined && !(MARKET_DATA_BAR_SESSIONS as readonly unknown[]).includes(sessions)) {
     throw new Error(`its Market Data Source's "priceBarSessions" must be "core" or "all"`);
   }
   // A copy with each function bound to the plugin's object, so a kind added to that object

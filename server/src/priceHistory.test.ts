@@ -977,6 +977,12 @@ describe("price-history service: intraday windows from the Price Bar store", () 
         last: at("2026-12-09T00:55:00Z"),
         count: 23 * 12,
       });
+      // By default (core), it is Tuesday's regular session alone.
+      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
+        first: at("2026-12-08T14:30:00Z"),
+        last: at("2026-12-08T20:55:00Z"),
+        count: 78,
+      });
 
       // Wednesday's 1D starts at Tuesday 21:00 ET, after the pause.
       now = new Date("2026-12-09T17:00:00Z"); // Wed 12:00 ET
@@ -993,6 +999,11 @@ describe("price-history service: intraday windows from the Price Bar store", () 
         last: at("2026-12-12T00:55:00Z"),
         count: 23 * 12,
       });
+      expect(span(await fresh(service, "WEEK235", "1D"))).toEqual({
+        first: at("2026-12-11T14:30:00Z"),
+        last: at("2026-12-11T20:55:00Z"),
+        count: 78,
+      });
 
       // 5D the following Tuesday: the latest five trading days (Wed to Tue), as 15m bars.
       now = new Date("2026-12-15T17:00:00Z"); // Tue 12:00 ET
@@ -1007,6 +1018,12 @@ describe("price-history service: intraday windows from the Price Bar store", () 
       expect(gaps).toEqual(
         ["2026-12-10T02:00:00Z", "2026-12-11T02:00:00Z", "2026-12-14T02:00:00Z", "2026-12-15T02:00:00Z"].map(at)
       );
+      // By default (core), the same five trading days' regular sessions.
+      expect(span(await fresh(service, "WEEK235", "5D"))).toEqual({
+        first: at("2026-12-09T14:30:00Z"),
+        last: at("2026-12-15T16:45:00Z"),
+        count: 4 * 26 + 10,
+      });
     });
 
     it("puts Sunday 21:00-04:00 ET bars in Monday's 1D", async () => {
@@ -1018,6 +1035,12 @@ describe("price-history service: intraday windows from the Price Bar store", () 
         first: at("2026-12-14T02:00:00Z"), // Sun 21:00 ET
         last: at("2026-12-14T08:55:00Z"), // Mon 03:55 ET
         count: 7 * 12,
+      });
+      // By default (core), Monday has no bars yet: 1D is still Friday's regular session.
+      expect(span(await fresh(service, "SUNDAY", "1D"))).toEqual({
+        first: at("2026-12-11T14:30:00Z"),
+        last: at("2026-12-11T20:55:00Z"),
+        count: 78,
       });
 
       // Monday's core session joins the same trading day.
@@ -1038,6 +1061,12 @@ describe("price-history service: intraday windows from the Price Bar store", () 
 
       // Thursday from 04:00 ET: Wednesday evening's 21:00-24:00 and Thursday's 00:00-04:00 are gone.
       expect(span(bars)).toEqual({ first: at("2026-12-03T09:00:00Z"), last: at("2026-12-03T14:55:00Z"), count: 6 * 12 });
+      // By default (core), Thursday's regular session so far.
+      expect(span(await fresh(svc(s, () => now), "PRELAUNCH", "1D"))).toEqual({
+        first: at("2026-12-03T14:30:00Z"),
+        last: at("2026-12-03T14:55:00Z"),
+        count: 6,
+      });
     });
   });
 

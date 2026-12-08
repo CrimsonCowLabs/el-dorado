@@ -43,6 +43,8 @@ export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
  * that names any other kind fails its plugin. Later minor versions add kinds here.
  */
 export declare const MARKET_DATA_KINDS: readonly MarketDataKind[];
+/** The Market Sessions a Price Bar request or `priceBarSessions` can name (Plugin API 1.3.0, #215). */
+export declare const MARKET_DATA_BAR_SESSIONS: readonly MarketDataBarSessions[];
 /** The most Legs any Broker's order may have (Plugin API 1.2.0, ADR-0011). */
 export declare const BROKER_MAX_LEGS: 4;
 /** The instrument types a Broker may declare (Plugin API 1.2.0). */
