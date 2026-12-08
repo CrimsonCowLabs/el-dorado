@@ -1,4 +1,4 @@
-// Settings › Plugins' order of Market Data Sources (ADR-0011, #195), kept free of React like
+// The Plugins page's order of Market Data Sources (ADR-0011, #195), kept free of React like
 // pluginSettings.ts. Mirrors the server's GET/PUT /api/settings/plugins/market-data-sources
 // (server/src/routes/pluginSettings.ts): for each data kind some Plugin serves, its sources
 // first choice first. The saved order applies to the server's next request.
@@ -6,7 +6,7 @@
 import type { MarketDataKind } from "@openterminal/plugin-api";
 import { PLUGINS_PATH } from "./pluginSettings";
 
-/** Where Settings › Plugins reads and saves the order of Market Data Sources. */
+/** Where the Plugins page reads and saves the order of Market Data Sources. */
 export const MARKET_DATA_SOURCES_PATH = `${PLUGINS_PATH}/market-data-sources`;
 
 /** The react-query key the Settings modal caches GET MARKET_DATA_SOURCES_PATH under. */

@@ -11,10 +11,10 @@
 // serving quotes, Price Bars and option chains (ADR-0011), and Brokers (registerBroker): accounts,
 // balances, positions, orders and fills behind a broker-neutral contract (ADR-0011). It also adds
 // Trade Grants (#203): a plugin declares that it trades (declareTrading), and while the user has
-// given it a Trade Grant in Settings › Plugins it previews, places, replaces and cancels orders
+// given it a Trade Grant on the Plugins page it previews, places, replaces and cancels orders
 // through the core's order path, never by reaching a Broker itself. And it adds connection
 // checks (registerConnectionCheck, #204): a plugin that talks to an outside service says whether
-// it can reach it, and Settings › Plugins shows the answer with a Check button. A Broker's
+// it can reach it, and the Plugins page shows the answer with a Check button. A Broker's
 // positions may carry the optional `markPrice` (#206). All of these are additive.
 //
 // Plugin API 1.3.0 adds extended-hours Price Bars (#215): a Market Data Source may declare
@@ -124,7 +124,7 @@ export interface HostedApiClient {
 export interface HostedApiClientOptions {
   /**
    * A path on the hosted API, starting with "/", that answers whether the License Key covers
-   * this plugin: 2xx for yes, 401/403 for no. When a plugin declares one, Settings › Plugins
+   * this plugin: 2xx for yes, 401/403 for no. When a plugin declares one, the Plugins page
    * shows its status: active (2xx), not included in your license (401/403), unreachable (no
    * answer, a timeout or another error), rate limited (429), not checked yet, or no License Key
    * set. Every answer the hosted API gives this client updates it (an answer from the cache
@@ -142,7 +142,7 @@ export type PluginSettingOption = string | { value: string; label: string };
 
 /**
  * A Plugin Setting a server entry declares with `registerSetting` (Plugin API 1.1.0, ADR-0010).
- * Settings › Plugins draws the field itself, under the plugin's heading. Its value is stored
+ * The Plugins page draws the field itself, under the plugin's heading. Its value is stored
  * as `plugin.<id>.<key>`, and the env var `OPENTERMINAL_PLUGIN_<ID>_<KEY>` (upper-cased, other
  * characters as `_`) overrides it: env, then the stored value, then `default`.
  */
@@ -150,7 +150,7 @@ export interface PluginSettingDefinition {
   /** Lower-case letters, digits and `_`, starting with a letter. Unique within the plugin.
    * `enabled` is reserved for the plugin's on/off switch. */
   key: string;
-  /** The field's label in Settings › Plugins. */
+  /** The field's label on the Plugins page. */
   label: string;
   /** A line of help shown under the field. */
   description?: string;
@@ -172,14 +172,14 @@ export interface PluginSettingDefinition {
 /**
  * What a plugin's connection check answers (Plugin API 1.2.0, #204): whether the plugin can
  * reach the outside service it depends on with the credentials in its Settings, and one or two
- * readable sentences saying so (or why not), which Settings › Plugins shows as they are. The
+ * readable sentences saying so (or why not), which the Plugins page shows as they are. The
  * message must never contain a secret.
  */
 export type PluginConnectionCheckResult = { ok: true; message?: string } | { ok: false; message: string };
 
 /**
  * A plugin's connection check (Plugin API 1.2.0, #204), run on the API server when the user
- * clicks Check under the plugin in Settings › Plugins, whether or not the plugin is switched on
+ * clicks Check under the plugin on the Plugins page, whether or not the plugin is switched on
  * (so credentials can be checked before switching it on). A check that throws, or takes longer
  * than 15 seconds, is shown as failed.
  */
@@ -743,7 +743,7 @@ export interface ServerPluginApi {
   /**
    * Builds a `HostedApiClient` for calling this plugin's hosted API at `baseUrl` (ADR-0008,
    * #146). See `HostedApiClient` above for what it does and doesn't do. A paid plugin may
-   * pass a `statusPath` (Plugin API 1.1.0) for Settings › Plugins to show and check its
+   * pass a `statusPath` (Plugin API 1.1.0) for the Plugins page to show and check its
    * status; call it while the entry runs. A second `statusPath` fails the plugin.
    */
   hostedApiClient(baseUrl: string, options?: HostedApiClientOptions): HostedApiClient;
@@ -786,7 +786,7 @@ export interface ServerPluginApi {
   declareTrading(): PluginTradingApi;
   /**
    * Registers this plugin's connection check (Plugin API 1.2.0, #204; see `PluginConnectionCheck`).
-   * Call it while the entry runs. At most one per plugin. Settings › Plugins then shows the
+   * Call it while the entry runs. At most one per plugin. The Plugins page then shows the
    * plugin's connection (not checked yet, connected, or failed, with the check's message and when
    * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.
    */

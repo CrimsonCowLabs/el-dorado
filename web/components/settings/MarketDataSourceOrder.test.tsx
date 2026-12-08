@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import MarketDataSourceOrder from "./MarketDataSourceOrder";
 import type { MarketDataKindView, MarketDataOrderDraft } from "../../lib/marketDataSourceOrder";
 
-// The order of Market Data Sources in Settings › Plugins (ADR-0011, #195), server-rendered to
+// The order of Market Data Sources on the Plugins page (ADR-0011, #195), server-rendered to
 // static markup like the other component tests here.
 
 const source = (id: string, enabled = true) => ({ id, name: `@acme/plugin-${id}`, enabled });

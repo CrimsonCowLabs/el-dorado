@@ -17,6 +17,31 @@ describe("matchPaletteCommands", () => {
     expect(matchPaletteCommands("TA")).toEqual([]);
   });
 
+  it("finds the Plugins page, and each installed Plugin's item on it, by typing the start of Plugins (#252)", () => {
+    const plugins = [
+      { id: "example", name: "@openterminal/plugin-example" },
+      { id: "tastytrade", name: "@openterminal/plugin-tastytrade" },
+    ];
+    const found = matchPaletteCommands("plug", plugins);
+    expect(found.map((c) => c.label)).toEqual([
+      "Plugins",
+      "Plugins: @openterminal/plugin-example",
+      "Plugins: @openterminal/plugin-tastytrade",
+    ]);
+    expect(found.map((c) => c.href)).toEqual([
+      "/settings/plugins",
+      "/settings/plugins/example",
+      "/settings/plugins/tastytrade",
+    ]);
+    expect(matchPaletteCommands("plugins: @openterminal/plugin-t", plugins).map((c) => c.href)).toEqual([
+      "/settings/plugins/tastytrade",
+    ]);
+  });
+
+  it("offers the Plugins page with no Plugins installed", () => {
+    expect(matchPaletteCommands("Plugins").map((c) => c.label)).toEqual(["Plugins"]);
+  });
+
   it("stays out of the way of short ticker searches", () => {
     expect(matchPaletteCommands("SE")).toEqual([]);
     expect(matchPaletteCommands("AAPL")).toEqual([]);

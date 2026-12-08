@@ -114,7 +114,7 @@ describe("tastytrade quotes", () => {
   it("throws the stream's reason when it can't connect, so the core falls back and records it", async () => {
     const { stream, source } = setup();
     stream.state = "failed";
-    stream.error = new Error("Set the production client secret and refresh token in Settings › Plugins.");
+    stream.error = new Error("Set the production client secret and refresh token on the Plugins page.");
     const pending = source.quotes(["AAPL"]);
     const settled = expect(pending).rejects.toThrow(/client secret/);
     await vi.advanceTimersByTimeAsync(2_000);

@@ -129,7 +129,7 @@ describe("tastytrade Price Bars", () => {
   it("fails at once with the stream's reason while it can't connect", async () => {
     const { stream, source } = setup();
     stream.state = "failed";
-    stream.error = new Error("Set the production client secret and refresh token in Settings › Plugins.");
+    stream.error = new Error("Set the production client secret and refresh token on the Plugins page.");
     await expect(source.priceBars({ symbol: "AAPL", interval: "1d", from: T0 })).rejects.toThrow(/client secret/);
   });
 

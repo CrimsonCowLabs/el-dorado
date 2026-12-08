@@ -1,43 +1,20 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import ManagePluginsLink from "./ManagePluginsLink";
 import { useEffect, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
 import ChatGptSignIn from "./ChatGptSignIn";
-import MarketDataSourceOrder from "./MarketDataSourceOrder";
-import PluginSettings from "./PluginSettings";
 import SettingsFooter from "./SettingsFooter";
 import SettingsForm from "./SettingsForm";
 import TestConnection from "./TestConnection";
-import { apiGet, apiPost, apiPut } from "../../lib/api";
+import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
-import {
-  buildMarketDataOrderUpdate,
-  MARKET_DATA_SOURCES_PATH,
-  MARKET_DATA_SOURCES_QUERY_KEY,
-  moveMarketDataSource,
-  resetMarketDataOrder,
-  type MarketDataOrderDraft,
-  type MarketDataSourcesResponse,
-} from "../../lib/marketDataSourceOrder";
+import { confirmLeaving } from "../../lib/pluginsPage";
 import { useConnectionTest } from "../../lib/useConnectionTest";
-import {
-  buildPluginsUpdate,
-  hasPluginStatus,
-  pluginCheckPath,
-  PLUGIN_SETTINGS_QUERY_KEY,
-  PLUGINS_PATH,
-  type PluginSettingsDraft,
-  type PluginsDraft,
-  type PluginsResponse,
-  type PluginsUpdate,
-  type TradeGrantsDraft,
-} from "../../lib/pluginSettings";
 import {
   buildSettingsUpdate,
   editDraft,
-  LICENSE_KEY_SETTING,
-  licenseKeySetting,
   SETTINGS_QUERY_KEY,
   type SettingsDraft,
   type SettingsResponse,
@@ -50,14 +27,9 @@ import { useTerminal } from "../../store/terminal";
  * only what changed with PUT /api/settings; the server applies it on the next request, so
  * there's nothing to restart. Its sections sit one after another in the body and share the
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
- * reuses), then AdvancedSettings (the advanced tier), then PluginSettings (#176), which
- * switches Plugins on and off, and edits each Plugin's own Settings (#177), through GET/PUT
- * /api/settings/plugins with its own drafts, and gives or revokes a trading Plugin's Trade
- * Grant (#203) in the same request. The License Key shown in PluginSettings (#179) is a core
- * Setting, so it lives in the core draft and is saved with PUT /api/settings. Below the
- * Plugins is the order of Market Data Sources (#195), with its own draft, saved with PUT
- * /api/settings/plugins/market-data-sources. Save sends whichever of the updates has changes.
- * A successful save keeps the modal open, clears the drafts and confirms it in SettingsFooter
+ * reuses), then AdvancedSettings (the advanced tier). The License Key, the Plugins and the order
+ * of Market Data Sources live on the Plugins page (#252), which **Manage plugins →** opens.
+ * A successful save keeps the modal open, clears the draft and confirms it in SettingsFooter
  * until the next edit (#244).
  */
 export default function SettingsModal() {
@@ -65,10 +37,6 @@ export default function SettingsModal() {
   const setOpen = useTerminal((s) => s.setSettingsOpen);
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SettingsDraft>({});
-  const [pluginsDraft, setPluginsDraft] = useState<PluginsDraft>({});
-  const [pluginSettingsDraft, setPluginSettingsDraft] = useState<PluginSettingsDraft>({});
-  const [tradeGrantsDraft, setTradeGrantsDraft] = useState<TradeGrantsDraft>({});
-  const [marketDataDraft, setMarketDataDraft] = useState<MarketDataOrderDraft>({});
 
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -77,49 +45,9 @@ export default function SettingsModal() {
     staleTime: 0,
   });
 
-  const plugins = useQuery({
-    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
-    queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
-    enabled: open,
-    staleTime: 0,
-    // A paid Plugin's status changes as its widgets' proxied calls come back (#180), so while
-    // one is listed and the modal is open, the list is refreshed every few seconds.
-    refetchInterval: (query) => (query.state.data && hasPluginStatus(query.state.data.plugins) ? 5000 : false),
-  });
-
-  const marketData = useQuery({
-    queryKey: MARKET_DATA_SOURCES_QUERY_KEY,
-    queryFn: () => apiGet<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH),
-    enabled: open,
-    staleTime: 0,
-  });
-
-  // Check (#180): asks one Plugin's hosted API for its status again; the answer is the new list.
-  const check = useMutation({
-    mutationFn: (id: string) => apiPost<PluginsResponse>(pluginCheckPath(id), {}),
-    onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),
-  });
-
   const save = useMutation({
-    mutationFn: async (changes: {
-      settings: Record<string, string | null>;
-      plugins: PluginsUpdate;
-      marketData: MarketDataOrderDraft;
-    }) => {
-      // Up to three requests, one after the other. Each one saves all or nothing, and each response
-      // refreshes its own section, so after a failure Save retries only what is still unsaved.
-      if (Object.keys(changes.plugins).length > 0) {
-        queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, await apiPut<PluginsResponse>(PLUGINS_PATH, changes.plugins));
-      }
-      if (Object.keys(changes.settings).length > 0) {
-        queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", changes.settings));
-      }
-      if (Object.keys(changes.marketData).length > 0) {
-        queryClient.setQueryData(
-          MARKET_DATA_SOURCES_QUERY_KEY,
-          await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, changes.marketData)
-        );
-      }
+    mutationFn: async (settings: Record<string, string | null>) => {
+      queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", settings));
     },
     onSuccess: () => {
       // The TopBar's AI indicator comes from /api/status.
@@ -132,35 +60,24 @@ export default function SettingsModal() {
   // Each opening starts from what's saved, with no leftover edits, save error or test result.
   const resetSave = save.reset;
   const resetConnectionTest = connectionTest.reset;
-  const resetCheck = check.reset;
   useEffect(() => {
     if (!open) return;
     setDraft({});
-    setPluginsDraft({});
-    setPluginSettingsDraft({});
-    setTradeGrantsDraft({});
-    setMarketDataDraft({});
     resetSave();
     resetConnectionTest();
-    resetCheck();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen, resetSave, resetConnectionTest, resetCheck]);
+  }, [open, setOpen, resetSave, resetConnectionTest]);
 
   if (!open) return null;
 
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
-  const pluginsUpdate = plugins.data
-    ? buildPluginsUpdate(plugins.data.plugins, pluginsDraft, pluginSettingsDraft, tradeGrantsDraft)
-    : {};
-  const marketDataUpdate = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, marketDataDraft) : {};
-  const dirty =
-    Object.keys(update).length > 0 || Object.keys(pluginsUpdate).length > 0 || Object.keys(marketDataUpdate).length > 0;
+  const dirty = Object.keys(update).length > 0;
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
   const testWarning = connectionSaveWarning(connectionTest.result);
 
@@ -184,22 +101,11 @@ export default function SettingsModal() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!dirty) return;
-            save.mutate(
-              { settings: update, plugins: pluginsUpdate, marketData: marketDataUpdate },
-              {
-                // The modal stays open and the footer confirms the save (#244). Everything is saved, so
-                // the form shows what's stored again; a secret just saved shows as set. Passed here, not
-                // to useMutation, so a save that finishes after Settings was closed and reopened (which
-                // resets the mutation) doesn't clear the reopened form.
-                onSuccess: () => {
-                  setDraft({});
-                  setPluginsDraft({});
-                  setPluginSettingsDraft({});
-                  setTradeGrantsDraft({});
-                  setMarketDataDraft({});
-                },
-              }
-            );
+            // The modal stays open and the footer confirms the save (#244). Everything is saved, so
+            // the form shows what's stored again; a secret just saved shows as set. Passed here, not
+            // to useMutation, so a save that finishes after Settings was closed and reopened (which
+            // resets the mutation) doesn't clear the reopened form.
+            save.mutate(update, { onSuccess: () => setDraft({}) });
           }}
         >
           <div className="p-3 overflow-auto flex-1">
@@ -217,40 +123,12 @@ export default function SettingsModal() {
                 <AdvancedSettings settings={data.settings} draft={draft} onChange={onChange} />
               </>
             )}
-            {/* Loaded on its own, so it shows even if the core Settings fail to load. */}
-            {plugins.error && <div className="down mt-4">Couldn&apos;t load plugins: {(plugins.error as Error).message}</div>}
-            {plugins.data && (
-              <PluginSettings
-                plugins={plugins.data.plugins}
-                draft={pluginsDraft}
-                onToggle={(id, on) => setPluginsDraft((d) => ({ ...d, [id]: on }))}
-                settingsDraft={pluginSettingsDraft}
-                onSettingChange={(id, key, value) =>
-                  setPluginSettingsDraft((d) => ({ ...d, [id]: { ...d[id], [key]: value } }))
-                }
-                licenseKey={data ? licenseKeySetting(data.settings) : undefined}
-                licenseKeyDraft={draft[LICENSE_KEY_SETTING]}
-                onLicenseKeyChange={(value) => onChange(LICENSE_KEY_SETTING, value)}
-                onCheck={(id) => check.mutate(id)}
-                checking={check.isPending ? check.variables : null}
-                tradeGrantsDraft={tradeGrantsDraft}
-                onTradeGrantChange={(id, granted) => setTradeGrantsDraft((d) => ({ ...d, [id]: granted }))}
-              />
-            )}
-            {check.error && <div className="down mt-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
-            {marketData.error && (
-              <div className="down mt-4">
-                Couldn&apos;t load the Market Data Sources: {(marketData.error as Error).message}
-              </div>
-            )}
-            {marketData.data && (
-              <MarketDataSourceOrder
-                kinds={marketData.data.kinds}
-                draft={marketDataDraft}
-                onMove={(kind, id, delta) => setMarketDataDraft((d) => moveMarketDataSource(kind, d, id, delta))}
-                onReset={(kind) => setMarketDataDraft((d) => resetMarketDataOrder(kind, d))}
-              />
-            )}
+            <ManagePluginsLink
+              onOpen={(e) => {
+                if (!confirmLeaving(dirty, (q) => window.confirm(q))) e.preventDefault();
+                else setOpen(false);
+              }}
+            />
           </div>
           <SettingsFooter
             saveSucceeded={save.isSuccess}

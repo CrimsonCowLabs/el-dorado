@@ -221,7 +221,7 @@ export default function OpenOrdersWidget() {
         </div>
       )}
       {!target.link.brokerAvailable && (
-        <div className="down">BROKER UNAVAILABLE: its Plugin is switched off in Settings › Plugins, so this Linked Portfolio&apos;s orders can&apos;t be read or changed.</div>
+        <div className="down">BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this Linked Portfolio&apos;s orders can&apos;t be read or changed.</div>
       )}
       {listError && <div className="down">{(listError as Error).message}</div>}
 

@@ -12,7 +12,7 @@
 //     locally, to show the License Key proxy end-to-end: key attached, cached briefly,
 //     purged on 401/403, every failure classified into one reason for the widget, and a
 //     Deprecation response header surfaced as a notice. Its hosted-API client declares the
-//     statusPath "/status" (Plugin API 1.1.0, #180), so Settings › Plugins shows its status.
+//     statusPath "/status" (Plugin API 1.1.0, #180), so the Plugins page shows its status.
 //   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" in Settings ›
 //     Plugins. The tool and the route use it whenever the caller doesn't ask for a topic. It
 //     is read with getSetting on every call, so changing it applies with no restart.
@@ -86,7 +86,7 @@ export default function registerExamplePlugin(api) {
   });
 
   // The statusPath (Plugin API 1.1.0, #180) is where the hosted API answers whether the
-  // License Key covers this plugin; Settings › Plugins shows that status and offers Check.
+  // License Key covers this plugin; the Plugins page shows that status and offers Check.
   const hostedClient = api.hostedApiClient(HOSTED_BASE_URL, { statusPath: "/status" });
   const router = express.Router();
   router.get("/proverb", async (req, res) => {

@@ -46,7 +46,7 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
   if (offered.length === 0) {
     return (
       <div className="p-1 dim" data-testid="link-account">
-        No Broker is switched on. Switch on a Broker Plugin (such as the paper broker) in Settings › Plugins.
+        No Broker is switched on. Switch on a Broker Plugin (such as the paper broker) on the Plugins page.
       </div>
     );
   }

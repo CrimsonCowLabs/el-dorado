@@ -29,7 +29,7 @@ export default function Terminal() {
   const setDisabledPlugins = useDisabledPlugins((s) => s.setDisabled);
 
   // Which Plugins are switched off is read once per page load (ADR-0010, #176), so a change
-  // saved in Settings › Plugins reaches the workspace on the next load.
+  // saved on the Plugins page reaches the workspace on the next load.
   useEffect(() => {
     void loadDisabledPlugins(listWidgets(), apiGet<PluginsResponse>).then(setDisabledPlugins);
   }, [setDisabledPlugins]);

@@ -1,0 +1,213 @@
+"use client";
+
+import SaveForm from "./SaveForm";
+import { StatusDot } from "./PluginsList";
+import SettingField from "../settings/SettingField";
+import {
+  describePluginConnection,
+  describePluginSource,
+  describePluginStatus,
+  pluginSettingAsSettingView,
+  pluginSettingFieldMeta,
+  type PluginSettingEdit,
+  type PluginSettingView,
+  type PluginView,
+} from "../../lib/pluginSettings";
+
+type Props = {
+  plugin: PluginView;
+  /** Unsaved edits of this Plugin's own Settings (#177), by key. */
+  settingsDraft: Record<string, PluginSettingEdit>;
+  onSettingChange: (key: string, value: PluginSettingEdit) => void;
+  /** Switches the Plugin on or off at once. */
+  onSwitch: (on: boolean) => void;
+  /** Gives (after a confirmation) or revokes its Trade Grant at once (#203). */
+  onTradeGrant: (granted: boolean) => void;
+  /** Its switch or Trade Grant is being saved. */
+  switching?: boolean;
+  /** Asks a paid Plugin's hosted API for its status again (#180), and runs its connection check (#204). */
+  onCheck: () => void;
+  checking?: boolean;
+  /** Its Plugin Settings' Save. */
+  dirty: boolean;
+  saving: boolean;
+  saveSucceeded: boolean;
+  saveError: Error | null;
+  onSave: () => void;
+};
+
+/**
+ * One Plugin on the Plugins page (#252; formerly Settings › Plugins, ADR-0010, #176). Its header
+ * has the Plugin's on/off switch, which applies at once like the one in the list. A trading
+ * Plugin (Plugin API 1.2.0, ADR-0011, #203) shows a Trade Grant switch, off until the user turns
+ * it on and separate from the Plugin's own switch; granting asks first, then applies at once.
+ * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
+ * still overrides it.
+ *
+ * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) shows its status as its
+ * hosted API last answered, and a Plugin that registered a connection check (Plugin API 1.2.0,
+ * #204) shows its last answer in the check's own words; Check asks again, switched on or not.
+ *
+ * Below are the Settings the Plugin declared (Plugin API 1.1.0, #177), drawn from their declared
+ * type (a Plugin can't supply its own settings UI), with their own Save.
+ */
+export default function PluginPane({
+  plugin,
+  settingsDraft,
+  onSettingChange,
+  onSwitch,
+  onTradeGrant,
+  switching = false,
+  onCheck,
+  checking = false,
+  dirty,
+  saving,
+  saveSucceeded,
+  saveError,
+  onSave,
+}: Props) {
+  const headingId = `plugin-${plugin.id}-heading`;
+  return (
+    <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id={headingId} className="amber flex items-center gap-2 text-[13px]">
+          <StatusDot plugin={plugin} />
+          {plugin.name}
+        </h2>
+        <label htmlFor={`plugin-${plugin.id}-enabled`} className="flex items-center gap-1">
+          <input
+            id={`plugin-${plugin.id}-enabled`}
+            type="checkbox"
+            checked={plugin.enabled}
+            disabled={!plugin.editable || switching}
+            onChange={(e) => onSwitch(e.target.checked)}
+          />
+          On
+        </label>
+      </div>
+      <div className="dim text-[10px]">
+        {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
+        you go back to the workspace.
+      </div>
+      {plugin.tradeGrant !== undefined && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`plugin-${plugin.id}-trade-grant`} className="flex items-center gap-1">
+            <input
+              id={`plugin-${plugin.id}-trade-grant`}
+              type="checkbox"
+              checked={plugin.tradeGrant}
+              disabled={switching}
+              onChange={(e) => onTradeGrant(e.target.checked)}
+            />
+            Trade Grant
+          </label>
+          <span className="dim">
+            This plugin trades. With a Trade Grant it can place, replace and cancel orders in your Linked Portfolios,
+            through the same checks as your own orders; each is in the Audit Log under its id. The Trading Switch still
+            stops every order.
+          </span>
+        </div>
+      )}
+      {plugin.status && (
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            <span className="dim">Status: </span>
+            {describePluginStatus(plugin.status)}
+          </span>
+          <CheckButton checking={checking} onClick={onCheck} />
+        </div>
+      )}
+      {plugin.connection && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span>
+              <span className="dim">Connection: </span>
+              <span className={plugin.connection.state === "failed" ? "down" : undefined}>
+                {describePluginConnection(plugin.connection)}
+              </span>
+            </span>
+            {!plugin.status && <CheckButton checking={checking} onClick={onCheck} />}
+          </div>
+          {plugin.connection.state !== "not-checked" && (
+            <span className="dim" title={`Checked ${new Date(plugin.connection.checkedAt).toLocaleString()}`}>
+              {plugin.connection.message}
+            </span>
+          )}
+        </div>
+      )}
+      {plugin.settings.length > 0 && (
+        <SaveForm
+          label={`${plugin.name} settings`}
+          dirty={dirty}
+          saving={saving}
+          saveSucceeded={saveSucceeded}
+          saveError={saveError}
+          onSave={onSave}
+        >
+          <div className="flex flex-col gap-3" aria-labelledby={headingId} role="group">
+            {plugin.settings.map((setting) => (
+              <PluginSettingField
+                key={setting.key}
+                pluginId={plugin.id}
+                setting={setting}
+                edit={settingsDraft[setting.key]}
+                onChange={(value) => onSettingChange(setting.key, value)}
+              />
+            ))}
+          </div>
+        </SaveForm>
+      )}
+    </section>
+  );
+}
+
+/** Check (#180, #204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
+function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="term-btn" disabled={checking} onClick={onClick}>
+      {checking ? "Checking…" : "Check"}
+    </button>
+  );
+}
+
+type FieldProps = {
+  pluginId: string;
+  setting: PluginSettingView;
+  edit: PluginSettingEdit;
+  onChange: (value: PluginSettingEdit) => void;
+};
+
+/** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
+function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
+  const view = pluginSettingAsSettingView(pluginId, setting);
+  const meta = pluginSettingFieldMeta(setting);
+  if (setting.type !== "boolean") {
+    return (
+      <SettingField
+        setting={view}
+        meta={meta}
+        draft={typeof edit === "boolean" ? undefined : edit}
+        onChange={onChange}
+      />
+    );
+  }
+  const id = `setting-${view.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex justify-between">
+        <label htmlFor={id} className="amber flex items-center gap-1">
+          <input
+            id={id}
+            type="checkbox"
+            checked={typeof edit === "boolean" ? edit : setting.value}
+            disabled={!setting.editable}
+            onChange={(e) => onChange(e.target.checked)}
+          />
+          {meta.label}
+        </label>
+        <span className="dim">{describePluginSource(setting)}</span>
+      </div>
+      {meta.hint && <span className="dim">{meta.hint}</span>}
+    </div>
+  );
+}

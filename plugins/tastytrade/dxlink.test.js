@@ -175,7 +175,7 @@ describe("the DXLink stream", () => {
   });
 
   it("reports why it can't connect, and keeps retrying with backoff", async () => {
-    const err = Object.assign(new Error("Set the production client secret and refresh token in Settings › Plugins."), {
+    const err = Object.assign(new Error("Set the production client secret and refresh token on the Plugins page."), {
       reason: "missing-credentials",
     });
     const quoteToken = vi.fn(async () => {

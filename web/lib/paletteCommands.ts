@@ -1,22 +1,40 @@
 // Commands the Command Palette offers alongside symbol search. Each one names a store
-// action by id; CommandPalette maps the id to what it does.
+// action by id, or a page to go to by `href`; CommandPalette maps the id to what it does.
 
-export type PaletteCommandId = "settings" | "tour";
+import { pluginsPageHref } from "./pluginsPage";
 
-export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string };
+export type PaletteCommandId = "settings" | "tour" | "plugins" | `plugin:${string}`;
+
+export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string; href?: string };
 
 export const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: "settings", label: "Settings", hint: "LLM Provider, model and market-data keys" },
+  { id: "plugins", label: "Plugins", hint: "The Plugins page: switch, set up and check Plugins", href: pluginsPageHref() },
   { id: "tour", label: "Take the tour", hint: "A walk through the workspace" },
 ];
 
 /** Shorter queries are left to symbol search, so a ticker like "SE" never opens a command. */
 const MIN_QUERY_LENGTH = 3;
 
+/** One "Plugins: <name>" command per installed Plugin, opening its item on the Plugins page (#252). */
+function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): PaletteCommand[] {
+  return plugins.map((p) => ({
+    id: `plugin:${p.id}`,
+    label: `Plugins: ${p.name}`,
+    hint: "Its item on the Plugins page",
+    href: pluginsPageHref(p.id),
+  }));
+}
+
 /** The commands whose name starts with what's typed (case-insensitive). None for an empty
- * or short query, so Enter on an empty palette still does nothing. */
-export function matchPaletteCommands(query: string): PaletteCommand[] {
+ * or short query, so Enter on an empty palette still does nothing. `plugins` are the
+ * installed Plugins, in `plugins` config order; their commands follow Plugins. */
+export function matchPaletteCommands(
+  query: string,
+  plugins: ReadonlyArray<{ id: string; name: string }> = []
+): PaletteCommand[] {
   const q = query.trim().toLowerCase();
   if (q.length < MIN_QUERY_LENGTH) return [];
-  return PALETTE_COMMANDS.filter((c) => c.label.toLowerCase().startsWith(q));
+  const commands = PALETTE_COMMANDS.flatMap((c) => (c.id === "plugins" ? [c, ...pluginCommands(plugins)] : [c]));
+  return commands.filter((c) => c.label.toLowerCase().startsWith(q));
 }

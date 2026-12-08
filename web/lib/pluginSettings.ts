@@ -1,4 +1,4 @@
-// Settings › Plugins' form logic (ADR-0010, "Plugins: compiled in, switched on or off at
+// The Plugins page's form logic (ADR-0010, "Plugins: compiled in, switched on or off at
 // runtime", #176), kept free of React like settingsForm.ts. Mirrors the server's
 // GET/PUT /api/settings/plugins (server/src/routes/pluginSettings.ts). Each Plugin's own
 // Settings (Plugin API 1.1.0, #177) are drawn from what the server declares, never from the
@@ -6,7 +6,7 @@
 
 import type { SettingFieldMeta, SettingSource, SettingView } from "./settingsForm";
 
-/** Where Settings › Plugins reads and switches the installed Plugins. */
+/** Where the Plugins page reads and switches the installed Plugins. */
 export const PLUGINS_PATH = "/api/settings/plugins";
 
 /** The react-query key the Settings modal caches GET /api/settings/plugins under. */

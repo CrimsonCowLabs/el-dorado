@@ -7,7 +7,7 @@
 //   - four secret Plugin Settings: the OAuth client secret and refresh token of the user's own
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
 //     tokens minted from them, stay on the API server.
-//   - a connection check (Plugin API 1.2.0, #204), shown in Settings › Plugins.
+//   - a connection check (Plugin API 1.2.0, #204), shown on the Plugins page.
 //   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
 //     session from production, because the sandbox has no usable market data: quotes from
 //     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, #205)

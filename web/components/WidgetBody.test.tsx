@@ -59,7 +59,7 @@ describe("WidgetBody for a Plugin's widget", () => {
     const html = renderToStaticMarkup(<WidgetBody widget={widget} disabledPlugins={new Set(["probe"])} />);
     expect(html).not.toContain("plugin probe running");
     expect(html).toContain("This add-on is disabled");
-    expect(html).toContain("Settings › Plugins");
+    expect(html).toContain("the Plugins page");
     expect(widgetTitle(widget.type)).toBe("Plugin probe");
   });
 

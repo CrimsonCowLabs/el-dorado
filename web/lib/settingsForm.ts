@@ -130,7 +130,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     ],
     hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
   },
-  // Settings › Plugins (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
+  // The Plugins page (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
   OPENTERMINAL_LICENSE_KEY: {
     label: "License Key",
     hint: "One key for every paid plugin on your account; buying another plugin doesn't change it. Free features never need it.",
@@ -138,7 +138,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
 };
 
 /** The License Key (ADR-0010, "The License Key becomes a UI setting, one per account"): the
- * one core Setting in the plugins tier, shown in Settings › Plugins and saved with PUT
+ * one core Setting in the plugins tier, shown on the Plugins page and saved with PUT
  * /api/settings like the rest. There is no per-plugin key. */
 export const LICENSE_KEY_SETTING = "OPENTERMINAL_LICENSE_KEY";
 
@@ -210,7 +210,7 @@ export function editDraft(
 }
 
 /** The changes a save sends: only editable Settings shown for the chosen provider, or in
- * Settings › Advanced or the License Key in Settings › Plugins (both shown whichever provider
+ * Settings › Advanced or the License Key on the Plugins page (both shown whichever provider
  * is chosen), whose draft differs from what's stored. An edit to a field the provider hides
  * isn't saved. */
 export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {

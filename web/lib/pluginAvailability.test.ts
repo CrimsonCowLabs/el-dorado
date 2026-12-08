@@ -50,7 +50,7 @@ describe("loadDisabledPlugins", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("reads which plugins are switched off from Settings › Plugins' API", async () => {
+  it("reads which plugins are switched off from the Plugins page's API", async () => {
     const get = vi.fn().mockResolvedValue({
       plugins: [
         { id: "example", name: "e", enabled: false, source: "stored", editable: true, settings: [] },

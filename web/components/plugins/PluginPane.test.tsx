@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import PluginPane from "./PluginPane";
+import type { PluginSettingEdit, PluginSettingView, PluginView } from "../../lib/pluginSettings";
+
+// One Plugin on the Plugins page (#252; formerly Settings › Plugins, ADR-0010, #176),
+// server-rendered to static markup like the other component tests here.
+
+const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
+  id,
+  name: `@acme/plugin-${id}`,
+  enabled,
+  source,
+  editable: source !== "env",
+  settings: [],
+});
+
+const render = (
+  p: PluginView,
+  state: { settingsDraft?: Record<string, PluginSettingEdit>; checking?: boolean; switching?: boolean } & Partial<{
+    dirty: boolean;
+    saveSucceeded: boolean;
+    saveError: Error | null;
+  }> = {}
+) =>
+  renderToStaticMarkup(
+    <PluginPane
+      plugin={p}
+      settingsDraft={state.settingsDraft ?? {}}
+      onSettingChange={() => {}}
+      onSwitch={() => {}}
+      onTradeGrant={() => {}}
+      switching={state.switching}
+      onCheck={() => {}}
+      checking={state.checking}
+      dirty={state.dirty ?? false}
+      saving={false}
+      saveSucceeded={state.saveSucceeded ?? false}
+      saveError={state.saveError ?? null}
+      onSave={() => {}}
+    />
+  );
+
+const base = { description: "", source: "default" as const, editable: true };
+const TOPIC: PluginSettingView = {
+  ...base,
+  key: "topic",
+  label: "Proverb topic",
+  description: "What the proverbs are about.",
+  type: "select",
+  options: [{ value: "any", label: "Any topic" }, { value: "risk", label: "Risk" }],
+  value: "any",
+};
+const TOKEN: PluginSettingView = { ...base, key: "token", label: "Service token", type: "secret", set: true, last4: "9876", source: "stored" };
+const LOUD: PluginSettingView = { ...base, key: "loud", label: "Shout it", type: "boolean", value: true };
+const NAME: PluginSettingView = { ...base, key: "name", label: "Your name", type: "text", value: "Ada", source: "env", editable: false };
+
+function input(html: string, id: string): string {
+  const match = html.match(new RegExp(`<input[^>]*id="${id.replace(/\./g, "\\.")}"[^>]*>`));
+  if (!match) throw new Error(`no input ${id}`);
+  return match[0];
+}
+const toggle = (html: string, id: string) => input(html, `plugin-${id}-enabled`);
+const grant = (html: string, id: string) => input(html, `plugin-${id}-trade-grant`);
+
+describe("PluginPane", () => {
+  it("heads the pane with the Plugin's name and its on/off switch, showing whether it's on", () => {
+    expect(render(plugin("example", true))).toContain("@acme/plugin-example");
+    expect(toggle(render(plugin("example", true)), "example")).toContain("checked");
+    expect(toggle(render(plugin("off", false, "stored")), "off")).not.toContain("checked");
+    expect(render(plugin("off", false, "stored"))).toContain("saved");
+  });
+
+  it("disables the switch while it is being saved", () => {
+    expect(toggle(render(plugin("example", true), { switching: true }), "example")).toContain("disabled");
+  });
+
+  it("shows one switched by environment as such, and won't let it be switched", () => {
+    const html = render(plugin("example", true, "env"));
+    expect(toggle(html, "example")).toContain("disabled");
+    expect(html).toContain("set by environment");
+  });
+
+  it("says when switching reaches the workspace", () => {
+    expect(render(plugin("example", true))).toMatch(/widgets when you go back to the workspace/);
+  });
+
+  it("draws the Plugin's declared Settings (#177) with their own Save", () => {
+    const html = render({ ...plugin("example", true), settings: [TOPIC, TOKEN, LOUD] });
+    expect(html).toContain("Proverb topic");
+    expect(html).toContain("What the proverbs are about.");
+    expect(html).toMatch(/<select[^>]*id="setting-plugin\.example\.topic"/);
+    expect(html).toContain("Any topic");
+    expect(input(html, "setting-plugin.example.token")).toContain('type="password"');
+    expect(html).toContain("saved · ••••9876");
+    expect(input(html, "setting-plugin.example.loud")).toContain("checked");
+    expect(html).toContain("Shout it");
+    expect(html).toMatch(/<form aria-label="@acme\/plugin-example settings"/);
+    expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);
+  });
+
+  it("offers no Save for a Plugin without Settings", () => {
+    expect(render(plugin("example", true))).not.toContain(">Save<");
+  });
+
+  it("shows a Setting set by environment as such, and won't let it be edited", () => {
+    const html = render({ ...plugin("example", true), settings: [NAME] });
+    expect(input(html, "setting-plugin.example.name")).toContain("disabled");
+    expect(html).toContain("set by environment");
+    expect(html).toContain("Ada");
+  });
+
+  it("shows unsaved Setting edits from the draft, never a secret's saved value, and enables Save", () => {
+    const html = render(
+      { ...plugin("example", true), settings: [TOPIC, TOKEN, LOUD] },
+      { settingsDraft: { topic: "risk", loud: false }, dirty: true }
+    );
+    expect(html).toMatch(/<option value="risk" selected/);
+    expect(input(html, "setting-plugin.example.loud")).not.toContain("checked");
+    expect(html).not.toMatch(/value="[^"]*9876/);
+    expect(html).toMatch(/<button type="submit"[^>]*>Save<\/button>/);
+    expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
+  });
+
+  it("confirms a saved Plugin Setting the way the Settings modal does (#244)", () => {
+    const html = render({ ...plugin("example", true), settings: [TOPIC] }, { saveSucceeded: true });
+    expect(html).toContain("✓ Settings saved");
+  });
+});
+
+describe("PluginPane: a paid plugin's status (#180)", () => {
+  const paid = (status: NonNullable<PluginView["status"]>): PluginView => ({ ...plugin("paid", true), status });
+
+  it("shows what the hosted API last said, in words", () => {
+    expect(render(paid("active"))).toMatch(/Status:.*active/);
+    expect(render(paid("not-included"))).toContain("not included in your license");
+    expect(render(paid("unreachable"))).toContain("unreachable");
+    expect(render(paid("not-checked"))).toContain("not checked yet");
+    expect(render(paid("missing-key"))).toContain("no License Key set");
+  });
+
+  it("offers a Check button that doesn't submit a form", () => {
+    expect(render(paid("not-checked"))).toMatch(/<button type="button"[^>]*>Check<\/button>/);
+  });
+
+  it("shows the Check under way, and disables it, while it runs", () => {
+    expect(render(paid("not-checked"), { checking: true })).toMatch(
+      /<button type="button"[^>]*disabled=""[^>]*>Checking…<\/button>/
+    );
+  });
+
+  it("shows no status row for a plugin without a statusPath", () => {
+    const html = render(plugin("free", true));
+    expect(html).not.toContain("Status:");
+    expect(html).not.toContain("Check");
+  });
+});
+
+describe("PluginPane: a plugin's connection check (#204)", () => {
+  const broker = (connection: NonNullable<PluginView["connection"]>): PluginView => ({ ...plugin("broker", false), connection });
+  const AT = "2026-12-05T18:30:00.000Z";
+
+  it("says it hasn't been checked yet, with a Check button", () => {
+    const html = render(broker({ state: "not-checked" }));
+    expect(html).toMatch(/Connection:.*not checked yet/);
+    expect(html).toMatch(/<button type="button"[^>]*>Check<\/button>/);
+  });
+
+  it("shows the check's own words, whether it connected or not", () => {
+    const ok = render(broker({ state: "ok", message: "Production: connected, 2 accounts.", checkedAt: AT }));
+    expect(ok).toMatch(/Connection:.*connected/);
+    expect(ok).toContain("Production: connected, 2 accounts.");
+    const failed = render(
+      broker({ state: "failed", message: "tastytrade rejected the client secret or refresh token.", checkedAt: AT })
+    );
+    expect(failed).toMatch(/Connection:.*failed/);
+    expect(failed).toContain("tastytrade rejected the client secret or refresh token.");
+  });
+
+  it("shows no connection row for a plugin without a check", () => {
+    expect(render(plugin("free", true))).not.toContain("Connection:");
+  });
+});
+
+describe("PluginPane: a trading plugin's Trade Grant (#203)", () => {
+  const bot = (tradeGrant: boolean): PluginView => ({ ...plugin("bot", true), tradeGrant });
+
+  it("offers a Trade Grant, off, apart from the plugin's own switch, and says what it allows", () => {
+    const html = render(bot(false));
+    expect(grant(html, "bot")).not.toContain("checked");
+    expect(toggle(html, "bot")).toContain("checked");
+    expect(html).toContain("Trade Grant");
+    expect(html).toMatch(/place, replace and cancel orders/);
+  });
+
+  it("shows a saved grant", () => {
+    expect(grant(render(bot(true)), "bot")).toContain("checked");
+  });
+
+  it("offers none to a plugin that doesn't trade", () => {
+    expect(render(plugin("example", true))).not.toContain("Trade Grant");
+  });
+});

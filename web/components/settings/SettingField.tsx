@@ -17,7 +17,7 @@ type Props = {
  * set by environment is shown but disabled. A secret's input never holds the stored value
  * (the server never sends it): typing replaces it, and Clear removes the stored one.
  * Used by the main section, the Advanced section, and the Setup Wizard (#174). A field
- * with `choices` in SETTING_FIELDS is a select. Settings › Plugins draws a Plugin's own text,
+ * with `choices` in SETTING_FIELDS is a select. The Plugins page draws a Plugin's own text,
  * select and secret Settings with it too, passing their `meta`.
  */
 export default function SettingField({ setting, draft, onChange, meta: givenMeta }: Props) {

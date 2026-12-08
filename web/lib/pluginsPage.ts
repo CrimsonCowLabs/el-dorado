@@ -1,0 +1,134 @@
+// The Plugins page (#252), at /settings/plugins/[id]: which item a URL opens, what its list
+// shows, and what its switches send, kept free of React like pluginSettings.ts. The page
+// replaces Settings › Plugins in the Settings modal: the License Key, each Plugin's switch,
+// Trade Grant, Plugin Settings and Check, and the order of Market Data Sources.
+
+import type { PluginsUpdate, PluginView } from "./pluginSettings";
+import type { SettingView } from "./settingsForm";
+
+/** Where the Plugins page lives. */
+export const PLUGINS_PAGE_PATH = "/settings/plugins";
+
+/** The ids of the General group's items, which no Plugin id may take on this page. */
+export const LICENSE_KEY_ITEM = "license-key";
+export const MARKET_DATA_ITEM = "market-data";
+
+/** The Plugins page, or one item on it: a Plugin's id, LICENSE_KEY_ITEM or MARKET_DATA_ITEM. */
+export function pluginsPageHref(itemId?: string): string {
+  return itemId ? `${PLUGINS_PAGE_PATH}/${encodeURIComponent(itemId)}` : PLUGINS_PAGE_PATH;
+}
+
+/** The item a URL names from its segments after /settings/plugins (Next's `[[...id]]`, still
+ * encoded), or undefined for the page itself. */
+export function pluginsPageItemId(segments: string[] | undefined): string | undefined {
+  if (!segments || segments.length === 0) return undefined;
+  return segments.map(decodeSegment).join("/");
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** What the detail pane shows. `none` is the page with no item named and no Plugin installed. */
+export type PluginsPageItem =
+  | { kind: "plugin"; plugin: PluginView }
+  | { kind: "license-key" }
+  | { kind: "market-data" }
+  | { kind: "unknown"; id: string }
+  | { kind: "none" };
+
+/** Whether the License Key is listed: when a Plugin is installed (one may be paid), or a key is
+ * already set and might want clearing. Unchanged from Settings › Plugins (#179). */
+export function showsLicenseKey(plugins: PluginView[], licenseKey: SettingView | undefined): boolean {
+  return !!licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
+}
+
+export type PluginsPageList = {
+  general: Array<{ id: typeof LICENSE_KEY_ITEM | typeof MARKET_DATA_ITEM; label: string }>;
+  /** In `plugins` config order, as the server lists them. */
+  plugins: PluginView[];
+};
+
+export function pluginsPageList(plugins: PluginView[], licenseKey: SettingView | undefined): PluginsPageList {
+  const general: PluginsPageList["general"] = [];
+  if (showsLicenseKey(plugins, licenseKey)) general.push({ id: LICENSE_KEY_ITEM, label: "License Key" });
+  general.push({ id: MARKET_DATA_ITEM, label: "Market Data Sources" });
+  return { general, plugins };
+}
+
+/** The item a URL's id opens; with none, the first Plugin. */
+export function resolvePluginsPageItem(
+  id: string | undefined,
+  plugins: PluginView[],
+  licenseKey: SettingView | undefined
+): PluginsPageItem {
+  if (id === undefined) return plugins.length > 0 ? { kind: "plugin", plugin: plugins[0] } : { kind: "none" };
+  if (id === LICENSE_KEY_ITEM && showsLicenseKey(plugins, licenseKey)) return { kind: "license-key" };
+  if (id === MARKET_DATA_ITEM) return { kind: "market-data" };
+  const plugin = plugins.find((p) => p.id === id);
+  return plugin ? { kind: "plugin", plugin } : { kind: "unknown", id };
+}
+
+/** A Plugin's status dot in the list. Only states known today: "needs setup" waits for the
+ * Plugin API to say what a Plugin needs (#251). */
+export type PluginStatusDot = "off" | "not-checked" | "connected" | "failed" | "nothing-to-check";
+
+const DOT_LABELS: Record<PluginStatusDot, string> = {
+  off: "off",
+  "not-checked": "on, not checked",
+  connected: "connected",
+  failed: "failed",
+  "nothing-to-check": "on, nothing to check",
+};
+
+export function describePluginStatusDot(dot: PluginStatusDot): string {
+  return DOT_LABELS[dot];
+}
+
+/** From its switch, its connection check (#204) and its hosted-API status (#180): a failed
+ * answer from either wins, then one not given yet, then connected. */
+export function pluginStatusDot(plugin: PluginView): PluginStatusDot {
+  if (!plugin.enabled) return "off";
+  const answers: Array<"ok" | "failed" | "not-checked"> = [];
+  if (plugin.connection) answers.push(plugin.connection.state);
+  if (plugin.status) {
+    answers.push(plugin.status === "active" ? "ok" : plugin.status === "not-checked" ? "not-checked" : "failed");
+  }
+  if (answers.length === 0) return "nothing-to-check";
+  if (answers.includes("failed")) return "failed";
+  if (answers.includes("not-checked")) return "not-checked";
+  return "connected";
+}
+
+/** What a Plugin's switch sends, at once, or null when it has nothing to change. */
+export function pluginSwitchUpdate(plugin: PluginView, on: boolean): PluginsUpdate | null {
+  if (!plugin.editable || plugin.enabled === on) return null;
+  return { [plugin.id]: { enabled: on } };
+}
+
+export function tradeGrantQuestion(plugin: PluginView): string {
+  return `Allow ${plugin.name} to place, replace and cancel orders?`;
+}
+
+/** What a Trade Grant's switch sends, at once (#203). Granting asks first, and a cancelled
+ * question sends nothing; revoking never asks, since it only takes a permission away. */
+export function tradeGrantUpdate(
+  plugin: PluginView,
+  granted: boolean,
+  confirm: (question: string) => boolean
+): PluginsUpdate | null {
+  if (plugin.tradeGrant === undefined || plugin.tradeGrant === granted) return null;
+  if (granted && !confirm(tradeGrantQuestion(plugin))) return null;
+  return { [plugin.id]: { tradeGrant: granted } };
+}
+
+export const UNSAVED_EDITS_QUESTION = "You have unsaved changes. Leave without saving them?";
+
+/** Whether to go on leaving an item or the page: at once with nothing unsaved, else if the user says so. */
+export function confirmLeaving(unsaved: boolean, confirm: (question: string) => boolean): boolean {
+  return !unsaved || confirm(UNSAVED_EDITS_QUESTION);
+}

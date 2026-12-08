@@ -195,7 +195,7 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
     if (!clientSecret || !refreshToken) {
       throw new TastytradeError(
         "missing-credentials",
-        `Set the ${environment} client secret and refresh token in Settings › Plugins.`
+        `Set the ${environment} client secret and refresh token on the Plugins page.`
       );
     }
     return { clientSecret, refreshToken, key: `${clientSecret}\u0000${refreshToken}` };

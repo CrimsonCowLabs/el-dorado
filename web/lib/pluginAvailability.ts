@@ -4,7 +4,7 @@
 // compiled in, switched on or off at runtime", #176). Every listed Plugin's web entry is in
 // the build; a switched-off one's widgets leave the add-widget menu, and any already in the
 // workspace show a "this add-on is disabled" placeholder. Read once per page load, so a
-// change made in Settings › Plugins shows in the workspace on the next load.
+// change made on the Plugins page shows in the workspace on the next load.
 
 import { create } from "zustand";
 import { PLUGINS_PATH, disabledPluginIds, type PluginsResponse } from "./pluginSettings";

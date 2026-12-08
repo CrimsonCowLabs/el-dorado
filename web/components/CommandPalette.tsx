@@ -1,9 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../lib/api";
 import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
+import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../lib/pluginSettings";
 import { useTerminal } from "../store/terminal";
 
 type SearchResult = { symbol: string; name: string; exchange: string; type: string };
@@ -18,6 +20,7 @@ export default function CommandPalette() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
 
   const { data: results = [] } = useQuery({
     queryKey: ["search", query],
@@ -34,8 +37,16 @@ export default function CommandPalette() {
     }
   }, [open]);
 
+  // The installed Plugins, for a "Plugins: <name>" command each (#252). Until they load, or if
+  // they can't, the palette still offers Plugins.
+  const { data: plugins } = useQuery({
+    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
+    queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
+    enabled: open,
+  });
+
   // Commands (e.g. Settings) come first, then symbol results; one selection runs across both.
-  const commands = matchPaletteCommands(query);
+  const commands = matchPaletteCommands(query, plugins?.plugins);
   const total = commands.length + results.length;
 
   useEffect(() => setSelected(0), [results.length, commands.length]);
@@ -52,6 +63,7 @@ export default function CommandPalette() {
     setOpen(false);
     if (command.id === "settings") setSettingsOpen(true);
     if (command.id === "tour") setTourOpen(true);
+    if (command.href) router.push(command.href);
   };
 
   const pickSelected = (watch: boolean) => {
@@ -90,7 +102,7 @@ export default function CommandPalette() {
                 i === selected ? "bg-[#1f1a10] text-[var(--amber)]" : "hover:bg-[#161616]"
               }`}
             >
-              <span className="w-24 font-bold">{c.label}</span>
+              <span className="min-w-24 font-bold">{c.label}</span>
               <span className="flex-1 truncate dim">{c.hint}</span>
               <span className="dim w-16 text-right">command</span>
             </div>

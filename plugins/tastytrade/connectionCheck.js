@@ -1,6 +1,6 @@
 // @ts-check
 // The tastytrade plugin's connection check (Plugin API 1.2.0 registerConnectionCheck, #204):
-// what Settings › Plugins shows under the plugin, and what its Check button runs.
+// what the Plugins page shows under the plugin, and what its Check button runs.
 //
 // For each environment with credentials set, it mints an access token, reads the customer and
 // its accounts and, for production only (the market data always comes from there, ADR-0011),
@@ -51,7 +51,7 @@ export async function checkConnection({ production, sandbox }) {
   if (!production.configured() && !sandbox.configured()) {
     return {
       ok: false,
-      message: "Set a client secret and refresh token for production (for quotes) or the sandbox in Settings › Plugins.",
+      message: "Set a client secret and refresh token for production (for quotes) or the sandbox on the Plugins page.",
     };
   }
   const results = await Promise.all(
