@@ -188,9 +188,30 @@ describe("missingTodaysBar / marketLikelyOpenedToday", () => {
     expect(marketLikelyOpenedToday(now)).toBe(false);
     expect(missingTodaysBar(candleOn("2026-11-25T00:00:00Z"), now)).toBe(false);
   });
+
+  // Issue #214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
+  // but the trading day is still today's ET date.
+  it("is not stale at 19:30 EST when today's bar is present", () => {
+    const now = new Date("2026-12-05T00:30:00Z"); // Friday Dec 4, 19:30 EST
+    expect(missingTodaysBar(candleOn("2026-12-04T00:00:00Z"), now)).toBe(false);
+  });
+
+  it("is not stale at 20:30 EDT when today's bar is present", () => {
+    const now = new Date("2026-07-18T00:30:00Z"); // Friday Jul 17, 20:30 EDT
+    expect(missingTodaysBar(candleOn("2026-07-17T00:00:00Z"), now)).toBe(false);
+  });
 });
 
 describe("appendTodaysBar", () => {
+  const dayBar = (iso: string) => ({
+    time: Math.floor(new Date(iso).getTime() / 1000),
+    open: 1,
+    high: 2,
+    low: 0.5,
+    close: 1.5,
+    volume: 100,
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -214,6 +235,50 @@ describe("appendTodaysBar", () => {
     const patched = await appendTodaysBar("FRESHBAR", fresh, now);
 
     expect(patched).toBe(fresh);
+  });
+
+  // Issue #214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
+  // so the quote-built bar must be dated by the ET trading day instead.
+  it("appends nothing on a trading day at 19:30 EST when today's bar is present", async () => {
+    const fetchMock = mockStaleNasdaqWithQuote("2026-12-04T00:00:00Z", 150);
+    const now = new Date("2026-12-05T00:30:00Z"); // Friday Dec 4, 19:30 EST
+    const fresh = [dayBar("2026-12-03T00:00:00Z"), dayBar("2026-12-04T00:00:00Z")];
+
+    const patched = await appendTodaysBar("EVENINGFRESH", fresh, now);
+
+    expect(patched).toBe(fresh);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("stamps the bar at today's UTC midnight, not tomorrow's, at 19:30 EST", async () => {
+    mockStaleNasdaqWithQuote("2026-12-03T00:00:00Z", 150);
+    const now = new Date("2026-12-05T00:30:00Z"); // Friday Dec 4, 19:30 EST
+
+    const patched = await appendTodaysBar("EVENINGSTALEEST", [dayBar("2026-12-03T00:00:00Z")], now);
+
+    expect(patched).toHaveLength(2);
+    expect(patched[1]).toMatchObject({ time: Date.UTC(2026, 11, 4) / 1000, close: 150 });
+  });
+
+  it("stamps the bar at today's UTC midnight, not tomorrow's, at 20:30 EDT", async () => {
+    mockStaleNasdaqWithQuote("2026-07-16T00:00:00Z", 150);
+    const now = new Date("2026-07-18T00:30:00Z"); // Friday Jul 17, 20:30 EDT
+
+    const patched = await appendTodaysBar("EVENINGSTALEEDT", [dayBar("2026-07-16T00:00:00Z")], now);
+
+    expect(patched).toHaveLength(2);
+    expect(patched[1]).toMatchObject({ time: Date.UTC(2026, 6, 17) / 1000, close: 150 });
+  });
+
+  it("appends nothing on a trading day at 20:30 EDT when today's bar is present", async () => {
+    const fetchMock = mockStaleNasdaqWithQuote("2026-07-17T00:00:00Z", 150);
+    const now = new Date("2026-07-18T00:30:00Z"); // Friday Jul 17, 20:30 EDT
+    const fresh = [dayBar("2026-07-16T00:00:00Z"), dayBar("2026-07-17T00:00:00Z")];
+
+    const patched = await appendTodaysBar("EVENINGFRESHEDT", fresh, now);
+
+    expect(patched).toBe(fresh);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

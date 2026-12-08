@@ -229,14 +229,13 @@ export function yahooRange(rangeKey: string): { range: string; interval: string 
 //
 // Knows NYSE holidays through the market calendar package (ADR-0012).
 //
-// Dates are compared as UTC calendar days, not converted through ET: Nasdaq
-// (and vixHistory above) encode a daily bar's date as that day's UTC
-// midnight, so reading the UTC date back out is what actually round-trips —
-// converting through America/New_York first would shift it a day off since
-// ET is behind UTC (e.g. 2026-10-15T00:00:00Z, Nasdaq's own label for the
-// Oct 15 session, becomes Oct 14 once read in ET). `marketLikelyOpenedToday`
-// still needs a real ET wall-clock check, since that's what the trading
-// session is actually keyed to.
+// A bar's date is read as its UTC calendar day: Nasdaq (and vixHistory above)
+// encode a daily bar's date as that day's UTC midnight, so reading the UTC
+// date back out is what round-trips — converting a bar time through
+// America/New_York would shift it a day off (2026-10-15T00:00:00Z, Nasdaq's
+// label for the Oct 15 session, is Oct 14 in ET). "Today", though, is the ET
+// trading date (todaysBarTime below), not the UTC date of `now`: from 19:00
+// EST / 20:00 EDT until midnight ET the UTC date is already tomorrow (#214).
 function utcDateString(d: Date): string {
   return d.toISOString().slice(0, 10); // YYYY-MM-DD
 }
@@ -251,7 +250,7 @@ export function marketLikelyOpenedToday(now: Date): boolean {
 export function missingTodaysBar(candles: Candle[], now: Date): boolean {
   if (!marketLikelyOpenedToday(now)) return false;
   const last = candles[candles.length - 1];
-  return !last || utcDateString(new Date(last.time * 1000)) !== utcDateString(now);
+  return !last || utcDateString(new Date(last.time * 1000)) !== etClock(now).date;
 }
 
 export async function appendTodaysBar(
@@ -266,7 +265,7 @@ export async function appendTodaysBar(
     if (!cachedQuote) cacheStore(`quote:${symbol}`, q, QUOTE_TTL);
     if (q.price === null) return candles;
     const open = q.open ?? q.previousClose ?? q.price;
-    const time = Math.floor(new Date(`${utcDateString(now)}T00:00:00Z`).getTime() / 1000);
+    const time = todaysBarTime(now);
     return [
       ...candles,
       {
