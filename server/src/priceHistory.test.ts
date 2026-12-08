@@ -1137,8 +1137,8 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     store.upsertBars("INTRAPRUNE", "5m", session("5m", "2026-11-02", NOW_S - 60 * MIN));
     store.recordCoveredFrom("INTRAPRUNE", "5m", utc("2026-11-02"));
     store.recordFetch("INTRAPRUNE", "5m", NOW.getTime() - 60_000);
-    store.upsertBars("INTRAPRUNE", "1h", session("1h", "2026-10-01", NOW_S - 60 * MIN));
-    store.recordCoveredFrom("INTRAPRUNE", "1h", utc("2026-10-01"));
+    store.upsertBars("INTRAPRUNE", "1h", session("1h", "2026-08-03", NOW_S - 60 * MIN));
+    store.recordCoveredFrom("INTRAPRUNE", "1h", utc("2026-08-03"));
     store.recordFetch("INTRAPRUNE", "1h", NOW.getTime() - 60_000);
     const { sources: s } = sources({ yahoo: intradaySource() });
     const service = svc(s);
@@ -1146,13 +1146,14 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     await fresh(service, "INTRAPRUNE", "1D");
     await fresh(service, "INTRAPRUNE", "1M");
 
-    // 5m is kept back to 5D's start (10 days), 1h back to 1M's (a calendar month).
+    // 5m is kept back to 5D's start (10 days); 1h back to 1M's warmup reach (#226): a calendar
+    // month, then 34 trading days' worth of calendar days (62) for 200 core bars.
     expect(store.getBars("INTRAPRUNE", "5m", 0, NOW_S - 10 * DAY)).toEqual([]);
     expect(store.getBars("INTRAPRUNE", "5m", NOW_S - 10 * DAY, NOW_S).length).toBeGreaterThan(400);
     expect(store.coveredFrom("INTRAPRUNE", "5m")).toBe(NOW_S - 10 * DAY);
-    expect(store.getBars("INTRAPRUNE", "1h", 0, utc("2026-11-03"))).toEqual([]);
-    expect(store.getBars("INTRAPRUNE", "1h", utc("2026-11-03"), NOW_S).length).toBeGreaterThan(100);
-    expect(store.coveredFrom("INTRAPRUNE", "1h")).toBe(utc("2026-11-03"));
+    expect(store.getBars("INTRAPRUNE", "1h", 0, utc("2026-09-02"))).toEqual([]);
+    expect(store.getBars("INTRAPRUNE", "1h", utc("2026-09-02"), NOW_S).length).toBeGreaterThan(400);
+    expect(store.coveredFrom("INTRAPRUNE", "1h")).toBe(utc("2026-09-02"));
   });
 
   it("serves the stored bars, without an error, when every intraday source fails during a refresh", async () => {
@@ -1833,5 +1834,144 @@ describe("sliceWithWarmup", () => {
 
   it("serves nothing when the window holds no bars", () => {
     expect(sliceWithWarmup(bars, 6, 2)).toEqual({ candles: [], windowStart: null });
+  });
+});
+
+// ---- warmup bars before 1M's 1h window (#226) ----
+
+describe("price-history service: warmup bars for 1M (#226)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const HOLIDAYS = ["2026-09-07", "2026-11-26"]; // Labor Day, Thanksgiving
+  // 1h bars as Yahoo stamps them with includePrePost, in ET hours: early and
+  // late on the hour, core on the half hour from 09:30 (7 a day).
+  const ET_HOURS = {
+    early: [4, 5, 6, 7, 8, 9],
+    core: [9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5],
+    late: [16, 17, 18, 19],
+  };
+  type Session = keyof typeof ET_HOURS;
+  const ALL: Session[] = ["early", "core", "late"];
+
+  /** Weekday 1h bars in `sessions` from `fromDay` up to `until` (exclusive),
+   * in ET (EDT until 2026-11-01). Volume tells the sessions apart: 1 in core,
+   * 0 in early and late. */
+  function hourly(sessions: Session[], fromDay: string, until: number): Candle[] {
+    const out: Candle[] = [];
+    for (let day = utc(fromDay); day < until; day += DAY) {
+      const wd = new Date(day * 1000).getUTCDay();
+      if (wd === 0 || wd === 6 || HOLIDAYS.includes(isoDay(day))) continue;
+      const offset = day < utc("2026-11-01") ? 4 : 5;
+      for (const s of sessions) {
+        for (const h of ET_HOURS[s]) {
+          const t = day + (h + offset) * 3600;
+          if (t < until) out.push({ time: t, open: t, high: t + 1, low: t - 1, close: t, volume: s === "core" ? 1 : 0 });
+        }
+      }
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  /** A range-honouring 1h source with bars from `fromDay` on, as they exist by `clock()`. */
+  const hourlySource =
+    (sessions: Session[], fromDay = "2026-06-01", clock: () => Date = () => NOW): EquityCandleSource =>
+    async (_symbol, req) => {
+      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      return hourly(sessions, fromDay, clock().getTime() / 1000).filter(
+        (c) => c.time >= req.from && c.time < (req.to ?? Infinity)
+      );
+    };
+
+  const svc = (s: PriceHistorySources, now: () => Date = () => NOW) => createPriceHistoryService(s, { store, now });
+  const warmed = (service: ReturnType<typeof svc>, symbol: string, sessions: "core" | "all") => {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return service.getHistoryWithFreshness(symbol, "1M", sessions, 200);
+  };
+  const plain = (service: ReturnType<typeof svc>, symbol: string, sessions: "core" | "all") => {
+    cacheDeletePrefix(`history:${symbol}:`);
+    return service.getHistoryWithFreshness(symbol, "1M", sessions);
+  };
+
+  it("serves 1M with 200 core 1h bars before the window, from its first fetch", async () => {
+    const { sources: s, calls } = sources({ yahoo: hourlySource(ALL) });
+    const service = svc(s);
+
+    const result = await warmed(service, "WARM1M", "core");
+
+    expect(calls).toEqual(["yahoo"]);
+    // The window is still one calendar month: its first core bar is Tue 2026-11-03 09:30 ET.
+    expect(result.windowStart).toBe(at("2026-11-03T14:30:00Z"));
+    const startIdx = result.candles.findIndex((c) => c.time === result.windowStart);
+    expect(startIdx).toBe(200);
+    // 28 whole trading days of 7 core bars back to Thu 2026-09-24, then Wed 09-23's last four.
+    expect(result.candles[0].time).toBe(at("2026-09-23T16:30:00Z"));
+    expect(result.candles.every((b) => b.volume === 1)).toBe(true);
+    // The window itself is exactly what a request without warmup serves.
+    expect(result.candles.slice(startIdx)).toEqual((await plain(service, "WARM1M", "core")).candles);
+  });
+
+  it("counts the warmup in every session's bars with EXT on", async () => {
+    const { sources: s } = sources({ yahoo: hourlySource(ALL) });
+    const service = svc(s);
+
+    const result = await warmed(service, "WARM1MEXT", "all");
+
+    // One calendar month back is Mon 2026-11-02 19:00 ET, a late bar.
+    expect(result.windowStart).toBe(at("2026-11-03T00:00:00Z"));
+    const startIdx = result.candles.findIndex((c) => c.time === result.windowStart);
+    expect(startIdx).toBe(200);
+    // Mon 11-02's 16 bars before 19:00, ten whole days of 17, then Fri 10-16's last 14 (from 07:00 ET).
+    expect(result.candles[0].time).toBe(at("2026-10-16T11:00:00Z"));
+    expect(result.candles.slice(0, startIdx).some((b) => b.volume === 0)).toBe(true);
+    expect(result.candles.slice(startIdx)).toEqual((await plain(service, "WARM1MEXT", "all")).candles);
+  });
+
+  it("keeps the warmup bars stored through later, incremental refreshes", async () => {
+    let now = NOW;
+    const { sources: s } = sources({ yahoo: hourlySource(ALL, "2026-06-01", () => now) });
+    const service = svc(s, () => now);
+    await warmed(service, "WARM1MKEEP", "core");
+
+    now = new Date(NOW.getTime() + 21_000);
+    const core = await warmed(service, "WARM1MKEEP", "core");
+    const all = await warmed(service, "WARM1MKEEP", "all");
+
+    // The refresh asked only for the latest bars, and pruning kept the warmup.
+    expect(s.yahoo).toHaveBeenCalledTimes(2);
+    expect(s.yahoo).toHaveBeenLastCalledWith("WARM1MKEEP", { interval: "1h", from: at("2026-12-03T14:30:00Z") - 6 * 3600 });
+    expect(core.candles.findIndex((c) => c.time === core.windowStart)).toBe(200);
+    expect(all.candles.findIndex((c) => c.time === all.windowStart)).toBe(200);
+  });
+
+  it("fetches just the missing older part of a series stored before warmup bars", async () => {
+    const { sources: s } = sources({ yahoo: hourlySource(ALL) });
+    const service = svc(s);
+    await plain(service, "WARM1MDEEP", "core");
+    expect(s.yahoo).toHaveBeenLastCalledWith("WARM1MDEEP", { interval: "1h", from: utc("2026-11-03") });
+
+    const result = await warmed(service, "WARM1MDEEP", "core");
+
+    const last = vi.mocked(s.yahoo).mock.calls.at(-1)![1] as { from: number; to: number };
+    expect(last.to).toBe(utc("2026-11-03"));
+    expect(last.from).toBeLessThan(at("2026-09-23T16:30:00Z"));
+    expect(result.candles.findIndex((c) => c.time === result.windowStart)).toBe(200);
+  });
+
+  it("never fills a warmup bar with a daily one: a short intraday history serves fewer", async () => {
+    const daily = ranged(dailySeries("2015-01-01", "2026-12-03"));
+    const { sources: s, calls } = sources({ nasdaq: daily, stooq: daily, yahoo: hourlySource(ALL, "2026-10-26") });
+
+    const result = await warmed(svc(s), "WARM1MSHORT", "core");
+
+    expect(calls).toEqual(["yahoo"]);
+    expect(result.windowStart).toBe(at("2026-11-03T14:30:00Z"));
+    // Six trading days of core 1h bars (10-26 to 11-02), and nothing older.
+    expect(result.candles.findIndex((c) => c.time === result.windowStart)).toBe(42);
+    expect(result.candles[0].time).toBe(at("2026-10-26T13:30:00Z"));
   });
 });

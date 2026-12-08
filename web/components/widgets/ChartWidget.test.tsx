@@ -96,7 +96,7 @@ describe("ChartWidget as-of label", () => {
   });
 });
 
-// #224: the daily windows (and 5Y, #225) ask for warmup bars; indicators use them, drawing doesn't.
+// #224: the daily windows (and 5Y, #225, and 1M, #226) ask for warmup bars; indicators use them, drawing doesn't.
 describe("ChartWidget warmup bars", () => {
   const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
@@ -105,6 +105,7 @@ describe("ChartWidget warmup bars", () => {
     ["YTD", "&warmup=200"],
     ["1Y", "&warmup=200"],
     ["1D", ""],
+    ["1M", "&warmup=200"],
     ["5Y", "&warmup=200"],
     ["MAX", ""],
   ])("on %s asks /history for %s", async (range, param) => {
@@ -116,6 +117,18 @@ describe("ChartWidget warmup bars", () => {
     await queryFn()();
 
     expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}${param}`);
+  });
+
+  it("on 1M with EXT on asks for every session's warmup bars (#226)", async () => {
+    initial.range = "1M";
+    initial.ext = true;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(undefined);
+
+    await queryFn()();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/history/AAPL?range=1M&sessions=all&warmup=200");
   });
 
   // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).

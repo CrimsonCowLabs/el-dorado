@@ -160,8 +160,9 @@ export type PriceHistoryService = {
    * stale. With `warmup` > 0 (#224), up to that many Price Bars from before
    * the window's start (capped at MAX_WARMUP_BARS) come first, and
    * `windowStart` marks the window's first bar. The daily windows (6M, YTD,
-   * 1Y) and 5Y (weekly bars, #225) have warmup bars; MAX already holds all
-   * the history there is, and any other window serves itself alone.
+   * 1Y), 5Y (weekly bars, #225) and 1M (1h bars in `sessions`, #226) have
+   * warmup bars; MAX already holds all the history there is, and any other
+   * window serves itself alone.
    */
   getHistoryWithFreshness(
     symbol: string,
@@ -343,15 +344,25 @@ function dailyWarmupDays(bars: number): number {
   return Math.ceil((bars * 7) / 5) + 14;
 }
 
-/** Where a store-served Chart Window starting at `from` reads its daily bars
- * from to hold `warmup` bars before it, or null for a window served without
+/** The fewest `core` 1h bars a full trading day has from any intraday
+ * source: Yahoo stamps seven, on the half hour from 09:30 ET; a source on the
+ * clock hour has six (10:00 to 15:00). */
+const MIN_CORE_HOURLY_BARS_PER_DAY = 6;
+
+/** Where a store-served Chart Window starting at `from` reads its bars from
+ * to hold `warmup` bars before it, or null for a window served without
  * warmup bars. The daily windows read enough trading days (#224); 5Y reads
  * whole weeks, from the Monday `warmup` weeks before its own first Monday, so
  * its first warmup bar is a whole week too (#225). MAX already holds all the
- * history there is. */
+ * history there is. 1M (#226) reads enough trading days of 1h bars to hold
+ * `warmup` `core` bars; with EXT on, every session's bars count, so the same
+ * reach holds more than enough. */
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (isDailyStoreWindow(window)) return from - dailyWarmupDays(warmup) * DAY_SECONDS;
   if (AGGREGATED_STORE_WINDOWS[window] === "1wk") return from - warmup * WEEK_SECONDS;
+  if (window === "1M") {
+    return from - dailyWarmupDays(Math.ceil(warmup / MIN_CORE_HOURLY_BARS_PER_DAY)) * DAY_SECONDS;
+  }
   return null;
 }
 
@@ -601,13 +612,17 @@ export function isIntradayStoreWindow(window: ChartWindow): boolean {
   return Object.hasOwn(INTRADAY_STORE_WINDOWS, window);
 }
 
-/** Where an interval's stored series may be pruned up to: the earliest start
- * of any window that reads it (5D for 5m, 1M for 1h). Nothing older is read. */
+/** Where an interval's stored series may be pruned up to: the earliest bar
+ * any window that reads it may read, its warmup bars included (5D's start
+ * for 5m; for 1h, 1M's warmup reach, #226). Nothing older is read. */
 function intradayRetentionStart(interval: IntradayInterval, now: Date): number {
   return Math.min(
-    ...Object.values(INTRADAY_STORE_WINDOWS)
-      .filter((spec) => spec.interval === interval)
-      .map((spec) => spec.start(now))
+    ...Object.entries(INTRADAY_STORE_WINDOWS)
+      .filter(([, spec]) => spec.interval === interval)
+      .map(([window, spec]) => {
+        const start = spec.start(now);
+        return warmupReadFrom(window, start, MAX_WARMUP_BARS) ?? start;
+      })
   );
 }
 
@@ -1118,30 +1133,40 @@ export function createPriceHistoryService(
   /** An intraday Chart Window from its stored series: brought up to date
    * first if it is stale or doesn't reach back to the window's start, then
    * read from that start, kept to the bars in `sessions` and shaped (1D's
-   * last trading day, 5D's last five as 15m bars, 1M's 1h bars as stored). */
+   * last trading day, 5D's last five as 15m bars, 1M's 1h bars as stored).
+   * With `warmup` on 1M (#226), the series is fetched and read from far
+   * enough back, and cut to that many bars in `sessions` before the window. */
   async function intradayWindowFromStore(
     symbol: string,
     window: ChartWindow,
     store: PriceBarStore,
-    sessions: Sessions
+    sessions: Sessions,
+    warmup: number
   ): Promise<HistoryResult> {
     const spec = INTRADAY_STORE_WINDOWS[window];
     const start = spec.start(now());
+    const readFrom = warmup > 0 ? warmupReadFrom(window, start, warmup) : null;
+    const from = readFrom ?? start;
     const fetchStartedAt = now().getTime();
-    const fetched = intradayPlan(symbol, store, spec.interval, start)
-      ? await fetchIntradaySeries(symbol, store, spec.interval, start)
+    const fetched = intradayPlan(symbol, store, spec.interval, from)
+      ? await fetchIntradaySeries(symbol, store, spec.interval, from)
       : [];
-    const stored = store.getBars(symbol, spec.interval, start, OPEN_ENDED);
+    const serve = (bars: PriceBar[], freshness: { asOf: number | null; stale: boolean }): HistoryResult => {
+      const candles = spec.shape(inSessions(bars, sessions), lastTradingDays);
+      if (readFrom === null) return { candles, ...freshness };
+      const sliced = sliceWithWarmup(candles, start, warmup);
+      return { candles: sliced.candles, ...freshness, ...(sliced.windowStart !== null && { windowStart: sliced.windowStart }) };
+    };
+    const stored = store.getBars(symbol, spec.interval, from, OPEN_ENDED);
     if (stored.length > 0 || fetched.length === 0) {
       const ttl = INTRADAY_SERIES_TTL_MS[spec.interval];
-      return {
-        candles: spec.shape(inSessions(stored, sessions), lastTradingDays),
-        ...storedFreshness(store.fetchedAt(symbol, spec.interval), ttl),
-      };
+      return serve(stored, storedFreshness(store.fetchedAt(symbol, spec.interval), ttl));
     }
     // The save failed: shape what was fetched instead.
-    const inWindow = fetched.filter((b) => b.time >= start);
-    return { candles: spec.shape(inSessions(inWindow, sessions), lastTradingDays), asOf: fetchStartedAt, stale: false };
+    return serve(
+      fetched.filter((b) => b.time >= from),
+      { asOf: fetchStartedAt, stale: false }
+    );
   }
 
   /** How long a window's bars count as fresh after they were fetched: its
@@ -1198,7 +1223,7 @@ export function createPriceHistoryService(
         return loadedNow(pluginsFirst(symbol, window, () => sources.vix(symbol, window), lastTradingDays, shown));
       }
       if (store && isStoreWindow(window)) return windowFromStore(symbol, window, store, warmup);
-      if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store, shown);
+      if (store && isIntradayStoreWindow(window)) return intradayWindowFromStore(symbol, window, store, shown, warmup);
       return loadedNow(
         pluginsFirst(symbol, window, () => withFallback(equityProviders(symbol, window)), lastTradingDays, shown)
       );
