@@ -388,6 +388,15 @@ describe("order sessions", () => {
     expect(auditRows("order_place")[0].summary).toContain("BUY 10 AAPL limit 150 day early+core+late");
   });
 
+  it("passes on the Order Preview's refusal of a symbol the Broker trades only in core, and places nothing", async () => {
+    const order = withSessions(allDay, { legs: [{ instrumentType: "EQUITY", symbol: "VTI", side: "BUY", quantity: 1 }] });
+    const preview = await orders.previewOrder(registry, { portfolioId, order, cause: user }, opts());
+    expect(preview).toMatchObject({ ok: false, status: 502, reason: "broker_failed", error: expect.stringContaining("trades VTI only in core") });
+    const placed = await orders.placeOrder(registry, { portfolioId, clientOrderId: "any", order, cause: user }, opts());
+    expect(placed).toMatchObject({ ok: false, reason: "no_preview" });
+    expect(placeCalls).toBe(0);
+  });
+
   it("refuses a set the Broker didn't declare, as outside its limits", async () => {
     const result = await orders.previewOrder(registry, { portfolioId, order: withSessions(["core", "late"]), cause: user }, opts());
     expect(result).toMatchObject({ ok: false, status: 400, reason: "outside_limits", error: expect.stringContaining("core+late") });

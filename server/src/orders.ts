@@ -41,7 +41,7 @@ import { truncateSummary, writeAuditLog } from "./audit.js";
 import { getSetting, normalizeFlag } from "./config.js";
 import { db } from "./db.js";
 import { getPortfolioLink, isBrokerAvailable, withTimeout, type PortfolioLink } from "./linkedPortfolios.js";
-import { declaredSessions, sessionSet, type BrokerRegistry } from "./plugins/brokers.js";
+import { declaredSessions, canonicalSessions, type BrokerRegistry } from "./plugins/brokers.js";
 
 /** How long an Order Preview stays fresh: an order is first sent only within this of its preview. */
 export const ORDER_PREVIEW_TTL_MS = 2 * 60_000;
@@ -200,7 +200,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
   // 1.4.0 gets the order it always got. Beyond core, only a single-leg EQUITY limit order.
   let sessions: BrokerSession[] | undefined;
   if (o.sessions !== undefined && o.sessions !== null) {
-    const set = sessionSet(o.sessions);
+    const set = canonicalSessions(o.sessions);
     if (!set) return refuse(400, "invalid", `an order's sessions must be some of ${BROKER_SESSIONS.join(", ")}, without repeats`);
     if (!isCoreOnly(set)) {
       if (type !== "limit" || legs.length !== 1 || legs[0].instrumentType !== "EQUITY") {
@@ -229,7 +229,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
   if (order.sessions) {
     const declared = declaredSessions(limits);
     const wanted = JSON.stringify(order.sessions);
-    if (!declared.some((set) => JSON.stringify(sessionSet(set)) === wanted)) {
+    if (!declared.some((set) => JSON.stringify(canonicalSessions(set)) === wanted)) {
       const takes = declared.length === 1 ? "orders only in core" : `orders in ${declared.map(sessionLabel).join(", ")}`;
       return refuse(400, "outside_limits", `this Broker doesn't take orders in ${sessionLabel(order.sessions)}: it takes ${takes}`);
     }

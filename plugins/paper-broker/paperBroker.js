@@ -7,9 +7,10 @@
 //   - a limit order fills in full at its limit price, at once if the Market Session now (from
 //     @openterminal/market-calendar, ADR-0012) is one of the order's sessions (`core` when it
 //     names none, Plugin API 1.4.0, ADR-0013); otherwise it rests `open` and fills on the first
-//     `orders`, `positions` or `fills` call made during one of them. Day orders never expire;
-//   - outside `core` it takes only the symbols in PAPER_24H_SYMBOLS, refusing the rest in its
-//     Order Preview, as a real Broker refuses a symbol it doesn't trade overnight;
+//     `orders`, `positions` or `fills` call (or a replace or cancel, which then finds it filled)
+//     made during one of them. Day orders never expire;
+//   - outside `core` it takes only the symbols in PAPER_EXTENDED_HOURS_SYMBOLS, refusing the
+//     rest in its Order Preview, as a real Broker refuses a symbol it doesn't trade overnight;
 //   - a market order fills at the average price of the account's position in that instrument,
 //     and is rejected when the account doesn't hold it (there is no price to fill at);
 //   - a stop or stop-limit order stays working until it is replaced or cancelled;
@@ -29,6 +30,7 @@
 /** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
 /** @typedef {import("@openterminal/plugin-api").BrokerSession} BrokerSession */
 
+import { BROKER_SESSIONS } from "@openterminal/plugin-api";
 import { marketSession } from "@openterminal/market-calendar";
 
 /**
@@ -75,7 +77,7 @@ export const PAPER_BROKER_LIMITS = Object.freeze({
  * The symbols the paper broker trades outside `core`, a small fixed stand-in for a real Broker's
  * list (tastytrade's overnight list is S&P 500 and Nasdaq-100 names and select ETFs).
  */
-export const PAPER_24H_SYMBOLS = Object.freeze(["SPY", "QQQ", "IWM", "DIA", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"]);
+export const PAPER_EXTENDED_HOURS_SYMBOLS = Object.freeze(["SPY", "QQQ", "IWM", "DIA", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"]);
 
 /** Fees per option contract; equity trades are free. */
 export const OPTION_FEE_PER_CONTRACT = 0.65;
@@ -205,10 +207,16 @@ function orderProblem(order) {
 }
 
 /** @param {{ sessions?: readonly BrokerSession[] | null }} order @returns {readonly BrokerSession[]} */
-const sessionsOf = (order) => (order.sessions && order.sessions.length > 0 ? order.sessions : ["core"]);
+const sessionsOf = (order) => order.sessions ?? ["core"];
 
-/** @param {readonly BrokerSession[]} set */
-const setKey = (set) => [...set].sort().join("+");
+/**
+ * A set of sessions in BROKER_SESSIONS order, or null when it repeats one or names another.
+ * @param {readonly BrokerSession[]} set
+ */
+const setKey = (set) => {
+  const ordered = BROKER_SESSIONS.filter((s) => set.includes(s));
+  return ordered.length === set.length ? ordered.join("+") : null;
+};
 
 /**
  * Why the paper broker can't take `order` in the sessions it names, or null when it can.
@@ -219,12 +227,13 @@ function sessionsProblem(order) {
   const sessions = sessionsOf(order);
   if (sessions.length === 1 && sessions[0] === "core") return null;
   const declared = PAPER_BROKER_LIMITS.sessions ?? [];
-  if (!declared.some((set) => setKey(set) === setKey(sessions))) return `the paper broker doesn't take orders in ${sessions.join("+")}`;
+  const key = setKey(sessions);
+  if (key === null || !declared.some((set) => setKey(set) === key)) return `the paper broker doesn't take orders in ${sessions.join("+") || "no session"}`;
   if (order.type !== "limit" || !Array.isArray(order.legs) || order.legs.length !== 1 || order.legs[0].instrumentType !== "EQUITY") {
     return "outside core the paper broker takes only single-leg equity limit orders";
   }
   const { symbol } = order.legs[0];
-  if (!PAPER_24H_SYMBOLS.includes(symbol)) return `the paper broker trades ${symbol} only in core, not ${sessions.join("+")}`;
+  if (!PAPER_EXTENDED_HOURS_SYMBOLS.includes(symbol)) return `the paper broker trades ${symbol} only in core, not ${sessions.join("+")}`;
   return null;
 }
 
@@ -295,7 +304,10 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
    * Whether a limit order may fill now: the Market Session now is one of its sessions.
    * @param {BrokerOrder} order
    */
-  const inSession = (order) => sessionsOf(order).some((s) => s === marketSession(now()).equity);
+  const inSession = (order) => {
+    const { equity } = marketSession(now());
+    return sessionsOf(order).some((s) => s === equity);
+  };
 
   /**
    * Takes an order: rejects it, fills it at once, or leaves it working.
@@ -441,12 +453,15 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
       // A repeated Client Order ID is the same replacement, so a retried replace is harmless.
       const existing = a.orders.find((o) => o.clientOrderId === order.clientOrderId);
       if (existing) return copy(existing);
+      // An order whose session has begun has filled by now, as at a real Broker, so it can't be replaced.
+      fillResting(a);
       const old = workingOrder(a, orderId);
       old.status = "cancelled";
       return copy(take(a, order));
     },
     async cancelOrder(accountId, orderId) {
       const a = account(accountId);
+      fillResting(a);
       const order = workingOrder(a, orderId);
       order.status = "cancelled";
       return copy(order);

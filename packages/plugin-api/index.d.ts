@@ -367,7 +367,7 @@ export type BrokerTimeInForce = "day" | "gtc";
 /**
  * A Market Session an order may work in (Plugin API 1.4.0, ADR-0013): NYSE Arca's names
  * (ADR-0012), `overnight` 21:00-04:00, `early` 04:00-09:30, `core` 09:30-16:00 and `late`
- * 16:00-20:00 ET. A Broker's own hours may be narrower (tastytrade's pre-market opens at 07:00);
+ * 16:00-20:00 ET. A Broker's own hours may be narrower (tastytrade's `early` session opens at 07:00);
  * the contract doesn't carry them, and the Broker's Order Preview says what it accepts.
  */
 export type BrokerSession = "overnight" | "early" | "core" | "late";

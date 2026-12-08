@@ -327,6 +327,16 @@ describe("the paper broker", () => {
       expect((await b.balances("PAPER-MARGIN")).cash).toBe(25_000);
     });
 
+    it("fills a resting order whose session has begun before a cancel or replace can reach it", async () => {
+      const { clock, b } = clocked(AT.closed);
+      const first = await b.placeOrder("PAPER-MARGIN", order());
+      const second = await b.placeOrder("PAPER-MARGIN", order({ clientOrderId: "c-2" }));
+      clock.now = AT.core;
+      await expect(b.cancelOrder("PAPER-MARGIN", first.id)).rejects.toThrow("isn't working (it is filled)");
+      await expect(b.replaceOrder("PAPER-MARGIN", second.id, order({ clientOrderId: "c-3" }))).rejects.toThrow("isn't working (it is filled)");
+      expect((await b.balances("PAPER-MARGIN")).cash).toBe(21_000);
+    });
+
     it("refuses in its Order Preview, and rejects if sent, an order outside core for a symbol it trades only in core", async () => {
       const { b } = clocked(AT.overnight);
       const vti = order({ sessions: ALL, legs: [{ instrumentType: "EQUITY", symbol: "VTI", side: "BUY", quantity: 1 }] });
@@ -344,6 +354,8 @@ describe("the paper broker", () => {
     it("refuses a set it didn't declare, or anything but a single-leg equity limit order outside core", async () => {
       const b = broker();
       await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: ["core", "late"] }))).rejects.toThrow("doesn't take orders in core+late");
+      await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: [] }))).rejects.toThrow("doesn't take orders in no session");
+      await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: ["core", "core"] }))).rejects.toThrow("doesn't take orders in core+core");
       await expect(b.previewOrder("PAPER-MARGIN", order({ sessions: EXT, type: "market", limitPrice: null }))).rejects.toThrow("single-leg equity limit");
     });
   });

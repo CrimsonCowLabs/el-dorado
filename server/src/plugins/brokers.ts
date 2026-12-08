@@ -94,7 +94,7 @@ function someOf<T extends string>(value: unknown, allowed: readonly T[], field: 
  * core, late), or null when `value` isn't a non-empty list of session names without repeats.
  * Two spellings of the same set give the same answer, so sets compare by their JSON.
  */
-export function sessionSet(value: unknown): BrokerSession[] | null {
+export function canonicalSessions(value: unknown): BrokerSession[] | null {
   if (!Array.isArray(value) || value.length === 0 || new Set(value).size !== value.length) return null;
   if (!value.every((v) => (BROKER_SESSIONS as readonly unknown[]).includes(v))) return null;
   return BROKER_SESSIONS.filter((s) => value.includes(s));
@@ -109,7 +109,7 @@ export function declaredSessions(limits: BrokerLimits): ReadonlyArray<readonly B
 function validateSessions(raw: unknown): ReadonlyArray<readonly BrokerSession[]> {
   if (!Array.isArray(raw)) throw new Error(`its Broker's limits.sessions must list session sets, one of them ["core"]`);
   const sets = raw.map((set) => {
-    const canonical = sessionSet(set);
+    const canonical = canonicalSessions(set);
     if (!canonical) throw new Error(`each of its Broker's limits.sessions must list some of ${BROKER_SESSIONS.join(", ")}, without repeats`);
     return canonical;
   });
