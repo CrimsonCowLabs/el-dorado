@@ -35,8 +35,10 @@ import {
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 /** @typedef {import("./accountStreamer.js").AccountStreamer} AccountStreamer */
 
-/** Transactions per page: tastytrade allows up to 2,000; fewer keeps each request quick. */
-export const TRANSACTIONS_PER_PAGE = 1_000;
+/** Transactions per page: tastytrade's default (it allows up to 2,000); fewer keeps each request quick. */
+export const TRANSACTIONS_PER_PAGE = 250;
+/** The pause between one page of transactions and the next, so a long import doesn't hammer tastytrade. */
+export const TRANSACTION_PAGE_PAUSE_MS = 250;
 /** A runaway guard: more pages than this for one request is an error, not an answer. */
 const MAX_PAGES = 200;
 /**
@@ -80,6 +82,39 @@ function bound(at, fallback) {
   return ms;
 }
 
+/** Formats a date as US-Eastern `YYYY-MM-DD` (en-CA's date order). */
+const EASTERN_DATE = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/**
+ * The US-Eastern calendar date of the instant `ms`, moved `days` days, as `YYYY-MM-DD`:
+ * tastytrade counts `start-date` and `end-date` in Eastern time, its trading day's zone.
+ * @param {number} ms
+ * @param {number} [days]
+ */
+function easternDate(ms, days = 0) {
+  const [year, month, day] = EASTERN_DATE.format(ms).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * Whether a list page is the last: tastytrade's documented rule, `page-offset + 1 >=
+ * total-pages`, or without a pagination block, a page that is empty or short.
+ * @param {any} pagination
+ * @param {number} page The page asked for, if the answer doesn't say.
+ * @param {number} count The page's items.
+ * @param {number} perPage
+ */
+function lastPage(pagination, page, count, perPage) {
+  if (count === 0) return true;
+  const totalPages = Number(pagination?.["total-pages"]);
+  if (!Number.isFinite(totalPages)) return count < perPage;
+  const offset = Number(pagination?.["page-offset"]);
+  return (Number.isFinite(offset) ? offset : page) + 1 >= totalPages;
+}
+
+/** @param {number} ms */
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * The order API version every order call asks for with `Accept-Version`. Without the header
  * tastytrade serves its oldest order-api version (20250813, removed on or after 12 April 2027).
@@ -99,11 +134,12 @@ const ORDERS_PER_PAGE = 200;
 /** A runaway guard for an order list. */
 const MAX_ORDER_PAGES = 25;
 /**
- * How far back a send looks for an order already placed under its Client Order ID: two days,
- * more than the core's one-hour window for resending an order (ORDER_RESEND_WINDOW_MS) plus
- * the step from UTC to US Eastern time that tastytrade's trading day is counted in.
+ * How long ago an order may first have been sent, for the lookup by Client Order ID before a
+ * resend. The Broker isn't told when the core first sent it, but the core resends under the
+ * same Client Order ID only within an hour of its first send (ORDER_RESEND_WINDOW_MS); twice
+ * that leaves room for a send still under way and a clock that is off.
  */
-const LOOKUP_LOOKBACK_MS = 2 * 24 * 60 * 60 * 1000;
+const FIRST_SENT_WITHIN_MS = 2 * 60 * 60 * 1000;
 
 /**
  * @param {{
@@ -162,9 +198,13 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     const fills = [];
     for (let page = 0; ; page++) {
       if (page >= MAX_PAGES) throw new Error(`tastytrade's transactions ran past ${MAX_PAGES} pages; import a shorter range.`);
-      const query = new URLSearchParams({ type: "Trade", sort: "Asc", "per-page": String(TRANSACTIONS_PER_PAGE), "page-offset": String(page) });
-      if (since) query.set("start-at", new Date(from).toISOString());
-      if (until) query.set("end-at", new Date(to).toISOString());
+      if (page > 0) await pause(TRANSACTION_PAGE_PAUSE_MS);
+      // Only the parameters tastytrade documents for an API client: whole US-Eastern dates, a
+      // day wider on each side so nothing near midnight is missed (the exact range is kept
+      // below), and the repeatable `types[]`.
+      const query = new URLSearchParams({ "types[]": "Trade", sort: "Asc", "per-page": String(TRANSACTIONS_PER_PAGE), "page-offset": String(page) });
+      if (since) query.set("start-date", easternDate(from, -1));
+      if (until) query.set("end-date", easternDate(to, 1));
       const { data, pagination } = await api.getPage(`/accounts/${number}/transactions?${query}`);
       const items = itemsOf(data);
       for (const raw of items) {
@@ -173,9 +213,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
         const at = Date.parse(fill.executedAt);
         if (at >= from && at < to) fills.push(fill);
       }
-      const totalPages = Number(pagination?.["total-pages"]);
-      const more = Number.isFinite(totalPages) ? page + 1 < totalPages : items.length >= TRANSACTIONS_PER_PAGE;
-      if (!more || items.length === 0) break;
+      if (lastPage(pagination, page, items.length, TRANSACTIONS_PER_PAGE)) break;
     }
     // Stable, so fills at the same time keep tastytrade's order.
     return fills.sort((a, b) => Date.parse(a.executedAt) - Date.parse(b.executedAt));
@@ -244,23 +282,26 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
         orders.push(raw);
         if (stopAt?.(raw)) return orders;
       }
-      const totalPages = Number(pagination?.["total-pages"]);
-      const more = Number.isFinite(totalPages) ? page + 1 < totalPages : items.length >= ORDERS_PER_PAGE;
-      if (!more || items.length === 0) return orders;
+      if (lastPage(pagination, page, items.length, ORDERS_PER_PAGE)) return orders;
     }
   }
 
   /**
    * The order tastytrade already has under `clientOrderId` as its external-identifier, or null.
-   * tastytrade doesn't refuse a repeated identifier, so this is what makes a resend safe.
+   * tastytrade doesn't refuse a repeated identifier, so this is what makes a resend safe. As
+   * tastytrade's idempotency guide says: today's orders first, then the order list from the
+   * US-Eastern day before the order could first have been sent.
    * @param {string} id
    * @param {string} clientOrderId
    */
   async function findOrder(id, clientOrderId) {
     const { api, number } = route(id);
     const matches = (/** @type {any} */ raw) => raw?.["external-identifier"] === clientOrderId;
-    const since = new Date(now() - LOOKUP_LOOKBACK_MS).toISOString();
-    const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-at": since }, matches, SEND_READ);
+    const today = await readOrders(api, `/accounts/${number}/orders/live`, {}, matches, SEND_READ);
+    const live = today.find(matches);
+    if (live) return live;
+    const startDate = easternDate(now() - FIRST_SENT_WITHIN_MS, -1);
+    const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-date": startDate }, matches, SEND_READ);
     return orders.find(matches) ?? null;
   }
 

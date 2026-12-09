@@ -250,12 +250,43 @@ describe("fills", () => {
       },
     });
     // What linking asks for: the last 365 days.
-    const fills = await broker.fills("sandbox:5WT0001", { since: "2025-12-01T15:00:00.000Z" });
+    const reading = broker.fills("sandbox:5WT0001", { since: "2025-12-01T15:00:00.000Z" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const fills = await reading;
     expect(fills.map((f) => f.id)).toEqual(["1", "2", "3"]);
     const asked = callsTo(fetch, "/accounts/5WT0001/transactions");
     expect(asked.map((u) => u.searchParams.get("page-offset"))).toEqual(["0", "1", "2"]);
-    expect(Object.fromEntries(asked[0].searchParams)).toMatchObject({ type: "Trade", sort: "Asc", "start-at": "2025-12-01T15:00:00.000Z" });
-    expect(asked[0].searchParams.has("end-at")).toBe(false);
+    // Only the parameters tastytrade documents: Eastern dates, padded a day, and `types[]`.
+    expect(asked[0].searchParams.getAll("types[]")).toEqual(["Trade"]);
+    expect(Object.fromEntries(asked[0].searchParams)).toEqual({
+      "types[]": "Trade",
+      sort: "Asc",
+      "per-page": "250",
+      "page-offset": "0",
+      "start-date": "2025-11-30",
+    });
+  });
+
+  it("asks for no dates when the range is open at both ends", async () => {
+    const { broker, fetch } = plugin({ "GET /accounts/5WT0001/transactions": () => pagedResponse([transaction()]) });
+    await broker.fills("sandbox:5WT0001", {});
+    const [asked] = callsTo(fetch, "/accounts/5WT0001/transactions");
+    for (const key of ["start-date", "end-date", "start-at", "end-at", "type"]) expect(asked.searchParams.has(key)).toBe(false);
+  });
+
+  it.each([
+    // 01:30 UTC on 1 Dec is still 30 Nov in New York (EST, UTC-5): the UTC date would be a day late.
+    ["a UTC date ahead of the Eastern one", "2026-12-01T01:30:00.000Z", "2026-12-01T03:00:00.000Z", "2026-11-29", "2026-12-01"],
+    // 04:30 UTC is 23:30 EST on 7 Mar, before the clocks go forward at 07:00 UTC on 8 Mar.
+    ["the start of daylight saving time", "2026-03-08T04:30:00.000Z", "2026-03-08T07:30:00.000Z", "2026-03-06", "2026-03-09"],
+    // 04:30 UTC on 1 Nov is 00:30 EDT, still daylight saving time until 06:00 UTC; a fixed UTC-5 would say 31 Oct.
+    ["the end of daylight saving time", "2026-10-31T12:00:00.000Z", "2026-11-01T04:30:00.000Z", "2026-10-30", "2026-11-02"],
+  ])("asks for the US-Eastern dates around the range, a day either side, across %s", async (_, since, until, startDate, endDate) => {
+    const { broker, fetch } = plugin({ "GET /accounts/5WT0001/transactions": () => pagedResponse([]) });
+    await broker.fills("sandbox:5WT0001", { since, until });
+    const [asked] = callsTo(fetch, "/accounts/5WT0001/transactions");
+    expect(asked.searchParams.get("start-date")).toBe(startDate);
+    expect(asked.searchParams.get("end-date")).toBe(endDate);
   });
 
   it("imports older history: only the fills in [since, until), however tastytrade bounds its range", async () => {
@@ -269,8 +300,64 @@ describe("fills", () => {
         ]),
     });
     const fills = await broker.fills("sandbox:5WT0001", { since: "2024-12-01T15:00:00.000Z", until: "2025-12-01T15:00:00.000Z" });
+    // The padded dates bring in fills on either side of the range; only those inside it are kept.
     expect(fills.map((f) => f.id)).toEqual(["2", "3"]);
-    expect(callsTo(fetch, "/accounts/5WT0001/transactions")[0].searchParams.get("end-at")).toBe("2025-12-01T15:00:00.000Z");
+    const [asked] = callsTo(fetch, "/accounts/5WT0001/transactions");
+    expect(asked.searchParams.get("start-date")).toBe("2024-11-30");
+    expect(asked.searchParams.get("end-date")).toBe("2025-12-02");
+  });
+
+  /** `count` trades from id `first`, a second apart, inside the fake clock's last day. */
+  const trades = (count, first = 1) =>
+    Array.from({ length: count }, (_, i) => transaction({ id: first + i, "executed-at": new Date(Date.parse("2026-11-30T15:00:00.000Z") + (first + i) * 1000).toISOString() }));
+  /** A page with no pagination block. */
+  const unpaged = (items) => json(200, { data: { items } });
+  /** The fills of an open range, timers run along so the pauses between pages pass. */
+  async function allFills(broker) {
+    const reading = broker.fills("sandbox:5WT0001", {});
+    await vi.advanceTimersByTimeAsync(10_000);
+    return reading;
+  }
+
+  it("pauses between one page of transactions and the next", async () => {
+    const { broker, fetch } = plugin({
+      "GET /accounts/5WT0001/transactions": (call) => {
+        const page = Number(new URL(call.url).searchParams.get("page-offset"));
+        return pagedResponse(trades(1, page + 1), { pageOffset: page, totalPages: 2 });
+      },
+    });
+    const reading = broker.fills("sandbox:5WT0001", {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions")).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions")).toHaveLength(2);
+    expect((await reading).map((f) => f.id)).toEqual(["1", "2"]);
+  });
+
+  it("stops when the answer's page-offset + 1 reaches total-pages, even after a full page", async () => {
+    const { broker, fetch } = plugin({
+      // tastytrade says which page it answered: the last of two, though page 0 was asked for.
+      "GET /accounts/5WT0001/transactions": () => pagedResponse(trades(250), { pageOffset: 1, totalPages: 2 }),
+    });
+    expect(await allFills(broker)).toHaveLength(250);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions")).toHaveLength(1);
+  });
+
+  it("without a pagination block, reads on after a full page and stops at a short one", async () => {
+    const { broker, fetch } = plugin({
+      "GET /accounts/5WT0001/transactions": (call) =>
+        new URL(call.url).searchParams.get("page-offset") === "0" ? unpaged(trades(250)) : unpaged(trades(3, 251)),
+    });
+    expect(await allFills(broker)).toHaveLength(253);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions").map((u) => u.searchParams.get("page-offset"))).toEqual(["0", "1"]);
+  });
+
+  it("without a pagination block, stops at an empty page", async () => {
+    const { broker, fetch } = plugin({
+      "GET /accounts/5WT0001/transactions": (call) => (new URL(call.url).searchParams.get("page-offset") === "0" ? unpaged(trades(250)) : unpaged([])),
+    });
+    expect(await allFills(broker)).toHaveLength(250);
+    expect(callsTo(fetch, "/accounts/5WT0001/transactions")).toHaveLength(2);
   });
 
   it("refuses a range bound that isn't a date-time", async () => {
@@ -498,9 +585,15 @@ const sent = (fetch, method, path) => fetch.calls.filter((c) => c.method === met
 const sentBody = (fetch, method, path) => sent(fetch, method, path).at(-1)?.body;
 
 /** Routes answering the account's positions with `items` (none by default) and no earlier order. */
+const LIVE = `${ORDERS}/live`;
+/** Routes for the lookup by Client Order ID that find nothing. */
+const noOrders = () => ({
+  [`GET ${LIVE}`]: () => pagedResponse([], { totalPages: 0 }),
+  [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+});
 const accountRoutes = (items = []) => ({
   "GET /accounts/5WT0001/positions": () => json(200, { data: { items } }),
-  [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+  ...noOrders(),
 });
 
 describe("orders: limits", () => {
@@ -731,19 +824,43 @@ describe("orders: placing", () => {
       [`POST ${ORDERS}`]: () => json(201, { data: placedOrderResponse() }),
     });
     expect(await broker.placeOrder(ACCOUNT, equityOrder())).toMatchObject({ id: "771043", clientOrderId: "coid-1", status: "pending", type: "limit" });
+    const [live] = sent(fetch, "GET", LIVE);
     const [search] = sent(fetch, "GET", ORDERS);
-    // Two days back from the fake clock: before the order could first have been sent.
-    expect(new URL(search.url).searchParams.get("start-at")).toBe("2026-11-29T15:00:00.000Z");
+    // Today's orders first, then the order list from the Eastern day before the order could
+    // first have been sent (the fake clock is 10:00 in New York on 1 December).
+    expect(Object.fromEntries(new URL(search.url).searchParams)).toEqual({ "start-date": "2026-11-30", "per-page": "200", "page-offset": "0" });
+    expect(live.headers["accept-version"]).toBe("20261012");
     expect(search.headers["accept-version"]).toBe("20261012");
     const [post] = sent(fetch, "POST", ORDERS);
     expect(post.headers["accept-version"]).toBe("20261012");
     expect(post.body).toMatchObject({ "external-identifier": "coid-1", "order-type": "Limit", legs: [{ action: "Buy to Open" }] });
+    expect(fetch.calls.indexOf(live)).toBeLessThan(fetch.calls.indexOf(search));
     expect(fetch.calls.indexOf(search)).toBeLessThan(fetch.calls.indexOf(post));
+  });
+
+  it("searches from the Eastern day before the earliest first send, just after Eastern midnight", async () => {
+    // 00:30 in New York on 2 December: a first send up to the core's resend window ago may have
+    // been on 1 December, so the search starts on 30 November.
+    vi.setSystemTime(new Date("2026-12-02T05:30:00.000Z"));
+    const { broker, fetch } = plugin({ ...accountRoutes(), [`POST ${ORDERS}`]: () => json(201, { data: placedOrderResponse() }) });
+    await broker.placeOrder(ACCOUNT, equityOrder());
+    expect(new URL(sent(fetch, "GET", ORDERS)[0].url).searchParams.get("start-date")).toBe("2026-11-30");
+  });
+
+  it("answers the order found among today's orders, without searching further or sending", async () => {
+    const { broker, fetch } = plugin({
+      "GET /accounts/5WT0001/positions": () => json(200, { data: { items: [] } }),
+      [`GET ${LIVE}`]: () => pagedResponse([order({ id: "9", "external-identifier": "someone-else" }), order({ id: "771043", "external-identifier": "coid-1" })]),
+    });
+    expect(await broker.placeOrder(ACCOUNT, equityOrder())).toMatchObject({ id: "771043", clientOrderId: "coid-1" });
+    expect(sent(fetch, "GET", ORDERS)).toHaveLength(0);
+    expect(sent(fetch, "POST", ORDERS)).toHaveLength(0);
   });
 
   it("answers the order already placed under the Client Order ID, sending nothing, when a send is retried", async () => {
     const { broker, fetch } = plugin({
       "GET /accounts/5WT0001/positions": () => json(200, { data: { items: [] } }),
+      [`GET ${LIVE}`]: () => pagedResponse([order({ id: "8", "external-identifier": "someone-else" })]),
       [`GET ${ORDERS}`]: (call) => {
         const page = Number(new URL(call.url).searchParams.get("page-offset"));
         const items = page === 0 ? [order({ id: "9", "external-identifier": "someone-else" })] : [order({ id: "771043", "external-identifier": "coid-1" })];
@@ -816,7 +933,7 @@ describe("orders: replacing and cancelling", () => {
 
   it("replaces a working order: its own Legs, the new price, and the replacement's Client Order ID", async () => {
     const { broker, fetch } = plugin({
-      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      ...noOrders(),
       [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
       [`PUT ${ORDERS}/771043`]: (call) =>
         json(200, {
@@ -842,11 +959,12 @@ describe("orders: replacing and cancelling", () => {
         { "instrument-type": "Equity Option", symbol: "SPY   270115P00490000", quantity: 1, action: "Buy to Open" },
       ],
     });
-    expect(new URL(sent(fetch, "GET", ORDERS)[0].url).searchParams.get("start-at")).toBe("2026-11-29T15:00:00.000Z");
+    expect(new URL(sent(fetch, "GET", ORDERS)[0].url).searchParams.get("start-date")).toBe("2026-11-30");
   });
 
   it("answers the replacement already made under the Client Order ID, sending nothing, when a replace is retried", async () => {
     const { broker, fetch } = plugin({
+      [`GET ${LIVE}`]: () => pagedResponse([]),
       [`GET ${ORDERS}`]: () => pagedResponse([{ ...original(), id: "771044", "external-identifier": "coid-2", status: "Contingent" }]),
       // The original can't be read now, which doesn't matter: its replacement is found.
       [`GET ${ORDERS}/771043`]: () => json(500, {}),
@@ -857,7 +975,7 @@ describe("orders: replacing and cancelling", () => {
 
   it("refuses a replacement with other Legs: tastytrade changes only the price, type and time-in-force", async () => {
     const { broker, fetch } = plugin({
-      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      ...noOrders(),
       [`GET ${ORDERS}/771043`]: () => json(200, { data: original() }),
     });
     const bigger = replacement({ legs: [optionLeg({ quantity: 2 }), optionLeg({ strike: 490, side: "BUY", quantity: 2 })] });
@@ -874,7 +992,7 @@ describe("orders: replacing and cancelling", () => {
     "refuses to replace an order whose time-in-force is %s rather than narrow it to core hours, sending no replacement",
     async (tif, shownAs) => {
       const { broker, fetch } = plugin({
-        [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+        ...noOrders(),
         [`GET ${ORDERS}/771043`]: () => json(200, { data: { ...original(), "time-in-force": tif } }),
       });
       const refusal = broker.replaceOrder(ACCOUNT, "771043", replacement({ timeInForce: shownAs }));
@@ -889,7 +1007,7 @@ describe("orders: replacing and cancelling", () => {
     ["GTC", "gtc"],
   ])("still replaces an order whose time-in-force is %s", async (tif, timeInForce) => {
     const { broker, fetch } = plugin({
-      [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
+      ...noOrders(),
       [`GET ${ORDERS}/771043`]: () => json(200, { data: { ...original(), "time-in-force": tif } }),
       [`PUT ${ORDERS}/771043`]: () => json(200, { data: { ...original(), id: "771044", "external-identifier": "coid-2", "time-in-force": tif } }),
     });
