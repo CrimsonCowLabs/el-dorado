@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTastytradePlugin } from "./server.js";
 import {
+  FAKE_TIMERS,
   accountsResponse,
   balance,
   fakeFetch,
@@ -56,7 +57,7 @@ function plugin(routes, values = { ...SANDBOX }) {
 /** The calls made to one path, as URLs. */
 const callsTo = (fetch, path) => fetch.calls.filter((c) => new URL(c.url).pathname === path).map((c) => new URL(c.url));
 
-beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-01T15:00:00.000Z") }));
+beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-01T15:00:00.000Z"), toFake: FAKE_TIMERS }));
 afterEach(() => vi.useRealTimers());
 
 describe("the Order Environment", () => {
@@ -375,12 +376,16 @@ describe("the account streamer", () => {
     expect(restCalls(fetch, "/accounts/5WT0001/positions")).toBe(2);
   });
 
-  it("re-authenticates with the new access token once the 15-minute one is refreshed", async () => {
+  it("re-authenticates with the new access token once the old one is 10 minutes old", async () => {
     const { sockets } = streamed();
     const ws = sockets[0];
     await accept(ws);
-    // The token is minted again a minute before its 15 minutes run out.
-    await vi.advanceTimersByTimeAsync(14 * 60_000 + 20_000);
+    // Heartbeats until then carry the first token.
+    await vi.advanceTimersByTimeAsync(9 * 60_000 + 40_000);
+    expect(ws.sent.filter((m) => m.action === "connect").at(-1)["auth-token"]).toBe("Bearer access-1");
+    expect(ws.sent.at(-1)).toMatchObject({ action: "heartbeat", "auth-token": "Bearer access-1" });
+    // The first heartbeat at 10 minutes mints a new one, and re-sends connect with it.
+    await vi.advanceTimersByTimeAsync(20_000);
     const lastConnect = ws.sent.filter((m) => m.action === "connect").at(-1);
     expect(lastConnect).toMatchObject({ value: ["5WT0001"], "auth-token": "Bearer access-2" });
     ws.server({ status: "ok", action: "connect", value: ["5WT0001"], "request-id": lastConnect["request-id"] });

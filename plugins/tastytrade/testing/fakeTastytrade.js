@@ -2,6 +2,12 @@
 // responses, and a WebSocket that plays DXLink's side of the protocol. No test touches the
 // network or needs real credentials.
 
+/**
+ * What `vi.useFakeTimers` fakes for the plugin: vitest's defaults plus `performance`, the
+ * monotonic clock the REST client times its access tokens by.
+ */
+export const FAKE_TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "Date", "performance"];
+
 /** A JSON answer. */
 export function json(status, body) {
   return { status, text: JSON.stringify(body) };

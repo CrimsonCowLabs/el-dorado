@@ -2,7 +2,7 @@
 // The tastytrade plugin's connection check (Plugin API 1.2.0 registerConnectionCheck, #204):
 // what the Plugins page shows under the plugin, and what its Check button runs.
 //
-// For each environment with credentials set, it mints an access token, reads the customer and
+// For each environment with credentials set, it clears the token lock, mints an access token, reads the customer and
 // its accounts and, for production only (the market data always comes from there, ADR-0011),
 // asks for an API quote token, whose DXLink URL and level say whether quotes are real-time or
 // delayed. Every failure is a TastytradeError with a readable reason.
@@ -27,6 +27,9 @@ function accounts(n) {
  * @returns {Promise<string>}
  */
 async function checkOne(api, quotes) {
+  // Pressing Check is the person asking to try their credentials again: one token call, and a
+  // failure locks the client again (#20).
+  api.clearTokenLock();
   // At once, sharing one access token, so a slow tastytrade still answers within the core's 15s.
   const settled = await Promise.allSettled([
     api.get("/customers/me"),

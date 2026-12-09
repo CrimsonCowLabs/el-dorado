@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTastytradePlugin } from "./server.js";
 import { USER_AGENT } from "./tastytradeApi.js";
-import { fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, tokenResponse } from "./testing/fakeTastytrade.js";
+import { FAKE_TIMERS, fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, tokenResponse } from "./testing/fakeTastytrade.js";
 
 /** A stand-in for the core's ServerPluginApi: Settings from a map, registrations captured. */
 function fakeApi(values = {}) {
@@ -25,7 +25,7 @@ function fakeApi(values = {}) {
 
 const PRODUCTION = { production_client_secret: "prod-secret", production_refresh_token: "prod-refresh" };
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
 afterEach(() => vi.useRealTimers());
 
 describe("the tastytrade plugin", () => {
@@ -198,5 +198,87 @@ describe("the tastytrade plugin's Price Bars and option chains", () => {
       puts: [{ strike: 500, bid: 4.2, ask: 4.3, delta: -0.45, gamma: 0.02, theta: -0.19, vega: 0.32, impliedVolatility: 0.16 }],
     });
     expect(fetch.calls.map((c) => new URL(c.url).pathname)).toContain("/option-chains/SPY/nested");
+  });
+});
+
+describe("the token lock (#20): nothing on a timer sends a failed login again", () => {
+  const BOTH = { ...PRODUCTION, sandbox_client_secret: "sb-secret", sandbox_refresh_token: "sb-refresh" };
+  const UNAUTHORIZED = json(401, { error: { code: "unauthorized", message: "expired" } });
+  const tokenCalls = (fetch, host) => fetch.calls.filter((c) => c.url === `https://${host}/oauth/token`).length;
+
+  it("the account streamer, fill checks and DXLink reconnects ask for no token while it holds", async () => {
+    let sandboxMinted = 0;
+    const fetch = fakeFetch({
+      // Production refuses every token; the sandbox gives one, then refuses.
+      "POST /oauth/token": (call) => {
+        if (new URL(call.url).host === "api.tastyworks.com") return json(500, { error: { code: "oops", message: "Down" } });
+        return ++sandboxMinted === 1 ? tokenResponse("access-1") : json(401, { error: "invalid_grant" });
+      },
+      "GET /accounts/5WT0001/transactions": () => UNAUTHORIZED,
+      "GET /accounts/5WT0001/positions": () => UNAUTHORIZED,
+    });
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const { api, registered } = fakeApi(BOTH);
+    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+
+    // DXLink: the quote token's fetch fails, and the subscription stays wanted for minutes, reconnecting with backoff.
+    const quotes = registered.source.quotes(["AAPL"]).catch((e) => e);
+    // The sandbox's account streamer, subscribed with the one good token.
+    registered.broker.subscribeFills("sandbox:5WT0001", () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const streamer = sockets.find((s) => s.url.includes("streamer"));
+    streamer.open();
+    await vi.advanceTimersByTimeAsync(0);
+    const connect = streamer.sent.find((m) => m.action === "connect");
+    expect(connect["auth-token"]).toBe("Bearer access-1");
+    streamer.server({ status: "ok", action: "connect", value: ["5WT0001"], "request-id": connect["request-id"] });
+    // The fill check's GET is refused, so it asks for one new token, which is refused: locked.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(tokenCalls(fetch, "api.cert.tastyworks.com")).toBe(2);
+
+    // Half an hour of fill notifications, heartbeats, drops and reconnects of both streams.
+    for (let t = 0; t < 30 * 60_000; t += 5_000) {
+      for (const ws of sockets) if (ws.readyState === 0) ws.open();
+      const live = sockets.filter((s) => s.url.includes("streamer") && s.readyState === 1).at(-1);
+      live?.server({ type: "Order", data: { id: 1, "account-number": "5WT0001", status: "Filled", legs: [] }, timestamp: t });
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    await expect(registered.broker.positions("sandbox:5WT0001")).rejects.toThrow(/until the credentials change or Check is pressed/);
+    await quotes;
+
+    expect(sockets.filter((s) => s.url.includes("streamer")).length).toBeGreaterThan(1);
+    expect(tokenCalls(fetch, "api.cert.tastyworks.com")).toBe(2);
+    expect(tokenCalls(fetch, "api.tastyworks.com")).toBe(1);
+  });
+
+  it("holds for one environment only, and clears when that environment's credentials change", async () => {
+    const values = { ...BOTH };
+    const fetch = fakeFetch({
+      "POST /oauth/token": (call) => (call.body.refresh_token === "prod-refresh" ? json(401, { error: "invalid_grant" }) : tokenResponse("good")),
+      "GET /api-quote-tokens": () => quoteTokenResponse(),
+      "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+    });
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const { api, registered } = fakeApi(values);
+    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+
+    const refused = registered.source.quotes(["AAPL"]).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await refused;
+    expect(tokenCalls(fetch, "api.tastyworks.com")).toBe(1);
+    // The sandbox still gets its token and answers.
+    expect(await registered.broker.accounts()).toEqual([]);
+    expect(tokenCalls(fetch, "api.cert.tastyworks.com")).toBe(1);
+
+    // A new production refresh token in Settings: DXLink's next reconnect asks for a token again, and streams.
+    values.production_refresh_token = "prod-refresh-2";
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tokenCalls(fetch, "api.tastyworks.com")).toBe(2);
+    const ws = sockets.at(-1);
+    ws.handshake();
+    const pending = registered.source.quotes(["MSFT"]);
+    await vi.advanceTimersByTimeAsync(0);
+    ws.server({ type: "FEED_DATA", channel: 1, data: ["Trade", ["Trade", "MSFT", 400, 10, 1714426405535]] });
+    expect(await pending).toMatchObject([{ symbol: "MSFT", price: 400 }]);
   });
 });

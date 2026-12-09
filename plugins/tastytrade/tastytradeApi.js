@@ -7,7 +7,11 @@
 // Facts relied on (docs/research/tastytrade-api.md):
 // - POST /oauth/token with a JSON body { grant_type: "refresh_token", refresh_token,
 //   client_secret } answers { access_token, expires_in }; an access token lasts 15 minutes,
-//   and refreshing doesn't rotate the refresh token.
+//   and refreshing doesn't rotate the refresh token. A new one is minted once the current one
+//   is 10 minutes old, by a monotonic clock.
+// - Repeated failed logins can block the IP for about 8 hours: a failed token call is never
+//   sent again by itself (the token lock).
+// - An expired or revoked access token gets HTTP 401 with a JSON error.
 // - Every request, the OAuth call included, must send `User-Agent: <product>/<version>`, or
 //   tastytrade answers a bare nginx 401 page.
 // - Errors carry `{ error: { code, message } }`; OAuth errors may instead use the OAuth2
@@ -23,10 +27,11 @@ export const BASE_URLS = /** @type {const} */ ({
   sandbox: "https://api.cert.tastyworks.com",
 });
 
-/** How long before an access token expires that it is refreshed. */
-const REFRESH_EARLY_MS = 60_000;
-/** Used when the token answer has no `expires_in`: tastytrade's documented 15 minutes. */
-const DEFAULT_TOKEN_LIFETIME_S = 900;
+/**
+ * How old an access token gets before a new one is minted, timed from when it arrived on a
+ * monotonic clock: well inside its 15 minutes, whatever `expires_in` or the wall clock say.
+ */
+export const TOKEN_MAX_AGE_MS = 10 * 60_000;
 /** Per request; a connection check makes at most two in a row, inside the core's 15 seconds. */
 const DEFAULT_TIMEOUT_MS = 6_000;
 
@@ -72,8 +77,10 @@ export class TastytradeError extends Error {
  *   An authenticated GET of one page of a paged list; resolves to the answer's `data` and `pagination`.
  * @property {(method: "POST" | "PUT" | "DELETE", path: string, options?: RequestOptions & { body?: unknown }) => Promise<any>} send
  *   An authenticated POST, PUT or DELETE, with `body` sent as JSON; resolves to the answer's `data`.
- * @property {() => Promise<string>} accessToken A currently valid access token, minted again a
- *   minute before the last one's 15 minutes run out: what the account streamer sends.
+ * @property {() => Promise<string>} accessToken A currently valid access token, minted again once
+ *   the last one is 10 minutes old: what the account streamer sends.
+ * @property {() => void} clearTokenLock Lets the next call ask for a token again after a failed
+ *   token call locked the client: what the connection check does first.
  */
 
 /** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
@@ -147,8 +154,13 @@ function failure(status, text, onTokenCall) {
 }
 
 /**
- * A REST client for one environment. `credentials` is read on every token refresh, so a
- * change in Settings applies at once (and drops a token minted with the old ones).
+ * A REST client for one environment. `credentials` is read on every call, so a change in
+ * Settings applies at once (and drops a token minted with the old ones).
+ *
+ * The token lock (#20): once a POST /oauth/token fails (an HTTP error or a network error),
+ * every later call fails at once with that failure, sending nothing, until the client secret
+ * or refresh token changes or `clearTokenLock` is called. So nothing with a timer (the account
+ * streamer, fill checks, DXLink reconnects) can send failed logins by itself.
  *
  * @param {{
  *   environment: TastytradeEnvironment;
@@ -156,15 +168,19 @@ function failure(status, text, onTokenCall) {
  *   fetch: FetchLike;
  *   now?: () => number;
  *   timeoutMs?: number;
- * }} options
+ * }} options `now` is a monotonic clock in milliseconds, `performance.now` by default.
  * @returns {TastytradeApi}
  */
-export function createTastytradeApi({ environment, credentials, fetch, now = Date.now, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function createTastytradeApi({ environment, credentials, fetch, now = () => performance.now(), timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const baseUrl = BASE_URLS[environment];
-  /** @type {{ token: string; expiresAt: number; key: string } | null} */
+  /** @type {{ token: string; arrivedAt: number; key: string } | null} */
   let cached = null;
   /** @type {{ key: string; promise: Promise<string> } | null} */
   let refreshing = null;
+  /** The failed token call locking this client, and the credentials it was made with. @type {{ key: string; error: TastytradeError } | null} */
+  let locked = null;
+  /** Failures that were a refused access token: a 401 with a JSON body. @type {WeakSet<TastytradeError>} */
+  const tokenRefusals = new WeakSet();
 
   /**
    * @param {string} path
@@ -184,7 +200,11 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
       throw new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
     }
     const text = await response.text();
-    if (!response.ok) throw failure(response.status, text, onTokenCall);
+    if (!response.ok) {
+      const error = failure(response.status, text, onTokenCall);
+      if (!onTokenCall && response.status === 401 && parseBody(text) !== undefined) tokenRefusals.add(error);
+      throw error;
+    }
     const body = parseBody(text);
     if (body === undefined) throw new TastytradeError("failed", "tastytrade answered with something that isn't JSON.");
     return body;
@@ -201,28 +221,47 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
     return { clientSecret, refreshToken, key: `${clientSecret}\u0000${refreshToken}` };
   }
 
-  /** @param {{ clientSecret: string; refreshToken: string; key: string }} creds */
+  /**
+   * Exchanges the refresh token for an access token. Only the access token is kept: the
+   * refresh token stays the one in Settings, whatever the answer holds.
+   * @param {{ clientSecret: string; refreshToken: string; key: string }} creds
+   */
   async function mintToken(creds) {
-    const body = await call(
-      "/oauth/token",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ grant_type: "refresh_token", refresh_token: creds.refreshToken, client_secret: creds.clientSecret }),
-      },
-      true
-    );
-    if (typeof body.access_token !== "string" || !body.access_token) {
-      throw new TastytradeError("failed", "tastytrade's token answer had no access token.");
+    let body;
+    try {
+      body = await call(
+        "/oauth/token",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ grant_type: "refresh_token", refresh_token: creds.refreshToken, client_secret: creds.clientSecret }),
+        },
+        true
+      );
+      if (typeof body?.access_token !== "string" || !body.access_token) {
+        throw new TastytradeError("failed", "tastytrade's token answer had no access token.");
+      }
+    } catch (err) {
+      const error = err instanceof TastytradeError ? err : new TastytradeError("failed", "tastytrade's token answer couldn't be read.");
+      locked = { key: creds.key, error };
+      throw error;
     }
-    const lifetime = Number(body.expires_in) > 0 ? Number(body.expires_in) : DEFAULT_TOKEN_LIFETIME_S;
-    cached = { token: body.access_token, expiresAt: now() + lifetime * 1000, key: creds.key };
+    cached = { token: body.access_token, arrivedAt: now(), key: creds.key };
     return body.access_token;
   }
 
   async function accessToken() {
     const creds = currentCredentials();
-    if (cached && cached.key === creds.key && now() < cached.expiresAt - REFRESH_EARLY_MS) return cached.token;
+    if (locked && locked.key !== creds.key) locked = null;
+    if (locked) {
+      const { reason, message, status, code } = locked.error;
+      throw new TastytradeError(
+        reason,
+        `${message} No new token is asked for until the credentials change or Check is pressed on the Plugins page.`,
+        { status, code }
+      );
+    }
+    if (cached && cached.key === creds.key && now() - cached.arrivedAt < TOKEN_MAX_AGE_MS) return cached.token;
     if (refreshing && refreshing.key === creds.key) return refreshing.promise;
     const promise = mintToken(creds).finally(() => {
       if (refreshing?.promise === promise) refreshing = null;
@@ -232,8 +271,9 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
   }
 
   /**
-   * An authenticated call. A 401 means tastytrade didn't act on it, so it is safe to resend
-   * once with a new token, even for an order.
+   * An authenticated call. A GET whose token is refused (a 401 with a JSON body) is sent once
+   * more with a new token. A POST, PUT or DELETE never is, since it may be an order: it fails
+   * with the reason, and the core's lookup by Client Order ID decides what happens next.
    * @param {string} method
    * @param {string} path
    * @param {RequestOptions & { body?: unknown }} [options]
@@ -253,12 +293,10 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
           false
         );
       } catch (err) {
-        // A token tastytrade no longer takes (revoked, or the clock drifted): mint one more.
-        if (attempt === 0 && err instanceof TastytradeError && err.status === 401 && err.reason === "bad-credentials") {
-          if (cached?.token === token) cached = null;
-          continue;
-        }
-        throw err;
+        if (!(err instanceof TastytradeError && tokenRefusals.has(err))) throw err;
+        // A token tastytrade no longer takes (revoked, or expired early): later calls mint another.
+        if (cached?.token === token) cached = null;
+        if (method !== "GET" || attempt > 0) throw err;
       }
     }
   }
@@ -276,5 +314,8 @@ export function createTastytradeApi({ environment, credentials, fetch, now = Dat
     },
     send: async (method, path, options) => (await authed(method, path, options)).data,
     accessToken,
+    clearTokenLock: () => {
+      locked = null;
+    },
   };
 }

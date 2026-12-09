@@ -76,6 +76,28 @@ describe("the tastytrade connection check", () => {
     expect(result.message).toContain("Sandbox: connected, 2 accounts.");
   });
 
+  it("tries the token once more each time it runs, after a failed token call locked the client", async () => {
+    let ok = false;
+    const productionFetch = fakeFetch({ ...healthyRoutes(), "POST /oauth/token": () => (ok ? tokenResponse("a") : json(401, { error: "invalid_grant" })) });
+    const both = apis({ productionFetch });
+    const tokenCalls = () => productionFetch.calls.filter((c) => c.url.endsWith("/oauth/token")).length;
+
+    expect((await checkConnection(both)).ok).toBe(false);
+    expect(tokenCalls()).toBe(1);
+    // Locked: other callers send nothing.
+    await expect(both.production.get("/customers/me")).rejects.toThrow(/rejected the client secret/);
+    expect(tokenCalls()).toBe(1);
+
+    expect((await checkConnection(both)).ok).toBe(false);
+    expect(tokenCalls()).toBe(2);
+    await both.production.get("/customers/me").catch(() => {});
+    expect(tokenCalls()).toBe(2);
+
+    ok = true;
+    expect((await checkConnection(both)).ok).toBe(true);
+    expect(tokenCalls()).toBe(3);
+  });
+
   it("names a missing customer record from the quote-token call, over a bare failure of another call", async () => {
     const routes = {
       ...healthyRoutes(),
