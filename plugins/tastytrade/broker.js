@@ -13,7 +13,7 @@
 //
 // Facts relied on are in docs/research/tastytrade-api.md ("Accounts, balances, positions and
 // transactions", "Account streamer", "Orders").
-import { parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
+import { READ_ONLY, authorityLevel, parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
 import {
   WORKING_STATUSES,
   extendedHoursTimeInForce,
@@ -157,6 +157,13 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   const liveAccounts = new Map();
   /** Each place or replace under way, by account id and Client Order ID. @type {Map<string, Promise<unknown>>} */
   const sending = new Map();
+  /**
+   * Each account's authority level as the last account list gave it, by account id (#27), so
+   * an order is checked without a request of its own. An account not listed since start-up
+   * isn't refused: tastytrade's own 403 is the backstop.
+   * @type {Map<string, string | null>}
+   */
+  const authority = new Map();
 
   /** @param {string} id */
   function route(id) {
@@ -313,8 +320,19 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     return order;
   }
 
-  /** Refuses an order tastytrade documents it won't take, before any call. @param {BrokerOrderRequest} order */
-  function check(order) {
+  /** Refuses any order call on an account the login may only read, before any request (#27). @param {string} id */
+  function checkTradable(id) {
+    if (authority.get(id) === READ_ONLY) throw new Error("This tastytrade account is read-only for your login.");
+  }
+
+  /**
+   * Refuses an order tastytrade documents it won't take, or one on a read-only account, before
+   * any call.
+   * @param {string} id
+   * @param {BrokerOrderRequest} order
+   */
+  function check(id, order) {
+    checkTradable(id);
     const problem = orderProblem(order);
     if (problem) throw new Error(problem);
   }
@@ -386,7 +404,12 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     async accounts() {
       const environment = orderEnvironment();
       const items = itemsOf(await apis[environment].get("/customers/me/accounts"));
-      return items.flatMap((/** @type {any} */ item) => toAccount(item, environment) ?? []);
+      return items.flatMap((/** @type {any} */ item) => {
+        const account = toAccount(item, environment);
+        if (!account) return [];
+        authority.set(account.id, authorityLevel(item));
+        return [account];
+      });
     },
 
     async balances(id) {
@@ -429,14 +452,14 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async previewOrder(id, order) {
-      check(order);
+      check(id, order);
       const { api, number } = route(id);
       const body = toOrderBody(order, await positionsFor(id, order));
       return toPreview(await api.send("POST", `/accounts/${number}/orders/dry-run`, { ...ORDER_API, body }));
     },
 
     async placeOrder(id, order) {
-      check(order);
+      check(id, order);
       return oneAtATime(id, order.clientOrderId, async () => {
         const { api, number } = route(id);
         const [existing, positions] = await Promise.all([findOrder(id, order.clientOrderId), positionsFor(id, order)]);
@@ -447,7 +470,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async replaceOrder(id, orderId, order) {
-      check(order);
+      check(id, order);
       return oneAtATime(id, order.clientOrderId, async () => {
         const { api, number } = route(id);
         const path = `/accounts/${number}/orders/${encodeURIComponent(orderId)}`;
@@ -474,6 +497,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async cancelOrder(id, orderId) {
+      checkTradable(id);
       const { api, number } = route(id);
       return brokerOrder(await api.send("DELETE", `/accounts/${number}/orders/${encodeURIComponent(orderId)}`, ORDER_API));
     },

@@ -69,7 +69,23 @@ export function parseAccountId(id) {
 }
 
 /**
+ * What the login may do with an account, from an item of GET /customers/me/accounts: its
+ * `authority-level` (`owner`, `trade-only` or `read-only`; #27), or null when it has none.
+ * @param {any} item
+ * @returns {string | null}
+ */
+export function authorityLevel(item) {
+  const level = item?.["authority-level"];
+  return typeof level === "string" && level.trim() !== "" ? level.trim() : null;
+}
+
+/** The authority level whose orders the Broker refuses before any request (#27). */
+export const READ_ONLY = "read-only";
+
+/**
  * One item of GET /customers/me/accounts as a BrokerAccount, or null for a closed or unusable one.
+ * Its name carries its authority level unless that is `owner` or absent (#27), e.g.
+ * "Joint (5WT0001) · read-only"; a level the plugin doesn't know is shown as it comes.
  * @param {any} item
  * @param {TastytradeEnvironment} environment
  * @returns {BrokerAccount | null}
@@ -79,7 +95,9 @@ export function toAccount(item, environment) {
   const number = account?.["account-number"];
   if (typeof number !== "string" || number === "" || account["is-closed"] === true) return null;
   const label = [account.nickname, account["account-type-name"]].find((s) => typeof s === "string" && s.trim() !== "") ?? "Account";
-  return { id: accountId(environment, number), name: `${label.trim()} (${number})`, environment };
+  const level = authorityLevel(item);
+  const authority = level && level !== "owner" ? ` · ${level}` : "";
+  return { id: accountId(environment, number), name: `${label.trim()} (${number})${authority}`, environment };
 }
 
 /**

@@ -1030,3 +1030,72 @@ describe("orders: replacing and cancelling", () => {
     await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow("tastytrade refused it (HTTP 422, cannot_update_order): the order could not be cancelled.");
   });
 });
+
+describe("an account's authority level (#27)", () => {
+  const listing = (authority) => ({
+    "GET /customers/me/accounts": () => accountsResponse([{ number: "5WT0001", nickname: "Joint", authority }]),
+  });
+
+  it.each([
+    ["owner", "Joint (5WT0001)"],
+    ["trade-only", "Joint (5WT0001) · trade-only"],
+    ["read-only", "Joint (5WT0001) · read-only"],
+    // One tastytrade adds later is shown as it comes; one left out shows nothing.
+    ["custodian", "Joint (5WT0001) · custodian"],
+    [null, "Joint (5WT0001)"],
+  ])("names a %s account %j in the account list", async (authority, name) => {
+    const { broker } = plugin(listing(authority));
+    expect(await broker.accounts()).toEqual([{ id: ACCOUNT, name, environment: "sandbox" }]);
+  });
+
+  it("refuses a read-only account's Order Preview, place, replace and cancel before any request", async () => {
+    const { broker, fetch } = plugin(listing("read-only"));
+    await broker.accounts();
+    const before = fetch.calls.length;
+    const reason = "This tastytrade account is read-only for your login.";
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).rejects.toThrow(reason);
+    await expect(broker.placeOrder(ACCOUNT, equityOrder())).rejects.toThrow(reason);
+    await expect(broker.replaceOrder(ACCOUNT, "771043", equityOrder({ clientOrderId: "coid-2" }))).rejects.toThrow(reason);
+    await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow(reason);
+    expect(fetch.calls).toHaveLength(before);
+  });
+
+  it("still reads a read-only account's balances, positions and fills", async () => {
+    const { broker } = plugin({
+      ...listing("read-only"),
+      ...accountRoutes([position()]),
+      "GET /accounts/5WT0001/balances": () => json(200, { data: balance() }),
+      "GET /accounts/5WT0001/transactions": () => pagedResponse([transaction()]),
+    });
+    await broker.accounts();
+    expect(await broker.balances(ACCOUNT)).toMatchObject({ cash: 25000.5 });
+    expect(await broker.positions(ACCOUNT)).toHaveLength(1);
+    expect(await broker.fills(ACCOUNT, {})).toHaveLength(1);
+  });
+
+  it.each([["owner"], ["trade-only"], ["custodian"], [null]])("sends orders for a %s account as before", async (authority) => {
+    const { broker } = plugin({
+      ...listing(authority),
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    await broker.accounts();
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toMatchObject({ buyingPowerEffect: -1502.5 });
+  });
+
+  it("doesn't refuse an account it hasn't listed yet, and follows a change in the next listing", async () => {
+    let authority = "owner";
+    const { broker } = plugin({
+      "GET /customers/me/accounts": () => accountsResponse([{ number: "5WT0001", nickname: "Joint", authority }]),
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+    authority = "read-only";
+    await broker.accounts();
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).rejects.toThrow(/read-only/);
+    authority = "owner";
+    await broker.accounts();
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+  });
+});

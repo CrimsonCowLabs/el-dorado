@@ -23,7 +23,10 @@ export function quoteTokenResponse(token = "quote-token-1", { url = "wss://dxlin
   return json(200, { data: { token, "dxlink-url": url, level }, context: "/api-quote-tokens" });
 }
 
-/** GET /customers/me/accounts' answer, shaped like tastytrade's (accounts-and-customers). */
+/**
+ * GET /customers/me/accounts' answer, shaped like tastytrade's (accounts-and-customers). Each
+ * account's `authority` is its `authority-level`, `owner` by default; null leaves it out.
+ */
 export function accountsResponse(accounts) {
   return json(200, {
     data: {
@@ -35,7 +38,7 @@ export function accountsResponse(accounts) {
           "margin-or-cash": a.marginOrCash ?? "Margin",
           "is-closed": a.closed ?? false,
         },
-        "authority-level": "owner",
+        ...(a.authority === null ? {} : { "authority-level": a.authority ?? "owner" }),
       })),
     },
     context: "/customers/me/accounts",
