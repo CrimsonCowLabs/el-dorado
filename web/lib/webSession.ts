@@ -59,18 +59,8 @@ async function sessionResult(res: Response): Promise<SessionResult> {
 }
 
 async function postCredentials(path: string, username: unknown, password: unknown): Promise<SessionResult> {
-  let res: Response;
-  try {
-    res = await fetch(ownerAccountUrl(path), {
-      method: "POST",
-      headers: headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ username, password }),
-      cache: "no-store",
-    });
-  } catch {
-    return { ok: false, status: 503, error: "The API server isn't reachable." };
-  }
-  return sessionResult(res);
+  const answer = await callOwnerAccount("POST", path, { body: { username, password } });
+  return answer instanceof Response ? sessionResult(answer) : answer;
 }
 
 /** Creates the Owner Account (the Setup Wizard's first step) and opens a Web Session. */

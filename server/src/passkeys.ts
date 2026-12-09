@@ -21,12 +21,12 @@ const RP_NAME = "El Dorado";
 /** How long a challenge can be answered, and the browser's own timeout for the ceremony. */
 export const DEFAULT_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 /** At most this many unanswered challenges are kept; the oldest goes first. Asking for a sign-in
- * challenge needs no session, so this bounds what repeated asking can hold in memory. */
+ * challenge needs no Web Session, so this bounds what repeated asking can hold in memory. */
 export const DEFAULT_MAX_PENDING_CHALLENGES = 200;
 
 // Only public-key credentials: a passkey's private key never leaves the owner's device. The
-// user handle is the one WebAuthn user id every passkey is registered under, so registering
-// again on the same device replaces that device's passkey rather than adding a second.
+// user handle is the one WebAuthn user id every passkey is registered under; with
+// excludeCredentials, a device that already holds one of them refuses to register a second.
 export const PASSKEY_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS owner_passkeys (
   credential_id TEXT PRIMARY KEY,

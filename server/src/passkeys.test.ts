@@ -116,7 +116,7 @@ describe("passkeys", () => {
     );
   });
 
-  it("uses the same user handle for every passkey, so a device replaces its own rather than adding a second", async () => {
+  it("registers every passkey under the same user handle", async () => {
     const first = await passkeys.registrationOptions("aaron");
     await passkeys.register(
       createSoftAuthenticator().register({ challenge: first.challenge, origin: RP.origin, rpId: RP.id })
