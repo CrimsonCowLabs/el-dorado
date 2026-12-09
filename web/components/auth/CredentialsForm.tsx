@@ -1,0 +1,107 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { newAccountProblem, submitCredentials } from "../../lib/accountForm";
+import { safeNextPath } from "../../lib/pageGate";
+
+/**
+ * The username-and-password form (#17): the sign-in page's, or with `createAccount` the Setup
+ * Wizard's first step, which asks for the password twice. On success the server has set the
+ * session cookie, so this loads the page the user was going to (or the workspace) in full.
+ * A passkey (#18) will sit beside it on the sign-in page.
+ */
+export default function CredentialsForm({
+  title,
+  intro,
+  submitLabel,
+  createAccount = false,
+}: {
+  title: string;
+  intro: ReactNode;
+  submitLabel: string;
+  createAccount?: boolean;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    const problem = createAccount ? newAccountProblem({ username, password, confirm }) : null;
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(null);
+    const refused = await submitCredentials(createAccount ? "/auth/account" : "/auth/sign-in", { username, password });
+    if (refused) {
+      setBusy(false);
+      setError(refused);
+      return;
+    }
+    window.location.assign(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-black">
+      <form
+        className="w-[380px] flex flex-col bg-[var(--panel)] border border-[var(--amber-dim)] text-[12px]"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void submit();
+        }}
+      >
+        <div className="panel-title">
+          <span>{title}</span>
+        </div>
+        <div className="p-4 flex flex-col gap-3">
+          <div className="dim">{intro}</div>
+          <label className="flex flex-col gap-1">
+            Username
+            <input
+              name="username"
+              autoComplete="username"
+              autoFocus
+              required
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            Password
+            <input
+              name="password"
+              type="password"
+              autoComplete={createAccount ? "new-password" : "current-password"}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          {createAccount && (
+            <label className="flex flex-col gap-1">
+              Repeat the password
+              <input
+                name="confirm"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+              />
+            </label>
+          )}
+          {error && (
+            <div className="down" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="flex justify-end px-3 py-2 border-t border-[var(--border)]">
+          <button type="submit" className="term-btn amber" disabled={busy}>
+            {busy ? "…" : submitLabel}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

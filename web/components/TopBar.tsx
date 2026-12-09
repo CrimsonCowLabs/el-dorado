@@ -104,6 +104,12 @@ export default function TopBar() {
           <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-[var(--amber)]" aria-hidden="true" />
         )}
       </button>
+      {/* Signing out (#17) ends the Web Session on the server; see app/auth/sign-out/route.ts. */}
+      <form method="post" action="/auth/sign-out" className="contents">
+        <button type="submit" className="dim hover:text-[var(--amber)]" title="Sign out" aria-label="Sign out">
+          ⏻
+        </button>
+      </form>
     </header>
   );
 }

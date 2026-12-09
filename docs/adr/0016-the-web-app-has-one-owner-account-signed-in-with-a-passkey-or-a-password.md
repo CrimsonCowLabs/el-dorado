@@ -1,0 +1,71 @@
+---
+status: accepted
+---
+
+# The web app has one Owner Account, signed in with a passkey or a password
+
+Until now the network was El Dorado's only boundary. The web app's `/api` proxy adds the API key to every request, so the key never reaches the browser, but the web app had no access check of its own. Anyone who could open the web port could read the Portfolio, the Audit Log and the Memory Entries, change Settings, and act through Pending Actions and trading. ADR-0010 said as much ("whoever can open the web UI is treated as its owner") and leaned on binding to `127.0.0.1` and on `API_KEY` and `WEB_ORIGIN`. That stops being enough once the app is reached over Tailscale, a LAN or a reverse proxy, which is how a home server is usually run, and now that a Broker can place real orders (ADR-0011).
+
+## Decision
+
+**El Dorado gets a sign-in for its one user, the Owner Account.** There is exactly one account and never a second: El Dorado is a single-owner app, and every piece of data in it belongs to that owner. There are no users, roles or invitations.
+
+- **A passkey is the default way to sign in, and a username and password is the fallback.** A passkey alone is enough; it is not a second factor on top of the password, and the password is not a second factor on top of the passkey. Passkeys come in #18; #17 builds the username and password and the gate. Managing the sign-in from Settings (changing the password, adding and removing passkeys) is #19.
+- **The network is no longer the only boundary.** Binding to localhost, `API_KEY` and `WEB_ORIGIN` all stay. The sign-in is one more boundary in front of them, not a replacement.
+
+### The gate
+
+Every page and every `/api` request through the web app needs a signed-in **Web Session**.
+
+- Without one, a page redirects to `/sign-in` (keeping where it was going in `?next=`, which only ever points back into the app). The proxy answers an `/api` call with 401 and never forwards it with the API key. Before the Owner Account exists every page redirects to `/setup`, and `/sign-in` does too.
+- The only exceptions are the sign-in and setup pages, the web app's own `/auth/*` routes (sign in, create the account, sign out, check the session), and Next's static assets under `/_next`.
+- Pages are gated by Next middleware (`web/middleware.ts`, on the Node.js runtime so it can read the API key file), and `/api` calls by the proxy itself (`web/app/api/[...path]/route.ts`), so neither depends on the other. Both fail closed: when the API server can't answer whether a session is live, the page is a 503 and the call is not forwarded.
+- The proxy refuses to forward to the Owner Account API (`/api/owner-account`) at all, signed in or not. Only the web app's server side calls it.
+- **Calling the API directly with `API_KEY` is unchanged.** The API does not ask for a Web Session; holding the API key already means holding the server's own secret. The web app is the API key's only browser-facing holder, and it now asks for a session before using it.
+
+### Where the account and sessions live
+
+In the API server, in `terminal.db` (`server/src/ownerAccount.ts`): an `owner_account` table that holds one row at most (its key is fixed at 1), and a `web_sessions` table. The web app has no database of its own and reaches the account through the Owner Account API (`server/src/routes/ownerAccount.ts`), behind the API key like every other non-public route.
+
+- **The password is stored only as a salted scrypt hash** (N=2^15, r=8, p=1, a 16-byte random salt, a 64-byte key), with its parameters in the stored string (`scrypt$N$r$p$salt$hash`) so the cost can be raised later. It is not a Setting: no env var sets it, the Settings API never lists it, and no API returns it or its hash. scrypt is in Node's standard library, so this adds no dependency; argon2 would have needed a native module in both Docker images.
+- A wrong username takes as long to refuse as a wrong password, and both get the same message ("Wrong username or password."), so neither is confirmed.
+- Usernames are trimmed and compared exactly. Passwords need at least 8 characters.
+
+### Sessions
+
+- The session cookie, `eldorado_session`, is HttpOnly and SameSite=Lax, Secure when the request came over HTTPS (directly, or with `X-Forwarded-Proto: https` from a reverse proxy), and holds an opaque random id (32 random bytes). The browser's scripts never see it.
+- Sessions are stored server-side, as a SHA-256 of the id, so a copy of `terminal.db` can't be used to sign in. They expire 30 days after sign-in. There is no sliding renewal; the owner signs in again once a month per browser.
+- Signing out (the ⏻ button in the TopBar, a form POST to `/auth/sign-out`) deletes the session on the server, so the cookie stops working everywhere, and clears it. An open page checks its session every minute and when it becomes visible, and goes to the sign-in page once it has ended.
+- A session is opened by the same `createSession()` whichever way the owner proved who they are, so a passkey (#18) plugs in beside the password without changing sessions or the gate.
+
+### Abuse limits
+
+**Failed password sign-ins are limited per account, not per caller**: after 5 failures within 15 minutes, every password sign-in is refused with 429 and `Retry-After` until those 15 minutes are up, even with the right password, which is never even checked while limited. A success clears the count.
+
+There is one account, and the API's only browser-facing caller is the web proxy, whose client address it can only trust under `TRUST_PROXY`. A per-IP limit would be either shared by everyone (the proxy's address) or forgeable. The cost of the per-account limit is that someone who can reach the sign-in page can keep the owner's *password* sign-in waiting, 15 minutes at a time. They can never lock it longer than that, a passkey sign-in (#18) won't be subject to this limit, and the count is kept in memory, so restarting the api clears it.
+
+### Creating the account: the Setup Wizard's first step
+
+The Setup Wizard (ADR-0010) creates the account. Its first step, the account, is a page of its own at `/setup`, served before anything else exists, because the workspace the rest of the wizard overlays sits behind the gate and can't load until someone can sign in. Creating the account signs in straight away and opens the workspace, where the rest of the wizard shows as before when `setup.completedAt` is absent. That step can't be skipped.
+
+- Before the account exists, whoever reaches `/setup` first creates it. The README says to create it before exposing the port.
+- **An existing install that upgrades** has data and no account. Every page goes to `/setup`; creating the account touches nothing else, so all its data is kept. Its `setup.completedAt` Marker is already set, so the rest of the wizard doesn't show again.
+
+### Recovery
+
+**A command run on the server resets the password**: `npm run reset-password` in the server workspace, or `docker compose exec api npm run reset-password` in Docker (`server/src/resetPasswordCommand.ts`). It asks for the new password twice without echoing it (or reads one line from a pipe), can change the username with `--username`, and ends every Web Session. Being able to run it already means having the server, which holds every byte of the data the sign-in protects, so it asks for nothing else. It doesn't clear the in-memory sign-in limit; restarting the api does.
+
+## Considered options
+
+- **Gate in the API, not the web app.** Rejected: direct API access with `API_KEY` must keep working as it is (scripts, other clients), and the browser never talks to the API itself.
+- **Keep sessions in the web app's memory, or in a signed cookie with no server state.** Rejected: the web container mounts the data volume read-only and keeps no state, so in-memory sessions would end with every restart, and a self-contained signed cookie can't be ended by signing out or by a password reset.
+- **More than one account, or accounts with roles.** Rejected: El Dorado has one owner, and every row in it is theirs. A second account would need ownership on every table for no one who has asked for it.
+- **Make the account an env var (`ADMIN_PASSWORD`).** Rejected: it would sit in plain text in `.env` and the container environment, which is what the hash is meant to avoid, and env vars are how a user who isn't a developer gets stuck (ADR-0010).
+- **Rate-limit per IP.** Rejected for the reasons under Abuse limits.
+
+## Consequences
+
+- ADR-0010's "Who can change Settings" no longer holds as written: whoever can open the web UI must now also sign in. Everything else there stands.
+- New in the API: `server/src/ownerAccount.ts`, `server/src/signInThrottle.ts`, the Owner Account API at `/api/owner-account` and the `reset-password` script. New in the web app: `middleware.ts`, the `/sign-in` and `/setup` pages and the `/auth/*` routes, and the ⏻ sign-out button in the TopBar.
+- The web app makes one more call to the API for each page and each proxied `/api` request, to check the session. Both run on the same host, and the check is one SQLite lookup.
+- CONTEXT.md gains **Owner Account** and **Web Session**; the **Setup Wizard** entry gains its account step.

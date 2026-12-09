@@ -1,23 +1,49 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { AS_OF_HEADER, STALE_HEADER, WINDOW_START_HEADER } from "@/lib/history";
-import { GET } from "./route";
+import { SESSION_COOKIE } from "@/lib/webSession";
+import { GET, POST } from "./route";
 
 // The proxy is how the browser reaches the API server, so any history
 // response header it fails to relay is lost to the chart. Losing
 // X-Window-Start would make every chart treat its warmup bars as window bars.
 
+const LIVE_SESSION = "live-session-id";
+
+/** A stand-in API server: the Owner Account API knows one live Web Session, and every other
+ * path answers with `headers`. */
 function upstreamReturning(headers: Record<string, string>) {
-  const fetchMock = vi.fn<typeof fetch>(
-    async () =>
-      new Response("[]", { status: 200, headers: { "content-type": "application/json", ...headers } }),
-  );
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    if (String(input).includes("/api/owner-account/sessions/current")) {
+      const live = new Headers(init?.headers).get("x-session-id") === LIVE_SESSION;
+      return new Response(live ? "{}" : '{"error":"Not signed in."}', { status: live ? 200 : 401 });
+    }
+    return new Response("[]", { status: 200, headers: { "content-type": "application/json", ...headers } });
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
-function getHistory() {
-  const req = new NextRequest("http://localhost:3000/api/market/history/AAPL?range=1D&warmup=200");
+/** The calls that reached the API server, other than checking the session. */
+function forwardedCalls(fetchMock: ReturnType<typeof upstreamReturning>) {
+  return fetchMock.mock.calls.filter(([input]) => !String(input).includes("/api/owner-account/"));
+}
+
+function withSession(session: string | null): Headers {
+  const headers = new Headers();
+  if (session !== null) headers.set("cookie", `${SESSION_COOKIE}=${session}`);
+  return headers;
+}
+
+function call(handler: typeof GET, path: string[], { session = LIVE_SESSION, method = "GET" } = {}) {
+  const req = new NextRequest(`http://localhost:3000/api/${path.join("/")}`, { method, headers: withSession(session) });
+  return handler(req, { params: Promise.resolve({ path }) });
+}
+
+function getHistory(session: string | null = LIVE_SESSION) {
+  const req = new NextRequest("http://localhost:3000/api/market/history/AAPL?range=1D&warmup=200", {
+    headers: withSession(session),
+  });
   return GET(req, { params: Promise.resolve({ path: ["market", "history", "AAPL"] }) });
 }
 
@@ -56,6 +82,56 @@ describe("API proxy", () => {
 
     await getHistory();
 
-    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/market\/history\/AAPL\?range=1D&warmup=200$/);
+    expect(forwardedCalls(fetchMock)[0][0]).toMatch(/\/api\/market\/history\/AAPL\?range=1D&warmup=200$/);
+  });
+});
+
+describe("API proxy gate", () => {
+  it("answers 401 without a session cookie, and never calls the API with the key", async () => {
+    const fetchMock = upstreamReturning({});
+
+    const res = await getHistory(null);
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers 401 for an ended or unknown session, and forwards nothing", async () => {
+    const fetchMock = upstreamReturning({});
+
+    const res = await call(POST, ["portfolios"], { session: "ended-session", method: "POST" });
+
+    expect(res.status).toBe(401);
+    expect(forwardedCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("forwards a signed-in call", async () => {
+    const fetchMock = upstreamReturning({});
+
+    const res = await call(GET, ["memory"]);
+
+    expect(res.status).toBe(200);
+    expect(forwardedCalls(fetchMock)[0][0]).toMatch(/\/api\/memory$/);
+  });
+
+  it("never forwards a browser's call to the Owner Account API, even signed in", async () => {
+    const fetchMock = upstreamReturning({});
+
+    const res = await call(POST, ["owner-account", "sessions"], { method: "POST" });
+
+    expect(res.status).toBe(404);
+    expect(forwardedCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("answers 503 when the session can't be checked, and forwards nothing", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("fetch failed");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await call(GET, ["memory"]);
+
+    expect(res.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

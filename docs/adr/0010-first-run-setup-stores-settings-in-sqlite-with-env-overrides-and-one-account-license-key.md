@@ -49,7 +49,7 @@ Through the API they are **write-only**. A read returns `{ set: true, last4: "a1
 
 ### Who can change Settings
 
-The settings endpoints sit behind the existing `X-Api-Key` check, the same as the portfolio and AI routes. There is no separate admin password. That matches the current trust model: the bundled web app gets the API key automatically, so whoever can open the web UI is treated as its owner. README › Security defaults gains a line saying that anyone with access to the web UI can change Settings, which is one more reason to set `API_KEY` and `WEB_ORIGIN` before exposing the app.
+The settings endpoints sit behind the existing `X-Api-Key` check, the same as the portfolio and AI routes. There is no separate admin password. That matches the current trust model: the bundled web app gets the API key automatically, so whoever can open the web UI is treated as its owner. README › Security defaults gains a line saying that anyone with access to the web UI can change Settings, which is one more reason to set `API_KEY` and `WEB_ORIGIN` before exposing the app. (Amended with [ADR-0016](0016-the-web-app-has-one-owner-account-signed-in-with-a-passkey-or-a-password.md): the web app now has one Owner Account and serves nothing to a browser that isn't signed in, so whoever opens the web UI must also sign in before they can change Settings. Settings still have no admin password of their own: the signed-in owner can change them. The Setup Wizard gains a first step, creating that account, at its own `/setup` page.)
 
 ### The Setup Wizard and how a first run is detected
 

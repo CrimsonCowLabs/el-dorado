@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getApiKey } from "@/lib/api-key";
 import { apiUrl } from "@/lib/env";
+import { isSignedIn, OWNER_ACCOUNT_API_PATH, SESSION_COOKIE } from "@/lib/webSession";
 
 // A route handler (rather than next.config.ts rewrites) because rewrites
 // can't attach a header to the proxied request — and the shared API key
@@ -11,6 +12,20 @@ const API_URL = apiUrl();
 const RELAYED_RESPONSE_HEADERS = ["x-data-as-of", "x-data-stale", "x-window-start"];
 
 async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
+  // The Owner Account API is the web app's own business (lib/webSession.ts, the /auth routes);
+  // a browser never reaches it through here, signed in or not.
+  if (path[0] === OWNER_ACCOUNT_API_PATH) return NextResponse.json({ error: "Not found." }, { status: 404 });
+
+  // The gate (#17, ADR-0016): nothing is forwarded with the API key without a live Web Session.
+  // When the session can't be checked, the call fails closed.
+  let signedIn: boolean;
+  try {
+    signedIn = await isSignedIn(req.cookies.get(SESSION_COOKIE)?.value);
+  } catch {
+    return NextResponse.json({ error: "The API server isn't reachable." }, { status: 503 });
+  }
+  if (!signedIn) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+
   const url = `${API_URL}/api/${path.join("/")}${req.nextUrl.search}`;
   const apiKey = getApiKey();
 

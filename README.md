@@ -166,7 +166,7 @@ npm run dev
 
 Open **http://localhost:3000** and the **Setup Wizard** walks you through it. (API health: **http://localhost:4000/api/status**.)
 
-There's no file to edit. The wizard covers choosing an LLM Provider (or skipping AI for now), its key (or, for OpenAI Codex, a ChatGPT sign-in) and model with a connection test, and an optional Finnhub key. Every step can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
+There's no file to edit. The wizard starts by creating your account: the one username and password that sign in to El Dorado (see [Signing in](#signing-in)). It then covers choosing an LLM Provider (or skipping AI for now), its key (or, for OpenAI Codex, a ChatGPT sign-in) and model with a connection test, and an optional Finnhub key. Every step after the account can be skipped, Esc included, and it shows only once per install, in every browser. Anything you enter there can be changed later in Settings (gear icon in the top bar), and values already set by environment variables show as "set by environment".
 
 ### Optional: AI assistant
 
@@ -305,11 +305,35 @@ These never appear in the UI. To use one under Docker that compose doesn't pass 
 | `NASDAQ_USER_AGENT` | Pins the browser User-Agent sent to Nasdaq | unset: each server process picks one from a built-in pool and rotates when it's blocked |
 | `YAHOO_USER_AGENT` | Pins the browser User-Agent sent to Yahoo Finance | unset: same as `NASDAQ_USER_AGENT` |
 
+### Signing in
+
+The web app has one account, created in the first step of the Setup Wizard, and every page and every `/api` call through it needs you to be signed in ([ADR-0016](docs/adr/0016-the-web-app-has-one-owner-account-signed-in-with-a-passkey-or-a-password.md)). There is never a second account. Until it exists, the web app serves only that first step, so create it before you expose the port to anyone else. An install that upgrades to this version keeps all its data and asks you to create the account the first time you open it.
+
+- **Signing in** opens a session that lasts 30 days in that browser. The **⏻** button at the right end of the top bar signs you out, which ends the session on the server.
+- **Failed sign-ins are limited**: after 5 wrong passwords within 15 minutes, signing in is refused until those 15 minutes are up, even with the right password. Restarting the api also clears the limit.
+- The password is stored only as a salted scrypt hash in `DATA_DIR/terminal.db`, never in plain text, and no API returns it.
+- **Calling the API directly** with `X-Api-Key: <API_KEY>` needs no sign-in and works as before.
+
+#### Resetting the password
+
+If you're locked out, reset the password with a command on the server. It asks for the new password twice, signs out every browser, and can change the username too with `-- --username <name>`:
+
+```bash
+# Docker
+docker compose exec api npm run reset-password
+
+# npm run dev / npm start (from the repo root, after npm run build -w server)
+npm run reset-password -w server
+```
+
+To pass the password without a prompt (for a script), pipe it in on one line: `echo 'new password' | docker compose exec -T api npm run reset-password`.
+
 ### Security defaults
 
 - The API binds to `127.0.0.1` and only accepts browser requests from `http://localhost:3000` by default — nothing else on your network can reach it out of the box.
 - The portfolio and AI endpoints require a shared secret. If you don't set `API_KEY` yourself, the API generates one on first run and saves it to `data/.api-key`; the bundled web app reads that file automatically, so local dev stays zero-config.
-- The Settings modal (gear icon in the top bar) sits behind the same secret, and the bundled web app sends it for you, so **anyone who can open the web UI can change Settings**, including the LLM Provider and its keys. That's one more reason to set `API_KEY` and `WEB_ORIGIN` before exposing the app. Saved keys are write-only: the UI shows only their last 4 characters.
+- The web app only serves pages and proxies `/api` calls for a signed-in browser (see [Signing in](#signing-in)); it adds the API key to a proxied call only then, so the key never reaches the browser. The Settings modal (gear icon in the top bar) sits behind the same secret, so **anyone signed in can change Settings**, including the LLM Provider and its keys. Saved keys are write-only: the UI shows only their last 4 characters.
+- Serve the web app over HTTPS (for example behind your own reverse proxy, which should set `X-Forwarded-Proto: https`) whenever it is reachable beyond your own machine, so the password and the session cookie never cross the network in clear text. The cookie is marked `Secure` when the request came in over HTTPS.
 - To expose this beyond your own machine, set `API_HOST=0.0.0.0`, `API_KEY=<a-strong-secret>` (on both the api and web processes), and `WEB_ORIGIN=<your actual origin>` explicitly. Don't do this without also keeping dependencies patched — see [Known limitations](#known-limitations) below.
 - The `/api/ai` rate limit (10 req/min) keys on `req.ip`. Calls made through the bundled web proxy all arrive from that proxy's own address, so by default every caller sharing it shares one bucket. If you're serving more than one real user through it, set `TRUST_PROXY=1` on the api process **only if** you also run your own reverse proxy in front of the web service that sets `X-Forwarded-For` from the real client and doesn't let visitors set it themselves — otherwise a caller can forge that header to dodge the limit.
 

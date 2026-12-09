@@ -1,0 +1,134 @@
+// Server-side only: the web app's half of the Owner Account (#17, ADR-0016). The API server
+// keeps the account and the Web Sessions (server/src/routes/ownerAccount.ts); this module calls
+// it with the API key, and keeps a session's id in an HttpOnly cookie the browser can't read.
+// The page gate (middleware.ts), the /api proxy and the /auth routes all go through here.
+
+import { NextResponse, type NextRequest } from "next/server";
+import { getApiKey } from "./api-key";
+import { apiUrl } from "./env";
+
+export const SESSION_COOKIE = "eldorado_session";
+
+/** The Owner Account API's path on the API server. The /api proxy never forwards to it. */
+export const OWNER_ACCOUNT_API_PATH = "owner-account";
+
+function ownerAccountUrl(path = ""): string {
+  return `${apiUrl()}/api/${OWNER_ACCOUNT_API_PATH}${path}`;
+}
+
+function headers(extra: Record<string, string> = {}): Headers {
+  const h = new Headers(extra);
+  const apiKey = getApiKey();
+  if (apiKey) h.set("x-api-key", apiKey);
+  return h;
+}
+
+/** Whether the Owner Account exists. Throws when the API server can't answer. */
+export async function accountExists(): Promise<boolean> {
+  const res = await fetch(ownerAccountUrl(), { headers: headers(), cache: "no-store" });
+  if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
+  return ((await res.json()) as { exists: boolean }).exists;
+}
+
+/** Whether the session id (from the cookie) is a live Web Session. Throws when the API
+ * server can't answer, so a caller fails closed rather than letting the request through. */
+export async function isSignedIn(sessionId: string | undefined): Promise<boolean> {
+  if (!sessionId) return false;
+  const res = await fetch(ownerAccountUrl("/sessions/current"), {
+    headers: headers({ "x-session-id": sessionId }),
+    cache: "no-store",
+  });
+  if (res.status === 401) return false;
+  if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
+  return true;
+}
+
+export type SessionResult =
+  | { ok: true; session: { id: string; expiresAt: string } }
+  | { ok: false; status: number; error: string; retryAfter?: string };
+
+async function sessionResult(res: Response): Promise<SessionResult> {
+  const body = (await res.json().catch(() => ({}))) as { session?: { id: string; expiresAt: string }; error?: string };
+  if (res.ok && body.session) return { ok: true, session: body.session };
+  return {
+    ok: false,
+    status: res.ok ? 502 : res.status,
+    error: body.error ?? `The API server answered ${res.status}.`,
+    retryAfter: res.headers.get("retry-after") ?? undefined,
+  };
+}
+
+async function postCredentials(path: string, username: unknown, password: unknown): Promise<SessionResult> {
+  let res: Response;
+  try {
+    res = await fetch(ownerAccountUrl(path), {
+      method: "POST",
+      headers: headers({ "content-type": "application/json" }),
+      body: JSON.stringify({ username, password }),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 503, error: "The API server isn't reachable." };
+  }
+  return sessionResult(res);
+}
+
+/** Creates the Owner Account (the Setup Wizard's first step) and opens a Web Session. */
+export function createAccount(username: unknown, password: unknown): Promise<SessionResult> {
+  return postCredentials("", username, password);
+}
+
+/** Signs in with a username and password, opening a Web Session. */
+export function signIn(username: unknown, password: unknown): Promise<SessionResult> {
+  return postCredentials("/sessions", username, password);
+}
+
+/** Ends the Web Session, so its id no longer works anywhere. */
+export async function endSession(sessionId: string): Promise<void> {
+  await fetch(ownerAccountUrl("/sessions/current"), {
+    method: "DELETE",
+    headers: headers({ "x-session-id": sessionId }),
+    cache: "no-store",
+  });
+}
+
+/** The session cookie's attributes: HttpOnly and SameSite=Lax always, and Secure when the
+ * browser reached the web app over HTTPS (directly, or through a proxy that says so). */
+export function sessionCookie(
+  session: { id: string; expiresAt: string },
+  request: { url: string; headers: Headers },
+  now = Date.now()
+) {
+  return {
+    name: SESSION_COOKIE,
+    value: session.id,
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: isHttps(request),
+    path: "/",
+    maxAge: Math.max(0, Math.floor((Date.parse(session.expiresAt) - now) / 1000)),
+  };
+}
+
+export function isHttps(request: { url: string; headers: Headers }): boolean {
+  return new URL(request.url).protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
+}
+
+/** The /auth routes' answer to a sign-in or account creation: the session cookie on success
+ * (its id never appears in the body), else the API server's status and message. */
+export function respondWithSession(result: SessionResult, request: NextRequest, successStatus: number): NextResponse {
+  if (!result.ok) {
+    const res = NextResponse.json({ error: result.error }, { status: result.status });
+    if (result.retryAfter) res.headers.set("retry-after", result.retryAfter);
+    return res;
+  }
+  const res = NextResponse.json({ signedIn: true }, { status: successStatus });
+  res.cookies.set(sessionCookie(result.session, request));
+  return res;
+}
+
+/** The JSON body's username and password, or nulls when the body isn't JSON. */
+export async function credentialsFrom(request: NextRequest): Promise<{ username: unknown; password: unknown }> {
+  const body = (await request.json().catch(() => null)) as { username?: unknown; password?: unknown } | null;
+  return { username: body?.username ?? null, password: body?.password ?? null };
+}

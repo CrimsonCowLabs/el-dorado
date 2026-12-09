@@ -11,6 +11,9 @@ import { imagesRouter } from "./routes/images.js";
 import { mountSettingsRoutes } from "./routes/settings.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
+import { mountOwnerAccountRoutes } from "./routes/ownerAccount.js";
+import { openOwnerAccountStore } from "./ownerAccount.js";
+import { createSignInThrottle } from "./signInThrottle.js";
 import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
@@ -134,6 +137,10 @@ mountMarkerRoutes(app);
 // Provider Sign-in (ADR-0014, #237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server; see routes/providerSignIn.ts.
 mountProviderSignInRoutes(app);
+// The Owner Account (ADR-0016, #17): the one username and password that sign in to the web app,
+// and its Web Sessions. Only the web app calls it, with the API key; a direct API caller with
+// API_KEY needs no session.
+mountOwnerAccountRoutes(app, { store: openOwnerAccountStore(db), throttle: createSignInThrottle() });
 // A chat-attached image persisted to disk under DATA_DIR/images (#30), served back by
 // its content-addressed id. No dedicated rate limit (unlike /api/ai's stricter one) --
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)
