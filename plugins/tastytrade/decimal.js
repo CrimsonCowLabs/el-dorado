@@ -19,8 +19,8 @@ const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d{1,3}))?$/;
 /** The most places a price is sent with: tastytrade's decimals carry no more. */
 const PRICE_PLACES = 6;
 
-/** @param {bigint} units @param {number} scale @returns {Decimal} */
-function make(units, scale) {
+/** `units / 10^scale` with its trailing zeros dropped. @param {bigint} units @param {number} scale @returns {Decimal} */
+function normalize(units, scale) {
   while (scale > 0 && units % 10n === 0n) {
     units /= 10n;
     scale -= 1;
@@ -32,7 +32,7 @@ function make(units, scale) {
 /**
  * One of tastytrade's decimals as a Decimal: a string such as "100", "27.74" or "-0.5", or now
  * and then a finite number (read by its shortest spelling, the digits its JSON had). Null for
- * anything else, an empty or non-numeric string included.
+ * anything else: an empty or non-numeric string, or one too large for any contract number.
  * @param {unknown} value
  * @returns {Decimal | null}
  */
@@ -44,13 +44,25 @@ export function parseDecimal(value) {
   const [, sign, whole, fraction = "", exponent = "0"] = match;
   if (whole === "" && fraction === "") return null;
   const units = BigInt(`${whole}${fraction}` || "0");
-  return make(sign === "-" ? -units : units, fraction.length - Number(exponent));
+  const d = normalize(sign === "-" ? -units : units, fraction.length - Number(exponent));
+  return Number.isFinite(toNumber(d)) ? d : null;
 }
+
+/** Zero. */
+export const ZERO = normalize(0n, 0);
+
+/**
+ * The decimal's size, made negative when `negative` says so: how tastytrade's unsigned amounts
+ * take their side from an `-effect` or a `quantity-direction`.
+ * @param {Decimal} a
+ * @param {boolean} negative
+ */
+export const withSign = (a, negative) => (negative ? negate(abs(a)) : abs(a));
 
 /** @param {Decimal} a @param {Decimal} b @returns {Decimal} */
 export function plus(a, b) {
   const scale = Math.max(a.scale, b.scale);
-  return make(a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale);
+  return normalize(a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale);
 }
 
 /** @param {Decimal} a @returns {Decimal} */
@@ -91,5 +103,5 @@ export function decimalOfNumber(n) {
   const divisor = 10n ** BigInt(exact.scale - PRICE_PLACES);
   const magnitude = exact.units < 0n ? -exact.units : exact.units;
   const rounded = (magnitude + divisor / 2n) / divisor;
-  return make(exact.units < 0n ? -rounded : rounded, PRICE_PLACES);
+  return normalize(exact.units < 0n ? -rounded : rounded, PRICE_PLACES);
 }

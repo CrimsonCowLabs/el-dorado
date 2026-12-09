@@ -16,7 +16,7 @@
 //   `fee-calculation`, each amount with its own `-effect`, and `warnings` (and, per the schema,
 //   `errors`), each with a `message`.
 import { decimal, instrumentOf, signed } from "./accountData.js";
-import { abs, decimalOfNumber, negate, parseDecimal, toDecimalString, toNumber } from "./decimal.js";
+import { decimalOfNumber, parseDecimal, toDecimalString, toNumber, withSign } from "./decimal.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderLeg} BrokerOrderLeg */
@@ -311,7 +311,7 @@ export function toPreview(data) {
   const feeCalculation = data?.["fee-calculation"];
   // A fee is what is charged: positive for a Debit, negative for a Credit (a rebate).
   const total = parseDecimal(feeCalculation?.["total-fees"]);
-  const fees = total === null ? null : toNumber(feeCalculation["total-fees-effect"] === "Credit" ? negate(abs(total)) : abs(total));
+  const fees = total === null ? null : toNumber(withSign(total, feeCalculation["total-fees-effect"] === "Credit"));
   const messages = (/** @type {unknown} */ list) =>
     (Array.isArray(list) ? list : []).flatMap((w) => (typeof w?.message === "string" && w.message.trim() !== "" ? [w.message.trim()] : []));
   return {

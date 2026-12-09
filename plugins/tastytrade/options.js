@@ -18,6 +18,7 @@
 // `maxContracts` stream at once, and values from before a dropped session are never served.
 // Greeks are passed on as dxFeed computes them; `volatility` is the implied volatility, a
 // fraction (docs/research/tastytrade-api.md).
+import { parseDecimal, toNumber } from "./decimal.js";
 import { toStreamerSymbol } from "./quotes.js";
 import { TastytradeError } from "./tastytradeApi.js";
 
@@ -69,8 +70,9 @@ function toStructure(data) {
       /** @type {Strike[]} */
       const strikes = [];
       for (const s of Array.isArray(expiration.strikes) ? expiration.strikes : []) {
-        const strike = Number(s?.["strike-price"]);
-        if (!Number.isFinite(strike)) continue;
+        const exact = parseDecimal(s?.["strike-price"]);
+        if (exact === null) continue;
+        const strike = toNumber(exact);
         const call = typeof s["call-streamer-symbol"] === "string" && s["call-streamer-symbol"] ? s["call-streamer-symbol"] : null;
         const put = typeof s["put-streamer-symbol"] === "string" && s["put-streamer-symbol"] ? s["put-streamer-symbol"] : null;
         strikes.push({ strike, call, put });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abs, decimalOfNumber, negate, parseDecimal, plus, sign, toDecimalString, toNumber } from "./decimal.js";
+import { abs, decimalOfNumber, negate, parseDecimal, plus, sign, toDecimalString, toNumber, withSign } from "./decimal.js";
 
 // The plugin's exact decimals (#23): tastytrade's money and quantities are JSON strings, to be
 // read "with a decimal type, never a binary float". Arithmetic on them is exact; a decimal
@@ -25,7 +25,7 @@ describe("parseDecimal", () => {
   });
 
   it("refuses empty or non-numeric values", () => {
-    for (const bad of ["", "   ", "abc", "1.2.3", "NaN", "Infinity", "1,000", "$5", "-", ".", "1e", "1e99999999", null, undefined, {}, true]) {
+    for (const bad of ["", "   ", "abc", "1.2.3", "NaN", "Infinity", "1,000", "$5", "-", ".", "1e", "1e99999999", "1e400", "-1e400", null, undefined, {}, true]) {
       expect(parseDecimal(bad)).toBeNull();
     }
   });
@@ -71,5 +71,6 @@ describe("arithmetic", () => {
     expect(toDecimalString(abs(d("-2.5")))).toBe("2.5");
     expect(toDecimalString(negate(d("-2.5")))).toBe("2.5");
     expect([sign(d("-0.001")), sign(d("0.000")), sign(d("7"))]).toEqual([-1, 0, 1]);
+    expect([withSign(d("2.5"), true), withSign(d("-2.5"), true), withSign(d("-2.5"), false)].map(toDecimalString)).toEqual(["-2.5", "-2.5", "2.5"]);
   });
 });

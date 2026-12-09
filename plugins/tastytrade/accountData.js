@@ -19,7 +19,7 @@
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 /** @typedef {import("./decimal.js").Decimal} Decimal */
 
-import { abs, negate, parseDecimal, plus, sign, toNumber } from "./decimal.js";
+import { ZERO, negate, parseDecimal, plus, sign, toNumber, withSign } from "./decimal.js";
 
 /** A Decimal as a contract field: a number, or null for none. @param {Decimal | null} d */
 const contractNumber = (d) => (d === null ? null : toNumber(d));
@@ -41,7 +41,7 @@ export const decimal = (value) => contractNumber(parseDecimal(value));
 export function signedDecimal(raw, key) {
   const d = parseDecimal(raw?.[key]);
   if (d === null) return null;
-  return raw?.[`${key}-effect`] === "Debit" ? negate(abs(d)) : abs(d);
+  return withSign(d, raw?.[`${key}-effect`] === "Debit");
 }
 
 /** `signedDecimal` as a contract field. @param {any} raw @param {string} key */
@@ -95,7 +95,7 @@ export function parseOccSymbol(symbol) {
     root: root.trim(),
     expiration: `20${yy}-${mm}-${dd}`,
     optionType: cp === "C" ? "CALL" : "PUT",
-    strike: Number(strike) / 1000,
+    strike: toNumber(/** @type {Decimal} */ (parseDecimal(`${strike}e-3`))),
   };
 }
 
@@ -133,7 +133,7 @@ export function toPosition(raw) {
   const size = parseDecimal(raw?.quantity);
   const direction = raw?.["quantity-direction"];
   if (!instrument || size === null || sign(size) === 0 || direction === "Zero") return null;
-  const quantity = toNumber(direction === "Short" ? negate(abs(size)) : abs(size));
+  const quantity = toNumber(withSign(size, direction === "Short"));
   const multiplier = decimal(raw.multiplier);
   return {
     ...instrument,
@@ -163,8 +163,6 @@ export function toBalances(raw) {
 
 /** The fee fields of a transaction, each with its own `-effect`. */
 const FEE_FIELDS = ["commission", "clearing-fees", "regulatory-fees", "proprietary-index-option-fees", "currency-conversion-fees"];
-
-const ZERO = /** @type {Decimal} */ (parseDecimal("0"));
 
 /**
  * One tastytrade transaction as a BrokerFill, or null when it isn't a fill: only `Trade`
