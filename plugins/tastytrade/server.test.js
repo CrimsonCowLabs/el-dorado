@@ -350,11 +350,13 @@ describe("the environments line (#28): which tastytrade hosts the plugin talks t
     expect(logged[1]).toMatch(/^\[tastytrade\] Orders and account data: production \(https:\/\/api\.tastyworks\.com\), not set up\./);
   });
 
-  it("never shows a credential", async () => {
-    const { logged, values } = start({ ...PRODUCTION, ...SANDBOX });
-    values.order_environment = "production";
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(logged).toHaveLength(2);
-    for (const credential of CREDENTIALS) expect(logged.join("\n")).not.toContain(credential);
+  it("never shows a credential, set up or half set up", async () => {
+    for (const values of [{ ...PRODUCTION, ...SANDBOX }, { production_client_secret: "prod-secret", sandbox_refresh_token: "sb-refresh" }]) {
+      const { logged } = start(values);
+      values.order_environment = "production";
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(logged).toHaveLength(2);
+      for (const credential of CREDENTIALS) expect(logged.join("\n")).not.toContain(credential);
+    }
   });
 });

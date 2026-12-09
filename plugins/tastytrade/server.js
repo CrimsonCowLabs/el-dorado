@@ -47,7 +47,10 @@ const ENVIRONMENTS = [
   },
 ];
 
-/** How often the Order Environment Setting is read to log a change (#28): a cheap Settings read. */
+/**
+ * How often the Order Environment Setting is read to log a change (#28). Each read is one
+ * Settings lookup; the timer never calls tastytrade, so it can't trip the token lock (#20).
+ */
 const ORDER_ENVIRONMENT_POLL_MS = 5_000;
 
 /**
@@ -122,6 +125,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
       });
     const production = restApi("production");
     const sandbox = restApi("sandbox");
+    const apis = { production, sandbox };
 
     api.registerConnectionCheck(() => checkConnection({ production, sandbox }));
 
@@ -130,13 +134,13 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
     // Settings have no change hook: each read of the Order Environment compares it with the one
     // last logged, and a timer reads it every few seconds so a change shows without a Broker call.
     /** @type {TastytradeEnvironment | undefined} */
-    let logged;
+    let lastLoggedEnvironment;
     /** @returns {TastytradeEnvironment} */
     const orderEnvironment = () => {
       const environment = api.getSetting("order_environment") === "production" ? "production" : "sandbox";
-      if (environment !== logged) {
-        logged = environment;
-        log(environmentsLine(environment === "production" ? production : sandbox, production));
+      if (environment !== lastLoggedEnvironment) {
+        lastLoggedEnvironment = environment;
+        log(environmentsLine(apis[environment], production));
       }
       return environment;
     };
@@ -145,7 +149,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
 
     api.registerBroker(
       createTastytradeBroker({
-        apis: { production, sandbox },
+        apis,
         streamers: {
           production: createAccountStreamer({ environment: "production", api: production, WebSocket, log }),
           sandbox: createAccountStreamer({ environment: "sandbox", api: sandbox, WebSocket, log }),
