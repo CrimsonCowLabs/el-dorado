@@ -46,11 +46,11 @@ describe("describeOpenOrder", () => {
 });
 
 describe("placedByLabel", () => {
-  it("names who placed an order, or that it was placed outside OpenTerminal", () => {
+  it("names who placed an order, or that it was placed outside El Dorado", () => {
     expect(placedByLabel({ kind: "user" })).toBe("You");
     expect(placedByLabel({ kind: "pending_order", pendingOrderId: 4 })).toBe("Pending Order #4");
     expect(placedByLabel({ kind: "plugin", pluginId: "auto" })).toBe("Plugin auto");
-    expect(placedByLabel(null)).toBe("Outside OpenTerminal");
+    expect(placedByLabel(null)).toBe("Outside El Dorado");
   });
 });
 

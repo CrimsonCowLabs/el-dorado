@@ -50,7 +50,7 @@ export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "ti
 
 /** Who placed an order, for its row in the list. */
 export function placedByLabel(cause: OrderCause | null): string {
-  if (!cause) return "Outside OpenTerminal";
+  if (!cause) return "Outside El Dorado";
   if (cause.kind === "user") return "You";
   if (cause.kind === "pending_order") return `Pending Order #${cause.pendingOrderId}`;
   return `Plugin ${cause.pluginId}`;

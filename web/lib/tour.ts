@@ -88,7 +88,7 @@ const AFTER_EXTRA: TourStep[] = [
     target: "topbar",
     title: "The top bar",
     body:
-      "⚙ opens Settings. ? takes this tour again at any time. The build version at the right tells you which version of OpenTerminal is running.",
+      "⚙ opens Settings. ? takes this tour again at any time. The build version at the right tells you which version of El Dorado is running.",
   },
 ];
 

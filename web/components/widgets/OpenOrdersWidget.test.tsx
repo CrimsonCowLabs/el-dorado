@@ -58,10 +58,10 @@ describe("OpenOrdersWidget", () => {
     };
   });
 
-  it("lists a Linked Portfolio's working orders, including ones placed outside OpenTerminal, with the Order Environment", () => {
+  it("lists a Linked Portfolio's working orders, including ones placed outside El Dorado, with the Order Environment", () => {
     const html = renderToStaticMarkup(<OpenOrdersWidget />);
     expect(html).toContain("SELL 10 AAPL · Stop 120.00 · GTC");
-    expect(html).toContain("Outside OpenTerminal");
+    expect(html).toContain("Outside El Dorado");
     expect(html).toMatch(/data-testid="order-environment"[^>]*>SANDBOX/);
     expect(html).not.toContain(">Main<");
   });

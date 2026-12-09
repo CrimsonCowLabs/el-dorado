@@ -100,9 +100,9 @@ describe("PluginPane", () => {
   });
 
   it("starts with the Plugin's package description as its intro", () => {
-    const html = render({ ...plugin("example", true), description: "Example OpenTerminal plugin: a route, a tool and a widget." });
-    expect(html).toMatch(/<\/h2>.*<p[^>]*>Example OpenTerminal plugin: a route, a tool and a widget\.<\/p>/);
-    expect(html.indexOf("Example OpenTerminal plugin")).toBeLessThan(html.indexOf("Switching applies"));
+    const html = render({ ...plugin("example", true), description: "Example El Dorado plugin: a route, a tool and a widget." });
+    expect(html).toMatch(/<\/h2>.*<p[^>]*>Example El Dorado plugin: a route, a tool and a widget\.<\/p>/);
+    expect(html.indexOf("Example El Dorado plugin")).toBeLessThan(html.indexOf("Switching applies"));
   });
 
   it("shows no intro for a Plugin without a description", () => {

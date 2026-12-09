@@ -146,7 +146,7 @@ export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> 
     const deviceAuthId = data?.device_auth_id;
     const userCode = data?.user_code ?? data?.usercode;
     if (typeof deviceAuthId !== "string" || typeof userCode !== "string") {
-      throw new DeviceCodeError("auth.openai.com sent a sign-in code OpenTerminal doesn't understand.");
+      throw new DeviceCodeError("auth.openai.com sent a sign-in code El Dorado doesn't understand.");
     }
     const seconds = Number(data?.interval);
     const intervalMs = Number.isFinite(seconds) && seconds > 0 ? Math.max(seconds * 1000, MIN_POLL_INTERVAL_MS) : DEFAULT_POLL_INTERVAL_MS;
@@ -166,7 +166,7 @@ export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> 
     const data = await readJson(res);
     const { id_token: idToken, access_token: accessToken, refresh_token: refreshToken } = data ?? {};
     if (typeof idToken !== "string" || typeof accessToken !== "string" || typeof refreshToken !== "string") {
-      throw new DeviceCodeError("auth.openai.com finished the sign-in without the tokens OpenTerminal needs. Start again.");
+      throw new DeviceCodeError("auth.openai.com finished the sign-in without the tokens El Dorado needs. Start again.");
     }
     return { accessToken, refreshToken, idToken, accountId: idTokenClaims(idToken).accountId };
   }
@@ -201,7 +201,7 @@ export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> 
         }
         const data = await readJson(res);
         if (typeof data?.authorization_code !== "string" || typeof data?.code_verifier !== "string") {
-          state = { state: "failed", message: "auth.openai.com approved the code in a way OpenTerminal doesn't understand." };
+          state = { state: "failed", message: "auth.openai.com approved the code in a way El Dorado doesn't understand." };
           return;
         }
         const tokens = await exchangeCode(data.authorization_code, data.code_verifier, signal);
@@ -294,7 +294,7 @@ const TERMINAL_REFRESH_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 /** What one refresh call came to. `rejected` is a terminal error; `failed` is anything that may
- * pass (a network failure, a 5xx, an answer OpenTerminal doesn't understand). */
+ * pass (a network failure, a 5xx, an answer El Dorado doesn't understand). */
 type TokenRefreshResult =
   | { outcome: "refreshed"; tokens: ProviderSignInTokens }
   | { outcome: "rejected"; code: string }

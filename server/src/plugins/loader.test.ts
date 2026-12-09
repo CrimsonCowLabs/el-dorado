@@ -588,9 +588,9 @@ describe("a Market Data Source", () => {
   it.each([
     [
       { news: async () => [] },
-      /Market Data Source names "news", a kind this OpenTerminal doesn't route \(it routes: quotes, priceBars, optionChains\)/,
+      /Market Data Source names "news", a kind this El Dorado doesn't route \(it routes: quotes, priceBars, optionChains\)/,
     ],
-    [{ quotes, fundamentals: async () => [] }, /names "fundamentals", a kind this OpenTerminal doesn't route/],
+    [{ quotes, fundamentals: async () => [] }, /names "fundamentals", a kind this El Dorado doesn't route/],
     [{}, /Market Data Source must serve at least one kind \(quotes, priceBars, optionChains\)/],
     [{ optionChains: {} }, /Market Data Source's "optionChains" must be a function/],
     [{ quotes: "yes" }, /Market Data Source's "quotes" must be a function/],

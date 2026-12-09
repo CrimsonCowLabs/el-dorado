@@ -57,7 +57,7 @@ export default function TopBar() {
 
   return (
     <header data-tour="topbar" className="flex items-center gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] shrink-0">
-      <span className="amber font-bold tracking-widest">OPENTERMINAL</span>
+      <span className="amber font-bold tracking-widest">EL DORADO</span>
       <span className={market.className}>● {market.text}</span>
       <Clock tz="America/New_York" label="NY" />
       <Clock tz="Europe/Rome" label="MIL" />

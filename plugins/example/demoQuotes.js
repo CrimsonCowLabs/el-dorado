@@ -30,7 +30,7 @@ export function demoQuote(nowMs) {
   const change = cents(price - PREVIOUS_CLOSE);
   return {
     symbol: DEMO_SYMBOL,
-    name: "OpenTerminal demo quote (example plugin)",
+    name: "El Dorado demo quote (example plugin)",
     price,
     change,
     changePercent: cents((change / PREVIOUS_CLOSE) * 100),

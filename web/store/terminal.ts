@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { renamedLocalStorage } from "../lib/renamedStorage";
 import { normalizeSymbol } from "../lib/symbol";
 import { getWidget } from "../lib/widgetRegistry";
 
@@ -119,7 +120,8 @@ export const useTerminal = create<TerminalState>()(
       resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT }),
     }),
     {
-      name: "openterminal-workspace",
+      name: "eldorado-workspace",
+      storage: renamedLocalStorage("openterminal-workspace"),
       partialize: ({ settingsOpen, tourOpen, ...persisted }) => persisted,
     }
   )

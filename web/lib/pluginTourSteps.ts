@@ -12,6 +12,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { renamedLocalStorage } from "./renamedStorage";
 import { pluginTourSteps, withTourStepsSeen, type LoadedPluginTourStep } from "./tour";
 
 const registered: LoadedPluginTourStep[] = [];
@@ -33,6 +34,6 @@ export const useSeenTourSteps = create<{ seen: string[]; markSeen: (ids: readonl
       seen: [],
       markSeen: (ids) => set((st) => ({ seen: withTourStepsSeen(st.seen, ids) })),
     }),
-    { name: "openterminal-tour-seen" }
+    { name: "eldorado-tour-seen", storage: renamedLocalStorage("openterminal-tour-seen") }
   )
 );

@@ -153,7 +153,7 @@ function StepBody(props: SetupWizardViewProps) {
     case "welcome":
       return (
         <>
-          <StepTitle>Welcome to OpenTerminal</StepTitle>
+          <StepTitle>Welcome to El Dorado</StepTitle>
           <p>A few quick steps set up the AI assistant and market data. Every step is optional.</p>
           <p className="dim">
             You can change any of this later in Settings (⚙ in the top bar). A value already set by an environment
@@ -188,7 +188,7 @@ function StepBody(props: SetupWizardViewProps) {
         <>
           <StepTitle>Market data (optional)</StepTitle>
           <p className="dim">
-            OpenTerminal works without a key. A free Finnhub key adds Finnhub quotes and news.
+            El Dorado works without a key. A free Finnhub key adds Finnhub quotes and news.
           </p>
           <Fields {...props} />
         </>

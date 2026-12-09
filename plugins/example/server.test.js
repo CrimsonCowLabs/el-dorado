@@ -88,7 +88,7 @@ describe("example plugin server entry", () => {
     await registerExamplePlugin(api);
     expect(tools.map((t) => t.def.name)).toEqual(["example_market_proverb"]);
     const result = await tools[0].run({ topic: "risk" });
-    expect(result).toMatchObject({ topic: "risk", source: "OpenTerminal example plugin" });
+    expect(result).toMatchObject({ topic: "risk", source: "El Dorado example plugin" });
     expect(typeof result.proverb).toBe("string");
   });
 

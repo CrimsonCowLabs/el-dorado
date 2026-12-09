@@ -74,7 +74,7 @@ export default function registerExamplePlugin(api) {
     def: {
       name: "example_market_proverb",
       description:
-        "Returns a classic market proverb, optionally about one topic. Provided by the OpenTerminal example plugin; use it when the user asks for a trading proverb or saying.",
+        "Returns a classic market proverb, optionally about one topic. Provided by the El Dorado example plugin; use it when the user asks for a trading proverb or saying.",
       parameters: {
         type: "object",
         properties: {
@@ -82,7 +82,7 @@ export default function registerExamplePlugin(api) {
         },
       },
     },
-    run: async (args) => ({ ...pickProverb(args.topic ?? settingTopic()), source: "OpenTerminal example plugin" }),
+    run: async (args) => ({ ...pickProverb(args.topic ?? settingTopic()), source: "El Dorado example plugin" }),
   });
 
   // The statusPath (Plugin API 1.1.0, #180) is where the hosted API answers whether the

@@ -48,7 +48,7 @@ describe("SetupWizardView", () => {
     const html = render({ step: "welcome" });
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
-    expect(html).toContain("Welcome to OpenTerminal");
+    expect(html).toContain("Welcome to El Dorado");
     expect(html).toMatch(/<button type="submit"[^>]*>Get started<\/button>/);
     expect(html).toContain("Esc to skip setup");
     expect(buttons(html)).toEqual(["Skip setup", "Get started"]);

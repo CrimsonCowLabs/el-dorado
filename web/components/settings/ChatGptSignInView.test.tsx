@@ -108,7 +108,7 @@ describe("ChatGptSignInView", () => {
 
   it("notes after signing out that the session can also be ended from ChatGPT", () => {
     const html = render({ signIn: notSignedIn, deviceCode: idle }, { signedOut: true });
-    expect(html).toContain("Signed out of OpenTerminal.");
+    expect(html).toContain("Signed out of El Dorado.");
     expect(html).toContain("end the session from");
   });
 

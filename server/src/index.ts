@@ -167,7 +167,7 @@ app.get("/api/status", (_req, res) => {
 const { host: HOST, port: PORT } = apiListenAddress();
 app.listen(PORT, HOST, () => {
   console.log(
-    `OpenTerminal API ${buildInfo.sha} (built ${buildInfo.builtAt ?? "unknown"}) listening on http://${HOST}:${PORT}`
+    `El Dorado API ${buildInfo.sha} (built ${buildInfo.builtAt ?? "unknown"}) listening on http://${HOST}:${PORT}`
   );
 });
 

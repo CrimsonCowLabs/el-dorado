@@ -141,7 +141,7 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
         </div>
         {(signedIn || props.signedOut) && (
           <span className="dim">
-            {props.signedOut ? "Signed out of OpenTerminal. " : "Signing in again replaces this sign-in. Sign out deletes it from OpenTerminal. "}
+            {props.signedOut ? "Signed out of El Dorado. " : "Signing in again replaces this sign-in. Sign out deletes it from El Dorado. "}
             You can also end the session from{" "}
             <a href={CHATGPT_SECURITY_URL} {...external} className="underline">
               ChatGPT&apos;s Settings › Security
