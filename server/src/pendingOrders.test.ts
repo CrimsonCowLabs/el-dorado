@@ -309,6 +309,32 @@ describe("confirmPendingOrder", () => {
       expect(placed.detail).toMatchObject({ cause: { kind: "pending_order", pendingOrderId: po.id }, acknowledgedWarnings: [WARNING] });
     });
 
+    it("sends the refused confirm's own preview once its warnings are acknowledged, so warnings that change with every preview can still be (#26)", async () => {
+      const po = await propose(bigBuy());
+      let previews = 0;
+      const warnEachTime = paper.previewOrder.bind(paper);
+      paper.previewOrder = async (accountId, order) => ({ ...(await warnEachTime(accountId, order)), warnings: [`warning #${++previews}`] });
+      const refused = await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: ["warning #0"] }, opts());
+      expect(refused).toMatchObject({ ok: false, reason: "preview_warnings", warnings: ["warning #1"] });
+      const placed = await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: ["warning #1"] }, opts());
+      expect(placed).toMatchObject({ ok: true, pendingOrder: { status: "confirmed" }, preview: { warnings: ["warning #1"] } });
+      expect(previews).toBe(1);
+    });
+
+    it("previews afresh after the refused confirm's preview went stale, or the order was edited", async () => {
+      const po = await propose(bigBuy());
+      await pending.confirmPendingOrder(registry, po.id, {}, opts());
+      now = new Date(now.getTime() + 3 * 60_000);
+      expect(await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: [WARNING] }, opts())).toMatchObject({ ok: true });
+      expect(previewCalls).toBe(2);
+
+      const other = await propose(bigBuy());
+      await pending.confirmPendingOrder(registry, other.id, {}, opts());
+      const edited = buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 999 }] });
+      const result = await pending.confirmPendingOrder(registry, other.id, { order: edited, acknowledgedWarnings: [WARNING] }, opts());
+      expect(result).toMatchObject({ ok: false, reason: "preview_warnings", warnings: [expect.stringContaining("$149850.00")] });
+    });
+
     it("isn't placed when the warnings changed since the person read them", async () => {
       const po = await propose(bigBuy());
       expect(await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: ["an older warning"] }, opts())).toMatchObject({

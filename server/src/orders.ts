@@ -644,6 +644,18 @@ export function sentOrder(clientOrderId: string): { sentAt: string | null; broke
 }
 
 /**
+ * The Order Preview made under `clientOrderId` while it can still be first sent: never sent and
+ * fresh (ORDER_PREVIEW_TTL_MS). Null otherwise, or for an unknown id.
+ */
+export function unsentFreshPreview(clientOrderId: string, now: Date): BrokerOrderPreview | null {
+  const row = db.prepare("SELECT preview, previewed_at, sent_at FROM orders WHERE client_order_id = ?").get(clientOrderId) as
+    | { preview: string; previewed_at: string; sent_at: string | null }
+    | undefined;
+  if (!row || row.sent_at !== null || now.getTime() - Date.parse(row.previewed_at) > ORDER_PREVIEW_TTL_MS) return null;
+  return JSON.parse(row.preview) as BrokerOrderPreview;
+}
+
+/**
  * A Linked Portfolio's working orders as its Broker reports them (#200), including ones placed
  * outside El Dorado, each with who placed it through the core (null when no one did). A
  * read, so the Trading Switch doesn't block it; it needs the Broker to be available. Given an

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
+import { apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary } from "../../lib/linkedPortfolio";
 import { describeOpenOrder } from "../../lib/openOrders";
 import {
@@ -91,7 +91,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
     // Confirming previews the order again: if its warnings changed since they were read (#26),
     // the refusal names the new ones, to be read and ticked before confirming again.
     onError: (err) => {
-      const warnings = err instanceof ApiError ? refusedWarnings(err) : null;
+      const warnings = refusedWarnings(err);
       if (warnings) setPreviewed((p) => (p ? withRefusedWarnings(p, warnings) : p));
       refresh();
     },

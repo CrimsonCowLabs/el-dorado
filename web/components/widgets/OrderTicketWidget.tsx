@@ -68,8 +68,8 @@ export function PreviewWarnings({
   if (warnings.length === 0) return null;
   return (
     <div data-testid="preview-warnings">
-      {warnings.map((w) => (
-        <div key={w} className="down">⚠ {w}</div>
+      {warnings.map((w, i) => (
+        <div key={i} className="down">⚠ {w}</div>
       ))}
       <label className="flex gap-1 items-center">
         <input

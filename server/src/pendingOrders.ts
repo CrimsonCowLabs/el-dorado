@@ -24,6 +24,7 @@ import {
   placeOrder,
   previewOrder,
   sentOrder,
+  unsentFreshPreview,
   type OrderCause,
   type OrderDraft,
   type OrderOptions,
@@ -195,6 +196,15 @@ export function proposePendingOrder(
 /** Pending Orders a confirm is under way for: they can't be confirmed again, edited or rejected until it ends. */
 const confirming = new Set<number>();
 
+/**
+ * The Client Order ID of the fresh Order Preview a confirm was refused on for its warnings (#26),
+ * by Pending Order. The next confirm sends that preview, if still fresh, rather than previewing
+ * again, so the acknowledgement it carries is of the warnings the person was shown: a Broker
+ * whose warnings change with every preview (live amounts) could otherwise never be confirmed.
+ * Dropped by an edit, a preview or a reject; kept in memory only, so a restart just previews afresh.
+ */
+const warnedPreviews = new Map<number, string>();
+
 /** The Pending Order `id` while it is still pending and no confirm is under way for it, or why not. */
 function stillPending(registry: BrokerRegistry, id: number): PendingOrderResult {
   if (confirming.has(id)) return refuse(409, "this Pending Order is being confirmed");
@@ -216,6 +226,7 @@ function applyEdit(registry: BrokerRegistry, po: PendingOrder, raw: unknown): Pe
     );
   }
   db.prepare("UPDATE pending_orders SET request = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(checked.order), po.id);
+  warnedPreviews.delete(po.id);
   const edited = getPendingOrder(registry, po.id) as PendingOrder;
   audit("edited", edited, { before: po.order, after: edited.order });
   return { ok: true, pendingOrder: edited };
@@ -247,6 +258,7 @@ export async function previewPendingOrder(
   const found = pendingWithEdit(registry, id, order);
   if (!found.ok) return found;
   const po = found.pendingOrder;
+  warnedPreviews.delete(po.id);
   return previewOrder(registry, { portfolioId: po.portfolioId, order: po.order, cause: causeOf(po) }, options);
 }
 
@@ -266,7 +278,7 @@ function markConfirmed(registry: BrokerRegistry, id: number, clientOrderId: stri
  *
  * When the fresh preview has warnings, it is placed only if `acknowledgedWarnings`, the person
  * confirming's acknowledgement, names exactly them (#26); otherwise the refusal carries them to
- * show, and the next confirm previews afresh. The AI assistant, which only proposes, can't
+ * show, and the next confirm sends that same preview while it is fresh (see warnedPreviews). The AI assistant, which only proposes, can't
  * acknowledge anything, so it can never send an order past its warnings, just as a Plugin can't.
  */
 export async function confirmPendingOrder(
@@ -284,7 +296,13 @@ export async function confirmPendingOrder(
 
     let clientOrderId = po.clientOrderId;
     let preview: BrokerOrderPreview | null = null;
-    if (clientOrderId === null) {
+    const warned = warnedPreviews.get(po.id);
+    warnedPreviews.delete(po.id);
+    const warnedPreview = clientOrderId === null && warned ? unsentFreshPreview(warned, (options.now ?? (() => new Date()))()) : null;
+    if (warned && warnedPreview) {
+      clientOrderId = warned;
+      preview = warnedPreview;
+    } else if (clientOrderId === null) {
       const previewed = await previewOrder(registry, { portfolioId: po.portfolioId, order: po.order, cause }, options);
       if (!previewed.ok) return previewed;
       clientOrderId = previewed.clientOrderId;
@@ -308,6 +326,7 @@ export async function confirmPendingOrder(
     if (!sent?.sentAt || placed.reason === "resend_expired") {
       db.prepare("UPDATE pending_orders SET client_order_id = NULL WHERE id = ?").run(po.id);
     }
+    if (placed.reason === "preview_warnings") warnedPreviews.set(po.id, clientOrderId);
     if (placed.reason === "resend_expired") {
       return {
         ...placed,
@@ -326,6 +345,7 @@ export async function confirmPendingOrder(
 export function rejectPendingOrder(registry: BrokerRegistry, id: number): PendingOrderResult {
   const found = stillPending(registry, id);
   if (!found.ok) return found;
+  warnedPreviews.delete(id);
   db.prepare("UPDATE pending_orders SET status = 'rejected', resolved_at = datetime('now') WHERE id = ?").run(id);
   const rejected = getPendingOrder(registry, id) as PendingOrder;
   audit("rejected", rejected, { order: rejected.order, clientOrderId: rejected.clientOrderId });
