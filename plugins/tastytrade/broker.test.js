@@ -1031,9 +1031,11 @@ describe("orders: replacing and cancelling", () => {
   });
 });
 
-describe("an account's authority level (#27)", () => {
+describe("accounts: authority level", () => {
+  /** The account list with one account at `authority`, a level or a function giving it at each read. */
   const listing = (authority) => ({
-    "GET /customers/me/accounts": () => accountsResponse([{ number: "5WT0001", nickname: "Joint", authority }]),
+    "GET /customers/me/accounts": () =>
+      accountsResponse([{ number: "5WT0001", nickname: "Joint", authority: typeof authority === "function" ? authority() : authority }]),
   });
 
   it.each([
@@ -1083,13 +1085,14 @@ describe("an account's authority level (#27)", () => {
     await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toMatchObject({ buyingPowerEffect: -1502.5 });
   });
 
-  it("doesn't refuse an account it hasn't listed yet, and follows a change in the next listing", async () => {
+  it("follows a change in the next account list", async () => {
     let authority = "owner";
     const { broker } = plugin({
-      "GET /customers/me/accounts": () => accountsResponse([{ number: "5WT0001", nickname: "Joint", authority }]),
+      ...listing(() => authority),
       ...accountRoutes(),
       [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }),
     });
+    await broker.accounts();
     await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
     authority = "read-only";
     await broker.accounts();
@@ -1097,5 +1100,29 @@ describe("an account's authority level (#27)", () => {
     authority = "owner";
     await broker.accounts();
     await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+  });
+
+  it("after a restart, reads the account list once to learn the level, sending no order request for a read-only account", async () => {
+    const { broker, fetch } = plugin(listing("read-only"));
+    // Nothing has listed the accounts since start-up: the first order call does, once.
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).rejects.toThrow("This tastytrade account is read-only for your login.");
+    await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow(/read-only/);
+    expect(callsTo(fetch, "/customers/me/accounts")).toHaveLength(1);
+    expect(fetch.calls.filter((c) => c.url.includes("/orders"))).toHaveLength(0);
+  });
+
+  it("doesn't refuse when the account list can't be read, nor an account the list leaves out", async () => {
+    const answers = [() => json(500, {}), () => accountsResponse([])];
+    const { broker, fetch } = plugin({
+      "GET /customers/me/accounts": () => answers.shift()(),
+      ...accountRoutes(),
+      [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+    await expect(broker.previewOrder(ACCOUNT, equityOrder())).resolves.toBeDefined();
+    // A failed read is tried again on the next order; a list that leaves the account out isn't.
+    expect(callsTo(fetch, "/customers/me/accounts")).toHaveLength(2);
+    expect(sent(fetch, "POST", `${ORDERS}/dry-run`)).toHaveLength(3);
   });
 });

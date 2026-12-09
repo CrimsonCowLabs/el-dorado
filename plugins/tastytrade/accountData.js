@@ -79,9 +79,6 @@ export function authorityLevel(item) {
   return typeof level === "string" && level.trim() !== "" ? level.trim() : null;
 }
 
-/** The authority level whose orders the Broker refuses before any request (#27). */
-export const READ_ONLY = "read-only";
-
 /**
  * One item of GET /customers/me/accounts as a BrokerAccount, or null for a closed or unusable one.
  * Its name carries its authority level unless that is `owner` or absent (#27), e.g.
@@ -96,8 +93,8 @@ export function toAccount(item, environment) {
   if (typeof number !== "string" || number === "" || account["is-closed"] === true) return null;
   const label = [account.nickname, account["account-type-name"]].find((s) => typeof s === "string" && s.trim() !== "") ?? "Account";
   const level = authorityLevel(item);
-  const authority = level && level !== "owner" ? ` · ${level}` : "";
-  return { id: accountId(environment, number), name: `${label.trim()} (${number})${authority}`, environment };
+  const shownLevel = level && level !== "owner" ? ` · ${level}` : "";
+  return { id: accountId(environment, number), name: `${label.trim()} (${number})${shownLevel}`, environment };
 }
 
 /**

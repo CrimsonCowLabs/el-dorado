@@ -13,7 +13,7 @@
 //
 // Facts relied on are in docs/research/tastytrade-api.md ("Accounts, balances, positions and
 // transactions", "Account streamer", "Orders").
-import { READ_ONLY, authorityLevel, parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
+import { authorityLevel, parseAccountId, toAccount, toBalances, toFill, toPosition } from "./accountData.js";
 import {
   WORKING_STATUSES,
   extendedHoursTimeInForce,
@@ -159,11 +159,54 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   const sending = new Map();
   /**
    * Each account's authority level as the last account list gave it, by account id (#27), so
-   * an order is checked without a request of its own. An account not listed since start-up
-   * isn't refused: tastytrade's own 403 is the backstop.
+   * an order call is checked without a request of its own once the accounts have been listed.
    * @type {Map<string, string | null>}
    */
-  const authority = new Map();
+  const authorityLevels = new Map();
+  /** Each environment's account list being read for an order call, by environment. @type {Map<TastytradeEnvironment, Promise<unknown>>} */
+  const listing = new Map();
+
+  /**
+   * The environment's open accounts, remembering each one's authority level.
+   * @param {TastytradeEnvironment} environment
+   * @param {import("./tastytradeApi.js").RequestOptions} [options]
+   */
+  async function listAccounts(environment, options) {
+    const items = itemsOf(await apis[environment].get("/customers/me/accounts", options));
+    return items.flatMap((/** @type {any} */ item) => {
+      const account = toAccount(item, environment);
+      if (!account) return [];
+      authorityLevels.set(account.id, authorityLevel(item));
+      return [account];
+    });
+  }
+
+  /**
+   * Refuses any order call on an account the login may only read, before any order request
+   * (#27). An account not listed since start-up has its environment's account list read once,
+   * without backing off (the core waits only briefly for a send). If that read fails, or the
+   * list leaves the account out, or its level isn't one the plugin knows, nothing is refused:
+   * tastytrade's own 403 is the backstop.
+   * @param {string} id
+   */
+  async function checkTradable(id) {
+    const { environment } = route(id);
+    if (!authorityLevels.has(id)) {
+      let reading = listing.get(environment);
+      if (!reading) {
+        reading = listAccounts(environment, SEND_READ).finally(() => listing.delete(environment));
+        listing.set(environment, reading);
+      }
+      try {
+        await reading;
+      } catch (err) {
+        log(`[tastytrade] Couldn't read the account list to check ${id}'s authority level: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      if (!authorityLevels.has(id)) authorityLevels.set(id, null);
+    }
+    if (authorityLevels.get(id) === "read-only") throw new Error("This tastytrade account is read-only for your login.");
+  }
 
   /** @param {string} id */
   function route(id) {
@@ -320,21 +363,16 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     return order;
   }
 
-  /** Refuses any order call on an account the login may only read, before any request (#27). @param {string} id */
-  function checkTradable(id) {
-    if (authority.get(id) === READ_ONLY) throw new Error("This tastytrade account is read-only for your login.");
-  }
-
   /**
-   * Refuses an order tastytrade documents it won't take, or one on a read-only account, before
-   * any call.
+   * Refuses an order tastytrade documents it won't take, before any call, or one on a
+   * read-only account, before any order request.
    * @param {string} id
    * @param {BrokerOrderRequest} order
    */
-  function check(id, order) {
-    checkTradable(id);
+  async function checkOrder(id, order) {
     const problem = orderProblem(order);
     if (problem) throw new Error(problem);
+    await checkTradable(id);
   }
 
   /** The account's positions when some Leg leaves open or close to the Broker, else none. @param {string} id @param {BrokerOrderRequest} order */
@@ -401,16 +439,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
       timeInForce: ["day", "gtc"],
     },
 
-    async accounts() {
-      const environment = orderEnvironment();
-      const items = itemsOf(await apis[environment].get("/customers/me/accounts"));
-      return items.flatMap((/** @type {any} */ item) => {
-        const account = toAccount(item, environment);
-        if (!account) return [];
-        authority.set(account.id, authorityLevel(item));
-        return [account];
-      });
-    },
+    accounts: () => listAccounts(orderEnvironment()),
 
     async balances(id) {
       const live = liveFor(id);
@@ -452,14 +481,14 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async previewOrder(id, order) {
-      check(id, order);
+      await checkOrder(id, order);
       const { api, number } = route(id);
       const body = toOrderBody(order, await positionsFor(id, order));
       return toPreview(await api.send("POST", `/accounts/${number}/orders/dry-run`, { ...ORDER_API, body }));
     },
 
     async placeOrder(id, order) {
-      check(id, order);
+      await checkOrder(id, order);
       return oneAtATime(id, order.clientOrderId, async () => {
         const { api, number } = route(id);
         const [existing, positions] = await Promise.all([findOrder(id, order.clientOrderId), positionsFor(id, order)]);
@@ -470,7 +499,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async replaceOrder(id, orderId, order) {
-      check(id, order);
+      await checkOrder(id, order);
       return oneAtATime(id, order.clientOrderId, async () => {
         const { api, number } = route(id);
         const path = `/accounts/${number}/orders/${encodeURIComponent(orderId)}`;
@@ -497,7 +526,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     },
 
     async cancelOrder(id, orderId) {
-      checkTradable(id);
+      await checkTradable(id);
       const { api, number } = route(id);
       return brokerOrder(await api.send("DELETE", `/accounts/${number}/orders/${encodeURIComponent(orderId)}`, ORDER_API));
     },
