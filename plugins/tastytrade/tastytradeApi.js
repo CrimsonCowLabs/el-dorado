@@ -296,6 +296,8 @@ export function createTastytradeApi({
    * @param {boolean} onTokenCall
    */
   async function call(path, init, onTokenCall) {
+    /** @param {unknown} err */
+    const unreachable = (err) => new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
     let response;
     let text;
     try {
@@ -305,10 +307,17 @@ export function createTastytradeApi({
         ...(init.body !== undefined ? { body: init.body } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
-      // Inside the try: the timeout, or a dropped connection, can cut the body off too.
+    } catch (err) {
+      throw unreachable(err);
+    }
+    try {
+      // The timeout, or a dropped connection, can cut the body off too.
       text = await response.text();
     } catch (err) {
-      throw new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
+      // An error status is tastytrade's answer even without its body: on a token call that is a
+      // failed login, never a network failure to check again by itself (#29).
+      if (response.ok) throw unreachable(err);
+      text = "";
     }
     if (!response.ok) {
       // tastytrade's code and message are shown, so cut out anything secret they might repeat.
@@ -334,6 +343,20 @@ export function createTastytradeApi({
     return { clientSecret, refreshToken, key: `${clientSecret}\u0000${refreshToken}` };
   }
 
+  /** The credentials set now, or null if either is missing. */
+  function credentialsNow() {
+    try {
+      return currentCredentials();
+    } catch {
+      return null;
+    }
+  }
+
+  /** `nominal` milliseconds times a random 0.75 to 1.25. @param {number} nominal */
+  function jittered(nominal) {
+    return Math.round(nominal * (1 - JITTER + 2 * JITTER * random()));
+  }
+
   /** Lifts the token lock, and cancels any automatic check it had scheduled. */
   function unlock() {
     if (locked?.recheck?.timer !== undefined) clearTimeout(locked.recheck.timer);
@@ -353,8 +376,7 @@ export function createTastytradeApi({
       locked = { key, error, recheck: null };
       return;
     }
-    const nominal = Math.min(FIRST_RECHECK_MS * 2 ** (attempt - 1), MAX_RECHECK_MS);
-    const wait = Math.round(nominal * (1 - JITTER + 2 * JITTER * random()));
+    const wait = jittered(Math.min(FIRST_RECHECK_MS * 2 ** (attempt - 1), MAX_RECHECK_MS));
     /** @type {Recheck} */
     const recheck = { attempt, dueAt: monotonicNow() + wait, timer: undefined };
     /** @type {TokenLock} */
@@ -366,21 +388,20 @@ export function createTastytradeApi({
 
   /**
    * The automatic check: one token call, shared with any caller that asks once the lock is
-   * gone (a Check pressed meanwhile). Sends nothing if the lock was lifted or the credentials
-   * changed since: the next caller then asks with the new ones.
+   * gone (a Check pressed meanwhile). Sends nothing if the lock was lifted; if the credentials
+   * changed or were cleared since, it lifts the lock instead, as a caller would, so the next
+   * caller asks with the ones then set.
    * @param {TokenLock} current
    */
   function runRecheck(current) {
     const recheck = current.recheck;
     if (locked !== current || !recheck) return;
     recheck.timer = undefined;
-    let creds;
-    try {
-      creds = currentCredentials();
-    } catch {
+    const creds = credentialsNow();
+    if (creds?.key !== current.key) {
+      unlock();
       return;
     }
-    if (creds.key !== current.key) return;
     recheck.dueAt = undefined;
     const promise = mintToken(creds, recheck.attempt + 1).finally(() => {
       if (refreshing?.promise === promise) refreshing = null;
@@ -414,7 +435,9 @@ export function createTastytradeApi({
       }
     } catch (err) {
       const error = err instanceof TastytradeError ? err : new TastytradeError("failed", "tastytrade's token answer couldn't be read.");
-      lock(creds.key, error, recheckAttempt);
+      // A call with credentials since changed locks nothing: a lock on the new ones (a failed
+      // login among them) mustn't be replaced by one a caller would lift at once.
+      if (credentialsNow()?.key === creds.key) lock(creds.key, error, recheckAttempt);
       throw error;
     }
     // A Check shared this call, or it was the automatic one: either way the lock is over. (Not a
@@ -448,7 +471,7 @@ export function createTastytradeApi({
 
   /** The wait before sending a GET again after its `attempt`th failed (counting from 1). @param {number} attempt */
   function backoffMs(attempt) {
-    return Math.round(FIRST_BACKOFF_MS * 2 ** (attempt - 1) * (1 - JITTER + 2 * JITTER * random()));
+    return jittered(FIRST_BACKOFF_MS * 2 ** (attempt - 1));
   }
 
   /**

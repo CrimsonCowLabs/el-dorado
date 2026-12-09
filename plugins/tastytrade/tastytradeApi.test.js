@@ -767,6 +767,53 @@ describe("re-checking by itself (#29): after a network failure, the token is ask
     expect(urls).toEqual([`${BASE_URLS.production}/oauth/token`, `${BASE_URLS.sandbox}/oauth/token`, `${BASE_URLS.production}/oauth/token`]);
   });
 
+  it("an error status whose body is cut off is an HTTP failure: no automatic check", async () => {
+    const fetch = async () => ({ ok: false, status: 401, text: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) });
+    const calls = vi.fn(fetch);
+    const api = client(calls);
+    expect((await api.accessToken().catch((e) => e)).reason).toBe("bad-credentials");
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it("a check that fails after the credentials changed doesn't replace the new ones' lock", async () => {
+    let creds = CREDENTIALS;
+    /** @type {(err: Error) => void} */
+    let dropCheck = () => {};
+    const route = tokenRoute(
+      NETWORK_FAILURES["a timeout"],
+      () => new Promise((_, reject) => (dropCheck = reject)),
+      HTTP_FAILURES["a 4xx"],
+      () => tokenResponse("a")
+    );
+    const api = client(fakeFetch({ "POST /oauth/token": route }), { credentials: () => creds });
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(30 * SECOND);
+    expect(route.at).toHaveLength(2);
+    creds = { ...CREDENTIALS, refreshToken: "new-refresh" };
+    expect((await api.accessToken().catch((e) => e)).reason).toBe("bad-credentials");
+    // The old check's connection drops only now, after the new credentials' failed login.
+    dropCheck(new TypeError("fetch failed"));
+    await vi.advanceTimersByTimeAsync(0);
+    const stored = await api.accessToken().catch((e) => e);
+    expect(stored.reason).toBe("bad-credentials");
+    expect(stored.message).toMatch(/until the credentials change or Check is pressed/);
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+    expect(route.at).toHaveLength(3);
+  });
+
+  it("credentials cleared before the wait ends drop the lock, so the same ones entered again get a fresh try", async () => {
+    let creds = CREDENTIALS;
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], () => tokenResponse("a"));
+    const api = client(fakeFetch({ "POST /oauth/token": route }), { credentials: () => creds });
+    await api.accessToken().catch(() => {});
+    creds = {};
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(route.at).toHaveLength(1);
+    creds = CREDENTIALS;
+    expect(await api.accessToken()).toBe("a");
+  });
+
   it("unrefs its timer, so it never keeps the process alive", async () => {
     vi.useRealTimers();
     const unref = vi.fn();
