@@ -15,10 +15,11 @@ import { TastytradeError } from "./tastytradeApi.js";
 
 /**
  * @param {import("./tastytradeApi.js").TastytradeApi} api
+ * @param {import("./tastytradeApi.js").RequestOptions} [options]
  * @returns {Promise<QuoteToken>}
  */
-export async function fetchQuoteToken(api) {
-  const data = await api.get("/api-quote-tokens");
+export async function fetchQuoteToken(api, options) {
+  const data = await api.get("/api-quote-tokens", options);
   const token = data?.token;
   const url = data?.["dxlink-url"];
   if (typeof token !== "string" || !token || typeof url !== "string" || !url) {

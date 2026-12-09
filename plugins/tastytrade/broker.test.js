@@ -264,7 +264,11 @@ describe("fills", () => {
           ? pagedResponse([transaction()], { totalPages: 2 })
           : json(500, { error: { code: "internal", message: "boom" } }),
     });
-    await expect(broker.fills("sandbox:5WT0001", {})).rejects.toThrow(/HTTP 500/);
+    const settled = expect(broker.fills("sandbox:5WT0001", {})).rejects.toThrow(/HTTP 500/);
+    // The failing page is read again after each backoff (#21) before the read gives up.
+    // Four waits of at most 1.25s, 2.5s, 5s and 10s.
+    await vi.advanceTimersByTimeAsync(20_000);
+    await settled;
   });
 });
 
@@ -749,6 +753,19 @@ describe("orders: placing", () => {
         }),
     });
     await expect(broker.placeOrder(ACCOUNT, equityOrder())).rejects.toThrow(/You cannot buy for a credit/);
+  });
+
+  // A read that gates a send doesn't back off (#21): an order sent long after the core gave up
+  // waiting would surprise the user. The core's resend under the same Client Order ID retries it.
+  it("fails at once, sending nothing, when the lookup by Client Order ID is rate limited", async () => {
+    const { broker, fetch } = plugin({
+      ...accountRoutes(),
+      [`GET ${ORDERS}`]: () => json(429, {}),
+      [`POST ${ORDERS}`]: () => json(201, { data: placedOrderResponse() }),
+    });
+    await expect(broker.placeOrder(ACCOUNT, equityOrder())).rejects.toThrow(/rate limiting/);
+    expect(sent(fetch, "GET", ORDERS)).toHaveLength(1);
+    expect(sent(fetch, "POST", ORDERS)).toHaveLength(0);
   });
 });
 

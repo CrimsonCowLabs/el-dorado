@@ -86,6 +86,14 @@ function bound(at, fallback) {
  */
 export const ORDER_API_VERSION = "20261012";
 const ORDER_API = { headers: { "Accept-Version": ORDER_API_VERSION } };
+/**
+ * A read an order send waits on (the lookup by Client Order ID, the order being replaced, the
+ * positions a Leg's open or close is worked out from) doesn't back off (#21): a send that went
+ * out long after the core stopped waiting (ORDER_SEND_TIMEOUT_MS, ORDER_SEND_ATTEMPTS) could
+ * place an order the user was told had failed. The core's resend under the same Client Order
+ * ID is its retry.
+ */
+const SEND_READ = { backoff: false };
 /** Orders per page of an order list: tastytrade's most. */
 const ORDERS_PER_PAGE = 200;
 /** A runaway guard for an order list. */
@@ -127,10 +135,10 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     return streamers[route(id).environment].isLive(live.accountNumber) ? live : null;
   }
 
-  /** @param {string} id */
-  async function readPositions(id) {
+  /** @param {string} id @param {import("./tastytradeApi.js").RequestOptions} [options] */
+  async function readPositions(id, options) {
     const { api, number } = route(id);
-    const items = itemsOf(await api.get(`/accounts/${number}/positions?include-marks=true`));
+    const items = itemsOf(await api.get(`/accounts/${number}/positions?include-marks=true`, options));
     /** @type {Map<string, BrokerPosition>} */
     const bySymbol = new Map();
     for (const raw of items) {
@@ -222,14 +230,15 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
    * @param {string} path
    * @param {Record<string, string>} query
    * @param {(raw: any) => boolean} [stopAt] Stops at the first order this is true of.
+   * @param {import("./tastytradeApi.js").RequestOptions} [options]
    */
-  async function readOrders(api, path, query, stopAt) {
+  async function readOrders(api, path, query, stopAt, options = {}) {
     /** @type {any[]} */
     const orders = [];
     for (let page = 0; ; page++) {
       if (page >= MAX_ORDER_PAGES) throw new Error(`tastytrade's order list ran past ${MAX_ORDER_PAGES} pages.`);
       const params = new URLSearchParams({ ...query, "per-page": String(ORDERS_PER_PAGE), "page-offset": String(page) });
-      const { data, pagination } = await api.getPage(`${path}?${params}`, ORDER_API);
+      const { data, pagination } = await api.getPage(`${path}?${params}`, { ...ORDER_API, ...options });
       const items = itemsOf(data);
       for (const raw of items) {
         orders.push(raw);
@@ -251,7 +260,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
     const { api, number } = route(id);
     const matches = (/** @type {any} */ raw) => raw?.["external-identifier"] === clientOrderId;
     const since = new Date(now() - LOOKUP_LOOKBACK_MS).toISOString();
-    const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-at": since }, matches);
+    const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-at": since }, matches, SEND_READ);
     return orders.find(matches) ?? null;
   }
 
@@ -270,7 +279,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
 
   /** The account's positions when some Leg leaves open or close to the Broker, else none. @param {string} id @param {BrokerOrderRequest} order */
   async function positionsFor(id, order) {
-    return needsPositions(order) ? [...(await readPositions(id)).values()] : [];
+    return needsPositions(order) ? [...(await readPositions(id, SEND_READ)).values()] : [];
   }
 
   /**
@@ -402,7 +411,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
         const path = `/accounts/${number}/orders/${encodeURIComponent(orderId)}`;
         // Read alongside the lookup, but needed (and its failure a failure) only if there's
         // no replacement yet.
-        const reading = api.get(path, ORDER_API);
+        const reading = api.get(path, { ...ORDER_API, ...SEND_READ });
         reading.catch(() => {});
         const existing = await findOrder(id, order.clientOrderId);
         if (existing) return brokerOrder(existing);

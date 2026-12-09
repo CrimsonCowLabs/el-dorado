@@ -11,6 +11,13 @@ import { TastytradeError } from "./tastytradeApi.js";
 
 /** @typedef {import("./tastytradeApi.js").TastytradeApi} TastytradeApi */
 
+/**
+ * The check's reads don't back off (#21): its waits (about 15s in all) would outlast the core's
+ * 15 seconds, and the user would see a timeout instead of what tastytrade said. Pressing Check
+ * again is the retry.
+ */
+const AT_ONCE = { backoff: false };
+
 /** @param {unknown} err */
 function reason(err) {
   return err instanceof TastytradeError ? err.message : `Something went wrong: ${err instanceof Error ? err.message : String(err)}`;
@@ -32,9 +39,9 @@ async function checkOne(api, quotes) {
   api.clearTokenLock();
   // At once, sharing one access token, so a slow tastytrade still answers within the core's 15s.
   const settled = await Promise.allSettled([
-    api.get("/customers/me"),
-    api.get("/customers/me/accounts"),
-    quotes ? fetchQuoteToken(api) : undefined,
+    api.get("/customers/me", AT_ONCE),
+    api.get("/customers/me/accounts", AT_ONCE),
+    quotes ? fetchQuoteToken(api, AT_ONCE) : undefined,
   ]);
   const failures = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
   // The most telling reason first: "no customer record" over a bare HTTP status.

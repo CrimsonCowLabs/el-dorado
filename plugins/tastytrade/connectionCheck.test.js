@@ -98,6 +98,19 @@ describe("the tastytrade connection check", () => {
     expect(tokenCalls()).toBe(3);
   });
 
+  it("reports a server error or rate limit at once rather than backing off past the core's 15 seconds", async () => {
+    const productionFetch = fakeFetch({
+      ...healthyRoutes(),
+      "GET /customers/me": () => json(503, {}),
+      "GET /customers/me/accounts": () => json(429, {}),
+      "GET /api-quote-tokens": () => json(503, {}),
+    });
+    const result = await checkConnection(apis({ productionFetch }));
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/^Production: tastytrade is rate limiting/);
+    expect(productionFetch.calls.filter((c) => c.method === "GET")).toHaveLength(3);
+  });
+
   it("names a missing customer record from the quote-token call, over a bare failure of another call", async () => {
     const routes = {
       ...healthyRoutes(),

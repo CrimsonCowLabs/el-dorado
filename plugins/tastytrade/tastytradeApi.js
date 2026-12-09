@@ -34,6 +34,15 @@ export const BASE_URLS = /** @type {const} */ ({
 const TOKEN_MAX_AGE_MS = 10 * 60_000;
 /** Per request; a connection check makes at most two in a row, inside the core's 15 seconds. */
 const DEFAULT_TIMEOUT_MS = 6_000;
+/**
+ * How many times a GET is sent in all when it meets a rate limit (429), a server error (5xx) or a
+ * network error, a timeout included (#21). tastytrade documents no rate-limit headers, so the
+ * waits between them don't read any: about 1s, 2s, 4s and 8s, each with random jitter.
+ */
+const GET_ATTEMPTS = 5;
+const FIRST_BACKOFF_MS = 1_000;
+/** Each wait is its nominal length times 0.75 to 1.25, so later waits are always longer. */
+const JITTER = 0.25;
 
 /**
  * Why a call to tastytrade failed, each with a readable message (never containing a secret):
@@ -63,7 +72,11 @@ export class TastytradeError extends Error {
 }
 
 /** @typedef {"production" | "sandbox"} TastytradeEnvironment */
-/** @typedef {{ headers?: Record<string, string> }} RequestOptions Extra headers, such as `Accept-Version`. */
+/**
+ * @typedef {{ headers?: Record<string, string>; backoff?: boolean }} RequestOptions Extra headers,
+ *   such as `Accept-Version`; and for a GET, `backoff: false` to send it only once whatever the
+ *   failure, for a read whose caller retries it itself or must answer quickly.
+ */
 /** @typedef {{ clientSecret?: string; refreshToken?: string }} TastytradeCredentials */
 /** @typedef {(url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>} FetchLike */
 
@@ -97,6 +110,16 @@ function parseBody(text) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a failure may pass if the same GET is sent again after a wait: a rate limit, a server
+ * error or a network error (which carries no status). @param {unknown} err
+ */
+function passing(err) {
+  if (!(err instanceof TastytradeError)) return false;
+  if (err.status === undefined) return err.reason === "unreachable";
+  return err.status === 429 || err.status >= 500;
 }
 
 /**
@@ -168,10 +191,19 @@ function failure(status, text, onTokenCall) {
  *   fetch: FetchLike;
  *   monotonicNow?: () => number;
  *   timeoutMs?: number;
+ *   random?: () => number;
  * }} options `monotonicNow` is a clock in milliseconds that never jumps, `performance.now` by default.
+ *   `random` gives the backoff's jitter, a number from 0 up to 1, `Math.random` by default.
  * @returns {TastytradeApi}
  */
-export function createTastytradeApi({ environment, credentials, fetch, monotonicNow = () => performance.now(), timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function createTastytradeApi({
+  environment,
+  credentials,
+  fetch,
+  monotonicNow = () => performance.now(),
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  random = Math.random,
+}) {
   const baseUrl = BASE_URLS[environment];
   /** @type {{ token: string; arrivedAt: number; key: string } | null} */
   let cached = null;
@@ -270,17 +302,25 @@ export function createTastytradeApi({ environment, credentials, fetch, monotonic
     return promise;
   }
 
+  /** The wait before sending a GET again after its `attempt`th failed (counting from 1). @param {number} attempt */
+  function backoffMs(attempt) {
+    return Math.round(FIRST_BACKOFF_MS * 2 ** (attempt - 1) * (1 - JITTER + 2 * JITTER * random()));
+  }
+
   /**
    * An authenticated call. A GET whose token is refused (a 401 with a JSON body) is sent once
-   * more with a new token. A POST, PUT or DELETE never is, since it may be an order: it fails
-   * with the reason, and the core's lookup by Client Order ID decides what happens next.
+   * more with a new token. A GET that meets a rate limit, a server error or a network error is
+   * sent again after a wait, up to GET_ATTEMPTS in all (#21); the 401 retry isn't one of them.
+   * A POST, PUT or DELETE is never sent again, since it may be an order: it fails with the
+   * reason, and the core's lookup by Client Order ID decides what happens next.
    * @param {string} method
    * @param {string} path
    * @param {RequestOptions & { body?: unknown }} [options]
    */
-  async function authed(method, path, { headers = {}, body } = {}) {
+  async function authed(method, path, { headers = {}, body, backoff = true } = {}) {
     const json = body === undefined ? undefined : JSON.stringify(body);
-    for (let attempt = 0; ; attempt++) {
+    let refreshed = false;
+    for (let attempt = 1; ; ) {
       const token = await accessToken();
       try {
         return await call(
@@ -293,10 +333,16 @@ export function createTastytradeApi({ environment, credentials, fetch, monotonic
           false
         );
       } catch (err) {
-        if (!(err instanceof TastytradeError && tokenRefusals.has(err))) throw err;
-        // A token tastytrade no longer takes (revoked, or expired early): later calls mint another.
-        if (cached?.token === token) cached = null;
-        if (method !== "GET" || attempt > 0) throw err;
+        if (err instanceof TastytradeError && tokenRefusals.has(err)) {
+          // A token tastytrade no longer takes (revoked, or expired early): later calls mint another.
+          if (cached?.token === token) cached = null;
+          if (method !== "GET" || refreshed) throw err;
+          refreshed = true;
+          continue;
+        }
+        if (method !== "GET" || !backoff || !passing(err) || attempt >= GET_ATTEMPTS) throw err;
+        await new Promise((resolve) => setTimeout(resolve, backoffMs(attempt)));
+        attempt++;
       }
     }
   }

@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BASE_URLS, USER_AGENT, createTastytradeApi } from "./tastytradeApi.js";
-import { fakeFetch, json, tokenResponse } from "./testing/fakeTastytrade.js";
+import { FAKE_TIMERS, fakeFetch, json, tokenResponse } from "./testing/fakeTastytrade.js";
 
 const CREDENTIALS = { clientSecret: "test-secret", refreshToken: "test-refresh" };
 
-function api(fetch, { now = () => 0, credentials = () => CREDENTIALS, environment = "production" } = {}) {
-  return createTastytradeApi({ environment, credentials, fetch, monotonicNow: now });
+function api(fetch, { now = () => 0, credentials = () => CREDENTIALS, environment = "production", random } = {}) {
+  return createTastytradeApi({ environment, credentials, fetch, monotonicNow: now, ...(random ? { random } : {}) });
 }
 
 describe("the tastytrade REST client", () => {
@@ -391,5 +391,199 @@ describe("sending (orders, #207)", () => {
     expect(err.reason).toBe("failed");
     expect(err.status).toBe(422);
     expect(err.message).toBe("tastytrade refused it: One or more preflight checks failed: You cannot buy for a credit.");
+  });
+});
+
+describe("backing off (#21): a GET that meets a rate limit, a server error or a network error is sent again", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
+  afterEach(() => vi.useRealTimers());
+
+  /** A route answering each of `answers` in turn (the last one from then on), noting when each call came. */
+  function answering(...answers) {
+    const at = [];
+    const handler = () => {
+      at.push(Date.now());
+      const answer = answers[Math.min(at.length, answers.length) - 1];
+      return typeof answer === "function" ? answer() : answer;
+    };
+    handler.at = at;
+    /** The waits between one call and the next. */
+    handler.waits = () => at.slice(1).map((t, i) => t - at[i]);
+    return handler;
+  }
+
+  /** Settles `promise` with every timer run, and gives its value or its error. */
+  async function settle(promise) {
+    const caught = promise.then(
+      (value) => ({ value }),
+      (error) => ({ error })
+    );
+    await vi.runAllTimersAsync();
+    return caught;
+  }
+
+  const RATE_LIMITED = json(429, {});
+  const OK = json(200, { data: { id: "me" } });
+
+  it("a GET answered 429, 429, then 200 succeeds after two waits of about 1s and 2s", async () => {
+    const route = answering(RATE_LIMITED, RATE_LIMITED, OK);
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+    const { value } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+    expect(value).toEqual({ id: "me" });
+    expect(route.waits()).toEqual([1_000, 2_000]);
+  });
+
+  it("jitters each wait by the random source, and the waits still grow", async () => {
+    const draws = [0, 0.999, 0.999, 0];
+    const route = answering(RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, OK);
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+    const { value } = await settle(api(fetch, { random: () => draws.shift() }).get("/customers/me"));
+    expect(value).toEqual({ id: "me" });
+    const waits = route.waits();
+    expect(waits).toHaveLength(4);
+    // About 1s, 2s, 4s and 8s, but not exactly.
+    [1_000, 2_000, 4_000, 8_000].forEach((nominal, i) => {
+      expect(waits[i]).not.toBe(nominal);
+      expect(waits[i]).toBeGreaterThanOrEqual(nominal * 0.5);
+      expect(waits[i]).toBeLessThanOrEqual(nominal * 1.5);
+    });
+    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]);
+  });
+
+  it("stops after the fifth attempt and fails with the last status", async () => {
+    const route = answering(RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, json(503, { error: { code: "unavailable", message: "Down" } }));
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+    const { error } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+    expect(error.status).toBe(503);
+    expect(error.reason).toBe("failed");
+    expect(route.at).toHaveLength(5);
+    expect(route.waits()).toEqual([1_000, 2_000, 4_000, 8_000]);
+  });
+
+  it("a GET of one page backs off the same way", async () => {
+    const route = answering(RATE_LIMITED, json(200, { data: { items: [] }, pagination: { "total-pages": 1 } }));
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /accounts/x/transactions": route });
+    const { value } = await settle(api(fetch, { random: () => 0.5 }).getPage("/accounts/x/transactions"));
+    expect(value).toEqual({ data: { items: [] }, pagination: { "total-pages": 1 } });
+    expect(route.at).toHaveLength(2);
+  });
+
+  for (const status of [500, 502, 503, 504]) {
+    it(`retries an HTTP ${status} the same way`, async () => {
+      const route = answering(json(status, {}), json(status, {}), OK);
+      const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+      const { value } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+      expect(value).toEqual({ id: "me" });
+      expect(route.waits()).toEqual([1_000, 2_000]);
+    });
+  }
+
+  it("retries a network error the same way, and fails as unreachable after the fifth", async () => {
+    const route = answering(() => {
+      throw new TypeError("fetch failed");
+    });
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+    const { error } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+    expect(error.reason).toBe("unreachable");
+    expect(route.waits()).toEqual([1_000, 2_000, 4_000, 8_000]);
+  });
+
+  it("retries a GET that times out", async () => {
+    let calls = 0;
+    const fetch = async (url, init) => {
+      if (url.endsWith("/oauth/token")) return new Response(tokenResponse("a").text, { status: 200 });
+      if (++calls > 1) return new Response(OK.text, { status: 200 });
+      // Never answers: only the request's timeout ends it.
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    };
+    // AbortSignal.timeout runs on Node's own timers, which can't be faked: this one waits for real
+    // (50ms, then the shortest backoff, 750ms).
+    vi.useRealTimers();
+    const client = createTastytradeApi({ environment: "production", credentials: () => CREDENTIALS, fetch, timeoutMs: 50, random: () => 0 });
+    expect(await client.get("/customers/me")).toEqual({ id: "me" });
+    expect(calls).toBe(2);
+  });
+
+  it("a GET asked not to back off is sent once", async () => {
+    const route = answering(RATE_LIMITED, OK);
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+    const { error } = await settle(api(fetch).get("/customers/me", { backoff: false }));
+    expect(error.reason).toBe("rate-limited");
+    expect(route.at).toHaveLength(1);
+  });
+
+  for (const method of ["POST", "PUT", "DELETE"]) {
+    for (const [what, answer] of [
+      ["a 429", () => RATE_LIMITED],
+      ["a 5xx", () => json(503, {})],
+      [
+        "a network error",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+      ],
+    ]) {
+      it(`a ${method} that meets ${what} is sent exactly once`, async () => {
+        const route = answering(answer, OK);
+        const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), [`${method} /accounts/x/orders/7`]: route });
+        const { error } = await settle(api(fetch).send(method, "/accounts/x/orders/7", { body: {} }));
+        expect(error).toBeDefined();
+        expect(route.at).toHaveLength(1);
+      });
+    }
+  }
+
+  for (const [what, answer] of [
+    ["a 429", () => RATE_LIMITED],
+    ["a 5xx", () => json(503, {})],
+    ["a 400", () => json(400, {})],
+    [
+      "a network error",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+  ]) {
+    it(`/oauth/token is sent exactly once on ${what}`, async () => {
+      const route = answering(answer, tokenResponse("a"));
+      const fetch = fakeFetch({ "POST /oauth/token": route, "GET /customers/me": () => OK });
+      const { error } = await settle(api(fetch).get("/customers/me"));
+      expect(error).toBeDefined();
+      expect(route.at).toHaveLength(1);
+      expect(fetch.calls.map((c) => c.method)).toEqual(["POST"]);
+    });
+  }
+
+  for (const status of [400, 403, 404, 422]) {
+    it(`a GET answered ${status} isn't sent again`, async () => {
+      const route = answering(json(status, { error: { code: "nope", message: "No" } }), OK);
+      const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
+      const { error } = await settle(api(fetch).get("/customers/me"));
+      expect(error.status).toBe(status);
+      expect(route.at).toHaveLength(1);
+    });
+  }
+
+  it("a 401's one retry with a new token isn't one of the attempts, and isn't made twice", async () => {
+    let n = 0;
+    const UNAUTHORIZED = json(401, { error: { code: "unauthorized", message: "expired" } });
+    const route = answering(RATE_LIMITED, UNAUTHORIZED, RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, UNAUTHORIZED, OK);
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse(`access-${++n}`), "GET /customers/me": route });
+    const { error } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+    // Five rate-limited or refused attempts plus the 401's one retry; the second 401 ends it.
+    expect(error.status).toBe(401);
+    expect(route.at).toHaveLength(6);
+    expect(fetch.calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("a 401's retry still leaves the GET all five attempts", async () => {
+    let n = 0;
+    const UNAUTHORIZED = json(401, { error: { code: "unauthorized", message: "expired" } });
+    const route = answering(UNAUTHORIZED, RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, OK);
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse(`access-${++n}`), "GET /customers/me": route });
+    const { value } = await settle(api(fetch, { random: () => 0.5 }).get("/customers/me"));
+    expect(value).toEqual({ id: "me" });
+    expect(route.at).toHaveLength(6);
+    expect(route.waits()).toEqual([0, 1_000, 2_000, 4_000, 8_000]);
   });
 });
