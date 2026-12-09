@@ -202,6 +202,114 @@ describe("placeOrder", () => {
   });
 });
 
+describe("an Order Preview's warnings (#26)", () => {
+  // 1,000 AAPL at $150 needs $150,000, more than the margin account's $50,000 of buying power,
+  // so the paper broker's Order Preview warns of it.
+  const bigBuy = () => buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] });
+  const WARNING = "this order needs $150000.00 of buying power, more than the account's $50000.00";
+
+  async function previewBig() {
+    const preview = await orders.previewOrder(registry, { portfolioId, order: bigBuy(), cause: user }, opts());
+    if (!preview.ok) throw new Error(preview.error);
+    expect(preview.preview.warnings).toEqual([WARNING]);
+    return preview;
+  }
+
+  const place = (clientOrderId: string, acknowledgedWarnings?: unknown, order: unknown = bigBuy()) =>
+    orders.placeOrder(registry, { portfolioId, clientOrderId, order, cause: user, acknowledgedWarnings }, opts());
+
+  it("refuses to send an order whose preview has warnings without an acknowledgement of them, naming them", async () => {
+    const { clientOrderId } = await previewBig();
+    const result = await place(clientOrderId);
+    expect(result).toMatchObject({ ok: false, status: 409, reason: "preview_warnings", warnings: [WARNING] });
+    expect(!result.ok && result.error).toContain("warnings");
+    expect(placeCalls).toBe(0);
+    expect(auditRows("order_place")).toMatchObject([{ detail: { outcome: "refused", reason: "preview_warnings", warnings: [WARNING] } }]);
+  });
+
+  it("sends it with an acknowledgement of exactly those warnings, and the Audit Log records both", async () => {
+    const { clientOrderId } = await previewBig();
+    const result = await place(clientOrderId, [WARNING]);
+    expect(result).toMatchObject({ ok: true, order: { clientOrderId } });
+    expect(placeCalls).toBe(1);
+    expect(auditRows("order_preview")).toMatchObject([{ detail: { outcome: "ok", preview: { warnings: [WARNING] } } }]);
+    const [placed] = auditRows("order_place");
+    expect(placed.detail).toMatchObject({ outcome: "ok", warnings: [WARNING], acknowledgedWarnings: [WARNING] });
+    expect(placed.summary).toContain("acknowledging 1 warning");
+  });
+
+  it("refuses an acknowledgement of other warnings than the latest preview's", async () => {
+    const { clientOrderId } = await previewBig();
+    for (const ack of [[], ["an older warning"], [WARNING, "another"], "not a list"]) {
+      expect(await place(clientOrderId, ack)).toMatchObject({ ok: false, reason: "preview_warnings", warnings: [WARNING] });
+    }
+    expect(placeCalls).toBe(0);
+  });
+
+  it("refuses an acknowledgement made on an earlier preview when the warnings changed since", async () => {
+    await previewBig();
+    // The account's buying power grows, so the next preview of the same order warns differently.
+    await paper.placeOrder("PAPER-MARGIN", { ...buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 100 }], limitPrice: 100 }), clientOrderId: "sell" });
+    const again = await orders.previewOrder(registry, { portfolioId, order: bigBuy(), cause: user }, opts());
+    if (!again.ok) throw new Error(again.error);
+    expect(again.preview.warnings).toEqual(["this order needs $150000.00 of buying power, more than the account's $70000.00"]);
+    expect(await place(again.clientOrderId, [WARNING])).toMatchObject({ ok: false, reason: "preview_warnings" });
+    expect(placeCalls).toBe(0);
+  });
+
+  it("still refuses an order changed since its preview as changed_since_preview, acknowledged or not", async () => {
+    const { clientOrderId } = await previewBig();
+    const changed = buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 999 }] });
+    expect(await place(clientOrderId, [WARNING], changed)).toMatchObject({ ok: false, reason: "changed_since_preview" });
+  });
+
+  it("leaves an order whose preview has no warnings as it was: no acknowledgement needed, and one is harmless", async () => {
+    const first = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
+    if (!first.ok) throw new Error(first.error);
+    expect(await orders.placeOrder(registry, { portfolioId, clientOrderId: first.clientOrderId, order: buyAapl(), cause: user }, opts())).toMatchObject({ ok: true });
+    const second = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
+    if (!second.ok) throw new Error(second.error);
+    expect(
+      await orders.placeOrder(registry, { portfolioId, clientOrderId: second.clientOrderId, order: buyAapl(), cause: user, acknowledgedWarnings: [] }, opts())
+    ).toMatchObject({ ok: true });
+  });
+
+  it("needs no second acknowledgement to resend an acknowledged order whose every attempt failed", async () => {
+    lostAnswers = orders.ORDER_SEND_ATTEMPTS;
+    const { clientOrderId } = await previewBig();
+    expect(await place(clientOrderId, [WARNING])).toMatchObject({ ok: false, reason: "broker_failed" });
+    expect(await place(clientOrderId)).toMatchObject({ ok: true, order: { clientOrderId } });
+  });
+
+  it("never sends a Plugin's order past its preview's warnings, even one that says it acknowledges them", async () => {
+    const plugin = { kind: "plugin", pluginId: "auto-trader" } as const;
+    const admit = () => null;
+    const preview = await orders.previewOrder(registry, { portfolioId, order: bigBuy(), cause: plugin }, { ...opts(), admit });
+    if (!preview.ok) throw new Error(preview.error);
+    const result = await orders.placeOrder(
+      registry,
+      { portfolioId, clientOrderId: preview.clientOrderId, order: bigBuy(), cause: plugin, acknowledgedWarnings: [WARNING] },
+      { ...opts(), admit }
+    );
+    expect(result).toMatchObject({ ok: false, status: 409, reason: "preview_warnings", warnings: [WARNING] });
+    expect(!result.ok && result.error).toContain("a Plugin");
+    expect(placeCalls).toBe(0);
+    expect(auditRows("order_place")).toMatchObject([{ detail: { cause: plugin, outcome: "refused", reason: "preview_warnings" } }]);
+  });
+
+  it("applies to a replacement too", async () => {
+    const working = await previewThenPlace(buyAapl({ type: "stop", stopPrice: 300, limitPrice: undefined }));
+    if (!working.placed.ok) throw new Error("not placed");
+    const bigStop = buyAapl({ legs: bigBuy().legs, type: "stop", stopPrice: 300 });
+    const preview = await orders.previewOrder(registry, { portfolioId, order: bigStop, cause: user, replaces: working.placed.order.id }, opts());
+    if (!preview.ok) throw new Error(preview.error);
+    expect(preview.preview.warnings).toHaveLength(1);
+    const base = { portfolioId, brokerOrderId: working.placed.order.id, clientOrderId: preview.clientOrderId, order: bigStop, cause: user };
+    expect(await orders.replaceOrder(registry, base, opts())).toMatchObject({ ok: false, reason: "preview_warnings" });
+    expect(await orders.replaceOrder(registry, { ...base, acknowledgedWarnings: preview.preview.warnings }, opts())).toMatchObject({ ok: true });
+  });
+});
+
 describe("sending an order again", () => {
   it("retries a send that throws, with the same Client Order ID", async () => {
     let throwsLeft = 1;

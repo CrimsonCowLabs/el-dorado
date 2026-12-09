@@ -198,6 +198,35 @@ describe("a Plugin that declares it trades", () => {
     expect(await trading.placeOrder({ portfolioId, clientOrderId: users.clientOrderId, order })).toMatchObject({ ok: false, reason: "no_preview" });
   });
 
+  it("never sends an order whose Order Preview has warnings, nor replaces one with it (#26)", async () => {
+    config.setTradeGrant("trade-bot", true);
+    // 1,000 AAPL at a $500 stop needs $500,000, more than the account's $50,000 of buying power.
+    const order = buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] });
+    const preview = await trading.previewOrder({ portfolioId, order });
+    if (!preview.ok) throw new Error(preview.error);
+    expect(preview.preview.warnings).toHaveLength(1);
+    const refused = await trading.placeOrder({ portfolioId, clientOrderId: preview.clientOrderId, order });
+    expect(refused).toMatchObject({ ok: false, reason: "preview_warnings", error: expect.stringContaining("a Plugin can never send") });
+    // The trading API takes no acknowledgement; one smuggled in changes nothing.
+    const smuggled = { portfolioId, clientOrderId: preview.clientOrderId, order, acknowledgedWarnings: preview.preview.warnings };
+    expect(await trading.placeOrder(smuggled as Parameters<PluginTradingApi["placeOrder"]>[0])).toMatchObject({ ok: false, reason: "preview_warnings" });
+    expect(await trading.openOrders(portfolioId)).toMatchObject({ ok: true, orders: [] });
+
+    const small = buyAapl();
+    const first = await trading.previewOrder({ portfolioId, order: small });
+    if (!first.ok) throw new Error(first.error);
+    const working = await trading.placeOrder({ portfolioId, clientOrderId: first.clientOrderId, order: small });
+    if (!working.ok) throw new Error(working.error);
+    const replacement = await trading.previewOrder({ portfolioId, order, replaces: working.order.id });
+    if (!replacement.ok) throw new Error(replacement.error);
+    expect(await trading.replaceOrder({ portfolioId, orderId: working.order.id, clientOrderId: replacement.clientOrderId, order })).toMatchObject({
+      ok: false,
+      reason: "preview_warnings",
+    });
+    expect(auditRows("order_place").at(-1)).toMatchObject({ detail: { outcome: "ok" } });
+    expect(auditRows("order_replace")).toMatchObject([{ detail: { cause: { pluginId: "trade-bot" }, outcome: "refused", reason: "preview_warnings" } }]);
+  });
+
   it("is refused while switched off, even with a grant", async () => {
     config.setTradeGrant("trade-bot", true);
     config.setPluginEnabled("trade-bot", false);

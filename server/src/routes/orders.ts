@@ -2,14 +2,16 @@
 // check lives in the core's order path (orders.ts), which these call with the user as the cause.
 //
 //   POST /api/portfolios/:id/orders/preview                    { order }                -> the Order Preview and its Client Order ID
-//   POST /api/portfolios/:id/orders                            { clientOrderId, order } -> the order as the Broker took it
+//   POST /api/portfolios/:id/orders                            { clientOrderId, order, acknowledgedWarnings? } -> the order as the Broker took it
 //   GET  /api/portfolios/:id/orders                                                     -> the Broker's working orders, each with placedBy
 //   POST /api/portfolios/:id/orders/:orderId/replace/preview   { order }                -> the replacement's Order Preview and Client Order ID
-//   POST /api/portfolios/:id/orders/:orderId/replace           { clientOrderId, order } -> the replacement as the Broker took it
+//   POST /api/portfolios/:id/orders/:orderId/replace           { clientOrderId, order, acknowledgedWarnings? } -> the replacement as the Broker took it
 //   POST /api/portfolios/:id/orders/:orderId/cancel                                     -> the order as it stands after the cancel
 //
 // :orderId is the Broker's id for a working order. A refused or failed order answers its
-// status with { error, reason }.
+// status with { error, reason }. An order whose Order Preview has warnings is sent only with
+// `acknowledgedWarnings`, exactly those warnings, which the person ticked to say they read
+// (#26); refused for want of it, the answer also carries the preview's `warnings`.
 import { Router, type Request, type Response } from "express";
 import { brokerRegistry } from "../plugins/brokers.js";
 import { cancelOrder, listOpenOrders, placeOrder, previewOrder, replaceOrder, type OrderRefusal, type PreviewResult } from "../orders.js";
@@ -23,7 +25,8 @@ function portfolioIdOf(raw: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-const sendRefusal = (res: Response, r: OrderRefusal) => res.status(r.status).json({ error: r.error, reason: r.reason });
+const sendRefusal = (res: Response, r: OrderRefusal) =>
+  res.status(r.status).json({ error: r.error, reason: r.reason, ...(r.warnings ? { warnings: r.warnings } : {}) });
 
 const sendPreview = (res: Response, result: PreviewResult) => {
   if (!result.ok) return sendRefusal(res, result);
@@ -52,7 +55,13 @@ ordersRouter.post("/:id/orders", async (req, res) => {
   if (portfolioId === null) return res.status(400).json({ error: "invalid portfolio id" });
   const clientOrderId = clientOrderIdOf(req, res);
   if (clientOrderId === null) return;
-  const result = await placeOrder(brokerRegistry, { portfolioId, clientOrderId, order: req.body?.order, cause: USER });
+  const result = await placeOrder(brokerRegistry, {
+    portfolioId,
+    clientOrderId,
+    order: req.body?.order,
+    cause: USER,
+    acknowledgedWarnings: req.body?.acknowledgedWarnings,
+  });
   if (!result.ok) return sendRefusal(res, result);
   res.status(201).json({ environment: result.environment, order: result.order });
 });
@@ -82,6 +91,7 @@ ordersRouter.post("/:id/orders/:orderId/replace", async (req, res) => {
     clientOrderId,
     order: req.body?.order,
     cause: USER,
+    acknowledgedWarnings: req.body?.acknowledgedWarnings,
   });
   if (!result.ok) return sendRefusal(res, result);
   res.json({ environment: result.environment, order: result.order });

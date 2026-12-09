@@ -5,12 +5,14 @@
 //   GET  /api/pending-orders?status=pending|confirmed|rejected|all  -> Pending Orders, newest first (pending by default)
 //   PUT  /api/pending-orders/:poId              { order }    -> the Pending Order with the user's edit
 //   POST /api/pending-orders/:poId/preview      { order? }   -> its Order Preview (saving an edit first)
-//   POST /api/pending-orders/:poId/confirm      { order? }   -> re-previewed and placed: { environment, order, preview, pendingOrder }
+//   POST /api/pending-orders/:poId/confirm      { order?, acknowledgedWarnings? } -> re-previewed and placed: { environment, order, preview, pendingOrder }
 //   POST /api/pending-orders/:poId/reject                     -> the rejected Pending Order
 //
 // There is deliberately no route that creates one: only the AI's propose_order tool does
 // (llm/orderTools.ts). A refusal answers its status with { error } (and { reason } when the
-// order path refused it).
+// order path refused it). A confirm whose fresh Order Preview has warnings places the order only
+// with `acknowledgedWarnings`, exactly those warnings, ticked by the person confirming (#26);
+// refused for want of it, the answer carries the preview's `warnings`.
 import { Router, type Response } from "express";
 import {
   confirmPendingOrder,
@@ -34,7 +36,7 @@ function idOf(raw: string): number | null {
 }
 
 const sendRefusal = (res: Response, r: OrderRefusal | PendingOrderRefusal) =>
-  res.status(r.status).json({ error: r.error, ...("reason" in r ? { reason: r.reason } : {}) });
+  res.status(r.status).json({ error: r.error, ...("reason" in r ? { reason: r.reason } : {}), ...("warnings" in r && r.warnings ? { warnings: r.warnings } : {}) });
 
 const sendResult = (res: Response, result: PendingOrderResult) =>
   result.ok ? res.json(result.pendingOrder) : sendRefusal(res, result);
@@ -67,7 +69,7 @@ pendingOrdersRouter.post("/:poId/preview", async (req, res) => {
 pendingOrdersRouter.post("/:poId/confirm", async (req, res) => {
   const id = idOf(req.params.poId);
   if (id === null) return notFound(res);
-  const result = await confirmPendingOrder(brokerRegistry, id, { order: req.body?.order });
+  const result = await confirmPendingOrder(brokerRegistry, id, { order: req.body?.order, acknowledgedWarnings: req.body?.acknowledgedWarnings });
   if (!result.ok) return sendRefusal(res, result);
   const { environment, order, preview, pendingOrder } = result;
   res.status(201).json({ environment, order, preview, pendingOrder });

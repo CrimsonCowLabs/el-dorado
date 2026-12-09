@@ -17,6 +17,9 @@
 //   - a multi-leg order's net price (limitPrice, a debit or a credit) is booked on its first
 //     BUY Leg for a debit or its first SELL Leg for a credit, and its other Legs fill at 0;
 //   - option fees are $0.65 a contract, equity trades are free;
+//   - its Order Preview warns of an order that needs more buying power than the account has
+//     (cash times its margin multiple), which the core then sends only once a person has
+//     acknowledged the warning (#26); sent, it still fills;
 //   - each fill is also streamed, as it happens, to the account's subscribeFills listeners.
 // Positions are valued at their average price. State lives for the life of the server process
 // and starts from the same seed every time.
@@ -297,6 +300,20 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
   const cashEffect = (order, prices) =>
     order.legs.reduce((sum, leg, i) => sum + (leg.side === "BUY" ? -1 : 1) * prices[i] * leg.quantity * multiplierOf(leg), 0);
 
+  /**
+   * The warning for an order that needs more buying power than the account has (#26), so the
+   * core's rule that a person acknowledges an Order Preview's warnings before the order is sent
+   * can be tried without credentials. The paper broker still fills such an order if it is sent.
+   * @param {PaperAccount} a @param {number | null} effect
+   * @returns {string[]}
+   */
+  function buyingPowerWarnings(a, effect) {
+    const buyingPower = cents(a.cash * a.marginMultiple);
+    // An order that frees buying power (a sale) never warns, even from an account already short of it.
+    if (effect === null || effect >= 0 || -effect <= buyingPower) return [];
+    return [`this order needs $${(-effect).toFixed(2)} of buying power, more than the account's $${buyingPower.toFixed(2)}`];
+  }
+
   /** @param {BrokerOrder} o */
   const copy = (o) => structuredClone(o);
 
@@ -439,11 +456,12 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
         const atStop = order.legs.length === 1 ? (order.type === "stop" ? order.stopPrice : order.limitPrice) ?? null : null;
         const leg = order.legs[0];
         const effect = atStop === null ? null : cents((leg.side === "BUY" ? -1 : 1) * atStop * leg.quantity * multiplierOf(leg));
-        return { buyingPowerEffect: effect, fees, warnings: [] };
+        return { buyingPowerEffect: effect, fees, warnings: buyingPowerWarnings(a, effect) };
       }
       const priced = fillPrices(a, order);
       if ("reason" in priced) return { buyingPowerEffect: null, fees, warnings: [priced.reason] };
-      return { buyingPowerEffect: cents(cashEffect(order, priced.prices)), fees, warnings: [] };
+      const effect = cents(cashEffect(order, priced.prices));
+      return { buyingPowerEffect: effect, fees, warnings: buyingPowerWarnings(a, effect) };
     },
     async placeOrder(accountId, order) {
       return copy(take(account(accountId), order));

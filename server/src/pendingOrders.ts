@@ -263,11 +263,16 @@ function markConfirmed(registry: BrokerRegistry, id: number, clientOrderId: stri
  * confirm is kept under its Client Order ID and resent unchanged by the next confirm, until the
  * core's resend window ends; after that the next confirm previews it afresh, so the user is told
  * to check the open orders first. It stays pending whenever it wasn't placed.
+ *
+ * When the fresh preview has warnings, it is placed only if `acknowledgedWarnings`, the person
+ * confirming's acknowledgement, names exactly them (#26); otherwise the refusal carries them to
+ * show, and the next confirm previews afresh. The AI assistant, which only proposes, can't
+ * acknowledge anything, so it can never send an order past its warnings, just as a Plugin can't.
  */
 export async function confirmPendingOrder(
   registry: BrokerRegistry,
   id: number,
-  { order }: { order?: unknown },
+  { order, acknowledgedWarnings }: { order?: unknown; acknowledgedWarnings?: unknown },
   options: OrderOptions = {}
 ): Promise<ConfirmResult> {
   const found = pendingWithEdit(registry, id, order);
@@ -287,7 +292,7 @@ export async function confirmPendingOrder(
       db.prepare("UPDATE pending_orders SET client_order_id = ? WHERE id = ?").run(clientOrderId, po.id);
     }
 
-    const placed = await placeOrder(registry, { portfolioId: po.portfolioId, clientOrderId, order: po.order, cause }, options);
+    const placed = await placeOrder(registry, { portfolioId: po.portfolioId, clientOrderId, order: po.order, cause, acknowledgedWarnings }, options);
     if (placed.ok) {
       const confirmed = markConfirmed(registry, po.id, clientOrderId, placed.order.id, placed.order.status);
       return { ok: true, pendingOrder: confirmed, environment: placed.environment, order: placed.order, preview };

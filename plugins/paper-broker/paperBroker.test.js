@@ -106,6 +106,25 @@ describe("the paper broker", () => {
       expect(preview.warnings).toEqual(["a limit order needs a limit price"]);
     });
 
+    it("warns, in its Order Preview, of an order that needs more buying power than the account has (#26)", async () => {
+      const b = broker();
+      // The margin account has $25,000 cash at 2x: $50,000 of buying power.
+      const big = order({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }], limitPrice: 60 });
+      expect(await b.previewOrder("PAPER-MARGIN", big)).toEqual({
+        buyingPowerEffect: -60_000,
+        fees: 0,
+        warnings: ["this order needs $60000.00 of buying power, more than the account's $50000.00"],
+      });
+      const fits = order({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }], limitPrice: 50 });
+      expect((await b.previewOrder("PAPER-MARGIN", fits)).warnings).toEqual([]);
+      const stop = order({ legs: big.legs, type: "stop", stopPrice: 60, limitPrice: null });
+      expect((await b.previewOrder("PAPER-MARGIN", stop)).warnings).toHaveLength(1);
+      // Once the account is short of buying power, a sale, which frees some, still doesn't warn.
+      await b.placeOrder("PAPER-MARGIN", big);
+      const sell = order({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "SELL", quantity: 5 }] });
+      expect((await b.previewOrder("PAPER-MARGIN", sell)).warnings).toEqual([]);
+    });
+
     it("fills a limit order at its limit price, moving cash and positions and recording the fill", async () => {
       const b = broker();
       const placed = await b.placeOrder("PAPER-MARGIN", order());

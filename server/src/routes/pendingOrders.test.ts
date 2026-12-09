@@ -92,6 +92,17 @@ describe("the Pending Orders routes", () => {
     for (const cause of causes) expect(cause).toEqual({ kind: "pending_order", pendingOrderId: id });
   });
 
+  it("confirms one whose preview has warnings only with acknowledgedWarnings, answering the warnings otherwise (#26)", async () => {
+    const big = { ...order(100), legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] };
+    const result = proposePendingOrder(registry, { portfolio: portfolioId, order: big });
+    if (!result.ok) throw new Error(result.error);
+    const id = result.pendingOrder.id;
+    const { warnings } = (await call("POST", `/${id}/preview`, {})).body.preview;
+    expect(warnings).toHaveLength(1);
+    expect(await call("POST", `/${id}/confirm`, {})).toMatchObject({ status: 409, body: { reason: "preview_warnings", warnings } });
+    expect(await call("POST", `/${id}/confirm`, { acknowledgedWarnings: warnings })).toMatchObject({ status: 201, body: { pendingOrder: { status: "confirmed" } } });
+  });
+
   it("rejects one", async () => {
     const id = propose();
     expect(await call("POST", `/${id}/reject`)).toMatchObject({ status: 200, body: { status: "rejected" } });

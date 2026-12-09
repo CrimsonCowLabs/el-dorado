@@ -34,6 +34,12 @@
 // is otherwise 1.4.0's, but every plugin must change its import and manifest, so it is a new
 // major: the core refuses a plugin that declares pluginApi 1.
 //
+// Plugin API 2.1.0 adds the trading refusal `preview_warnings` (#26, ADR-0011): an order whose
+// Order Preview has warnings is sent only once a person has read and acknowledged them, so a
+// Plugin's place or replace of one is always refused. The trading API takes no acknowledgement.
+// A refusal reason is additive (callers already handle reasons they don't know), so a plugin
+// built for 2.0.0 loads unchanged.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -44,7 +50,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.0.0";
+export declare const PLUGIN_API_VERSION: "2.1.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -509,7 +515,12 @@ export interface BrokerOrderPreview {
   buyingPowerEffect?: number | null;
   /** The Broker's estimated fees, if it says. */
   fees?: number | null;
-  /** The Broker's warnings, shown to the user before the order is sent. */
+  /**
+   * The Broker's warnings, shown to the user before the order is sent. Any warning stops the
+   * order until a person has read and acknowledged it (Plugin API 2.1.0, #26), since some mean
+   * the order would be refused if sent; a Plugin's order with warnings is never sent. Report
+   * every warning the Broker gives, and none when it gives none.
+   */
   warnings: string[];
 }
 
@@ -632,9 +643,11 @@ export type PluginOrderDraft = Omit<BrokerOrderRequest, "clientOrderId">;
  * - `invalid` / `outside_limits`: the order isn't well formed, or the Broker can't carry it;
  * - `no_preview` / `stale_preview` / `changed_since_preview`: an order is sent only within 2
  *   minutes of an Order Preview of exactly that order, under its Client Order ID;
+ * - `preview_warnings`: the order's Order Preview has warnings, and only a person who has read
+ *   them can send it, never a plugin (Plugin API 2.1.0, #26);
  * - `already_placed` / `resend_expired`: that Client Order ID can't be sent again;
  * - `broker_failed`: the Broker didn't answer, or failed.
- * Later 1.x versions may add reasons.
+ * Later minor versions may add reasons.
  */
 export type PluginTradingRefusalReason =
   | "no_trade_grant"
@@ -647,6 +660,7 @@ export type PluginTradingRefusalReason =
   | "no_preview"
   | "stale_preview"
   | "changed_since_preview"
+  | "preview_warnings"
   | "already_placed"
   | "resend_expired"
   | "broker_failed";
@@ -720,7 +734,10 @@ export interface PluginTradingApi {
    * (the Broker's id of a working order), it previews a replacement only `replaceOrder` sends.
    */
   previewOrder(request: { portfolioId: number; order: PluginOrderDraft; replaces?: string }): Promise<PluginTradingPreviewResult>;
-  /** Sends exactly the order previewed under `clientOrderId`, within 2 minutes of its preview. */
+  /**
+   * Sends exactly the order previewed under `clientOrderId`, within 2 minutes of its preview.
+   * Refused with `preview_warnings` when that preview has warnings (2.1.0): only a person sends those.
+   */
   placeOrder(request: { portfolioId: number; clientOrderId: string; order: PluginOrderDraft }): Promise<PluginTradingOrderResult>;
   /** Replaces the working order `orderId` with the replacement previewed for it under `clientOrderId`. */
   replaceOrder(request: {

@@ -287,6 +287,39 @@ describe("confirmPendingOrder", () => {
     expect(placeCalls).toBe(1);
   });
 
+  describe("when its Order Preview has warnings (#26)", () => {
+    // 1,000 AAPL at $150 is more than the margin account's $50,000 of buying power.
+    const bigBuy = () => buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] });
+    const WARNING = "this order needs $150000.00 of buying power, more than the account's $50000.00";
+
+    it("isn't placed when the AI proposed it and no person acknowledged the warnings, and stays pending", async () => {
+      const po = await propose(bigBuy());
+      const result = await pending.confirmPendingOrder(registry, po.id, {}, opts());
+      expect(result).toMatchObject({ ok: false, status: 409, reason: "preview_warnings", warnings: [WARNING] });
+      expect(placeCalls).toBe(0);
+      // Never sent, so the next confirm previews it afresh.
+      expect(pending.getPendingOrder(registry, po.id)).toMatchObject({ status: "pending", clientOrderId: null });
+    });
+
+    it("is placed when the person confirming acknowledges exactly the fresh preview's warnings", async () => {
+      const po = await propose(bigBuy());
+      const result = await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: [WARNING] }, opts());
+      expect(result).toMatchObject({ ok: true, pendingOrder: { status: "confirmed" }, preview: { warnings: [WARNING] } });
+      const [placed] = auditRows("event_type = 'order_place'");
+      expect(placed.detail).toMatchObject({ cause: { kind: "pending_order", pendingOrderId: po.id }, acknowledgedWarnings: [WARNING] });
+    });
+
+    it("isn't placed when the warnings changed since the person read them", async () => {
+      const po = await propose(bigBuy());
+      expect(await pending.confirmPendingOrder(registry, po.id, { acknowledgedWarnings: ["an older warning"] }, opts())).toMatchObject({
+        ok: false,
+        reason: "preview_warnings",
+        warnings: [WARNING],
+      });
+      expect(placeCalls).toBe(0);
+    });
+  });
+
   it("refuses a Pending Order already confirmed", async () => {
     const po = await propose();
     await pending.confirmPendingOrder(registry, po.id, {}, opts());

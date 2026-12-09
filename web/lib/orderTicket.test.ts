@@ -3,6 +3,8 @@ import {
   addLeg,
   buildMultiLegOrder,
   buildOrder,
+  acknowledgementOf,
+  awaitsAcknowledgement,
   canPlace,
   EMPTY_LEG,
   EMPTY_MULTI_LEG_TICKET,
@@ -12,16 +14,19 @@ import {
   multiLegOffered,
   offeredChoices,
   orderablePortfolios,
+  refusedWarnings,
   removeLeg,
   sessionsLabel,
   sessionsOffered,
   sessionsWarning,
   tradingSwitchOff,
   withDeclaredSessions,
+  withRefusedWarnings,
   type BrokerLimits,
   type MultiLegForm,
   type TicketOrder,
 } from "./orderTicket";
+import { ApiError } from "./api";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The order ticket's form logic (#199).
@@ -78,6 +83,42 @@ describe("canPlace", () => {
 
   it("lets an order whose send failed be sent again after its preview went stale", () => {
     expect(canPlace(order, { order, portfolioId: 1, response, sent: true }, 1, new Date("2026-12-01T16:00:00.000Z"))).toBe(true);
+  });
+
+  it("is false for a preview with warnings until they are acknowledged (#26)", () => {
+    const warned = { ...response, preview: { ...response.preview, warnings: ["not enough buying power"] } };
+    expect(canPlace(order, { order, portfolioId: 1, response: warned }, 1, before)).toBe(false);
+    expect(canPlace(order, { order, portfolioId: 1, response: warned, acknowledged: true }, 1, before)).toBe(true);
+  });
+});
+
+describe("acknowledgementOf (#26)", () => {
+  const response = { clientOrderId: "c1", environment: "sandbox" as const, preview: { buyingPowerEffect: null, fees: null, warnings: ["w1", "w2"] }, expiresAt: "" };
+  const previewed = { order: {}, portfolioId: 1, response };
+
+  it("sends the preview's warnings once the person has ticked that they read them, and nothing otherwise", () => {
+    expect(acknowledgementOf({ ...previewed, acknowledged: true })).toEqual({ acknowledgedWarnings: ["w1", "w2"] });
+    expect(acknowledgementOf(previewed)).toEqual({});
+    expect(acknowledgementOf(null)).toEqual({});
+    expect(acknowledgementOf({ ...previewed, response: { ...response, preview: { ...response.preview, warnings: [] } }, acknowledged: true })).toEqual({});
+  });
+
+  it("waits for the box only while there are warnings and it isn't ticked", () => {
+    expect(awaitsAcknowledgement(previewed)).toBe(true);
+    expect(awaitsAcknowledgement({ ...previewed, acknowledged: true })).toBe(false);
+    expect(awaitsAcknowledgement({ ...previewed, response: { ...response, preview: { ...response.preview, warnings: [] } } })).toBe(false);
+    expect(awaitsAcknowledgement(null)).toBe(false);
+  });
+
+  it("reads the warnings out of a preview_warnings refusal only", () => {
+    expect(refusedWarnings(new ApiError("x", 409, { reason: "preview_warnings", warnings: ["w3"] }))).toEqual(["w3"]);
+    expect(refusedWarnings(new ApiError("x", 409, { reason: "stale_preview" }))).toBeNull();
+    expect(refusedWarnings(new Error("x"))).toBeNull();
+  });
+
+  it("takes the warnings a refusal names as the new ones, unticked", () => {
+    const refreshed = withRefusedWarnings({ ...previewed, acknowledged: true }, ["w3"]);
+    expect(refreshed).toMatchObject({ acknowledged: false, response: { preview: { warnings: ["w3"] } } });
   });
 });
 

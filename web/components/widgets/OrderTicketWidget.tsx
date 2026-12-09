@@ -6,7 +6,9 @@ import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import BrokerPluginLink from "./BrokerPluginLink";
 import {
+  acknowledgementOf,
   addLeg,
+  awaitsAcknowledgement,
   buildMultiLegOrder,
   buildOrder,
   beyondCore,
@@ -20,9 +22,11 @@ import {
   multiLegOffered,
   needsLimitPrice,
   needsStopPrice,
+  noPreview,
   offeredChoices,
   orderablePortfolios,
   ORDER_TYPE_LABELS,
+  refusedWarnings,
   removeLeg,
   sessionsKey,
   sessionsLabel,
@@ -31,6 +35,7 @@ import {
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
   withDeclaredSessions,
+  withRefusedWarnings,
   type BrokerLimits,
   type LegForm,
   type MultiLegForm,
@@ -45,6 +50,44 @@ import MarketSessionStatus from "../MarketSessionStatus";
 import OptionsSessionStatus from "../OptionsSessionStatus";
 
 type PlacedOrder = { environment: string; order: { id: string; clientOrderId: string; status: string; rejectReason?: string | null } };
+
+/**
+ * An Order Preview's warnings, with the box a person ticks to say they've read them (#26). Any
+ * warning stops the order: the server sends it only with an acknowledgement of exactly these
+ * warnings, so the order ticket, the open-orders replace view and Pending Orders keep their send
+ * button off until the box is ticked. Nothing at all when the preview has no warnings.
+ */
+export function PreviewWarnings({
+  previewed,
+  onAcknowledge,
+}: {
+  previewed: PreviewedOrder<unknown>;
+  onAcknowledge: (acknowledged: boolean) => void;
+}) {
+  const { warnings } = previewed.response.preview;
+  if (warnings.length === 0) return null;
+  return (
+    <div data-testid="preview-warnings">
+      {warnings.map((w) => (
+        <div key={w} className="down">⚠ {w}</div>
+      ))}
+      <label className="flex gap-1 items-center">
+        <input
+          type="checkbox"
+          data-testid="acknowledge-warnings"
+          checked={previewed.acknowledged === true}
+          onChange={(e) => onAcknowledge(e.target.checked)}
+        />
+        I&apos;ve read these warnings
+      </label>
+      {awaitsAcknowledgement(previewed) && <div className="dim">The Broker warns about this order: read the warnings and tick the box to send it.</div>}
+    </div>
+  );
+}
+
+/** Whether the order is no longer the one previewed, or its preview went stale: whatever the warnings say. */
+export const previewOutdated = <O,>(order: O | null, previewed: PreviewedOrder<O>, portfolioId: number, now: Date) =>
+  !canPlace(order, { ...previewed, acknowledged: true }, portfolioId, now);
 
 /**
  * The multi-leg ticket's fields (#201): the underlying, 2 to `maxLegs` option Legs (each with
@@ -228,7 +271,7 @@ export default function OrderTicketWidget() {
   const [form, setForm] = useState<OrderTicketForm>(EMPTY_TICKET);
   const [mode, setMode] = useState<"single" | "multi">("single");
   const [multiForm, setMultiForm] = useState<MultiLegForm>(EMPTY_MULTI_LEG_TICKET);
-  const [previewed, setPreviewed] = useState<PreviewedOrder | null>(null);
+  const [previewed, setPreviewed] = useState<PreviewedOrder | null>(noPreview);
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [now, setNow] = useState(() => new Date());
 
@@ -269,17 +312,20 @@ export default function OrderTicketWidget() {
     },
   });
   const place = useMutation({
-    mutationFn: ({ id, order, clientOrderId }: { id: number; order: TicketOrder; clientOrderId: string }) =>
-      apiPost<PlacedOrder>(`/api/portfolios/${id}/orders`, { clientOrderId, order }),
+    mutationFn: ({ id, order, clientOrderId, acknowledgedWarnings }: { id: number; order: TicketOrder; clientOrderId: string; acknowledgedWarnings?: string[] }) =>
+      apiPost<PlacedOrder>(`/api/portfolios/${id}/orders`, { clientOrderId, order, acknowledgedWarnings }),
     onSuccess: (result, { id }) => {
       setPlaced(result);
       setPreviewed(null);
       for (const key of ["positions", "balances", "transactions"]) void qc.invalidateQueries({ queryKey: [key, id] });
     },
     // A failed send may have reached the Broker: it can be sent again, with the same Client Order ID.
-    // Only a failed send (502) may have reached it; a refusal never left the server.
+    // Only a failed send (502) may have reached it; a refusal never left the server. A refusal
+    // for warnings not acknowledged (#26) shows the server's warnings, to be read and ticked again.
     onError: (err) => {
       if (err instanceof ApiError && err.status === 502) setPreviewed((p) => (p ? { ...p, sent: true } : p));
+      const warnings = refusedWarnings(err);
+      if (warnings) setPreviewed((p) => (p ? withRefusedWarnings(p, warnings) : p));
     },
   });
 
@@ -377,7 +423,9 @@ export default function OrderTicketWidget() {
           data-testid="place-order"
           disabled={!placeable || tradingOff || place.isPending}
           onClick={() => {
-            if (order && previewed && placeable) place.mutate({ id: target.id, order, clientOrderId: previewed.response.clientOrderId });
+            if (order && previewed && placeable) {
+              place.mutate({ id: target.id, order, clientOrderId: previewed.response.clientOrderId, ...acknowledgementOf(previewed) });
+            }
           }}
         >
           PLACE{production ? " (REAL MONEY)" : ""}
@@ -390,10 +438,14 @@ export default function OrderTicketWidget() {
           <div>
             Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
           </div>
-          {previewed.response.preview.warnings.map((w) => (
-            <div key={w} className="down">⚠ {w}</div>
-          ))}
-          {!placeable && <div className="dim">The order changed or its preview went stale: preview it again to place it.</div>}
+          <PreviewWarnings
+            previewed={previewed}
+            onAcknowledge={(acknowledged) => {
+              setPreviewed((p) => (p ? { ...p, acknowledged } : p));
+              place.reset();
+            }}
+          />
+          {previewOutdated(order, previewed, target.id, now) && <div className="dim">The order changed or its preview went stale: preview it again to place it.</div>}
         </div>
       )}
       {preview.error && <div className="down">{(preview.error as Error).message}</div>}

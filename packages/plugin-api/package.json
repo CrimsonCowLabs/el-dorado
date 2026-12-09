@@ -1,6 +1,6 @@
 {
   "name": "@crimsoncowlabs/el-dorado-plugin-api",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "The El Dorado Plugin API: the version constant and types a plugin builds against, plus the config and version check the core's loaders share.",
   "license": "MIT",
   "type": "module",

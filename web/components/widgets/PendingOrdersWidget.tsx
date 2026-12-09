@@ -2,17 +2,21 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { apiGet, apiPost, fmt } from "../../lib/api";
+import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary } from "../../lib/linkedPortfolio";
 import { describeOpenOrder } from "../../lib/openOrders";
 import {
+  acknowledgementOf,
   buildMultiLegOrder,
   buildOrder,
   canPlace,
   environmentLabel,
   maxLegsOf,
+  noPreview,
   offeredChoices,
+  refusedWarnings,
   tradingSwitchOff,
+  withRefusedWarnings,
   type BrokerLimits,
   type MultiLegForm,
   type OrderPreviewResponse,
@@ -30,15 +34,16 @@ import {
   type PendingOrderOrder,
 } from "../../lib/pendingOrders";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
-import { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
+import { MultiLegFields, PreviewWarnings, previewOutdated, SingleLegFields } from "./OrderTicketWidget";
 
 type AnyOrder = PendingOrderOrder | TicketOrder;
 
 /**
  * One Pending Order up for review (ADR-0011, #202): edited in the order ticket's fields, then
  * previewed, then confirmed or rejected. CONFIRM is enabled only for the exact order last
- * previewed while that Order Preview is fresh; the server previews it again and places it
- * through the core order path with this Pending Order as the cause.
+ * previewed while that Order Preview is fresh, and, when it has warnings, once the person has
+ * ticked that they read them (#26); the server previews it again and places it through the core
+ * order path with this Pending Order as the cause, only if the warnings are still the ones read.
  */
 function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits: BrokerLimits | undefined; tradingOff: boolean }) {
   const qc = useQueryClient();
@@ -47,7 +52,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
   const [multi, setMulti] = useState<MultiLegForm | null>(initial?.mode === "multi" ? initial.form : null);
   // Until the user edits a field, the order is the one held, exactly as proposed.
   const [dirty, setDirty] = useState(false);
-  const [previewed, setPreviewed] = useState<PreviewedOrder<AnyOrder> | null>(null);
+  const [previewed, setPreviewed] = useState<PreviewedOrder<AnyOrder> | null>(noPreview);
   const [confirmed, setConfirmed] = useState<ConfirmedPendingOrder | null>(null);
   const [now, setNow] = useState(() => new Date());
 
@@ -77,13 +82,19 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
     },
   });
   const confirm = useMutation({
-    mutationFn: () => apiPost<ConfirmedPendingOrder>(`/api/pending-orders/${po.id}/confirm`, editBody),
+    mutationFn: () => apiPost<ConfirmedPendingOrder>(`/api/pending-orders/${po.id}/confirm`, { ...editBody, ...acknowledgementOf(previewed) }),
     onSuccess: (result) => {
       setConfirmed(result);
       for (const key of ["positions", "balances", "transactions", "open-orders"]) void qc.invalidateQueries({ queryKey: [key, po.portfolioId] });
       refresh();
     },
-    onError: refresh,
+    // Confirming previews the order again: if its warnings changed since they were read (#26),
+    // the refusal names the new ones, to be read and ticked before confirming again.
+    onError: (err) => {
+      const warnings = err instanceof ApiError ? refusedWarnings(err) : null;
+      if (warnings) setPreviewed((p) => (p ? withRefusedWarnings(p, warnings) : p));
+      refresh();
+    },
   });
   const reject = useMutation({ mutationFn: () => apiPost<unknown>(`/api/pending-orders/${po.id}/reject`, {}), onSuccess: refresh });
   const busy = preview.isPending || confirm.isPending || reject.isPending;
@@ -162,10 +173,16 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
           <div>
             Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
           </div>
-          {previewed.response.preview.warnings.map((w) => (
-            <div key={w} className="down">⚠ {w}</div>
-          ))}
-          {!confirmable && <div className="dim">The order changed or its preview went stale: preview it again to confirm it.</div>}
+          <PreviewWarnings
+            previewed={previewed}
+            onAcknowledge={(acknowledged) => {
+              setPreviewed((p) => (p ? { ...p, acknowledged } : p));
+              confirm.reset();
+            }}
+          />
+          {previewOutdated(order, previewed, po.portfolioId, now) && (
+            <div className="dim">The order changed or its preview went stale: preview it again to confirm it.</div>
+          )}
           {confirmable && <div className="dim">Confirming previews it once more, then places it.</div>}
         </div>
       )}

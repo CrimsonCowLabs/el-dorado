@@ -6,8 +6,8 @@ import { PLUGIN_API_VERSION } from "./index.js";
 import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig } from "./loader.js";
 
 describe("PLUGIN_API_VERSION", () => {
-  it("is 2.0.0: the El Dorado rename (ADR-0015) moved the package and the manifest field, a breaking change", () => {
-    expect(PLUGIN_API_VERSION).toBe("2.0.0");
+  it("is 2.1.0: 2.0.0 was the El Dorado rename (ADR-0015), a breaking change, and 2.1.0 added the preview_warnings refusal (#26)", () => {
+    expect(PLUGIN_API_VERSION).toBe("2.1.0");
   });
 });
 
@@ -115,7 +115,7 @@ describe("checkPluginManifest", () => {
     const result = checkPluginManifest("@acme/plugin-x", { eldorado: { id: "x", pluginApi: 3 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.0.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.1.0',
     });
   });
 
@@ -123,7 +123,7 @@ describe("checkPluginManifest", () => {
     const result = checkPluginManifest("@acme/plugin-old", { eldorado: { id: "old", pluginApi: 1 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-old": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.0.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-old": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.1.0',
     });
   });
 
@@ -141,7 +141,7 @@ describe("checkPluginManifest", () => {
     if (result.ok) return;
     expect(result.message).toMatch(/^\[plugins\] Skipping plugin "p": /);
     expect(result.message).toMatch(/does not declare .*eldorado\.pluginApi/);
-    expect(result.message).toContain("pluginApi 2.0.0");
+    expect(result.message).toContain("pluginApi 2.1.0");
     expect(result.message).not.toContain("\n");
   });
 
@@ -188,7 +188,7 @@ describe("planPlugins", () => {
     const plan = planPlugins(["future", "good"], read);
     expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
     expect(plan.skipped).toEqual([
-      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.0.0' },
+      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.1.0' },
     ]);
   });
 

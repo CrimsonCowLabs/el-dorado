@@ -18,23 +18,28 @@ import {
   type ReplacementOrder,
 } from "../../lib/openOrders";
 import {
+  acknowledgementOf,
   beyondCore,
   canPlace,
   environmentLabel,
   needsLimitPrice,
   needsStopPrice,
+  noPreview,
   offeredChoices,
   orderablePortfolios,
+  refusedWarnings,
   sessionsLabel,
   sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  withRefusedWarnings,
   type BrokerLimits,
   type OrderPreviewResponse,
   type PreviewedOrder,
   type TimeInForce,
 } from "../../lib/orderTicket";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
+import { PreviewWarnings, previewOutdated } from "./OrderTicketWidget";
 
 type OrderAnswer = { environment: string; order: { id: string; status: string; rejectReason?: string | null } };
 
@@ -88,6 +93,9 @@ export function ReplaceFields({
   );
 }
 
+/** The replace view's initial state: closed. A function, so the widget tests can open it with a replacement on show. */
+export const notReplacing = (): null => null;
+
 /**
  * Open orders (ADR-0011, #200): one Linked Portfolio's working orders as its Broker reports
  * them, including ones placed outside El Dorado, refetched every few seconds. REPLACE shows
@@ -98,8 +106,8 @@ export function ReplaceFields({
 export default function OpenOrdersWidget() {
   const qc = useQueryClient();
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
-  const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(null);
-  const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(null);
+  const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(notReplacing);
+  const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(noPreview);
   const [answer, setAnswer] = useState<{ verb: string; result: OrderAnswer } | null>(null);
   const [now, setNow] = useState(() => new Date());
 
@@ -149,8 +157,19 @@ export default function OpenOrdersWidget() {
     },
   });
   const replace = useMutation({
-    mutationFn: ({ id, orderId, order, clientOrderId }: { id: number; orderId: string; order: ReplacementOrder; clientOrderId: string }) =>
-      apiPost<OrderAnswer>(`${orderPath(id, orderId)}/replace`, { clientOrderId, order }),
+    mutationFn: ({
+      id,
+      orderId,
+      order,
+      clientOrderId,
+      acknowledgedWarnings,
+    }: {
+      id: number;
+      orderId: string;
+      order: ReplacementOrder;
+      clientOrderId: string;
+      acknowledgedWarnings?: string[];
+    }) => apiPost<OrderAnswer>(`${orderPath(id, orderId)}/replace`, { clientOrderId, order, acknowledgedWarnings }),
     onSuccess: (result, { id }) => {
       setAnswer({ verb: "Replaced by", result });
       setReplacing(null);
@@ -158,8 +177,11 @@ export default function OpenOrdersWidget() {
       refresh(id);
     },
     // Only a failed send (502) may have reached the Broker; it can be sent again under the same Client Order ID.
+    // A refusal for warnings not acknowledged (#26) shows the server's warnings, to be read and ticked again.
     onError: (err) => {
       if (err instanceof ApiError && err.status === 502) setPreviewed((p) => (p ? { ...p, sent: true } : p));
+      const warnings = refusedWarnings(err);
+      if (warnings) setPreviewed((p) => (p ? withRefusedWarnings(p, warnings) : p));
     },
   });
   const cancel = useMutation({
@@ -289,7 +311,13 @@ export default function OpenOrdersWidget() {
               disabled={!sendable || blocked || replacingGone || replace.isPending}
               onClick={() => {
                 if (replacement && previewed && sendable && !replacingGone) {
-                  replace.mutate({ id: target.id, orderId: replacing.order.id, order: replacement, clientOrderId: previewed.response.clientOrderId });
+                  replace.mutate({
+                    id: target.id,
+                    orderId: replacing.order.id,
+                    order: replacement,
+                    clientOrderId: previewed.response.clientOrderId,
+                    ...acknowledgementOf(previewed),
+                  });
                 }
               }}
             >
@@ -305,10 +333,16 @@ export default function OpenOrdersWidget() {
               <div>
                 Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
               </div>
-              {previewed.response.preview.warnings.map((w) => (
-                <div key={w} className="down">⚠ {w}</div>
-              ))}
-              {!sendable && <div className="dim">The replacement changed or its preview went stale: preview it again to send it.</div>}
+              <PreviewWarnings
+                previewed={previewed}
+                onAcknowledge={(acknowledged) => {
+                  setPreviewed((p) => (p ? { ...p, acknowledged } : p));
+                  replace.reset();
+                }}
+              />
+              {previewOutdated(replacement, previewed, target.id, now) && (
+                <div className="dim">The replacement changed or its preview went stale: preview it again to send it.</div>
+              )}
             </div>
           )}
           {preview.error && <div className="down">{(preview.error as Error).message}</div>}

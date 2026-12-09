@@ -11,7 +11,7 @@
  * package.json manifest a plugin declares (as 2.0.0 did, #12); the core refuses plugins
  * that declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "2.0.0";
+export const PLUGIN_API_VERSION = "2.1.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);

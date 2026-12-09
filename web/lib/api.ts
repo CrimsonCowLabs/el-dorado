@@ -15,9 +15,9 @@ export async function apiPut<T>(path: string, body: unknown): Promise<T> {
   return sendJson<T>("PUT", path, body);
 }
 
-/** A failed API call, with the HTTP status the server answered. */
+/** A failed API call, with the HTTP status the server answered and the rest of its JSON answer. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly data: Record<string, unknown> = {}) {
     super(message);
   }
 }
@@ -36,7 +36,7 @@ async function sendJson<T>(method: "POST" | "PUT" | "DELETE", path: string, body
   );
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status);
+    throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data);
   }
   return res.json();
 }

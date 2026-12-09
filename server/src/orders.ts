@@ -10,7 +10,9 @@
 //   3. the order is well formed and within the Broker's declared limits;
 //   4. previewOrder gets the Broker's Order Preview and gives the order its Client Order ID;
 //   5. placeOrder sends only an order with a fresh preview (ORDER_PREVIEW_TTL_MS) of exactly
-//      that order, under that preview's Client Order ID;
+//      that order, under that preview's Client Order ID, and, when that preview has warnings,
+//      only with a person's acknowledgement of exactly those warnings (#26): a Plugin's order
+//      with warnings is never sent;
 //   6. a send that times out or fails is retried with the same Client Order ID, which a Broker
 //      must treat as the same order, so a retry never makes a second one;
 //   7. every preview, place (or refusal) and fill is an Audit Log Entry naming its cause.
@@ -78,11 +80,19 @@ export type OrderRefusalReason =
   | "no_preview"
   | "stale_preview"
   | "changed_since_preview"
+  | "preview_warnings"
   | "already_placed"
   | "resend_expired"
   | "broker_failed";
 
-export type OrderRefusal = { ok: false; status: 400 | 403 | 404 | 409 | 502; reason: OrderRefusalReason; error: string };
+export type OrderRefusal = {
+  ok: false;
+  status: 400 | 403 | 404 | 409 | 502;
+  reason: OrderRefusalReason;
+  error: string;
+  /** With `preview_warnings` (#26): the warnings of the order's latest Order Preview, to show and acknowledge. */
+  warnings?: string[];
+};
 
 export type PreviewResult =
   | {
@@ -275,16 +285,27 @@ type AuditOutcome =
   | { outcome: "ok"; preview?: BrokerOrderPreview; brokerOrder?: BrokerOrder }
   | { outcome: "refused" | "failed"; reason: OrderRefusalReason; error: string };
 
+/**
+ * A send's Order Preview warnings and the person's acknowledgement of them (#26), recorded on
+ * its Audit Log Entry when the preview had any.
+ */
+type WarningsRecord = { warnings: string[]; acknowledgedWarnings: string[] | null };
+
 const VERBS = { order_preview: "Preview", order_place: "Place", order_replace: "Replace" } as const;
 
-function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: AuditOutcome): void {
+const countOf = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: AuditOutcome, warnings?: WarningsRecord): void {
   const verb = VERBS[eventType];
   const what = ctx.order ? describeOrder(ctx.order) : "order";
   const where = `${ctx.replaces ? ` replacing ${ctx.replaces}` : ""}${ctx.link ? ` (${ctx.link.environment})` : ""}`;
+  const previewWarnings = outcome.outcome === "ok" && outcome.preview?.warnings.length ? ` with ${countOf(outcome.preview.warnings.length, "warning")}` : "";
+  const acknowledged =
+    outcome.outcome === "ok" && warnings?.acknowledgedWarnings ? `, acknowledging ${countOf(warnings.acknowledgedWarnings.length, "warning")}` : "";
   const status = outcome.outcome === "ok" ? "" : ` ${outcome.outcome}: ${outcome.error}`;
   writeAuditLog({
     eventType,
-    summary: truncateSummary(`${verb} ${what}${where}${status}`),
+    summary: truncateSummary(`${verb} ${what}${where}${previewWarnings}${acknowledged}${status}`),
     detail: {
       cause: ctx.cause,
       portfolioId: ctx.portfolioId,
@@ -295,6 +316,7 @@ function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: A
       order: ctx.order ?? null,
       ...(ctx.replaces ? { replaces: ctx.replaces } : {}),
       ...(ctx.order ? {} : { requested: ctx.requested ?? null }),
+      ...(warnings ?? {}),
       ...outcome,
     },
   });
@@ -426,6 +448,7 @@ type OrderRow = {
   account_id: string;
   request: string;
   cause: string;
+  preview: string;
   previewed_at: string;
   sent_at: string | null;
   broker_order_id: string | null;
@@ -444,10 +467,16 @@ type OrderRow = {
  */
 export function placeOrder(
   registry: BrokerRegistry,
-  { portfolioId, clientOrderId, order, cause }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause },
+  {
+    portfolioId,
+    clientOrderId,
+    order,
+    cause,
+    acknowledgedWarnings,
+  }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause; acknowledgedWarnings?: unknown },
   options: OrderOptions = {}
 ): Promise<PlaceResult> {
-  return send(registry, { portfolioId, clientOrderId, order, cause, replaces: null }, options);
+  return send(registry, { portfolioId, clientOrderId, order, cause, replaces: null, acknowledgedWarnings }, options);
 }
 
 /**
@@ -464,10 +493,11 @@ export function replaceOrder(
     clientOrderId,
     order,
     cause,
-  }: { portfolioId: number; brokerOrderId: string; clientOrderId: string; order: unknown; cause: OrderCause },
+    acknowledgedWarnings,
+  }: { portfolioId: number; brokerOrderId: string; clientOrderId: string; order: unknown; cause: OrderCause; acknowledgedWarnings?: unknown },
   options: OrderOptions = {}
 ): Promise<PlaceResult> {
-  return send(registry, { portfolioId, clientOrderId, order, cause, replaces: brokerOrderId }, options);
+  return send(registry, { portfolioId, clientOrderId, order, cause, replaces: brokerOrderId, acknowledgedWarnings }, options);
 }
 
 /** placeOrder (replaces null) and replaceOrder (replaces the working order's id), as one path. */
@@ -479,15 +509,17 @@ async function send(
     order: raw,
     cause,
     replaces,
-  }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause; replaces: string | null },
+    acknowledgedWarnings,
+  }: { portfolioId: number; clientOrderId: string; order: unknown; cause: OrderCause; replaces: string | null; acknowledgedWarnings?: unknown },
   { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, sendAttempts = ORDER_SEND_ATTEMPTS, admit }: OrderOptions
 ): Promise<PlaceResult> {
   const eventType = replaces === null ? "order_place" : "order_replace";
   const sent = replaces === null ? "placed" : "sent";
   const g = gate(registry, portfolioId, raw, cause, admit);
   const ctx: AuditContext = { cause, portfolioId, link: g.link, clientOrderId, order: g.order, requested: raw, replaces: replaces ?? undefined };
+  let warnings: WarningsRecord | undefined;
   const refused = (refusal: OrderRefusal): OrderRefusal => {
-    auditOrder(eventType, ctx, { outcome: "refused", reason: refusal.reason, error: refusal.error });
+    auditOrder(eventType, ctx, { outcome: "refused", reason: refusal.reason, error: refusal.error }, warnings);
     return refusal;
   };
   if (g.refusal) return refused(g.refusal);
@@ -518,6 +550,17 @@ async function send(
   if (row.sent_at === null && sentAt.getTime() - Date.parse(row.previewed_at) > ORDER_PREVIEW_TTL_MS) {
     return refused(refuse(409, "stale_preview", "the Order Preview is no longer fresh: preview the order again"));
   }
+  // An Order Preview's warnings stop the first send until a person acknowledges exactly them
+  // (#26); a Plugin never can. A resend under the same id is the order already acknowledged.
+  const previewWarnings = (JSON.parse(row.preview) as BrokerOrderPreview).warnings ?? [];
+  if (previewWarnings.length > 0) {
+    const acknowledged = asWarnings(acknowledgedWarnings);
+    warnings = { warnings: previewWarnings, acknowledgedWarnings: row.sent_at === null ? acknowledged : null };
+    if (row.sent_at === null) {
+      const stop = warningsStop(cause, previewWarnings, acknowledged);
+      if (stop) return refused(stop);
+    }
+  }
   if (row.sent_at !== null && sentAt.getTime() - Date.parse(row.sent_at) > ORDER_RESEND_WINDOW_MS) {
     return refused(
       refuse(409, "resend_expired", "this order was first sent too long ago to send again: check the Broker's open orders, then preview it again")
@@ -542,7 +585,7 @@ async function send(
       if (replaces !== null && placed.id !== replaces) {
         db.prepare("UPDATE orders SET status = 'cancelled' WHERE portfolio_id = ? AND broker_order_id = ?").run(portfolioId, replaces);
       }
-      auditOrder(eventType, ctx, { outcome: "ok", brokerOrder: placed });
+      auditOrder(eventType, ctx, { outcome: "ok", brokerOrder: placed }, warnings);
       return { ok: true, environment: link.environment, order: placed };
     } catch (err) {
       lastError = err;
@@ -554,8 +597,37 @@ async function send(
     `the Broker didn't confirm the order after ${sendAttempts} attempts (${message(lastError)}). ` +
       `It may or may not have been ${sent}; sending it again is safe, since it goes with the same Client Order ID.`
   );
-  auditOrder(eventType, ctx, { outcome: "failed", reason: failure.reason, error: failure.error });
+  auditOrder(eventType, ctx, { outcome: "failed", reason: failure.reason, error: failure.error }, warnings);
   return failure;
+}
+
+/** An acknowledgement as a request carries it: a list of warnings, or null when it is anything else. */
+function asWarnings(raw: unknown): string[] | null {
+  return Array.isArray(raw) && raw.every((w) => typeof w === "string") ? raw : null;
+}
+
+/**
+ * Why an order whose Order Preview has `warnings` can't be sent (#26), or null when it can: a
+ * person's acknowledgement must name exactly those warnings, in order, and a Plugin's order is
+ * never sent past them, whatever it says it acknowledges.
+ */
+function warningsStop(cause: OrderCause, warnings: string[], acknowledged: string[] | null): OrderRefusal | null {
+  const list = warnings.map((w) => `"${w}"`).join("; ");
+  if (cause.kind === "plugin") {
+    return {
+      ...refuse(
+        409,
+        "preview_warnings",
+        `the Order Preview has warnings (${list}), and a Plugin can never send an order past them: change the order so its preview has none, or leave it to a person`
+      ),
+      warnings,
+    };
+  }
+  if (acknowledged && JSON.stringify(acknowledged) === JSON.stringify(warnings)) return null;
+  return {
+    ...refuse(409, "preview_warnings", `the Order Preview has warnings, so the order is sent only once you've read them and acknowledged them: ${list}`),
+    warnings,
+  };
 }
 
 /**

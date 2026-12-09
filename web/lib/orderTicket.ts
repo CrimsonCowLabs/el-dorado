@@ -200,18 +200,62 @@ export function buildMultiLegOrder(form: MultiLegForm, maxLegs: number): { order
  * An Order Preview on show. `sent` once a send of it was tried and failed. The open-orders
  * widget (#200) shows a replacement's preview the same way, with its own order shape.
  */
-export type PreviewedOrder<O = TicketOrder> = { order: O; portfolioId: number; response: OrderPreviewResponse; sent?: boolean };
+export type PreviewedOrder<O = TicketOrder> = {
+  order: O;
+  portfolioId: number;
+  response: OrderPreviewResponse;
+  sent?: boolean;
+  /** Whether the person ticked "I've read these warnings" for this preview's warnings (#26). */
+  acknowledged?: boolean;
+};
 
 /**
  * Whether `order` is the order `previewed` was made for, and that preview is still fresh. An
  * order already sent once may be sent again however old its preview (the server allows it too),
- * since it goes with the same Client Order ID and can't make a second order.
+ * since it goes with the same Client Order ID and can't make a second order. A preview with
+ * warnings needs them acknowledged first (#26), as the server does.
  */
 export function canPlace<O = TicketOrder>(order: O | null, previewed: PreviewedOrder<O> | null, portfolioId: number | null, now: Date): boolean {
   if (!order || !previewed || previewed.portfolioId !== portfolioId) return false;
   if (JSON.stringify(order) !== JSON.stringify(previewed.order)) return false;
+  if (previewed.response.preview.warnings.length > 0 && previewed.acknowledged !== true) return false;
   return previewed.sent === true || now.getTime() < Date.parse(previewed.response.expiresAt);
 }
+
+/**
+ * The acknowledgement a send carries (#26): the preview's warnings, once the person ticked that
+ * they read them, as `acknowledgedWarnings`; nothing when there are none or the box isn't ticked.
+ */
+export function acknowledgementOf<O>(previewed: PreviewedOrder<O> | null): { acknowledgedWarnings?: string[] } {
+  const warnings = previewed?.response.preview.warnings ?? [];
+  return previewed?.acknowledged && warnings.length > 0 ? { acknowledgedWarnings: warnings } : {};
+}
+
+/**
+ * `previewed` with the warnings a `preview_warnings` refusal named (a confirmed Pending Order is
+ * previewed again, and its warnings may have changed), unticked, so they must be read again.
+ */
+export function withRefusedWarnings<O>(previewed: PreviewedOrder<O>, warnings: string[]): PreviewedOrder<O> {
+  return { ...previewed, acknowledged: false, response: { ...previewed.response, preview: { ...previewed.response.preview, warnings } } };
+}
+
+/** The warnings a `preview_warnings` refusal names (an ApiError's answer), or null for any other error. */
+export function refusedWarnings(err: unknown): string[] | null {
+  const data = (err as { data?: { reason?: unknown; warnings?: unknown } } | null)?.data;
+  if (data?.reason !== "preview_warnings" || !Array.isArray(data.warnings)) return null;
+  return data.warnings.filter((w): w is string => typeof w === "string");
+}
+
+/** Whether `previewed` has warnings the person hasn't ticked as read yet (#26). */
+export function awaitsAcknowledgement<O>(previewed: PreviewedOrder<O> | null): boolean {
+  return !!previewed && previewed.response.preview.warnings.length > 0 && previewed.acknowledged !== true;
+}
+
+/**
+ * The initial value of a widget's Order Preview state: none yet. A function, so the widget tests
+ * can recognise this one piece of state and start a widget with a preview on show.
+ */
+export const noPreview = (): null => null;
 
 /** The Portfolios an order can target: the Linked ones. */
 export function orderablePortfolios(portfolios: readonly Portfolio[]): Array<Portfolio & { link: PortfolioLink }> {

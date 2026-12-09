@@ -1,13 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createPaperBroker, PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
-import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
-import type { TimeInForce } from "../../lib/orderTicket";
-import OpenOrdersWidget, { ReplaceFields } from "./OpenOrdersWidget";
+import { buildReplacement, replaceFormFor, type OpenOrder, type ReplacementOrder } from "../../lib/openOrders";
+import { noPreview, type PreviewedOrder, type TimeInForce } from "../../lib/orderTicket";
+import OpenOrdersWidget, { notReplacing, ReplaceFields } from "./OpenOrdersWidget";
 
 // The open-orders widget (#200), server-rendered with renderToStaticMarkup like OrderTicketWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
+/**
+ * Widget state to start from, keyed by the initial value the widget gives useState (noPreview, notReplacing),
+ * so a test can render it with an Order Preview on show: renderToStaticMarkup can't type or click.
+ */
+const seeded = new Map<unknown, unknown>();
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return { ...actual, useState: (initial: unknown) => (seeded.has(initial) ? [seeded.get(initial), () => undefined] : actual.useState(initial)) };
+});
 let queries: Array<{ queryKey: unknown[]; refetchInterval?: unknown }> = [];
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: unknown[]; refetchInterval?: unknown }) => {
@@ -149,5 +158,55 @@ describe("open orders working beyond core", () => {
   it("asks for the Broker's limits, to know its time-in-force values", () => {
     renderToStaticMarkup(<OpenOrdersWidget />);
     expect(queries.some((q) => q.queryKey[0] === "brokers")).toBe(true);
+  });
+});
+
+// An Order Preview's warnings stop the replacement until a person ticks that they read them (#26).
+describe("the replace view with an Order Preview on show", () => {
+  const WARNING = "this order needs $150000.00 of buying power, more than the account's $50000.00";
+  const order = working("PAPER-1", { kind: "user" }) as OpenOrder;
+  const form = replaceFormFor(order, PAPER_BROKER_LIMITS.timeInForce);
+  const replacement = (buildReplacement(order, form) as { order: ReplacementOrder }).order;
+  const previewed = (warnings: string[], acknowledged?: boolean): PreviewedOrder<ReplacementOrder> => ({
+    order: replacement,
+    portfolioId: 2,
+    response: { clientOrderId: "c-2", environment: "sandbox", preview: { buyingPowerEffect: null, fees: 0, warnings }, expiresAt: "2999-01-01T00:00:00.000Z" },
+    acknowledged,
+  });
+  const SEND_DISABLED = /<button[^>]*data-testid="send-replacement"[^>]*disabled/;
+  const TICKED = /<input[^>]*data-testid="acknowledge-warnings"[^>]*checked/;
+
+  beforeEach(() => {
+    answers = {
+      portfolios: [{ id: 2, name: "Paper margin", link: link("sandbox") }],
+      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: PAPER_BROKER_LIMITS }],
+      settings: tradingSwitch("true"),
+      "open-orders": { environment: "sandbox", orders: [order] },
+    };
+    seeded.set(notReplacing, { order, form });
+  });
+  afterEach(() => seeded.clear());
+
+  it("shows the warnings with an unticked box, and SEND REPLACEMENT stays off until it is ticked", () => {
+    seeded.set(noPreview, previewed([WARNING]));
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html).toContain("this order needs $150000.00 of buying power");
+    expect(html).toContain("I&#x27;ve read these warnings");
+    expect(html).not.toMatch(TICKED);
+    expect(html).toMatch(SEND_DISABLED);
+  });
+
+  it("turns SEND REPLACEMENT on once the box is ticked", () => {
+    seeded.set(noPreview, previewed([WARNING], true));
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html).toMatch(TICKED);
+    expect(html).not.toMatch(SEND_DISABLED);
+  });
+
+  it("shows no box for a preview without warnings, and SEND REPLACEMENT works as before", () => {
+    seeded.set(noPreview, previewed([]));
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html).not.toContain("acknowledge-warnings");
+    expect(html).not.toMatch(SEND_DISABLED);
   });
 });

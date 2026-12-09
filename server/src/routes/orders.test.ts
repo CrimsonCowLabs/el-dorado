@@ -78,6 +78,16 @@ describe("the order ticket's routes", () => {
     expect(res).toMatchObject({ status: 409, body: { reason: "no_preview", error: expect.stringMatching(/preview/i) } });
   });
 
+  it("places an order whose preview has warnings only with acknowledgedWarnings, answering the warnings otherwise (#26)", async () => {
+    const big = { ...order, legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }], limitPrice: 100 };
+    const preview = await post(`/api/portfolios/${portfolioId}/orders/preview`, { order: big });
+    const { warnings } = preview.body.preview;
+    expect(warnings).toHaveLength(1);
+    const body = { clientOrderId: preview.body.clientOrderId, order: big };
+    expect(await post(`/api/portfolios/${portfolioId}/orders`, body)).toMatchObject({ status: 409, body: { reason: "preview_warnings", warnings } });
+    expect(await post(`/api/portfolios/${portfolioId}/orders`, { ...body, acknowledgedWarnings: warnings })).toMatchObject({ status: 201 });
+  });
+
   it("needs the preview's Client Order ID to place", async () => {
     expect((await post(`/api/portfolios/${portfolioId}/orders`, { order })).status).toBe(400);
   });
