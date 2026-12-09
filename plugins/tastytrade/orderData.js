@@ -15,7 +15,8 @@
 // - A dry-run's (and a placed order's) answer carries `buying-power-effect` and
 //   `fee-calculation`, each amount with its own `-effect`, and `warnings` (and, per the schema,
 //   `errors`), each with a `message`.
-import { decimal, instrumentOf } from "./accountData.js";
+import { decimal, instrumentOf, signed } from "./accountData.js";
+import { abs, decimalOfNumber, negate, parseDecimal, toDecimalString, toNumber } from "./decimal.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderLeg} BrokerOrderLeg */
@@ -71,8 +72,12 @@ const FROM_STATUS = {
 /** The statuses `Broker.orders` lists. */
 export const WORKING_STATUSES = new Set(["pending", "open", "partially_filled"]);
 
-/** A decimal as tastytrade takes one: a string, without float noise. @param {number} n */
-const decimalString = (n) => String(Math.round(n * 1e6) / 1e6);
+/**
+ * A price from the core (a contract number) as tastytrade takes one: the exact decimal string
+ * of its Decimal, so 0.85 goes as "0.85".
+ * @param {number} n
+ */
+const decimalString = (n) => toDecimalString(decimalOfNumber(n));
 
 /**
  * An option Leg's OCC symbol, "SPY   270115P00500000".
@@ -296,13 +301,6 @@ export function toBrokerOrder(raw) {
   };
 }
 
-/** An amount signed by its `-effect`: negative for Debit. @param {any} raw @param {string} key */
-function signed(raw, key) {
-  const n = decimal(raw?.[key]);
-  if (n === null) return null;
-  return raw?.[`${key}-effect`] === "Debit" ? -Math.abs(n) : Math.abs(n);
-}
-
 /**
  * A dry-run's answer (PlacedOrderResponse) as the Order Preview: the change in buying power
  * (negative when the order uses it), the total fees (a rebate negative), and every warning.
@@ -311,8 +309,9 @@ function signed(raw, key) {
  */
 export function toPreview(data) {
   const feeCalculation = data?.["fee-calculation"];
-  const total = decimal(feeCalculation?.["total-fees"]);
-  const fees = total === null ? null : feeCalculation["total-fees-effect"] === "Credit" ? -Math.abs(total) : Math.abs(total);
+  // A fee is what is charged: positive for a Debit, negative for a Credit (a rebate).
+  const total = parseDecimal(feeCalculation?.["total-fees"]);
+  const fees = total === null ? null : toNumber(feeCalculation["total-fees-effect"] === "Credit" ? negate(abs(total)) : abs(total));
   const messages = (/** @type {unknown} */ list) =>
     (Array.isArray(list) ? list : []).flatMap((w) => (typeof w?.message === "string" && w.message.trim() !== "" ? [w.message.trim()] : []));
   return {

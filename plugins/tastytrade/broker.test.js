@@ -215,6 +215,28 @@ describe("fills", () => {
     ]);
   });
 
+  it("total their fees exactly, a Credit counting against them, with no rounding step", async () => {
+    const { broker } = plugin({
+      "GET /accounts/5WT0001/transactions": () =>
+        pagedResponse([
+          transaction({
+            commission: "0.1",
+            "commission-effect": "Debit",
+            "clearing-fees": "0.2",
+            "clearing-fees-effect": "Debit",
+            "regulatory-fees": "0.035",
+            "regulatory-fees-effect": "Credit",
+            "proprietary-index-option-fees": "0.0000005",
+            "proprietary-index-option-fees-effect": "Debit",
+            "currency-conversion-fees": "0",
+            "currency-conversion-fees-effect": "None",
+          }),
+        ]),
+    });
+    const [fill] = await broker.fills("sandbox:5WT0001", { since: "2026-01-01T00:00:00.000Z" });
+    expect(fill.fees).toBe(0.2650005);
+  });
+
   it("asks for trades oldest first in the requested range, and reads every page", async () => {
     const pages = [
       [transaction({ id: 1, "executed-at": "2025-12-02T15:00:00.000Z" })],
@@ -664,6 +686,14 @@ describe("orders: the Order Preview", () => {
     expect(market["order-type"]).toBe("Market");
     expect(market).not.toHaveProperty("price");
     expect(market).not.toHaveProperty("price-effect");
+  });
+
+  it("sends its prices as the exact decimal strings they read as", async () => {
+    const { broker, fetch } = plugin({ ...accountRoutes(), [`POST ${ORDERS}/dry-run`]: () => json(201, { data: placedOrderResponse() }) });
+    await broker.previewOrder(ACCOUNT, equityOrder({ type: "stop_limit", limitPrice: 0.85, stopPrice: 0.1 + 0.2 }));
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`)).toMatchObject({ price: "0.85", "stop-trigger": "0.3" });
+    await broker.previewOrder(ACCOUNT, equityOrder({ limitPrice: 1e-7 * 15 + 2 }));
+    expect(sentBody(fetch, "POST", `${ORDERS}/dry-run`).price).toBe("2.000002");
   });
 
   it("refuses, without calling tastytrade, an order tastytrade documents it won't take", async () => {

@@ -17,21 +17,35 @@
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill} BrokerFill */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
+/** @typedef {import("./decimal.js").Decimal} Decimal */
 
-/** A tastytrade decimal (a string, or now and then a number) as a number, or null. */
-export function decimal(/** @type {unknown} */ value) {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value !== "string" || value.trim() === "") return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+import { abs, negate, parseDecimal, plus, sign, toNumber } from "./decimal.js";
+
+/** A Decimal as a contract field: a number, or null for none. @param {Decimal | null} d */
+const contractNumber = (d) => (d === null ? null : toNumber(d));
+
+/**
+ * A tastytrade decimal (a string, or now and then a number) as a contract field's number, or
+ * null. Only for a value going straight into a contract shape: arithmetic uses `parseDecimal`.
+ * @param {unknown} value
+ */
+export const decimal = (value) => contractNumber(parseDecimal(value));
+
+/**
+ * The amount `raw[key]` signed by its `-effect`, exactly: negative for Debit, positive for
+ * Credit or None. Null when there is no amount.
+ * @param {any} raw
+ * @param {string} key
+ * @returns {Decimal | null}
+ */
+export function signedDecimal(raw, key) {
+  const d = parseDecimal(raw?.[key]);
+  if (d === null) return null;
+  return raw?.[`${key}-effect`] === "Debit" ? negate(abs(d)) : abs(d);
 }
 
-/** A decimal signed by its `-effect`: positive for Credit, negative for Debit. */
-function signed(/** @type {any} */ raw, /** @type {string} */ key) {
-  const n = decimal(raw?.[key]);
-  if (n === null) return null;
-  return raw?.[`${key}-effect`] === "Debit" ? -Math.abs(n) : Math.abs(n);
-}
+/** `signedDecimal` as a contract field. @param {any} raw @param {string} key */
+export const signed = (raw, key) => contractNumber(signedDecimal(raw, key));
 
 /**
  * The Broker's account id for one of tastytrade's account numbers: prefixed with its
@@ -116,10 +130,10 @@ export function instrumentOf(raw) {
  */
 export function toPosition(raw) {
   const instrument = instrumentOf(raw);
-  const size = decimal(raw?.quantity);
+  const size = parseDecimal(raw?.quantity);
   const direction = raw?.["quantity-direction"];
-  if (!instrument || size === null || size === 0 || direction === "Zero") return null;
-  const quantity = direction === "Short" ? -Math.abs(size) : Math.abs(size);
+  if (!instrument || size === null || sign(size) === 0 || direction === "Zero") return null;
+  const quantity = toNumber(direction === "Short" ? negate(abs(size)) : abs(size));
   const multiplier = decimal(raw.multiplier);
   return {
     ...instrument,
@@ -150,6 +164,8 @@ export function toBalances(raw) {
 /** The fee fields of a transaction, each with its own `-effect`. */
 const FEE_FIELDS = ["commission", "clearing-fees", "regulatory-fees", "proprietary-index-option-fees", "currency-conversion-fees"];
 
+const ZERO = /** @type {Decimal} */ (parseDecimal("0"));
+
 /**
  * One tastytrade transaction as a BrokerFill, or null when it isn't a fill: only `Trade`
  * transactions with a Buy or Sell action in an equity or equity option are (assignments,
@@ -171,8 +187,11 @@ export function toFill(raw) {
     return null;
   }
   if (!executedAt || Number.isNaN(executedAt.getTime())) return null;
-  let fees = 0;
-  for (const field of FEE_FIELDS) fees -= signed(raw, field) ?? 0;
+  // A Debit is a fee charged and a Credit a rebate: the total is what was charged, exactly.
+  const fees = FEE_FIELDS.reduce((total, field) => {
+    const amount = signedDecimal(raw, field);
+    return amount === null ? total : plus(total, negate(amount));
+  }, ZERO);
   return {
     id: String(raw.id),
     orderId: raw["order-id"] === undefined || raw["order-id"] === null ? null : String(raw["order-id"]),
@@ -181,6 +200,6 @@ export function toFill(raw) {
     quantity,
     price,
     executedAt: executedAt.toISOString(),
-    fees: Math.round(fees * 1e6) / 1e6,
+    fees: toNumber(fees),
   };
 }
