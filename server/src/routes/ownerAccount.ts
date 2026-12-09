@@ -16,11 +16,25 @@
 //   POST   /api/owner-account/passkeys/options   (X-Session-Id) -> options | 401 | 409
 //   POST   /api/owner-account/passkeys           (X-Session-Id) { response } -> 201 | 400 | 401
 //
+// Managing the sign-in from Settings (#19), all for a signed-in session (X-Session-Id):
+//   GET    /api/owner-account/passkeys/registered  -> { passkeys: [{ id, name, addedAt, lastUsedAt }] }
+//   PATCH  /api/owner-account/passkeys/:id  { name } -> 204 | 400 | 404
+//   DELETE /api/owner-account/passkeys/:id          -> 204 | 404
+//   POST   /api/owner-account/password/options      -> options (to confirm with a passkey) | 409
+//   POST   /api/owner-account/password  { newPassword, currentPassword | passkey } -> 204 | 400 | 403 | 429
+//   DELETE /api/owner-account/sessions/others       -> { ended }
+// Each also answers 401 without a live session.
+//
 // `session` is { id, expiresAt }. Nothing here ever returns the password or its hash.
-import { Router, type Express, type RequestHandler } from "express";
+import { Router, type Express, type RequestHandler, type Response } from "express";
 import { requireApiKey } from "../auth.js";
-import { OwnerAccountExistsError, credentialsProblem, type OwnerAccountStore } from "../ownerAccount.js";
-import { PasskeysUnavailableError, type Passkeys } from "../passkeys.js";
+import {
+  OwnerAccountExistsError,
+  credentialsProblem,
+  passwordProblem,
+  type OwnerAccountStore,
+} from "../ownerAccount.js";
+import { PasskeysUnavailableError, passkeyNameProblem, type Passkeys } from "../passkeys.js";
 import type { SignInThrottle } from "../signInThrottle.js";
 
 /** One message for a wrong username and a wrong password, so neither is confirmed. */
@@ -52,17 +66,25 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
     }
   });
 
+  /** Answers 429 and returns true while password guesses are limited; otherwise counts this
+   * attempt as a failure, which the caller clears with recordSuccess once the password is right.
+   * Checked before the password, so a guess made while limited is never tested; counted before
+   * the (slow, async) check, so guesses sent at the same time can't all pass the limit before
+   * any of them is counted. */
+  function passwordGuessLimited(res: Response): boolean {
+    const retryAfterMs = throttle.retryAfterMs();
+    if (retryAfterMs > 0) {
+      res.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
+      res.status(429).json({ error: "Too many failed sign-ins. Try again in a few minutes." });
+      return true;
+    }
+    throttle.recordFailure();
+    return false;
+  }
+
   router.post("/sessions", async (req, res, next) => {
     try {
-      // Checked before the password, so a guess made while limited is never tested.
-      const retryAfterMs = throttle.retryAfterMs();
-      if (retryAfterMs > 0) {
-        res.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
-        return res.status(429).json({ error: "Too many failed sign-ins. Try again in a few minutes." });
-      }
-      // Counted as a failure before the (slow, async) check, so guesses sent at the same time
-      // can't all pass the limit above before any of them is counted; a success clears it.
-      throttle.recordFailure();
+      if (passwordGuessLimited(res)) return;
       const { username, password } = req.body ?? {};
       if (typeof username !== "string" || typeof password !== "string" || !(await store.verify(username, password))) {
         return res.status(401).json({ error: WRONG_CREDENTIALS });
@@ -125,6 +147,67 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
     } catch (err) {
       next(err);
     }
+  });
+
+  // Managing the sign-in from Settings (#19). Removing a passkey needs only the session: the
+  // password always stays, so even the last passkey can go without locking the owner out.
+  router.get("/passkeys/registered", requireSession, (_req, res) => {
+    res.json({ passkeys: passkeys.list() });
+  });
+
+  router.patch("/passkeys/:id", requireSession, (req, res) => {
+    const name = req.body?.name;
+    const problem = passkeyNameProblem(name);
+    if (problem) return res.status(400).json({ error: problem });
+    if (!passkeys.rename(req.params.id, name)) return res.status(404).json({ error: "There is no such passkey." });
+    res.status(204).end();
+  });
+
+  router.delete("/passkeys/:id", requireSession, (req, res) => {
+    if (!passkeys.remove(req.params.id)) return res.status(404).json({ error: "There is no such passkey." });
+    res.status(204).end();
+  });
+
+  router.post("/password/options", requireSession, async (_req, res, next) => {
+    try {
+      res.json(await passkeys.confirmationOptions());
+    } catch (err) {
+      if (err instanceof PasskeysUnavailableError) return res.status(409).json({ error: err.message });
+      next(err);
+    }
+  });
+
+  // Changing the password needs proof made in this request, not only the session: the current
+  // password (counted by the same limit as a password sign-in, so a stolen session can't be
+  // used to guess it) or a passkey's answer to a fresh confirmation challenge. Every other
+  // session ends; this one stays signed in.
+  router.post("/password", requireSession, async (req, res, next) => {
+    try {
+      const { newPassword, currentPassword, passkey } = req.body ?? {};
+      const problem = passwordProblem(newPassword);
+      if (problem) return res.status(400).json({ error: problem });
+      if (passkey !== undefined) {
+        if (!(await passkeys.verifyConfirmation(passkey))) {
+          return res.status(403).json({ error: "That passkey wasn't accepted. Try again, or use your current password." });
+        }
+      } else if (typeof currentPassword === "string") {
+        if (passwordGuessLimited(res)) return;
+        if (!(await store.verify(store.username() ?? "", currentPassword))) {
+          return res.status(403).json({ error: "That isn't your current password." });
+        }
+        throttle.recordSuccess();
+      } else {
+        return res.status(403).json({ error: "Enter your current password, or confirm with a passkey." });
+      }
+      await store.changePassword(newPassword, req.header("x-session-id") ?? "");
+      res.status(204).end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete("/sessions/others", requireSession, (req, res) => {
+    res.json({ ended: store.endOtherSessions(req.header("x-session-id") ?? "") });
   });
 
   router.get("/sessions/current", (req, res) => {

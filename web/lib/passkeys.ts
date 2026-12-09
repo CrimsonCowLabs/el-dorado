@@ -89,6 +89,63 @@ export async function signInWithPasskey(): Promise<string | null> {
   }
 }
 
+/** A registered passkey as Settings lists it (#19). */
+export interface PasskeySummary {
+  id: string;
+  name: string;
+  addedAt: string;
+  lastUsedAt: string | null;
+}
+
+/** The registered passkeys, oldest first, or null when they can't be loaded. */
+export async function fetchRegisteredPasskeys(): Promise<PasskeySummary[] | null> {
+  try {
+    const res = await fetch("/auth/passkeys/registered", { cache: "no-store" });
+    return res.ok ? ((await res.json()) as { passkeys: PasskeySummary[] }).passkeys : null;
+  } catch {
+    return null;
+  }
+}
+
+async function changePasskey(method: "PATCH" | "DELETE", id: string, body?: unknown): Promise<string | null> {
+  try {
+    const res = await fetch(`/auth/passkeys/${encodeURIComponent(id)}`, {
+      method,
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.ok) return null;
+    const answer = (await res.json().catch(() => ({}))) as { error?: string };
+    return answer.error ?? `HTTP ${res.status}`;
+  } catch {
+    return "The web app isn't reachable.";
+  }
+}
+
+/** Renames a passkey; null on success, else the message. */
+export function renamePasskey(id: string, name: string): Promise<string | null> {
+  return changePasskey("PATCH", id, { name });
+}
+
+/** Removes a passkey, so it can no longer sign in; null on success, else the message. */
+export function removePasskey(id: string): Promise<string | null> {
+  return changePasskey("DELETE", id);
+}
+
+/**
+ * Asks this device for a passkey to confirm it is the owner (#19), as before changing the
+ * password. The answer is for one confirmation challenge, which can't be used to sign in.
+ */
+export async function confirmWithPasskey(): Promise<{ ok: true; response: unknown } | { ok: false; error: string }> {
+  try {
+    const options = await postJson("/auth/password/options", {});
+    if (!options.ok) return { ok: false, error: String(options.body.error ?? "Couldn't ask for a passkey.") };
+    return { ok: true, response: await startAuthentication({ optionsJSON: options.body as never }) };
+  } catch (err) {
+    return { ok: false, error: ceremonyProblem(err, "The passkey confirmation was cancelled or timed out.") };
+  }
+}
+
 /** Registers a passkey on this device for the signed-in owner; null on success, else the message. */
 export async function registerPasskey(): Promise<string | null> {
   try {

@@ -80,23 +80,33 @@ export async function signInWithPasskey(response: unknown): Promise<SessionResul
 }
 
 /**
- * Calls one of the Owner Account API's passkey paths (#18) and relays its answer as is: the
- * WebAuthn options, the status, or the refusal. `sessionId` goes along as X-Session-Id for the
- * paths that need a signed-in owner (registering a passkey).
+ * Calls one of the Owner Account API's paths that answer with no session to set (the passkey
+ * paths of #18, the Settings paths of #19) and relays its answer as is: the WebAuthn options,
+ * the status, the list, or the refusal with its Retry-After. `sessionId` goes along as
+ * X-Session-Id for the paths that need a signed-in owner.
  */
-export async function relayPasskeyCall(
-  method: "GET" | "POST",
-  path: "/passkeys" | "/passkeys/options" | "/sessions/passkey/options",
+export async function relayOwnerAccountCall(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
   { body, sessionId }: { body?: unknown; sessionId?: string } = {}
 ): Promise<NextResponse> {
   const answer = await callOwnerAccount(method, path, { body, sessionId });
   if (!(answer instanceof Response)) return NextResponse.json({ error: answer.error }, { status: answer.status });
+  const headers: Record<string, string> = { "cache-control": "no-store" };
+  const retryAfter = answer.headers.get("retry-after");
+  if (retryAfter) headers["retry-after"] = retryAfter;
+  if (answer.status === 204) return new NextResponse(null, { status: 204, headers });
   const json = await answer.json().catch(() => ({ error: `The API server answered ${answer.status}.` }));
-  return NextResponse.json(json, { status: answer.status, headers: { "cache-control": "no-store" } });
+  return NextResponse.json(json, { status: answer.status, headers });
+}
+
+/** The Owner Account API's path for one passkey (#19); its id escaped, so it stays one segment. */
+export function passkeyPath(id: string): string {
+  return `/passkeys/${encodeURIComponent(id)}`;
 }
 
 async function callOwnerAccount(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, sessionId }: { body?: unknown; sessionId?: string }
 ): Promise<Response | { ok: false; status: number; error: string }> {

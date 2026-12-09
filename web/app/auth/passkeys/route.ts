@@ -3,7 +3,7 @@ import {
   passkeyResponseFrom,
   refuseCrossSite,
   refuseNonJson,
-  relayPasskeyCall,
+  relayOwnerAccountCall,
   SESSION_COOKIE,
 } from "@/lib/webSession";
 
@@ -12,13 +12,13 @@ import {
 // passkey on this device for the signed-in owner: the API server checks the Web Session and
 // verifies the answer to the challenge from /auth/passkeys/options.
 export async function GET() {
-  return relayPasskeyCall("GET", "/passkeys");
+  return relayOwnerAccountCall("GET", "/passkeys");
 }
 
 export async function POST(request: NextRequest) {
   const refused = refuseCrossSite(request) ?? refuseNonJson(request, "the passkey");
   if (refused) return refused;
-  return relayPasskeyCall("POST", "/passkeys", {
+  return relayOwnerAccountCall("POST", "/passkeys", {
     body: { response: await passkeyResponseFrom(request) },
     sessionId: request.cookies.get(SESSION_COOKIE)?.value,
   });

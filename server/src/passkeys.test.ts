@@ -230,7 +230,62 @@ describe("passkeys", () => {
   it("stores only public-key credentials", async () => {
     await registered();
     const columns = (sqlite.prepare("PRAGMA table_info(owner_passkeys)").all() as { name: string }[]).map((c) => c.name);
-    expect(columns).toEqual(["credential_id", "public_key", "counter", "transports", "created_at", "last_used_at"]);
+    expect(columns).toEqual([
+      "credential_id",
+      "public_key",
+      "counter",
+      "transports",
+      "created_at",
+      "last_used_at",
+      "name",
+    ]);
+  });
+
+  it("names passkeys registered before #19, in the order they were added", () => {
+    const old = new Database(":memory:");
+    old.exec(`CREATE TABLE owner_passkeys (credential_id TEXT PRIMARY KEY, public_key BLOB NOT NULL,
+      counter INTEGER NOT NULL, transports TEXT NOT NULL, created_at TEXT NOT NULL, last_used_at TEXT)`);
+    const insert = old.prepare("INSERT INTO owner_passkeys VALUES (?, x'00', 0, '[]', ?, NULL)");
+    insert.run("phone", "2026-11-02T00:00:00.000Z");
+    insert.run("laptop", "2026-11-01T00:00:00.000Z");
+    const upgraded = openPasskeys(old, { relyingParty: relyingPartyFor(RP.origin) });
+    expect(upgraded.list().map((p) => [p.id, p.name])).toEqual([
+      ["laptop", "Passkey 1"],
+      ["phone", "Passkey 2"],
+    ]);
+    old.close();
+  });
+
+  it("gives a new passkey a name no other passkey has", async () => {
+    const first = await registered();
+    await registered();
+    passkeys.remove(first.credentialId);
+    await registered();
+    expect(passkeys.list().map((p) => p.name)).toEqual(["Passkey 2", "Passkey 3"]);
+  });
+
+  it("renames and removes a passkey; a removed one no longer signs in", async () => {
+    const laptop = await registered();
+    const phone = await registered();
+    expect(passkeys.rename(laptop.credentialId, "  Work laptop  ")).toBe(true);
+    expect(passkeys.list().map((p) => p.name)).toEqual(["Work laptop", "Passkey 2"]);
+    expect(passkeys.remove(laptop.credentialId)).toBe(true);
+    expect(await passkeys.verifySignIn(await signInWith(laptop))).toBe(false);
+    expect(await passkeys.verifySignIn(await signInWith(phone))).toBe(true);
+    expect(passkeys.rename("unknown", "x")).toBe(false);
+    expect(passkeys.remove("unknown")).toBe(false);
+  });
+
+  it("confirms the owner with a fresh passkey answer, whose challenge can't be used to sign in", async () => {
+    const authenticator = await registered();
+    const confirm = await passkeys.confirmationOptions();
+    const answer = authenticator.signIn({ challenge: confirm.challenge, origin: RP.origin, rpId: RP.id });
+    expect(await passkeys.verifySignIn(answer)).toBe(false);
+    const again = await passkeys.confirmationOptions();
+    expect(
+      await passkeys.verifyConfirmation(authenticator.signIn({ challenge: again.challenge, origin: RP.origin, rpId: RP.id }))
+    ).toBe(true);
+    expect(await passkeys.verifyConfirmation(await signInWith(authenticator))).toBe(false);
   });
 
   it("offers nothing when the web origin can't use passkeys", async () => {

@@ -280,6 +280,22 @@ describe("passkeys (#18)", () => {
     expect((await passkeySignIn(authenticator)).status).toBe(201);
   });
 
+  it("lists the registered passkeys, with a name and when each was added and last used, to a signed-in session only", async () => {
+    expect((await call("GET", "/api/owner-account/passkeys/registered")).status).toBe(401);
+    expect((await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() })).body).toEqual({
+      passkeys: [],
+    });
+    const laptop = await registerPasskey();
+    await registerPasskey();
+    await passkeySignIn(laptop);
+    const { body } = await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() });
+    expect(body.passkeys).toEqual([
+      { id: laptop.credentialId, name: "Passkey 1", addedAt: expect.any(String), lastUsedAt: expect.any(String) },
+      { id: expect.any(String), name: "Passkey 2", addedAt: expect.any(String), lastUsedAt: null },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/publicKey|public_key|counter/);
+  });
+
   it("answers 409 for options when the web origin can't use passkeys", async () => {
     app = express();
     app.use(express.json());
@@ -293,5 +309,138 @@ describe("passkeys (#18)", () => {
     expect(status.body.reason).toMatch(/IP address/);
     expect((await signInOptions()).status).toBe(409);
     expect((await registrationOptions()).status).toBe(409);
+  });
+
+  // Managing the sign-in from Settings (#19). Nested here for the passkey helpers above.
+  describe("managing the sign-in (#19)", () => {
+    const passkeyPath = (id: string) => `/api/owner-account/passkeys/${encodeURIComponent(id)}`;
+    const rename = (id: string, name: unknown, headers = signedIn()) =>
+      call("PATCH", passkeyPath(id), { body: { name }, headers });
+    const remove = (id: string, headers = signedIn()) => call("DELETE", passkeyPath(id), { headers });
+    const listed = async () =>
+      (await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() })).body.passkeys as {
+        id: string;
+        name: string;
+      }[];
+    const changePassword = (body: Record<string, unknown>, headers = signedIn()) =>
+      call("POST", "/api/owner-account/password", { body, headers });
+    const confirmationOptions = (headers = signedIn()) =>
+      call("POST", "/api/owner-account/password/options", { body: {}, headers });
+
+    it("renames a passkey", async () => {
+      const laptop = await registerPasskey();
+      expect((await rename(laptop.credentialId, "  Work laptop ")).status).toBe(204);
+      expect((await listed()).map((p) => p.name)).toEqual(["Work laptop"]);
+    });
+
+    it("refuses a blank or overlong name, an unknown passkey, and a caller without a session", async () => {
+      const laptop = await registerPasskey();
+      expect((await rename(laptop.credentialId, "   ")).status).toBe(400);
+      expect((await rename(laptop.credentialId, "x".repeat(65))).status).toBe(400);
+      expect((await rename("unknown", "Phone")).status).toBe(404);
+      expect((await rename(laptop.credentialId, "Phone", {})).status).toBe(401);
+      expect((await listed()).map((p) => p.name)).toEqual(["Passkey 1"]);
+    });
+
+    it("removes a passkey, which then can't sign in", async () => {
+      const laptop = await registerPasskey();
+      const phone = await registerPasskey();
+      expect((await remove(laptop.credentialId, {})).status).toBe(401);
+      expect((await remove(laptop.credentialId)).status).toBe(204);
+      expect((await remove(laptop.credentialId)).status).toBe(404);
+      expect((await listed()).map((p) => p.id)).toEqual([phone.credentialId]);
+      expect((await passkeySignIn(laptop)).status).toBe(401);
+      expect((await passkeySignIn(phone)).status).toBe(201);
+    });
+
+    it("lets the last passkey go, since the password stays", async () => {
+      const laptop = await registerPasskey();
+      expect((await remove(laptop.credentialId)).status).toBe(204);
+      expect(passkeys.status().registered).toBe(false);
+      expect((await signIn("aaron", "correct horse battery")).status).toBe(201);
+    });
+
+    it("changes the password with the current one; the old one stops working", async () => {
+      const res = await changePassword({ currentPassword: "correct horse battery", newPassword: "a brand new password" });
+      expect(res.status).toBe(204);
+      expect((await signIn("aaron", "correct horse battery")).status).toBe(401);
+      expect((await signIn("aaron", "a brand new password")).status).toBe(201);
+    });
+
+    it("keeps the session that changed the password and ends every other one", async () => {
+      const other = (await signIn("aaron", "correct horse battery")).body.session.id;
+      await changePassword({ currentPassword: "correct horse battery", newPassword: "a brand new password" });
+      expect((await checkSession(sessionId)).status).toBe(200);
+      expect((await checkSession(other)).status).toBe(401);
+    });
+
+    it("refuses a password change without a session, without proof, or with a wrong current password", async () => {
+      const newPassword = "a brand new password";
+      expect((await changePassword({ currentPassword: "correct horse battery", newPassword }, {})).status).toBe(401);
+      expect((await changePassword({ newPassword })).status).toBe(403);
+      expect((await changePassword({ currentPassword: "wrong password", newPassword })).status).toBe(403);
+      expect((await signIn("aaron", "correct horse battery")).status).toBe(201);
+    });
+
+    it("never clears the password: a new one must be a usable password", async () => {
+      expect((await changePassword({ currentPassword: "correct horse battery", newPassword: "" })).status).toBe(400);
+      expect((await changePassword({ currentPassword: "correct horse battery", newPassword: "short" })).status).toBe(400);
+      expect((await changePassword({ currentPassword: "correct horse battery" })).status).toBe(400);
+      expect((await signIn("aaron", "correct horse battery")).status).toBe(201);
+    });
+
+    it("counts wrong current passwords against the sign-in limit", async () => {
+      const newPassword = "a brand new password";
+      for (let i = 0; i < 3; i++) {
+        expect((await changePassword({ currentPassword: "wrong password", newPassword })).status).toBe(403);
+      }
+      const limited = await changePassword({ currentPassword: "correct horse battery", newPassword });
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    });
+
+    it("changes the password after a fresh passkey sign-in instead of the current password", async () => {
+      const authenticator = await registerPasskey();
+      const options = await confirmationOptions();
+      expect(options.status).toBe(200);
+      const passkey = authenticator.signIn({ challenge: options.body.challenge, origin, rpId });
+      expect((await changePassword({ passkey, newPassword: "a brand new password" })).status).toBe(204);
+      expect((await signIn("aaron", "a brand new password")).status).toBe(201);
+    });
+
+    it("refuses a passkey answer that isn't a fresh confirmation: a sign-in's, a replayed one, or a removed passkey's", async () => {
+      const authenticator = await registerPasskey();
+      const newPassword = "a brand new password";
+
+      const signInChallenge = (await signInOptions()).body.challenge;
+      const signInAnswer = authenticator.signIn({ challenge: signInChallenge, origin, rpId });
+      expect((await changePassword({ passkey: signInAnswer, newPassword })).status).toBe(403);
+
+      const confirmation = authenticator.signIn({ challenge: (await confirmationOptions()).body.challenge, origin, rpId });
+      expect((await changePassword({ passkey: confirmation, newPassword })).status).toBe(204);
+      expect((await changePassword({ passkey: confirmation, newPassword: "yet another password" })).status).toBe(403);
+
+      const late = authenticator.signIn({ challenge: (await confirmationOptions()).body.challenge, origin, rpId });
+      await remove(authenticator.credentialId);
+      expect((await changePassword({ passkey: late, newPassword: "yet another password" })).status).toBe(403);
+      expect((await signIn("aaron", newPassword)).status).toBe(201);
+    });
+
+    it("hands out a confirmation challenge to a signed-in session only", async () => {
+      await registerPasskey();
+      expect((await confirmationOptions({})).status).toBe(401);
+    });
+
+    it("signs out every other session and keeps this one", async () => {
+      const laptop = (await signIn("aaron", "correct horse battery")).body.session.id;
+      const phone = (await signIn("aaron", "correct horse battery")).body.session.id;
+      expect((await call("DELETE", "/api/owner-account/sessions/others", { headers: {} })).status).toBe(401);
+      const res = await call("DELETE", "/api/owner-account/sessions/others", { headers: signedIn() });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ended: 2 });
+      expect((await checkSession(sessionId)).status).toBe(200);
+      expect((await checkSession(laptop)).status).toBe(401);
+      expect((await checkSession(phone)).status).toBe(401);
+    });
   });
 });

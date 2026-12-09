@@ -5,6 +5,7 @@ import ManagePluginsLink from "./ManagePluginsLink";
 import { useEffect, useState } from "react";
 import AdvancedSettings from "./AdvancedSettings";
 import PasskeySettings from "./PasskeySettings";
+import { PasswordSettings, SessionSettings } from "./SignInSettings";
 import ChatGptSignIn from "./ChatGptSignIn";
 import SettingsFooter from "./SettingsFooter";
 import SettingsForm from "./SettingsForm";
@@ -28,9 +29,11 @@ import { useTerminal } from "../../store/terminal";
  * only what changed with PUT /api/settings; the server applies it on the next request, so
  * there's nothing to restart. Its sections sit one after another in the body and share the
  * one draft, so Save covers them all: SettingsForm (the setup tier, which the Setup Wizard
- * reuses), then AdvancedSettings (the advanced tier). PasskeySettings (#18) registers a passkey
- * on this device straight away and isn't part of the draft. The License Key, the Plugins and the order
- * of Market Data Sources live on the Plugins page (#252), which **Manage plugins →** opens.
+ * reuses), then AdvancedSettings (the advanced tier). PasskeySettings (#18, #19) registers, lists,
+ * renames and removes passkeys, and PasswordSettings and SessionSettings (#19) change the
+ * password and sign out other sessions; each acts straight away and isn't part of the draft.
+ * The License Key, the Plugins and the order of Market Data Sources live on the Plugins page
+ * (#252), which **Manage plugins →** opens.
  * A successful save keeps the modal open, clears the draft and confirms it in SettingsFooter
  * until the next edit (#244).
  */
@@ -126,6 +129,8 @@ export default function SettingsModal() {
               </>
             )}
             <PasskeySettings />
+            <PasswordSettings />
+            <SessionSettings />
             <ManagePluginsLink
               onOpen={(e) => {
                 if (!confirmLeaving(dirty, (q) => window.confirm(q))) e.preventDefault();

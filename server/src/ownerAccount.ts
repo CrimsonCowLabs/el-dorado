@@ -3,7 +3,7 @@
 // data. The password is kept only as a salted scrypt hash, and a session only as a SHA-256 of
 // its id, so a copy of the database neither reveals the password nor signs anyone in.
 //
-// A passkey (#18) will be a second way to verify the owner; it opens a session with the same
+// A passkey (#18) is a second way to verify the owner; it opens a session with the same
 // createSession(), so nothing here assumes the password was what signed in.
 import Database from "better-sqlite3";
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
@@ -47,10 +47,15 @@ export interface OwnerAccountStore {
   verify(username: string, password: string): Promise<boolean>;
   /** Replaces the password (and the username, when given) and ends every Web Session. */
   setPassword(password: string, username?: string): Promise<void>;
+  /** The owner's own password change from Settings (#19): replaces the password and ends every
+   * Web Session except `currentSessionId`, which stays signed in. The caller checks who asked. */
+  changePassword(password: string, currentSessionId: string): Promise<void>;
   createSession(): WebSession;
   /** The session's expiry, or null when the id is unknown, ended or expired. */
   checkSession(id: string): { expiresAt: string } | null;
   endSession(id: string): void;
+  /** Ends every Web Session except this one (#19); how many were ended. */
+  endOtherSessions(currentSessionId: string): number;
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -65,7 +70,14 @@ export function credentialsProblem(username: unknown, password: unknown): string
   if (!name) return "Enter a username.";
   if (name.length > MAX_USERNAME_LENGTH) return `Use a username of at most ${MAX_USERNAME_LENGTH} characters.`;
   if (/[\u0000-\u001f\u007f]/.test(name)) return "Use a username without control characters.";
-  if (password.length < MIN_PASSWORD_LENGTH) return `Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
+  return passwordProblem(password);
+}
+
+/** Why a new password can't be used, or null when it can. */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+    return `Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`;
+  }
   if (password.length > MAX_PASSWORD_LENGTH) return `Use a password of at most ${MAX_PASSWORD_LENGTH} characters.`;
   return null;
 }
@@ -143,6 +155,7 @@ export function openOwnerAccountStore(
   const getSession = db.prepare("SELECT expires_at FROM web_sessions WHERE id_hash = ?");
   const deleteSession = db.prepare("DELETE FROM web_sessions WHERE id_hash = ?");
   const deleteAllSessions = db.prepare("DELETE FROM web_sessions");
+  const deleteOtherSessions = db.prepare("DELETE FROM web_sessions WHERE id_hash <> ?");
   const deleteExpired = db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?");
 
   type AccountRow = { username: string; password_hash: string };
@@ -188,6 +201,20 @@ export function openOwnerAccountStore(
         updatePassword.run(username === undefined ? row.username : normalizeUsername(username), hash, isoNow());
         deleteAllSessions.run();
       })();
+    },
+
+    async changePassword(password, currentSessionId) {
+      const row = account();
+      if (!row) throw new Error("There is no account yet.");
+      const hash = await hashPassword(password, scryptCost);
+      db.transaction(() => {
+        updatePassword.run(row.username, hash, isoNow());
+        deleteOtherSessions.run(hashSessionId(currentSessionId));
+      })();
+    },
+
+    endOtherSessions(currentSessionId) {
+      return deleteOtherSessions.run(hashSessionId(currentSessionId)).changes;
     },
 
     createSession() {

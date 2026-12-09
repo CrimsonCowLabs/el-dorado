@@ -6,9 +6,14 @@ import { POST as passkeySignIn } from "./passkey-sign-in/route";
 import { POST as passkeySignInOptions } from "./passkey-sign-in/options/route";
 import { GET as passkeyStatus, POST as registerPasskey } from "./passkeys/route";
 import { POST as passkeyRegistrationOptions } from "./passkeys/options/route";
+import { DELETE as removePasskey, PATCH as renamePasskey } from "./passkeys/[id]/route";
+import { GET as registeredPasskeys } from "./passkeys/registered/route";
+import { POST as changePassword } from "./password/route";
+import { POST as passwordConfirmationOptions } from "./password/options/route";
 import { GET as sessionStatus } from "./session/route";
 import { POST as signIn } from "./sign-in/route";
 import { POST as signOut } from "./sign-out/route";
+import { POST as signOutOthers } from "./sign-out-others/route";
 
 // The web app's sign-in routes (#17): they talk to the API server's Owner Account API with the
 // API key, and keep the Web Session's id in an HttpOnly cookie. They are outside the gate.
@@ -282,6 +287,129 @@ describe("passkeys (#18)", () => {
     expect((await passkeyRegistrationOptions(post("http://localhost:3000/auth/passkeys/options", {}, crossSite))).status).toBe(403);
     expect((await passkeySignIn(textPlain("http://localhost:3000/auth/passkey-sign-in"))).status).toBe(415);
     expect((await registerPasskey(textPlain("http://localhost:3000/auth/passkeys"))).status).toBe(415);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("managing the sign-in from Settings (#19)", () => {
+  const cookie = { cookie: `${SESSION_COOKIE}=live-session` };
+  const params = (id: string) => ({ params: Promise.resolve({ id }) });
+  const sentSession = (fetchMock: ReturnType<typeof apiAnswering>) =>
+    fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-session-id"));
+
+  it("lists the registered passkeys for the cookie's session", async () => {
+    const passkeys = [{ id: "c1", name: "Laptop", addedAt: EXPIRES, lastUsedAt: null }];
+    const fetchMock = apiAnswering({
+      "GET /api/owner-account/passkeys/registered": { status: 200, body: { passkeys } },
+    });
+
+    const res = await registeredPasskeys(
+      new NextRequest("http://localhost:3000/auth/passkeys/registered", { headers: cookie })
+    );
+
+    expect(await res.json()).toEqual({ passkeys });
+    expect(sentSession(fetchMock)).toEqual(["live-session"]);
+  });
+
+  it("renames and removes a passkey by its id, which is escaped into the API path", async () => {
+    const fetchMock = apiAnswering({
+      "PATCH /api/owner-account/passkeys/a%2Fb": { status: 204 },
+      "DELETE /api/owner-account/passkeys/a%2Fb": { status: 204 },
+    });
+
+    const renamed = await renamePasskey(
+      new NextRequest("http://localhost:3000/auth/passkeys/x", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", ...cookie },
+        body: JSON.stringify({ name: "Phone" }),
+      }),
+      params("a/b")
+    );
+    const removed = await removePasskey(
+      new NextRequest("http://localhost:3000/auth/passkeys/x", { method: "DELETE", headers: cookie }),
+      params("a/b")
+    );
+
+    expect(renamed.status).toBe(204);
+    expect(removed.status).toBe(204);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ name: "Phone" });
+    expect(sentSession(fetchMock)).toEqual(["live-session", "live-session"]);
+  });
+
+  it("changes the password with the current password or a passkey answer, and nothing else from the body", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/owner-account/password": { status: 204 },
+      "POST /api/owner-account/password/options": { status: 200, body: { challenge: "abc" } },
+    });
+
+    const options = await passwordConfirmationOptions(post("http://localhost:3000/auth/password/options", {}, cookie));
+    const res = await changePassword(
+      post(
+        "http://localhost:3000/auth/password",
+        { newPassword: "a brand new password", passkey: { id: "c1" }, username: "mallory" },
+        cookie
+      )
+    );
+
+    expect(await options.json()).toEqual({ challenge: "abc" });
+    expect(res.status).toBe(204);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      newPassword: "a brand new password",
+      passkey: { id: "c1" },
+    });
+    expect(sentSession(fetchMock)).toEqual(["live-session", "live-session"]);
+  });
+
+  it("relays a refused password change and its Retry-After", async () => {
+    apiAnswering({
+      "POST /api/owner-account/password": {
+        status: 429,
+        body: { error: "Too many failed sign-ins." },
+        headers: { "retry-after": "600" },
+      },
+    });
+
+    const res = await changePassword(
+      post("http://localhost:3000/auth/password", { currentPassword: "x", newPassword: "a brand new password" }, cookie)
+    );
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("600");
+  });
+
+  it("signs out every other session, keeping this browser's cookie", async () => {
+    const fetchMock = apiAnswering({ "DELETE /api/owner-account/sessions/others": { status: 200, body: { ended: 2 } } });
+
+    const res = await signOutOthers(post("http://localhost:3000/auth/sign-out-others", {}, cookie));
+
+    expect(await res.json()).toEqual({ ended: 2 });
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(sentSession(fetchMock)).toEqual(["live-session"]);
+  });
+
+  it("refuses each change posted from another site, or whose body isn't JSON, before asking the API server", async () => {
+    const fetchMock = apiAnswering({});
+    const crossSite = { ...cookie, "sec-fetch-site": "cross-site" };
+    const textPlain = (url: string, method = "POST") =>
+      new NextRequest(url, { method, headers: { "content-type": "text/plain", ...cookie }, body: "{}" });
+    const passwordUrl = "http://localhost:3000/auth/password";
+    const othersUrl = "http://localhost:3000/auth/sign-out-others";
+    const passkeyUrl = "http://localhost:3000/auth/passkeys/c1";
+
+    expect((await changePassword(post(passwordUrl, {}, crossSite))).status).toBe(403);
+    expect((await changePassword(textPlain(passwordUrl))).status).toBe(415);
+    expect((await passwordConfirmationOptions(post(`${passwordUrl}/options`, {}, crossSite))).status).toBe(403);
+    expect((await signOutOthers(post(othersUrl, {}, crossSite))).status).toBe(403);
+    expect((await signOutOthers(textPlain(othersUrl))).status).toBe(415);
+    const patchCrossSite = new NextRequest(passkeyUrl, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", ...crossSite },
+      body: JSON.stringify({ name: "x" }),
+    });
+    expect((await renamePasskey(patchCrossSite, params("c1"))).status).toBe(403);
+    expect((await renamePasskey(textPlain(passkeyUrl, "PATCH"), params("c1"))).status).toBe(415);
+    const deleteCrossSite = new NextRequest(passkeyUrl, { method: "DELETE", headers: crossSite });
+    expect((await removePasskey(deleteCrossSite, params("c1"))).status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

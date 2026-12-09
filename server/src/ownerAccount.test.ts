@@ -106,6 +106,26 @@ describe("Web Sessions", () => {
     expect(store.checkSession(other.id)).not.toBeNull();
   });
 
+  it("ends every other session, keeping the one given", () => {
+    const current = store.createSession();
+    const laptop = store.createSession();
+    const phone = store.createSession();
+    expect(store.endOtherSessions(current.id)).toBe(2);
+    expect(store.checkSession(current.id)).not.toBeNull();
+    expect(store.checkSession(laptop.id)).toBeNull();
+    expect(store.checkSession(phone.id)).toBeNull();
+  });
+
+  it("changes the password from a session, ending every other session but that one", async () => {
+    const current = store.createSession();
+    const other = store.createSession();
+    await store.changePassword("a brand new password", current.id);
+    expect(await store.verify("aaron", "correct horse battery")).toBe(false);
+    expect(await store.verify("aaron", "a brand new password")).toBe(true);
+    expect(store.checkSession(current.id)).not.toBeNull();
+    expect(store.checkSession(other.id)).toBeNull();
+  });
+
   it("stores only a hash of the session id", () => {
     const session = store.createSession();
     const rows = JSON.stringify(sqlite.prepare("SELECT * FROM web_sessions").all());
