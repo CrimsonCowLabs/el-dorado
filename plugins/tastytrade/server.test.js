@@ -288,3 +288,73 @@ describe("the token lock (#20): nothing on a timer sends a failed login again", 
     expect(await pending).toMatchObject([{ symbol: "MSFT", price: 400 }]);
   });
 });
+
+describe("the environments line (#28): which tastytrade hosts the plugin talks to", () => {
+  const SANDBOX = { sandbox_client_secret: "sb-secret", sandbox_refresh_token: "sb-refresh" };
+  const CREDENTIALS = ["prod-secret", "prod-refresh", "sb-secret", "sb-refresh"];
+  const SANDBOX_ORDERS = "[tastytrade] Orders and account data: sandbox (https://api.cert.tastyworks.com).";
+  const PRODUCTION_ORDERS = "[tastytrade] Orders and account data: production (https://api.tastyworks.com).";
+  const PRODUCTION_QUOTES = "Quotes and Price Bars: production (https://api.tastyworks.com).";
+
+  /** Starts the plugin with these Settings; returns what it logged, and the Settings to change. */
+  function start(values) {
+    const logged = [];
+    const { api, registered } = fakeApi(values);
+    createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket, log: (line) => logged.push(line) })(api);
+    return { logged, values, registered };
+  }
+
+  it("logs the sandbox for orders and production for quotes once at start, by default", () => {
+    expect(start({ ...PRODUCTION, ...SANDBOX }).logged).toEqual([`${SANDBOX_ORDERS} ${PRODUCTION_QUOTES}`]);
+  });
+
+  it("logs production for orders when the Order Environment is production", () => {
+    expect(start({ ...PRODUCTION, order_environment: "production" }).logged).toEqual([`${PRODUCTION_ORDERS} ${PRODUCTION_QUOTES}`]);
+  });
+
+  it("says which environments aren't set up", () => {
+    expect(start({}).logged).toEqual([
+      "[tastytrade] Orders and account data: sandbox (https://api.cert.tastyworks.com), not set up. Quotes and Price Bars: production (https://api.tastyworks.com), not set up.",
+    ]);
+    // Half a set of credentials isn't set up either.
+    expect(start({ ...SANDBOX, production_client_secret: "prod-secret" }).logged).toEqual([
+      `${SANDBOX_ORDERS} Quotes and Price Bars: production (https://api.tastyworks.com), not set up.`,
+    ]);
+    expect(start({ ...PRODUCTION, sandbox_refresh_token: "sb-refresh" }).logged).toEqual([
+      `[tastytrade] Orders and account data: sandbox (https://api.cert.tastyworks.com), not set up. ${PRODUCTION_QUOTES}`,
+    ]);
+  });
+
+  it("logs again within seconds when the Order Environment changes, and only then", async () => {
+    const { logged, values } = start({ ...PRODUCTION, ...SANDBOX });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(logged).toHaveLength(1);
+
+    values.order_environment = "production";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(logged).toEqual([`${SANDBOX_ORDERS} ${PRODUCTION_QUOTES}`, `${PRODUCTION_ORDERS} ${PRODUCTION_QUOTES}`]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(logged).toHaveLength(2);
+
+    values.order_environment = "sandbox";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(logged.at(-1)).toBe(`${SANDBOX_ORDERS} ${PRODUCTION_QUOTES}`);
+    expect(logged).toHaveLength(3);
+  });
+
+  it("logs the change before the Broker reads accounts from the new environment", async () => {
+    const { logged, values, registered } = start({});
+    values.order_environment = "production";
+    await expect(registered.broker.accounts()).rejects.toThrow(/production client secret and refresh token/);
+    expect(logged).toHaveLength(2);
+    expect(logged[1]).toMatch(/^\[tastytrade\] Orders and account data: production \(https:\/\/api\.tastyworks\.com\), not set up\./);
+  });
+
+  it("never shows a credential", async () => {
+    const { logged, values } = start({ ...PRODUCTION, ...SANDBOX });
+    values.order_environment = "production";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(logged).toHaveLength(2);
+    for (const credential of CREDENTIALS) expect(logged.join("\n")).not.toContain(credential);
+  });
+});

@@ -18,6 +18,9 @@
 //     (#206) for the accounts of that environment: balances, positions with marks, and fills
 //     from tastytrade's transactions, kept live by its account streamer (broker.js), and orders
 //     (#207): the dry-run Order Preview, place, replace and cancel (broker.js, orderData.js).
+//
+// It logs which hosts orders and quotes go to at start, and again when the Order Environment
+// changes (#28).
 import { createAccountStreamer } from "./accountStreamer.js";
 import { createTastytradeBroker } from "./broker.js";
 import { createPriceBarSource } from "./candles.js";
@@ -26,7 +29,7 @@ import { createDxLinkStream, shareDxLinkStream } from "./dxlink.js";
 import { createOptionChainSource } from "./options.js";
 import { fetchQuoteToken } from "./quoteToken.js";
 import { createQuoteSource } from "./quotes.js";
-import { createTastytradeApi } from "./tastytradeApi.js";
+import { BASE_URLS, createTastytradeApi } from "./tastytradeApi.js";
 
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 
@@ -43,6 +46,23 @@ const ENVIRONMENTS = [
     secretHelp: "The client secret of your OAuth app on the sandbox (api.cert.tastyworks.com), a separate app from production's.",
   },
 ];
+
+/** How often the Order Environment Setting is read to log a change (#28): a cheap Settings read. */
+const ORDER_ENVIRONMENT_POLL_MS = 5_000;
+
+/**
+ * The line naming the hosts orders and market data go to (#28), e.g. "[tastytrade] Orders and
+ * account data: sandbox (https://api.cert.tastyworks.com). Quotes and Price Bars: production
+ * (https://api.tastyworks.com)." It says whether each has credentials set, never what they are.
+ *
+ * @param {import("./tastytradeApi.js").TastytradeApi} orders The Order Environment's client.
+ * @param {import("./tastytradeApi.js").TastytradeApi} quotes Production's client: market data always comes from there.
+ */
+function environmentsLine(orders, quotes) {
+  /** @param {import("./tastytradeApi.js").TastytradeApi} api */
+  const host = (api) => `${api.environment} (${BASE_URLS[api.environment]})${api.configured() ? "" : ", not set up"}`;
+  return `[tastytrade] Orders and account data: ${host(orders)}. Quotes and Price Bars: ${host(quotes)}.`;
+}
 
 /** Stands in for a missing global WebSocket (Node before 22), failing each connect with a reason. */
 class NoWebSocket {
@@ -105,6 +125,24 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
 
     api.registerConnectionCheck(() => checkConnection({ production, sandbox }));
 
+    // Which hosts the plugin talks to, logged at start and again when the Order Environment
+    // changes (#28), so the server log always says whether orders go to the sandbox or real money.
+    // Settings have no change hook: each read of the Order Environment compares it with the one
+    // last logged, and a timer reads it every few seconds so a change shows without a Broker call.
+    /** @type {TastytradeEnvironment | undefined} */
+    let logged;
+    /** @returns {TastytradeEnvironment} */
+    const orderEnvironment = () => {
+      const environment = api.getSetting("order_environment") === "production" ? "production" : "sandbox";
+      if (environment !== logged) {
+        logged = environment;
+        log(environmentsLine(environment === "production" ? production : sandbox, production));
+      }
+      return environment;
+    };
+    orderEnvironment();
+    setInterval(orderEnvironment, ORDER_ENVIRONMENT_POLL_MS).unref?.();
+
     api.registerBroker(
       createTastytradeBroker({
         apis: { production, sandbox },
@@ -112,7 +150,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
           production: createAccountStreamer({ environment: "production", api: production, WebSocket, log }),
           sandbox: createAccountStreamer({ environment: "sandbox", api: sandbox, WebSocket, log }),
         },
-        orderEnvironment: () => (api.getSetting("order_environment") === "production" ? "production" : "sandbox"),
+        orderEnvironment,
         log,
       })
     );
