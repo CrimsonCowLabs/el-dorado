@@ -3,7 +3,7 @@
 // calls through the web app's /auth routes.
 
 import { MIN_PASSWORD_LENGTH } from "./accountForm";
-import { confirmWithPasskey } from "./passkeys";
+import { confirmWithPasskey, postJson } from "./passkeys";
 
 /** How the owner proves it is them before changing the password. */
 export type PasswordProof = "password" | "passkey";
@@ -33,17 +33,9 @@ export function signedOutMessage(ended: number): string {
   return `Signed out ${ended} other session${ended === 1 ? "" : "s"}.`;
 }
 
-async function postJson(path: string, body: unknown): Promise<{ ok: boolean; body: Record<string, unknown> }> {
-  try {
-    const res = await fetch(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
-  } catch {
-    return { ok: false, body: { error: "The web app isn't reachable." } };
-  }
+/** postJson, with an unreachable web app as a refusal like any other. */
+function send(path: string, body: unknown): ReturnType<typeof postJson> {
+  return postJson(path, body).catch(() => ({ ok: false, body: { error: "The web app isn't reachable." } }));
 }
 
 /**
@@ -61,13 +53,13 @@ export async function changePassword(
     if (!confirmed.ok) return confirmed.error;
     body = { newPassword, passkey: confirmed.response };
   }
-  const result = await postJson("/auth/password", body);
+  const result = await send("/auth/password", body);
   return result.ok ? null : String(result.body.error ?? "The password couldn't be changed.");
 }
 
 /** Ends every other Web Session; the message to show either way. */
 export async function signOutOtherSessions(): Promise<{ ok: boolean; message: string }> {
-  const result = await postJson("/auth/sign-out-others", {});
+  const result = await send("/auth/sign-out-others", {});
   if (!result.ok) return { ok: false, message: String(result.body.error ?? "Couldn't sign out the other sessions.") };
   return { ok: true, message: signedOutMessage(Number(result.body.ended ?? 0)) };
 }

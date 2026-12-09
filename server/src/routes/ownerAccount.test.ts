@@ -314,17 +314,17 @@ describe("passkeys (#18)", () => {
   // Managing the sign-in from Settings (#19). Nested here for the passkey helpers above.
   describe("managing the sign-in (#19)", () => {
     const passkeyPath = (id: string) => `/api/owner-account/passkeys/${encodeURIComponent(id)}`;
-    const rename = (id: string, name: unknown, headers = signedIn()) =>
+    const rename = (id: string, name: unknown, headers: Record<string, string> = signedIn()) =>
       call("PATCH", passkeyPath(id), { body: { name }, headers });
-    const remove = (id: string, headers = signedIn()) => call("DELETE", passkeyPath(id), { headers });
+    const remove = (id: string, headers: Record<string, string> = signedIn()) => call("DELETE", passkeyPath(id), { headers });
     const listed = async () =>
       (await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() })).body.passkeys as {
         id: string;
         name: string;
       }[];
-    const changePassword = (body: Record<string, unknown>, headers = signedIn()) =>
+    const changePassword = (body: Record<string, unknown>, headers: Record<string, string> = signedIn()) =>
       call("POST", "/api/owner-account/password", { body, headers });
-    const confirmationOptions = (headers = signedIn()) =>
+    const confirmationOptions = (headers: Record<string, string> = signedIn()) =>
       call("POST", "/api/owner-account/password/options", { body: {}, headers });
 
     it("renames a passkey", async () => {

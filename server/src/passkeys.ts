@@ -143,6 +143,7 @@ export interface Passkeys {
 }
 
 type ChallengeKind = "registration" | "sign-in" | "confirmation";
+type AuthenticationKind = Exclude<ChallengeKind, "registration">;
 
 /** Challenges handed out and not yet answered. Each is taken (and so usable) at most once. */
 function challengeBook({ ttlMs, max, now }: { ttlMs: number; max: number; now: () => number }) {
@@ -273,7 +274,7 @@ export function openPasskeys(
     },
   };
 
-  async function authenticationOptions(kind: "sign-in" | "confirmation") {
+  async function authenticationOptions(kind: AuthenticationKind) {
     const rp = relyingPartyOrThrow();
     const options = await generateAuthenticationOptions({
       rpID: rp.id,
@@ -284,7 +285,7 @@ export function openPasskeys(
     return options;
   }
 
-  async function verifyAuthentication(kind: "sign-in" | "confirmation", response: unknown): Promise<boolean> {
+  async function verifyAuthentication(kind: AuthenticationKind, response: unknown): Promise<boolean> {
     if (!relyingParty.available) return false;
     const id = (response as { id?: unknown } | null)?.id;
     if (typeof id !== "string") return false;

@@ -27,16 +27,28 @@ export function PasswordSettings() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
 
+  const passkeyUsableHere = () =>
+    fetchPasskeyStatus().then((status) => passkeyChoice("sign-in", status, thisPage()).usable);
+
   useEffect(() => {
-    void fetchPasskeyStatus().then((status) => setCanUsePasskey(passkeyChoice("sign-in", status, thisPage()).usable));
+    void passkeyUsableHere().then(setCanUsePasskey);
   }, []);
 
   async function submit() {
-    const problem = newPasswordProblem({ proof, ...fields });
+    // The proof the form shows: a passkey only while one can be used here.
+    const shown: PasswordProof = proof === "passkey" && canUsePasskey ? "passkey" : "password";
+    const problem = newPasswordProblem({ proof: shown, ...fields });
     if (problem) return setResult({ ok: false, message: problem });
     setBusy(true);
     setResult(null);
-    const refused = await changePassword(proof, fields);
+    // Checked again: the last passkey may have been removed since the section loaded.
+    if (shown === "passkey" && !(await passkeyUsableHere())) {
+      setBusy(false);
+      setCanUsePasskey(false);
+      setProof("password");
+      return setResult({ ok: false, message: "No passkey can be used here now. Enter your current password." });
+    }
+    const refused = await changePassword(shown, fields);
     setBusy(false);
     if (refused) return setResult({ ok: false, message: refused });
     setFields(EMPTY_FIELDS);

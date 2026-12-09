@@ -42,9 +42,11 @@ export default function PasskeySettings() {
     const refused = await change();
     await reload();
     setBusy(false);
+    if (refused) return setResult({ ok: false, message: refused });
+    // Only on success, so a refused name stays in the field to fix.
     setRenaming(null);
     setConfirmingRemove(null);
-    setResult(refused ? { ok: false, message: refused } : { ok: true, message: done });
+    setResult({ ok: true, message: done });
   }
 
   return (
@@ -135,7 +137,7 @@ export function PasskeySettingsView({
                         // Inside the Settings form: Enter saves this name, not the Settings.
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          onSaveName?.();
+                          if (!busy) onSaveName?.();
                         }
                       }}
                     />

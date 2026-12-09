@@ -61,7 +61,8 @@ export async function fetchPasskeyStatus(): Promise<PasskeyStatus | null> {
   }
 }
 
-async function postJson(path: string, body: unknown): Promise<{ ok: boolean; body: Record<string, unknown> }> {
+/** POSTs JSON to one of the web app's /auth routes; throws when the web app can't be reached. */
+export async function postJson(path: string, body: unknown): Promise<{ ok: boolean; body: Record<string, unknown> }> {
   const res = await fetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
