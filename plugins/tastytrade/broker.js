@@ -35,10 +35,10 @@ import {
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 /** @typedef {import("./accountStreamer.js").AccountStreamer} AccountStreamer */
 
-/** Transactions per page: tastytrade's default (it allows up to 2,000); fewer keeps each request quick. */
+/** Transactions per page: tastytrade's default, the page size its guidance for API clients uses (it allows up to 2,000). */
 export const TRANSACTIONS_PER_PAGE = 250;
 /** The pause between one page of transactions and the next, so a long import doesn't hammer tastytrade. */
-export const TRANSACTION_PAGE_PAUSE_MS = 250;
+const TRANSACTION_PAGE_PAUSE_MS = 250;
 /** A runaway guard: more pages than this for one request is an error, not an answer. */
 const MAX_PAGES = 200;
 /**
@@ -136,8 +136,9 @@ const MAX_ORDER_PAGES = 25;
 /**
  * How long ago an order may first have been sent, for the lookup by Client Order ID before a
  * resend. The Broker isn't told when the core first sent it, but the core resends under the
- * same Client Order ID only within an hour of its first send (ORDER_RESEND_WINDOW_MS); twice
- * that leaves room for a send still under way and a clock that is off.
+ * same Client Order ID only within an hour of its first send (ORDER_RESEND_WINDOW_MS in
+ * server/src/orders.ts); twice that leaves room for a send still under way and a clock that
+ * is off. Widen this if the core's window grows.
  */
 const FIRST_SENT_WITHIN_MS = 2 * 60 * 60 * 1000;
 
@@ -297,9 +298,9 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
   async function findOrder(id, clientOrderId) {
     const { api, number } = route(id);
     const matches = (/** @type {any} */ raw) => raw?.["external-identifier"] === clientOrderId;
-    const today = await readOrders(api, `/accounts/${number}/orders/live`, {}, matches, SEND_READ);
-    const live = today.find(matches);
-    if (live) return live;
+    const todays = await readOrders(api, `/accounts/${number}/orders/live`, {}, matches, SEND_READ);
+    const found = todays.find(matches);
+    if (found) return found;
     const startDate = easternDate(now() - FIRST_SENT_WITHIN_MS, -1);
     const orders = await readOrders(api, `/accounts/${number}/orders`, { "start-date": startDate }, matches, SEND_READ);
     return orders.find(matches) ?? null;

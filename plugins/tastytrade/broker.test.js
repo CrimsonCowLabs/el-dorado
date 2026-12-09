@@ -584,13 +584,13 @@ const sent = (fetch, method, path) => fetch.calls.filter((c) => c.method === met
 /** The JSON body of the last call made with `method` to `path`. */
 const sentBody = (fetch, method, path) => sent(fetch, method, path).at(-1)?.body;
 
-/** Routes answering the account's positions with `items` (none by default) and no earlier order. */
 const LIVE = `${ORDERS}/live`;
 /** Routes for the lookup by Client Order ID that find nothing. */
 const noOrders = () => ({
   [`GET ${LIVE}`]: () => pagedResponse([], { totalPages: 0 }),
   [`GET ${ORDERS}`]: () => pagedResponse([], { totalPages: 0 }),
 });
+/** Routes answering the account's positions with `items` (none by default) and no earlier order. */
 const accountRoutes = (items = []) => ({
   "GET /accounts/5WT0001/positions": () => json(200, { data: { items } }),
   ...noOrders(),

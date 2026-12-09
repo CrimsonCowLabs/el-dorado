@@ -52,6 +52,8 @@ export const ORDER_SEND_ATTEMPTS = 3;
 /**
  * How long after its first send an order every attempt of which failed may be sent again
  * under the same Client Order ID with no fresh preview. After that, it is previewed afresh.
+ * The tastytrade Plugin's lookup by Client Order ID assumes at most two hours
+ * (FIRST_SENT_WITHIN_MS in plugins/tastytrade/broker.js): widen that with this.
  */
 export const ORDER_RESEND_WINDOW_MS = 60 * 60_000;
 
