@@ -1,21 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
-import { noPreview, type PreviewedOrder } from "../../lib/orderTicket";
 import PendingOrdersWidget from "./PendingOrdersWidget";
 
 // The Pending Orders widget (#202), server-rendered with renderToStaticMarkup like OpenOrdersWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
-/**
- * Widget state to start from, keyed by the initial value the widget gives useState (noPreview),
- * so a test can render it with an Order Preview on show: renderToStaticMarkup can't type or click.
- */
-const seeded = new Map<unknown, unknown>();
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
-  return { ...actual, useState: (initial: unknown) => (seeded.has(initial) ? [seeded.get(initial), () => undefined] : actual.useState(initial)) };
-});
 let queries: Array<{ queryKey: unknown[]; refetchInterval?: unknown }> = [];
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: unknown[]; refetchInterval?: unknown }) => {
@@ -152,50 +142,5 @@ describe("Pending Orders working beyond core", () => {
     answers["pending-orders"] = [pendingOrder()];
     answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { ...PAPER_BROKER_LIMITS, sessions: undefined } }];
     expect(renderToStaticMarkup(<PendingOrdersWidget />)).not.toContain('data-testid="order-sessions"');
-  });
-});
-
-// An Order Preview's warnings stop the order until a person ticks that they read them (#26).
-describe("a Pending Order with an Order Preview on show", () => {
-  const WARNING = "this order needs $150000.00 of buying power, more than the account's $50000.00";
-  const previewed = (warnings: string[], acknowledged?: boolean): PreviewedOrder<unknown> => ({
-    order: pendingOrder().order,
-    portfolioId: 2,
-    response: { clientOrderId: "c-1", environment: "sandbox", preview: { buyingPowerEffect: -1_500, fees: 0, warnings }, expiresAt: "2999-01-01T00:00:00.000Z" },
-    acknowledged,
-  });
-  const CONFIRM_DISABLED = /<button[^>]*data-testid="confirm-pending-order"[^>]*disabled/;
-  const TICKED = /<input[^>]*data-testid="acknowledge-warnings"[^>]*checked/;
-
-  beforeEach(() => {
-    answers = {
-      "pending-orders": [pendingOrder()],
-      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: PAPER_BROKER_LIMITS }],
-      settings: tradingSwitch("true"),
-    };
-  });
-  afterEach(() => seeded.clear());
-
-  it("shows the warnings with an unticked box, and CONFIRM stays off until it is ticked", () => {
-    seeded.set(noPreview, previewed([WARNING]));
-    const html = renderToStaticMarkup(<PendingOrdersWidget />);
-    expect(html).toContain("this order needs $150000.00 of buying power");
-    expect(html).toContain("I&#x27;ve read these warnings");
-    expect(html).not.toMatch(TICKED);
-    expect(html).toMatch(CONFIRM_DISABLED);
-  });
-
-  it("turns CONFIRM on once the box is ticked", () => {
-    seeded.set(noPreview, previewed([WARNING], true));
-    const html = renderToStaticMarkup(<PendingOrdersWidget />);
-    expect(html).toMatch(TICKED);
-    expect(html).not.toMatch(CONFIRM_DISABLED);
-  });
-
-  it("shows no box for a preview without warnings, and CONFIRM works as before", () => {
-    seeded.set(noPreview, previewed([]));
-    const html = renderToStaticMarkup(<PendingOrdersWidget />);
-    expect(html).not.toContain("acknowledge-warnings");
-    expect(html).not.toMatch(CONFIRM_DISABLED);
   });
 });

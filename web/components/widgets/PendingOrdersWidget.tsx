@@ -12,7 +12,6 @@ import {
   canPlace,
   environmentLabel,
   maxLegsOf,
-  noPreview,
   offeredChoices,
   refusedWarnings,
   tradingSwitchOff,
@@ -52,7 +51,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
   const [multi, setMulti] = useState<MultiLegForm | null>(initial?.mode === "multi" ? initial.form : null);
   // Until the user edits a field, the order is the one held, exactly as proposed.
   const [dirty, setDirty] = useState(false);
-  const [previewed, setPreviewed] = useState<PreviewedOrder<AnyOrder> | null>(noPreview);
+  const [previewed, setPreviewed] = useState<PreviewedOrder<AnyOrder> | null>(null);
   const [confirmed, setConfirmed] = useState<ConfirmedPendingOrder | null>(null);
   const [now, setNow] = useState(() => new Date());
 

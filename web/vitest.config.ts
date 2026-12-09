@@ -3,10 +3,12 @@ import { defineConfig } from "vitest/config";
 
 // Scoped to the pure-logic unit tests under lib/ plus (as of #133) a handful of
 // components/**/*.test.tsx files that server-render a widget via react-dom/server's
-// renderToStaticMarkup to assert on static output (see CongressTradesWidget.test.tsx) --
-// still no DOM/jsdom/testing-library needed, since that approach only needs Node, not a
-// browser environment. Most widgets still aren't practical to unit test here: they drive
-// lightweight-charts' imperative DOM API, which renderToStaticMarkup can't exercise.
+// renderToStaticMarkup to assert on static output (see CongressTradesWidget.test.tsx), which
+// only needs Node. A test that has to click or type opts into happy-dom on its own with a
+// `// @vitest-environment happy-dom` docblock and drives the widget through
+// @testing-library/react (see OrderTicketWidget.warnings.test.tsx, #31); every other test
+// keeps the "node" environment below. Widgets that drive lightweight-charts' imperative DOM
+// API still aren't practical to unit test here.
 // app/**/*.test.ts (as of #233) calls route handlers directly with a stubbed fetch.
 export default defineConfig({
   // jsx: "automatic" so the .tsx test above compiles to react/jsx-runtime calls (matching

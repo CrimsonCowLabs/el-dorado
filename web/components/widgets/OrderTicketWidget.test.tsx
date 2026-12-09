@@ -1,17 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  buildOrder,
   EMPTY_LEG,
   EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
-  noPreview,
   offeredChoices,
-  withDeclaredSessions,
-  type BrokerLimits,
   type OrderTicketForm,
-  type PreviewedOrder,
-  type TicketOrder,
 } from "../../lib/orderTicket";
 import OrderTicketWidget, { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
@@ -19,16 +13,6 @@ import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-brok
 // The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
-/**
- * Widget state to start from, keyed by the initial value the widget gives useState (EMPTY_TICKET,
- * noPreview), so a test can render the ticket with an order filled in and an Order Preview on
- * show: renderToStaticMarkup can't type or click.
- */
-const seeded = new Map<unknown, unknown>();
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
-  return { ...actual, useState: (initial: unknown) => (seeded.has(initial) ? [seeded.get(initial), () => undefined] : actual.useState(initial)) };
-});
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options: { queryKey: unknown[] }) => ({ data: answers[String(options.queryKey[0])], error: null, isLoading: false }),
   useMutation: () => ({ mutate: () => undefined, reset: () => undefined, error: null, isPending: false }),
@@ -107,56 +91,6 @@ describe("OrderTicketWidget", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("MULTI-LEG");
     answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { maxLegs: 1, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["limit"], timeInForce: ["day"] } }];
     expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain("MULTI-LEG");
-  });
-});
-
-// An Order Preview's warnings stop the order until a person ticks that they read them (#26).
-describe("OrderTicketWidget with an Order Preview on show", () => {
-  const limits: BrokerLimits = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] };
-  const form: OrderTicketForm = { ...EMPTY_TICKET, symbol: "AAPL", quantity: "1000", limitPrice: "150" };
-  const order = (buildOrder(withDeclaredSessions(form, offeredChoices(limits))) as { order: TicketOrder }).order;
-  const previewed = (warnings: string[], acknowledged?: boolean): PreviewedOrder => ({
-    order,
-    portfolioId: 2,
-    response: { clientOrderId: "c-1", environment: "sandbox", preview: { buyingPowerEffect: -150_000, fees: 0, warnings }, expiresAt: "2999-01-01T00:00:00.000Z" },
-    acknowledged,
-  });
-  const WARNING = "this order needs $150000.00 of buying power, more than the account's $50000.00";
-  const PLACE_DISABLED = /<button[^>]*data-testid="place-order"[^>]*disabled/;
-  const TICKED = /<input[^>]*data-testid="acknowledge-warnings"[^>]*checked/;
-
-  beforeEach(() => {
-    answers = {
-      portfolios: [{ id: 2, name: "Paper margin", link: link("sandbox") }],
-      brokers: [{ id: "paper-broker", name: "Paper broker", enabled: true, limits }],
-      settings: tradingSwitch("true"),
-    };
-    seeded.set(EMPTY_TICKET, form);
-  });
-  afterEach(() => seeded.clear());
-
-  it("shows the warnings with an unticked box, and PLACE stays off until it is ticked", () => {
-    seeded.set(noPreview, previewed([WARNING]));
-    const html = renderToStaticMarkup(<OrderTicketWidget />);
-    expect(html).toContain(`⚠ ${WARNING.replace("'", "&#x27;")}`);
-    expect(html).toContain("I&#x27;ve read these warnings");
-    expect(html).toMatch(/data-testid="acknowledge-warnings"/);
-    expect(html).not.toMatch(TICKED);
-    expect(html).toMatch(PLACE_DISABLED);
-  });
-
-  it("turns PLACE on once the box is ticked", () => {
-    seeded.set(noPreview, previewed([WARNING], true));
-    const html = renderToStaticMarkup(<OrderTicketWidget />);
-    expect(html).toMatch(TICKED);
-    expect(html).not.toMatch(PLACE_DISABLED);
-  });
-
-  it("shows no box for a preview without warnings, and PLACE works as before", () => {
-    seeded.set(noPreview, previewed([]));
-    const html = renderToStaticMarkup(<OrderTicketWidget />);
-    expect(html).not.toContain("acknowledge-warnings");
-    expect(html).not.toMatch(PLACE_DISABLED);
   });
 });
 

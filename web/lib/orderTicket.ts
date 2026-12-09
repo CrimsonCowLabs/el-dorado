@@ -251,12 +251,6 @@ export function awaitsAcknowledgement<O>(previewed: PreviewedOrder<O> | null): b
   return !!previewed && previewed.response.preview.warnings.length > 0 && previewed.acknowledged !== true;
 }
 
-/**
- * The initial value of a widget's Order Preview state: none yet. A function, so the widget tests
- * can recognise this one piece of state and start a widget with a preview on show.
- */
-export const noPreview = (): null => null;
-
 /** The Portfolios an order can target: the Linked ones. */
 export function orderablePortfolios(portfolios: readonly Portfolio[]): Array<Portfolio & { link: PortfolioLink }> {
   return portfolios.filter((p): p is Portfolio & { link: PortfolioLink } => p.link !== null);

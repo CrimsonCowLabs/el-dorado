@@ -24,7 +24,6 @@ import {
   environmentLabel,
   needsLimitPrice,
   needsStopPrice,
-  noPreview,
   offeredChoices,
   orderablePortfolios,
   refusedWarnings,
@@ -93,9 +92,6 @@ export function ReplaceFields({
   );
 }
 
-/** The replace view's initial state: closed. A function, so the widget tests can open it with a replacement on show. */
-export const notReplacing = (): null => null;
-
 /**
  * Open orders (ADR-0011, #200): one Linked Portfolio's working orders as its Broker reports
  * them, including ones placed outside El Dorado, refetched every few seconds. REPLACE shows
@@ -106,8 +102,8 @@ export const notReplacing = (): null => null;
 export default function OpenOrdersWidget() {
   const qc = useQueryClient();
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
-  const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(notReplacing);
-  const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(noPreview);
+  const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(null);
+  const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(null);
   const [answer, setAnswer] = useState<{ verb: string; result: OrderAnswer } | null>(null);
   const [now, setNow] = useState(() => new Date());
 

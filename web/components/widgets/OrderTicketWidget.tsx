@@ -22,7 +22,6 @@ import {
   multiLegOffered,
   needsLimitPrice,
   needsStopPrice,
-  noPreview,
   offeredChoices,
   orderablePortfolios,
   ORDER_TYPE_LABELS,
@@ -271,7 +270,7 @@ export default function OrderTicketWidget() {
   const [form, setForm] = useState<OrderTicketForm>(EMPTY_TICKET);
   const [mode, setMode] = useState<"single" | "multi">("single");
   const [multiForm, setMultiForm] = useState<MultiLegForm>(EMPTY_MULTI_LEG_TICKET);
-  const [previewed, setPreviewed] = useState<PreviewedOrder | null>(noPreview);
+  const [previewed, setPreviewed] = useState<PreviewedOrder | null>(null);
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [now, setNow] = useState(() => new Date());
 
