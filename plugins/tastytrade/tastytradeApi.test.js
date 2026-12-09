@@ -198,17 +198,6 @@ describe("the tastytrade REST client", () => {
       expect(err.message).not.toContain("test-secret");
     });
 
-    it("when two-factor authentication isn't enabled on the login", async () => {
-      const err = await failure(
-        fakeFetch({
-          "POST /oauth/token": () =>
-            json(403, { error: { code: "two_factor_required", message: "Two-factor authentication must be enabled" } }),
-        })
-      );
-      expect(err.reason).toBe("two-factor");
-      expect(err.message).toMatch(/two-factor/i);
-    });
-
     it("when the login has no customer record", async () => {
       const err = await failure(
         fakeFetch({
@@ -239,6 +228,202 @@ describe("the tastytrade REST client", () => {
       });
       expect(err.reason).toBe("unreachable");
       expect(err.message).toMatch(/couldn't reach tastytrade/i);
+    });
+  });
+});
+
+describe("classifying a refusal (#22): by HTTP status and error.code, never by message text", () => {
+  const HTML_401 = { status: 401, text: "<html><title>401 Authorization Required</title></html>" };
+
+  /** Fails `POST /oauth/token` with `answer`, and gives the error. */
+  async function tokenFailure(answer) {
+    const fetch = fakeFetch({ "POST /oauth/token": () => answer });
+    const err = await api(fetch).get("/customers/me", { backoff: false }).catch((e) => e);
+    expect(fetch.calls).toHaveLength(1);
+    return err;
+  }
+
+  /** Answers `GET /customers/me` with `answer`, and gives the error and how many times the GET was sent. */
+  async function getFailure(answer) {
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("access-leak"), "GET /customers/me": () => answer });
+    const err = await api(fetch).get("/customers/me", { backoff: false }).catch((e) => e);
+    return { err, sent: fetch.calls.filter((c) => c.method === "GET").length };
+  }
+
+  describe("a /oauth/token failure shows only the HTTP status and tastytrade's code", () => {
+    it("never its message", async () => {
+      const err = await tokenFailure(json(403, { error: { code: "grant_forbidden", message: "Two-factor authentication must be enabled" } }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.status).toBe(403);
+      expect(err.code).toBe("grant_forbidden");
+      expect(err.message).toContain("HTTP 403");
+      expect(err.message).toContain("grant_forbidden");
+      expect(err.message).not.toContain("Two-factor authentication must be enabled");
+    });
+
+    it("nor an OAuth2 error_description, which might echo a credential", async () => {
+      const err = await tokenFailure(json(400, { error: "invalid_grant", error_description: "Refresh token test-refresh is revoked" }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.message).toContain("HTTP 400");
+      expect(err.message).toContain("invalid_grant");
+      expect(err.message).not.toMatch(/revoked|test-refresh/);
+    });
+
+    it("a server error's too", async () => {
+      const err = await tokenFailure(json(503, { error: { code: "unavailable", message: "Down for maintenance" } }));
+      expect(err.reason).toBe("failed");
+      expect(err.message).toContain("HTTP 503");
+      expect(err.message).toContain("unavailable");
+      expect(err.message).not.toContain("Down for maintenance");
+    });
+
+    it("invalid_credentials says the credentials may belong to the other environment", async () => {
+      const err = await tokenFailure(json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.message).toContain("invalid_credentials");
+      expect(err.message).toContain(
+        "These credentials may belong to the other environment (sandbox and production use separate OAuth apps)."
+      );
+      expect(err.message).not.toContain("Invalid credentials");
+    });
+
+    it("a bare HTML 401 is the User-Agent turned away", async () => {
+      const err = await tokenFailure(HTML_401);
+      expect(err.reason).toBe("user-agent");
+      expect(err.message).toContain("HTTP 401");
+      expect(err.message).not.toContain("<html");
+    });
+  });
+
+  describe("any other failure shows tastytrade's code and message, with a hint chosen by status", () => {
+    it("a 401 with HTML and no code: the User-Agent was refused, not retried", async () => {
+      const { err, sent } = await getFailure(HTML_401);
+      expect(err.reason).toBe("user-agent");
+      expect(err.message).toMatch(/User-Agent/);
+      expect(sent).toBe(1);
+    });
+
+    it("a 401 with JSON: the access token wasn't accepted", async () => {
+      const { err } = await getFailure(json(401, { error: { code: "token_invalid", message: "Token has expired" } }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.message).toContain("token_invalid");
+      expect(err.message).toContain("Token has expired");
+    });
+
+    it("a 400: a bad parameter, not retried", async () => {
+      const { err, sent } = await getFailure(json(400, { error: { code: "invalid_parameter", message: "start-date is required" } }));
+      expect(err.reason).toBe("bad-request");
+      expect(err.message).toMatch(/parameter/);
+      expect(err.message).toContain("invalid_parameter");
+      expect(err.message).toContain("start-date is required");
+      expect(sent).toBe(1);
+    });
+
+    it("a 403: the grant's scope or the account's authority level, not retried", async () => {
+      const { err, sent } = await getFailure(json(403, { error: { code: "insufficient_scope", message: "Access denied" } }));
+      expect(err.reason).toBe("forbidden");
+      expect(err.message).toMatch(/scope/);
+      expect(err.message).toMatch(/authority level/);
+      expect(err.message).toContain("insufficient_scope");
+      expect(err.message).toContain("Access denied");
+      expect(sent).toBe(1);
+    });
+
+    it("a 404: the wrong account number or the wrong environment, not retried", async () => {
+      const { err, sent } = await getFailure(json(404, { error: { code: "record_not_found", message: "Account not found" } }));
+      expect(err.reason).toBe("not-found");
+      expect(err.message).toContain("Wrong account number, or the wrong environment.");
+      expect(err.message).toContain("record_not_found");
+      expect(err.message).toContain("Account not found");
+      expect(sent).toBe(1);
+    });
+
+    it("a 422: tastytrade's message and each listed reason's, not retried", async () => {
+      const { err, sent } = await getFailure(
+        json(422, {
+          error: {
+            code: "preflight_check_failure",
+            message: "One or more preflight checks failed",
+            errors: [
+              { code: "cant_buy_for_credit", message: "You cannot buy for a credit." },
+              { code: "market_closed", message: "Market is closed" },
+            ],
+          },
+        })
+      );
+      expect(err.reason).toBe("failed");
+      expect(err.message).toBe(
+        "tastytrade refused it (HTTP 422, preflight_check_failure): One or more preflight checks failed: You cannot buy for a credit: Market is closed."
+      );
+      expect(sent).toBe(1);
+    });
+
+    it("quote_streamer.customer_not_found_error: the login has no customer record", async () => {
+      const { err } = await getFailure(json(404, { error: { code: "quote_streamer.customer_not_found_error", message: "Customer not found" } }));
+      expect(err.reason).toBe("no-customer");
+      expect(err.message).toMatch(/no customer record/i);
+      expect(err.message).toContain("quote_streamer.customer_not_found_error");
+      expect(err.message).toContain("Customer not found");
+    });
+
+    it("a 429 and a 5xx carry tastytrade's code and message too", async () => {
+      const limited = await getFailure(json(429, { error: { code: "too_many_requests", message: "Slow down" } }));
+      expect(limited.err.reason).toBe("rate-limited");
+      expect(limited.err.message).toContain("too_many_requests");
+      expect(limited.err.message).toContain("Slow down");
+      const down = await getFailure(json(503, { error: { code: "unavailable", message: "Down for maintenance" } }));
+      expect(down.err.reason).toBe("failed");
+      expect(down.err.message).toContain("HTTP 503");
+      expect(down.err.message).toContain("unavailable");
+      expect(down.err.message).toContain("Down for maintenance");
+    });
+
+    it("reads the OAuth2 error and error_description shape too", async () => {
+      const { err } = await getFailure(json(403, { error: "access_denied", error_description: "Scope missing" }));
+      expect(err.reason).toBe("forbidden");
+      expect(err.code).toBe("access_denied");
+      expect(err.message).toContain("access_denied");
+      expect(err.message).toContain("Scope missing");
+    });
+
+    it("leaves the code out, and keeps a message, when there's none", async () => {
+      const { err } = await getFailure(json(404, {}));
+      expect(err.reason).toBe("not-found");
+      expect(err.message).toBe("tastytrade found nothing there (HTTP 404). Wrong account number, or the wrong environment.");
+    });
+
+    it("never echoes the access token or a credential tastytrade's message repeats", async () => {
+      const { err } = await getFailure(json(400, { error: { code: "bad", message: "Bearer access-leak (test-secret, test-refresh) is odd" } }));
+      expect(err.message).toContain("is odd");
+      for (const secret of ["access-leak", "test-secret", "test-refresh"]) expect(`${err.message} ${err.stack}`).not.toContain(secret);
+    });
+  });
+
+  describe("never from the message text", () => {
+    for (const message of ["Please enable 2FA", "Two-factor authentication is required", "OTP missing"]) {
+      it(`"${message}" with an unrelated code is classified by its status alone`, async () => {
+        const onGet = await getFailure(json(403, { error: { code: "forbidden", message } }));
+        expect(onGet.err.reason).toBe("forbidden");
+        const onToken = await tokenFailure(json(401, { error: { code: "invalid_grant", message } }));
+        expect(onToken.reason).toBe("bad-credentials");
+      });
+    }
+
+    it('"Customer not found" with an unrelated code is no missing customer record', async () => {
+      const { err } = await getFailure(json(404, { error: { code: "not_found", message: "Customer not found" } }));
+      expect(err.reason).toBe("not-found");
+      expect(err.message).not.toMatch(/no customer record/i);
+    });
+
+    it("a customer_not_found_error code only counts exactly", async () => {
+      const { err } = await getFailure(json(404, { error: { code: "customer_not_found_error_v2", message: "x" } }));
+      expect(err.reason).toBe("not-found");
+    });
+
+    it("a code in error_code doesn't count when error_description mentions two-factor", async () => {
+      const err = await tokenFailure(json(401, { error_code: "invalid_grant", error_description: "two_factor_required" }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.message).not.toContain("two_factor_required");
     });
   });
 });
@@ -390,7 +575,7 @@ describe("sending (orders, #207)", () => {
     const err = await api(fetch).send("POST", "/accounts/x/orders", { body: {} }).catch((e) => e);
     expect(err.reason).toBe("failed");
     expect(err.status).toBe(422);
-    expect(err.message).toBe("tastytrade refused it: One or more preflight checks failed: You cannot buy for a credit.");
+    expect(err.message).toBe("tastytrade refused it (HTTP 422, preflight_check_failure): One or more preflight checks failed: You cannot buy for a credit.");
   });
 });
 

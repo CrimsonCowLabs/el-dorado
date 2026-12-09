@@ -45,15 +45,21 @@ const FIRST_BACKOFF_MS = 1_000;
 const JITTER = 0.25;
 
 /**
- * Why a call to tastytrade failed, each with a readable message (never containing a secret):
+ * Why a call to tastytrade failed, each with a readable message (never containing a secret). A
+ * refusal is classified by its HTTP status and tastytrade's `error.code` alone, never by the text
+ * of its message (#22):
  * - `missing-credentials`: the client secret or refresh token isn't set;
- * - `bad-credentials`: tastytrade rejected them (or they belong to the other environment);
- * - `two-factor`: the login hasn't turned on two-factor authentication;
+ * - `bad-credentials`: tastytrade rejected them (or they belong to the other environment), or
+ *   didn't accept the access token;
  * - `no-customer`: the login has no customer record (it never finished opening an account);
- * - `forbidden`: the grant's scopes don't cover the call;
+ * - `bad-request`: a 400, a parameter tastytrade didn't take;
+ * - `forbidden`: a 403, the grant's scopes or the account's authority level don't cover the call;
+ * - `not-found`: a 404, most likely the wrong account number or the wrong environment;
  * - `user-agent`: tastytrade turned the User-Agent away;
  * - `rate-limited`, `unreachable`, `failed`.
- * @typedef {"missing-credentials" | "bad-credentials" | "two-factor" | "no-customer" | "forbidden" | "user-agent" | "rate-limited" | "unreachable" | "failed"} TastytradeFailureReason
+ * There is no reason for a login without two-factor authentication: tastytrade documents no code
+ * for it, so it shows as whatever status and code tastytrade answers.
+ * @typedef {"missing-credentials" | "bad-credentials" | "no-customer" | "bad-request" | "forbidden" | "not-found" | "user-agent" | "rate-limited" | "unreachable" | "failed"} TastytradeFailureReason
  */
 
 export class TastytradeError extends Error {
@@ -103,6 +109,26 @@ function refusalText(error) {
   return parts.filter((m) => typeof m === "string" && m.trim() !== "").map((m) => m.trim().replace(/\.$/, "")).join(": ");
 }
 
+/** What an error code looks like; anything else in its place isn't shown. */
+const CODE = /^[\w.:-]{1,100}$/;
+
+/** @param {unknown} text */
+function sentence(text) {
+  return typeof text === "string" ? text.trim().replace(/\.$/, "") : "";
+}
+
+/**
+ * tastytrade's error code and message from an error body: `{ error: { code, message, errors? } }`,
+ * or OAuth2's `{ error, error_description }`. @param {any} body
+ */
+function refusal(body) {
+  const error = body?.error;
+  const rawCode = (typeof error === "object" ? error?.code : error) ?? body?.error_code;
+  const code = typeof rawCode === "string" && CODE.test(rawCode) ? rawCode : undefined;
+  const message = refusalText(error) || sentence(body?.error_description) || sentence(body?.message);
+  return { code, message };
+}
+
 /** @param {string} text */
 function parseBody(text) {
   try {
@@ -122,58 +148,68 @@ function transient(err) {
   return err.status === 429 || err.status >= 500;
 }
 
+/** tastytrade's code for a login with no customer record (docs: Streaming). */
+const NO_CUSTOMER = "quote_streamer.customer_not_found_error";
+/** tastytrade's code for credentials it doesn't know, as from the other environment's OAuth app. */
+const INVALID_CREDENTIALS = "invalid_credentials";
+const OTHER_ENVIRONMENT = "These credentials may belong to the other environment (sandbox and production use separate OAuth apps).";
+
 /**
- * Classifies a failed answer. `onTokenCall` is set for POST /oauth/token, where a 4xx means the
- * credentials were refused.
+ * Classifies a failed answer by its status and `error.code` (#22), never by the text of
+ * tastytrade's message. `onTokenCall` is set for POST /oauth/token: there a 4xx means the
+ * credentials were refused, and the text carries only the status and code, never tastytrade's
+ * message (which might echo a credential). Any other call's text carries tastytrade's code and
+ * message, with each of `secrets` cut out of it.
  * @param {number} status
  * @param {string} text
  * @param {boolean} onTokenCall
+ * @param {string[]} [secrets]
  * @returns {TastytradeError}
  */
-function failure(status, text, onTokenCall) {
+function failure(status, text, onTokenCall, secrets = []) {
   const body = parseBody(text);
-  const error = body?.error;
-  const code = String((typeof error === "object" ? error?.code : error) ?? body?.error_code ?? "");
-  const message = String((typeof error === "object" ? error?.message : undefined) ?? body?.error_description ?? body?.message ?? "");
-  const details = { status, code: code || undefined };
-  const said = `${code} ${message}`;
-  if (status === 429) return new TastytradeError("rate-limited", "tastytrade is rate limiting these requests; try again in a minute.", details);
-  if (/two[\s_-]?factor|\b2fa\b|\botp\b/i.test(said)) {
-    return new TastytradeError(
-      "two-factor",
-      "tastytrade wants two-factor authentication on this login: turn it on under My Profile › Security on my.tastytrade.com, then create a new grant.",
-      details
-    );
+  const { code, message } = refusal(body);
+  const details = { status, code };
+  // Real secrets and tokens are long; a short string would cut ordinary words apart.
+  const said = onTokenCall ? "" : secrets.reduce((m, secret) => (secret.length >= 8 ? m.split(secret).join("…") : m), message);
+  /**
+   * The text: what happened, then tastytrade's status, code and message, then a hint.
+   * @param {TastytradeFailureReason} reason
+   * @param {string} what
+   * @param {string} [hint]
+   */
+  const fail = (reason, what, hint = "") =>
+    new TastytradeError(reason, `${what} (HTTP ${status}${code ? `, ${code}` : ""})${said ? `: ${said}` : ""}.${hint ? ` ${hint}` : ""}`, details);
+
+  if (code === NO_CUSTOMER) {
+    return fail("no-customer", "This tastytrade login has no customer record", "Finish opening a tastytrade account, then try again.");
   }
-  if (/customer_not_found|customer not found/i.test(said)) {
-    return new TastytradeError(
-      "no-customer",
-      "This tastytrade login has no customer record: finish opening a tastytrade account, then try again.",
-      details
-    );
-  }
+  if (status === 429) return fail("rate-limited", "tastytrade is rate limiting these requests", "Try again in a minute.");
   if (status === 401 && body === undefined && /<html/i.test(text)) {
-    return new TastytradeError("user-agent", "tastytrade turned away the request's User-Agent header.", details);
+    return fail("user-agent", "tastytrade turned away the request's User-Agent header");
   }
-  if (onTokenCall && status >= 400 && status < 500) {
-    return new TastytradeError(
+  if (code === INVALID_CREDENTIALS) return fail("bad-credentials", "tastytrade rejected the client secret or refresh token", OTHER_ENVIRONMENT);
+  if (onTokenCall) {
+    if (status < 400 || status >= 500) return fail("failed", "tastytrade couldn't issue an access token");
+    return fail(
       "bad-credentials",
-      `tastytrade rejected the client secret or refresh token${code ? ` (${code})` : ""}. Check they belong to this environment's OAuth app and that its grant hasn't been deleted.`,
-      details
+      "tastytrade rejected the client secret or refresh token",
+      "Check they belong to this environment's OAuth app, that its grant hasn't been deleted, and that the login has two-factor authentication turned on."
     );
   }
-  if (status === 401) return new TastytradeError("bad-credentials", "tastytrade didn't accept the access token.", details);
+  if (status === 401) return fail("bad-credentials", "tastytrade didn't accept the access token");
+  if (status === 400) return fail("bad-request", "tastytrade rejected a parameter of the request");
   if (status === 403) {
-    return new TastytradeError(
+    return fail(
       "forbidden",
-      "tastytrade refused the request: the grant needs the read scope for this (and the trade scope for orders).",
-      details
+      "tastytrade refused the request",
+      "The grant's scope or the account's authority level doesn't allow it: the grant needs the read scope (and the trade scope for orders)."
     );
   }
-  // A refused order (or a bad request) says why: pass that on, it's what the user needs to see.
-  const refusal = status === 400 || status === 422 ? refusalText(error) : "";
-  if (refusal) return new TastytradeError("failed", `tastytrade refused it: ${refusal}.`, details);
-  return new TastytradeError("failed", `tastytrade answered HTTP ${status}${code ? ` (${code})` : ""}.`, details);
+  if (status === 404) return fail("not-found", "tastytrade found nothing there", "Wrong account number, or the wrong environment.");
+  // A refused order says why: pass that on, it's what the user needs to see.
+  if (status === 422) return fail("failed", "tastytrade refused it");
+  return fail("failed", "tastytrade answered with an error");
 }
 
 /**
@@ -235,7 +271,10 @@ export function createTastytradeApi({
       throw new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
     }
     if (!response.ok) {
-      const error = failure(response.status, text, onTokenCall);
+      // tastytrade's message is shown, so cut out anything secret it might repeat.
+      const { clientSecret = "", refreshToken = "" } = credentials();
+      const secrets = [init.headers?.Authorization?.replace(/^Bearer /, "") ?? "", clientSecret, refreshToken];
+      const error = failure(response.status, text, onTokenCall, secrets);
       if (!onTokenCall && response.status === 401 && parseBody(text) !== undefined) tokenRefusals.add(error);
       throw error;
     }

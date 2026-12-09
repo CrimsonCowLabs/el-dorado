@@ -689,7 +689,7 @@ describe("orders: the Order Preview", () => {
         }),
     });
     await expect(broker.previewOrder(ACCOUNT, equityOrder())).rejects.toThrow(
-      "tastytrade refused it: One or more preflight checks failed: Insufficient buying power."
+      "tastytrade refused it (HTTP 422, preflight_check_failure): One or more preflight checks failed: Insufficient buying power."
     );
   });
 });
@@ -879,6 +879,6 @@ describe("orders: replacing and cancelling", () => {
     const { broker } = plugin({
       [`DELETE ${ORDERS}/771043`]: () => json(422, { error: { code: "cannot_update_order", message: "the order could not be cancelled" } }),
     });
-    await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow("tastytrade refused it: the order could not be cancelled.");
+    await expect(broker.cancelOrder(ACCOUNT, "771043")).rejects.toThrow("tastytrade refused it (HTTP 422, cannot_update_order): the order could not be cancelled.");
   });
 });
