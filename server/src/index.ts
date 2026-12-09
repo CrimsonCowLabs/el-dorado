@@ -32,6 +32,7 @@ import { ordersRouter } from "./routes/orders.js";
 import { pendingOrdersRouter } from "./routes/pendingOrders.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
 import { apiListenAddress, webOrigin } from "./env.js";
+import { closeOnShutdown } from "./shutdown.js";
 
 // Stored Settings (ADR-0010) live in terminal.db's settings table. Attached before any
 // route runs; env vars still win over them, and each read goes to the table, so a value
@@ -49,15 +50,14 @@ setCachePersistence(cachePersistence);
 const priceBarStore = openPriceBarStore(join(dataDir, "price-bars.db"));
 setPriceBarStore(priceBarStore);
 
-// Flush the cache on shutdown. Node as PID 1 (Docker) has no default SIGTERM
-// handling, so without this `docker stop` waits 10s and SIGKILLs us.
-for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.once(signal, () => {
-    cachePersistence.close();
-    priceBarStore.close();
-    process.exit(0);
-  });
-}
+// On SIGTERM/SIGINT, flush the cache and close every store, then exit 0 (shutdown.ts).
+// terminal.db closes last: closing it checkpoints its WAL, so a copy of terminal.db
+// alone holds every row (#16).
+closeOnShutdown([
+  { name: "cache.db", close: () => cachePersistence.close() },
+  { name: "price-bars.db", close: () => priceBarStore.close() },
+  { name: "terminal.db", close: () => db.close() },
+]);
 
 const app = express();
 
