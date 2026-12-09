@@ -178,7 +178,7 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   // (a class's state, a kind left undefined) are just ignored.
   for (const key of Object.keys(source)) {
     if (!(MARKET_DATA_KINDS as readonly string[]).includes(key) && typeof fields[key] === "function") {
-      throw new Error(`its Market Data Source names "${key}", a kind this El Dorado doesn't route (it routes: ${routed})`);
+      throw new Error(`its Market Data Source names "${key}", a kind this build of El Dorado doesn't route (it routes: ${routed})`);
     }
   }
   // Routed kinds are read with `[]`, so a class instance's methods count too.

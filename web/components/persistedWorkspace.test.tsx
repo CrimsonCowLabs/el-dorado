@@ -3,7 +3,8 @@ import type { WidgetInstance } from "../store/terminal";
 
 // Issue #143: replacing the closed WidgetType union with the registry must not touch the
 // persisted workspace. This rehydrates a blob in the exact shape the store wrote before the
-// change (zustand persist, key "openterminal-workspace", version 0) and checks every widget
+// change (zustand persist, key "openterminal-workspace", version 0; since #13 it reaches
+// "eldorado-workspace" through renamedLocalStorage) and checks every widget
 // comes back as it was, including one whose type is no longer registered. That every
 // built-in type still resolves in the registry is covered by builtinWidgets.test.tsx.
 
