@@ -332,7 +332,7 @@ There are two images:
   PLUGIN_SET=none docker compose up -d --build
   ```
 
-Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. Both are tagged `el-dorado-api` and `el-dorado-web`, so building one replaces the other.
+Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. Either variant builds the same `el-dorado-api` and `el-dorado-web` images, so building one replaces the other.
 
 ### Updating
 
