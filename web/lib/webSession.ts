@@ -24,7 +24,7 @@ function headers(extra: Record<string, string> = {}): Headers {
 }
 
 /** Whether the Owner Account exists. Throws when the API server can't answer. */
-export async function accountExists(): Promise<boolean> {
+export async function ownerAccountExists(): Promise<boolean> {
   const res = await fetch(ownerAccountUrl(), { headers: headers(), cache: "no-store" });
   if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
   return ((await res.json()) as { exists: boolean }).exists;
@@ -74,7 +74,7 @@ async function postCredentials(path: string, username: unknown, password: unknow
 }
 
 /** Creates the Owner Account (the Setup Wizard's first step) and opens a Web Session. */
-export function createAccount(username: unknown, password: unknown): Promise<SessionResult> {
+export function createOwnerAccount(username: unknown, password: unknown): Promise<SessionResult> {
   return postCredentials("", username, password);
 }
 
@@ -110,7 +110,7 @@ export function sessionCookie(
   };
 }
 
-export function isHttps(request: { url: string; headers: Headers }): boolean {
+function isHttps(request: { url: string; headers: Headers }): boolean {
   return new URL(request.url).protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
 }
 
@@ -125,6 +125,27 @@ export function respondWithSession(result: SessionResult, request: NextRequest, 
   const res = NextResponse.json({ signedIn: true }, { status: successStatus });
   res.cookies.set(sessionCookie(result.session, request));
   return res;
+}
+
+/**
+ * A 403 for a POST to an /auth route that a page on another site (or a sibling subdomain) sent,
+ * else null. SameSite=Lax keeps the cookie off such a request, but without this another site
+ * could still sign the owner out, or create the Owner Account on a fresh install, or sign the
+ * browser in to an account of its own choosing. Browsers send Sec-Fetch-Site on every request;
+ * a client without it (curl, a script) is let through, as it could send anything anyway.
+ */
+export function refuseCrossSite(request: NextRequest): NextResponse | null {
+  const site = request.headers.get("sec-fetch-site");
+  if (site === null || site === "same-origin" || site === "none") return null;
+  return NextResponse.json({ error: "Refused a request from another site." }, { status: 403 });
+}
+
+/** A 415 unless the body is declared JSON: an HTML form can't send that to another origin
+ * without a CORS preflight, which the web app never grants. Else null. */
+export function refuseNonJson(request: NextRequest): NextResponse | null {
+  const type = request.headers.get("content-type") ?? "";
+  if (type.split(";")[0].trim().toLowerCase() === "application/json") return null;
+  return NextResponse.json({ error: "Send the username and password as JSON." }, { status: 415 });
 }
 
 /** The JSON body's username and password, or nulls when the body isn't JSON. */

@@ -8,14 +8,14 @@ export const SETUP_PATH = "/setup";
 
 export function pageGate({
   pathname,
-  accountExists,
+  ownerAccountExists,
   signedIn,
 }: {
   pathname: string;
-  accountExists: boolean;
+  ownerAccountExists: boolean;
   signedIn: boolean;
 }): { redirect: string } | null {
-  if (!accountExists) return pathname === SETUP_PATH ? null : { redirect: SETUP_PATH };
+  if (!ownerAccountExists) return pathname === SETUP_PATH ? null : { redirect: SETUP_PATH };
   if (signedIn) return pathname === SIGN_IN_PATH || pathname === SETUP_PATH ? { redirect: "/" } : null;
   if (pathname === SIGN_IN_PATH) return null;
   if (pathname === "/" || pathname === SETUP_PATH) return { redirect: SIGN_IN_PATH };

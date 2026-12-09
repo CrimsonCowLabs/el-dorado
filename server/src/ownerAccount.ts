@@ -24,10 +24,10 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 `;
 
 /** Thrown by create() when the Owner Account already exists: there is never a second one. */
-export class AccountExistsError extends Error {
+export class OwnerAccountExistsError extends Error {
   constructor() {
-    super("The account already exists.");
-    this.name = "AccountExistsError";
+    super("El Dorado already has its account. Sign in instead.");
+    this.name = "OwnerAccountExistsError";
   }
 }
 
@@ -41,7 +41,7 @@ export interface OwnerAccountStore {
   exists(): boolean;
   /** The Owner Account's username, or undefined before it exists. Never the password. */
   username(): string | undefined;
-  /** Creates the Owner Account. Throws AccountExistsError when one already exists. */
+  /** Creates the Owner Account. Throws OwnerAccountExistsError when one already exists. */
   create(username: string, password: string): Promise<void>;
   /** True only for the Owner Account's username and password. */
   verify(username: string, password: string): Promise<boolean>;
@@ -51,7 +51,6 @@ export interface OwnerAccountStore {
   /** The session's expiry, or null when the id is unknown, ended or expired. */
   checkSession(id: string): { expiresAt: string } | null;
   endSession(id: string): void;
-  endAllSessions(): void;
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -159,14 +158,14 @@ export function openOwnerAccountStore(
     username: () => account()?.username,
 
     async create(username, password) {
-      if (account()) throw new AccountExistsError();
+      if (account()) throw new OwnerAccountExistsError();
       const hash = await hashPassword(password, scryptCost);
       const at = isoNow();
       try {
         insertAccount.run(normalizeUsername(username), hash, at, at);
       } catch (err) {
         // Two creates racing past the check above: the id = 1 key lets only one in.
-        if (account()) throw new AccountExistsError();
+        if (account()) throw new OwnerAccountExistsError();
         throw err;
       }
     },
@@ -212,10 +211,6 @@ export function openOwnerAccountStore(
 
     endSession(id) {
       deleteSession.run(hashSessionId(id));
-    },
-
-    endAllSessions() {
-      deleteAllSessions.run();
     },
   };
 }

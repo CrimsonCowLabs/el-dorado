@@ -11,10 +11,23 @@ const API_URL = apiUrl();
 /** Upstream response headers passed through to the browser, besides content-type. */
 const RELAYED_RESPONSE_HEADERS = ["x-data-as-of", "x-data-stale", "x-window-start"];
 
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   // The Owner Account API is the web app's own business (lib/webSession.ts, the /auth routes);
   // a browser never reaches it through here, signed in or not.
-  if (path[0] === OWNER_ACCOUNT_API_PATH) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  // Express matches paths case-insensitively, and a segment may hold an encoded "/", so the
+  // check is on the whole path, decoded and lower-cased.
+  const target = path.map(decodeSegment).join("/").toLowerCase();
+  if (target === OWNER_ACCOUNT_API_PATH || target.startsWith(`${OWNER_ACCOUNT_API_PATH}/`)) {
+    return NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
 
   // The gate (#17, ADR-0016): nothing is forwarded with the API key without a live Web Session.
   // When the session can't be checked, the call fails closed.

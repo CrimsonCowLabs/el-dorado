@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AccountExistsError, openOwnerAccountStore, type OwnerAccountStore } from "./ownerAccount.js";
+import { OwnerAccountExistsError, openOwnerAccountStore, type OwnerAccountStore } from "./ownerAccount.js";
 
 // The Owner Account (#17): the one username and password that sign in to the web app, and
 // the Web Sessions a sign-in opens. Low scrypt cost keeps these tests fast; the format and
@@ -26,7 +26,7 @@ describe("Owner Account", () => {
   it("is created once, and a second account is refused", async () => {
     await store.create("aaron", "correct horse battery");
     expect(store.exists()).toBe(true);
-    await expect(store.create("mallory", "another password")).rejects.toBeInstanceOf(AccountExistsError);
+    await expect(store.create("mallory", "another password")).rejects.toBeInstanceOf(OwnerAccountExistsError);
     expect(await store.verify("mallory", "another password")).toBe(false);
   });
 

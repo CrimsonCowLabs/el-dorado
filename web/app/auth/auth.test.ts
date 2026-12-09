@@ -115,7 +115,27 @@ describe("POST /auth/account", () => {
     });
   });
 
-  it("refuses a second account", async () => {
+  it("refuses a request from another site, or a body that isn't JSON, before asking the API server", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/owner-account": { status: 201, body: { session: { id: "first-session", expiresAt: EXPIRES } } },
+    });
+    const crossSite = post(
+      "http://localhost:3000/auth/account",
+      { username: "evil", password: "12345678" },
+      { "sec-fetch-site": "cross-site" }
+    );
+    const textPlain = new NextRequest("http://localhost:3000/auth/account", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ username: "evil", password: "12345678" }),
+    });
+
+    expect((await createAccount(crossSite)).status).toBe(403);
+    expect((await createAccount(textPlain)).status).toBe(415);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second Owner Account", async () => {
     apiAnswering({ "POST /api/owner-account": { status: 409, body: { error: "The account already exists." } } });
 
     const res = await createAccount(post("http://localhost:3000/auth/account", { username: "m", password: "12345678" }));
@@ -139,6 +159,20 @@ describe("POST /auth/sign-out", () => {
     expect(res.headers.get("location")).toBe("http://localhost:3000/sign-in");
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("x-session-id")).toBe("old-session");
     expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${SESSION_COOKIE}=;.*Max-Age=0`, "i"));
+  });
+
+  it("ignores a sign-out posted from another site, keeping the cookie", async () => {
+    const fetchMock = apiAnswering({});
+    const req = new NextRequest("http://localhost:3000/auth/sign-out", {
+      method: "POST",
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+
+    const res = await signOut(req);
+
+    expect(res.status).toBe(403);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

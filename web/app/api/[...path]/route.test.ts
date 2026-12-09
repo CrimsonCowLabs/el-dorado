@@ -117,9 +117,10 @@ describe("API proxy gate", () => {
   it("never forwards a browser's call to the Owner Account API, even signed in", async () => {
     const fetchMock = upstreamReturning({});
 
-    const res = await call(POST, ["owner-account", "sessions"], { method: "POST" });
-
-    expect(res.status).toBe(404);
+    for (const path of [["owner-account", "sessions"], ["Owner-Account", "sessions"], ["owner-account/sessions"]]) {
+      const res = await call(POST, path, { method: "POST" });
+      expect(res.status).toBe(404);
+    }
     expect(forwardedCalls(fetchMock)).toHaveLength(0);
   });
 

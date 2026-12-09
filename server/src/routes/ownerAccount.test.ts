@@ -158,6 +158,13 @@ describe("signing in", () => {
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(limited.body.session).toBeUndefined();
   });
+
+  it("counts guesses sent at the same time, so a burst gets no more than the limit", async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => signIn("aaron", "wrong password")));
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(3);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+  });
 });
 
 describe("Web Sessions", () => {

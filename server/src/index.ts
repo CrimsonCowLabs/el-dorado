@@ -112,6 +112,14 @@ app.use(
 
 app.use(express.json());
 
+// The Owner Account (ADR-0016, #17): the one username and password that sign in to the web app,
+// and its Web Sessions. Only the web app calls it, with the API key; a direct API caller with
+// API_KEY needs no session. Mounted ahead of the per-IP /api limit below: the web app checks a
+// session for every page and proxied call, all from its one address, so counting those checks
+// there would halve the owner's budget and let a password guesser drain it. Failed sign-ins
+// have their own per-account limit (signInThrottle.ts).
+mountOwnerAccountRoutes(app, { store: openOwnerAccountStore(db), throttle: createSignInThrottle() });
+
 // No API key here by design (market.ts routes proxy free, keyless public data),
 // but still bounded per-IP: unlike /api/ai and /api/portfolios, an unauthenticated
 // caller could otherwise repeat the multi-provider fan-out in market.ts (up to
@@ -137,10 +145,6 @@ mountMarkerRoutes(app);
 // Provider Sign-in (ADR-0014, #237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server; see routes/providerSignIn.ts.
 mountProviderSignInRoutes(app);
-// The Owner Account (ADR-0016, #17): the one username and password that sign in to the web app,
-// and its Web Sessions. Only the web app calls it, with the API key; a direct API caller with
-// API_KEY needs no session.
-mountOwnerAccountRoutes(app, { store: openOwnerAccountStore(db), throttle: createSignInThrottle() });
 // A chat-attached image persisted to disk under DATA_DIR/images (#30), served back by
 // its content-addressed id. No dedicated rate limit (unlike /api/ai's stricter one) --
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)

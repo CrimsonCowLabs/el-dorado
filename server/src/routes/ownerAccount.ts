@@ -12,13 +12,18 @@
 // `session` is { id, expiresAt }. Nothing here ever returns the password or its hash.
 import { Router, type Express } from "express";
 import { requireApiKey } from "../auth.js";
-import { AccountExistsError, credentialsProblem, type OwnerAccountStore } from "../ownerAccount.js";
+import { OwnerAccountExistsError, credentialsProblem, type OwnerAccountStore } from "../ownerAccount.js";
 import type { SignInThrottle } from "../signInThrottle.js";
 
 /** One message for a wrong username and a wrong password, so neither is confirmed. */
-export const WRONG_CREDENTIALS = "Wrong username or password.";
+const WRONG_CREDENTIALS = "Wrong username or password.";
 
-export function ownerAccountRouter({ store, throttle }: { store: OwnerAccountStore; throttle: SignInThrottle }) {
+export interface OwnerAccountDeps {
+  store: OwnerAccountStore;
+  throttle: SignInThrottle;
+}
+
+function ownerAccountRouter({ store, throttle }: OwnerAccountDeps) {
   const router = Router();
 
   router.get("/", (_req, res) => {
@@ -33,7 +38,7 @@ export function ownerAccountRouter({ store, throttle }: { store: OwnerAccountSto
       await store.create(username, password);
       res.status(201).json({ session: store.createSession() });
     } catch (err) {
-      if (err instanceof AccountExistsError) return res.status(409).json({ error: err.message });
+      if (err instanceof OwnerAccountExistsError) return res.status(409).json({ error: err.message });
       next(err);
     }
   });
@@ -46,9 +51,11 @@ export function ownerAccountRouter({ store, throttle }: { store: OwnerAccountSto
         res.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
         return res.status(429).json({ error: "Too many failed sign-ins. Try again in a few minutes." });
       }
+      // Counted as a failure before the (slow, async) check, so guesses sent at the same time
+      // can't all pass the limit above before any of them is counted; a success clears it.
+      throttle.recordFailure();
       const { username, password } = req.body ?? {};
       if (typeof username !== "string" || typeof password !== "string" || !(await store.verify(username, password))) {
-        throttle.recordFailure();
         return res.status(401).json({ error: WRONG_CREDENTIALS });
       }
       throttle.recordSuccess();
@@ -74,9 +81,6 @@ export function ownerAccountRouter({ store, throttle }: { store: OwnerAccountSto
 }
 
 /** Mounts the Owner Account API at /api/owner-account behind the X-Api-Key check. */
-export function mountOwnerAccountRoutes(
-  app: Express,
-  deps: { store: OwnerAccountStore; throttle: SignInThrottle }
-): void {
+export function mountOwnerAccountRoutes(app: Express, deps: OwnerAccountDeps): void {
   app.use("/api/owner-account", requireApiKey, ownerAccountRouter(deps));
 }

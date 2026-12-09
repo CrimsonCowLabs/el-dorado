@@ -20,7 +20,8 @@ Every page and every `/api` request through the web app needs a signed-in **Web 
 - Without one, a page redirects to `/sign-in` (keeping where it was going in `?next=`, which only ever points back into the app). The proxy answers an `/api` call with 401 and never forwards it with the API key. Before the Owner Account exists every page redirects to `/setup`, and `/sign-in` does too.
 - The only exceptions are the sign-in and setup pages, the web app's own `/auth/*` routes (sign in, create the account, sign out, check the session), and Next's static assets under `/_next`.
 - Pages are gated by Next middleware (`web/middleware.ts`, on the Node.js runtime so it can read the API key file), and `/api` calls by the proxy itself (`web/app/api/[...path]/route.ts`), so neither depends on the other. Both fail closed: when the API server can't answer whether a session is live, the page is a 503 and the call is not forwarded.
-- The proxy refuses to forward to the Owner Account API (`/api/owner-account`) at all, signed in or not. Only the web app's server side calls it.
+- The proxy refuses to forward to the Owner Account API (`/api/owner-account`, in any letter case or encoding) at all, signed in or not. Only the web app's server side calls it.
+- The `/auth/*` POST routes refuse a request a browser marks as coming from another site (`Sec-Fetch-Site`), and sign-in and account creation take only a JSON body. SameSite=Lax already keeps the cookie off such a request, but without this another site could still sign the owner out, create the Owner Account on a fresh install, or sign the browser in to an account of its choosing.
 - **Calling the API directly with `API_KEY` is unchanged.** The API does not ask for a Web Session; holding the API key already means holding the server's own secret. The web app is the API key's only browser-facing holder, and it now asks for a session before using it.
 
 ### Where the account and sessions live
@@ -40,9 +41,9 @@ In the API server, in `terminal.db` (`server/src/ownerAccount.ts`): an `owner_ac
 
 ### Abuse limits
 
-**Failed password sign-ins are limited per account, not per caller**: after 5 failures within 15 minutes, every password sign-in is refused with 429 and `Retry-After` until those 15 minutes are up, even with the right password, which is never even checked while limited. A success clears the count.
+**Failed password sign-ins are limited per account, not per caller**: after 5 failures within 15 minutes, every password sign-in is refused with 429 and `Retry-After` until those 15 minutes are up, even with the right password, which is never even checked while limited. Each attempt counts as a failure before its password is checked, so guesses sent at the same time can't all slip under the limit; a success clears the count.
 
-There is one account, and the API's only browser-facing caller is the web proxy, whose client address it can only trust under `TRUST_PROXY`. A per-IP limit would be either shared by everyone (the proxy's address) or forgeable. The cost of the per-account limit is that someone who can reach the sign-in page can keep the owner's *password* sign-in waiting, 15 minutes at a time. They can never lock it longer than that, a passkey sign-in (#18) won't be subject to this limit, and the count is kept in memory, so restarting the api clears it.
+There is one account, and the API's only browser-facing caller is the web proxy, whose client address it can only trust under `TRUST_PROXY`. A per-IP limit would be either shared by everyone (the proxy's address) or forgeable. The cost of the per-account limit is that someone who can reach the sign-in page can keep the owner's *password* sign-in waiting, 15 minutes at a time. They can never lock it longer than that, a passkey sign-in (#18) won't be subject to this limit, and the count is kept in memory, so restarting the api clears it. The Owner Account API is mounted ahead of the API's per-IP `/api` limit (240 a minute), because every page and proxied call now checks a session from the web app's one address; counting those checks there would halve the owner's budget and let a guesser drain it.
 
 ### Creating the account: the Setup Wizard's first step
 
