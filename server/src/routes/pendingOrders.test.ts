@@ -4,7 +4,7 @@ import { join } from "node:path";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The Pending Orders routes (#202) over HTTP, the way the Pending Orders widget calls them,
 // against the paper broker. The lifecycle itself is tested in pendingOrders.test.ts; this proves

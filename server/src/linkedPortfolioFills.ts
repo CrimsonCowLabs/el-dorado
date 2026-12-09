@@ -13,8 +13,8 @@
 //     has none.
 // This is the core's own import path: it writes past the manual-edit lock, which only guards
 // the hand-entry routes. Brokers are reached only through the registry, while switched on.
-import type { Broker, BrokerFill, BrokerUnsubscribe } from "@openterminal/plugin-api";
-import { BROKER_INSTRUMENT_TYPES } from "@openterminal/plugin-api";
+import type { Broker, BrokerFill, BrokerUnsubscribe } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { db } from "./db.js";
 import { allPortfolioLinks, getPortfolioLink, withTimeout } from "./linkedPortfolios.js";
 import { auditImportedFill } from "./orders.js";

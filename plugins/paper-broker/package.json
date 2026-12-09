@@ -1,13 +1,13 @@
 {
-  "name": "@openterminal/plugin-paper-broker",
+  "name": "@crimsoncowlabs/el-dorado-plugin-paper-broker",
   "version": "0.1.0",
   "private": true,
-  "description": "Paper broker OpenTerminal plugin: a Broker that simulates accounts and fills, for paper trading and as the reference Broker. Not enabled by default.",
+  "description": "Paper broker El Dorado plugin: a Broker that simulates accounts and fills, for paper trading and as the reference Broker. Not enabled by default.",
   "license": "MIT",
   "type": "module",
-  "openterminal": {
+  "eldorado": {
     "id": "paper-broker",
-    "pluginApi": 1
+    "pluginApi": 2
   },
   "exports": {
     "./server": "./server.js",
@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@openterminal/market-calendar": "file:../../packages/market-calendar",
-    "@openterminal/plugin-api": "file:../../packages/plugin-api"
+    "@crimsoncowlabs/el-dorado-market-calendar": "file:../../packages/market-calendar",
+    "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api"
   }
 }

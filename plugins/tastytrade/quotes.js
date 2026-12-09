@@ -66,7 +66,7 @@ function priceOf(latest) {
  * @param {string} symbol the core's spelling
  * @param {Latest} latest
  * @param {number} price
- * @returns {import("@openterminal/plugin-api").MarketDataQuote}
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataQuote}
  */
 function toQuote(symbol, latest, price) {
   const previousClose = positive(latest.previousClose);
@@ -177,7 +177,7 @@ export function createQuoteSource({
   return {
     /**
      * @param {readonly string[]} symbols
-     * @returns {Promise<import("@openterminal/plugin-api").MarketDataQuote[]>}
+     * @returns {Promise<import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataQuote[]>}
      */
     async quotes(symbols) {
       const at = now();
@@ -201,7 +201,7 @@ export function createQuoteSource({
       if (served.length === 0) return [];
       stream.setSymbols(lastAsked.keys());
       if (waitFor.size > 0) await waitForPrices([...waitFor]);
-      /** @type {import("@openterminal/plugin-api").MarketDataQuote[]} */
+      /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataQuote[]} */
       const quotes = [];
       for (const [symbol, dx] of served) {
         const values = latest.get(dx);

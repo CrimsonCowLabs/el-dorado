@@ -59,7 +59,7 @@ describe("session boundaries live only in packages/market-calendar", () => {
         if (SESSION_CONSTANT.some((re) => re.test(line))) offenders.push(`${relative(ROOT, file)}:${i + 1}: ${line.trim()}`);
       });
     }
-    expect(offenders, "use @openterminal/market-calendar instead (ADR-0012)").toEqual([]);
+    expect(offenders, "use @crimsoncowlabs/el-dorado-market-calendar instead (ADR-0012)").toEqual([]);
   });
 
   it("would catch a hard-coded boundary", () => {

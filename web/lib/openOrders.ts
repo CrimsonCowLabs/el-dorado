@@ -3,7 +3,7 @@
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
 // every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the
 // user changes its prices, its time-in-force and, for a single-Leg order, its quantity.
-import type { BrokerOrder } from "@openterminal/plugin-api";
+import type { BrokerOrder } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
 import { beyondCore, environmentLabel, needsLimitPrice, needsStopPrice, ORDER_TYPE_LABELS, sessionsLabel, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";

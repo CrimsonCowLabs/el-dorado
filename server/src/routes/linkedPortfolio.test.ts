@@ -4,7 +4,7 @@ import { join } from "node:path";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Broker, BrokerBalances, BrokerPosition } from "@openterminal/plugin-api";
+import type { Broker, BrokerBalances, BrokerPosition } from "@crimsoncowlabs/el-dorado-plugin-api";
 
 // Linked Portfolios (ADR-0011, #196): linking a Broker account, Broker-sourced Positions and
 // balances, and the lock on hand-entered Transactions. Same tmp-DB-and-dynamic-import pattern

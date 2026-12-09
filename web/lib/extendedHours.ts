@@ -1,4 +1,4 @@
-import { marketSession, type EquitySession } from "@openterminal/market-calendar";
+import { marketSession, type EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { UTCTimestamp } from "lightweight-charts";
 import type { Candle } from "./api";
 import type { HistorySessions } from "./history";

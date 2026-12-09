@@ -8,7 +8,7 @@
 // way, with no `useEffect`/`fetch` lifecycle to drive.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { PluginTourStep, WebPluginApi } from "@openterminal/plugin-api";
+import type { PluginTourStep, WebPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import registerExampleWidgets, { ProverbPanel } from "./web.js";
 
 // Plugin tour steps (Plugin API 1.1.0, #178).

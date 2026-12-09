@@ -3,7 +3,7 @@
 // stays testable with in-memory fakes.
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readInstalledPackageJson, readPluginsConfig } from "@openterminal/plugin-api/loader";
+import { readInstalledPackageJson, readPluginsConfig } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { aiToolRegistry } from "../llm/aiTools.js";
 import { envString } from "../env.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";

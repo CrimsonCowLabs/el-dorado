@@ -41,7 +41,7 @@ const HOSTED_BASE_URL = process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL || "https://e
  * `{status:<HostedApiFailureReason>}`, always with `deprecated`. No proverb data ever
  * appears in the body on failure.
  *
- * @param {import("@openterminal/plugin-api").HostedApiResult<HostedProverb>} result
+ * @param {import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<HostedProverb>} result
  * @returns {{ httpStatus: number; body: Record<string, unknown> }}
  */
 function toResponse(result) {
@@ -54,7 +54,7 @@ function toResponse(result) {
   return { httpStatus, body: { status: result.reason, deprecated: result.deprecated } };
 }
 
-/** @type {import("@openterminal/plugin-api").ServerPluginEntry} */
+/** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
   api.registerSetting({
     key: "topic",
@@ -92,7 +92,7 @@ export default function registerExamplePlugin(api) {
   router.get("/proverb", async (req, res) => {
     const topic = typeof req.query.topic === "string" ? req.query.topic : settingTopic();
     const path = topic ? `/proverb?topic=${encodeURIComponent(topic)}` : "/proverb";
-    /** @type {import("@openterminal/plugin-api").HostedApiResult<HostedProverb>} */
+    /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<HostedProverb>} */
     const result = await hostedClient.get(path);
     const { httpStatus, body } = toResponse(result);
     res.status(httpStatus).json(body);

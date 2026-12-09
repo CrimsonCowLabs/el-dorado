@@ -46,7 +46,7 @@
 // is saved, and one set by environment can't be written. A change applies to the next
 // request; the web app picks it up on its next page load.
 import express, { Router, type Express } from "express";
-import { MARKET_DATA_KINDS, type MarketDataKind } from "@openterminal/plugin-api";
+import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
 import { requireApiKey } from "../auth.js";
 import {

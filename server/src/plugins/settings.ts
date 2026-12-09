@@ -3,7 +3,7 @@
 // declaration and resolves a value; config.ts does the storage and the env > stored >
 // default order, and routes/pluginSettings.ts serves them to the Plugins page, which draws
 // each declared field itself (a Plugin can't supply its own settings UI).
-import type { PluginSettingType } from "@openterminal/plugin-api";
+import type { PluginSettingType } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";
 
 /** A declared Plugin Setting, checked and normalized. */

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The order ticket's routes (#199) over HTTP, the way the web app calls them, against the paper
 // broker. The checks themselves are tested in orders.test.ts; this proves the wiring and that

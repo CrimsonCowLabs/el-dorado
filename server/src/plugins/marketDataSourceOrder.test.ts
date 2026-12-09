@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MarketDataSource } from "@openterminal/plugin-api";
+import type { MarketDataSource } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { setMarketDataSourceOrder, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createMarketDataSourceRegistry, optionChainFromSources } from "./marketDataSources.js";
 

@@ -1,4 +1,4 @@
-import { marketSession } from "@openterminal/market-calendar";
+import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./api";
 import { chartFreshnessState } from "./chartFreshness";

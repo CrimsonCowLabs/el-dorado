@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readInstalledPackageJson } from "@openterminal/plugin-api/loader";
+import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createBrokerRegistry } from "./brokers.js";
@@ -13,7 +13,7 @@ import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 // Its own tests (plugins/tastytrade) cover OAuth, DXLink, quotes, Price Bars, option chains and the
 // Broker (accounts, positions, fills and the account streamer) against fixtures.
 const here = dirname(fileURLToPath(import.meta.url));
-const NAME = "@openterminal/plugin-tastytrade";
+const NAME = "@crimsoncowlabs/el-dorado-plugin-tastytrade";
 
 describe("the tastytrade plugin", () => {
   afterEach(() => {

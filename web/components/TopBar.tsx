@@ -1,6 +1,6 @@
 "use client";
 
-import { marketSession } from "@openterminal/market-calendar";
+import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";

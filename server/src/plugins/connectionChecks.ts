@@ -3,7 +3,7 @@
 // the credentials in its Settings. The Plugins page shows the last answer and runs the check
 // again on Check. Only the last answer per plugin is kept, in memory: a restart starts again
 // from "not checked yet", and nothing is ever stored or sent anywhere but the browser.
-import type { PluginConnectionCheck } from "@openterminal/plugin-api";
+import type { PluginConnectionCheck } from "@crimsoncowlabs/el-dorado-plugin-api";
 
 /** How long a check may take before it is shown as failed. */
 export const CONNECTION_CHECK_TIMEOUT_MS = 15_000;

@@ -36,7 +36,7 @@ import {
   type BrokerOrderRequest,
   type BrokerSession,
   type OrderEnvironment,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { getSetting, normalizeFlag } from "./config.js";
 import { db } from "./db.js";

@@ -12,10 +12,10 @@
 // - An equity option's symbol is its OCC symbol, "AAPL  191004P00275000": the root padded to six
 //   characters, the expiration as YYMMDD, C or P, and the strike times 1,000 in eight digits.
 
-/** @typedef {import("@openterminal/plugin-api").BrokerAccount} BrokerAccount */
-/** @typedef {import("@openterminal/plugin-api").BrokerBalances} BrokerBalances */
-/** @typedef {import("@openterminal/plugin-api").BrokerFill} BrokerFill */
-/** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerAccount} BrokerAccount */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerBalances} BrokerBalances */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill} BrokerFill */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 
 /** A tastytrade decimal (a string, or now and then a number) as a number, or null. */

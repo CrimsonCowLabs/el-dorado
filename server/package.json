@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
-    "@openterminal/market-calendar": "file:../packages/market-calendar",
-    "@openterminal/plugin-api": "file:../packages/plugin-api",
+    "@crimsoncowlabs/el-dorado-market-calendar": "file:../packages/market-calendar",
+    "@crimsoncowlabs/el-dorado-plugin-api": "file:../packages/plugin-api",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",

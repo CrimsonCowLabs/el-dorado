@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
+import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import PendingOrdersWidget from "./PendingOrdersWidget";
 
 // The Pending Orders widget (#202), server-rendered with renderToStaticMarkup like OpenOrdersWidget.test.tsx.

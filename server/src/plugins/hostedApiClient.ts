@@ -11,7 +11,7 @@
 // forwards it and reports what the hosted API said. The hosted API is what accepts or
 // rejects.
 import { createHash } from "node:crypto";
-import type { HostedApiClient, HostedApiFailureReason, HostedApiResult } from "@openterminal/plugin-api";
+import type { HostedApiClient, HostedApiFailureReason, HostedApiResult } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache.js";
 import { getSetting } from "../config.js";
 
@@ -30,7 +30,7 @@ export const HOSTED_API_CACHE_TTL_MS = 4 * 3_600_000;
 const DEPRECATION_HEADER = "deprecation";
 
 // HostedApiFailureReason/HostedApiResult/HostedApiClient are the public types, declared once
-// in @openterminal/plugin-api (the Plugin API surface a plugin builds against) and imported
+// in @crimsoncowlabs/el-dorado-plugin-api (the Plugin API surface a plugin builds against) and imported
 // here rather than redeclared, so the real client below and the type a plugin's server entry
 // sees can never drift apart.
 

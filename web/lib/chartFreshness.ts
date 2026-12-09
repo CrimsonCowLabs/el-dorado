@@ -1,4 +1,4 @@
-import type { EquitySession } from "@openterminal/market-calendar";
+import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { LIVE_TICK_RANGES } from "./liveTick";
 
 export type FreshnessState = "live" | "closed" | "stale";

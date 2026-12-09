@@ -15,20 +15,20 @@ import { pickProverb } from "./proverbs.js";
  * the declaration, and `getSetting` reads `opts.settings` (what Settings would hold), else the
  * declared default, at call time like the real one.
  *
- * @param {{ hostedGet?: (path: string) => import("@openterminal/plugin-api").HostedApiResult<any>; settings?: Record<string, string> }} [opts]
+ * @param {{ hostedGet?: (path: string) => import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<any>; settings?: Record<string, string> }} [opts]
  */
 function fakeApi(opts = {}) {
-  /** @type {import("@openterminal/plugin-api").PluginAiTool[]} */
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginAiTool[]} */
   const tools = [];
-  /** @type {import("@openterminal/plugin-api").PluginRouter[]} */
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginRouter[]} */
   const routers = [];
   /** @type {{ baseUrl: string; path: string }[]} */
   const hostedCalls = [];
   /** The options each hostedApiClient call was given. @type {unknown[]} */
   const clientOptions = [];
-  /** @type {import("@openterminal/plugin-api").PluginSettingDefinition[]} */
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSettingDefinition[]} */
   const settings = [];
-  /** @type {import("@openterminal/plugin-api").MarketDataSource[]} */
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataSource[]} */
   const sources = [];
   const values = opts.settings ?? {};
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
@@ -54,7 +54,7 @@ function fakeApi(opts = {}) {
       },
       hostedApiClient: (
         /** @type {string} */ baseUrl,
-        /** @type {import("@openterminal/plugin-api").HostedApiClientOptions | undefined} */ options
+        /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiClientOptions | undefined} */ options
       ) => {
         clientOptions.push(options);
         return {

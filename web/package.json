@@ -16,8 +16,8 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@openterminal/market-calendar": "file:../packages/market-calendar",
-    "@openterminal/plugin-api": "file:../packages/plugin-api",
+    "@crimsoncowlabs/el-dorado-market-calendar": "file:../packages/market-calendar",
+    "@crimsoncowlabs/el-dorado-plugin-api": "file:../packages/plugin-api",
     "@tanstack/react-query": "^5.64.1",
     "d3": "^7.9.0",
     "driver.js": "^1.14.0",

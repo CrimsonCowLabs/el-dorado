@@ -45,8 +45,8 @@ beforeAll(async () => {
   const { aiRouter } = await import("./ai.js");
   const { aiToolRegistry } = await import("../llm/aiTools.js");
   const { router, loaded } = await loadServerPlugins({
-    plugins: [{ name: "@openterminal/plugin-example", enabled: true }],
-    readPackageJson: () => ({ openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+    plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true }],
+    readPackageJson: () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
     importServerEntry: (name) => import(`${name}/server`),
     toolRegistry: aiToolRegistry,
     marketDataSources: createMarketDataSourceRegistry(),

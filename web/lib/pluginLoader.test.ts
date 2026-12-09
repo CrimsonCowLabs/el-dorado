@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WebPluginEntry } from "@openterminal/plugin-api";
+import type { WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createWidgetRegistry, type WidgetDefinition } from "./widgetRegistry";
 import { registerWebPlugins } from "./pluginLoader";
 import type { LoadedPluginTourStep } from "./tour";

@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Broker } from "@openterminal/plugin-api";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import type { Broker } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The AI assistant's propose_order tool (#202): it creates a Pending Order for a Linked
 // Portfolio it names, and can never send an order to a Broker itself. Same tmp-DB pattern as

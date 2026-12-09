@@ -18,7 +18,7 @@ import {
   type MarketDataOptionContract,
   type MarketDataQuote,
   type MarketDataSource,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import { cacheGet, cacheSet } from "../cache.js";
 import { getMarketDataSourceOrder } from "../config.js";
 import { tracked } from "../providers/registry.js";

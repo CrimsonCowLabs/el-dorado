@@ -1,6 +1,6 @@
 "use client";
 
-import { marketSession } from "@openterminal/market-calendar";
+import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { useEffect, useState } from "react";
 import { equitySessionLabel } from "../lib/marketStatusLabel";
 

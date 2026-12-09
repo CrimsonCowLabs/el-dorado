@@ -46,8 +46,8 @@ describe("generateWebPlugins", () => {
   });
 
   it("imports each compatible plugin's web entry, in config order", () => {
-    installPackage("@acme/one", { openterminal: { id: "one", pluginApi: 1 }, exports: { "./web": "./web.js" } });
-    installPackage("two", { openterminal: { id: "two", pluginApi: 1 }, exports: { "./web": "./web.js", "./server": "./s.js" } });
+    installPackage("@acme/one", { eldorado: { id: "one", pluginApi: 2 }, exports: { "./web": "./web.js" } });
+    installPackage("two", { eldorado: { id: "two", pluginApi: 2 }, exports: { "./web": "./web.js", "./server": "./s.js" } });
     const { module, log, transpile } = run({ plugins: ["@acme/one", "two"] });
 
     expect(module).toContain('import entry0 from "@acme/one/web";');
@@ -61,7 +61,7 @@ describe("generateWebPlugins", () => {
   // ADR-0010: switching a plugin on or off happens at runtime, so one that starts off is
   // still compiled in, ready to be switched on without a rebuild.
   it("compiles in a plugin whose config entry starts it switched off", () => {
-    installPackage("off", { openterminal: { id: "off", pluginApi: 1 }, exports: { "./web": "./web.js" } });
+    installPackage("off", { eldorado: { id: "off", pluginApi: 2 }, exports: { "./web": "./web.js" } });
     const { module, log } = run({ plugins: [{ name: "off", enabled: false }] });
 
     expect(module).toContain('import entry0 from "off/web";');
@@ -69,14 +69,14 @@ describe("generateWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("skips a plugin built for another pluginApi major with one log line, leaving it out of the bundle", () => {
-    installPackage("future", { openterminal: { id: "future", pluginApi: 2 }, exports: { "./web": "./web.js" } });
-    installPackage("ok", { openterminal: { id: "ok", pluginApi: 1 }, exports: { "./web": "./web.js" } });
-    const { module, log } = run({ plugins: ["future", "ok"] });
+  it("skips a plugin built for pluginApi 1 with one log line, leaving it out of the bundle", () => {
+    installPackage("legacy", { eldorado: { id: "legacy", pluginApi: 1 }, exports: { "./web": "./web.js" } });
+    installPackage("ok", { eldorado: { id: "ok", pluginApi: 2 }, exports: { "./web": "./web.js" } });
+    const { module, log } = run({ plugins: ["legacy", "ok"] });
 
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith('[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0');
-    expect(module).not.toContain("future");
+    expect(log).toHaveBeenCalledWith('[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.0.0');
+    expect(module).not.toContain("legacy");
     expect(module).toContain('"ok/web"');
   });
 
@@ -88,7 +88,7 @@ describe("generateWebPlugins", () => {
   });
 
   it("imports nothing for a server-only plugin", () => {
-    installPackage("serveronly", { openterminal: { id: "serveronly", pluginApi: 1 }, exports: { "./server": "./s.js" } });
+    installPackage("serveronly", { eldorado: { id: "serveronly", pluginApi: 2 }, exports: { "./server": "./s.js" } });
     const { module, log } = run({ plugins: ["serveronly"] });
     expect(module).not.toContain("serveronly");
     expect(log).not.toHaveBeenCalled();

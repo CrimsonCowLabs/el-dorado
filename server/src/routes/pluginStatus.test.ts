@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { ServerPluginApi } from "@openterminal/plugin-api";
+import type { ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 // The example plugin's own fake hosted API. Its /status route answers 200 to DEMO_HOSTED_TOKEN,
 // and setStatus() switches it to 403 ("not included") or to never answering (a timeout).
@@ -51,7 +51,7 @@ beforeAll(async () => {
   const { aiToolRegistry } = await import("../llm/aiTools.js");
   const { router, loaded } = await loadServerPlugins({
     plugins: [
-      { name: "@openterminal/plugin-example", enabled: true },
+      { name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true },
       // A plugin that calls a hosted API but declares no statusPath: no status row.
       { name: "plugin-no-status", enabled: true },
       // A plugin with two hosted-API clients, only one of which declares the statusPath.
@@ -59,7 +59,7 @@ beforeAll(async () => {
     ],
     readPackageJson: (name) => {
       const id = { "plugin-no-status": "nostatus", "plugin-two-clients": "two" }[name] ?? "example";
-      return { openterminal: { id, pluginApi: 1 }, exports: { "./server": "./server.js" } };
+      return { eldorado: { id, pluginApi: 2 }, exports: { "./server": "./server.js" } };
     },
     importServerEntry: async (name) => {
       if (name === "plugin-no-status") return { default: (api: ServerPluginApi) => void api.hostedApiClient(stub.baseUrl) };

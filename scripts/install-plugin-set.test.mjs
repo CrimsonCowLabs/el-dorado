@@ -19,7 +19,7 @@ function scratch(pluginNames, config) {
   const dir = mkdtempSync(join(tmpdir(), "plugin-set-"));
   const pluginsDir = join(dir, "plugins");
   pluginNames.forEach((name, i) => {
-    writeJson(join(pluginsDir, `p${i}`, "package.json"), { name, openterminal: { id: `p${i}`, pluginApi: 1 } });
+    writeJson(join(pluginsDir, `p${i}`, "package.json"), { name, eldorado: { id: `p${i}`, pluginApi: 2 } });
     writeFileSync(join(pluginsDir, `p${i}`, "server.js"), "export default () => {};\n");
   });
   const configPath = join(dir, "eldorado.config.json");
@@ -66,7 +66,7 @@ test("a plugin with npm dependencies of its own fails, since only its folder is 
   const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
   writeJson(join(paths.pluginsDir, "p0", "package.json"), {
     name: "plugin-b",
-    dependencies: { "@openterminal/plugin-api": "file:../../packages/plugin-api", "left-pad": "^1.3.0" },
+    dependencies: { "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api", "left-pad": "^1.3.0" },
   });
 
   assert.throws(() => installPluginSet(paths), /plugin-b.*left-pad/);
@@ -76,7 +76,7 @@ test("a plugin may depend on the market calendar, which both images already inst
   const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
   writeJson(join(paths.pluginsDir, "p0", "package.json"), {
     name: "plugin-b",
-    dependencies: { "@openterminal/plugin-api": "file:../../packages/plugin-api", "@openterminal/market-calendar": "file:../../packages/market-calendar" },
+    dependencies: { "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api", "@crimsoncowlabs/el-dorado-market-calendar": "file:../../packages/market-calendar" },
   });
 
   assert.deepEqual(installPluginSet(paths), ["plugin-b"]);
@@ -86,7 +86,7 @@ test("eldorado.batteries.json lists every first-party plugin, switched off", () 
   const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "eldorado.batteries.json"), "utf8"));
 
-  assert.ok(firstParty.includes("@openterminal/plugin-example"));
+  assert.ok(firstParty.includes("@crimsoncowlabs/el-dorado-plugin-example"));
   assert.deepEqual(
     batteries.plugins.map((p) => p.name).sort(),
     firstParty

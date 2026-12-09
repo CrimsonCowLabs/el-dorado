@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Broker, BrokerOrderRequest } from "@openterminal/plugin-api";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import type { Broker, BrokerOrderRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import { createBrokerRegistry } from "./plugins/brokers.js";
 
 // Pending Orders (ADR-0011, #202): an order the AI assistant proposes, held for the user to

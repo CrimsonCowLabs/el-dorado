@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createPaperBroker, PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
+import { createPaperBroker, PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
 import type { TimeInForce } from "../../lib/orderTicket";
 import OpenOrdersWidget, { ReplaceFields } from "./OpenOrdersWidget";

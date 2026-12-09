@@ -3,7 +3,7 @@
 // (server/src/routes/pluginSettings.ts): for each data kind some Plugin serves, its sources
 // first choice first. The saved order applies to the server's next request.
 
-import type { MarketDataKind } from "@openterminal/plugin-api";
+import type { MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { PLUGINS_PATH } from "./pluginSettings";
 
 /** Where the Plugins page reads and saves the order of Market Data Sources. */

@@ -1,4 +1,4 @@
-import { formatEtMinutes, type OptionsPhase, type OptionsSession } from "@openterminal/market-calendar";
+import { formatEtMinutes, type OptionsPhase, type OptionsSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 /** Each phase's wording after "<SYMBOL> OPTIONS", given its close as HH:MM ET, and its colour. */
 const PHASES: Record<OptionsPhase, { words: (until: string) => string; className: string }> = {

@@ -109,7 +109,7 @@ function skipLine(name, reason) {
 }
 
 /**
- * Checks a plugin's package.json `openterminal` manifest: `{ "id": "...", "pluginApi": <major> }`.
+ * Checks a plugin's package.json `eldorado` manifest: `{ "id": "...", "pluginApi": <major> }`.
  * The declaration lives in package.json, not in the plugin's code, so the core can refuse an
  * incompatible plugin without ever importing it (on the web side, without it ever entering
  * the bundle, where incompatible code could break the whole build).
@@ -121,7 +121,7 @@ function skipLine(name, reason) {
 export function checkPluginManifest(name, packageJson) {
   const manifest =
     typeof packageJson === "object" && packageJson !== null
-      ? /** @type {{ openterminal?: unknown }} */ (packageJson).openterminal
+      ? /** @type {{ eldorado?: unknown }} */ (packageJson).eldorado
       : undefined;
   const m = typeof manifest === "object" && manifest !== null ? /** @type {Record<string, unknown>} */ (manifest) : {};
   const wanted = m.pluginApi;
@@ -130,20 +130,20 @@ export function checkPluginManifest(name, packageJson) {
       ok: false,
       message: skipLine(
         name,
-        `it does not declare the pluginApi major it targets ("openterminal.pluginApi" in its package.json, e.g. ${PLUGIN_API_MAJOR}); this OpenTerminal provides pluginApi ${PLUGIN_API_VERSION}`
+        `it does not declare the pluginApi major it targets ("eldorado.pluginApi" in its package.json, e.g. ${PLUGIN_API_MAJOR}); this El Dorado provides pluginApi ${PLUGIN_API_VERSION}`
       ),
     };
   }
   if (wanted !== PLUGIN_API_MAJOR) {
     return {
       ok: false,
-      message: skipLine(name, `it targets pluginApi ${wanted}.x, but this OpenTerminal provides pluginApi ${PLUGIN_API_VERSION}`),
+      message: skipLine(name, `it targets pluginApi ${wanted}.x, but this El Dorado provides pluginApi ${PLUGIN_API_VERSION}`),
     };
   }
   if (typeof m.id !== "string" || !PLUGIN_ID.test(m.id)) {
     return {
       ok: false,
-      message: skipLine(name, `"openterminal.id" in its package.json must be lower-case letters, digits and dashes, got ${JSON.stringify(m.id)}`),
+      message: skipLine(name, `"eldorado.id" in its package.json must be lower-case letters, digits and dashes, got ${JSON.stringify(m.id)}`),
     };
   }
   return { ok: true, id: m.id };

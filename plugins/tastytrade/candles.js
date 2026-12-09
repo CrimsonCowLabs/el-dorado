@@ -31,8 +31,8 @@ const CANDLE_ATTRIBUTES = /** @type {const} */ ({
   "1d": "=1d,tho=true",
 });
 
-/** @typedef {import("@openterminal/plugin-api").MarketDataBarInterval} BarInterval */
-/** @typedef {import("@openterminal/plugin-api").MarketDataBar} Bar */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBarInterval} BarInterval */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBar} Bar */
 
 /**
  * The DXLink Candle symbol for a DXLink symbol at a Bar Interval.
@@ -177,7 +177,7 @@ export function createPriceBarSource({ createStream, waitMs = DEFAULT_WAIT_MS, m
 
   return {
     /**
-     * @param {import("@openterminal/plugin-api").MarketDataBarsRequest} request
+     * @param {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBarsRequest} request
      * @returns {Promise<Bar[]>}
      */
     async priceBars({ symbol, interval, from, to }) {

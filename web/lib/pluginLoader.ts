@@ -3,7 +3,7 @@ import {
   type PluginTourStep,
   type PluginWidgetDefinition,
   type WebPluginApi,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { LoadedPluginTourStep } from "./tour";
 import type { WidgetDefinition, WidgetRegistry } from "./widgetRegistry";
 

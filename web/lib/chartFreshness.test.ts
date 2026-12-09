@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EquitySession } from "@openterminal/market-calendar";
+import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { chartFreshnessState } from "./chartFreshness";
 
 const NOW = 1_700_000_000_000;

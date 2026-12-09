@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PluginOrderDraft, PluginTradingApi, ServerPluginApi } from "@openterminal/plugin-api";
-import { readInstalledPackageJson } from "@openterminal/plugin-api/loader";
+import type { PluginOrderDraft, PluginTradingApi, ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 
 // Trade Grants (ADR-0011, #203): a Plugin that declares it trades reaches Brokers only through
 // the core's order path, and only while it is switched on and holds a Trade Grant. Tested with
@@ -12,7 +12,7 @@ import { readInstalledPackageJson } from "@openterminal/plugin-api/loader";
 // loaded through the real loader, over a tmp terminal.db (the orders.test.ts pattern).
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PAPER = "@openterminal/plugin-paper-broker";
+const PAPER = "@crimsoncowlabs/el-dorado-plugin-paper-broker";
 const BOT = "openterminal-plugin-trade-bot";
 
 let tmpDir: string;
@@ -30,7 +30,7 @@ let auditFrom = 0;
 
 /** The test Plugin: its server entry declares that it trades and keeps the trading API. */
 const tradeBot = {
-  packageJson: { name: BOT, openterminal: { id: "trade-bot", pluginApi: 1 }, exports: { "./server": "./server.js" } },
+  packageJson: { name: BOT, eldorado: { id: "trade-bot", pluginApi: 2 }, exports: { "./server": "./server.js" } },
   entry: (api: ServerPluginApi) => {
     trading = api.declareTrading();
   },
@@ -215,7 +215,7 @@ describe("a Plugin that declares it trades", () => {
     let api: PluginTradingApi | undefined;
     const lines: string[] = [];
     const broken = {
-      packageJson: { name: "broken-bot", openterminal: { id: "broken-bot", pluginApi: 1 }, exports: { "./server": "./server.js" } },
+      packageJson: { name: "broken-bot", eldorado: { id: "broken-bot", pluginApi: 2 }, exports: { "./server": "./server.js" } },
       entry: (p: ServerPluginApi) => {
         api = p.declareTrading();
         throw new Error("boom");
@@ -231,14 +231,14 @@ describe("a Plugin that declares it trades", () => {
     const lines: string[] = [];
     let given: ServerPluginApi | undefined;
     const twice = {
-      packageJson: { name: "twice-bot", openterminal: { id: "twice-bot", pluginApi: 1 }, exports: { "./server": "./server.js" } },
+      packageJson: { name: "twice-bot", eldorado: { id: "twice-bot", pluginApi: 2 }, exports: { "./server": "./server.js" } },
       entry: (p: ServerPluginApi) => {
         p.declareTrading();
         p.declareTrading();
       },
     };
     const late = {
-      packageJson: { name: "late-bot", openterminal: { id: "late-bot", pluginApi: 1 }, exports: { "./server": "./server.js" } },
+      packageJson: { name: "late-bot", eldorado: { id: "late-bot", pluginApi: 2 }, exports: { "./server": "./server.js" } },
       entry: (p: ServerPluginApi) => {
         given = p;
       },

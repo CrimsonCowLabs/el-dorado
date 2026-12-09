@@ -11,7 +11,7 @@ import {
   type Broker,
   type BrokerLimits,
   type BrokerSession,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 
 /** A plugin's Broker as the loader hands it over. */
 export interface RegisteredBroker {

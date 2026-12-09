@@ -23,7 +23,7 @@ const priceAt = (/** @type {number} */ nowMs) => cents(PREVIOUS_CLOSE + 5 * Math
  * over each hour, so a watchlist shows it moving.
  *
  * @param {number} nowMs epoch milliseconds
- * @returns {import("@openterminal/plugin-api").MarketDataQuote}
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataQuote}
  */
 export function demoQuote(nowMs) {
   const price = priceAt(nowMs);
@@ -49,16 +49,16 @@ const HISTORY_S = 5 * 365 * DAY_S;
  * (intraday bars within 14:30-21:00 UTC), each opening and closing on the demo price at its
  * start and end, no further back than five years.
  *
- * @param {import("@openterminal/plugin-api").MarketDataBarsRequest} request
+ * @param {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBarsRequest} request
  * @param {number} nowMs epoch milliseconds
- * @returns {import("@openterminal/plugin-api").MarketDataBar[]}
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBar[]}
  */
 export function demoBars(request, nowMs) {
   const step = STEP_S[request.interval];
   const nowS = Math.floor(nowMs / 1000);
   const end = Math.min(request.to ?? Infinity, nowS + 1);
   const first = Math.ceil(Math.max(request.from, nowS - HISTORY_S) / step) * step;
-  /** @type {import("@openterminal/plugin-api").MarketDataBar[]} */
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataBar[]} */
   const bars = [];
   for (let t = first; t < end; t += step) {
     const weekday = new Date(t * 1000).getUTCDay();
@@ -89,9 +89,9 @@ function fridays(nowMs, count, gap) {
  * expiration (or the nearest of three), each contract with made-up but plausible greeks, so
  * the option chain widget shows its greek columns. Null for an expiration it doesn't list.
  *
- * @param {import("@openterminal/plugin-api").MarketDataOptionChainRequest} request
+ * @param {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataOptionChainRequest} request
  * @param {number} nowMs epoch milliseconds
- * @returns {import("@openterminal/plugin-api").MarketDataOptionChain | null}
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataOptionChain | null}
  */
 export function demoOptionChain(request, nowMs) {
   const expirationDates = fridays(nowMs, 3, 4);
@@ -138,7 +138,7 @@ export function demoOptionChain(request, nowMs) {
  * The source the example plugin registers: quotes, Price Bars and option chains, only ever for
  * DEMO_SYMBOL.
  *
- * @type {import("@openterminal/plugin-api").MarketDataSource}
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataSource}
  */
 export const demoMarketDataSource = {
   quotes: async (symbols) => symbols.filter((s) => s === DEMO_SYMBOL).map(() => demoQuote(Date.now())),

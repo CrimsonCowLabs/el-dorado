@@ -17,11 +17,11 @@
 //   `errors`), each with a `message`.
 import { decimal, instrumentOf } from "./accountData.js";
 
-/** @typedef {import("@openterminal/plugin-api").BrokerOrder} BrokerOrder */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderLeg} BrokerOrderLeg */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderPreview} BrokerOrderPreview */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
-/** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderLeg} BrokerOrderLeg */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderPreview} BrokerOrderPreview */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
 
 const ORDER_TYPES = /** @type {const} */ ({ market: "Market", limit: "Limit", stop: "Stop", stop_limit: "Stop Limit" });
 const TIME_IN_FORCE = /** @type {const} */ ({ day: "Day", gtc: "GTC" });

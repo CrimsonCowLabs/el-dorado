@@ -1,8 +1,8 @@
 import express, { Router } from "express";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ServerPluginEntry } from "@openterminal/plugin-api";
-import type { PluginConfigEntry } from "@openterminal/plugin-api/loader";
+import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { pluginSettingName, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
@@ -17,8 +17,8 @@ function tool(name: string) {
   return { def: { name, description: name, parameters: { type: "object" as const, properties: {} } }, run: async () => ({ from: name }) };
 }
 
-function manifest(id: string, pluginApi: unknown = 1) {
-  return { name: id, openterminal: { id, pluginApi }, exports: { "./server": "./server.js" } };
+function manifest(id: string, pluginApi: unknown = 2) {
+  return { name: id, eldorado: { id, pluginApi }, exports: { "./server": "./server.js" } };
 }
 
 /**
@@ -108,18 +108,18 @@ describe("loadServerPlugins", () => {
     expect(toolRegistry.get("late_tool")).toBeDefined();
   });
 
-  it("skips a plugin built for another pluginApi major with exactly one log line, without importing it, and loads the rest", async () => {
+  it("skips a plugin built for pluginApi 1 with exactly one log line, without importing it, and loads the rest", async () => {
     const { toolRegistry, log, importServerEntry, load } = setup({
-      future: { pkg: manifest("future", 2), entry: async () => ({ default: helloPlugin }) },
+      legacy: { pkg: manifest("legacy", 1), entry: async () => ({ default: helloPlugin }) },
       ok: { pkg: manifest("ok"), entry: async () => ({ default: (api: any) => api.registerAiTool(tool("ok_tool")) }) },
     });
-    const result = await load(["future", "ok"]);
+    const result = await load(["legacy", "ok"]);
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.0.0'
     );
-    expect(importServerEntry).not.toHaveBeenCalledWith("future");
+    expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
     expect(toolRegistry.get("hello_tool")).toBeUndefined();
     expect(toolRegistry.get("ok_tool")).toBeDefined();
@@ -195,7 +195,7 @@ describe("loadServerPlugins", () => {
 
   it("counts a web-only plugin as loaded without importing a server entry", async () => {
     const { importServerEntry, log, load } = setup({
-      webby: { pkg: { openterminal: { id: "webby", pluginApi: 1 }, exports: { "./web": "./web.js" } } },
+      webby: { pkg: { eldorado: { id: "webby", pluginApi: 2 }, exports: { "./web": "./web.js" } } },
     });
     expect((await load(["webby"])).loaded.map((p) => p.name)).toEqual(["webby"]);
     expect(importServerEntry).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ describe("loadServerPlugins", () => {
   it("reports each loaded plugin's id, its package description and its config default for being switched on", async () => {
     const { load } = setup({
       "@acme/hello": { pkg: { ...manifest("hello"), description: "Says hello." }, entry: async () => ({ default: helloPlugin }) },
-      webby: { pkg: { openterminal: { id: "webby", pluginApi: 1 }, exports: { "./web": "./web.js" } } },
+      webby: { pkg: { eldorado: { id: "webby", pluginApi: 2 }, exports: { "./web": "./web.js" } } },
     });
     const result = await load(["@acme/hello", { name: "webby", enabled: false }]);
     expect(result.loaded).toEqual([

@@ -15,7 +15,7 @@ import {
   type BrokerOrderType,
   type BrokerSession,
   type BrokerTimeInForce,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 
 export type OrderType = BrokerOrderType;
 export type TimeInForce = BrokerTimeInForce;

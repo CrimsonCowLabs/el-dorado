@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { readInstalledPackageJson } from "@openterminal/plugin-api/loader";
+import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { setPluginEnabled, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createBrokerRegistry } from "./brokers.js";
@@ -11,7 +11,7 @@ import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 // The paper-broker plugin (ADR-0011, #196), the reference Broker, loaded through the real
 // loader from its installed package, the way the batteries-included image loads it.
 const here = dirname(fileURLToPath(import.meta.url));
-const NAME = "@openterminal/plugin-paper-broker";
+const NAME = "@crimsoncowlabs/el-dorado-plugin-paper-broker";
 
 async function load(enabled: boolean) {
   const brokers = createBrokerRegistry();

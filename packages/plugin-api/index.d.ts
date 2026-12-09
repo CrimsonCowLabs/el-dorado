@@ -1,4 +1,4 @@
-// The OpenTerminal Plugin API surface (ADR-0008): what a plugin's server and web entries are
+// The El Dorado Plugin API surface (ADR-0008): what a plugin's server and web entries are
 // given and what they may register. Deliberately structural (no imports from the core and
 // no express dependency) so plugins, the API server and the web app can all depend on this
 // package without any import cycle.
@@ -29,8 +29,13 @@
 // `core` only and a Broker takes only that, as before, so the core never sends an order outside
 // `core` to a Broker built for an earlier version. Both fields are optional.
 //
+// Plugin API 2.0.0 renames the package to @crimsoncowlabs/el-dorado-plugin-api and the
+// package.json manifest field from `openterminal` to `eldorado` (ADR-0015, #12). The surface
+// is otherwise 1.4.0's, but every plugin must change its import and manifest, so it is a new
+// major: the core refuses a plugin that declares pluginApi 1.
+//
 // A plugin is an npm package whose package.json declares
-//   "openterminal": { "id": "<lower-case-id>", "pluginApi": 1 }
+//   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
 // export of the matching *Entry function type below.
 //
@@ -39,8 +44,8 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "1.4.0";
-/** The major a plugin must declare as `openterminal.pluginApi` to be loaded. */
+export declare const PLUGIN_API_VERSION: "2.0.0";
+/** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
 export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";

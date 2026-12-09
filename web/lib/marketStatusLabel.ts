@@ -1,4 +1,4 @@
-import type { EquitySession, MarketSession } from "@openterminal/market-calendar";
+import type { EquitySession, MarketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 const SESSION_CLASS: Record<EquitySession, string> = {
   core: "up",

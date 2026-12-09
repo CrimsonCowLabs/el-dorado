@@ -7,8 +7,8 @@
 // their plugin is switched on. While one can't be reached (switched off, failing or slow), its
 // Linked Portfolios keep showing their last sync.
 import type { Response } from "express";
-import type { Broker, BrokerAccount, BrokerBalances, BrokerPosition, OrderEnvironment } from "@openterminal/plugin-api";
-import { BROKER_INSTRUMENT_TYPES } from "@openterminal/plugin-api";
+import type { Broker, BrokerAccount, BrokerBalances, BrokerPosition, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { db } from "./db.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
 import type { SingleLegPosition } from "./routes/portfolio.js";

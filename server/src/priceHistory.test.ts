@@ -19,8 +19,8 @@ import {
   sliceWithWarmup,
 } from "./priceHistory.js";
 import type { PriceBarSource } from "./plugins/marketDataSources.js";
-import type { MarketDataBarsRequest } from "@openterminal/plugin-api";
-import { marketSession } from "@openterminal/market-calendar";
+import type { MarketDataBarsRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 // Each test uses its own symbol: the service caches per symbol and window in
 // the process-wide cache, so a reused symbol would be served from cache.

@@ -22,7 +22,7 @@ import {
   type MultiLegForm,
   type TicketOrder,
 } from "./orderTicket";
-import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
+import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The order ticket's form logic (#199).
 

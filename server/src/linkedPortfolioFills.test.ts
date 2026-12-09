@@ -4,8 +4,8 @@ import { join } from "node:path";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Broker, BrokerFill, BrokerOrderRequest } from "@openterminal/plugin-api";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import type { Broker, BrokerFill, BrokerOrderRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // Importing a Linked Portfolio's Transactions from its Broker's fills (ADR-0011, #197), tested
 // against plugins/paper-broker, the reference Broker. Its seeded margin account has four fills:

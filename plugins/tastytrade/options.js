@@ -34,7 +34,7 @@ const DEFAULT_IDLE_MS = 5 * 60_000;
 const DEFAULT_STRUCTURE_TTL_MS = 10 * 60_000;
 const SWEEP_MS = 60_000;
 
-/** @typedef {import("@openterminal/plugin-api").MarketDataOptionContract} OptionContract */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataOptionContract} OptionContract */
 /** @typedef {{ strike: number; call: string | null; put: string | null }} Strike */
 /** @typedef {Map<string, Strike[]>} ChainStructure strikes by expiration date (YYYY-MM-DD), ascending */
 
@@ -243,8 +243,8 @@ export function createOptionChainSource({
 
   return {
     /**
-     * @param {import("@openterminal/plugin-api").MarketDataOptionChainRequest} request
-     * @returns {Promise<import("@openterminal/plugin-api").MarketDataOptionChain | null>}
+     * @param {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataOptionChainRequest} request
+     * @returns {Promise<import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataOptionChain | null>}
      */
     async optionChains({ symbol, expiry }) {
       const deadline = now() + waitMs;

@@ -7,8 +7,8 @@ import * as fred from "./providers/fred.js";
 import * as binance from "./providers/binance.js";
 import * as finnhub from "./providers/finnhub.js";
 import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
-import type { MarketDataBarSessions, MarketDataBarsRequest } from "@openterminal/plugin-api";
-import { coreHours, etClock, etMinutesSinceMidnight, marketSession, tradingDayOf } from "@openterminal/market-calendar";
+import type { MarketDataBarSessions, MarketDataBarsRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { coreHours, etClock, etMinutesSinceMidnight, marketSession, tradingDayOf } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**

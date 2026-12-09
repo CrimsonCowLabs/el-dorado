@@ -6,7 +6,7 @@
 //
 // Unlike propose_transaction, which works on the first Portfolio, it takes the Linked Portfolio
 // explicitly, by name or id, and refuses a manual Portfolio.
-import { BROKER_INSTRUMENT_TYPES, BROKER_ORDER_TYPES, BROKER_SESSIONS, BROKER_TIME_IN_FORCE } from "@openterminal/plugin-api";
+import { BROKER_INSTRUMENT_TYPES, BROKER_ORDER_TYPES, BROKER_SESSIONS, BROKER_TIME_IN_FORCE } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { proposePendingOrder } from "../pendingOrders.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import type { ToolDef } from "./types.js";

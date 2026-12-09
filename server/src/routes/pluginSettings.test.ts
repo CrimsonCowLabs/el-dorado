@@ -88,7 +88,7 @@ function appWith(plugins: LoadedPlugin[]) {
   mountPluginSettingsRoutes(app, plugins);
 }
 
-const EXAMPLE: LoadedPlugin = { name: "@openterminal/plugin-example", id: "example", description: "Example plugin.", enabledByDefault: true, settings: [], trades: false };
+const EXAMPLE: LoadedPlugin = { name: "@crimsoncowlabs/el-dorado-plugin-example", id: "example", description: "Example plugin.", enabledByDefault: true, settings: [], trades: false };
 const OFF_BY_DEFAULT: LoadedPlugin = { name: "@acme/plugin-off", id: "off", description: "", enabledByDefault: false, settings: [], trades: false };
 
 describe("GET /api/settings/plugins", () => {
@@ -106,7 +106,7 @@ describe("GET /api/settings/plugins", () => {
     appWith([EXAMPLE, OFF_BY_DEFAULT]);
     expect((await call("/api/settings/plugins")).body).toEqual({
       plugins: [
-        { id: "example", name: "@openterminal/plugin-example", description: "Example plugin.", enabled: true, source: "default", editable: true, settings: [] },
+        { id: "example", name: "@crimsoncowlabs/el-dorado-plugin-example", description: "Example plugin.", enabled: true, source: "default", editable: true, settings: [] },
         { id: "off", name: "@acme/plugin-off", description: "", enabled: false, source: "default", editable: true, settings: [] },
       ],
     });
@@ -320,8 +320,8 @@ describe("switching the example plugin off in Settings, with no restart", () => 
     for (const name of Object.keys(SETTINGS)) delete process.env[name]; // incl. the License Key
     process.env.ANTHROPIC_API_KEY = "test-key";
     const { router, loaded } = await loadServerPlugins({
-      plugins: [{ name: "@openterminal/plugin-example", enabled: true }],
-      readPackageJson: () => ({ openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+      plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true }],
+      readPackageJson: () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
       importServerEntry: (name) => import(`${name}/server`),
       toolRegistry: aiToolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
@@ -358,8 +358,8 @@ describe("the example plugin's Proverb topic Setting", () => {
     const { createAiToolRegistry } = await import("../llm/toolRegistry.js");
     const toolRegistry = createAiToolRegistry();
     const { loaded } = await loadServerPlugins({
-      plugins: [{ name: "@openterminal/plugin-example", enabled: true }],
-      readPackageJson: () => ({ openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+      plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true }],
+      readPackageJson: () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
       importServerEntry: (name) => import(`${name}/server`),
       toolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),

@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Broker, BrokerOrderRequest, BrokerSession } from "@openterminal/plugin-api";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import type { Broker, BrokerOrderRequest, BrokerSession } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import { createBrokerRegistry } from "./plugins/brokers.js";
 
 // The core's order safety pipeline (ADR-0011, #199), tested against plugins/paper-broker, the

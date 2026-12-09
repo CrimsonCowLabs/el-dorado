@@ -24,7 +24,7 @@ import { readPluginsConfig } from "../packages/plugin-api/loader.js";
  * calendar (ADR-0012) is an internal package, not part of the Plugin API; the paper broker
  * uses it to know the Market Session (ADR-0013).
  */
-const PROVIDED_DEPENDENCIES = new Set(["@openterminal/plugin-api", "@openterminal/market-calendar"]);
+const PROVIDED_DEPENDENCIES = new Set(["@crimsoncowlabs/el-dorado-plugin-api", "@crimsoncowlabs/el-dorado-market-calendar"]);
 
 /**
  * The plugins in `pluginsDir`, one per folder with a package.json, keyed by package name.

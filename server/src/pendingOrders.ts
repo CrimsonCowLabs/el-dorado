@@ -14,7 +14,7 @@
 //
 // Every lifecycle step (proposed, edited, confirmed, rejected) is a `pending_order` Audit Log
 // Entry; the order events it causes are orders.ts's own, naming it as their cause.
-import type { BrokerOrder, BrokerOrderPreview, OrderEnvironment } from "@openterminal/plugin-api";
+import type { BrokerOrder, BrokerOrderPreview, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { db } from "./db.js";
 import { allPortfolioLinks, getPortfolioLink, isBrokerAvailable } from "./linkedPortfolios.js";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-import type { ServerPluginEntry } from "@openterminal/plugin-api";
+import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 
@@ -48,7 +48,7 @@ describe("a plugin AI tool called by the assistant", () => {
   it("is offered to the model, runs, and is recorded in the Audit Log as a tool_call", async () => {
     await loadServerPlugins({
       plugins: [{ name: "proverbs", enabled: true }],
-      readPackageJson: () => ({ openterminal: { id: "proverbs", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+      readPackageJson: () => ({ eldorado: { id: "proverbs", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
       importServerEntry: async () => ({ default: proverbPlugin }),
       toolRegistry: aiToolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),

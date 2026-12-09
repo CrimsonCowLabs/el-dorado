@@ -34,8 +34,8 @@ import {
   type PluginRouter,
   type PluginSettingDefinition,
   type ServerPluginApi,
-} from "@openterminal/plugin-api";
-import { planPlugins, type PluginConfigEntry } from "@openterminal/plugin-api/loader";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
+import { planPlugins, type PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";

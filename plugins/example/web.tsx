@@ -8,10 +8,10 @@
 // The route it calls is proxied through the core's hosted-API client (ADR-0008, #146), so
 // this widget's state carries not just loading/ok/error but the four classified "unavailable"
 // reasons the client can report, plus a deprecation notice -- see HostedApiFailureReason /
-// HostedApiResult in @openterminal/plugin-api.
+// HostedApiResult in @crimsoncowlabs/el-dorado-plugin-api.
 
 import { useCallback, useEffect, useState } from "react";
-import type { HostedApiFailureReason, PluginWidgetInstance, WebPluginEntry } from "@openterminal/plugin-api";
+import type { HostedApiFailureReason, PluginWidgetInstance, WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 
 type Proverb = { topic: string; proverb: string; servedAt: string };
 

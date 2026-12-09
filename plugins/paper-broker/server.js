@@ -8,7 +8,7 @@
 // batteries-included image; switch it on from the Plugins page.
 import { createPaperBroker } from "./paperBroker.js";
 
-/** @type {import("@openterminal/plugin-api").ServerPluginEntry} */
+/** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerPaperBroker(api) {
   api.registerBroker(createPaperBroker());
 }

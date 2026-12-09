@@ -45,7 +45,7 @@ async function checkOne(api, quotes) {
 
 /**
  * @param {{ production: TastytradeApi; sandbox: TastytradeApi }} apis
- * @returns {Promise<import("@openterminal/plugin-api").PluginConnectionCheckResult>}
+ * @returns {Promise<import("@crimsoncowlabs/el-dorado-plugin-api").PluginConnectionCheckResult>}
  */
 export async function checkConnection({ production, sandbox }) {
   if (!production.configured() && !sandbox.configured()) {

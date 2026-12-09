@@ -5,7 +5,7 @@
 //
 // It has no market data, so it fills simply:
 //   - a limit order fills in full at its limit price, at once if the Market Session now (from
-//     @openterminal/market-calendar, ADR-0012) is one of the order's sessions (`core` when it
+//     @crimsoncowlabs/el-dorado-market-calendar, ADR-0012) is one of the order's sessions (`core` when it
 //     names none, Plugin API 1.4.0, ADR-0013); otherwise it rests `open` and fills on the first
 //     `orders`, `positions` or `fills` call (or a replace or cancel, which then finds it filled)
 //     made during one of them. Day orders never expire;
@@ -21,17 +21,17 @@
 // Positions are valued at their average price. State lives for the life of the server process
 // and starts from the same seed every time.
 
-/** @typedef {import("@openterminal/plugin-api").Broker} Broker */
-/** @typedef {import("@openterminal/plugin-api").BrokerFill} BrokerFill */
-/** @typedef {import("@openterminal/plugin-api").BrokerLimits} BrokerLimits */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrder} BrokerOrder */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderLeg} BrokerOrderLeg */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
-/** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
-/** @typedef {import("@openterminal/plugin-api").BrokerSession} BrokerSession */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").Broker} Broker */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill} BrokerFill */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerLimits} BrokerLimits */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderLeg} BrokerOrderLeg */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerSession} BrokerSession */
 
-import { BROKER_SESSIONS } from "@openterminal/plugin-api";
-import { marketSession } from "@openterminal/market-calendar";
+import { BROKER_SESSIONS } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 /**
  * @typedef {{

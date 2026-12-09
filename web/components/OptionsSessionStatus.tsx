@@ -1,6 +1,6 @@
 "use client";
 
-import { optionsSession } from "@openterminal/market-calendar";
+import { optionsSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { useEffect, useState } from "react";
 import { optionsSessionLabel } from "../lib/optionsSessionLabel";
 

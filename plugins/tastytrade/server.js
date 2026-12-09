@@ -59,7 +59,7 @@ class NoWebSocket {
  *   WebSocket: import("./dxlink.js").SocketClass;
  *   log?: (line: string) => void;
  * }} deps
- * @returns {import("@openterminal/plugin-api").ServerPluginEntry}
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry}
  */
 export function createTastytradePlugin({ fetch, WebSocket, log = (line) => console.warn(line) }) {
   return (api) => {
@@ -136,7 +136,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
   };
 }
 
-/** @type {import("@openterminal/plugin-api").ServerPluginEntry} */
+/** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerTastytrade(api) {
   const WebSocketClass = /** @type {any} */ (globalThis).WebSocket ?? NoWebSocket;
   return createTastytradePlugin({ fetch: (url, init) => globalThis.fetch(url, init), WebSocket: WebSocketClass })(api);

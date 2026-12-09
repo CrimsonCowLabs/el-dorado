@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EMPTY_LEG, EMPTY_MULTI_LEG_TICKET, EMPTY_TICKET, offeredChoices, type OrderTicketForm } from "../../lib/orderTicket";
 import OrderTicketWidget, { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
-import { PAPER_BROKER_LIMITS } from "@openterminal/plugin-paper-broker/paperBroker";
+import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 // The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 

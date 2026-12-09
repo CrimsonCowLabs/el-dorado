@@ -1,4 +1,4 @@
-import { coreHours, etClock } from "@openterminal/market-calendar";
+import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { getOptionChain, scanUniverse } from "./routes/market.js";
 import { allOpenCreditSpreadPositions, heldCreditSpreadPairs } from "./routes/portfolio.js";
 import {

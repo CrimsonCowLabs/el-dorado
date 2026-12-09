@@ -1,5 +1,5 @@
 import type { Express, Router } from "express";
-import { PLUGIN_ROUTE_PREFIX } from "@openterminal/plugin-api";
+import { PLUGIN_ROUTE_PREFIX } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { requireApiKey } from "../auth.js";
 
 /**

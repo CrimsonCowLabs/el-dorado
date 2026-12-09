@@ -1,4 +1,4 @@
-import type { EquitySession } from "@openterminal/market-calendar";
+import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Candle } from "./api";
 import { barSession } from "./extendedHours";
 

@@ -19,21 +19,21 @@ describe("matchPaletteCommands", () => {
 
   it("finds the Plugins page, and each installed Plugin's item on it, by typing the start of Plugins (#252)", () => {
     const plugins = [
-      { id: "example", name: "@openterminal/plugin-example" },
-      { id: "tastytrade", name: "@openterminal/plugin-tastytrade" },
+      { id: "example", name: "@crimsoncowlabs/el-dorado-plugin-example" },
+      { id: "tastytrade", name: "@crimsoncowlabs/el-dorado-plugin-tastytrade" },
     ];
     const found = matchPaletteCommands("plug", plugins);
     expect(found.map((c) => c.label)).toEqual([
       "Plugins",
-      "Plugins: @openterminal/plugin-example",
-      "Plugins: @openterminal/plugin-tastytrade",
+      "Plugins: @crimsoncowlabs/el-dorado-plugin-example",
+      "Plugins: @crimsoncowlabs/el-dorado-plugin-tastytrade",
     ]);
     expect(found.map((c) => c.href)).toEqual([
       "/settings/plugins",
       "/settings/plugins/example",
       "/settings/plugins/tastytrade",
     ]);
-    expect(matchPaletteCommands("plugins: @openterminal/plugin-t", plugins).map((c) => c.href)).toEqual([
+    expect(matchPaletteCommands("plugins: @crimsoncowlabs/el-dorado-plugin-t", plugins).map((c) => c.href)).toEqual([
       "/settings/plugins/tastytrade",
     ]);
   });

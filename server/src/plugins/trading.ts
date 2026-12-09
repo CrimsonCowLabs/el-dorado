@@ -14,7 +14,7 @@ import type {
   PluginTradingOrderResult,
   PluginTradingPreviewResult,
   PluginTradingRefusal,
-} from "@openterminal/plugin-api";
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import { getTradeGrant } from "../config.js";
 import type { AdmitRefusal, OrderCause, OrderRefusal } from "../orders.js";
 import type { BrokerRegistry } from "./brokers.js";

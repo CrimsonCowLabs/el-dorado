@@ -26,8 +26,8 @@ const exampleStats = () => allStats().find((s) => s.name === "plugin:example") ?
 
 beforeAll(async () => {
   const { loaded } = await loadServerPlugins({
-    plugins: [{ name: "@openterminal/plugin-example", enabled: true }],
-    readPackageJson: () => ({ openterminal: { id: "example", pluginApi: 1 }, exports: { "./server": "./server.js" } }),
+    plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true }],
+    readPackageJson: () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
     importServerEntry: (name) => import(`${name}/server`),
     toolRegistry: createAiToolRegistry(),
     marketDataSources: marketDataSourceRegistry,

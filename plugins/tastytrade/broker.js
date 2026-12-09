@@ -26,11 +26,11 @@ import {
   toReplaceBody,
 } from "./orderData.js";
 
-/** @typedef {import("@openterminal/plugin-api").Broker} Broker */
-/** @typedef {import("@openterminal/plugin-api").BrokerBalances} BrokerBalances */
-/** @typedef {import("@openterminal/plugin-api").BrokerFill} BrokerFill */
-/** @typedef {import("@openterminal/plugin-api").BrokerOrderRequest} BrokerOrderRequest */
-/** @typedef {import("@openterminal/plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").Broker} Broker */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerBalances} BrokerBalances */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill} BrokerFill */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
 /** @typedef {import("./tastytradeApi.js").TastytradeApi} TastytradeApi */
 /** @typedef {import("./tastytradeApi.js").TastytradeEnvironment} TastytradeEnvironment */
 /** @typedef {import("./accountStreamer.js").AccountStreamer} AccountStreamer */

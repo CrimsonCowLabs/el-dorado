@@ -6,8 +6,8 @@ import { PLUGIN_API_VERSION } from "./index.js";
 import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig } from "./loader.js";
 
 describe("PLUGIN_API_VERSION", () => {
-  it("is 1.4.0, which still loads plugins declaring pluginApi 1", () => {
-    expect(PLUGIN_API_VERSION).toBe("1.4.0");
+  it("is 2.0.0: the El Dorado rename (ADR-0015) moved the package and the manifest field, a breaking change", () => {
+    expect(PLUGIN_API_VERSION).toBe("2.0.0");
   });
 });
 
@@ -25,11 +25,11 @@ describe("parsePluginsConfig", () => {
   });
 
   it("returns the listed package names in order, each enabled by default", () => {
-    const text = JSON.stringify({ plugins: ["@openterminal/plugin-example", "openterminal-plugin-foo"] });
+    const text = JSON.stringify({ plugins: ["@crimsoncowlabs/el-dorado-plugin-example", "el-dorado-plugin-foo"] });
     expect(parsePluginsConfig(text, "x.json")).toEqual({
       plugins: [
-        { name: "@openterminal/plugin-example", enabled: true },
-        { name: "openterminal-plugin-foo", enabled: true },
+        { name: "@crimsoncowlabs/el-dorado-plugin-example", enabled: true },
+        { name: "el-dorado-plugin-foo", enabled: true },
       ],
     });
   });
@@ -92,7 +92,7 @@ describe("parsePluginsConfig", () => {
 });
 
 describe("readPluginsConfig", () => {
-  const dir = mkdtempSync(join(tmpdir(), "openterminal-plugin-config-"));
+  const dir = mkdtempSync(join(tmpdir(), "eldorado-plugin-config-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("treats a missing file as no plugins", () => {
@@ -108,15 +108,31 @@ describe("readPluginsConfig", () => {
 
 describe("checkPluginManifest", () => {
   it("accepts a plugin targeting the core's major version", () => {
-    expect(checkPluginManifest("p", { openterminal: { id: "example", pluginApi: 1 } })).toEqual({ ok: true, id: "example" });
+    expect(checkPluginManifest("p", { eldorado: { id: "example", pluginApi: 2 } })).toEqual({ ok: true, id: "example" });
   });
 
   it("refuses a mismatched major with one line naming the plugin and both versions", () => {
-    const result = checkPluginManifest("@acme/plugin-x", { openterminal: { id: "x", pluginApi: 2 } });
+    const result = checkPluginManifest("@acme/plugin-x", { eldorado: { id: "x", pluginApi: 3 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.0.0',
     });
+  });
+
+  it("refuses a plugin built for pluginApi 1 with one line, since 2.0.0 renamed the package and manifest", () => {
+    const result = checkPluginManifest("@acme/plugin-old", { eldorado: { id: "old", pluginApi: 1 } });
+    expect(result).toEqual({
+      ok: false,
+      message: '[plugins] Skipping plugin "@acme/plugin-old": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.0.0',
+    });
+  });
+
+  it("refuses a 1.x plugin that still declares its manifest under the old `openterminal` key", () => {
+    const result = checkPluginManifest("@acme/plugin-legacy", { openterminal: { id: "old", pluginApi: 1 } });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/^\[plugins\] Skipping plugin "@acme\/plugin-legacy": it does not declare .*eldorado\.pluginApi/);
+    expect(result.message).not.toContain("\n");
   });
 
   it("refuses a plugin with no pluginApi declaration, naming the core's version", () => {
@@ -124,31 +140,31 @@ describe("checkPluginManifest", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toMatch(/^\[plugins\] Skipping plugin "p": /);
-    expect(result.message).toMatch(/does not declare .*openterminal\.pluginApi/);
-    expect(result.message).toContain("pluginApi 1.4.0");
+    expect(result.message).toMatch(/does not declare .*eldorado\.pluginApi/);
+    expect(result.message).toContain("pluginApi 2.0.0");
     expect(result.message).not.toContain("\n");
   });
 
   it("refuses a pluginApi that isn't a whole major version number", () => {
-    for (const pluginApi of ["1", 1.5, -1, null]) {
-      const result = checkPluginManifest("p", { openterminal: { id: "x", pluginApi } });
+    for (const pluginApi of ["2", 2.5, -1, null]) {
+      const result = checkPluginManifest("p", { eldorado: { id: "x", pluginApi } });
       expect(result.ok).toBe(false);
     }
   });
 
   it("refuses a missing or unusable id, since it becomes the route prefix", () => {
-    expect(checkPluginManifest("p", { openterminal: { pluginApi: 1 } }).ok).toBe(false);
-    expect(checkPluginManifest("p", { openterminal: { id: "../x", pluginApi: 1 } }).ok).toBe(false);
-    expect(checkPluginManifest("p", { openterminal: { id: "Has Caps", pluginApi: 1 } }).ok).toBe(false);
+    expect(checkPluginManifest("p", { eldorado: { pluginApi: 2 } }).ok).toBe(false);
+    expect(checkPluginManifest("p", { eldorado: { id: "../x", pluginApi: 2 } }).ok).toBe(false);
+    expect(checkPluginManifest("p", { eldorado: { id: "Has Caps", pluginApi: 2 } }).ok).toBe(false);
   });
 });
 
 describe("planPlugins", () => {
   const packages = {
-    good: { name: "good", description: "A good plugin.", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js", "./web": "./w.js" } },
-    webOnly: { name: "webOnly", openterminal: { id: "web-only", pluginApi: 1 }, exports: { "./web": "./w.js" } },
-    future: { name: "future", openterminal: { id: "future", pluginApi: 2 }, exports: { "./server": "./s.js" } },
-    sameId: { name: "sameId", openterminal: { id: "good", pluginApi: 1 }, exports: { "./server": "./s.js" } },
+    good: { name: "good", description: "A good plugin.", eldorado: { id: "good", pluginApi: 2 }, exports: { "./server": "./s.js", "./web": "./w.js" } },
+    webOnly: { name: "webOnly", eldorado: { id: "web-only", pluginApi: 2 }, exports: { "./web": "./w.js" } },
+    future: { name: "future", eldorado: { id: "future", pluginApi: 3 }, exports: { "./server": "./s.js" } },
+    sameId: { name: "sameId", eldorado: { id: "good", pluginApi: 2 }, exports: { "./server": "./s.js" } },
   };
   /** @param {string} name */
   const read = (name) => /** @type {Record<string, unknown>} */ (packages)[name] ?? null;
@@ -164,7 +180,7 @@ describe("planPlugins", () => {
   });
 
   it("takes a description that isn't a string as none", () => {
-    const odd = { name: "odd", description: 42, openterminal: { id: "odd", pluginApi: 1 } };
+    const odd = { name: "odd", description: 42, eldorado: { id: "odd", pluginApi: 2 } };
     expect(planPlugins(["odd"], () => odd).accepted[0].description).toBe("");
   });
 
@@ -172,7 +188,7 @@ describe("planPlugins", () => {
     const plan = planPlugins(["future", "good"], read);
     expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
     expect(plan.skipped).toEqual([
-      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 2.x, but this OpenTerminal provides pluginApi 1.4.0' },
+      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.0.0' },
     ]);
   });
 

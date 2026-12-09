@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { planPlugins, readInstalledPackageJson, readPluginsConfig } from "@openterminal/plugin-api/loader";
+import { planPlugins, readInstalledPackageJson, readPluginsConfig } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 
 const webDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 

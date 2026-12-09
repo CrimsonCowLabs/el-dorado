@@ -5,7 +5,7 @@ import registerPaperBroker from "./server.js";
 const NOW = new Date("2026-06-01T15:00:00.000Z");
 const broker = () => createPaperBroker({ now: () => NOW });
 
-/** @param {Partial<import("@openterminal/plugin-api").BrokerOrderRequest>} overrides */
+/** @param {Partial<import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest>} overrides */
 const order = (overrides = {}) => ({
   clientOrderId: "c-1",
   legs: [{ instrumentType: /** @type {const} */ ("EQUITY"), symbol: "AAPL", side: /** @type {const} */ ("BUY"), quantity: 10 }],
@@ -215,9 +215,9 @@ describe("the paper broker", () => {
 
     it("streams each new fill to the account's subscribers until they unsubscribe", async () => {
       const b = broker();
-      /** @type {import("@openterminal/plugin-api").BrokerFill[]} */
+      /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill[]} */
       const margin = [];
-      /** @type {import("@openterminal/plugin-api").BrokerFill[]} */
+      /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill[]} */
       const ira = [];
       const stop = b.subscribeFills?.("PAPER-MARGIN", (f) => margin.push(f));
       b.subscribeFills?.("PAPER-IRA", (f) => ira.push(f));
@@ -251,8 +251,8 @@ describe("the paper broker", () => {
       late: new Date("2026-12-08T22:00:00.000Z"), // 17:00 ET
       closed: new Date("2026-12-09T01:30:00.000Z"), // 20:30 ET
     };
-    const EXT = /** @type {import("@openterminal/plugin-api").BrokerSession[]} */ (["early", "core", "late"]);
-    const ALL = /** @type {import("@openterminal/plugin-api").BrokerSession[]} */ (["overnight", "early", "core", "late"]);
+    const EXT = /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerSession[]} */ (["early", "core", "late"]);
+    const ALL = /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerSession[]} */ (["overnight", "early", "core", "late"]);
     /** A broker whose clock the test moves. @param {Date} start */
     function clocked(start) {
       const clock = { now: start };
@@ -271,7 +271,7 @@ describe("the paper broker", () => {
     });
 
     it.each(
-      /** @type {Array<[string, keyof typeof AT, import("@openterminal/plugin-api").BrokerSession[] | undefined]>} */ ([
+      /** @type {Array<[string, keyof typeof AT, import("@crimsoncowlabs/el-dorado-plugin-api").BrokerSession[] | undefined]>} */ ([
         ["core", "early", undefined],
         ["core", "late", undefined],
         ["core", "overnight", undefined],

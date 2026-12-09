@@ -2,7 +2,7 @@
 // order the AI assistant proposed for a Linked Portfolio (GET /api/pending-orders). The user
 // edits it in the order ticket's own fields (orderTicket.ts), previews it, then confirms or
 // rejects it; the server re-previews a confirmed one and places it through the core order path.
-import type { BrokerOrderLeg, BrokerOrderPreview } from "@openterminal/plugin-api";
+import type { BrokerOrderLeg, BrokerOrderPreview } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { OrderEnvironment } from "./linkedPortfolio";
 import { CORE_ONLY, EMPTY_TICKET, type BrokerSession, type MultiLegForm, type OrderTicketForm, type OrderType, type TimeInForce } from "./orderTicket";
 

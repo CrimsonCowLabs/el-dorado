@@ -1,13 +1,13 @@
 {
-  "name": "@openterminal/plugin-example",
+  "name": "@crimsoncowlabs/el-dorado-plugin-example",
   "version": "0.1.0",
   "private": true,
-  "description": "Example OpenTerminal plugin: a server route, an AI tool and a widget. Not enabled by default.",
+  "description": "Example El Dorado plugin: a server route, an AI tool and a widget. Not enabled by default.",
   "license": "MIT",
   "type": "module",
-  "openterminal": {
+  "eldorado": {
     "id": "example",
-    "pluginApi": 1
+    "pluginApi": 2
   },
   "exports": {
     "./server": "./server.js",
@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@openterminal/plugin-api": "file:../../packages/plugin-api"
+    "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api"
   },
   "peerDependencies": {
     "express": "^4.21.2",

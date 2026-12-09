@@ -8,7 +8,7 @@ import {
   replaceFormFor,
   type OpenOrder,
 } from "./openOrders";
-import { createPaperBroker } from "@openterminal/plugin-paper-broker/paperBroker";
+import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
 const stop: OpenOrder = {
   id: "PAPER-7",
