@@ -9,8 +9,10 @@
 //   client_secret } answers { access_token, expires_in }; an access token lasts 15 minutes,
 //   and refreshing doesn't rotate the refresh token. A new one is minted once the current one
 //   is 10 minutes old, by a monotonic clock.
-// - Repeated failed logins can block the IP for about 8 hours: a failed token call is never
-//   sent again by itself (the token lock).
+// - Repeated failed logins can block the IP for about 8 hours: a token call tastytrade answered
+//   with a failure is never sent again by itself (the token lock). One that never reached
+//   tastytrade (a network failure) is no failed login, so it is checked again by itself, with
+//   backoff (#29).
 // - An expired or revoked access token gets HTTP 401 with a JSON error.
 // - Every request, the OAuth call included, must send `User-Agent: <product>/<version>`, or
 //   tastytrade answers a bare nginx 401 page.
@@ -43,6 +45,12 @@ const GET_ATTEMPTS = 5;
 const FIRST_BACKOFF_MS = 1_000;
 /** Each wait is its nominal length times 0.75 to 1.25, so later waits are always longer. */
 const JITTER = 0.25;
+/**
+ * After a token call meets a network failure, the waits before each automatic check (#29): about
+ * 30s, 1m, 2m, 4m, 8m, then 15 minutes from then on, each with the same jitter as a GET's.
+ */
+const FIRST_RECHECK_MS = 30_000;
+const MAX_RECHECK_MS = 15 * 60_000;
 
 /**
  * Why a call to tastytrade failed, each with a readable message (never containing a secret). A
@@ -99,7 +107,8 @@ export class TastytradeError extends Error {
  * @property {() => Promise<string>} accessToken A currently valid access token, minted again once
  *   the last one is 10 minutes old: what the account streamer sends.
  * @property {() => void} clearTokenLock Lets the next call ask for a token again after a failed
- *   token call locked the client: what the connection check does first.
+ *   token call locked the client, and cancels any automatic check scheduled (#29): what the
+ *   connection check does first.
  */
 
 /** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
@@ -144,8 +153,22 @@ function parseBody(text) {
  */
 function transient(err) {
   if (!(err instanceof TastytradeError)) return false;
-  if (err.status === undefined) return err.reason === "unreachable";
+  if (err.status === undefined) return networkFailure(err);
   return err.status === 429 || err.status >= 500;
+}
+
+/**
+ * Whether a failure got no HTTP answer at all: a timeout, a DNS failure, a connection refused or
+ * reset (all `unreachable`, which only a fetch that threw gives). @param {unknown} err
+ */
+function networkFailure(err) {
+  return err instanceof TastytradeError && err.reason === "unreachable" && err.status === undefined;
+}
+
+/** A wait in words, roughly: "about 30 seconds", "about 4 minutes". @param {number} ms */
+function roughly(ms) {
+  const [n, unit] = ms < 90_000 ? [Math.max(1, Math.round(ms / 1_000)), "second"] : [Math.round(ms / 60_000), "minute"];
+  return `about ${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 /** tastytrade's code for a login with no customer record (docs: Streaming). */
@@ -224,6 +247,12 @@ function failure(status, text, onTokenCall, secrets = []) {
  * or refresh token changes or `clearTokenLock` is called. So nothing with a timer (the account
  * streamer, fill checks, DXLink reconnects) can send failed logins by itself.
  *
+ * After a network failure (#29), and only then, the client also checks the token again by
+ * itself after a wait (about 30s, doubling up to 15 minutes, jittered), one check at a time.
+ * Callers still get the stored failure at once meanwhile. A check that succeeds unlocks the
+ * client; one that meets another network failure waits longer; one tastytrade answers with a
+ * failure leaves the lock as an HTTP failure's, with no more checks.
+ *
  * @param {{
  *   environment: TastytradeEnvironment;
  *   credentials: () => TastytradeCredentials;
@@ -248,7 +277,15 @@ export function createTastytradeApi({
   let cached = null;
   /** @type {{ key: string; promise: Promise<string> } | null} */
   let refreshing = null;
-  /** The failed token call locking this client, and the credentials it was made with. @type {{ key: string; error: TastytradeError } | null} */
+  /**
+   * The failed token call locking this client, and the credentials it was made with. `recheck` is
+   * the automatic check a network failure schedules (#29): which one it is (from 1), and when it
+   * is due on the monotonic clock (`undefined` once it is under way). A lock without one is never
+   * checked again by itself.
+   * @typedef {{ attempt: number; dueAt: number | undefined; timer: ReturnType<typeof setTimeout> | undefined }} Recheck
+   * @typedef {{ key: string; error: TastytradeError; recheck: Recheck | null }} TokenLock
+   * @type {TokenLock | null}
+   */
   let locked = null;
   /** Failures that were a refused access token: a 401 with a JSON body. @type {WeakSet<TastytradeError>} */
   const tokenRefusals = new WeakSet();
@@ -297,12 +334,70 @@ export function createTastytradeApi({
     return { clientSecret, refreshToken, key: `${clientSecret}\u0000${refreshToken}` };
   }
 
+  /** Lifts the token lock, and cancels any automatic check it had scheduled. */
+  function unlock() {
+    if (locked?.recheck?.timer !== undefined) clearTimeout(locked.recheck.timer);
+    locked = null;
+  }
+
+  /**
+   * Locks this client after a failed token call. A network failure also schedules the
+   * `attempt`th automatic check; any other failure locks it until the person acts.
+   * @param {string} key
+   * @param {TastytradeError} error
+   * @param {number} attempt
+   */
+  function lock(key, error, attempt) {
+    unlock();
+    if (!networkFailure(error)) {
+      locked = { key, error, recheck: null };
+      return;
+    }
+    const nominal = Math.min(FIRST_RECHECK_MS * 2 ** (attempt - 1), MAX_RECHECK_MS);
+    const wait = Math.round(nominal * (1 - JITTER + 2 * JITTER * random()));
+    /** @type {Recheck} */
+    const recheck = { attempt, dueAt: monotonicNow() + wait, timer: undefined };
+    /** @type {TokenLock} */
+    const current = { key, error, recheck };
+    locked = current;
+    recheck.timer = setTimeout(() => runRecheck(current), wait);
+    recheck.timer.unref?.();
+  }
+
+  /**
+   * The automatic check: one token call, shared with any caller that asks once the lock is
+   * gone (a Check pressed meanwhile). Sends nothing if the lock was lifted or the credentials
+   * changed since: the next caller then asks with the new ones.
+   * @param {TokenLock} current
+   */
+  function runRecheck(current) {
+    const recheck = current.recheck;
+    if (locked !== current || !recheck) return;
+    recheck.timer = undefined;
+    let creds;
+    try {
+      creds = currentCredentials();
+    } catch {
+      return;
+    }
+    if (creds.key !== current.key) return;
+    recheck.dueAt = undefined;
+    const promise = mintToken(creds, recheck.attempt + 1).finally(() => {
+      if (refreshing?.promise === promise) refreshing = null;
+    });
+    refreshing = { key: creds.key, promise };
+    // Its outcome is the lock or the token: nobody waits on it but a caller who shares it.
+    promise.catch(() => {});
+  }
+
   /**
    * Exchanges the refresh token for an access token. Only the access token is kept: the
-   * refresh token stays the one in Settings, whatever the answer holds.
+   * refresh token stays the one in Settings, whatever the answer holds. A network failure
+   * schedules the `recheckAttempt`th automatic check.
    * @param {{ clientSecret: string; refreshToken: string; key: string }} creds
+   * @param {number} [recheckAttempt]
    */
-  async function mintToken(creds) {
+  async function mintToken(creds, recheckAttempt = 1) {
     let body;
     try {
       body = await call(
@@ -319,23 +414,28 @@ export function createTastytradeApi({
       }
     } catch (err) {
       const error = err instanceof TastytradeError ? err : new TastytradeError("failed", "tastytrade's token answer couldn't be read.");
-      locked = { key: creds.key, error };
+      lock(creds.key, error, recheckAttempt);
       throw error;
     }
+    // A Check shared this call, or it was the automatic one: either way the lock is over. (Not a
+    // lock on other credentials, which a call with the old ones mustn't lift.)
+    if (locked?.key === creds.key) unlock();
     cached = { token: body.access_token, arrivedAt: monotonicNow(), key: creds.key };
     return body.access_token;
   }
 
   async function accessToken() {
     const creds = currentCredentials();
-    if (locked && locked.key !== creds.key) locked = null;
+    if (locked && locked.key !== creds.key) unlock();
     if (locked) {
-      const { reason, message, status, code } = locked.error;
-      throw new TastytradeError(
-        reason,
-        `${message} No new token is asked for until the credentials change or Check is pressed on the Plugins page.`,
-        { status, code }
-      );
+      const { error, recheck } = locked;
+      const { reason, message, status, code } = error;
+      const next = !recheck
+        ? "No new token is asked for until the credentials change or Check is pressed on the Plugins page."
+        : recheck.dueAt === undefined
+          ? "El Dorado is trying again by itself now."
+          : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed on the Plugins page.`;
+      throw new TastytradeError(reason, `${message} ${next}`, { status, code });
     }
     if (cached && cached.key === creds.key && monotonicNow() - cached.arrivedAt < TOKEN_MAX_AGE_MS) return cached.token;
     if (refreshing && refreshing.key === creds.key) return refreshing.promise;
@@ -404,8 +504,6 @@ export function createTastytradeApi({
     },
     send: async (method, path, options) => (await authed(method, path, options)).data,
     accessToken,
-    clearTokenLock: () => {
-      locked = null;
-    },
+    clearTokenLock: unlock,
   };
 }

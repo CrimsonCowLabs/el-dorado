@@ -443,6 +443,9 @@ describe("classifying a refusal (#22): by HTTP status and error.code, never by m
 });
 
 describe("the token lock (#20): a failed token call is never sent again by itself", () => {
+  // A network failure's automatic check (#29) waits on a timer: never a real one here.
+  beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
+  afterEach(() => vi.useRealTimers());
   const tokenCalls = (fetch) => fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).length;
   const FAILURES = {
     "an HTTP 4xx": () => json(401, { error_code: "invalid_grant", error_description: "Grant revoked" }),
@@ -469,7 +472,8 @@ describe("the token lock (#20): a failed token call is never sent again by itsel
       for (const err of later) {
         expect(err.reason).toBe(first.reason);
         expect(err.message.startsWith(first.message)).toBe(true);
-        expect(err.message).toMatch(/until the credentials change or Check is pressed/);
+        // A network failure is checked again by itself (#29); an HTTP failure waits for the person.
+        expect(err.message).toMatch(what === "a network error" ? /will try again by itself/ : /until the credentials change or Check is pressed/);
       }
       expect(tokenCalls(fetch)).toBe(1);
       expect(fetch.calls).toHaveLength(1);
@@ -545,6 +549,236 @@ describe("the token lock (#20): a failed token call is never sent again by itsel
     for (const err of errors) {
       expect(err).toBeInstanceOf(Error);
       for (const secret of SECRETS) expect(`${err.message} ${err.stack}`).not.toContain(secret);
+    }
+  });
+});
+
+describe("re-checking by itself (#29): after a network failure, the token is asked for again with backoff", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
+  afterEach(() => vi.useRealTimers());
+
+  const SECOND = 1_000;
+  const MINUTE = 60_000;
+  /** A client timed by the (faked) `performance.now`, as in production. */
+  const client = (fetch, { random = () => 0.5, credentials = () => CREDENTIALS, environment = "production" } = {}) =>
+    createTastytradeApi({ environment, credentials, fetch, random });
+  /** The token calls' times, and the waits between them. */
+  function tokenRoute(...answers) {
+    const at = [];
+    const handler = (call) => {
+      at.push(Date.now());
+      const answer = answers[Math.min(at.length, answers.length) - 1];
+      return typeof answer === "function" ? answer(call) : answer;
+    };
+    handler.at = at;
+    handler.waits = () => at.slice(1).map((t, i) => t - at[i]);
+    return handler;
+  }
+  const NETWORK_FAILURES = {
+    "a timeout": () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    },
+    "a connection refused": () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }) });
+    },
+  };
+  const HTTP_FAILURES = {
+    "a 4xx": () => json(401, { error: "invalid_grant", error_description: "Grant revoked" }),
+    "a 5xx": () => json(503, { error: { code: "unavailable", message: "Down" } }),
+    "a 200 without a token": () => json(200, { token_type: "Bearer" }),
+  };
+  const OK = () => json(200, { data: { id: "me" } });
+
+  for (const [what, answer] of Object.entries(NETWORK_FAILURES)) {
+    it(`${what} schedules one check about 30s later, and the stored failure says so`, async () => {
+      const route = tokenRoute(answer, () => tokenResponse("a"));
+      const fetch = fakeFetch({ "POST /oauth/token": route });
+      const api = client(fetch);
+      expect((await api.accessToken().catch((e) => e)).reason).toBe("unreachable");
+      await vi.advanceTimersByTimeAsync(10 * SECOND);
+      const stored = await api.accessToken().catch((e) => e);
+      expect(stored.reason).toBe("unreachable");
+      expect(stored.message).toMatch(/will try again by itself in about 20 seconds/);
+      for (const secret of ["test-secret", "test-refresh"]) expect(stored.message).not.toContain(secret);
+      await vi.advanceTimersByTimeAsync(20 * SECOND - 1);
+      expect(route.at).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(route.at).toHaveLength(2);
+      expect(await api.accessToken()).toBe("a");
+    });
+  }
+
+  for (const [what, answer] of Object.entries(HTTP_FAILURES)) {
+    it(`${what} schedules nothing: the lock holds until the credentials change or Check is pressed`, async () => {
+      const route = tokenRoute(answer);
+      const api = client(fakeFetch({ "POST /oauth/token": route }));
+      await api.accessToken().catch(() => {});
+      await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+      expect(route.at).toHaveLength(1);
+      const stored = await api.accessToken().catch((e) => e);
+      expect(stored.message).toMatch(/until the credentials change or Check is pressed/);
+      expect(stored.message).not.toMatch(/by itself/);
+    });
+  }
+
+  it("waits about 30s, 1m, 2m, 4m, 8m, then 15m at most between checks", async () => {
+    const route = tokenRoute(NETWORK_FAILURES["a connection refused"]);
+    const api = client(fakeFetch({ "POST /oauth/token": route }));
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(120 * MINUTE);
+    expect(route.waits().slice(0, 8)).toEqual([30 * SECOND, MINUTE, 2 * MINUTE, 4 * MINUTE, 8 * MINUTE, 15 * MINUTE, 15 * MINUTE, 15 * MINUTE]);
+  });
+
+  it("jitters each wait by the random source, from 0.75 to 1.25 times its nominal length", async () => {
+    const draws = [0, 1, 0.5, 0, 1, 0, 1];
+    let i = 0;
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"]);
+    const api = client(fakeFetch({ "POST /oauth/token": route }), { random: () => draws[i++ % draws.length] });
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(120 * MINUTE);
+    expect(route.waits().slice(0, 7)).toEqual([
+      22.5 * SECOND,
+      1.25 * MINUTE,
+      2 * MINUTE,
+      3 * MINUTE,
+      10 * MINUTE,
+      11.25 * MINUTE,
+      18.75 * MINUTE,
+    ]);
+  });
+
+  it("between checks, no caller (REST, the account streamer, fill checks, DXLink's quote token) sends a token request", async () => {
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"]);
+    const fetch = fakeFetch({ "POST /oauth/token": route, "GET /customers/me": OK, "GET /api-quote-tokens": OK });
+    const api = client(fetch);
+    await api.accessToken().catch(() => {});
+    for (let s = 0; s < 29; s++) {
+      await Promise.all([
+        api.get("/customers/me", { backoff: false }).catch(() => {}),
+        api.getPage("/accounts/x/transactions", { backoff: false }).catch(() => {}),
+        api.get("/api-quote-tokens", { backoff: false }).catch(() => {}),
+        api.send("POST", "/accounts/x/orders", { body: {} }).catch(() => {}),
+        api.accessToken().catch(() => {}),
+      ]);
+      await vi.advanceTimersByTimeAsync(SECOND);
+    }
+    expect(fetch.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(SECOND);
+    expect(fetch.calls).toHaveLength(2);
+  });
+
+  it("while a check is under way, callers get the stored failure at once and start no other", async () => {
+    /** @type {(answer: any) => void} */
+    let answerCheck = () => {};
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], () => new Promise((resolve) => (answerCheck = resolve)));
+    const api = client(fakeFetch({ "POST /oauth/token": route }));
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(30 * SECOND);
+    expect(route.at).toHaveLength(2);
+    const during = await api.accessToken().catch((e) => e);
+    expect(during.reason).toBe("unreachable");
+    expect(during.message).toMatch(/trying again by itself now/);
+    expect(route.at).toHaveLength(2);
+    answerCheck(tokenResponse("a"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await api.accessToken()).toBe("a");
+    expect(route.at).toHaveLength(2);
+  });
+
+  it("a check that succeeds unlocks the environment and ends the schedule", async () => {
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], NETWORK_FAILURES["a timeout"], () => tokenResponse("a"));
+    const fetch = fakeFetch({ "POST /oauth/token": route, "GET /customers/me": OK });
+    const api = client(fetch);
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(90 * SECOND);
+    expect(route.waits()).toEqual([30 * SECOND, MINUTE]);
+    expect(await api.get("/customers/me")).toEqual({ id: "me" });
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(route.at).toHaveLength(3);
+  });
+
+  it("a check that gets an HTTP failure ends the schedule and keeps the lock", async () => {
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], HTTP_FAILURES["a 4xx"]);
+    const api = client(fakeFetch({ "POST /oauth/token": route }));
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+    expect(route.at).toHaveLength(2);
+    const stored = await api.accessToken().catch((e) => e);
+    expect(stored.reason).toBe("bad-credentials");
+    expect(stored.message).toMatch(/until the credentials change or Check is pressed/);
+    expect(stored.message).not.toMatch(/by itself/);
+  });
+
+  it("a credentials change clears the schedule", async () => {
+    let creds = CREDENTIALS;
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], () => tokenResponse("a"));
+    const api = client(fakeFetch({ "POST /oauth/token": route }), { credentials: () => creds });
+    await api.accessToken().catch(() => {});
+    creds = { ...CREDENTIALS, refreshToken: "new-refresh" };
+    expect(await api.accessToken()).toBe("a");
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(route.at).toHaveLength(2);
+  });
+
+  it("a credentials change before the wait ends sends nothing with the old ones", async () => {
+    let creds = CREDENTIALS;
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"]);
+    const api = client(fakeFetch({ "POST /oauth/token": route }), { credentials: () => creds });
+    await api.accessToken().catch(() => {});
+    creds = { ...CREDENTIALS, refreshToken: "new-refresh" };
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(route.at).toHaveLength(1);
+  });
+
+  it("pressing Check clears the schedule", async () => {
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], () => tokenResponse("a"));
+    const api = client(fakeFetch({ "POST /oauth/token": route }));
+    await api.accessToken().catch(() => {});
+    api.clearTokenLock();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(route.at).toHaveLength(1);
+  });
+
+  it("pressing Check while a check is under way shares its one request", async () => {
+    /** @type {(answer: any) => void} */
+    let answerCheck = () => {};
+    const route = tokenRoute(NETWORK_FAILURES["a timeout"], () => new Promise((resolve) => (answerCheck = resolve)));
+    const api = client(fakeFetch({ "POST /oauth/token": route }));
+    await api.accessToken().catch(() => {});
+    await vi.advanceTimersByTimeAsync(30 * SECOND);
+    api.clearTokenLock();
+    const token = api.accessToken();
+    answerCheck(tokenResponse("a"));
+    expect(await token).toBe("a");
+    expect(route.at).toHaveLength(2);
+  });
+
+  it("a lock on one environment doesn't affect the other", async () => {
+    const route = tokenRoute((call) => (call.url.startsWith(BASE_URLS.production) ? NETWORK_FAILURES["a timeout"]() : tokenResponse("sandbox-token")));
+    const fetch = fakeFetch({ "POST /oauth/token": route });
+    const production = client(fetch);
+    const sandbox = client(fetch, { environment: "sandbox" });
+    await production.accessToken().catch(() => {});
+    expect(await sandbox.accessToken()).toBe("sandbox-token");
+    await vi.advanceTimersByTimeAsync(30 * SECOND);
+    const urls = fetch.calls.map((c) => c.url);
+    expect(urls).toEqual([`${BASE_URLS.production}/oauth/token`, `${BASE_URLS.sandbox}/oauth/token`, `${BASE_URLS.production}/oauth/token`]);
+  });
+
+  it("unrefs its timer, so it never keeps the process alive", async () => {
+    vi.useRealTimers();
+    const unref = vi.fn();
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fn, ms) => Object.assign(realSetTimeout(() => {}, 0), { unref }));
+    try {
+      const api = client(fakeFetch({ "POST /oauth/token": NETWORK_FAILURES["a timeout"] }));
+      await api.accessToken().catch(() => {});
+      expect(spy).toHaveBeenCalledWith(expect.any(Function), 30 * SECOND);
+      expect(unref).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
     }
   });
 });
@@ -761,6 +995,14 @@ describe("backing off (#21): a GET that meets a rate limit, a server error or a 
       const fetch = fakeFetch({ "POST /oauth/token": route, "GET /customers/me": () => OK });
       const { error } = await settle(api(fetch).get("/customers/me"));
       expect(error).toBeDefined();
+      if (what === "a network error") {
+        // The GET's backoff sends no token call; only the automatic check does, 30s (×0.75–1.25)
+        // after the failure (#29), once the GET has long given up.
+        expect(route.at).toHaveLength(2);
+        expect(route.waits()[0]).toBeGreaterThanOrEqual(22_500);
+        expect(fetch.calls.map((c) => c.method)).toEqual(["POST", "POST"]);
+        return;
+      }
       expect(route.at).toHaveLength(1);
       expect(fetch.calls.map((c) => c.method)).toEqual(["POST"]);
     });
