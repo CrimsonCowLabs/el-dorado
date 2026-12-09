@@ -6,7 +6,7 @@ import { fakeFetch, json, tokenResponse } from "./testing/fakeTastytrade.js";
 const CREDENTIALS = { clientSecret: "test-secret", refreshToken: "test-refresh" };
 
 function api(fetch, { now = () => 0, credentials = () => CREDENTIALS, environment = "production" } = {}) {
-  return createTastytradeApi({ environment, credentials, fetch, now });
+  return createTastytradeApi({ environment, credentials, fetch, monotonicNow: now });
 }
 
 describe("the tastytrade REST client", () => {

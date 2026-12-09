@@ -219,7 +219,8 @@ describe("the token lock (#20): nothing on a timer sends a failed login again", 
     });
     const { WebSocket, sockets } = fakeWebSocketClass();
     const { api, registered } = fakeApi(BOTH);
-    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+    const logged = [];
+    createTastytradePlugin({ fetch, WebSocket, log: (line) => logged.push(line) })(api);
 
     // DXLink: the quote token's fetch fails, and the subscription stays wanted for minutes, reconnecting with backoff.
     const quotes = registered.source.quotes(["AAPL"]).catch((e) => e);
@@ -249,6 +250,11 @@ describe("the token lock (#20): nothing on a timer sends a failed login again", 
     expect(sockets.filter((s) => s.url.includes("streamer")).length).toBeGreaterThan(1);
     expect(tokenCalls(fetch, "api.cert.tastyworks.com")).toBe(2);
     expect(tokenCalls(fetch, "api.tastyworks.com")).toBe(1);
+    // What was logged meanwhile names no secret or token.
+    expect(logged.length).toBeGreaterThan(0);
+    for (const secret of ["prod-secret", "prod-refresh", "sb-secret", "sb-refresh", "access-1"]) {
+      expect(logged.join("\n")).not.toContain(secret);
+    }
   });
 
   it("holds for one environment only, and clears when that environment's credentials change", async () => {

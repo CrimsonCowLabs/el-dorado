@@ -31,7 +31,7 @@ export const BASE_URLS = /** @type {const} */ ({
  * How old an access token gets before a new one is minted, timed from when it arrived on a
  * monotonic clock: well inside its 15 minutes, whatever `expires_in` or the wall clock say.
  */
-export const TOKEN_MAX_AGE_MS = 10 * 60_000;
+const TOKEN_MAX_AGE_MS = 10 * 60_000;
 /** Per request; a connection check makes at most two in a row, inside the core's 15 seconds. */
 const DEFAULT_TIMEOUT_MS = 6_000;
 
@@ -166,12 +166,12 @@ function failure(status, text, onTokenCall) {
  *   environment: TastytradeEnvironment;
  *   credentials: () => TastytradeCredentials;
  *   fetch: FetchLike;
- *   now?: () => number;
+ *   monotonicNow?: () => number;
  *   timeoutMs?: number;
- * }} options `now` is a monotonic clock in milliseconds, `performance.now` by default.
+ * }} options `monotonicNow` is a clock in milliseconds that never jumps, `performance.now` by default.
  * @returns {TastytradeApi}
  */
-export function createTastytradeApi({ environment, credentials, fetch, now = () => performance.now(), timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function createTastytradeApi({ environment, credentials, fetch, monotonicNow = () => performance.now(), timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const baseUrl = BASE_URLS[environment];
   /** @type {{ token: string; arrivedAt: number; key: string } | null} */
   let cached = null;
@@ -246,7 +246,7 @@ export function createTastytradeApi({ environment, credentials, fetch, now = () 
       locked = { key: creds.key, error };
       throw error;
     }
-    cached = { token: body.access_token, arrivedAt: now(), key: creds.key };
+    cached = { token: body.access_token, arrivedAt: monotonicNow(), key: creds.key };
     return body.access_token;
   }
 
@@ -261,7 +261,7 @@ export function createTastytradeApi({ environment, credentials, fetch, now = () 
         { status, code }
       );
     }
-    if (cached && cached.key === creds.key && now() - cached.arrivedAt < TOKEN_MAX_AGE_MS) return cached.token;
+    if (cached && cached.key === creds.key && monotonicNow() - cached.arrivedAt < TOKEN_MAX_AGE_MS) return cached.token;
     if (refreshing && refreshing.key === creds.key) return refreshing.promise;
     const promise = mintToken(creds).finally(() => {
       if (refreshing?.promise === promise) refreshing = null;
