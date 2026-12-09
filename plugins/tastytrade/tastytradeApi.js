@@ -113,10 +113,10 @@ function parseBody(text) {
 }
 
 /**
- * Whether a failure may pass if the same GET is sent again after a wait: a rate limit, a server
- * error or a network error (which carries no status). @param {unknown} err
+ * Whether a failure is transient, so the same GET may succeed if sent again after a wait: a rate
+ * limit, a server error or a network error (which carries no status). @param {unknown} err
  */
-function passing(err) {
+function transient(err) {
   if (!(err instanceof TastytradeError)) return false;
   if (err.status === undefined) return err.reason === "unreachable";
   return err.status === 429 || err.status >= 500;
@@ -221,6 +221,7 @@ export function createTastytradeApi({
    */
   async function call(path, init, onTokenCall) {
     let response;
+    let text;
     try {
       response = await fetch(`${baseUrl}${path}`, {
         method: init.method,
@@ -228,10 +229,11 @@ export function createTastytradeApi({
         ...(init.body !== undefined ? { body: init.body } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
+      // Inside the try: the timeout, or a dropped connection, can cut the body off too.
+      text = await response.text();
     } catch (err) {
       throw new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
     }
-    const text = await response.text();
     if (!response.ok) {
       const error = failure(response.status, text, onTokenCall);
       if (!onTokenCall && response.status === 401 && parseBody(text) !== undefined) tokenRefusals.add(error);
@@ -340,7 +342,7 @@ export function createTastytradeApi({
           refreshed = true;
           continue;
         }
-        if (method !== "GET" || !backoff || !passing(err) || attempt >= GET_ATTEMPTS) throw err;
+        if (method !== "GET" || !backoff || !transient(err) || attempt >= GET_ATTEMPTS) throw err;
         await new Promise((resolve) => setTimeout(resolve, backoffMs(attempt)));
         attempt++;
       }

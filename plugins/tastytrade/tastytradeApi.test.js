@@ -504,6 +504,19 @@ describe("backing off (#21): a GET that meets a rate limit, a server error or a 
     expect(calls).toBe(2);
   });
 
+  it("retries a GET whose answer times out while its body is still arriving", async () => {
+    let calls = 0;
+    const fetch = async (url) => {
+      if (url.endsWith("/oauth/token")) return new Response(tokenResponse("a").text, { status: 200 });
+      if (++calls > 1) return new Response(OK.text, { status: 200 });
+      return { ok: true, status: 200, text: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) };
+    };
+    const client = createTastytradeApi({ environment: "production", credentials: () => CREDENTIALS, fetch, random: () => 0.5 });
+    const { value } = await settle(client.get("/customers/me"));
+    expect(value).toEqual({ id: "me" });
+    expect(calls).toBe(2);
+  });
+
   it("a GET asked not to back off is sent once", async () => {
     const route = answering(RATE_LIMITED, OK);
     const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": route });
