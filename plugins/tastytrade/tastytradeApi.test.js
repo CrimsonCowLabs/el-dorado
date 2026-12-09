@@ -553,6 +553,195 @@ describe("the token lock (#20): a failed token call is never sent again by itsel
   });
 });
 
+describe("invalid_credentials (#30): the plugin stops at once and tells the user", () => {
+  // Nothing here may wait on a real timer: a backoff or an automatic check would show as a call.
+  beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
+  afterEach(() => vi.useRealTimers());
+
+  const INVALID = (status = 401) => json(status, { error: { code: "invalid_credentials", message: "Invalid credentials" } });
+  const HINT = "These credentials may belong to the other environment (sandbox and production use separate OAuth apps).";
+  const sent = (fetch) => fetch.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`);
+
+  /** Every kind of later call fails at once with `first`'s reason and hint, and nothing is ever sent again by itself. */
+  async function expectLocked(client, fetch, first) {
+    const before = fetch.calls.length;
+    const later = await Promise.all([
+      client.get("/customers/me").catch((e) => e),
+      client.getPage("/accounts/x/transactions").catch((e) => e),
+      client.send("POST", "/accounts/x/orders", { body: {} }).catch((e) => e),
+      client.accessToken().catch((e) => e),
+    ]);
+    for (const err of later) {
+      expect(err.reason).toBe(first.reason);
+      expect(err.code).toBe("invalid_credentials");
+      expect(err.message.startsWith(first.message)).toBe(true);
+      expect(err.message).toContain(HINT);
+      expect(err.message).toMatch(/until the credentials change or Check is pressed/);
+      expect(err.message).not.toMatch(/by itself/);
+    }
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+    expect(fetch.calls).toHaveLength(before);
+  }
+
+  it("a GET answered 401 invalid_credentials gets no retry and no new token, and locks the environment", async () => {
+    const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": () => INVALID() });
+    const client = api(fetch);
+    const first = await client.get("/customers/me").catch((e) => e);
+    expect(first.reason).toBe("bad-credentials");
+    expect(first.code).toBe("invalid_credentials");
+    expect(first.message).toContain(HINT);
+    expect(sent(fetch)).toEqual(["POST /oauth/token", "GET /customers/me"]);
+    await expectLocked(client, fetch, first);
+  });
+
+  for (const status of [429, 503]) {
+    it(`a GET answered ${status} invalid_credentials doesn't back off either`, async () => {
+      const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), "GET /customers/me": () => INVALID(status) });
+      const client = api(fetch);
+      const first = await client.get("/customers/me").catch((e) => e);
+      expect(sent(fetch)).toEqual(["POST /oauth/token", "GET /customers/me"]);
+      await expectLocked(client, fetch, first);
+    });
+  }
+
+  it("on /oauth/token it locks the same way", async () => {
+    const fetch = fakeFetch({ "POST /oauth/token": () => INVALID() });
+    const client = api(fetch);
+    const first = await client.get("/customers/me").catch((e) => e);
+    expect(first.code).toBe("invalid_credentials");
+    expect(first.message).toContain(HINT);
+    expect(sent(fetch)).toEqual(["POST /oauth/token"]);
+    await expectLocked(client, fetch, first);
+  });
+
+  for (const method of ["POST", "PUT", "DELETE"]) {
+    it(`on an order call (${method}) it locks the same way`, async () => {
+      const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("a"), [`${method} /accounts/x/orders/7`]: () => INVALID() });
+      const client = api(fetch);
+      const first = await client.send(method, "/accounts/x/orders/7", { body: {} }).catch((e) => e);
+      expect(first.code).toBe("invalid_credentials");
+      expect(sent(fetch)).toEqual(["POST /oauth/token", `${method} /accounts/x/orders/7`]);
+      await expectLocked(client, fetch, first);
+    });
+  }
+
+  it("a credentials change clears the lock", async () => {
+    let creds = CREDENTIALS;
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse("a"),
+      "GET /customers/me": () => (creds === CREDENTIALS ? INVALID() : json(200, { data: { id: "me" } })),
+    });
+    const client = api(fetch, { credentials: () => creds });
+    await client.get("/customers/me").catch(() => {});
+    expect((await client.get("/customers/me").catch((e) => e)).code).toBe("invalid_credentials");
+    creds = { ...CREDENTIALS, clientSecret: "other-secret" };
+    expect(await client.get("/customers/me")).toEqual({ id: "me" });
+    expect(sent(fetch)).toEqual(["POST /oauth/token", "GET /customers/me", "POST /oauth/token", "GET /customers/me"]);
+  });
+
+  it("Check clears the lock for one try, with a new token, and a refusal locks it again", async () => {
+    let ok = false;
+    let n = 0;
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse(`access-${++n}`),
+      "GET /customers/me": () => (ok ? json(200, { data: { id: "me" } }) : INVALID()),
+    });
+    const client = api(fetch);
+    await client.get("/customers/me").catch(() => {});
+    client.clearTokenLock();
+    expect((await client.get("/customers/me").catch((e) => e)).code).toBe("invalid_credentials");
+    expect((await client.get("/customers/me").catch((e) => e)).code).toBe("invalid_credentials");
+    // The refused token was dropped: Check's try asked for a new one.
+    expect(fetch.calls.filter((c) => c.method === "GET").map((c) => c.headers.authorization)).toEqual(["Bearer access-1", "Bearer access-2"]);
+    ok = true;
+    client.clearTokenLock();
+    expect(await client.get("/customers/me")).toEqual({ id: "me" });
+  });
+
+  it("the other environment isn't affected", async () => {
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse("a"),
+      "GET /customers/me": (call) => (call.url.startsWith(BASE_URLS.production) ? INVALID() : json(200, { data: { id: "sandbox" } })),
+    });
+    const production = api(fetch);
+    const sandbox = api(fetch, { environment: "sandbox" });
+    await production.get("/customers/me").catch(() => {});
+    expect((await production.get("/customers/me").catch((e) => e)).code).toBe("invalid_credentials");
+    expect(await sandbox.get("/customers/me")).toEqual({ id: "sandbox" });
+  });
+
+  for (const [what, settle] of [
+    ["succeeds, it doesn't lift the lock", (token) => token.resolve(tokenResponse("b"))],
+    ["meets a network failure, it doesn't replace the lock with automatic checks", (token) => token.reject(new TypeError("fetch failed"))],
+  ]) {
+    it(`when a token call already under way as a call is refused ${what}`, async () => {
+      let time = 0;
+      const deferred = () => {
+        const d = {};
+        d.promise = new Promise((resolve, reject) => Object.assign(d, { resolve, reject }));
+        return d;
+      };
+      const order = deferred();
+      const token = deferred();
+      let n = 0;
+      const fetch = fakeFetch({
+        "POST /oauth/token": () => (++n === 1 ? tokenResponse("a") : token.promise),
+        "POST /accounts/x/orders": () => order.promise,
+      });
+      const client = api(fetch, { now: () => time });
+      // An order is sent with the first token; while it waits, that token gets old and another is asked for.
+      const sending = client.send("POST", "/accounts/x/orders").catch((e) => e);
+      await vi.advanceTimersByTimeAsync(0);
+      time += 11 * 60_000;
+      const minting = client.accessToken().catch((e) => e);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(n).toBe(2);
+      order.resolve(INVALID());
+      expect((await sending).code).toBe("invalid_credentials");
+      settle(token);
+      await minting;
+      const later = await client.get("/customers/me").catch((e) => e);
+      expect(later.code).toBe("invalid_credentials");
+      expect(later.message).toMatch(/until the credentials change or Check is pressed/);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(fetch.calls).toHaveLength(3);
+      // Check's one try asks for a new token, not one minted while tastytrade was refusing.
+      client.clearTokenLock();
+      await client.accessToken().catch(() => {});
+      expect(n).toBe(3);
+    });
+  }
+
+  it("other JSON 401s still get one retry with a new token", async () => {
+    let n = 0;
+    const fetch = fakeFetch({
+      "POST /oauth/token": () => tokenResponse(`access-${++n}`),
+      "GET /customers/me": () => (n === 1 ? json(401, { error: { code: "unauthorized", message: "expired" } }) : json(200, { data: { id: "me" } })),
+    });
+    expect(await api(fetch).get("/customers/me")).toEqual({ id: "me" });
+    expect(sent(fetch)).toEqual(["POST /oauth/token", "GET /customers/me", "POST /oauth/token", "GET /customers/me"]);
+  });
+
+  it("the person-facing text carries the hint and no secret, from the first failure and the lock alike", async () => {
+    const SECRETS = ["test-secret", "test-refresh", "access-leak"];
+    const echo = () => json(401, { error: { code: "invalid_credentials", message: "Invalid credentials test-secret test-refresh access-leak" } });
+    const errors = [];
+    for (const [routes, call] of [
+      [{ "POST /oauth/token": echo }, (client) => client.get("/customers/me")],
+      [{ "POST /oauth/token": () => tokenResponse("access-leak"), "GET /customers/me": echo }, (client) => client.get("/customers/me")],
+      [{ "POST /oauth/token": () => tokenResponse("access-leak"), "POST /accounts/x/orders": echo }, (client) => client.send("POST", "/accounts/x/orders")],
+    ]) {
+      const client = api(fakeFetch(routes));
+      errors.push(await call(client).catch((e) => e), await call(client).catch((e) => e));
+    }
+    for (const err of errors) {
+      expect(err.code).toBe("invalid_credentials");
+      expect(err.message).toContain(HINT);
+      for (const secret of SECRETS) expect(`${err.message} ${err.stack}`).not.toContain(secret);
+    }
+  });
+});
+
 describe("re-checking by itself (#29): after a network failure, the token is asked for again with backoff", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: FAKE_TIMERS }));
   afterEach(() => vi.useRealTimers());

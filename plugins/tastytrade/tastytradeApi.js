@@ -12,7 +12,7 @@
 // - Repeated failed logins can block the IP for about 8 hours: a token call tastytrade answered
 //   with a failure is never sent again by itself (the token lock). One that never reached
 //   tastytrade (a network failure) is no failed login, so it is checked again by itself, with
-//   backoff (#29).
+//   backoff (#29). Any call answered `invalid_credentials` stops the client the same way (#30).
 // - An expired or revoked access token gets HTTP 401 with a JSON error.
 // - Every request, the OAuth call included, must send `User-Agent: <product>/<version>`, or
 //   tastytrade answers a bare nginx 401 page.
@@ -107,8 +107,8 @@ export class TastytradeError extends Error {
  * @property {() => Promise<string>} accessToken A currently valid access token, minted again once
  *   the last one is 10 minutes old: what the account streamer sends.
  * @property {() => void} clearTokenLock Lets the next call ask for a token again after a failed
- *   token call locked the client, and cancels any automatic check scheduled (#29): what the
- *   connection check does first.
+ *   token call (or `invalid_credentials` on any call, #30) locked the client, and cancels any
+ *   automatic check scheduled (#29): what the connection check does first.
  */
 
 /** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
@@ -210,11 +210,12 @@ function failure(status, text, onTokenCall, secrets = []) {
   if (code === NO_CUSTOMER) {
     return fail("no-customer", "This tastytrade login has no customer record", "Finish opening a tastytrade account, then try again.");
   }
+  // Whatever its status: the client stops on it (#30), so the text must say why.
+  if (code === INVALID_CREDENTIALS) return fail("bad-credentials", "tastytrade rejected the client secret or refresh token", OTHER_ENVIRONMENT);
   if (status === 429) return fail("rate-limited", "tastytrade is rate limiting these requests", "Try again in a minute.");
   if (status === 401 && body === undefined && /<html/i.test(text)) {
     return fail("user-agent", "tastytrade turned away the request's User-Agent header");
   }
-  if (code === INVALID_CREDENTIALS) return fail("bad-credentials", "tastytrade rejected the client secret or refresh token", OTHER_ENVIRONMENT);
   if (onTokenCall) {
     if (status < 400 || status >= 500) return fail("failed", "tastytrade couldn't issue an access token");
     return fail(
@@ -246,6 +247,11 @@ function failure(status, text, onTokenCall, secrets = []) {
  * every later call fails at once with that failure, sending nothing, until the client secret
  * or refresh token changes or `clearTokenLock` is called. So nothing with a timer (the account
  * streamer, fill checks, DXLink reconnects) can send failed logins by itself.
+ *
+ * `invalid_credentials` (#30), on any call (the token call, a GET, an order call), takes the
+ * same lock at once: no 401 retry, no backoff, never an automatic check. Its text says the
+ * credentials may belong to the other environment, and every caller gets it, so the person sees
+ * it in the next Broker error and in the Check.
  *
  * After a network failure (#29), and only then, the client also checks the token again by
  * itself after a wait (about 30s, doubling up to 15 minutes, jittered), one check at a time.
@@ -364,8 +370,18 @@ export function createTastytradeApi({
   }
 
   /**
-   * Locks this client after a failed token call. A network failure also schedules the
-   * `attempt`th automatic check; any other failure locks it until the person acts.
+   * Whether `key`'s lock is one only the person lifts: a lock with no automatic check. A token
+   * call under way when it was set (one made before it) neither lifts nor replaces it (#30).
+   * @param {string} key
+   */
+  function heldForThePerson(key) {
+    return locked?.key === key && locked.recheck === null;
+  }
+
+  /**
+   * Locks this client after a failed token call, or after any call tastytrade answered
+   * `invalid_credentials` (#30). A network failure also schedules the `attempt`th automatic
+   * check; any other failure (`invalid_credentials` always) locks it until the person acts.
    * @param {string} key
    * @param {TastytradeError} error
    * @param {number} attempt
@@ -437,14 +453,23 @@ export function createTastytradeApi({
       const error = err instanceof TastytradeError ? err : new TastytradeError("failed", "tastytrade's token answer couldn't be read.");
       // A call with credentials since changed locks nothing: a lock on the new ones (a failed
       // login among them) mustn't be replaced by one a caller would lift at once.
-      if (credentialsNow()?.key === creds.key) lock(creds.key, error, recheckAttempt);
+      if (credentialsNow()?.key === creds.key && !heldForThePerson(creds.key)) lock(creds.key, error, recheckAttempt);
       throw error;
     }
     // A Check shared this call, or it was the automatic one: either way the lock is over. (Not a
-    // lock on other credentials, which a call with the old ones mustn't lift.)
+    // lock on other credentials, which a call with the old ones mustn't lift, nor one tastytrade
+    // set meanwhile by answering another call `invalid_credentials`.)
+    // Nor is the token kept then: Check's one try asks for a new one.
+    if (heldForThePerson(creds.key)) return body.access_token;
     if (locked?.key === creds.key) unlock();
     cached = { token: body.access_token, arrivedAt: monotonicNow(), key: creds.key };
     return body.access_token;
+  }
+
+  /** A valid access token, and the key of the credentials it was asked for with. */
+  async function tokenAndKey() {
+    const { key } = currentCredentials();
+    return { token: await accessToken(), key };
   }
 
   async function accessToken() {
@@ -454,7 +479,7 @@ export function createTastytradeApi({
       const { error, recheck } = locked;
       const { reason, message, status, code } = error;
       const next = !recheck
-        ? "No new token is asked for until the credentials change or Check is pressed on the Plugins page."
+        ? "Nothing is sent to tastytrade until the credentials change or Check is pressed on the Plugins page."
         : recheck.dueAt === undefined
           ? "El Dorado is trying again by itself now."
           : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed on the Plugins page.`;
@@ -479,7 +504,9 @@ export function createTastytradeApi({
    * more with a new token. A GET that meets a rate limit, a server error or a network error is
    * sent again after a wait, up to GET_ATTEMPTS in all (#21); the 401 retry isn't one of them.
    * A POST, PUT or DELETE is never sent again, since it may be an order: it fails with the
-   * reason, and the core's lookup by Client Order ID decides what happens next.
+   * reason, and the core's lookup by Client Order ID decides what happens next. Any call answered
+   * `invalid_credentials` is never sent again either, and locks this client as a failed token
+   * call does, with no automatic check (#30): tastytrade has said the credentials are wrong.
    * @param {string} method
    * @param {string} path
    * @param {RequestOptions & { body?: unknown }} [options]
@@ -488,7 +515,7 @@ export function createTastytradeApi({
     const json = body === undefined ? undefined : JSON.stringify(body);
     let refreshed = false;
     for (let attempt = 1; ; ) {
-      const token = await accessToken();
+      const { token, key } = await tokenAndKey();
       try {
         return await call(
           path,
@@ -500,6 +527,13 @@ export function createTastytradeApi({
           false
         );
       } catch (err) {
+        if (err instanceof TastytradeError && err.code === INVALID_CREDENTIALS) {
+          if (cached?.token === token) cached = null;
+          // Credentials changed since are a new try: they aren't locked by the old ones' answer.
+          // (No network failure, so `lock` schedules no check and the attempt number is unused.)
+          if (credentialsNow()?.key === key) lock(key, err, 1);
+          throw err;
+        }
         if (err instanceof TastytradeError && tokenRefusals.has(err)) {
           // A token tastytrade no longer takes (revoked, or expired early): later calls mint another.
           if (cached?.token === token) cached = null;

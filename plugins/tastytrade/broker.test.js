@@ -37,7 +37,7 @@ function fakeApi(values) {
       return values[key] ?? setting.default;
     },
     registerMarketDataSource: () => {},
-    registerConnectionCheck: () => {},
+    registerConnectionCheck: (check) => (registered.check = check),
     registerAiTool: () => {},
     registerRouter: () => {},
     registerBroker: (broker) => (registered.broker = broker),
@@ -97,6 +97,29 @@ describe("the Order Environment", () => {
   it("says which credentials to set when the Order Environment has none", async () => {
     const { broker } = plugin({}, { ...PRODUCTION });
     await expect(broker.accounts()).rejects.toThrow(/sandbox client secret and refresh token/);
+  });
+
+  it("on invalid_credentials (#30), stops, and tells the user in every Broker error and in the Check", async () => {
+    const HINT = "These credentials may belong to the other environment";
+    let valid = false;
+    const { broker, fetch, registered } = plugin({
+      "GET /customers/me/accounts": () =>
+        valid ? accountsResponse([{ number: "5WT0001" }]) : json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } }),
+      "GET /customers/me": () => json(200, { data: { id: "me" } }),
+    });
+    await expect(broker.accounts()).rejects.toThrow(HINT);
+    const sent = fetch.calls.length;
+    await expect(broker.balances("sandbox:5WT0001")).rejects.toThrow(HINT);
+    await expect(broker.accounts()).rejects.toThrow(/Check is pressed on the Plugins page/);
+    expect(fetch.calls).toHaveLength(sent);
+    // Check tries again, and shows the same reason while it holds.
+    const check = await registered.check();
+    expect(check.ok).toBe(false);
+    expect(check.message).toContain(HINT);
+    for (const secret of ["sb-secret", "sb-refresh", "access-1"]) expect(check.message).not.toContain(secret);
+    valid = true;
+    expect((await registered.check()).ok).toBe(true);
+    expect(await broker.accounts()).toEqual([{ id: "sandbox:5WT0001", name: "Individual (5WT0001)", environment: "sandbox" }]);
   });
 
   it("keeps each account in the environment it was listed from, whatever the setting says now", async () => {
