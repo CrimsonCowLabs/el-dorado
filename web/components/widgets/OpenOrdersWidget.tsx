@@ -90,7 +90,7 @@ export function ReplaceFields({
 
 /**
  * Open orders (ADR-0011, #200): one Linked Portfolio's working orders as its Broker reports
- * them, including ones placed outside OpenTerminal, refetched every few seconds. REPLACE shows
+ * them, including ones placed outside El Dorado, refetched every few seconds. REPLACE shows
  * an Order Preview of the changed order before sending it; CANCEL asks first. Both go through
  * the core's order path with the user as the cause, which checks the Trading Switch and the
  * Broker again and writes their Audit Log Entries; this widget only disables them up front.

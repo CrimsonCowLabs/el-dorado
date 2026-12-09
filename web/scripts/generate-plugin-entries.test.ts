@@ -27,7 +27,7 @@ function run(config: unknown) {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "openterminal-webplugins-"));
+  dir = mkdtempSync(join(tmpdir(), "eldorado-webplugins-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

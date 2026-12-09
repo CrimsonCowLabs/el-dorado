@@ -13,7 +13,7 @@ let db: (typeof import("./db.js"))["db"];
 let writeAuditLog: (typeof import("./audit.js"))["writeAuditLog"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-open-orders-migration-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-open-orders-migration-test-"));
   process.env.DATA_DIR = tmpDir;
   const seed = new Database(join(tmpDir, "terminal.db"));
   seed.exec(`

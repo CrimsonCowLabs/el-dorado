@@ -12,7 +12,7 @@ let runWriteMemoryTool: (typeof import("./memoryTools.js"))["runWriteMemoryTool"
 let runSearchMemoryTool: (typeof import("./memoryTools.js"))["runSearchMemoryTool"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-memorytools-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-memorytools-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ runWriteMemoryTool, runSearchMemoryTool } = await import("./memoryTools.js"));

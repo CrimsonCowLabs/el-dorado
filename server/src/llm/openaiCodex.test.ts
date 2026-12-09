@@ -132,7 +132,7 @@ const hi = { system: "s", messages: [{ role: "user" as const, content: "hi" }] }
 describe("openai-codex chat", () => {
   beforeEach(signIn);
 
-  it("posts a streamed, unstored Responses API request with OpenTerminal's own headers", async () => {
+  it("posts a streamed, unstored Responses API request with El Dorado's own headers", async () => {
     const fetchMock = mockFetch({ body: TEXT_STREAM });
     await openaiCodexProvider.chat({
       system: "be terse",
@@ -148,8 +148,8 @@ describe("openai-codex chat", () => {
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer a");
     expect(init.headers["ChatGPT-Account-ID"]).toBe("acct");
-    expect(init.headers.originator).toBe("openterminal");
-    expect(init.headers["User-Agent"]).toMatch(/^OpenTerminal /);
+    expect(init.headers.originator).toBe("eldorado");
+    expect(init.headers["User-Agent"]).toMatch(/^ElDorado /);
     expect(init.headers["User-Agent"]).not.toMatch(/codex/i);
     expect(JSON.parse(init.body)).toEqual({
       model: OPENAI_CODEX_DEFAULT_MODEL,

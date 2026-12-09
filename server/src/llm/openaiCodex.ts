@@ -45,10 +45,13 @@ export const CODEX_RESPONSES_URL = `${CODEX_BASE_URL}/responses`;
  * it and picks the catalog by it: the spike (#236) got the real list from the Codex CLI release
  * it was tested against, and only a hidden model from an older one. Set here alone. */
 export const CODEX_CLIENT_VERSION = "0.174.0";
-/** Sent as `originator`. OpenTerminal names itself rather than posing as the Codex CLI. */
-const CODEX_ORIGINATOR = "openterminal";
-/** OpenTerminal's own User-Agent, never the Codex CLI's. */
-const CODEX_USER_AGENT = `OpenTerminal (${process.platform}; ${process.arch}) Node.js/${process.versions.node}`;
+/**
+ * Sent as `originator`. El Dorado names itself rather than posing as the Codex CLI. The value
+ * is a free-form client name (third-party Codex clients each send their own), not a registered one.
+ */
+const CODEX_ORIGINATOR = "eldorado";
+/** El Dorado's own User-Agent, never the Codex CLI's. */
+const CODEX_USER_AGENT = `ElDorado (${process.platform}; ${process.arch}) Node.js/${process.versions.node}`;
 /** Fixed for now (ADR-0014): there is no Setting for it. */
 const REASONING_EFFORT = "medium";
 // Covers reading the whole stream, and a medium-effort reasoning turn can run long.

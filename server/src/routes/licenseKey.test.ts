@@ -31,7 +31,7 @@ let sqlite: Database.Database;
 let db: (typeof import("../db.js"))["db"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-license-key-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-license-key-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   stub = (await startHostedApiStub()) as typeof stub;

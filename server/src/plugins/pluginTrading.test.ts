@@ -13,7 +13,7 @@ import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/l
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PAPER = "@crimsoncowlabs/el-dorado-plugin-paper-broker";
-const BOT = "openterminal-plugin-trade-bot";
+const BOT = "eldorado-plugin-trade-bot";
 
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
@@ -75,7 +75,7 @@ async function load(extra: Array<{ packageJson: unknown; entry: (api: ServerPlug
 }
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-plugin-trading-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-trading-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   config = await import("../config.js");

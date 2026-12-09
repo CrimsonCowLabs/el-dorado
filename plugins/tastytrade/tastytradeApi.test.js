@@ -12,7 +12,7 @@ function api(fetch, { now = () => 0, credentials = () => CREDENTIALS, environmen
 describe("the tastytrade REST client", () => {
   it("sends a product/version User-Agent naming this plugin's version", () => {
     const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
-    expect(USER_AGENT).toBe(`openterminal-tastytrade/${pkg.version}`);
+    expect(USER_AGENT).toBe(`el-dorado-tastytrade/${pkg.version}`);
   });
 
   it("exchanges the refresh token for an access token, then calls the API with it and the User-Agent", async () => {

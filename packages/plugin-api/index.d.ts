@@ -30,7 +30,7 @@
 // `core` to a Broker built for an earlier version. Both fields are optional.
 //
 // Plugin API 2.0.0 renames the package to @crimsoncowlabs/el-dorado-plugin-api and the
-// package.json manifest field from `openterminal` to `eldorado` (ADR-0015, #12). The surface
+// package.json manifest field to `eldorado` (ADR-0015, #12). The surface
 // is otherwise 1.4.0's, but every plugin must change its import and manifest, so it is a new
 // major: the core refuses a plugin that declares pluginApi 1.
 //

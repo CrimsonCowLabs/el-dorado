@@ -80,7 +80,7 @@ function steppedFlow(fetchImpl: (input: RequestInfo | URL) => Promise<Response>)
 }
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-provider-sign-in-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-provider-sign-in-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   ({ mountProviderSignInRoutes } = await import("./providerSignIn.js"));

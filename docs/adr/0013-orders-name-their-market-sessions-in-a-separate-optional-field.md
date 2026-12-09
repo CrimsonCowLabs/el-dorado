@@ -4,6 +4,8 @@ status: accepted
 
 # Orders name their Market Sessions in a separate optional field, and the core enforces the extended-hours rules
 
+> **Renamed by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** This ADR predates the rebrand to El Dorado; its old product, env var, config, package and manifest names are kept as historical text.
+
 US equities trade 23 hours a day on NYSE Arca's schedule (ADR-0012), and brokers let an order work outside `core`: tastytrade's time-in-force has `Ext`, `Ext Overnight`, `GTC Ext` and `GTC Ext Overnight`. The Broker contract (ADR-0011, Plugin API 1.2.0) can't say so. Its "v1 order shape" has only `day` or `gtc`, so every order the core sends is a `core` order, and a working tastytrade `Ext` order reads back as plain `day`. The evidence and the options are in the triage comment on #210; the maintainer accepted its recommendations.
 
 ## Decision

@@ -15,7 +15,7 @@
 //   reason in `error.errors[]`, each with its own `message`.
 
 /** What every request sends as its User-Agent: this plugin, at its package.json version. */
-export const USER_AGENT = "openterminal-tastytrade/0.1.0";
+export const USER_AGENT = "el-dorado-tastytrade/0.1.0";
 
 /** tastytrade's REST hosts. Credentials from one don't work against the other. */
 export const BASE_URLS = /** @type {const} */ ({

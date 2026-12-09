@@ -68,3 +68,4 @@ There is no fallback to the old names, because nobody else runs this fork. The r
 - localfile.studio's CLAUDE.md rule "Do not attach License Keys" stays true. El Dorado products differ from the others only in that checkout goes through the service.
 - The El Dorado product page is rewritten to describe this fork. Its earlier promises (a Rust desktop binary, Telegram control, crypto whale flow, prediction markets) move to a roadmap of future Plugins.
 - The §13107 legal gate still blocks congress-pro. The Licensing Service is plugin-agnostic, and whichever Plugin clears first uses it.
+- "No fallback to the old names" has one deliberate exception: the web app moves the browser's saved workspace and Tour progress from their old localStorage keys to the new `eldorado-*` keys once, on first load (#13), so an existing layout isn't lost.

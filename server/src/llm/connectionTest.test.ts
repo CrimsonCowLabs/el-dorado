@@ -291,7 +291,7 @@ describe("openai-codex (#242)", () => {
     expect(init.method).toBe("GET");
     expect(init.headers.Authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
     expect(init.headers["ChatGPT-Account-ID"]).toBe("acct");
-    expect(init.headers.originator).toBe("openterminal");
+    expect(init.headers.originator).toBe("eldorado");
   });
 
   it("checks LLM_MODEL against the list", async () => {

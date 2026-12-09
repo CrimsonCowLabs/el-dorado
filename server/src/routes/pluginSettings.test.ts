@@ -27,7 +27,7 @@ let sqlite: Database.Database;
 let app: express.Express;
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-plugin-settings-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-settings-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   ({ mountPluginSettingsRoutes } = await import("./pluginSettings.js"));

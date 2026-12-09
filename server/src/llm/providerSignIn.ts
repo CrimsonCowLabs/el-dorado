@@ -71,7 +71,7 @@ export function markProviderSignInExpired(provider: SignInLlmProvider): void {
   setStoredProviderSignIn(provider, JSON.stringify({ ...current, expired: true }));
 }
 
-/** Signs out: deletes the sign-in from OpenTerminal. The session itself can only be ended from
+/** Signs out: deletes the sign-in from El Dorado. The session itself can only be ended from
  * the account's own side (no revocation endpoint is known). */
 export function deleteProviderSignIn(provider: SignInLlmProvider): void {
   deleteStoredProviderSignIn(provider);
@@ -94,7 +94,7 @@ export function providerSignInStatus(provider: SignInLlmProvider): ProviderSignI
 /** The OpenAI auth claim inside a ChatGPT ID token. */
 const OPENAI_AUTH_CLAIM = "https://api.openai.com/auth";
 
-/** What OpenTerminal reads from a ChatGPT ID token: the email, the plan
+/** What El Dorado reads from a ChatGPT ID token: the email, the plan
  * (`chatgpt_plan_type`, e.g. "plus") and the account id (`chatgpt_account_id`). Anything
  * missing or unreadable is undefined. The signature isn't checked: the token came straight
  * from auth.openai.com over TLS, and these claims only label the sign-in. */

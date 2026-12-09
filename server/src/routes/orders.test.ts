@@ -19,7 +19,7 @@ let portfolioId: number;
 const IN_CORE = new Date("2026-12-08T15:00:00.000Z");
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-order-routes-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-order-routes-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   const { brokerRegistry } = await import("../plugins/brokers.js");

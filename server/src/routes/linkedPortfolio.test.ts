@@ -51,7 +51,7 @@ const fakeBroker: Broker = {
 };
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-linked-portfolio-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-linked-portfolio-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ brokerRegistry } = await import("../plugins/brokers.js"));

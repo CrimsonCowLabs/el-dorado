@@ -12,7 +12,7 @@ let mountPluginRoutes: (typeof import("./mount.js"))["mountPluginRoutes"];
 const ORIGINAL_API_KEY = process.env.API_KEY;
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-plugin-mount-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-mount-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = "test-api-key";
   ({ mountPluginRoutes } = await import("./mount.js"));

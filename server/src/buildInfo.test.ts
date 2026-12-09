@@ -9,7 +9,7 @@ let tmpDir: string;
 let file: string;
 
 beforeAll(() => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-buildinfo-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-buildinfo-test-"));
   file = join(tmpDir, "build-info.json");
 });
 

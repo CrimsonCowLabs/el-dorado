@@ -53,7 +53,7 @@ function auditRows(eventType: string) {
 }
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-orders-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-orders-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("./db.js"));
   config = await import("./config.js");
@@ -573,7 +573,7 @@ async function workingStop() {
 }
 
 describe("listOpenOrders", () => {
-  it("lists the Broker's working orders, naming who placed each, including ones placed outside OpenTerminal", async () => {
+  it("lists the Broker's working orders, naming who placed each, including ones placed outside El Dorado", async () => {
     const ours = await workingStop();
     const outside = await paper.placeOrder("PAPER-MARGIN", { ...stopSellAapl({ stopPrice: 110 }), clientOrderId: "placed-at-the-broker" });
     const result = await orders.listOpenOrders(registry, portfolioId, opts());

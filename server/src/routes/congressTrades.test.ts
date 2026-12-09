@@ -22,7 +22,7 @@ let parseCongressTradesFilter: (typeof import("./market.js"))["parseCongressTrad
 let buildCongressTradesQuery: (typeof import("./market.js"))["buildCongressTradesQuery"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-congress-trades-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-congress-trades-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ marketRouter, parseCongressTradesFilter, buildCongressTradesQuery } = await import("./market.js"));

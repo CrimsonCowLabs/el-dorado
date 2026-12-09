@@ -1,6 +1,6 @@
 <div align="center">
 
-# OpenTerminal
+# El Dorado
 
 **A Terminal‑style workspace for the rest of us — built entirely on free, public market data.**
 
@@ -14,7 +14,7 @@ Dark. Dense. Keyboard‑driven. Zero paid API keys, zero subscriptions.
 
 <br/>
 
-<img src="docs/screenshots/dashboard.png" alt="OpenTerminal dashboard — live chart, quote panel, watchlist, news and macro indexes" width="100%" />
+<img src="docs/screenshots/dashboard.png" alt="El Dorado dashboard — live chart, quote panel, watchlist, news and macro indexes" width="100%" />
 
 </div>
 
@@ -22,7 +22,7 @@ Dark. Dense. Keyboard‑driven. Zero paid API keys, zero subscriptions.
 
 ## 🍴 About this fork
 
-This is a fork of [ErTasselli/OpenTerminal](https://github.com/ErTasselli/OpenTerminal), the free, keyboard‑first market dashboard described below. Credit for that foundation goes to its author and contributors. The fork branched from upstream at commit [`aed097c`](https://github.com/ErTasselli/OpenTerminal/commit/aed097c) and is maintained on its own: none of its work is contributed back upstream.
+El Dorado is a Crimson Cow Labs fork of [ErTasselli/OpenTerminal](https://github.com/ErTasselli/OpenTerminal), the free, keyboard‑first market dashboard described below. Credit for that foundation goes to its author and contributors. The fork branched from upstream at commit [`aed097c`](https://github.com/ErTasselli/OpenTerminal/commit/aed097c) and is maintained on its own: none of its work is contributed back upstream. Its MIT license keeps the original copyright notice beside Crimson Cow Labs' ([LICENSE](LICENSE)).
 
 ### Why it exists
 
@@ -51,11 +51,11 @@ A paid Plugin sells access to a hosted API. Its client package is MIT like any o
 
 <br/>
 
-## Why OpenTerminal?
+## Why El Dorado?
 
 Real trading terminals cost **$2,000+ a month**. Most retail dashboards either lock the good stuff behind a paywall or run on a single flaky data source that breaks the moment you actually need it.
 
-OpenTerminal takes a different approach: it stitches together several **free, publicly documented (or reverse‑engineered but widely used) market data endpoints** — the same ones that power major finance sites' own front ends — into one fast, keyboard‑first, widget‑based dashboard that runs entirely on your machine. The core market data (quotes, Price Bars, option chains, crypto, news) has automatic fallback chains, so a single source's hiccup never takes the whole app down.
+El Dorado takes a different approach: it stitches together several **free, publicly documented (or reverse‑engineered but widely used) market data endpoints** — the same ones that power major finance sites' own front ends — into one fast, keyboard‑first, widget‑based dashboard that runs entirely on your machine. The core market data (quotes, Price Bars, option chains, crypto, news) has automatic fallback chains, so a single source's hiccup never takes the whole app down.
 
 No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`, and you have a live terminal in under a minute.
 
@@ -159,7 +159,7 @@ Congressional trades use Bargo's free API, which works without a key. An optiona
 
 ```bash
 git clone https://github.com/CrimsonCowLabs/el-dorado.git
-cd OpenTerminal
+cd el-dorado
 npm install
 npm run dev
 ```
@@ -176,7 +176,7 @@ You can paste or drag a screenshot into the AI Assistant's chat input and ask ab
 
 #### OpenAI Codex (sign in with ChatGPT)
 
-The `openai-codex` LLM Provider uses a ChatGPT account instead of an API key ([ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)). Choose **OpenAI Codex (sign in with ChatGPT)** in the Setup Wizard or in Settings and press **Sign in with ChatGPT**: it shows a short code to enter at OpenAI's sign-in page, on any computer, and the panel updates by itself once you do. The sign-in is kept on the server and never reaches the browser. Signing out deletes it from OpenTerminal; you can also end the session from ChatGPT's Settings › Security.
+The `openai-codex` LLM Provider uses a ChatGPT account instead of an API key ([ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)). Choose **OpenAI Codex (sign in with ChatGPT)** in the Setup Wizard or in Settings and press **Sign in with ChatGPT**: it shows a short code to enter at OpenAI's sign-in page, on any computer, and the panel updates by itself once you do. The sign-in is kept on the server and never reaches the browser. Signing out deletes it from El Dorado; you can also end the session from ChatGPT's Settings › Security.
 
 - **It uses your ChatGPT plan's Codex allowance**, not API billing. When the plan's Codex limit is reached, the chat says when it resets, or hands the request to the [Fallback Provider](#rate-limit-fallback) if one is set.
 - **It needs device code login enabled** for your ChatGPT account: turn it on in ChatGPT's Settings › Security, or, on a workspace account, ask your workspace admin to allow it.
@@ -332,7 +332,7 @@ There are two images:
   PLUGIN_SET=none docker compose up -d --build
   ```
 
-Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them.
+Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. Both are tagged `el-dorado-api` and `el-dorado-web`, so building one replaces the other.
 
 ### Updating
 
@@ -382,7 +382,7 @@ A paid plugin's premium features call its hosted API with your **License Key**, 
 
 - **Charts** get regular-hours Price Bars at 5 minutes, 1 hour and 1 day from DXLink Candle events. Each request subscribes, waits for the history to arrive, answers and unsubscribes, within the app's 5-second limit; a history that doesn't arrive in time, or that tastytrade cuts short, goes to the built-in sources. In practice a Candle request reaches back about 8,000 bars (about 30 years of daily bars), which covers every chart window, though a full daily history of an older stock comes from the built-in sources; this is a community report we haven't verified live.
 - **Accounts.** The **Order Environment** setting (Sandbox by default, or Production) decides which environment's accounts you can link, each read with that environment's own credentials. In the Portfolio widget, **LINK ACCOUNT** lists them under tastytrade; linking one makes a Linked Portfolio with tastytrade's balances and positions (with tastytrade's marks, used while there's no live quote) and imports the last 365 days of fills from its trade transactions, with **import older history** going 365 days further back each time. A Linked Portfolio stays in the environment it was linked in, even if you change the setting later. While the plugin is on, tastytrade's account streamer keeps its positions, balances and fills live (positions and balances are read again every minute, which refreshes the marks). This has been built from tastytrade's documentation and tested against recorded-style responses, not yet against a live sandbox account.
-- **Orders.** With a tastytrade Linked Portfolio picked, the order ticket previews an order through tastytrade's dry-run (the change in buying power, the estimated fees and tastytrade's warnings) and places it; single-leg stock and option orders and option orders of 2 to 4 Legs at a net debit or credit, market, limit, stop or stop-limit, day or GTC. The open-orders widget lists today's orders still working (and older GTC ones), including ones placed outside OpenTerminal, and replaces or cancels them; tastytrade replaces only an order's price, type and time-in-force, so a replacement keeps its Legs. Each order carries its Client Order ID as tastytrade's `external-identifier`: tastytrade doesn't refuse a repeated order, so before every send the plugin looks the id up and answers the order it finds instead of sending it again. The ticket doesn't say whether a Leg opens or closes, so the plugin decides from the account's positions (a sell of shares you hold closes them; one of more than you hold opens a short, which tastytrade's dry-run may refuse). Option Legs are named by their OCC symbol, so only standard option roots work. Linked orders (OCO, OTO, OTOCO), futures and crypto aren't supported. Fills import into the Linked Portfolio as above. Every order call sends tastytrade's order API version (`Accept-Version: 20261012`). **Orders have been built from tastytrade's documentation and tested against recorded-style responses, not yet against a live sandbox account**: try them in the sandbox first (the Order Environment is Sandbox by default).
+- **Orders.** With a tastytrade Linked Portfolio picked, the order ticket previews an order through tastytrade's dry-run (the change in buying power, the estimated fees and tastytrade's warnings) and places it; single-leg stock and option orders and option orders of 2 to 4 Legs at a net debit or credit, market, limit, stop or stop-limit, day or GTC. The open-orders widget lists today's orders still working (and older GTC ones), including ones placed outside El Dorado, and replaces or cancels them; tastytrade replaces only an order's price, type and time-in-force, so a replacement keeps its Legs. Each order carries its Client Order ID as tastytrade's `external-identifier`: tastytrade doesn't refuse a repeated order, so before every send the plugin looks the id up and answers the order it finds instead of sending it again. The ticket doesn't say whether a Leg opens or closes, so the plugin decides from the account's positions (a sell of shares you hold closes them; one of more than you hold opens a short, which tastytrade's dry-run may refuse). Option Legs are named by their OCC symbol, so only standard option roots work. Linked orders (OCO, OTO, OTOCO), futures and crypto aren't supported. Fills import into the Linked Portfolio as above. Every order call sends tastytrade's order API version (`Accept-Version: 20261012`). **Orders have been built from tastytrade's documentation and tested against recorded-style responses, not yet against a live sandbox account**: try them in the sandbox first (the Order Environment is Sandbox by default).
 - **Option chains** take their expirations and strikes from tastytrade's option-chain endpoint, and bid/ask, delta, gamma, theta, vega and implied volatility from DXLink for the 40 strikes nearest the stock's price, which are the strikes the chain shows. Any greek that hasn't arrived within about 4 seconds is left out (delta is then worked out by the app).
 
 The credentials and the 15-minute access tokens made from them stay on the API server; the browser only sees whether each one is set. Everything runs over one DXLink session. The plugin subscribes only to what the app has asked for: at most 500 stocks and 1,000 option contracts at a time, each dropped after 5 minutes without a request, and at most 50 Candle subscriptions at once (tastytrade allows 100), each held only while its request runs, because tastytrade's API terms forbid collecting large slices of the market. Facts about tastytrade's API, with links, are in [docs/research/tastytrade-api.md](docs/research/tastytrade-api.md).
@@ -448,7 +448,7 @@ export default function register(api) {
 }
 ```
 
-Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado-plugin-api` (`packages/plugin-api`). The core implements Plugin API **2.0.0**; plugins that declare `"eldorado": { "pluginApi": 2 }` load. 2.0.0 is 1.4.0's surface under the new package name and manifest field (ADR-0015, #12), so a plugin built for 1.x (`"openterminal": { "pluginApi": 1 }`, importing the old OpenTerminal package) is refused until it renames both. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
+Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado-plugin-api` (`packages/plugin-api`). The core implements Plugin API **2.0.0**; plugins that declare `"eldorado": { "pluginApi": 2 }` load. 2.0.0 is 1.4.0's surface under the new package name and manifest field (ADR-0015, #12), so a plugin built for 1.x (declaring its manifest under the old field name and importing the old package) is refused until it renames both. A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
 
 ### Plugins in Docker
 

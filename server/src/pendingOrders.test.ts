@@ -48,7 +48,7 @@ function auditRows(where: string) {
 }
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-pending-orders-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-pending-orders-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("./db.js"));
   config = await import("./config.js");

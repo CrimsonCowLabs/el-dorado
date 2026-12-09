@@ -18,7 +18,7 @@ let loadServerPlugins: (typeof import("./loader.js"))["loadServerPlugins"];
 const ORIGINAL_ENV = { ...process.env };
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-plugin-audit-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-audit-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ aiRouter } = await import("../routes/ai.js"));

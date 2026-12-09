@@ -4,6 +4,8 @@ status: accepted
 
 # The OpenAI Codex LLM Provider signs in with a ChatGPT device code and calls the Codex backend
 
+> **Renamed by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** This ADR predates the rebrand to El Dorado; its old product, env var, config, package and manifest names are kept as historical text. The Codex `originator` header is now `eldorado`, and the User-Agent names El Dorado.
+
 Users with a ChatGPT plan (Plus, Pro, Business) want the AI assistant to run on that plan's Codex allowance instead of a per-token API key. OpenTerminal often runs on a different machine from the browser, such as a server reached over Tailscale or a Docker host. So signing in can't depend on the browser reaching the server, or the server reaching the browser.
 
 There are two ways for a third-party app to sign in:

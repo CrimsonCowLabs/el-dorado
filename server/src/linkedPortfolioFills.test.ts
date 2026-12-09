@@ -36,7 +36,7 @@ let pollOnlyFailing = false;
 const TODAY = new Date("2027-02-01T15:00:00.000Z");
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-linked-fills-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-linked-fills-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("./db.js"));
   ({ brokerRegistry } = await import("./plugins/brokers.js"));

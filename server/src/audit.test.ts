@@ -11,7 +11,7 @@ let db: (typeof import("./db.js"))["db"];
 let writeAuditLog: (typeof import("./audit.js"))["writeAuditLog"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-audit-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-audit-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("./db.js"));
   ({ writeAuditLog } = await import("./audit.js"));

@@ -10,7 +10,7 @@ import { envString } from "../env.js";
 // reach whoever's operating a deployment if their traffic misbehaves, so self-hosters should
 // set SEC_EDGAR_CONTACT to their own email; this default is just enough to pass the check
 // without baking anyone's real contact info into source.
-export const SEC_UA = `OpenTerminal ${envString("SEC_EDGAR_CONTACT") ?? "admin@example.com"}`;
+export const SEC_UA = `ElDorado ${envString("SEC_EDGAR_CONTACT") ?? "admin@example.com"}`;
 const parser = new XMLParser({ ignoreAttributes: false });
 
 const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;

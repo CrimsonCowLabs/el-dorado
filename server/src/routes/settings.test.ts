@@ -22,7 +22,7 @@ let sqlite: Database.Database;
 let app: express.Express;
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-settings-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-settings-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   ({ mountSettingsRoutes } = await import("./settings.js"));

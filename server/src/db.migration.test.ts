@@ -15,7 +15,7 @@ let db: (typeof import("./db.js"))["db"];
 let writeAuditLog: (typeof import("./audit.js"))["writeAuditLog"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-audit-migration-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-audit-migration-test-"));
   process.env.DATA_DIR = tmpDir;
 
   // Seed a pre-#85 audit_log table (the exact shape db.ts used before this ticket) plus one

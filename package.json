@@ -1,5 +1,5 @@
 {
-  "name": "openterminal",
+  "name": "el-dorado",
   "private": true,
   "workspaces": [
     "packages/*",

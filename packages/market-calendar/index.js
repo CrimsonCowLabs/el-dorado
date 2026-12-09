@@ -1,5 +1,5 @@
 // @ts-check
-// The market calendar (ADR-0012): the only place in OpenTerminal that knows US market time.
+// The market calendar (ADR-0012): the only place in El Dorado that knows US market time.
 // Every "is the market open", "what session is it" and "minutes since midnight ET" question
 // goes through here, and nothing else hard-codes a session boundary (a test enforces that).
 // Plain JavaScript with hand-written types in index.d.ts and no dependencies, so the server

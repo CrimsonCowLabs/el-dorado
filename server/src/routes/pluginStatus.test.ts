@@ -36,7 +36,7 @@ let sqlite: Database.Database;
 let db: (typeof import("../db.js"))["db"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-plugin-status-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-status-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   process.env.PROVIDER_FETCH_TIMEOUT_MS = "300";

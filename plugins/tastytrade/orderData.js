@@ -264,7 +264,7 @@ function isoTime(at) {
 
 /**
  * One tastytrade order as a BrokerOrder, or null for one the contract can't carry (futures,
- * crypto, an unknown type or status). An order placed outside OpenTerminal has no
+ * crypto, an unknown type or status). An order placed outside El Dorado has no
  * external-identifier; its Client Order ID is then "".
  * @param {any} raw
  * @returns {BrokerOrder | null}

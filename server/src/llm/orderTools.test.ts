@@ -16,7 +16,7 @@ let portfolioId: number;
 const brokerCalls: string[] = [];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-order-tools-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-order-tools-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   const { brokerRegistry } = await import("../plugins/brokers.js");

@@ -96,7 +96,7 @@ export type PreviewResult =
 
 export type PlaceResult = { ok: true; environment: OrderEnvironment; order: BrokerOrder } | OrderRefusal;
 
-/** A working order as the open-orders list shows it: who placed it, or null when it wasn't placed through OpenTerminal. */
+/** A working order as the open-orders list shows it: who placed it, or null when it wasn't placed through El Dorado. */
 export type OpenOrder = BrokerOrder & { placedBy: OrderCause | null };
 
 export type OpenOrdersResult = { ok: true; environment: OrderEnvironment; orders: OpenOrder[] } | OrderRefusal;
@@ -571,7 +571,7 @@ export function sentOrder(clientOrderId: string): { sentAt: string | null; broke
 
 /**
  * A Linked Portfolio's working orders as its Broker reports them (#200), including ones placed
- * outside OpenTerminal, each with who placed it through the core (null when no one did). A
+ * outside El Dorado, each with who placed it through the core (null when no one did). A
  * read, so the Trading Switch doesn't block it; it needs the Broker to be available. Given an
  * `admit` check (a Plugin asking, #203), that is asked first.
  */

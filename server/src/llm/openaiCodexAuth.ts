@@ -9,7 +9,7 @@
 //        code_verifier, client_id, redirect_uri=https://auth.openai.com/deviceauth/callback
 //        -> {id_token, access_token, refresh_token}, saved as the Provider Sign-in.
 //
-// All of it runs on the server, so it works when OpenTerminal runs on another machine: the
+// All of it runs on the server, so it works when El Dorado runs on another machine: the
 // browser only ever sees the user code, the link, the time left and the state (DeviceCodeView).
 //
 // Keeping it alive (#239): renewCodexSignIn() refreshes the access token shortly before its

@@ -17,7 +17,7 @@ let runProposeTransactionTool: (typeof import("../llm/transactionTools.js"))["ru
 let pendingActionsRouter: (typeof import("./pendingActions.js"))["pendingActionsRouter"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-auditlog-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-auditlog-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ auditLogRouter } = await import("./auditLog.js"));

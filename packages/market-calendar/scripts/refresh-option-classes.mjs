@@ -152,7 +152,7 @@ export const CURB_CLASSES = ${literal(curb)};
 
 /** @param {string} url */
 async function fetchText(url) {
-  const res = await fetch(url, { headers: { "user-agent": "openterminal-market-calendar-refresh" } });
+  const res = await fetch(url, { headers: { "user-agent": "el-dorado-market-calendar-refresh" } });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return res.text();
 }

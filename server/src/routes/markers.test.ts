@@ -20,7 +20,7 @@ let sqlite: Database.Database;
 let app: express.Express;
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-markers-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-markers-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
   ({ mountMarkerRoutes } = await import("./markers.js"));

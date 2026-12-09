@@ -4,6 +4,8 @@ status: accepted
 
 # Brokers and Market Data Sources are core Plugin API contracts, and the Broker is the source of truth for a Linked Portfolio
 
+> **Renamed by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** This ADR predates the rebrand to El Dorado; its old product, env var, config, package and manifest names are kept as historical text.
+
 We want a tastytrade Plugin that serves OpenTerminal's market data and trades from the user's account. A later automation Plugin must be able to trade through it, and later through Alpaca, IBKR and others. The Plugin API (ADR-0008) only lets a Plugin register AI tools, a router, Plugin Settings, widgets and Tour steps. Nothing lets a Plugin supply core data or offer a service to another Plugin, and a Portfolio is a hand-kept ledger whose Positions are computed from its Transactions.
 
 ## Decision

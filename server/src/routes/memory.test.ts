@@ -12,7 +12,7 @@ let db: (typeof import("../db.js"))["db"];
 let memoryRouter: (typeof import("./memory.js"))["memoryRouter"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-memory-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-memory-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ memoryRouter } = await import("./memory.js"));

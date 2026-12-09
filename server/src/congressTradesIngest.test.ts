@@ -40,7 +40,7 @@ let db: (typeof import("./db.js"))["db"];
 let ingestCongressTrades: (typeof import("./congressTradesIngest.js"))["ingestCongressTrades"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-congress-trades-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-congress-trades-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("./db.js"));
   ({ ingestCongressTrades } = await import("./congressTradesIngest.js"));

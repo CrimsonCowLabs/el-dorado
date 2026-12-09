@@ -4,6 +4,8 @@ status: accepted
 
 # One market calendar package, defaulting to NYSE Arca's 23/5 sessions and the options window
 
+> **Renamed by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** This ADR predates the rebrand to El Dorado; its old product, env var, config, package and manifest names are kept as historical text.
+
 US equities now trade 23 hours a day. NYSE Arca, Nasdaq and Cboe EDGX each scheduled an overnight session from Sunday, December 6, 2026 (NYSE Regulation memo RM-26-08; Nasdaq Trader Data News #2026-8; Cboe notice C2026102701). OpenTerminal only knows a 09:30–16:00 ET weekday "open". Before this decision it knew it in two places that disagreed: `web/lib/marketHours.ts` had an open and a close, the server's `marketLikelyOpenedToday` had only the open, and the scheduler hard-coded its own 16:00. Neither knew about holidays or early closes.
 
 ## Decision

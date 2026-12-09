@@ -12,7 +12,7 @@ let tmpDir: string;
 let db: (typeof import("./db.js"))["db"];
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "openterminal-broker-fills-migration-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-broker-fills-migration-test-"));
   process.env.DATA_DIR = tmpDir;
   const seed = new Database(join(tmpDir, "terminal.db"));
   seed.pragma("foreign_keys = ON");
