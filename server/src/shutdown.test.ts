@@ -24,14 +24,14 @@ describe("closeAll", () => {
     const log = vi.fn();
     closeAll(
       [
-        { name: "cache", close: () => { throw new Error("disk full"); } },
+        { name: "cache.db", close: () => { throw new Error("disk full"); } },
         { name: "terminal.db", close: () => closed.push("terminal.db") },
       ],
       log
     );
     expect(closed).toEqual(["terminal.db"]);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(String(log.mock.calls[0][0])).toContain("cache");
+    expect(String(log.mock.calls[0][0])).toContain("cache.db");
   });
 });
 
@@ -43,18 +43,21 @@ describe("closeOnShutdown", () => {
       const closed: string[] = [];
       closeOnShutdown(
         [
-          { name: "cache", close: () => closed.push("cache") },
-          { name: "price bars", close: () => { throw new Error("boom"); } },
+          { name: "cache.db", close: () => closed.push("cache.db") },
+          { name: "price-bars.db", close: () => { throw new Error("boom"); } },
           { name: "terminal.db", close: () => closed.push("terminal.db") },
         ],
         { proc, exit, log: () => {} }
       );
       proc.emit(signal);
-      expect(closed).toEqual(["cache", "terminal.db"]);
+      expect(closed).toEqual(["cache.db", "terminal.db"]);
       expect(exit).toHaveBeenCalledWith(0);
     });
   }
 });
+
+const countPortfolios = (database: Database.Database) =>
+  (database.prepare("SELECT COUNT(*) AS n FROM portfolios").get() as { n: number }).n;
 
 // The main database (terminal.db) in WAL mode: a clean stop must leave every row in the
 // main file, so a copy of terminal.db without its -wal and -shm files is complete.
@@ -63,7 +66,7 @@ describe("shutdown of the main database", () => {
   let db: (typeof import("./db.js"))["db"];
 
   beforeAll(async () => {
-    tmpDir = mkdtempSync(join(tmpdir(), "el-dorado-shutdown-test-"));
+    tmpDir = mkdtempSync(join(tmpdir(), "eldorado-shutdown-test-"));
     process.env.DATA_DIR = tmpDir;
     ({ db } = await import("./db.js"));
   });
@@ -77,7 +80,7 @@ describe("shutdown of the main database", () => {
   it("checkpoints terminal.db on SIGTERM so the main file alone holds every row", () => {
     const insert = db.prepare("INSERT INTO portfolios (name) VALUES (?)");
     for (let i = 0; i < 50; i++) insert.run(`shutdown-test-${i}`);
-    const expected = (db.prepare("SELECT COUNT(*) AS n FROM portfolios").get() as { n: number }).n;
+    const expected = countPortfolios(db);
     const walFile = join(tmpDir, "terminal.db-wal");
     expect(existsSync(walFile) && statSync(walFile).size > 0).toBe(true);
 
@@ -94,11 +97,11 @@ describe("shutdown of the main database", () => {
     const copyDir = mkdtempSync(join(tmpDir, "copy-"));
     const copy = join(copyDir, "terminal.db");
     copyFileSync(join(tmpDir, "terminal.db"), copy);
-    const alone = new Database(copy, { readonly: true });
+    const copyDb = new Database(copy, { readonly: true });
     try {
-      expect((alone.prepare("SELECT COUNT(*) AS n FROM portfolios").get() as { n: number }).n).toBe(expected);
+      expect(countPortfolios(copyDb)).toBe(expected);
     } finally {
-      alone.close();
+      copyDb.close();
     }
   });
 });

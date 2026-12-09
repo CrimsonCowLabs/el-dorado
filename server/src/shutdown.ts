@@ -13,7 +13,7 @@ export function closeAll(stores: readonly Closable[], log: Log = console.error):
     try {
       store.close();
     } catch (err) {
-      log(`Failed to close ${store.name} on shutdown: ${err instanceof Error ? err.message : String(err)}`);
+      log(`[shutdown] failed to close ${store.name}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }
