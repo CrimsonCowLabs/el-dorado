@@ -309,14 +309,15 @@ These never appear in the UI. To use one under Docker that compose doesn't pass 
 
 The web app has one account, created in the first step of the Setup Wizard, and every page and every `/api` call through it needs you to be signed in ([ADR-0016](docs/adr/0016-the-web-app-has-one-owner-account-signed-in-with-a-passkey-or-a-password.md)). There is never a second account. Until it exists, the web app serves only that first step, so create it before you expose the port to anyone else. An install that upgrades to this version keeps all its data and asks you to create the account the first time you open it.
 
+- **Passkeys are the default way in**, and the username and password the fallback; either alone is enough. Right after you create the account the Setup Wizard offers to register a passkey (you can skip it), and **Settings › Passkeys › Add a passkey** registers one later, one per device. Once one is registered, the sign-in page leads with **Sign in with passkey**, with **Use password instead** below it. Browsers allow passkeys only over HTTPS (or on `localhost`) and never for a bare IP address, so on plain HTTP to an IP the sign-in page goes straight to the password and says why. Passkeys work only at the `WEB_ORIGIN` origin; see [HTTPS on a tailnet with `tailscale serve`](#https-on-a-tailnet-with-tailscale-serve) to use them from your other devices.
 - **Signing in** opens a session that lasts 30 days in that browser. The **⏻** button at the right end of the top bar signs you out, which ends the session on the server.
-- **Failed sign-ins are limited**: after 5 wrong passwords within 15 minutes, signing in is refused until those 15 minutes are up, even with the right password. Restarting the api also clears the limit.
-- The password is stored only as a salted scrypt hash in `DATA_DIR/terminal.db`, never in plain text, and no API returns it.
+- **Failed sign-ins are limited**: after 5 wrong passwords within 15 minutes, signing in with a password is refused until those 15 minutes are up, even with the right password. A passkey still signs in. Restarting the api also clears the limit.
+- The password is stored only as a salted scrypt hash in `DATA_DIR/terminal.db`, never in plain text, and no API returns it. A passkey is stored only as its public key; its private key never leaves your device.
 - **Calling the API directly** with `X-Api-Key: <API_KEY>` needs no sign-in and works as before.
 
 #### Resetting the password
 
-If you're locked out, reset the password with a command on the server. It asks for the new password twice, signs out every browser, and can change the username too with `-- --username <name>`:
+If you're locked out, reset the password with a command on the server. It asks for the new password twice, signs out every browser, and can change the username too with `-- --username <name>`. Registered passkeys keep working:
 
 ```bash
 # Docker
@@ -357,6 +358,29 @@ There are two images:
   ```
 
 Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. Either variant builds the same `el-dorado-api` and `el-dorado-web` images, so building one replaces the other.
+
+### HTTPS on a tailnet with `tailscale serve`
+
+Passkeys need HTTPS (or `localhost`) and a domain name, not an IP address, so opening El Dorado at `http://100.x.y.z:3000` from another device means signing in with the password. If the machine running El Dorado is on a [Tailscale](https://tailscale.com) tailnet, `tailscale serve` gives it an HTTPS address with a real certificate that only your tailnet can reach, and the ports can stay published on `127.0.0.1`:
+
+1. In the Tailscale admin console, under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**.
+2. On the machine running El Dorado, serve the web app over HTTPS:
+
+   ```bash
+   tailscale serve --bg 3000
+   ```
+
+   It prints the address, `https://<machine>.<tailnet>.ts.net`. `tailscale serve status` shows it again, and `tailscale serve --https=443 off` stops it.
+3. Set `WEB_ORIGIN` to that address in the `.env` next to `docker-compose.yml`, and restart the api so it takes effect:
+
+   ```bash
+   echo 'WEB_ORIGIN=https://<machine>.<tailnet>.ts.net' >> .env
+   docker compose up -d
+   ```
+
+4. Open `https://<machine>.<tailnet>.ts.net`, sign in, and register a passkey (Settings › Passkeys), once on each device you use.
+
+The api derives the passkeys' relying party from `WEB_ORIGIN`: its host name is the relying party ID, and a passkey answer from any other origin is refused. So a passkey registered at the tailnet address works only there, not at `http://localhost:3000`, and changing `WEB_ORIGIN` to another host name means registering your passkeys again (the password keeps working). `tailscale serve` tells the web app the request came over HTTPS (`X-Forwarded-Proto: https`), so the session cookie is marked `Secure`.
 
 ### Updating
 

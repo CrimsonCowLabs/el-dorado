@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/lib/webSession";
 import { POST as createAccount } from "./account/route";
+import { POST as passkeySignIn } from "./passkey-sign-in/route";
+import { POST as passkeySignInOptions } from "./passkey-sign-in/options/route";
+import { GET as passkeyStatus, POST as registerPasskey } from "./passkeys/route";
+import { POST as passkeyRegistrationOptions } from "./passkeys/options/route";
 import { GET as sessionStatus } from "./session/route";
 import { POST as signIn } from "./sign-in/route";
 import { POST as signOut } from "./sign-out/route";
@@ -186,5 +190,98 @@ describe("GET /auth/session", () => {
     const res = await sessionStatus(req);
 
     expect(await res.json()).toEqual({ signedIn: false });
+  });
+});
+
+describe("passkeys (#18)", () => {
+  it("relays whether passkeys can work here and whether one is registered", async () => {
+    const status = { available: true, origin: "https://eldorado.tail1234.ts.net", registered: true };
+    apiAnswering({ "GET /api/owner-account/passkeys": { status: 200, body: status } });
+
+    const res = await passkeyStatus();
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(status);
+  });
+
+  it("signs in with a passkey, setting the same session cookie as a password", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/owner-account/sessions/passkey": {
+        status: 201,
+        body: { session: { id: "passkey-session", expiresAt: EXPIRES } },
+      },
+    });
+    const response = { id: "credential", response: { signature: "sig" } };
+
+    const res = await passkeySignIn(post("https://eldorado.tail1234.ts.net/auth/passkey-sign-in", { response }));
+
+    expect(res.status).toBe(200);
+    const cookie = res.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain(`${SESSION_COOKIE}=passkey-session`);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/Secure/i);
+    expect(await res.text()).not.toContain("passkey-session");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ response });
+  });
+
+  it("sets no cookie when the passkey is refused", async () => {
+    apiAnswering({
+      "POST /api/owner-account/sessions/passkey": { status: 401, body: { error: "That passkey wasn't accepted." } },
+    });
+
+    const res = await passkeySignIn(post("http://localhost:3000/auth/passkey-sign-in", { response: {} }));
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("relays the sign-in options", async () => {
+    apiAnswering({
+      "POST /api/owner-account/sessions/passkey/options": { status: 200, body: { challenge: "abc", rpId: "localhost" } },
+    });
+
+    const res = await passkeySignInOptions(post("http://localhost:3000/auth/passkey-sign-in/options", {}));
+
+    expect(await res.json()).toEqual({ challenge: "abc", rpId: "localhost" });
+  });
+
+  it("registers a passkey with the cookie's session", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/owner-account/passkeys/options": { status: 200, body: { challenge: "abc" } },
+      "POST /api/owner-account/passkeys": { status: 201, body: { registered: true } },
+    });
+    const cookie = { cookie: `${SESSION_COOKIE}=live-session` };
+
+    const options = await passkeyRegistrationOptions(post("http://localhost:3000/auth/passkeys/options", {}, cookie));
+    const registered = await registerPasskey(post("http://localhost:3000/auth/passkeys", { response: { id: "c" } }, cookie));
+
+    expect(options.status).toBe(200);
+    expect(registered.status).toBe(201);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).get("x-session-id")).toBe("live-session");
+    }
+  });
+
+  it("relays the API server's refusal to register without a session", async () => {
+    apiAnswering({ "POST /api/owner-account/passkeys/options": { status: 401, body: { error: "Not signed in." } } });
+
+    const res = await passkeyRegistrationOptions(post("http://localhost:3000/auth/passkeys/options", {}));
+
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses passkey posts from another site, or that aren't JSON, before asking the API server", async () => {
+    const fetchMock = apiAnswering({});
+    const crossSite = { "sec-fetch-site": "cross-site" };
+    const textPlain = (url: string) =>
+      new NextRequest(url, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+
+    expect((await passkeySignIn(post("http://localhost:3000/auth/passkey-sign-in", {}, crossSite))).status).toBe(403);
+    expect((await passkeySignInOptions(post("http://localhost:3000/auth/passkey-sign-in/options", {}, crossSite))).status).toBe(403);
+    expect((await registerPasskey(post("http://localhost:3000/auth/passkeys", {}, crossSite))).status).toBe(403);
+    expect((await passkeyRegistrationOptions(post("http://localhost:3000/auth/passkeys/options", {}, crossSite))).status).toBe(403);
+    expect((await passkeySignIn(textPlain("http://localhost:3000/auth/passkey-sign-in"))).status).toBe(415);
+    expect((await registerPasskey(textPlain("http://localhost:3000/auth/passkeys"))).status).toBe(415);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

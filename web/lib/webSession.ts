@@ -83,6 +83,48 @@ export function signIn(username: unknown, password: unknown): Promise<SessionRes
   return postCredentials("/sessions", username, password);
 }
 
+/** Signs in with a passkey's answer to a sign-in challenge (#18), opening a Web Session. */
+export async function signInWithPasskey(response: unknown): Promise<SessionResult> {
+  const answer = await callOwnerAccount("POST", "/sessions/passkey", { body: { response } });
+  return answer instanceof Response ? sessionResult(answer) : answer;
+}
+
+/**
+ * Calls one of the Owner Account API's passkey paths (#18) and relays its answer as is: the
+ * WebAuthn options, the status, or the refusal. `sessionId` goes along as X-Session-Id for the
+ * paths that need a signed-in owner (registering a passkey).
+ */
+export async function relayPasskeyCall(
+  method: "GET" | "POST",
+  path: "/passkeys" | "/passkeys/options" | "/sessions/passkey/options",
+  { body, sessionId }: { body?: unknown; sessionId?: string } = {}
+): Promise<NextResponse> {
+  const answer = await callOwnerAccount(method, path, { body, sessionId });
+  if (!(answer instanceof Response)) return NextResponse.json({ error: answer.error }, { status: answer.status });
+  const json = await answer.json().catch(() => ({ error: `The API server answered ${answer.status}.` }));
+  return NextResponse.json(json, { status: answer.status, headers: { "cache-control": "no-store" } });
+}
+
+async function callOwnerAccount(
+  method: "GET" | "POST",
+  path: string,
+  { body, sessionId }: { body?: unknown; sessionId?: string }
+): Promise<Response | { ok: false; status: number; error: string }> {
+  const extra: Record<string, string> = {};
+  if (body !== undefined) extra["content-type"] = "application/json";
+  if (sessionId) extra["x-session-id"] = sessionId;
+  try {
+    return await fetch(ownerAccountUrl(path), {
+      method,
+      headers: headers(extra),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 503, error: "The API server isn't reachable." };
+  }
+}
+
 /** Ends the Web Session, so its id no longer works anywhere. */
 export async function endSession(sessionId: string): Promise<void> {
   await fetch(ownerAccountUrl("/sessions/current"), {
@@ -142,10 +184,16 @@ export function refuseCrossSite(request: NextRequest): NextResponse | null {
 
 /** A 415 unless the body is declared JSON: an HTML form can't send that to another origin
  * without a CORS preflight, which the web app never grants. Else null. */
-export function refuseNonJson(request: NextRequest): NextResponse | null {
+export function refuseNonJson(request: NextRequest, what = "the username and password"): NextResponse | null {
   const type = request.headers.get("content-type") ?? "";
   if (type.split(";")[0].trim().toLowerCase() === "application/json") return null;
-  return NextResponse.json({ error: "Send the username and password as JSON." }, { status: 415 });
+  return NextResponse.json({ error: `Send ${what} as JSON.` }, { status: 415 });
+}
+
+/** The JSON body's `response`: a passkey's answer from @simplewebauthn/browser (#18). */
+export async function passkeyResponseFrom(request: NextRequest): Promise<unknown> {
+  const body = (await request.json().catch(() => null)) as { response?: unknown } | null;
+  return body?.response ?? null;
 }
 
 /** The JSON body's username and password, or nulls when the body isn't JSON. */

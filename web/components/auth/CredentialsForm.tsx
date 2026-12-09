@@ -4,22 +4,34 @@ import { useState, type ReactNode } from "react";
 import { newAccountProblem, submitCredentials } from "../../lib/accountForm";
 import { safeNextPath } from "../../lib/pageGate";
 
+/** Opens the page the user was going to before signing in (`?next=`), or the workspace. */
+export function goToNextPage() {
+  window.location.assign(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+}
+
 /**
  * The username-and-password form (#17): the sign-in page's, or with `createAccount` the Setup
  * Wizard's first step, which asks for the password twice. On success the server has set the
- * session cookie, so this loads the page the user was going to (or the workspace) in full.
- * A passkey (#18) will sit beside it on the sign-in page.
+ * session cookie, so this loads the page the user was going to (or the workspace) in full, or
+ * calls `onSignedIn` instead. On the sign-in page it is the fallback to a passkey (#18):
+ * `notice` says why no passkey is offered, and `footer` holds the way back to one.
  */
 export default function CredentialsForm({
   title,
   intro,
   submitLabel,
   createAccount = false,
+  notice,
+  footer,
+  onSignedIn,
 }: {
   title: string;
   intro: ReactNode;
   submitLabel: string;
   createAccount?: boolean;
+  notice?: ReactNode;
+  footer?: ReactNode;
+  onSignedIn?: () => void;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -38,7 +50,8 @@ export default function CredentialsForm({
       setError(refused);
       return;
     }
-    window.location.assign(safeNextPath(new URLSearchParams(window.location.search).get("next")));
+    if (onSignedIn) onSignedIn();
+    else goToNextPage();
   }
 
   return (
@@ -55,6 +68,11 @@ export default function CredentialsForm({
         </div>
         <div className="p-4 flex flex-col gap-3">
           <div className="dim">{intro}</div>
+          {notice && (
+            <div className="dim" role="status">
+              {notice}
+            </div>
+          )}
           <label className="flex flex-col gap-1">
             Username
             <input
@@ -96,7 +114,8 @@ export default function CredentialsForm({
             </div>
           )}
         </div>
-        <div className="flex justify-end px-3 py-2 border-t border-[var(--border)]">
+        <div className="flex justify-end items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
+          {footer && <div className="mr-auto">{footer}</div>}
           <button type="submit" className="term-btn amber" disabled={busy}>
             {busy ? "…" : submitLabel}
           </button>

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openOwnerAccountStore, type OwnerAccountStore } from "../ownerAccount.js";
+import { openPasskeys, relyingPartyFor, type Passkeys } from "../passkeys.js";
+import { createSoftAuthenticator, type SoftAuthenticator } from "../passkeys.testSupport.js";
 import { createSignInThrottle } from "../signInThrottle.js";
 
 // The Owner Account HTTP API (#17), over real HTTP with the real requireApiKey. Only the web
@@ -19,7 +21,9 @@ let tmpDir: string;
 let mountOwnerAccountRoutes: (typeof import("./ownerAccount.js"))["mountOwnerAccountRoutes"];
 let sqlite: Database.Database;
 let store: OwnerAccountStore;
+let passkeys: Passkeys;
 let app: express.Express;
+const RELYING_PARTY = { id: "eldorado.tail1234.ts.net", origin: "https://eldorado.tail1234.ts.net" };
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-owner-account-test-"));
@@ -36,9 +40,10 @@ afterAll(() => {
 beforeEach(() => {
   sqlite = new Database(":memory:");
   store = openOwnerAccountStore(sqlite, { scryptCost: 1024 });
+  passkeys = openPasskeys(sqlite, { relyingParty: relyingPartyFor(RELYING_PARTY.origin) });
   app = express();
   app.use(express.json());
-  mountOwnerAccountRoutes(app, { store, throttle: createSignInThrottle({ maxFailures: 3 }) });
+  mountOwnerAccountRoutes(app, { store, throttle: createSignInThrottle({ maxFailures: 3 }), passkeys });
 });
 
 afterEach(() => sqlite.close());
@@ -178,5 +183,115 @@ describe("Web Sessions", () => {
     const res = await call("DELETE", "/api/owner-account/sessions/current", { headers: { "x-session-id": session.id } });
     expect(res.status).toBe(204);
     expect((await checkSession(session.id)).status).toBe(401);
+  });
+});
+
+describe("passkeys (#18)", () => {
+  const { origin, id: rpId } = RELYING_PARTY;
+  let sessionId: string;
+
+  beforeEach(async () => {
+    sessionId = (await createAccount()).body.session.id;
+  });
+
+  const signedIn = (id = sessionId) => ({ "x-session-id": id });
+  const registrationOptions = (headers: Record<string, string> = signedIn()) =>
+    call("POST", "/api/owner-account/passkeys/options", { body: {}, headers });
+  const signInOptions = () => call("POST", "/api/owner-account/sessions/passkey/options", { body: {} });
+
+  async function registerPasskey(authenticator = createSoftAuthenticator()) {
+    const options = await registrationOptions();
+    expect(options.status).toBe(200);
+    const res = await call("POST", "/api/owner-account/passkeys", {
+      body: { response: authenticator.register({ challenge: options.body.challenge, origin, rpId }) },
+      headers: signedIn(),
+    });
+    expect(res.status).toBe(201);
+    return authenticator;
+  }
+
+  async function passkeySignIn(authenticator: SoftAuthenticator, signedOrigin = origin) {
+    const options = await signInOptions();
+    expect(options.status).toBe(200);
+    return call("POST", "/api/owner-account/sessions/passkey", {
+      body: { response: authenticator.signIn({ challenge: options.body.challenge, origin: signedOrigin, rpId }) },
+    });
+  }
+
+  it("reports whether passkeys can work at the web origin, and whether one is registered", async () => {
+    expect((await call("GET", "/api/owner-account/passkeys")).body).toEqual({ available: true, origin, registered: false });
+    await registerPasskey();
+    expect((await call("GET", "/api/owner-account/passkeys")).body).toEqual({ available: true, origin, registered: true });
+  });
+
+  it("registers a passkey only for a signed-in session", async () => {
+    expect((await registrationOptions({})).status).toBe(401);
+    expect((await registrationOptions(signedIn("nope"))).status).toBe(401);
+    const options = await registrationOptions();
+    const response = createSoftAuthenticator().register({ challenge: options.body.challenge, origin, rpId });
+    expect((await call("POST", "/api/owner-account/passkeys", { body: { response } })).status).toBe(401);
+    expect(passkeys.status().registered).toBe(false);
+  });
+
+  it("names the Owner Account in the registration options", async () => {
+    const options = await registrationOptions();
+    expect(options.body.user.name).toBe("aaron");
+    expect(options.body.rp.id).toBe(rpId);
+  });
+
+  it("signs in with a registered passkey, opening the same kind of Web Session as a password", async () => {
+    const authenticator = await registerPasskey();
+    const res = await passkeySignIn(authenticator);
+    expect(res.status).toBe(201);
+    expect(res.body.session).toEqual({ id: expect.any(String), expiresAt: expect.any(String) });
+    expect((await checkSession(res.body.session.id)).status).toBe(200);
+  });
+
+  it("refuses a registration made for another origin", async () => {
+    const options = await registrationOptions();
+    const response = createSoftAuthenticator().register({
+      challenge: options.body.challenge,
+      origin: "https://evil.example",
+      rpId,
+    });
+    const res = await call("POST", "/api/owner-account/passkeys", { body: { response }, headers: signedIn() });
+    expect(res.status).toBe(400);
+    expect(passkeys.status().registered).toBe(false);
+  });
+
+  it("refuses a sign-in made for another origin", async () => {
+    const res = await passkeySignIn(await registerPasskey(), "https://evil.example");
+    expect(res.status).toBe(401);
+    expect(res.body.session).toBeUndefined();
+  });
+
+  it("refuses a replayed sign-in", async () => {
+    const authenticator = await registerPasskey();
+    const options = await signInOptions();
+    const response = authenticator.signIn({ challenge: options.body.challenge, origin, rpId });
+    expect((await call("POST", "/api/owner-account/sessions/passkey", { body: { response } })).status).toBe(201);
+    expect((await call("POST", "/api/owner-account/sessions/passkey", { body: { response } })).status).toBe(401);
+  });
+
+  it("isn't held back by the password sign-in limit", async () => {
+    const authenticator = await registerPasskey();
+    for (let i = 0; i < 3; i++) await signIn("aaron", "wrong password");
+    expect((await signIn("aaron", "correct horse battery")).status).toBe(429);
+    expect((await passkeySignIn(authenticator)).status).toBe(201);
+  });
+
+  it("answers 409 for options when the web origin can't use passkeys", async () => {
+    app = express();
+    app.use(express.json());
+    mountOwnerAccountRoutes(app, {
+      store,
+      throttle: createSignInThrottle(),
+      passkeys: openPasskeys(sqlite, { relyingParty: relyingPartyFor("http://192.168.1.20:3000") }),
+    });
+    const status = await call("GET", "/api/owner-account/passkeys");
+    expect(status.body).toMatchObject({ available: false, registered: false });
+    expect(status.body.reason).toMatch(/IP address/);
+    expect((await signInOptions()).status).toBe(409);
+    expect((await registrationOptions()).status).toBe(409);
   });
 });

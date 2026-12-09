@@ -13,6 +13,7 @@ import { mountMarkerRoutes } from "./routes/markers.js";
 import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountOwnerAccountRoutes } from "./routes/ownerAccount.js";
 import { openOwnerAccountStore } from "./ownerAccount.js";
+import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
 import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
@@ -118,7 +119,13 @@ app.use(express.json());
 // session for every page and proxied call, all from its one address, so counting those checks
 // there would halve the owner's budget and let a password guesser drain it. Failed sign-ins
 // have their own per-account limit (signInThrottle.ts).
-mountOwnerAccountRoutes(app, { store: openOwnerAccountStore(db), throttle: createSignInThrottle() });
+// Passkeys (#18) are tied to the configured web origin: its host name is the relying party ID
+// and the origin itself the only one a passkey answer may come from.
+mountOwnerAccountRoutes(app, {
+  store: openOwnerAccountStore(db),
+  throttle: createSignInThrottle(),
+  passkeys: openPasskeys(db, { relyingParty: relyingPartyFor(webOrigin()) }),
+});
 
 // No API key here by design (market.ts routes proxy free, keyless public data),
 // but still bounded per-IP: unlike /api/ai and /api/portfolios, an unauthenticated
