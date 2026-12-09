@@ -287,6 +287,13 @@ describe("classifying a refusal (#22): by HTTP status and error.code, never by m
       expect(err.message).not.toContain("Invalid credentials");
     });
 
+    it("nor a code that echoes a credential", async () => {
+      const err = await tokenFailure(json(400, { error: "test-refresh" }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.code).toBeUndefined();
+      expect(`${err.message} ${err.stack}`).not.toContain("test-refresh");
+    });
+
     it("a bare HTML 401 is the User-Agent turned away", async () => {
       const err = await tokenFailure(HTML_401);
       expect(err.reason).toBe("user-agent");
@@ -308,6 +315,13 @@ describe("classifying a refusal (#22): by HTTP status and error.code, never by m
       expect(err.reason).toBe("bad-credentials");
       expect(err.message).toContain("token_invalid");
       expect(err.message).toContain("Token has expired");
+    });
+
+    it("invalid_credentials on any call says the credentials may belong to the other environment", async () => {
+      const { err } = await getFailure(json(403, { error: { code: "invalid_credentials", message: "Invalid credentials" } }));
+      expect(err.reason).toBe("bad-credentials");
+      expect(err.message).toContain("Invalid credentials");
+      expect(err.message).toContain("may belong to the other environment");
     });
 
     it("a 400: a bad parameter, not retried", async () => {

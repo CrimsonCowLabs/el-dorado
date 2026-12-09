@@ -45,11 +45,9 @@ async function checkOne(api, quotes) {
   ]);
   const failures = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
   // The most telling reason first: "no customer record" over a 404 or a bare HTTP status.
-  /** @param {string} reason */
-  const failedWith = (reason) => failures.find((e) => e instanceof TastytradeError && e.reason === reason);
-  if (failures.length > 0) {
-    throw failedWith("no-customer") ?? failures.find((e) => e instanceof TastytradeError && e.reason !== "failed") ?? failures[0];
-  }
+  /** @param {(reason: string) => boolean} test */
+  const failedWith = (test) => failures.find((e) => e instanceof TastytradeError && test(e.reason));
+  if (failures.length > 0) throw failedWith((r) => r === "no-customer") ?? failedWith((r) => r !== "failed") ?? failures[0];
   const [, list, token] = settled.map((r) => (r.status === "fulfilled" ? r.value : undefined));
   const n = Array.isArray(list?.items) ? list.items.length : 0;
   if (!token) return `connected, ${accounts(n)}.`;

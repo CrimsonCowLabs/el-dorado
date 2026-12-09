@@ -106,13 +106,13 @@ export class TastytradeError extends Error {
 function refusalText(error) {
   if (typeof error !== "object" || error === null) return "";
   const parts = [error.message, ...(Array.isArray(error.errors) ? error.errors.map((/** @type {any} */ e) => e?.message) : [])];
-  return parts.filter((m) => typeof m === "string" && m.trim() !== "").map((m) => m.trim().replace(/\.$/, "")).join(": ");
+  return parts.map(sentence).filter((m) => m !== "").join(": ");
 }
 
-/** What an error code looks like; anything else in its place isn't shown. */
+/** What an error code looks like; anything else in its place (a sentence, markup) isn't shown. */
 const CODE = /^[\w.:-]{1,100}$/;
 
-/** @param {unknown} text */
+/** A piece of tastytrade's text, trimmed and without its final full stop. @param {unknown} text */
 function sentence(text) {
   return typeof text === "string" ? text.trim().replace(/\.$/, "") : "";
 }
@@ -168,10 +168,13 @@ const OTHER_ENVIRONMENT = "These credentials may belong to the other environment
  */
 function failure(status, text, onTokenCall, secrets = []) {
   const body = parseBody(text);
-  const { code, message } = refusal(body);
-  const details = { status, code };
+  const refused = refusal(body);
   // Real secrets and tokens are long; a short string would cut ordinary words apart.
-  const said = onTokenCall ? "" : secrets.reduce((m, secret) => (secret.length >= 8 ? m.split(secret).join("…") : m), message);
+  const long = secrets.filter((secret) => secret.length >= 8);
+  // A "code" holding a secret (OAuth2's `error` echoing one, say) isn't shown at all.
+  const code = refused.code && !long.some((secret) => refused.code?.includes(secret)) ? refused.code : undefined;
+  const details = { status, code };
+  const shown = onTokenCall ? "" : long.reduce((m, secret) => m.split(secret).join("…"), refused.message);
   /**
    * The text: what happened, then tastytrade's status, code and message, then a hint.
    * @param {TastytradeFailureReason} reason
@@ -179,7 +182,7 @@ function failure(status, text, onTokenCall, secrets = []) {
    * @param {string} [hint]
    */
   const fail = (reason, what, hint = "") =>
-    new TastytradeError(reason, `${what} (HTTP ${status}${code ? `, ${code}` : ""})${said ? `: ${said}` : ""}.${hint ? ` ${hint}` : ""}`, details);
+    new TastytradeError(reason, `${what} (HTTP ${status}${code ? `, ${code}` : ""})${shown ? `: ${shown}` : ""}.${hint ? ` ${hint}` : ""}`, details);
 
   if (code === NO_CUSTOMER) {
     return fail("no-customer", "This tastytrade login has no customer record", "Finish opening a tastytrade account, then try again.");
@@ -271,7 +274,7 @@ export function createTastytradeApi({
       throw new TastytradeError("unreachable", `Couldn't reach tastytrade (${err instanceof Error ? err.message : String(err)}).`);
     }
     if (!response.ok) {
-      // tastytrade's message is shown, so cut out anything secret it might repeat.
+      // tastytrade's code and message are shown, so cut out anything secret they might repeat.
       const { clientSecret = "", refreshToken = "" } = credentials();
       const secrets = [init.headers?.Authorization?.replace(/^Bearer /, "") ?? "", clientSecret, refreshToken];
       const error = failure(response.status, text, onTokenCall, secrets);
