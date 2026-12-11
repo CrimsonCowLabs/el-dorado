@@ -5,7 +5,7 @@ import { FAKE_TIMERS, fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, t
 
 /** A stand-in for the core's ServerPluginApi: Settings from a map, registrations captured. */
 function fakeApi(values = {}) {
-  const registered = { settings: [], source: undefined, check: undefined };
+  const registered = { settings: [], source: undefined, check: undefined, reports: [] };
   const api = {
     pluginId: "tastytrade",
     routePrefix: "/api/plugins/tastytrade",
@@ -19,6 +19,7 @@ function fakeApi(values = {}) {
     registerAiTool: () => {},
     registerRouter: () => {},
     registerBroker: (broker) => (registered.broker = broker),
+    reportConnectionStatus: (status) => registered.reports.push(status),
   };
   return { api, registered };
 }
@@ -358,5 +359,171 @@ describe("the environments line (#28): which tastytrade hosts the plugin talks t
       expect(logged).toHaveLength(2);
       for (const credential of CREDENTIALS) expect(logged.join("\n")).not.toContain(credential);
     }
+  });
+});
+
+describe("the connection report (#34): the Plugins page shows a locked environment without Check", () => {
+  const SANDBOX = { sandbox_client_secret: "sb-secret", sandbox_refresh_token: "sb-refresh" };
+  const BOTH = { ...PRODUCTION, ...SANDBOX };
+  const SECRETS = ["prod-secret", "prod-refresh", "sb-secret", "sb-refresh", "prod-access", "sb-access"];
+  const INVALID = json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } });
+  const PERSON = "Nothing is sent to tastytrade until the credentials change or Check is pressed on the Plugins page.";
+  const isProduction = (call) => new URL(call.url).host === "api.tastyworks.com";
+
+  /** Starts the plugin with `routes` and `values`; every report it makes is in `reports`. */
+  function start(routes, values = { ...BOTH }) {
+    const fetch = fakeFetch(routes);
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const { api, registered } = fakeApi(values);
+    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+    return { fetch, sockets, values, reports: registered.reports, broker: registered.broker, source: registered.source, check: registered.check };
+  }
+
+  /** Waits for a promise expected to reject, moving the fake clock along meanwhile. */
+  async function failed(promise) {
+    const caught = promise.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(5_000);
+    return caught;
+  }
+
+  /** No report holds a secret or token. */
+  function expectNoSecrets(reports) {
+    const text = JSON.stringify(reports);
+    for (const secret of SECRETS) expect(text).not.toContain(secret);
+  }
+
+  it("reports a failed token request as failed, with the text callers get", async () => {
+    const { broker, reports } = start({ "POST /oauth/token": () => json(401, { error: "invalid_grant", error_description: "sb-refresh is bad" }) });
+    const err = await failed(broker.accounts());
+    // What every later caller gets: the failure, and that nothing is sent until the person acts.
+    expect(reports).toEqual([{ ok: false, message: `Sandbox: ${err.message} ${PERSON}` }]);
+    const later = await failed(broker.accounts());
+    expect(reports[0].message).toBe(`Sandbox: ${later.message}`);
+    expect(reports).toHaveLength(1);
+    expectNoSecrets(reports);
+  });
+
+  it("reports invalid_credentials on a call other than the token's as failed", async () => {
+    const { broker, reports } = start({
+      "POST /oauth/token": () => tokenResponse("sb-access"),
+      "GET /customers/me/accounts": () => INVALID,
+    });
+    await failed(broker.accounts());
+    expect(reports).toHaveLength(1);
+    expect(reports[0].ok).toBe(false);
+    expect(reports[0].message).toMatch(/^Sandbox: tastytrade rejected the client secret or refresh token \(HTTP 401, invalid_credentials\): Invalid credentials\./);
+    expect(reports[0].message).toContain("may belong to the other environment");
+    expect(reports[0].message).toContain(PERSON);
+    expectNoSecrets(reports);
+  });
+
+  it("reports a network failure with when El Dorado tries again, then ok once its automatic check succeeds", async () => {
+    let up = false;
+    const { broker, reports } = start({
+      "POST /oauth/token": () => {
+        if (!up) throw new TypeError("fetch failed");
+        return tokenResponse("sb-access");
+      },
+      "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+    });
+    await failed(broker.accounts());
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ ok: false });
+    expect(reports[0].message).toMatch(/^Sandbox: Couldn't reach tastytrade \(fetch failed\)\. El Dorado will try again by itself in about \d+ seconds, or at once/);
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(reports).toHaveLength(2);
+    expect(reports[1].ok).toBe(true);
+    // Unlocked: the next call is answered with no further report.
+    expect(await broker.accounts()).toEqual([]);
+    expect(reports).toHaveLength(2);
+    expectNoSecrets(reports);
+  });
+
+  it("reports production locked while the Order Environment is the sandbox, naming production", async () => {
+    const { source, broker, reports } = start({
+      "POST /oauth/token": (call) => (isProduction(call) ? json(400, { error: "invalid_grant" }) : tokenResponse("sb-access")),
+      "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+    });
+    await failed(source.quotes(["AAPL"]));
+    expect(reports).toHaveLength(1);
+    expect(reports[0].ok).toBe(false);
+    expect(reports[0].message).toMatch(/^Production: tastytrade rejected the client secret or refresh token \(HTTP 400, invalid_grant\)\./);
+    expect(reports[0].message).not.toContain("Sandbox");
+    // The sandbox working says nothing new.
+    expect(await broker.accounts()).toEqual([]);
+    expect(reports).toHaveLength(1);
+    expectNoSecrets(reports);
+  });
+
+  it("reports ok after a credentials change and a successful call, but not before the call", async () => {
+    const { broker, values, reports } = start({
+      "POST /oauth/token": (call) => (call.body.refresh_token === "sb-refresh" ? json(401, { error: "invalid_grant" }) : tokenResponse("sb-access")),
+      "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+    });
+    await failed(broker.accounts());
+    expect(reports.map((r) => r.ok)).toEqual([false]);
+
+    values.sandbox_refresh_token = "sb-refresh-2";
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reports).toHaveLength(1);
+    expect(await broker.accounts()).toEqual([]);
+    expect(reports).toHaveLength(2);
+    expect(reports[1].ok).toBe(true);
+  });
+
+  it("keeps reporting the other environment while it is still locked", async () => {
+    const { source, broker, values, reports } = start({
+      "POST /oauth/token": (call) => (["prod-refresh", "sb-refresh"].includes(call.body.refresh_token) ? json(401, { error: "invalid_grant" }) : tokenResponse("access")),
+      "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+    });
+    await failed(source.quotes(["AAPL"]));
+    await failed(broker.accounts());
+    expect(reports).toHaveLength(2);
+    expect(reports[1].ok).toBe(false);
+    expect(reports[1].message).toMatch(/^Production: .* Sandbox: /);
+
+    values.sandbox_refresh_token = "sb-refresh-2";
+    expect(await broker.accounts()).toEqual([]);
+    expect(reports).toHaveLength(3);
+    expect(reports[2].ok).toBe(false);
+    expect(reports[2].message).toMatch(/^Production: tastytrade rejected/);
+    expect(reports[2].message).not.toContain("Sandbox");
+    expectNoSecrets(reports);
+  });
+
+  it("leaves Check's own answer in place, then reports the next lock again", async () => {
+    let refuse = true;
+    const { broker, check, reports } = start(
+      {
+        "POST /oauth/token": () => (refuse ? json(401, { error: "invalid_grant" }) : tokenResponse("sb-access")),
+        "GET /customers/me": () => json(200, { data: {} }),
+        "GET /customers/me/accounts": () => json(200, { data: { items: [] } }),
+      },
+      { ...SANDBOX }
+    );
+    await failed(broker.accounts());
+    expect(reports.map((r) => r.ok)).toEqual([false]);
+
+    // Check lifts the lock and answers ok itself: a report made meanwhile would replace that answer.
+    refuse = false;
+    expect(await check()).toMatchObject({ ok: true, message: expect.stringContaining("Sandbox: connected, 0 accounts.") });
+    expect(reports).toHaveLength(1);
+    // A failing Check (once that token is old) is its own answer too.
+    refuse = true;
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect((await check()).ok).toBe(false);
+    expect(reports).toHaveLength(1);
+    // Locked by that Check: unlocking it after the credentials work again reports ok.
+    refuse = false;
+    expect((await check()).ok).toBe(true);
+    expect(reports).toHaveLength(1);
+    // And a lock after that is reported as before.
+    refuse = true;
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    await failed(broker.accounts());
+    expect(reports).toHaveLength(2);
+    expect(reports[1].ok).toBe(false);
   });
 });

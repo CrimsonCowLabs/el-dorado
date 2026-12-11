@@ -109,6 +109,8 @@ export class TastytradeError extends Error {
  * @property {() => void} clearTokenLock Lets the next call ask for a token again after a failed
  *   token call (or `invalid_credentials` on any call, #30) locked the client, and cancels any
  *   automatic check scheduled (#29): what the connection check does first.
+ * @property {() => string | null} lockMessage While the token lock holds, the text every caller
+ *   gets (what failed, and when El Dorado tries again or that the person must act); otherwise null.
  */
 
 /** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
@@ -259,6 +261,11 @@ function failure(status, text, onTokenCall, secrets = []) {
  * client; one that meets another network failure waits longer; one tastytrade answers with a
  * failure leaves the lock as an HTTP failure's, with no more checks.
  *
+ * `onLockChange` is told whenever the lock is taken, and when it is lifted: by a token call
+ * that succeeds (an automatic check, or the first call after the credentials changed) or by
+ * `clearTokenLock`. Credentials changing alone lifts the lock without telling it, since the
+ * new ones haven't been tried yet; their first token call tells it either way (#34).
+ *
  * @param {{
  *   environment: TastytradeEnvironment;
  *   credentials: () => TastytradeCredentials;
@@ -266,8 +273,11 @@ function failure(status, text, onTokenCall, secrets = []) {
  *   monotonicNow?: () => number;
  *   timeoutMs?: number;
  *   random?: () => number;
+ *   onLockChange?: () => void;
  * }} options `monotonicNow` is a clock in milliseconds that never jumps, `performance.now` by default.
  *   `random` gives the backoff's jitter, a number from 0 up to 1, `Math.random` by default.
+ *   `onLockChange` is called with no arguments when the token lock changes (see above); read
+ *   `lockMessage` for what it is now.
  * @returns {TastytradeApi}
  */
 export function createTastytradeApi({
@@ -277,6 +287,7 @@ export function createTastytradeApi({
   monotonicNow = () => performance.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
   random = Math.random,
+  onLockChange = () => {},
 }) {
   const baseUrl = BASE_URLS[environment];
   /** @type {{ token: string; arrivedAt: number; key: string } | null} */
@@ -293,6 +304,8 @@ export function createTastytradeApi({
    * @type {TokenLock | null}
    */
   let locked = null;
+  /** The lock `onLockChange` was last told about, so a lift it never heard of isn't told. @type {TokenLock | null} */
+  let toldLock = null;
   /** Failures that were a refused access token: a 401 with a JSON body. @type {WeakSet<TastytradeError>} */
   const tokenRefusals = new WeakSet();
 
@@ -363,6 +376,13 @@ export function createTastytradeApi({
     return Math.round(nominal * (1 - JITTER + 2 * JITTER * random()));
   }
 
+  /** Tells `onLockChange` if the lock isn't the one it was last told about. */
+  function tellLockChange() {
+    if (locked === toldLock) return;
+    toldLock = locked;
+    onLockChange();
+  }
+
   /** Lifts the token lock, and cancels any automatic check it had scheduled. */
   function unlock() {
     if (locked?.recheck?.timer !== undefined) clearTimeout(locked.recheck.timer);
@@ -400,6 +420,12 @@ export function createTastytradeApi({
     locked = current;
     recheck.timer = setTimeout(() => runRecheck(current), wait);
     recheck.timer.unref?.();
+  }
+
+  /** `lock`, then telling `onLockChange`. @param {string} key @param {TastytradeError} error @param {number} attempt */
+  function lockAndTell(key, error, attempt) {
+    lock(key, error, attempt);
+    tellLockChange();
   }
 
   /**
@@ -453,7 +479,7 @@ export function createTastytradeApi({
       const error = err instanceof TastytradeError ? err : new TastytradeError("failed", "tastytrade's token answer couldn't be read.");
       // A call with credentials since changed locks nothing: a lock on the new ones (a failed
       // login among them) mustn't be replaced by one a caller would lift at once.
-      if (credentialsNow()?.key === creds.key && !heldForThePerson(creds.key)) lock(creds.key, error, recheckAttempt);
+      if (credentialsNow()?.key === creds.key && !heldForThePerson(creds.key)) lockAndTell(creds.key, error, recheckAttempt);
       throw error;
     }
     // A Check shared this call, or it was the automatic one: either way the lock is over. (Not a
@@ -463,7 +489,22 @@ export function createTastytradeApi({
     if (heldForThePerson(creds.key)) return body.access_token;
     if (locked?.key === creds.key) unlock();
     cached = { token: body.access_token, arrivedAt: monotonicNow(), key: creds.key };
+    // Also a lock lifted unannounced when the credentials changed: these new ones work.
+    if (!locked) tellLockChange();
     return body.access_token;
+  }
+
+  /**
+   * What a caller gets while `current` holds: the failure, then what happens next.
+   * @param {TokenLock} current
+   */
+  function lockText({ error, recheck }) {
+    const next = !recheck
+      ? "Nothing is sent to tastytrade until the credentials change or Check is pressed on the Plugins page."
+      : recheck.dueAt === undefined
+        ? "El Dorado is trying again by itself now."
+        : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed on the Plugins page.`;
+    return `${error.message} ${next}`;
   }
 
   /** A valid access token, and the key of the credentials it was asked for with. */
@@ -476,14 +517,8 @@ export function createTastytradeApi({
     const creds = currentCredentials();
     if (locked && locked.key !== creds.key) unlock();
     if (locked) {
-      const { error, recheck } = locked;
-      const { reason, message, status, code } = error;
-      const next = !recheck
-        ? "Nothing is sent to tastytrade until the credentials change or Check is pressed on the Plugins page."
-        : recheck.dueAt === undefined
-          ? "El Dorado is trying again by itself now."
-          : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed on the Plugins page.`;
-      throw new TastytradeError(reason, `${message} ${next}`, { status, code });
+      const { reason, status, code } = locked.error;
+      throw new TastytradeError(reason, lockText(locked), { status, code });
     }
     if (cached && cached.key === creds.key && monotonicNow() - cached.arrivedAt < TOKEN_MAX_AGE_MS) return cached.token;
     if (refreshing && refreshing.key === creds.key) return refreshing.promise;
@@ -531,7 +566,7 @@ export function createTastytradeApi({
           if (cached?.token === token) cached = null;
           // Credentials changed since are a new try: they aren't locked by the old ones' answer.
           // (No network failure, so `lock` schedules no check and the attempt number is unused.)
-          if (credentialsNow()?.key === key) lock(key, err, 1);
+          if (credentialsNow()?.key === key) lockAndTell(key, err, 1);
           throw err;
         }
         if (err instanceof TastytradeError && tokenRefusals.has(err)) {
@@ -561,6 +596,10 @@ export function createTastytradeApi({
     },
     send: async (method, path, options) => (await authed(method, path, options)).data,
     accessToken,
-    clearTokenLock: unlock,
+    clearTokenLock: () => {
+      unlock();
+      tellLockChange();
+    },
+    lockMessage: () => (locked ? lockText(locked) : null),
   };
 }

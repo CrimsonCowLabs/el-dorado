@@ -7,7 +7,10 @@
 //   - four secret Plugin Settings: the OAuth client secret and refresh token of the user's own
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
 //     tokens minted from them, stay on the API server.
-//   - a connection check (Plugin API 1.2.0, #204), shown on the Plugins page.
+//   - a connection check (Plugin API 1.2.0, #204), shown on the Plugins page. Between Checks,
+//     the plugin reports its connection itself (Plugin API 2.2.0, #34) whenever either
+//     environment's token lock is taken or lifted, so the page never says "connected" while
+//     orders, account data, quotes or Price Bars are locked out.
 //   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
 //     session from production, because the sandbox has no usable market data: quotes from
 //     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, #205)
@@ -67,6 +70,23 @@ function environmentsLine(orders, quotes) {
   return `[tastytrade] Orders and account data: ${host(orders)}. Quotes and Price Bars: ${host(quotes)}.`;
 }
 
+/**
+ * The connection report for the environments' token locks (#34): failed, naming each locked
+ * environment with the text its callers get, or ok once none is locked. Lock texts never hold a
+ * secret or token (tastytradeApi.js cuts them out).
+ *
+ * @param {Array<{ label: string; api: import("./tastytradeApi.js").TastytradeApi }>} environments
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").PluginConnectionCheckResult}
+ */
+export function lockReport(environments) {
+  const locked = environments.flatMap(({ label, api }) => {
+    const message = api.lockMessage();
+    return message ? [`${label}: ${message}`] : [];
+  });
+  if (locked.length > 0) return { ok: false, message: locked.join(" ") };
+  return { ok: true, message: "tastytrade answered again: no environment is locked any more." };
+}
+
 /** Stands in for a missing global WebSocket (Node before 22), failing each connect with a reason. */
 class NoWebSocket {
   constructor() {
@@ -113,6 +133,21 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
       });
     }
 
+    // Reports the token locks to the Plugins page whenever one is taken or lifted (#34), except
+    // while a Check runs: the Check's own answer says the same, and a report made meanwhile
+    // would replace it. A core older than Plugin API 2.2.0 has no reportConnectionStatus: the
+    // plugin still loads there, and its locks show only in Broker errors and the Check.
+    let checksRunning = 0;
+    const reportLocks = () => {
+      if (checksRunning > 0) return;
+      api.reportConnectionStatus?.(
+        lockReport([
+          { label: "Production", api: production },
+          { label: "Sandbox", api: sandbox },
+        ])
+      );
+    };
+
     /** @param {TastytradeEnvironment} environment */
     const restApi = (environment) =>
       createTastytradeApi({
@@ -122,12 +157,20 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
           clientSecret: api.getSetting(`${environment}_client_secret`),
           refreshToken: api.getSetting(`${environment}_refresh_token`),
         }),
+        onLockChange: reportLocks,
       });
     const production = restApi("production");
     const sandbox = restApi("sandbox");
     const apis = { production, sandbox };
 
-    api.registerConnectionCheck(() => checkConnection({ production, sandbox }));
+    api.registerConnectionCheck(async () => {
+      checksRunning++;
+      try {
+        return await checkConnection({ production, sandbox });
+      } finally {
+        checksRunning--;
+      }
+    });
 
     // Which hosts the plugin talks to, logged at start and again when the Order Environment
     // changes (#28), so the server log always says whether orders go to the sandbox or real money.
