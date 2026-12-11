@@ -89,9 +89,9 @@ export function pluginCheckPath(id: string): string {
 
 /** Whether any listed Plugin shows a status or a connection, which the Plugins page then keeps
  * fresh: both change without anyone pressing Check (#180), a connection when its Plugin
- * reports it by itself (Plugin API 2.2.0, #33). */
-export function hasPluginStatus(plugins: PluginView[]): boolean {
-  return plugins.some((p) => p.status !== undefined || p.connection !== undefined);
+ * reports it by itself (Plugin API 2.2.0, #33), which only a switched-on Plugin can. */
+export function pluginsNeedRefresh(plugins: PluginView[]): boolean {
+  return plugins.some((p) => p.status !== undefined || (p.enabled && p.connection !== undefined));
 }
 
 export type PluginsResponse = { plugins: PluginView[] };

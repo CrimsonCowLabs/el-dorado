@@ -20,7 +20,7 @@ import {
 } from "../../lib/marketDataSourceOrder";
 import {
   buildPluginsUpdate,
-  hasPluginStatus,
+  pluginsNeedRefresh,
   pluginCheckPath,
   PLUGIN_SETTINGS_QUERY_KEY,
   PLUGINS_PATH,
@@ -77,7 +77,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     // A paid Plugin's status changes as its widgets' proxied calls come back (#180), and a
     // Plugin may report its connection by itself (#33), so while either is listed, the list is
     // refreshed every few seconds.
-    refetchInterval: (query) => (query.state.data && hasPluginStatus(query.state.data.plugins) ? 5000 : false),
+    refetchInterval: (query) => (query.state.data && pluginsNeedRefresh(query.state.data.plugins) ? 5000 : false),
   });
   const marketData = useQuery({
     queryKey: MARKET_DATA_SOURCES_QUERY_KEY,

@@ -573,6 +573,16 @@ describe("a reported connection status (Plugin API 2.2.0, #33)", () => {
     expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "checked fine" });
   });
 
+  it("wins over the answer of a Check that was already running when it was made, being newer", async () => {
+    const { api } = await loadKeeping();
+    let answer!: (r: { ok: true; message: string }) => void;
+    const running = runConnectionCheck("a", () => new Promise((r) => (answer = r)));
+    api.reportConnectionStatus({ ok: false, message: "Locked meanwhile." });
+    answer({ ok: true, message: "checked fine" });
+    expect(await running).toMatchObject({ state: "failed", message: "Locked meanwhile." });
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "failed", message: "Locked meanwhile." });
+  });
+
   it("is ignored while the plugin is switched off", async () => {
     const { api } = await loadKeeping(undefined, false);
     api.reportConnectionStatus({ ok: false, message: "Locked." });

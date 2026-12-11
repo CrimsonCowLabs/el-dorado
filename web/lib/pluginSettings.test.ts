@@ -3,7 +3,7 @@ import {
   buildPluginsUpdate,
   describePluginSource,
   disabledPluginIds,
-  hasPluginStatus,
+  pluginsNeedRefresh,
   isPluginOnInForm,
   isTradeGrantedInForm,
   pluginCheckPath,
@@ -129,12 +129,14 @@ describe("a paid plugin's status (#180)", () => {
   });
 
   it("is kept fresh only while some plugin has one", () => {
-    expect(hasPluginStatus([plugin("a", true)])).toBe(false);
-    expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), status: "not-checked" }])).toBe(true);
+    expect(pluginsNeedRefresh([plugin("a", true)])).toBe(false);
+    expect(pluginsNeedRefresh([plugin("a", true), { ...plugin("b", true), status: "not-checked" }])).toBe(true);
   });
 
   it("is kept fresh too while some plugin shows a connection, which it may report by itself (#33)", () => {
-    expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), connection: { state: "not-checked" } }])).toBe(true);
+    expect(pluginsNeedRefresh([plugin("a", true), { ...plugin("b", true), connection: { state: "not-checked" } }])).toBe(true);
+    // A switched-off Plugin's reports are ignored, so its connection can't change by itself.
+    expect(pluginsNeedRefresh([{ ...plugin("b", false), connection: { state: "not-checked" } }])).toBe(false);
   });
 });
 

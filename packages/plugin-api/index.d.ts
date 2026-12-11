@@ -823,7 +823,8 @@ export interface ServerPluginApi {
    * its credentials refused or locks itself, so the Plugins page shows it within a few seconds
    * without anyone pressing Check. Takes the same `{ ok, message }` a connection check answers.
    * The report replaces the check's last answer, with the time it was reported, and is kept in
-   * memory only; the next Check overwrites it in turn. Call it at any time after the entry has
+   * memory only; the next Check overwrites it in turn (a report made while a Check runs stays,
+   * being newer than that Check's answer). Call it at any time after the entry has
    * returned (and only from a plugin that registered a connection check); it never throws. It is
    * ignored while the plugin is switched off, before the plugin has loaded, and from a plugin
    * with no connection check. A malformed report (no `ok` boolean, or `ok: false` with no

@@ -18,6 +18,8 @@ export type PluginConnectionStatus =
   | { state: "ok" | "failed"; message: string; checkedAt: string };
 
 const lastAnswers = new Map<string, PluginConnectionStatus>();
+/** How many reports each plugin has made (#33), so a check that was overtaken by one can tell. */
+const reportsMade = new Map<string, number>();
 
 /** The last answer of a plugin's check, or "not checked yet". */
 export function pluginConnectionStatus(pluginId: string): PluginConnectionStatus {
@@ -27,6 +29,7 @@ export function pluginConnectionStatus(pluginId: string): PluginConnectionStatus
 /** Forgets every answer (tests). */
 export function resetPluginConnections(): void {
   lastAnswers.clear();
+  reportsMade.clear();
 }
 
 /** A check's answer or a report as the Plugins page shows it, or null when it is malformed:
@@ -45,15 +48,18 @@ export function recordConnectionReport(pluginId: string, report: unknown): boole
   const status = toConnectionStatus(report, new Date().toISOString());
   if (!status) return false;
   lastAnswers.set(pluginId, status);
+  reportsMade.set(pluginId, (reportsMade.get(pluginId) ?? 0) + 1);
   return true;
 }
 
-/** Runs a plugin's check, keeps its answer and returns it. Never throws. */
+/** Runs a plugin's check, keeps its answer and returns it, unless the plugin reported its
+ * connection while the check ran: that newer report is kept and returned instead. Never throws. */
 export async function runConnectionCheck(
   pluginId: string,
   check: PluginConnectionCheck,
   timeoutMs = CONNECTION_CHECK_TIMEOUT_MS
 ): Promise<PluginConnectionStatus> {
+  const reportsBefore = reportsMade.get(pluginId) ?? 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let status: PluginConnectionStatus;
   const checkedAt = () => new Date().toISOString();
@@ -70,6 +76,8 @@ export async function runConnectionCheck(
   } finally {
     clearTimeout(timer);
   }
+  // A report made while the check ran (#33) is newer than its answer, so it stays.
+  if ((reportsMade.get(pluginId) ?? 0) !== reportsBefore) return pluginConnectionStatus(pluginId);
   lastAnswers.set(pluginId, status);
   return status;
 }
