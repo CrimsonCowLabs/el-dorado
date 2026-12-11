@@ -8,7 +8,7 @@
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
 //     tokens minted from them, stay on the API server.
 //   - a connection check (Plugin API 1.2.0, #204), shown on the Plugins page. Between Checks,
-//     the plugin reports its connection itself (Plugin API 2.2.0, #34) whenever either
+//     the plugin reports its connection itself (Plugin API 2.2.0, #33; #34) whenever either
 //     environment's token lock is taken or lifted, so the page never says "connected" while
 //     orders, account data, quotes or Price Bars are locked out.
 //   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
@@ -138,14 +138,19 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
     // would replace it. A core older than Plugin API 2.2.0 has no reportConnectionStatus: the
     // plugin still loads there, and its locks show only in Broker errors and the Check.
     let checksRunning = 0;
+    /** Whether a change came while a Check ran, so went unreported. */
+    let heldBack = false;
+    const locks = () =>
+      lockReport([
+        { label: "Production", api: production },
+        { label: "Sandbox", api: sandbox },
+      ]);
     const reportLocks = () => {
-      if (checksRunning > 0) return;
-      api.reportConnectionStatus?.(
-        lockReport([
-          { label: "Production", api: production },
-          { label: "Sandbox", api: sandbox },
-        ])
-      );
+      if (checksRunning > 0) {
+        heldBack = true;
+        return;
+      }
+      api.reportConnectionStatus?.(locks());
     };
 
     /** @param {TastytradeEnvironment} environment */
@@ -164,11 +169,20 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
     const apis = { production, sandbox };
 
     api.registerConnectionCheck(async () => {
-      checksRunning++;
+      if (checksRunning++ === 0) heldBack = false;
       try {
-        return await checkConnection({ production, sandbox });
-      } finally {
+        const answer = await checkConnection({ production, sandbox });
+        // A lock taken meanwhile by another caller (an order refused `invalid_credentials` after
+        // the Check's own calls passed) isn't in a "connected" answer: report it, which the core
+        // keeps over that answer, being made while the Check ran.
+        if (--checksRunning === 0 && heldBack && answer.ok) {
+          const now = locks();
+          if (!now.ok) api.reportConnectionStatus?.(now);
+        }
+        return answer;
+      } catch (err) {
         checksRunning--;
+        throw err;
       }
     });
 

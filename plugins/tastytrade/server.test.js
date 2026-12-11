@@ -493,6 +493,34 @@ describe("the connection report (#34): the Plugins page shows a locked environme
     expectNoSecrets(reports);
   });
 
+  it("reports a lock another caller takes while a Check runs, over the Check's connected answer", async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    let accountReads = 0;
+    const { broker, check, reports } = start(
+      {
+        "POST /oauth/token": () => tokenResponse("sb-access"),
+        "GET /customers/me": async () => {
+          await gate;
+          return json(200, { data: {} });
+        },
+        // The Check's read passes; the Broker's, a moment later, is refused.
+        "GET /customers/me/accounts": () => (++accountReads === 1 ? json(200, { data: { items: [] } }) : INVALID),
+      },
+      { ...SANDBOX }
+    );
+    const answer = check();
+    await vi.advanceTimersByTimeAsync(0);
+    await failed(broker.accounts());
+    expect(reports).toHaveLength(0);
+    release();
+    expect((await answer).ok).toBe(true);
+    expect(reports).toHaveLength(1);
+    expect(reports[0].ok).toBe(false);
+    expect(reports[0].message).toMatch(/^Sandbox: tastytrade rejected the client secret or refresh token \(HTTP 401, invalid_credentials\)/);
+    expectNoSecrets(reports);
+  });
+
   it("leaves Check's own answer in place, then reports the next lock again", async () => {
     let refuse = true;
     const { broker, check, reports } = start(

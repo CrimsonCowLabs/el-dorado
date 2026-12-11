@@ -109,8 +109,9 @@ export class TastytradeError extends Error {
  * @property {() => void} clearTokenLock Lets the next call ask for a token again after a failed
  *   token call (or `invalid_credentials` on any call, #30) locked the client, and cancels any
  *   automatic check scheduled (#29): what the connection check does first.
- * @property {() => string | null} lockMessage While the token lock holds, the text every caller
- *   gets (what failed, and when El Dorado tries again or that the person must act); otherwise null.
+ * @property {() => string | null} lockMessage While the token lock holds on the credentials set
+ *   now, the text every caller gets (what failed, and when El Dorado tries again or that the
+ *   person must act); otherwise null.
  */
 
 /** The text of a refusal: tastytrade's message, then each listed reason's. @param {any} error */
@@ -600,6 +601,7 @@ export function createTastytradeApi({
       unlock();
       tellLockChange();
     },
-    lockMessage: () => (locked ? lockText(locked) : null),
+    // A lock on credentials since changed or cleared no longer holds: the next call tries the new ones.
+    lockMessage: () => (locked && credentialsNow()?.key === locked.key ? lockText(locked) : null),
   };
 }
