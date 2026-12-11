@@ -1,3 +1,4 @@
+import express from "express";
 import { describe, expect, it } from "vitest";
 import { createPaperBroker } from "./paperBroker.js";
 import registerPaperBroker from "./server.js";
@@ -16,13 +17,55 @@ const order = (overrides = {}) => ({
 });
 
 describe("the paper-broker server entry", () => {
-  it("registers one Broker, the paper broker, and nothing else", async () => {
+  function fakeApi() {
     /** @type {unknown[]} */
     const brokers = [];
-    const api = /** @type {any} */ ({ pluginId: "paper-broker", registerBroker: (/** @type {unknown} */ b) => brokers.push(b) });
+    /** @type {Array<() => Promise<unknown>>} */
+    const checks = [];
+    /** @type {any[]} */
+    const routers = [];
+    /** @type {unknown[]} */
+    const reports = [];
+    const api = /** @type {any} */ ({
+      pluginId: "paper-broker",
+      registerBroker: (/** @type {unknown} */ b) => brokers.push(b),
+      registerConnectionCheck: (/** @type {() => Promise<unknown>} */ c) => checks.push(c),
+      registerRouter: (/** @type {unknown} */ r) => routers.push(r),
+      reportConnectionStatus: (/** @type {unknown} */ s) => reports.push(s),
+    });
+    return { api, brokers, checks, routers, reports };
+  }
+
+  it("registers one Broker, the paper broker, a connection check that always connects, and a router", async () => {
+    const { api, brokers, checks, routers } = fakeApi();
     await registerPaperBroker(api);
     expect(brokers).toHaveLength(1);
     expect(brokers[0]).toMatchObject({ name: "Paper broker", limits: { maxLegs: 4 } });
+    expect(checks).toHaveLength(1);
+    expect(await checks[0]()).toMatchObject({ ok: true });
+    expect(routers).toHaveLength(1);
+  });
+
+  it("passes whatever is POSTed to /connection on as its own connection report, so the flow can be tried (#33)", async () => {
+    const { api, routers, reports } = fakeApi();
+    await registerPaperBroker(api);
+    const app = express();
+    app.use(routers[0]);
+    const server = app.listen(0);
+    await new Promise((r) => server.once("listening", r));
+    try {
+      const post = (/** @type {unknown} */ body) =>
+        fetch(`http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}/connection`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      expect((await post({ ok: false, message: "Simulated lost connection." })).status).toBe(202);
+      expect((await post({ ok: "maybe" })).status).toBe(202);
+      expect(reports).toEqual([{ ok: false, message: "Simulated lost connection." }, { ok: "maybe" }]);
+    } finally {
+      server.close();
+    }
   });
 });
 

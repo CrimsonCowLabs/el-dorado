@@ -132,6 +132,10 @@ describe("a paid plugin's status (#180)", () => {
     expect(hasPluginStatus([plugin("a", true)])).toBe(false);
     expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), status: "not-checked" }])).toBe(true);
   });
+
+  it("is kept fresh too while some plugin shows a connection, which it may report by itself (#33)", () => {
+    expect(hasPluginStatus([plugin("a", true), { ...plugin("b", true), connection: { state: "not-checked" } }])).toBe(true);
+  });
 });
 
 describe("a trading plugin's Trade Grant (#203)", () => {

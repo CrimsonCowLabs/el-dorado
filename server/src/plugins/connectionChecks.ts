@@ -3,6 +3,10 @@
 // the credentials in its Settings. The Plugins page shows the last answer and runs the check
 // again on Check. Only the last answer per plugin is kept, in memory: a restart starts again
 // from "not checked yet", and nothing is ever stored or sent anywhere but the browser.
+//
+// Plugin API 2.2.0 (#33) lets such a plugin report its connection by itself, at any time
+// (reportConnectionStatus): a report replaces the last answer, as if a check had just answered,
+// and the next Check overwrites it in turn. The loader decides which reports count.
 import type { PluginConnectionCheck } from "@crimsoncowlabs/el-dorado-plugin-api";
 
 /** How long a check may take before it is shown as failed. */
@@ -25,6 +29,25 @@ export function resetPluginConnections(): void {
   lastAnswers.clear();
 }
 
+/** A check's answer or a report as the Plugins page shows it, or null when it is malformed:
+ * `ok` not a boolean, a message that isn't a string, or `failed` with no message. */
+function toConnectionStatus(answer: unknown, checkedAt: string): PluginConnectionStatus | null {
+  const { ok, message } = (answer ?? {}) as { ok?: unknown; message?: unknown };
+  if (typeof ok !== "boolean" || (message !== undefined && typeof message !== "string") || (!ok && !message)) return null;
+  return { state: ok ? "ok" : "failed", message: (message as string | undefined) ?? (ok ? "Connected." : ""), checkedAt };
+}
+
+/**
+ * Keeps a plugin's own report of its connection (Plugin API 2.2.0, #33) in place of its last
+ * answer, stamped with now. Returns false, keeping what was there, when the report is malformed.
+ */
+export function recordConnectionReport(pluginId: string, report: unknown): boolean {
+  const status = toConnectionStatus(report, new Date().toISOString());
+  if (!status) return false;
+  lastAnswers.set(pluginId, status);
+  return true;
+}
+
 /** Runs a plugin's check, keeps its answer and returns it. Never throws. */
 export async function runConnectionCheck(
   pluginId: string,
@@ -41,12 +64,7 @@ export async function runConnectionCheck(
         timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
       }),
     ]);
-    const { ok, message } = (answer ?? {}) as { ok?: unknown; message?: unknown };
-    if (typeof ok !== "boolean" || (message !== undefined && typeof message !== "string") || (!ok && !message)) {
-      status = { state: "failed", message: "The check gave no answer.", checkedAt: checkedAt() };
-    } else {
-      status = { state: ok ? "ok" : "failed", message: (message as string | undefined) ?? (ok ? "Connected." : ""), checkedAt: checkedAt() };
-    }
+    status = toConnectionStatus(answer, checkedAt()) ?? { state: "failed", message: "The check gave no answer.", checkedAt: checkedAt() };
   } catch (err) {
     status = { state: "failed", message: `The check failed: ${err instanceof Error ? err.message : String(err)}`, checkedAt: checkedAt() };
   } finally {

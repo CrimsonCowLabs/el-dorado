@@ -74,8 +74,9 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,
     queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
     staleTime: 0,
-    // A paid Plugin's status changes as its widgets' proxied calls come back (#180), so while
-    // one is listed, the list is refreshed every few seconds.
+    // A paid Plugin's status changes as its widgets' proxied calls come back (#180), and a
+    // Plugin may report its connection by itself (#33), so while either is listed, the list is
+    // refreshed every few seconds.
     refetchInterval: (query) => (query.state.data && hasPluginStatus(query.state.data.plugins) ? 5000 : false),
   });
   const marketData = useQuery({

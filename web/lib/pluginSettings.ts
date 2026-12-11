@@ -87,9 +87,11 @@ export function pluginCheckPath(id: string): string {
   return `${PLUGINS_PATH}/${encodeURIComponent(id)}/check`;
 }
 
-/** Whether any listed Plugin shows a status, which the Plugins page then keeps fresh. */
+/** Whether any listed Plugin shows a status or a connection, which the Plugins page then keeps
+ * fresh: both change without anyone pressing Check (#180), a connection when its Plugin
+ * reports it by itself (Plugin API 2.2.0, #33). */
 export function hasPluginStatus(plugins: PluginView[]): boolean {
-  return plugins.some((p) => p.status !== undefined);
+  return plugins.some((p) => p.status !== undefined || p.connection !== undefined);
 }
 
 export type PluginsResponse = { plugins: PluginView[] };

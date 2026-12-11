@@ -40,6 +40,11 @@
 // A refusal reason is additive (callers already handle reasons they don't know), so a plugin
 // built for 2.0.0 loads unchanged.
 //
+// Plugin API 2.2.0 adds `reportConnectionStatus` to the server entry (#33): a plugin that
+// registered a connection check reports its connection by itself at any time, and the Plugins
+// page shows the report in place of the check's last answer. A new method on the API the core
+// hands in is additive, so a plugin built for 2.0.0 or 2.1.0 loads unchanged.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -50,7 +55,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.1.0";
+export declare const PLUGIN_API_VERSION: "2.2.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -813,6 +818,18 @@ export interface ServerPluginApi {
    * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.
    */
   registerConnectionCheck(check: PluginConnectionCheck): void;
+  /**
+   * Reports this plugin's connection by itself (Plugin API 2.2.0, #33), say the moment it finds
+   * its credentials refused or locks itself, so the Plugins page shows it within a few seconds
+   * without anyone pressing Check. Takes the same `{ ok, message }` a connection check answers.
+   * The report replaces the check's last answer, with the time it was reported, and is kept in
+   * memory only; the next Check overwrites it in turn. Call it at any time after the entry has
+   * returned (and only from a plugin that registered a connection check); it never throws. It is
+   * ignored while the plugin is switched off, before the plugin has loaded, and from a plugin
+   * with no connection check. A malformed report (no `ok` boolean, or `ok: false` with no
+   * message) is ignored, and logged once.
+   */
+  reportConnectionStatus(status: PluginConnectionCheckResult): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

@@ -20,5 +20,8 @@
   "dependencies": {
     "@crimsoncowlabs/el-dorado-market-calendar": "file:../../packages/market-calendar",
     "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api"
+  },
+  "peerDependencies": {
+    "express": "^4.21.2"
   }
 }

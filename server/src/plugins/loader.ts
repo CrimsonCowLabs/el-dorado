@@ -23,6 +23,9 @@
 // only while the plugin is on and holds a Trade Grant, which the Plugins page offers it. And it
 // adds registerConnectionCheck (#204): the Plugins page shows the check's last answer and runs
 // it again on Check (see connectionChecks.ts).
+//
+// Plugin API 2.2.0 (#33) adds reportConnectionStatus: a plugin with a connection check reports its
+// connection by itself at any time, and the Plugins page shows the report like a check's answer.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -31,6 +34,7 @@ import {
   type MarketDataSource,
   type PluginAiTool,
   type PluginConnectionCheck,
+  type PluginConnectionCheckResult,
   type PluginRouter,
   type PluginSettingDefinition,
   type ServerPluginApi,
@@ -42,6 +46,7 @@ import { createHostedApiClient } from "./hostedApiClient.js";
 import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
+import { recordConnectionReport } from "./connectionChecks.js";
 import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
@@ -108,14 +113,28 @@ interface Staged {
   connectionCheck?: PluginConnectionCheck;
 }
 
-/** `trading` is what the plugin's trading API (#203) asks about it, and the registry it trades through. */
-async function runEntry(mod: unknown, id: string, trading: { state: TradingPluginState; brokers: BrokerRegistry }): Promise<Staged> {
+/**
+ * `trading` is what the plugin's trading API (#203) asks about it, and the registry it trades
+ * through; its connection reports (#33) ask the same state. `log` takes a misused report's line.
+ */
+async function runEntry(
+  mod: unknown,
+  id: string,
+  trading: { state: TradingPluginState; brokers: BrokerRegistry },
+  log: (line: string) => void
+): Promise<Staged> {
   const entry = (mod as { default?: unknown } | null)?.default;
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
   const staged: Staged = { tools: [], router: null, settings: [], trades: false };
   let loading = true;
+  const logged = new Set<string>();
+  const logOnce = (why: string): void => {
+    if (logged.has(why)) return;
+    logged.add(why);
+    log(`[plugins] Ignoring a connection status from plugin "${id}": ${why}`);
+  };
   const api: ServerPluginApi = {
     pluginId: id,
     routePrefix: `${PLUGIN_ROUTE_PREFIX}/${id}`,
@@ -182,6 +201,18 @@ async function runEntry(mod: unknown, id: string, trading: { state: TradingPlugi
       if (typeof check !== "function") throw new Error("a connection check must be a function () => Promise<{ ok, message }>");
       if (staged.connectionCheck) throw new Error("a plugin can register only one connection check");
       staged.connectionCheck = check;
+    },
+    // Plugin API 2.2.0 (#33): called at any time once the plugin has loaded. Never throws, so a
+    // plugin can call it from anywhere (say, the moment it locks itself). Ignored before the
+    // plugin's registrations land, while it is switched off, and from a plugin with no check;
+    // a malformed report is ignored too. A misuse is logged once per plugin.
+    reportConnectionStatus(report: PluginConnectionCheckResult) {
+      if (!trading.state.loaded()) return;
+      if (!staged.connectionCheck) return logOnce("it registered no connection check");
+      if (!trading.state.enabled()) return;
+      if (!recordConnectionReport(id, report)) {
+        logOnce("a malformed connection status (it needs ok true or false, and a message when false)");
+      }
     },
   };
   try {
@@ -263,7 +294,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       // Its trading API (#203) refuses until its registrations have landed, and for good if they never do.
       let landed = false;
       const state: TradingPluginState = { pluginId: plugin.id, loaded: () => landed, enabled: () => isPluginEnabled(plugin) };
-      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, { state, brokers: opts.brokers });
+      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, { state, brokers: opts.brokers }, opts.log);
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       plugin.settings = staged.settings;

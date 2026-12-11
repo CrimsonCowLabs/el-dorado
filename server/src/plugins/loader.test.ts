@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { pluginSettingName, setPluginEnabled, setSettingsStore } from "../config.js";
@@ -9,6 +9,7 @@ import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
+import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -117,7 +118,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.1.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.2.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -520,6 +521,100 @@ describe("a connection check (Plugin API 1.2.0, #204)", () => {
     const { load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: ((api) => void (given = api)) as ServerPluginEntry }) } });
     await load(["a"]);
     expect(() => given!.registerConnectionCheck(check)).toThrow(/while the plugin loads/);
+  });
+});
+
+// Plugin API 2.2.0 (#33): a plugin with a connection check reports its connection by itself,
+// at any time after it has loaded, and the report replaces the check's last answer.
+describe("a reported connection status (Plugin API 2.2.0, #33)", () => {
+  const check = async () => ({ ok: true as const, message: "checked fine" });
+
+  beforeEach(() => {
+    resetPluginConnections();
+    const values = new Map<string, string>();
+    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+  });
+  afterEach(() => setSettingsStore(null));
+
+  /** Loads one plugin "a" and hands back the API its entry was given, kept for later calls. */
+  async function loadKeeping(entry: ServerPluginEntry = (api) => api.registerConnectionCheck(check), enabled = true) {
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    const { load, log } = setup({
+      a: {
+        pkg: manifest("a"),
+        entry: async () => ({
+          default: (async (api) => {
+            given = api;
+            await entry(api);
+          }) as ServerPluginEntry,
+        }),
+      },
+    });
+    const { loaded } = await load([{ name: "a", enabled }]);
+    return { api: given!, plugin: loaded[0], log };
+  }
+
+  it("shows a failed report with its message and when it was reported, and a later ok as connected", async () => {
+    const { api } = await loadKeeping();
+    api.reportConnectionStatus({ ok: false, message: "Order Environment locked." });
+    expect(pluginConnectionStatus("a")).toEqual({ state: "failed", message: "Order Environment locked.", checkedAt: expect.any(String) });
+    expect(Date.parse((pluginConnectionStatus("a") as { checkedAt: string }).checkedAt)).not.toBeNaN();
+
+    api.reportConnectionStatus({ ok: true, message: "Unlocked." });
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "Unlocked." });
+    api.reportConnectionStatus({ ok: true });
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "Connected." });
+  });
+
+  it("is overwritten by the next Check", async () => {
+    const { api, plugin } = await loadKeeping();
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    await runConnectionCheck("a", plugin.connectionCheck!);
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "checked fine" });
+  });
+
+  it("is ignored while the plugin is switched off", async () => {
+    const { api } = await loadKeeping(undefined, false);
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    expect(pluginConnectionStatus("a")).toEqual({ state: "not-checked" });
+
+    setPluginEnabled("a", true);
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "failed" });
+    setPluginEnabled("a", false);
+    api.reportConnectionStatus({ ok: true });
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "failed" });
+  });
+
+  it("is ignored from a plugin with no connection check, and logged once", async () => {
+    const { api, log } = await loadKeeping(() => {});
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    expect(pluginConnectionStatus("a")).toEqual({ state: "not-checked" });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/"a".*no connection check/);
+  });
+
+  it("ignores a malformed report, keeping what is shown, and logs it once", async () => {
+    const { api, log } = await loadKeeping();
+    api.reportConnectionStatus({ ok: false, message: "Locked." });
+    for (const bad of [undefined, null, {}, { ok: "no" }, { ok: false }, { ok: false, message: "" }, { ok: true, message: 3 }]) {
+      api.reportConnectionStatus(bad as never);
+    }
+    expect(pluginConnectionStatus("a")).toMatchObject({ state: "failed", message: "Locked." });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/"a".*malformed connection status/);
+  });
+
+  it("is ignored while the entry is still loading, and from a plugin that failed to load", async () => {
+    const { api, plugin } = await loadKeeping((api) => {
+      api.registerConnectionCheck(check);
+      api.reportConnectionStatus({ ok: false, message: "too early" });
+      throw new Error("boom");
+    });
+    expect(plugin).toBeUndefined();
+    api.reportConnectionStatus({ ok: false, message: "too late" });
+    expect(pluginConnectionStatus("a")).toEqual({ state: "not-checked" });
   });
 });
 
