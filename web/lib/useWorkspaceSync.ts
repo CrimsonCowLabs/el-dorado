@@ -18,7 +18,7 @@ async function saveWorkspace(workspace: Workspace, { keepalive }: { keepalive: b
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body,
-    keepalive: keepalive && body.length <= KEEPALIVE_MAX_BYTES,
+    keepalive: keepalive && new TextEncoder().encode(body).length <= KEEPALIVE_MAX_BYTES,
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

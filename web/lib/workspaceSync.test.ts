@@ -300,4 +300,72 @@ describe("saving the Workspace", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.saves).toHaveLength(1);
   });
+
+  it("sends one save at a time, so a later edit can't be overtaken by an earlier save", async () => {
+    const { store, server } = await synced();
+    const answers: (() => void)[] = [];
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = vi.fn(
+      (ws: Workspace, o: { keepalive: boolean }) =>
+        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+    );
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    store.edit({ activeSymbol: "XOM" });
+    hide();
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(1);
+    answers[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
+    answers[1]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.saves.map((s) => s.workspace.activeSymbol)).toEqual(["AMD", "XOM"]);
+    expect(server.saves[1].keepalive).toBe(true);
+    expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
+  });
+
+  it("saves nothing until the server has answered once, then saves the edit over its copy", async () => {
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const realFetch = server.fetchWorkspace;
+    let failNext = true;
+    server.fetchWorkspace = () => (failNext ? ((failNext = false), Promise.reject(new Error("503"))) : realFetch());
+    const s = startWorkspaceSync({
+      defaults: DEFAULTS,
+      readLocal: store.readLocal,
+      applyServerCopy: store.applyServerCopy,
+      subscribe: store.subscribe,
+      fetchWorkspace: () => server.fetchWorkspace(),
+      saveWorkspace: (ws, o) => server.saveWorkspace(ws, o),
+      storage,
+      onPageHidden: () => () => {},
+    });
+    sync = s;
+    await vi.advanceTimersByTimeAsync(0);
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    const pulled = s.pull();
+    await server.answer();
+    await pulled;
+    expect(server.saves.map((x) => x.workspace.activeSymbol)).toEqual(["AMD"]);
+    warn.mockRestore();
+  });
+
+  it("keeps a seed whose upload failed unsaved, so hiding the page seeds the server after all", async () => {
+    const store = fakeStore(MINE);
+    const server = fakeServer();
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementation(realSave);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    start(store, server);
+    await server.answer();
+    expect(server.stored.workspace).toBeNull();
+    hide();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.stored.workspace).toEqual(MINE);
+    warn.mockRestore();
+  });
 });

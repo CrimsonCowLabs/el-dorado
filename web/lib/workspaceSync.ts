@@ -9,9 +9,11 @@
 //   server answered, or the server's copy isn't newer than the last one this browser saved, the
 //   local copy is saved over it instead.
 // - Saving: an edit is saved about a second after the last one, so a widget drag is one save, and
-//   at once (keepalive) when the page is hidden or closed. The latest save wins. Nothing about
-//   saving is shown, and a failed save is only logged; it stays unsaved, so the next edit or the
-//   next hide saves it.
+//   at once (keepalive) when the page is hidden or closed. The latest save wins, and saves go
+//   one at a time so an earlier one can't land after a later one. Nothing is saved until the
+//   server has answered a pull, so a page that couldn't load the server's copy never overwrites
+//   it blind. Nothing about saving is shown, and a failed save is only logged; it stays unsaved,
+//   so the next edit, hide or pull saves it.
 //
 // Seams for refreshing on focus and retrying failed saves (#44): `pull()` asks the server again
 // and applies the same loading rules, and `flush()` saves an unsaved change now.
@@ -119,8 +121,16 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
   const { storage } = deps;
   /** The last Workspace seen, as its key: a store change that leaves it alone isn't an edit. */
   let seen = workspaceKey(deps.readLocal());
+  /** An edit the server hasn't confirmed saving. */
   let unsaved = false;
+  /** The debounced save, while one is waiting. */
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** A save is on its way; another waits for it (`again`), so they reach the server in order. */
+  let inFlight = false;
+  let again: { keepalive: boolean } | undefined;
+  /** The server has answered a pull. Until then nothing is saved, so a page that couldn't load
+   * the server's copy never overwrites it blind; the next successful pull saves the edit. */
+  let pulled = false;
   let stopped = false;
 
   const syncedVersion = (): number | null => {
@@ -133,16 +143,29 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
   const save = (keepalive: boolean) => {
     clearTimeout(timer);
     timer = undefined;
+    if (!pulled) return;
+    if (inFlight) {
+      again = { keepalive: keepalive || (again?.keepalive ?? false) };
+      return;
+    }
+    inFlight = true;
     const workspace = workspaceOf(deps.readLocal());
     const key = workspaceKey(workspace);
     deps
       .saveWorkspace(workspace, { keepalive })
       .then((saved) => {
+        // Saves go one at a time, so each answer's version is the newest.
         setSyncedVersion(saved.version);
         // An edit made while this save was on its way is still unsaved.
         if (seen === key) unsaved = false;
       })
-      .catch((err: unknown) => console.warn("Couldn't save the Workspace:", err));
+      .catch((err: unknown) => console.warn("Couldn't save the Workspace:", err))
+      .finally(() => {
+        inFlight = false;
+        const next = again;
+        again = undefined;
+        if (next && unsaved) save(next.keepalive);
+      });
   };
 
   const flush = ({ keepalive = false }: { keepalive?: boolean } = {}) => {
@@ -168,6 +191,7 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       return;
     }
     if (stopped) return;
+    pulled = true;
     const local = workspaceOf(deps.readLocal());
     const decision = decideOnServerCopy({
       server,
@@ -179,8 +203,10 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     if (decision === "keep") {
       if (server.workspace) setSyncedVersion(server.version);
     } else if (decision === "upload") {
-      // An unsaved edit already has its save on the way.
-      if (!unsaved) save(false);
+      // The local copy is a change the server lacks, unsaved until a save of it succeeds. A
+      // waiting debounced save sends it; otherwise it goes now (after any save on its way).
+      unsaved = true;
+      if (timer === undefined) save(false);
     } else if (server.workspace) {
       if (!sameWorkspace(local, deps.defaults) && storage.getItem(BEFORE_SYNC_KEY) === null) {
         storage.setItem(BEFORE_SYNC_KEY, JSON.stringify(local));
