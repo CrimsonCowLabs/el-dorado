@@ -25,8 +25,9 @@
 //     (`required: { when }`), so switching signing on with no signature shows needs setup.
 //   - a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204) that asks its hosted API for a proverb,
 //     and three setup steps (Plugin API 2.4.0, #42), one of each kind: an informational one
-//     linking this plugin's README section, one ticked by its Settings (the signature counts
-//     only while Sign proverbs is on), and one ticked once Check finds the hosted API answering.
+//     linking this plugin's README section, one ticked by its signature Setting (counted only
+//     while Sign proverbs is on, so it unticks when signing is switched on with no signature),
+//     and one ticked once Check finds the hosted API answering.
 //     An older core has no registerSetupSteps; the plugin still loads there, without the guide.
 //   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): quotes, Price Bars
 //     and option chains (with greeks) for the made-up
@@ -72,7 +73,7 @@ function toResponse(result) {
  */
 export const SETUP_STEPS = [
   { text: "Read what the example plugin adds and how to try it.", url: "https://github.com/CrimsonCowLabs/el-dorado#try-the-example-plugin" },
-  { text: "Choose a proverb topic, and a signature if Sign proverbs is on, and save.", settings: ["topic", "signature"] },
+  { text: "If you switch Sign proverbs on, enter the signature to sign with, and save.", settings: ["signature"] },
   { text: "Press Check to ask the hosted API for a proverb.", connected: true },
 ];
 

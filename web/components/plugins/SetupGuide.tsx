@@ -8,9 +8,12 @@ type Props = {
   guide: PluginSetupGuide;
 };
 
-const MARKS = { done: "✓", todo: "○", info: "·" } as const;
-const MARK_CLASS = { done: "up", todo: "needs-setup", info: "dim" } as const;
-const MARK_LABEL = { done: "done", todo: "not done yet", info: "" } as const;
+/** How each tick shows: its mark, the mark's colour, and what a screen reader hears instead. */
+const TICKS = {
+  done: { mark: "✓", className: "up", label: "done" },
+  todo: { mark: "○", className: "needs-setup", label: "not done yet" },
+  info: { mark: "·", className: "dim", label: "" },
+} as const;
 
 /**
  * A Plugin's setup steps (Plugin API 2.4.0, #42), at the top of its pane, switched on or off:
@@ -41,27 +44,14 @@ export default function SetupGuide({ pluginId, guide }: Props) {
   const headingId = `plugin-${pluginId}-setup-heading`;
   return (
     <section data-setup-guide="steps" aria-labelledby={headingId} className="flex flex-col gap-1 border border-[var(--border)] p-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 id={headingId} className="amber text-[11px] uppercase">
-          Setup
-        </h3>
-        {guide.complete && (
-          <button
-            type="button"
-            className="dim underline"
-            aria-expanded
-            aria-controls={stepsId}
-            onClick={() => setExpanded(false)}
-          >
-            hide steps
-          </button>
-        )}
-      </div>
+      <h3 id={headingId} className="amber text-[11px] uppercase">
+        Setup
+      </h3>
       <ol id={stepsId} className="flex flex-col gap-1">
         {guide.steps.map((step) => (
           <li key={step.number} data-step={step.tick} className="flex gap-2">
-            <span aria-hidden="true" className={`${MARK_CLASS[step.tick]} w-3 shrink-0 text-center`}>
-              {MARKS[step.tick]}
+            <span aria-hidden="true" className={`${TICKS[step.tick].className} w-3 shrink-0 text-center`}>
+              {TICKS[step.tick].mark}
             </span>
             <span>
               {step.number}. {step.text}
@@ -73,7 +63,7 @@ export default function SetupGuide({ pluginId, guide }: Props) {
                   </a>
                 </>
               )}
-              {MARK_LABEL[step.tick] && <span className="sr-only"> ({MARK_LABEL[step.tick]})</span>}
+              {TICKS[step.tick].label && <span className="sr-only"> ({TICKS[step.tick].label})</span>}
             </span>
           </li>
         ))}

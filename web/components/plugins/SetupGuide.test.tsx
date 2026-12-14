@@ -49,7 +49,6 @@ describe("SetupGuide", () => {
     const html = render(OPEN);
     expect(html).toContain('data-setup-guide="steps"');
     expect(html).not.toContain("Setup complete");
-    expect(html).not.toContain("hide steps");
   });
 
   it("collapses to one line once every step that can tick has, with a button to show the steps", () => {

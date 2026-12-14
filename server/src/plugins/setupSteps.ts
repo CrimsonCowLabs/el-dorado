@@ -24,7 +24,12 @@ export type SetupStep = { text: string; url?: string } & (
  */
 export function defineSetupSteps(raw: unknown): SetupStep[] {
   if (!Array.isArray(raw)) throw new Error("registerSetupSteps takes a list of steps, each like { text, url?, settings? | connected? }");
-  return raw.map((item, index) => defineSetupStep(item, `setup step ${index + 1}`));
+  return raw.map((item, index) => defineSetupStep(item, stepLabel(index)));
+}
+
+/** How a message names a step: by its number, from 1. */
+function stepLabel(index: number): string {
+  return `setup step ${index + 1}`;
 }
 
 function defineSetupStep(raw: unknown, where: string): SetupStep {
@@ -59,7 +64,7 @@ function defineSetupStep(raw: unknown, where: string): SetupStep {
  */
 export function checkSetupSteps(steps: readonly SetupStep[], settings: readonly PluginSetting[], hasConnectionCheck: boolean): void {
   steps.forEach((step, index) => {
-    const where = `setup step ${index + 1}`;
+    const where = stepLabel(index);
     if (step.kind === "settings") {
       const unknown = step.settings.find((key) => !settings.some((s) => s.key === key));
       if (unknown !== undefined) throw new Error(`${where} names "${unknown}", which isn't one of the plugin's Settings`);

@@ -108,7 +108,7 @@ describe("example plugin server entry", () => {
       expect(setupSteps).toHaveLength(1);
       const [info, settings, connected] = setupSteps[0];
       expect(info).toEqual({ text: expect.any(String), url: "https://github.com/CrimsonCowLabs/el-dorado#try-the-example-plugin" });
-      expect(settings).toMatchObject({ settings: ["topic", "signature"] });
+      expect(settings).toMatchObject({ settings: ["signature"] });
       expect(connected).toMatchObject({ connected: true });
     });
 

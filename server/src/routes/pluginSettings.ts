@@ -200,17 +200,14 @@ function view(plugin: LoadedPlugin): PluginView {
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(plugin.id) } : {}),
     ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),
-    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, plugin.setupSteps, valueOf) } : {}),
+    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf) } : {}),
   };
 }
 
-function setupStepViews(
-  plugin: LoadedPlugin,
-  steps: readonly SetupStep[],
-  valueOf: (key: string) => string | undefined
-): PluginSetupStepView[] {
+/** A Plugin's setup steps (#42), each with whether it is done right now. */
+function setupStepViews(plugin: LoadedPlugin, valueOf: (key: string) => string | undefined): PluginSetupStepView[] {
   const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id).state === "ok";
-  return steps.map((step) => ({
+  return (plugin.setupSteps ?? []).map((step) => ({
     text: step.text,
     ...(step.url ? { url: step.url } : {}),
     kind: step.kind,
