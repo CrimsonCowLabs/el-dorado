@@ -15,9 +15,12 @@ import { loadDisabledPlugins, offeredWidgets, useDisabledPlugins } from "../lib/
 import type { PluginsResponse } from "../lib/pluginSettings";
 import { SETUP_MARKER, shouldShowSetupWizard } from "../lib/setupWizard";
 import { useMarker } from "../lib/useMarker";
+import { useWorkspaceSync } from "../lib/useWorkspaceSync";
 import "./allWidgets";
 
 export default function Terminal() {
+  // The Workspace is kept on the server (ADR-0017, #43); the local copy shows at once.
+  useWorkspaceSync();
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const addWidget = useTerminal((s) => s.addWidget);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
