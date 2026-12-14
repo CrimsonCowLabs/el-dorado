@@ -2,7 +2,7 @@
 
 Issues and specs for this repo live as GitHub issues on `CrimsonCowLabs/el-dorado` (tracked as the `origin` remote). Use the `gh` CLI for all operations.
 
-Note: El Dorado is a hard fork of `ErTasselli/OpenTerminal` (tracked as the `upstream` remote). Issue/PR operations always target `origin`, never `upstream`. It moved from `eodgooch/OpenTerminal` on 2026-12-08. That repo is archived and keeps every issue filed before the move: open ones were recreated here as #1–#15, and older references such as `#207` in ADRs and CONTEXT.md mean `eodgooch/OpenTerminal#207`.
+Note: El Dorado is a hard fork of `ErTasselli/OpenTerminal` (tracked as the `upstream` remote). Issue/PR operations always target `origin`, never `upstream`. It moved from `eodgooch/OpenTerminal` on 2026-12-08. That repo is archived and keeps every issue filed before the move: open ones were recreated here as #1–#15, and older references such as `#207` in ADRs mean `eodgooch/OpenTerminal#207`. ADRs keep those bare numbers because they are records; everywhere else (code comments, test names, README, CONTEXT.md, `docs/research/`) an old-repo reference is written `eodgooch/OpenTerminal#NNN`, and a bare `#N` means an issue here.
 
 ## Conventions
 
