@@ -24,6 +24,19 @@ const OVERNIGHT_OPEN = 21 * 60; // 21:00
 const EARLY_CLOSE_CORE_CLOSE = 13 * 60; // 13:00 on an early-close day
 const EARLY_CLOSE_LATE_CLOSE = 17 * 60; // 17:00 on an early-close day
 
+/**
+ * The equity session boundaries of a regular trading day, as minutes since midnight ET, for a
+ * caller that must name a clock time rather than ask for the session at an instant (the
+ * tastytrade check script's 20:00–04:00 ET window, #35).
+ */
+export const EQUITY_SESSION_MINUTES = Object.freeze({
+  earlyOpen: EARLY_OPEN,
+  coreOpen: CORE_OPEN,
+  coreClose: CORE_CLOSE,
+  lateClose: LATE_CLOSE,
+  overnightOpen: OVERNIGHT_OPEN,
+});
+
 /** Per-class options boundaries (Cboe C2026100602 and NYSE's late-close list). */
 const OPTIONS_GTH_OPEN = 7 * 60 + 30; // 07:30
 const OPTIONS_GTH_CLOSE = 9 * 60 + 25; // 09:25

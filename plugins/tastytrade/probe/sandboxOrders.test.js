@@ -42,17 +42,21 @@ describe("sandbox-orders mode", () => {
     BASE_URLS.sandbox = original;
   });
 
-  it("refuses to start against any host but the sandbox's, sending nothing", async () => {
+  it("refuses to start against any base URL but the hard-coded sandbox host, sending nothing", async () => {
     const fetch = sandbox();
-    await expect(run(fetch, { baseUrl: "https://api.tastyworks.com" })).rejects.toThrow(/runs only against https:\/\/api.cert.tastyworks.com/);
+    BASE_URLS.sandbox = /** @type {any} */ ("https://api.tastyworks.com");
+    await expect(run(fetch)).rejects.toThrow(/runs only against https:\/\/api.cert.tastyworks.com; refused to start/);
     expect(fetch.calls).toEqual([]);
   });
 
-  it("refuses to start if the plugin's sandbox host were pointed elsewhere", async () => {
+  it("reads a replacement back whether tastytrade answers it bare or wrapped in `order`", async () => {
     const fetch = sandbox();
-    BASE_URLS.sandbox = /** @type {any} */ ("https://api.tastyworks.com");
-    await expect(run(fetch)).rejects.toThrow(/refused to start/);
-    expect(fetch.calls).toEqual([]);
+    const wrapped = fakeFetch({
+      "PUT /accounts/5WT0001/orders/905": ({ body }) => json(200, { data: { order: { ...body, id: 950, status: "Contingent" } } }),
+    });
+    const both = async (url, init) => (new URL(url).pathname === "/accounts/5WT0001/orders/905" && init.method === "PUT" ? wrapped(url, init) : fetch(url, init));
+    const result = await run(both);
+    expect(result.steps.replace[0].readBack.data["time-in-force"]).toBe("Day");
   });
 
   it("talks only to the sandbox, with Accept-Version 20261012 on every order call", async () => {

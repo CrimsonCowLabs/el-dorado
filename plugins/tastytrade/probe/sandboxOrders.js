@@ -7,7 +7,7 @@
 // fetch refuses any other host. There is no production order mode, and nothing here can make one.
 import { BASE_URLS, createTastytradeApi } from "../tastytradeApi.js";
 import { assertSandboxBaseUrl, guardSandboxFetch } from "./guard.js";
-import { createSecretKeeper, recordingFetch } from "./secrets.js";
+import { createSecretKeeper, errorText, exchangeLog, recordingFetch } from "./secrets.js";
 
 /** The order API version #5 asks for, sent on every sandbox call. */
 const ACCEPT_VERSION = { "Accept-Version": "20261012" };
@@ -26,8 +26,12 @@ const OUTSIDE_INDEXES = "GME";
 /** The sandbox ticker whose orders rest forever (tastytrade's sandbox docs), for replacing. */
 const RESTS_FOREVER = "TK";
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
+/**
+ * An order's id from tastytrade's answer: a place answers a PlacedOrderResponse (`order.id`),
+ * a replace the Order itself (`id`); either shape is read for both.
+ * @param {any} data
+ */
+const orderId = (data) => data?.order?.id ?? data?.id;
 
 /**
  * One call's outcome for the run's JSON: its answer's `data`, or the error.
@@ -78,13 +82,10 @@ function firstCall(chain) {
  *   secrets?: import("./secrets.js").SecretKeeper;
  *   now?: () => Date;
  *   previousOrderIds?: string[];
- *   baseUrl?: string;
- * }} options `previousOrderIds` are the orders earlier runs placed. `baseUrl` is the plugin's
- *   sandbox host; it is a parameter only so a test can show a wrong one is refused.
+ * }} options `previousOrderIds` are the orders earlier runs placed.
  */
-export async function runSandboxOrders({ fetch, credentials, secrets = createSecretKeeper(credentials), now = () => new Date(), previousOrderIds = [], baseUrl = BASE_URLS.sandbox }) {
-  assertSandboxBaseUrl(baseUrl);
-  // The client builds its URLs from the plugin's sandbox host: that must be the sandbox too.
+export async function runSandboxOrders({ fetch, credentials, secrets = createSecretKeeper(credentials), now = () => new Date(), previousOrderIds = [] }) {
+  // The client builds its URLs from the plugin's sandbox host: it must be the one written in guard.js.
   assertSandboxBaseUrl(BASE_URLS.sandbox);
 
   /** @type {import("./secrets.js").Exchange[]} */
@@ -99,14 +100,16 @@ export async function runSandboxOrders({ fetch, credentials, secrets = createSec
   const externalId = (/** @type {string} */ label) => `probe-${runId}-${++sequence}-${label}`.slice(0, 64);
   /** @type {string[]} */
   const placedOrderIds = [];
-  /** @param {{ data: any } | { error: string }} outcome @param {(data: any) => unknown} idOf */
-  const remember = (outcome, idOf) => {
-    const id = "data" in outcome ? idOf(outcome.data) : undefined;
+  /** @param {{ data: any } | { error: string }} outcome */
+  const remember = (outcome) => {
+    const id = "data" in outcome ? orderId(outcome.data) : undefined;
     if (id !== undefined && id !== null) placedOrderIds.push(String(id));
   };
 
-  const finish = (/** @type {Record<string, unknown>} */ rest) =>
-    secrets.value({ requests: exchanges.map(({ method, path }) => ({ method, path })), ...rest, placedOrderIds, http: exchanges });
+  const finish = (/** @type {Record<string, unknown>} */ rest) => {
+    const { requests, http } = exchangeLog(exchanges);
+    return secrets.value({ requests, ...rest, placedOrderIds, http });
+  };
 
   const accounts = await attempt(() => api.get("/customers/me/accounts", { headers: ACCEPT_VERSION }));
   const account = "data" in accounts ? accounts.data?.items?.find((/** @type {any} */ i) => !i?.account?.["is-closed"])?.account?.["account-number"] : undefined;
@@ -129,7 +132,7 @@ export async function runSandboxOrders({ fetch, credentials, secrets = createSec
     const body = orderBody({ type: "Limit", tif, symbol: SYMBOL, price: RESTING_LIMIT, externalId: externalId("step1") });
     const dry = await dryRun(body);
     const placed = await place(body);
-    remember(placed, (data) => data?.order?.id);
+    remember(placed);
     timeInForce.push({ timeInForce: tif, request: body, dryRun: dry, place: placed });
   }
 
@@ -171,8 +174,8 @@ export async function runSandboxOrders({ fetch, credentials, secrets = createSec
   ]) {
     const body = orderBody({ type: "Limit", tif: from, symbol: RESTS_FOREVER, price: "1.00", externalId: externalId("step5") });
     const placed = await place(body);
-    remember(placed, (data) => data?.order?.id);
-    const original = "data" in placed ? placed.data?.order : undefined;
+    remember(placed);
+    const original = "data" in placed ? (placed.data?.order ?? placed.data) : undefined;
     if (original?.id === undefined) {
       replace.push({ from, to, place: placed, error: "The order wasn't placed, so there is nothing to replace." });
       continue;
@@ -185,8 +188,8 @@ export async function runSandboxOrders({ fetch, credentials, secrets = createSec
     }));
     const replacementBody = { ...body, "time-in-force": to, "external-identifier": externalId("step5r"), legs };
     const replaced = await attempt(() => api.send("PUT", `${orders}/${encodeURIComponent(String(original.id))}`, { headers: ACCEPT_VERSION, body: replacementBody }));
-    remember(replaced, (data) => data?.id);
-    const replacementId = "data" in replaced ? replaced.data?.id : undefined;
+    remember(replaced);
+    const replacementId = "data" in replaced ? orderId(replaced.data) : undefined;
     const readBack = replacementId === undefined ? { error: "The replace answered no order id." } : await get(`${orders}/${encodeURIComponent(String(replacementId))}`);
     replace.push({ from, to, place: placed, request: replacementBody, replace: replaced, readBack });
   }

@@ -22,7 +22,10 @@ export class ProbeGuardError extends Error {
   }
 }
 
-/** @typedef {import("../tastytradeApi.js").FetchLike} FetchLike */
+/**
+ * The plugin's fetch, plus `redirect`, which the guards set to "error".
+ * @typedef {(url: string, init: Parameters<import("../tastytradeApi.js").FetchLike>[1] & { redirect?: "error" }) => Promise<Response>} FetchLike
+ */
 
 /** @param {string | URL} url */
 function parse(url) {
@@ -56,7 +59,7 @@ function ordersPath(raw, url) {
  * market-data mode's fetch: production's host only, GETs only (and POST /oauth/token for the
  * access token), and never a path holding `orders`.
  * @param {FetchLike} fetch
- * @returns {FetchLike}
+ * @returns {import("../tastytradeApi.js").FetchLike}
  */
 export function guardMarketDataFetch(fetch) {
   return async (raw, init) => {
@@ -66,7 +69,8 @@ export function guardMarketDataFetch(fetch) {
     const method = (init.method ?? "GET").toUpperCase();
     const tokenCall = method === "POST" && url.pathname === "/oauth/token";
     if (method !== "GET" && !tokenCall) throw new ProbeGuardError(`market-data mode only reads; refused ${method} ${url.pathname}.`);
-    return fetch(raw, init);
+    // A redirect would send a request this guard never saw.
+    return fetch(raw, { ...init, redirect: "error" });
   };
 }
 
@@ -83,12 +87,13 @@ export function assertSandboxBaseUrl(baseUrl) {
 /**
  * sandbox-orders mode's fetch: the sandbox host only.
  * @param {FetchLike} fetch
- * @returns {FetchLike}
+ * @returns {import("../tastytradeApi.js").FetchLike}
  */
 export function guardSandboxFetch(fetch) {
   return async (raw, init) => {
     const url = parse(raw);
     if (url.origin !== SANDBOX_BASE_URL) throw new ProbeGuardError(`sandbox-orders mode talks only to ${SANDBOX_BASE_URL}; refused ${url.origin}.`);
-    return fetch(raw, init);
+    // A redirect would send a request this guard never saw.
+    return fetch(raw, { ...init, redirect: "error" });
   };
 }

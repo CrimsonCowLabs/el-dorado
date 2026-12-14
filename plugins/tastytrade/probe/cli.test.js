@@ -147,12 +147,13 @@ describe("the check script's command line", () => {
     expectNoSecret(records(root, "sandbox-orders").join(""));
   });
 
-  it("refuses to overwrite a record", async () => {
+  it("never overwrites a record: a second run in the same second writes beside it", async () => {
     const root = repo();
     mkdirSync(join(root, "data", "probe", "market-data"), { recursive: true });
     writeFileSync(join(root, "data", "probe", "market-data", "20261215T030000Z.json"), "{}");
-    const { code } = await cli(["market-data"], root);
-    expect(code).toBe(1);
-    expect(records(root, "market-data")).toEqual(["{}"]);
+    const { code, out } = await cli(["market-data"], root);
+    expect(code).toBe(0);
+    expect(out).toMatch(/20261215T030000Z-2\.json/);
+    expect(readFileSync(join(root, "data", "probe", "market-data", "20261215T030000Z.json"), "utf8")).toBe("{}");
   });
 });

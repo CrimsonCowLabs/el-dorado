@@ -27,6 +27,14 @@ export declare const EARLY_CLOSES: readonly string[];
 export declare const CALENDAR_LAST_YEAR: number;
 /** The ET evening (YYYY-MM-DD) the first overnight session opened at 21:00. */
 export declare const OVERNIGHT_LAUNCH: string;
+/** A regular trading day's equity session boundaries, in minutes since ET midnight. */
+export declare const EQUITY_SESSION_MINUTES: Readonly<{
+  earlyOpen: number;
+  coreOpen: number;
+  coreClose: number;
+  lateClose: number;
+  overnightOpen: number;
+}>;
 
 export declare function etClock(now: Date): EtClock;
 export declare function etMinutesSinceMidnight(now: Date): number;

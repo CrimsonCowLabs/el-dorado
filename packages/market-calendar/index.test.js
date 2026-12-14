@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CALENDAR_LAST_YEAR,
   EARLY_CLOSES,
+  EQUITY_SESSION_MINUTES,
   HOLIDAYS,
   OPTION_CLASSES_AS_OF,
   coreHours,
@@ -319,5 +320,17 @@ describe("option class snapshot", () => {
     expect(CURB_CLASSES).not.toContain("SPY");
     const all = [...LATE_CLOSE_CLASSES, ...GTH_CLASSES, ...CURB_CLASSES];
     for (const symbol of ["SPX", "XSP", "RUT", "VIX", "PTEST", "NTEST", "ZBZX", "ZVZZT"]) expect(all).not.toContain(symbol);
+  });
+});
+
+describe("EQUITY_SESSION_MINUTES", () => {
+  it("names a regular day's boundaries on NYSE Arca's 23/5 schedule", () => {
+    expect(Object.fromEntries(Object.entries(EQUITY_SESSION_MINUTES).map(([k, m]) => [k, formatEtMinutes(m)]))).toEqual({
+      earlyOpen: "04:00",
+      coreOpen: "09:30",
+      coreClose: "16:00",
+      lateClose: "20:00",
+      overnightOpen: "21:00",
+    });
   });
 });

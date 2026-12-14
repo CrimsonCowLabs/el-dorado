@@ -153,8 +153,7 @@ const subscriptionKey = (s) => `${s.type}\u0000${s.symbol}\u0000${s.fromTime ?? 
  *   log?: (line: string) => void;
  *   now?: () => number;
  *   eventFields?: Record<string, readonly string[]>;
- * }} options `eventFields` are the fields asked for per event type, EVENT_FIELDS by default (the
- *   tastytrade check script, #35, asks for more, and for TradeETH).
+ * }} options `eventFields` are the fields asked for per event type, EVENT_FIELDS by default.
  * @returns {DxLinkStream}
  */
 export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () => {}, now = Date.now, eventFields = EVENT_FIELDS }) {

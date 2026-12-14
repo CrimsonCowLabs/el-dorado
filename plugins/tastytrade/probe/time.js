@@ -1,16 +1,16 @@
 // @ts-check
 // Wall-clock helpers for the check script (#35), on top of the market calendar (ADR-0012).
-import { etClock, formatEtMinutes, marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { EQUITY_SESSION_MINUTES, etClock, formatEtMinutes, marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 const DAY_MS = 86_400_000;
 
 /**
- * The clock window #4 asks about, as minutes since ET midnight: from 20:00 to 04:00 ET, the
- * 20:00–21:00 pause plus the overnight session. It is the question's window, not a session
- * the app uses; each bar also carries the calendar's own Market Session.
+ * The clock window #4 asks about: from the end of the late session (20:00 ET) to the start of
+ * the early one (04:00 ET), the 20:00–21:00 pause plus the overnight session, by the clock
+ * whatever the day. Each bar also carries the calendar's own Market Session.
  */
-const WINDOW_FROM = 20 * 60;
-const WINDOW_TO = 4 * 60;
+const WINDOW_FROM = EQUITY_SESSION_MINUTES.lateClose;
+const WINDOW_TO = EQUITY_SESSION_MINUTES.earlyOpen;
 
 /** `instant` as ET wall time, "YYYY-MM-DD HH:MM". @param {Date} instant */
 export function etText(instant) {

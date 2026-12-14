@@ -141,10 +141,10 @@ describe("market-data mode", () => {
       ])
     );
     const bars = result.candles["SPY{=5m}"].bars;
-    expect(bars.map((b) => [b.et, b.volume, b.overnightWindow])).toEqual([
-      ["2026-12-13 20:05", 1200, true],
-      ["2026-12-14 03:55", 300, true],
-      ["2026-12-14 10:00", 90000, false],
+    expect(bars.map((b) => [b.et, b.volume, b.overnightWindow, b.marketSession])).toEqual([
+      ["2026-12-13 20:05", 1200, true, "closed"],
+      ["2026-12-14 03:55", 300, true, "overnight"],
+      ["2026-12-14 10:00", 90000, false, "core"],
     ]);
     expect(result.candles["SPY{=5m}"].snapshot).toBe("complete");
     expect(result.candles["SPY{=1d}"].bars).toHaveLength(1);

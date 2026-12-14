@@ -33,9 +33,9 @@ export function createSecretKeeper(credentials = {}) {
     if (secret.length >= MIN_SECRET_LENGTH) secrets.add(secret);
   }
 
-  /** @param {string} text */
-  function text(text) {
-    let out = text;
+  /** @param {string} input */
+  function text(input) {
+    let out = input;
     // Longest first, so a secret containing another is cut whole.
     for (const secret of [...secrets].sort((a, b) => b.length - a.length)) out = out.split(secret).join(REDACTED);
     return out;
@@ -57,6 +57,15 @@ export function createSecretKeeper(credentials = {}) {
   add(credentials.refreshToken);
   return { add, text, value: (value) => walk(value) };
 }
+
+/** An error's message, for the run's JSON. @param {unknown} err */
+export const errorText = (err) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The run's requests, briefly (`requests`) and in full with tastytrade's answers (`http`).
+ * @param {Exchange[]} exchanges
+ */
+export const exchangeLog = (exchanges) => ({ requests: exchanges.map(({ method, path }) => ({ method, path })), http: exchanges });
 
 /**
  * One request the script sent and what came back, for the run's JSON. Request bodies aren't

@@ -12,16 +12,23 @@ import { createDxLinkStream, EVENT_FLAGS } from "../dxlink.js";
 import { fetchQuoteToken } from "../quoteToken.js";
 import { createTastytradeApi } from "../tastytradeApi.js";
 import { guardMarketDataFetch } from "./guard.js";
-import { createSecretKeeper, recordingFetch } from "./secrets.js";
+import { createSecretKeeper, errorText, exchangeLog, recordingFetch } from "./secrets.js";
 import { etText, inOvernightWindow, lastSundayEvening } from "./time.js";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 const SYMBOL = "SPY";
-const FIVE_MINUTE = `${SYMBOL}{=5m}`;
-const DAILY = `${SYMBOL}{=1d}`;
-const DAILY_THO = `${SYMBOL}{=1d,tho=true}`;
 /** How far back the daily comparison reaches before the Sunday the 5m bars start from. */
 const DAILY_LOOKBACK_MS = 14 * 86_400_000;
+/**
+ * The Candle subscriptions, each with how long before the most recent Sunday 20:00 ET its
+ * history starts: 5m bars without `tho` from then, and 1d bars with and without `tho` from
+ * two weeks before.
+ */
+const CANDLES = /** @type {const} */ ([
+  { symbol: `${SYMBOL}{=5m}`, lookbackMs: 0 },
+  { symbol: `${SYMBOL}{=1d}`, lookbackMs: DAILY_LOOKBACK_MS },
+  { symbol: `${SYMBOL}{=1d,tho=true}`, lookbackMs: DAILY_LOOKBACK_MS },
+]);
 
 /** The fields asked for per event type: more than the plugin's, and TradeETH. */
 const TRADE_FIELDS = ["eventType", "eventSymbol", "time", "sequence", "exchangeCode", "price", "change", "size", "dayVolume", "dayTurnover", "tickDirection", "extendedTradingHours"];
@@ -56,9 +63,6 @@ function pick(item, names) {
   }
   return out;
 }
-
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
 
 /**
  * The REST client market-data mode makes every request with, on production. Its fetch is the
@@ -139,7 +143,7 @@ function toBar(event) {
     time,
     utc: instant.toISOString(),
     et: etText(instant),
-    session: marketSession(instant).equity,
+    marketSession: marketSession(instant).equity,
     overnightWindow: inOvernightWindow(instant),
     open: event.open,
     high: event.high,
@@ -182,19 +186,15 @@ export async function runMarketData({
   const sessionsCurrent = await readCurrentSession(api);
 
   const sunday = lastSundayEvening(now()).getTime();
-  /** @type {Map<string, CandleCollection>} by canonical Candle symbol */
+  /** @type {Map<string, CandleCollection & { symbol: string }>} by canonical Candle symbol */
   const candles = new Map();
   /** @type {Array<Promise<void>>} */
   const snapshotsDone = [];
-  for (const [symbol, fromTime] of [
-    [FIVE_MINUTE, sunday],
-    [DAILY, sunday - DAILY_LOOKBACK_MS],
-    [DAILY_THO, sunday - DAILY_LOOKBACK_MS],
-  ]) {
+  for (const { symbol, lookbackMs } of CANDLES) {
     /** @type {() => void} */
     let done = () => {};
     snapshotsDone.push(new Promise((resolve) => (done = () => resolve(undefined))));
-    candles.set(canonicalCandleSymbol(/** @type {string} */ (symbol)), { fromTime: /** @type {number} */ (fromTime), events: [], bars: new Map(), snapshot: "unfinished", done });
+    candles.set(canonicalCandleSymbol(symbol), { symbol, fromTime: sunday - lookbackMs, events: [], bars: new Map(), snapshot: "unfinished", done });
   }
   /** @type {Record<string, import("../dxlink.js").DxEvent[]>} */
   const trades = { Trade: [], TradeETH: [] };
@@ -244,10 +244,8 @@ export async function runMarketData({
       log(line);
     },
   });
-  stream.setSubscriptions("probe", [
-    { type: "Candle", symbol: FIVE_MINUTE, fromTime: sunday },
-    { type: "Candle", symbol: DAILY, fromTime: sunday - DAILY_LOOKBACK_MS },
-    { type: "Candle", symbol: DAILY_THO, fromTime: sunday - DAILY_LOOKBACK_MS },
+  stream.setSubscriptions("check-script", [
+    ...[...candles.values()].map(({ symbol, fromTime }) => ({ type: "Candle", symbol, fromTime })),
     { type: "Trade", symbol: SYMBOL },
     { type: "TradeETH", symbol: SYMBOL },
   ]);
@@ -261,11 +259,7 @@ export async function runMarketData({
 
   /** @type {Record<string, unknown>} */
   const candleResults = {};
-  for (const [symbol, { fromTime, events, bars, snapshot }] of [
-    [FIVE_MINUTE, candles.get(canonicalCandleSymbol(FIVE_MINUTE))],
-    [DAILY, candles.get(canonicalCandleSymbol(DAILY))],
-    [DAILY_THO, candles.get(canonicalCandleSymbol(DAILY_THO))],
-  ].map(([symbol, c]) => /** @type {[string, CandleCollection]} */ ([symbol, c]))) {
+  for (const { symbol, fromTime, events, bars, snapshot } of candles.values()) {
     candleResults[symbol] = {
       fromTime,
       from: { utc: new Date(fromTime).toISOString(), et: etText(new Date(fromTime)) },
@@ -275,14 +269,15 @@ export async function runMarketData({
     };
   }
 
+  const { requests, http } = exchangeLog(exchanges);
   return secrets.value({
-    requests: exchanges.map(({ method, path }) => ({ method, path })),
+    requests,
     marketDataByType,
     sessionsCurrent,
     candles: candleResults,
     trades,
     tradeWaitMs,
     stream: { status: streamStatus, error: streamError === undefined ? null : errorText(streamError), dxlinkSetupError: quoteTokenError ?? null, log: streamLog },
-    http: exchanges,
+    http,
   });
 }

@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { runMarketData } from "./marketData.js";
 import { runSandboxOrders } from "./sandboxOrders.js";
-import { createSecretKeeper } from "./secrets.js";
+import { createSecretKeeper, errorText } from "./secrets.js";
 import { runTime } from "./time.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -84,6 +84,25 @@ function previousOrderIds(dir) {
 const fileStamp = (now) => `${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
 
 /**
+ * Writes `text` to `<stamp>.json` in `dir`, or `<stamp>-2.json` and so on if a record of that
+ * second is there already: a record is never overwritten, and a run's record is never lost.
+ * @param {string} dir
+ * @param {string} stamp
+ * @param {string} text
+ */
+function writeNewRecord(dir, stamp, text) {
+  for (let n = 1; ; n++) {
+    const file = join(dir, `${stamp}${n === 1 ? "" : `-${n}`}.json`);
+    try {
+      writeFileSync(file, text, { flag: "wx" });
+      return file;
+    } catch (err) {
+      if (/** @type {NodeJS.ErrnoException} */ (err).code !== "EEXIST") throw err;
+    }
+  }
+}
+
+/**
  * @param {string[]} args
  * @param {{
  *   root?: string;
@@ -129,13 +148,11 @@ export async function main(args, deps = {}) {
         : await runSandboxOrders({ fetch, credentials, secrets, now, previousOrderIds: previousOrderIds(dir) });
     const record = secrets.value({ mode, ranAt: runTime(startedAt), finishedAt: now().toISOString(), ...result });
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${fileStamp(startedAt)}.json`);
-    // `wx`: a record is never overwritten.
-    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+    const file = writeNewRecord(dir, fileStamp(startedAt), `${JSON.stringify(record, null, 2)}\n`);
     stdout(`Wrote ${relative(root, file)}`);
     return 0;
   } catch (err) {
-    log(`tastytrade check script (${mode}) failed: ${err instanceof Error ? err.message : String(err)}`);
+    log(`tastytrade check script (${mode}) failed: ${errorText(err)}`);
     return 1;
   }
 }

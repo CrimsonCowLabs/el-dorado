@@ -34,10 +34,11 @@ describe("the market-data guard", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("lets a read-only GET through", async () => {
+  it("lets a read-only GET through, refusing to follow a redirect", async () => {
     const fetch = ok();
     await guardMarketDataFetch(fetch)("https://api.tastyworks.com/market-time/equities/sessions/current", { method: "GET", headers: {} });
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1].redirect).toBe("error");
   });
 });
 
@@ -56,5 +57,6 @@ describe("the sandbox guard", () => {
     expect(fetch).not.toHaveBeenCalled();
     await guarded("https://api.cert.tastyworks.com/accounts/5WT0001/orders", { method: "POST", headers: {} });
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1].redirect).toBe("error");
   });
 });
