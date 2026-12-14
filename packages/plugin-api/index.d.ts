@@ -61,6 +61,11 @@
 // whose helpUrl isn't an `https:` URL, and an older core ignores it. The pane header links the
 // package.json's standard `homepage` as **Docs ↗** when it is an `https:` URL (no new field).
 // A `description` stays plain text: the core renders both links itself, never markup from it.
+// 2.4.0 also adds `registerSetupSteps` to the server entry (#42): a short numbered checklist the
+// Plugins page shows at the top of the plugin's pane, each step ticking itself off once the
+// Settings it names are saved or the connection check passes, collapsed to "Setup complete ✓"
+// once every step that can tick has. The loader fails a plugin whose steps it can't check. A
+// plugin feature-detects the method (`api.registerSetupSteps?.(...)`), so it still loads on 2.3.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -234,6 +239,25 @@ export interface PluginSettingDefinition {
    * popover, opening in a new tab. The loader fails the plugin if it isn't an `https:` URL. */
   helpUrl?: string;
 }
+
+/**
+ * One of a plugin's setup steps (Plugin API 2.4.0, #42), declared with `registerSetupSteps`. The
+ * Plugins page numbers the steps, in no forced order, and ticks one off by itself, from saved
+ * values; nobody ticks a step by hand:
+ * - `settings`: done when every Setting it names is set (env, stored or default), skipping any
+ *   whose `required.when` is false right now. Name both environments' credentials, say, and
+ *   only the current environment's count.
+ * - `connected: true`: done while the plugin's last connection status (its check's answer, or
+ *   what it last reported with `reportConnectionStatus`) is connected. Needs a connection check.
+ * - neither: informational, never ticked.
+ * Once every step that can tick has ticked, the guide collapses to "Setup complete ✓".
+ */
+export type PluginSetupStep = {
+  /** One plain sentence, shown as it is: never markup, and a URL in it isn't made a link. */
+  text: string;
+  /** An `https:` page for this step, shown as **Open ↗** after the sentence, in a new tab. */
+  url?: string;
+} & ({ settings: readonly string[]; connected?: never } | { connected: true; settings?: never } | { settings?: never; connected?: never });
 
 /**
  * What a plugin's connection check answers (Plugin API 1.2.0, eodgooch/OpenTerminal#204): whether the plugin can
@@ -881,6 +905,17 @@ export interface ServerPluginApi {
    * message) is ignored, and logged once.
    */
   reportConnectionStatus(status: PluginConnectionCheckResult): void;
+  /**
+   * Declares this plugin's setup steps (Plugin API 2.4.0, #42; see `PluginSetupStep`): a short
+   * numbered checklist the Plugins page shows at the top of the plugin's pane, switched on or
+   * off, ticking each step off by itself from saved values. Call it while the entry runs, at
+   * most once; the steps may name Settings registered before or after the call. The loader fails
+   * the plugin on a second call, a step with both `settings` and `connected`, a `settings` key
+   * the plugin didn't register, `connected` without a connection check, a `url` that isn't an
+   * `https:` URL, or empty `text`. A core older than 2.4.0 has no such method, so call it as
+   * `api.registerSetupSteps?.(steps)` to still load there.
+   */
+  registerSetupSteps(steps: readonly PluginSetupStep[]): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

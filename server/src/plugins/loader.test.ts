@@ -1006,3 +1006,64 @@ describe("a Broker", () => {
     expect(late.brokers.list()).toEqual([]);
   });
 });
+
+// Plugin API 2.4.0 (#42): a plugin declares its setup steps once while its entry runs; the
+// loader checks what they name once the entry has run.
+describe("setup steps (Plugin API 2.4.0, #42)", () => {
+  const check = async () => ({ ok: true as const, message: "connected" });
+  const TOKEN = { key: "token", label: "Token", type: "secret" as const };
+  const STEPS = [
+    { text: "Make an account.", url: "https://example.com/sign-up" },
+    { text: "Paste your token.", settings: ["token"] },
+    { text: "Press Check.", connected: true as const },
+  ];
+  const loadOne = async (entry: ServerPluginEntry) => {
+    const { load, log } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: entry }) } });
+    return { loaded: (await load(["a"])).loaded, log };
+  };
+
+  it("keeps a plugin's steps, even ones naming a Setting registered after them; a plugin without any has none", async () => {
+    const { loaded, log } = await loadOne((api) => {
+      api.registerSetupSteps(STEPS);
+      api.registerSetting(TOKEN);
+      api.registerConnectionCheck(check);
+    });
+    expect(log).not.toHaveBeenCalled();
+    expect(loaded[0].setupSteps).toEqual([
+      { text: "Make an account.", url: "https://example.com/sign-up", kind: "info" },
+      { text: "Paste your token.", kind: "settings", settings: ["token"] },
+      { text: "Press Check.", kind: "connected" },
+    ]);
+    expect((await loadOne(() => {})).loaded[0]).not.toHaveProperty("setupSteps");
+  });
+
+  it("fails the plugin, with one clear log line, on each step it can't check", async () => {
+    for (const [entry, message] of [
+      [
+        (api) => {
+          api.registerSetting(TOKEN);
+          api.registerSetupSteps([{ text: "One." }]);
+          api.registerSetupSteps([{ text: "Two." }]);
+        },
+        /its setup steps only once/,
+      ],
+      [(api) => api.registerSetupSteps([{ text: "Go.", settings: ["token"], connected: true } as never]), /setup step 1 has both settings and connected/],
+      [(api) => api.registerSetupSteps([{ text: "Paste.", settings: ["nope"] }]), /setup step 1 names "nope", which isn't one of the plugin's Settings/],
+      [(api) => api.registerSetupSteps([{ text: "Check.", connected: true }]), /setup step 1 is done when connected, but the plugin registered no connection check/],
+      [(api) => api.registerSetupSteps([{ text: "Go.", url: "http://example.com" }]), /setup step 1's url must be an https: URL/],
+      [(api) => api.registerSetupSteps([{ text: "  " }]), /setup step 1 needs its text/],
+    ] as Array<[ServerPluginEntry, RegExp]>) {
+      const { loaded, log } = await loadOne(entry);
+      expect(loaded).toEqual([]);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0][0]).toMatch(/Skipping plugin "a": its server entry failed/);
+      expect(log.mock.calls[0][0]).toMatch(message);
+    }
+  });
+
+  it("refuses steps registered after the entry has finished", async () => {
+    let given: Parameters<ServerPluginEntry>[0] | undefined;
+    await loadOne((api) => void (given = api));
+    expect(() => given!.registerSetupSteps([{ text: "Late." }])).toThrow(/while the plugin loads/);
+  });
+});

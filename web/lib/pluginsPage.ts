@@ -132,6 +132,27 @@ export function pluginSettingRequiredTag(plugin: PluginView, setting: PluginSett
   return plugin.enabled && setting.missing ? "needs-setup" : "dim";
 }
 
+/** A Plugin's setup guide (Plugin API 2.4.0, #42): its steps, numbered from 1, each ticked,
+ * unticked or informational, and whether setup is complete: every step that can tick has, and
+ * there is at least one. A complete guide shows collapsed until the user expands it. */
+export type PluginSetupGuide = {
+  steps: Array<{ number: number; text: string; url?: string; tick: "done" | "todo" | "info" }>;
+  complete: boolean;
+};
+
+/** The guide at the top of a Plugin's pane, on or off, or null for a Plugin without steps. */
+export function pluginSetupGuide(plugin: PluginView): PluginSetupGuide | null {
+  if (!plugin.setupSteps?.length) return null;
+  const steps = plugin.setupSteps.map((step, index) => ({
+    number: index + 1,
+    text: step.text,
+    ...(step.url ? { url: step.url } : {}),
+    tick: step.kind === "info" ? ("info" as const) : step.done ? ("done" as const) : ("todo" as const),
+  }));
+  const tickable = steps.filter((s) => s.tick !== "info");
+  return { steps, complete: tickable.length > 0 && tickable.every((s) => s.tick === "done") };
+}
+
 /** What a Plugin's switch sends, at once, or null when it has nothing to change. */
 export function pluginSwitchUpdate(plugin: PluginView, on: boolean): PluginsUpdate | null {
   if (!plugin.editable || plugin.enabled === on) return null;

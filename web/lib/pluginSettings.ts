@@ -66,6 +66,19 @@ export type PluginView = {
   /** Its connection check's last answer, only for a Plugin that registered one (Plugin API
    * 1.2.0, eodgooch/OpenTerminal#204). */
   connection?: PluginConnection;
+  /** Its setup steps, in order, only for a Plugin that declared some (Plugin API 2.4.0, #42). */
+  setupSteps?: PluginSetupStepView[];
+};
+
+/** One of a Plugin's setup steps as the server reports it (Plugin API 2.4.0, #42): ticked from
+ * saved values (`settings`) or the connection (`connected`); an `info` step never is. */
+export type PluginSetupStepView = {
+  /** One plain sentence. */
+  text: string;
+  /** Its `https:` page, linked as Open ↗; absent when the Plugin gave none. */
+  url?: string;
+  kind: "settings" | "connected" | "info";
+  done: boolean;
 };
 
 /** A Plugin's connection as its own check last reported it (see connectionChecks.ts on the server). */

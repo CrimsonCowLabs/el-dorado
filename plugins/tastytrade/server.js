@@ -15,6 +15,9 @@
 //     the plugin reports its connection itself (Plugin API 2.2.0, #33; #34) whenever either
 //     environment's token lock is taken or lifted, so the page never says "connected" while
 //     orders, account data, quotes or Price Bars are locked out.
+//   - five setup steps (Plugin API 2.4.0, #42), the Plugins page's guide to a sandbox setup,
+//     from the sandbox user to Check. An older core has no registerSetupSteps; the plugin still
+//     loads there, without the guide.
 //   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
 //     session from production, because the sandbox has no usable market data: quotes from
 //     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, eodgooch/OpenTerminal#205)
@@ -59,6 +62,28 @@ const ENVIRONMENTS = [
     secretHelp: "The client secret of your OAuth app on the sandbox (api.cert.tastyworks.com), a separate app from production's.",
     helpUrl: "https://developer.tastytrade.com/docs/sandbox",
   },
+];
+
+/**
+ * The Plugins page's setup guide (Plugin API 2.4.0, #42), for a sandbox setup: the first three
+ * steps are tastytrade's and never tick; the fourth ticks once the Order Environment's pair is
+ * saved (it names all four secrets, and only the chosen environment's are required right now),
+ * the fifth while the connection is connected. The URL is tastytrade's sandbox guide, which
+ * docs/research/tastytrade-api.md cites.
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[]}
+ */
+export const SETUP_STEPS = [
+  {
+    text: "Create a sandbox user with tastytrade's sandbox account tool.",
+    url: "https://developer.tastytrade.com/docs/sandbox",
+  },
+  { text: "Create an OAuth app with the read, trade and openid scopes, and keep its client secret: it's shown once." },
+  { text: "Click Manage next to the app, then Create Grant, and copy the refresh token." },
+  {
+    text: "Paste the client secret and refresh token here, under your Order Environment, and save.",
+    settings: ["sandbox_client_secret", "sandbox_refresh_token", "production_client_secret", "production_refresh_token"],
+  },
+  { text: "Press Check.", connected: true },
 ];
 
 /**
@@ -147,6 +172,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
         helpUrl,
       });
     }
+    api.registerSetupSteps?.(SETUP_STEPS);
 
     // Reports the token locks to the Plugins page whenever one is taken or lifted (#34), except
     // while a Check runs: the Check's own answer says the same, and a report made meanwhile

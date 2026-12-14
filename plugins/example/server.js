@@ -23,6 +23,11 @@
 //   - the Plugin Settings `sign_proverbs` and `signature` (Plugin API 2.4.0, #40): while signing
 //     is on, the AI tool's proverbs carry the signature, which is required only then
 //     (`required: { when }`), so switching signing on with no signature shows needs setup.
+//   - a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204) that asks its hosted API for a proverb,
+//     and three setup steps (Plugin API 2.4.0, #42), one of each kind: an informational one
+//     linking this plugin's README section, one ticked by its Settings (the signature counts
+//     only while Sign proverbs is on), and one ticked once Check finds the hosted API answering.
+//     An older core has no registerSetupSteps; the plugin still loads there, without the guide.
 //   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): quotes, Price Bars
 //     and option chains (with greeks) for the made-up
 //     symbol OTDEMO only (see demoQuotes.js). While the plugin is on, the core asks it first
@@ -60,6 +65,16 @@ function toResponse(result) {
   const httpStatus = { "missing-key": 503, "invalid-key": 401, "rate-limited": 429, unreachable: 503 }[result.reason];
   return { httpStatus, body: { status: result.reason, deprecated: result.deprecated } };
 }
+
+/**
+ * The Plugins page's setup guide (Plugin API 2.4.0, #42), one step of each kind.
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[]}
+ */
+export const SETUP_STEPS = [
+  { text: "Read what the example plugin adds and how to try it.", url: "https://github.com/CrimsonCowLabs/el-dorado#try-the-example-plugin" },
+  { text: "Choose a proverb topic, and a signature if Sign proverbs is on, and save.", settings: ["topic", "signature"] },
+  { text: "Press Check to ask the hosted API for a proverb.", connected: true },
+];
 
 /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
@@ -125,6 +140,15 @@ export default function registerExamplePlugin(api) {
     res.status(httpStatus).json(body);
   });
   api.registerRouter(router);
+
+  // Plugin API 1.2.0 (eodgooch/OpenTerminal#204): whether the hosted API serves a proverb, run on Check. The
+  // setup guide's last step ticks once it does.
+  api.registerConnectionCheck(async () => {
+    const result = await hostedClient.get("/proverb");
+    if (result.ok) return { ok: true, message: "The hosted API answered with a proverb." };
+    return { ok: false, message: `The hosted API didn't answer with a proverb: ${result.reason}.` };
+  });
+  api.registerSetupSteps?.(SETUP_STEPS);
 
   // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): asked for quotes, Price Bars and option chains
   // before the built-in sources.

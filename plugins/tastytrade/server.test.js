@@ -5,7 +5,7 @@ import { FAKE_TIMERS, fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, t
 
 /** A stand-in for the core's ServerPluginApi: Settings from a map, registrations captured. */
 function fakeApi(values = {}) {
-  const registered = { settings: [], source: undefined, check: undefined, reports: [] };
+  const registered = { settings: [], source: undefined, check: undefined, reports: [], setupSteps: undefined };
   const api = {
     pluginId: "tastytrade",
     routePrefix: "/api/plugins/tastytrade",
@@ -20,6 +20,7 @@ function fakeApi(values = {}) {
     registerRouter: () => {},
     registerBroker: (broker) => (registered.broker = broker),
     reportConnectionStatus: (status) => registered.reports.push(status),
+    registerSetupSteps: (steps) => (registered.setupSteps = steps),
   };
   return { api, registered };
 }
@@ -43,6 +44,24 @@ describe("the tastytrade plugin", () => {
     expect(Object.keys(registered.source)).toEqual(["quotes", "priceBars", "optionChains"]);
     expect(typeof registered.check).toBe("function");
     expect(registered.broker.name).toBe("tastytrade");
+  });
+
+  it("declares five setup steps for a sandbox setup (Plugin API 2.4.0, #42), ticked by the secrets and Check", () => {
+    const { api, registered } = fakeApi();
+    createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket })(api);
+    expect(registered.setupSteps).toHaveLength(5);
+    expect(registered.setupSteps[0]).toMatchObject({ url: "https://developer.tastytrade.com/docs/sandbox" });
+    expect(registered.setupSteps[1].text).toMatch(/read, trade and openid/);
+    expect(registered.setupSteps[2].text).toMatch(/Create Grant/);
+    expect([...registered.setupSteps[3].settings].sort()).toEqual(registered.settings.filter((s) => s.type === "secret").map((s) => s.key).sort());
+    expect(registered.setupSteps[4]).toMatchObject({ connected: true });
+  });
+
+  it("still loads on a core without registerSetupSteps (Plugin API 2.3)", () => {
+    const { api, registered } = fakeApi();
+    delete api.registerSetupSteps;
+    createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket })(api);
+    expect(registered.settings).toHaveLength(5);
   });
 
   it("links each secret to tastytrade's page on where it comes from (Plugin API 2.4.0, #41)", () => {

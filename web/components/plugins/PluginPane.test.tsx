@@ -317,3 +317,31 @@ describe("PluginPane's docs links (Plugin API 2.4.0, #41)", () => {
     expect(render({ ...plugin("a", true), settings: [TOPIC] })).not.toContain("Learn more");
   });
 });
+
+describe("PluginPane's setup guide (Plugin API 2.4.0, #42)", () => {
+  const STEPS: PluginView["setupSteps"] = [
+    { text: "Make an account.", url: "https://example.com/sign-up", kind: "info", done: false },
+    { text: "Paste your token.", kind: "settings", done: true },
+    { text: "Press Check.", kind: "connected", done: false },
+  ];
+
+  it("shows the steps at the top of the pane, under its header and before its description, on or off", () => {
+    for (const enabled of [true, false]) {
+      const html = render({ ...plugin("a", enabled), description: "Does things.", setupSteps: STEPS });
+      const guide = html.indexOf('data-setup-guide="steps"');
+      expect(guide).toBeGreaterThan(html.indexOf('id="plugin-a-enabled"'));
+      expect(guide).toBeLessThan(html.indexOf("Does things."));
+      expect(html).toContain("3. Press Check.");
+    }
+  });
+
+  it("collapses the guide once every step that can tick has", () => {
+    const html = render({ ...plugin("a", true), setupSteps: STEPS.map((s) => ({ ...s, done: s.kind !== "info" })) });
+    expect(html).toContain('data-setup-guide="complete"');
+    expect(html).not.toContain("Press Check.");
+  });
+
+  it("shows no guide for a Plugin without steps", () => {
+    expect(render(plugin("a", true))).not.toContain("data-setup-guide");
+  });
+});

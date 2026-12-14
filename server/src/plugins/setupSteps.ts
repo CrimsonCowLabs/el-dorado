@@ -1,0 +1,96 @@
+// Setup steps (Plugin API 2.4.0, #42): a short numbered checklist a Plugin's server entry
+// declares once with `registerSetupSteps`, which the Plugins page shows at the top of the
+// Plugin's pane. A step ticks itself off from saved values: a `settings` step once the Settings
+// it names are set (skipping any whose `required.when` is false right now, #40's rule), a
+// `connected` step while the Plugin's last connection status is connected. A step with neither
+// is informational and never ticks. Nobody ticks a step by hand.
+//
+// defineSetupSteps checks the list's shape while the entry runs; checkSetupSteps checks it
+// against the Plugin's Settings and connection check once the entry has run, so steps may be
+// registered before or after the Settings they name.
+import { isHttpsUrl } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
+import { isPluginSettingValueSet, pluginSettingWhenHolds, type PluginSetting } from "./settings.js";
+
+/** A declared setup step, checked and normalized. */
+export type SetupStep = { text: string; url?: string } & (
+  | { kind: "settings"; settings: string[] }
+  | { kind: "connected" }
+  | { kind: "info" }
+);
+
+/**
+ * Checks what a Plugin passed to `registerSetupSteps` and returns it normalized, or throws a
+ * message naming the step (by its number, from 1) and what's wrong with it.
+ */
+export function defineSetupSteps(raw: unknown): SetupStep[] {
+  if (!Array.isArray(raw)) throw new Error("registerSetupSteps takes a list of steps, each like { text, url?, settings? | connected? }");
+  return raw.map((item, index) => defineSetupStep(item, `setup step ${index + 1}`));
+}
+
+function defineSetupStep(raw: unknown, where: string): SetupStep {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${where} must be an object like { text }`);
+  const d = raw as Record<string, unknown>;
+  const text = typeof d.text === "string" ? d.text.trim() : "";
+  if (text === "") throw new Error(`${where} needs its text: one plain sentence`);
+  const url = typeof d.url === "string" ? d.url.trim() : d.url;
+  if (url !== undefined && !isHttpsUrl(url)) throw new Error(`${where}'s url must be an https: URL, like "https://example.com/sign-up"`);
+  const base = { text, ...(url !== undefined ? { url: url as string } : {}) };
+
+  if (d.settings !== undefined && d.connected !== undefined) {
+    throw new Error(`${where} has both settings and connected: give it one or the other`);
+  }
+  if (d.settings !== undefined) {
+    const { settings } = d;
+    if (!Array.isArray(settings) || settings.length === 0 || !settings.every((k) => typeof k === "string")) {
+      throw new Error(`${where}'s settings must be a list of Setting keys, at least one`);
+    }
+    return { ...base, kind: "settings", settings: [...(settings as string[])] };
+  }
+  if (d.connected !== undefined) {
+    if (d.connected !== true) throw new Error(`${where}'s connected must be true`);
+    return { ...base, kind: "connected" };
+  }
+  return { ...base, kind: "info" };
+}
+
+/**
+ * Throws a message naming the step when one can never tick: it names a Setting the Plugin
+ * didn't declare, or it is done when connected and the Plugin registered no connection check.
+ */
+export function checkSetupSteps(steps: readonly SetupStep[], settings: readonly PluginSetting[], hasConnectionCheck: boolean): void {
+  steps.forEach((step, index) => {
+    const where = `setup step ${index + 1}`;
+    if (step.kind === "settings") {
+      const unknown = step.settings.find((key) => !settings.some((s) => s.key === key));
+      if (unknown !== undefined) throw new Error(`${where} names "${unknown}", which isn't one of the plugin's Settings`);
+    } else if (step.kind === "connected" && !hasConnectionCheck) {
+      throw new Error(`${where} is done when connected, but the plugin registered no connection check`);
+    }
+  });
+}
+
+/**
+ * Whether a step is ticked right now, given its Plugin's Settings, their current values by key
+ * and whether its last connection status is connected. A `settings` step is done when each
+ * Setting it names is set, skipping one whose `required.when` is false right now; an
+ * informational step never is.
+ */
+export function isSetupStepDone(
+  step: SetupStep,
+  settings: readonly PluginSetting[],
+  valueOf: (key: string) => string | undefined,
+  connected: boolean
+): boolean {
+  switch (step.kind) {
+    case "settings":
+      return step.settings.every((key) => {
+        const setting = settings.find((s) => s.key === key);
+        if (setting && pluginSettingWhenHolds(setting, valueOf) === false) return true;
+        return isPluginSettingValueSet(valueOf(key));
+      });
+    case "connected":
+      return connected;
+    case "info":
+      return false;
+  }
+}

@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { definePluginSetting } from "../plugins/settings.js";
+import { defineSetupSteps } from "../plugins/setupSteps.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
@@ -422,6 +423,108 @@ describe("the tastytrade plugin's required secrets (#40)", () => {
     expect(production.needsSetup).toBe(true);
     expect(requiredKeys(production)).toEqual(["production_client_secret", "production_refresh_token"]);
     expect((await put({ production_client_secret: "prod-secret", production_refresh_token: "prod-refresh" })).needsSetup).toBe(false);
+  });
+});
+
+describe("setup steps in /api/settings/plugins (Plugin API 2.4.0, #42)", () => {
+  afterEach(async () => {
+    const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
+    resetPluginConnections();
+  });
+
+  const GUIDED: LoadedPlugin = {
+    name: "@acme/plugin-guided",
+    id: "guided",
+    description: "",
+    enabledByDefault: false,
+    trades: false,
+    settings: [
+      definePluginSetting({ key: "env", label: "Env", type: "select", options: ["sandbox", "production"], default: "sandbox" }),
+      definePluginSetting({ key: "sandbox_token", label: "Sandbox token", type: "secret", required: { when: { setting: "env", is: "sandbox" } } }),
+      definePluginSetting({ key: "production_token", label: "Production token", type: "secret", required: { when: { setting: "env", is: "production" } } }),
+    ],
+    connectionCheck: async () => ({ ok: true }),
+    setupSteps: defineSetupSteps([
+      { text: "Make an account.", url: "https://example.com/sign-up" },
+      { text: "Paste your token.", settings: ["sandbox_token", "production_token"] },
+      { text: "Press Check.", connected: true },
+    ]),
+  };
+  const steps = async () => (await call("/api/settings/plugins")).body.plugins[0].setupSteps;
+
+  it("lists each step with its kind, url and whether it is done, switched off or not; a plugin without steps has none", async () => {
+    appWith([GUIDED, EXAMPLE]);
+    const { plugins } = (await call("/api/settings/plugins")).body;
+    expect(plugins[0].setupSteps).toEqual([
+      { text: "Make an account.", url: "https://example.com/sign-up", kind: "info", done: false },
+      { text: "Paste your token.", kind: "settings", done: false },
+      { text: "Press Check.", kind: "connected", done: false },
+    ]);
+    expect(plugins[1]).not.toHaveProperty("setupSteps");
+  });
+
+  it("ticks a settings step from saved values, counting only the Settings whose when holds", async () => {
+    appWith([GUIDED]);
+    await call("/api/settings/plugins", "PUT", { guided: { sandbox_token: "s" } });
+    expect((await steps())[1].done).toBe(true);
+    await call("/api/settings/plugins", "PUT", { guided: { env: "production" } });
+    expect((await steps())[1].done).toBe(false);
+    process.env.ELDORADO_PLUGIN_GUIDED_PRODUCTION_TOKEN = "from-env";
+    expect((await steps())[1].done).toBe(true);
+  });
+
+  it("ticks a connected step while the connection is connected, from Check or the plugin's own report", async () => {
+    const { recordConnectionReport } = await import("../plugins/connectionChecks.js");
+    appWith([GUIDED]);
+    expect((await call("/api/settings/plugins/guided/check", "POST", {})).body.plugins[0].setupSteps[2].done).toBe(true);
+    recordConnectionReport("guided", { ok: false, message: "Locked out." });
+    expect((await steps())[2].done).toBe(false);
+    recordConnectionReport("guided", { ok: true });
+    expect((await steps())[2].done).toBe(true);
+    expect((await steps())[0].done).toBe(false);
+  });
+});
+
+// The acceptance test for #42 on the real tastytrade plugin: its five steps tick through a
+// sandbox setup, simulated with saved values and a reported connection (no live credentials).
+describe("the tastytrade plugin's setup steps (#42)", () => {
+  afterEach(async () => {
+    const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
+    resetPluginConnections();
+  });
+
+  it("declares five steps, which tick as the chosen environment's pair is saved and the connection passes", async () => {
+    const { recordConnectionReport } = await import("../plugins/connectionChecks.js");
+    const { loaded } = await loadServerPlugins({
+      plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-tastytrade", enabled: true }],
+      readPackageJson: () => ({ eldorado: { id: "tastytrade", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
+      importServerEntry: (name) => import(`${name}/server`),
+      toolRegistry: (await import("../llm/toolRegistry.js")).createAiToolRegistry(),
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      log: (line) => {
+        throw new Error(line);
+      },
+    });
+    appWith(loaded);
+    const done = async () => ((await call("/api/settings/plugins")).body.plugins[0].setupSteps as any[]).map((s) => s.done);
+    const put = (fields: Record<string, string>) => call("/api/settings/plugins", "PUT", { tastytrade: fields });
+
+    const steps = (await call("/api/settings/plugins")).body.plugins[0].setupSteps;
+    expect(steps.map((s: any) => s.kind)).toEqual(["info", "info", "info", "settings", "connected"]);
+    expect(steps[0].url).toBe("https://developer.tastytrade.com/docs/sandbox");
+    expect(await done()).toEqual([false, false, false, false, false]);
+
+    await put({ sandbox_client_secret: "sb-secret" });
+    expect((await done())[3]).toBe(false);
+    await put({ sandbox_refresh_token: "sb-refresh" });
+    expect((await done())[3]).toBe(true);
+    recordConnectionReport("tastytrade", { ok: true, message: "Sandbox: connected, 1 account." });
+    expect(await done()).toEqual([false, false, false, true, true]);
+
+    // Production's pair counts only once production is the Order Environment.
+    await put({ order_environment: "production" });
+    expect((await done())[3]).toBe(false);
   });
 });
 

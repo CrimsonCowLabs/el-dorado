@@ -31,6 +31,10 @@ function fakeApi(opts = {}) {
   /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataSource[]} */
   const sources = [];
   const values = opts.settings ?? {};
+  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginConnectionCheck[]} */
+  const checks = [];
+  /** @type {(readonly import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[])[]} */
+  const setupSteps = [];
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
   return {
     tools,
@@ -40,7 +44,11 @@ function fakeApi(opts = {}) {
     settings,
     sources,
     values,
+    checks,
+    setupSteps,
     api: {
+      registerConnectionCheck: (/** @type {any} */ c) => checks.push(c),
+      registerSetupSteps: (/** @type {any} */ steps) => setupSteps.push(steps),
       registerMarketDataSource: (/** @type {any} */ s) => sources.push(s),
       pluginId: "example",
       routePrefix: "/api/plugins/example",
@@ -83,6 +91,35 @@ async function get(router, path) {
 }
 
 describe("example plugin server entry", () => {
+  describe("its connection check and setup steps (Plugin API 2.4.0, #42)", () => {
+    it("checks that the hosted API serves a proverb, saying why not when it doesn't", async () => {
+      const ok = fakeApi();
+      await registerExamplePlugin(ok.api);
+      expect(await ok.checks[0]()).toEqual({ ok: true, message: "The hosted API answered with a proverb." });
+      expect(ok.hostedCalls.at(-1)?.path).toBe("/proverb");
+      const down = fakeApi({ hostedGet: () => ({ ok: false, reason: "unreachable", deprecated: false }) });
+      await registerExamplePlugin(down.api);
+      expect(await down.checks[0]()).toEqual({ ok: false, message: "The hosted API didn't answer with a proverb: unreachable." });
+    });
+
+    it("declares one setup step of each kind, once", async () => {
+      const { api, setupSteps } = fakeApi();
+      await registerExamplePlugin(api);
+      expect(setupSteps).toHaveLength(1);
+      const [info, settings, connected] = setupSteps[0];
+      expect(info).toEqual({ text: expect.any(String), url: "https://github.com/CrimsonCowLabs/el-dorado#try-the-example-plugin" });
+      expect(settings).toMatchObject({ settings: ["topic", "signature"] });
+      expect(connected).toMatchObject({ connected: true });
+    });
+
+    it("still loads on a core without registerSetupSteps (Plugin API 2.3)", async () => {
+      const { api, tools } = fakeApi();
+      delete (/** @type {any} */ (api)).registerSetupSteps;
+      await registerExamplePlugin(api);
+      expect(tools).toHaveLength(1);
+    });
+  });
+
   it("registers the example_market_proverb tool, which returns a proverb on the asked topic", async () => {
     const { api, tools } = fakeApi();
     await registerExamplePlugin(api);

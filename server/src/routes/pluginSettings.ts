@@ -46,6 +46,11 @@
 // A Plugin's `https:` package `homepage` and a Setting's `helpUrl` (Plugin API 2.4.0, #41) are
 // served only when present, for the Plugins page to link as Docs and Learn more.
 //
+// A Plugin that declared setup steps (Plugin API 2.4.0, #42) is listed with its `setupSteps`,
+// each with its kind and whether it is done right now, judged like `required` from saved values
+// and the connection's last answer (see plugins/setupSteps.ts). An informational step is never
+// done. A Plugin without steps has no `setupSteps`.
+//
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
@@ -79,6 +84,7 @@ import {
   resolveDeclaredPluginSetting,
   type PluginSetting,
 } from "../plugins/settings.js";
+import { isSetupStepDone, type SetupStep } from "../plugins/setupSteps.js";
 import { secretView } from "./settings.js";
 
 interface PluginSettingViewBase {
@@ -103,6 +109,17 @@ export type PluginSettingView =
   | (PluginSettingViewBase & { type: "select"; options: Array<{ value: string; label: string }>; value: string | null })
   | (PluginSettingViewBase & { type: "boolean"; value: boolean })
   | (PluginSettingViewBase & { type: "secret"; set: boolean; last4: string | null });
+
+/** One of a Plugin's setup steps (Plugin API 2.4.0, #42) as the Plugins page shows it. */
+export interface PluginSetupStepView {
+  text: string;
+  /** Its `https:` page, shown as Open ↗, only when the Plugin gave one. */
+  url?: string;
+  /** What ticks it: the Settings it names, the connection, or nothing (`info`). */
+  kind: SetupStep["kind"];
+  /** Whether it is ticked right now; never for an `info` step. */
+  done: boolean;
+}
 
 export interface PluginView {
   /** The Plugin's manifest id. */
@@ -129,6 +146,8 @@ export interface PluginView {
   tradeGrant?: boolean;
   /** Its connection check's last answer, only for a Plugin that registered one (eodgooch/OpenTerminal#204). */
   connection?: PluginConnectionStatus;
+  /** Its setup steps, in order, only for a Plugin that declared some (Plugin API 2.4.0, #42). */
+  setupSteps?: PluginSetupStepView[];
 }
 
 type Change =
@@ -181,7 +200,22 @@ function view(plugin: LoadedPlugin): PluginView {
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(plugin.id) } : {}),
     ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),
+    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, plugin.setupSteps, valueOf) } : {}),
   };
+}
+
+function setupStepViews(
+  plugin: LoadedPlugin,
+  steps: readonly SetupStep[],
+  valueOf: (key: string) => string | undefined
+): PluginSetupStepView[] {
+  const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id).state === "ok";
+  return steps.map((step) => ({
+    text: step.text,
+    ...(step.url ? { url: step.url } : {}),
+    kind: step.kind,
+    done: isSetupStepDone(step, plugin.settings, valueOf, connected),
+  }));
 }
 
 /** Turns one sent Setting value into the string to store ("" clears it), or an error message.

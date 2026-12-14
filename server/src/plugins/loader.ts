@@ -33,6 +33,10 @@
 //
 // Plugin API 2.4.0 (#41) also adds `helpUrl` to a Setting: the loader fails a plugin whose
 // helpUrl isn't an `https:` URL. A plugin's package `homepage`, when `https:`, is its Docs link.
+//
+// Plugin API 2.4.0 (#42) also adds registerSetupSteps: a plugin's setup steps, declared once
+// while its entry runs, checked against its Settings and connection check once the entry has
+// run (see setupSteps.ts), so they may name Settings registered after them.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -55,6 +59,7 @@ import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marke
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { recordConnectionReport } from "./connectionChecks.js";
 import { checkPluginSettingConditions, definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
+import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -96,6 +101,9 @@ export interface LoadedPlugin {
   /** Its connection check, when its server entry registered one (Plugin API 1.2.0, eodgooch/OpenTerminal#204);
    * The Plugins page shows its last answer and runs it on Check. */
   connectionCheck?: PluginConnectionCheck;
+  /** Its setup steps (Plugin API 2.4.0, #42), in order, only when its server entry declared at
+   * least one. The Plugins page shows them at the top of its pane. */
+  setupSteps?: SetupStep[];
 }
 
 /** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */
@@ -121,6 +129,7 @@ interface Staged {
   broker?: Broker;
   trades: boolean;
   connectionCheck?: PluginConnectionCheck;
+  setupSteps?: SetupStep[];
 }
 
 /**
@@ -226,6 +235,13 @@ async function runEntry(
         logOnce("a malformed connection status (it needs ok true or false, and a message when false)");
       }
     },
+    // Plugin API 2.4.0 (#42): declared once while the entry runs. Its shape is checked here; what
+    // it names is checked once the entry has run (checkSetupSteps).
+    registerSetupSteps(steps: unknown) {
+      if (!loading) throw new Error("registerSetupSteps must be called while the plugin loads, before its entry returns");
+      if (staged.setupSteps) throw new Error("a plugin can register its setup steps only once");
+      staged.setupSteps = defineSetupSteps(steps);
+    },
   };
   try {
     await entry(api);
@@ -311,7 +327,9 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       checkPluginSettingConditions(staged.settings);
+      checkSetupSteps(staged.setupSteps ?? [], staged.settings, staged.connectionCheck !== undefined);
       plugin.settings = staged.settings;
+      if (staged.setupSteps?.length) plugin.setupSteps = staged.setupSteps;
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
       if (staged.connectionCheck) plugin.connectionCheck = staged.connectionCheck;
       for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);

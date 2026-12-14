@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   confirmLeaving,
+  pluginSetupGuide,
   pluginStatusDot,
   pluginSettingRequiredTag,
   pluginsPageHref,
@@ -238,5 +239,38 @@ describe("pluginSettingRequiredTag (#40)", () => {
     expect(pluginSettingRequiredTag(plugin("a"), setting(true, true))).toBe("needs-setup");
     expect(pluginSettingRequiredTag(plugin("a"), setting(true, false))).toBe("dim");
     expect(pluginSettingRequiredTag(plugin("a", false), setting(true, true))).toBe("dim");
+  });
+});
+
+describe("pluginSetupGuide (Plugin API 2.4.0, #42)", () => {
+  const info = { text: "Make an account.", url: "https://example.com/sign-up", kind: "info" as const, done: false };
+  const paste = (done: boolean) => ({ text: "Paste your token.", kind: "settings" as const, done });
+  const check = (done: boolean) => ({ text: "Press Check.", kind: "connected" as const, done });
+
+  it("is null for a Plugin without steps, so its pane looks as it did", () => {
+    expect(pluginSetupGuide(plugin("a"))).toBeNull();
+    expect(pluginSetupGuide(plugin("a", true, { setupSteps: [] }))).toBeNull();
+  });
+
+  it("numbers the steps from 1, ticked, not yet, or informational, with their urls, switched on or off", () => {
+    for (const enabled of [true, false]) {
+      expect(pluginSetupGuide(plugin("a", enabled, { setupSteps: [info, paste(true), check(false)] }))).toEqual({
+        steps: [
+          { number: 1, text: "Make an account.", url: "https://example.com/sign-up", tick: "info" },
+          { number: 2, text: "Paste your token.", tick: "done" },
+          { number: 3, text: "Press Check.", tick: "todo" },
+        ],
+        complete: false,
+      });
+    }
+  });
+
+  it("is complete once every step that can tick has, whatever the informational ones", () => {
+    expect(pluginSetupGuide(plugin("a", true, { setupSteps: [info, paste(true), check(true)] }))?.complete).toBe(true);
+    expect(pluginSetupGuide(plugin("a", true, { setupSteps: [info, paste(false), check(true)] }))?.complete).toBe(false);
+  });
+
+  it("is never complete with only informational steps, so it never hides them", () => {
+    expect(pluginSetupGuide(plugin("a", true, { setupSteps: [info] }))?.complete).toBe(false);
   });
 });

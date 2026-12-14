@@ -1,11 +1,12 @@
 "use client";
 
 import SaveForm from "./SaveForm";
+import SetupGuide from "./SetupGuide";
 import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
 import SettingField from "../settings/SettingField";
 import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
-import { pluginSettingRequiredTag, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
+import { pluginSettingRequiredTag, pluginSetupGuide, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
   describePluginConnection,
   describePluginSource,
@@ -49,6 +50,9 @@ type Props = {
  * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
  * still overrides it.
  *
+ * A Plugin that declared setup steps (Plugin API 2.4.0, #42) has its setup guide right under the
+ * header, switched on or off; one without steps has none.
+ *
  * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180) shows its status as its
  * hosted API last answered, and a Plugin that registered a connection check (Plugin API 1.2.0,
  * eodgooch/OpenTerminal#204) shows its last answer in the check's own words; Check asks again, switched on or not.
@@ -73,6 +77,7 @@ export default function PluginPane({
   onSave,
 }: Props) {
   const headingId = `plugin-${plugin.id}-heading`;
+  const guide = pluginSetupGuide(plugin);
   return (
     <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
@@ -98,6 +103,7 @@ export default function PluginPane({
           On
         </label>
       </div>
+      {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
       {plugin.description.trim() && <p>{plugin.description}</p>}
       <div className="dim text-[10px]">
         {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
