@@ -105,7 +105,8 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     fallback = d.default;
   }
 
-  if (d.helpUrl !== undefined && !isHttpsUrl(d.helpUrl)) {
+  const helpUrl = typeof d.helpUrl === "string" ? d.helpUrl.trim() : d.helpUrl;
+  if (helpUrl !== undefined && !isHttpsUrl(helpUrl)) {
     throw new Error(`${where}'s helpUrl must be an https: URL, like "https://example.com/help"`);
   }
 
@@ -117,7 +118,7 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     options,
     default: fallback,
     required: parseRequired(where, d.required),
-    ...(d.helpUrl !== undefined ? { helpUrl: (d.helpUrl as string).trim() } : {}),
+    ...(helpUrl !== undefined ? { helpUrl } : {}),
   };
 }
 

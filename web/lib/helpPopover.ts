@@ -38,6 +38,12 @@ export function helpPopoverTakesEscape(open: boolean, key: string): boolean {
   return open && key === "Escape";
 }
 
+/** Whether a field has anything for its ⓘ to show: a description, or a help page (a Plugin
+ * Setting's `helpUrl`, #41). Without either it has no ⓘ. */
+export function hasFieldHelp(description: string | undefined, helpUrl: string | undefined): boolean {
+  return !!description?.trim() || !!helpUrl;
+}
+
 /** The popover's id, named after its field's control, which points at it with aria-describedby. */
 export function helpPopoverId(controlId: string): string {
   return `${controlId}-help`;

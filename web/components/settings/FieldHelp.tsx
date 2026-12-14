@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "../../lib/helpPopover";
+import { hasFieldHelp, helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "../../lib/helpPopover";
 
 type Props = {
   /** The id of the field's control, which should point at helpPopoverId(controlId) with aria-describedby. */
@@ -61,7 +61,7 @@ export default function FieldHelp({ controlId, label, description, helpUrl }: Pr
     };
   }, [open]);
 
-  if (!description.trim() && !helpUrl) return null;
+  if (!hasFieldHelp(description, helpUrl)) return null;
   return (
     <span ref={ref}>
       <button

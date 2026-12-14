@@ -4,7 +4,7 @@ import SaveForm from "./SaveForm";
 import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
 import SettingField from "../settings/SettingField";
-import { helpPopoverId } from "../../lib/helpPopover";
+import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
 import { pluginSettingRequiredTag, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
   describePluginConnection,
@@ -76,7 +76,7 @@ export default function PluginPane({
   return (
     <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <h2 id={headingId} className="amber flex items-center gap-2 text-[13px]">
             <StatusDot plugin={plugin} />
             {plugin.name}
@@ -86,7 +86,7 @@ export default function PluginPane({
               Docs ↗
             </a>
           )}
-        </span>
+        </div>
         <label htmlFor={`plugin-${plugin.id}-enabled`} className="flex items-center gap-1">
           <input
             id={`plugin-${plugin.id}-enabled`}
@@ -227,7 +227,7 @@ function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: 
     );
   }
   const id = `setting-${view.name}`;
-  const help = !!meta.hint?.trim() || !!meta.helpUrl;
+  const help = hasFieldHelp(meta.hint, meta.helpUrl);
   return (
     <div className="relative flex justify-between">
       <span className="flex items-center gap-1">

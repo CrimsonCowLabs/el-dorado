@@ -43,7 +43,7 @@ import { BASE_URLS, createTastytradeApi } from "./tastytradeApi.js";
 /**
  * Each environment's secret pair. `helpUrl` (Plugin API 2.4.0, #41) is tastytrade's own page on
  * where that environment's OAuth app and Create Grant come from: its OAuth2 guide for
- * production, its sandbox guide (with the sandbox account tool) for the sandbox.
+ * production, its sandbox guide for the sandbox (docs/research/tastytrade-api.md cites both).
  * @type {Array<{ environment: TastytradeEnvironment; label: string; secretHelp: string; helpUrl: string }>}
  */
 const ENVIRONMENTS = [

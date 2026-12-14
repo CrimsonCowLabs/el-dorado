@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import FieldHelp from "./FieldHelp";
-import { helpPopoverId } from "../../lib/helpPopover";
+import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
 import { describeSetting, SETTING_FIELDS, type SettingFieldMeta, type SettingView } from "../../lib/settingsForm";
 
 type Props = {
@@ -31,7 +31,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
-  const popover = helpPopover && (!!meta.hint?.trim() || !!meta.helpUrl);
+  const popover = helpPopover && hasFieldHelp(meta.hint, meta.helpUrl);
   const describedBy = popover ? helpPopoverId(id) : undefined;
 
   let controlEl: ReactNode;

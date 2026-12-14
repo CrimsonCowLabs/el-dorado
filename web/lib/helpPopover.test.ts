@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "./helpPopover";
+import { hasFieldHelp, helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "./helpPopover";
+
+describe("hasFieldHelp", () => {
+  it("is true for a description, a help page (#41) or both, and false for neither or only blanks", () => {
+    expect(hasFieldHelp("What it is.", undefined)).toBe(true);
+    expect(hasFieldHelp("", "https://example.com/help")).toBe(true);
+    expect(hasFieldHelp(undefined, "https://example.com/help")).toBe(true);
+    expect(hasFieldHelp("   ", undefined)).toBe(false);
+    expect(hasFieldHelp(undefined, undefined)).toBe(false);
+  });
+});
 
 // The ⓘ help popover on the Plugins page (eodgooch/OpenTerminal#253): opened by a click, or Enter/Space on the
 // focused ⓘ; closed by the same, by Escape, or by a click or focus elsewhere. Never by hover.
