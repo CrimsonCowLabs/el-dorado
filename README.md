@@ -436,6 +436,8 @@ A paid plugin's premium features call its hosted API with your **License Key**, 
 
 The credentials and the 15-minute access tokens made from them stay on the API server; the browser only sees whether each one is set. Everything runs over one DXLink session. The plugin subscribes only to what the app has asked for: at most 500 stocks and 1,000 option contracts at a time, each dropped after 5 minutes without a request, and at most 50 Candle subscriptions at once (tastytrade allows 100), each held only while its request runs, because tastytrade's API terms forbid collecting large slices of the market. Facts about tastytrade's API, with links, are in [docs/research/tastytrade-api.md](docs/research/tastytrade-api.md).
 
+A read-only check script for maintainers, `plugins/tastytrade/probe/cli.js` (#35), runs the live market-data checks on production and the extended-hours order checks on the sandbox, from credentials in a gitignored `.env.tastytrade-probe`; [docs/research/tastytrade-api.md](docs/research/tastytrade-api.md#the-check-script-35) says how to fill in the file, run each mode and schedule it.
+
 ### Writing a plugin
 
 A plugin's `package.json` declares an id and the Plugin API major version it targets, and exports a server entry and/or a web entry:

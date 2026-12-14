@@ -18,5 +18,8 @@
   },
   "dependencies": {
     "@crimsoncowlabs/el-dorado-plugin-api": "file:../../packages/plugin-api"
+  },
+  "devDependencies": {
+    "@crimsoncowlabs/el-dorado-market-calendar": "file:../../packages/market-calendar"
   }
 }

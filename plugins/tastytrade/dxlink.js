@@ -152,10 +152,12 @@ const subscriptionKey = (s) => `${s.type}\u0000${s.symbol}\u0000${s.fromTime ?? 
  *   onEvent: (event: DxEvent) => void;
  *   log?: (line: string) => void;
  *   now?: () => number;
- * }} options
+ *   eventFields?: Record<string, readonly string[]>;
+ * }} options `eventFields` are the fields asked for per event type, EVENT_FIELDS by default (the
+ *   tastytrade check script, #35, asks for more, and for TradeETH).
  * @returns {DxLinkStream}
  */
-export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () => {}, now = Date.now }) {
+export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () => {}, now = Date.now, eventFields = EVENT_FIELDS }) {
   /** @type {Map<string, Map<string, Subscription>>} each consumer group's subscriptions, by key */
   const groups = new Map();
   /** @type {Map<string, Subscription>} the union of every group's, by key */
@@ -178,7 +180,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let keepaliveTimer;
   /** @type {Record<string, readonly string[]>} */
-  let fieldsByType = { ...EVENT_FIELDS };
+  let fieldsByType = { ...eventFields };
   /** Bumped by each connect and teardown, so a stale attempt or socket does nothing. */
   let generation = 0;
 
@@ -345,7 +347,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
             channel: FEED_CHANNEL,
             acceptAggregationPeriod: 0.1,
             acceptDataFormat: "COMPACT",
-            acceptEventFields: EVENT_FIELDS,
+            acceptEventFields: eventFields,
           });
           phase = "ready";
           subscribed.clear();

@@ -102,6 +102,56 @@ How the plugin maps the contract onto this (`plugins/tastytrade/orderData.js`):
 
 **Sandbox fills** ([Sandbox](https://developer.tastytrade.com/docs/sandbox)): orders go to a market simulator, never a real market. Most symbols fill against the simulator's mid price during market hours (a buy limit at or above the rounded mid fills, at the mid, not the limit); a day order that doesn't fill expires at the close. A few tickers follow scripted outcomes whatever the quote, which makes a by-hand test predictable: `TK` rests forever (to replace and cancel), `SWBI` fills at once (at its limit price, for fill import), `NAT` is rejected. The docs read these rules from the simulator's source and say to check them against your own orders.
 
+## The check script (#35)
+
+`plugins/tastytrade/probe/cli.js` runs the live checks behind #4 (overnight Price Bars, extended-hours quotes) and the sandbox half of #5 (#38), so an agent or a cron job can run them with no one at the keyboard. It reuses the plugin's REST client (token lock, backoff, User-Agent), quote token and DXLink stream. It has two modes and takes no options: no argument, environment variable or setting changes a host or turns a guard off.
+
+- **`market-data`** (production, read-only, for #4). Every request goes through one guarded fetch (`probe/guard.js`) that sends only GETs to `api.tastyworks.com`, besides the token call, and refuses any path holding `orders`. Each run records `GET /market-data/by-type?equity=SPY` (`last`, `lastExt`, `lastMkt`, `open`, `dayHighPrice`, `dayLowPrice`, `volume`, `summaryDate`, `updatedAt`, `lastTradeTime`, each found under its camelCase or dasherized spelling) and `GET /market-time/equities/sessions/current` (`start-at`, `open-at`, `close-at`, `close-at-ext`, `state`, and the next and previous sessions); subscribes `SPY{=5m}` without `tho` from the most recent Sunday 20:00 ET and lists each bar's time (UTC and ET), volume, the calendar's Market Session, and whether it falls between 20:00 and 04:00 ET; compares `SPY{=1d}` with `SPY{=1d,tho=true}` over the two weeks before; and records every `Trade` and `TradeETH` event for SPY over about 60 seconds.
+- **`sandbox-orders`** (the sandbox only, #5 steps 1–5). It refuses to start unless the plugin's sandbox host is `https://api.cert.tastyworks.com`, written into the script, and its fetch refuses any other host. Every call sends `Accept-Version: 20261012`. Step 1 dry-runs and places a resting 1-share SPY limit buy at $100 for each of `Day`, `Ext`, `Ext Overnight`, `GTC Ext` and `GTC Ext Overnight`; step 2 dry-runs `Market`, `Stop` and `Stop Limit` (stop at $1,000) with `Ext` and with `Ext Overnight`; step 3 dry-runs a call from the sandbox's SPY chain with `Ext`; step 4 dry-runs `Ext Overnight` on GME (in neither the S&P 500 nor the Nasdaq-100); step 5 places `Ext Overnight` on `TK`, replaces it with `Day` and reads the replacement back, then the reverse. Each run first re-reads every order earlier runs placed (from their records) and `…/orders/live`, so a night of runs shows how each time-in-force fares as the sessions change. It leaves its orders in place.
+- **There is no production order mode.** Nothing in the script places, replaces, cancels or dry-runs an order on production.
+- **Output.** Each run writes one record, `data/probe/<mode>/<UTC time>.json` (never overwriting one): the run's time in UTC and ET, the Market Session then (`packages/market-calendar`), the parsed results, and every request with tastytrade's raw answer. The client secrets, refresh tokens, access tokens and quote token are cut out of the record and of everything it prints, and any field named like a token or secret is blanked. Request bodies aren't kept. Nothing is printed but the record's path, the DXLink stream's log lines and a failure's message.
+
+**Setting it up.** Create `.env.tastytrade-probe` at the repo root (gitignored, as is `data/probe/`), with the credentials of your OAuth apps, made as under "Hosts and credentials" above:
+
+```sh
+# production: market-data mode (read scope is enough)
+TASTYTRADE_PRODUCTION_CLIENT_SECRET=...
+TASTYTRADE_PRODUCTION_REFRESH_TOKEN=...
+# the sandbox's own OAuth app: sandbox-orders mode (read and trade scopes)
+TASTYTRADE_SANDBOX_CLIENT_SECRET=...
+TASTYTRADE_SANDBOX_REFRESH_TOKEN=...
+```
+
+Only this file is read; the variables aren't taken from the environment. Keep it to yourself (`chmod 600 .env.tastytrade-probe`). A mode needs only its own two lines.
+
+**Running each mode once by hand** (Node 22 or later, for the built-in WebSocket), from the repo root after `npm ci`:
+
+```sh
+node plugins/tastytrade/probe/cli.js market-data     # about a minute
+node plugins/tastytrade/probe/cli.js sandbox-orders
+```
+
+Each prints `Wrote data/probe/<mode>/<time>.json`, or why it failed, and exits 0 or 1 (2 for a wrong argument). The token lock still holds within a run: a refused token call isn't retried, so a wrong credential costs one failed login per run.
+
+**Scheduling one weekday night.** The checks run at Mon 16:30 and 20:30, then 22:00, and Tue 02:00, 05:00, 08:00 and 10:00 ET, both modes each time. Install this with `crontab -e`, with `REPO` set to your checkout and `NODE` to `which node` (cron's `PATH` is short). `CRON_TZ` is read by cronie and other Vixie-cron descendants; where it isn't, convert the times to the machine's zone. Remove the lines after the night, or they run every Monday.
+
+```crontab
+CRON_TZ=America/New_York
+REPO=/path/to/el-dorado
+NODE=/usr/bin/node
+# Monday 16:30 and 20:30 ET
+30 16,20 * * 1  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js market-data    >> "$REPO/data/probe/cron.log" 2>&1
+30 16,20 * * 1  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+# Monday 22:00 ET
+0 22 * * 1      cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js market-data    >> "$REPO/data/probe/cron.log" 2>&1
+0 22 * * 1      cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+# Tuesday 02:00, 05:00, 08:00 and 10:00 ET
+0 2,5,8,10 * * 2  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js market-data    >> "$REPO/data/probe/cron.log" 2>&1
+0 2,5,8,10 * * 2  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+```
+
+Create `data/probe/` first (`mkdir -p data/probe`) so the first run's log has somewhere to go. The two modes use different hosts and credentials, so running them at the same minute is fine; the market-data mode holds one DXLink session (of tastytrade's 5) for about a minute, so a running El Dorado with the plugin on keeps working.
+
 ## Real-time or delayed?
 
 What primary sources say, and what they don't:

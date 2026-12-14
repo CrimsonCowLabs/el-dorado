@@ -19,3 +19,7 @@ data/images/
 
 # Plugin web entries generated from eldorado.config.json at build time (#145)
 web/generated/
+
+# The tastytrade check script (#35): its credentials, and the records each run writes
+.env.tastytrade-probe
+data/probe/

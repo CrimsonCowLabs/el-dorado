@@ -48,7 +48,7 @@ export function candleSymbol(streamerSymbol, interval) {
  * attributes differently) matches the one subscribed to.
  * @param {string} symbol
  */
-function canonicalCandleSymbol(symbol) {
+export function canonicalCandleSymbol(symbol) {
   const match = /^(.*)\{(.*)\}$/.exec(symbol);
   if (!match) return symbol;
   const attributes = match[2].split(",").map((a) => a.trim());

@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["*.js"],
-  "exclude": ["*.test.js"]
+  "include": ["*.js", "probe/*.js"],
+  "exclude": ["*.test.js", "probe/*.test.js"]
 }
