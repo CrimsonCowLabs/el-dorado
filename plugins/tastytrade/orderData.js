@@ -23,6 +23,7 @@ import { decimalOfNumber, parseDecimal, toDecimalString, toNumber, withSign } fr
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderPreview} BrokerOrderPreview */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerPosition} BrokerPosition */
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerSession} BrokerSession */
 
 const ORDER_TYPES = /** @type {const} */ ({ market: "Market", limit: "Limit", stop: "Stop", stop_limit: "Stop Limit" });
 const TIME_IN_FORCE = /** @type {const} */ ({ day: "Day", gtc: "GTC" });
@@ -36,7 +37,8 @@ const FROM_ORDER_TYPE = { Market: "market", Limit: "limit", Stop: "stop", "Stop 
 
 /**
  * tastytrade's time-in-force as the contract's: what lasts past today is `gtc`, the rest `day`
- * (an extended-hours or IOC order placed elsewhere is shown as the nearest of the two).
+ * (an IOC order placed elsewhere is shown as `day`, a GTD one as `gtc`; an extended-hours one
+ * also carries its likely sessions, `LIKELY_SESSIONS`).
  * @param {unknown} tif
  * @returns {BrokerOrder["timeInForce"] | null}
  */
@@ -46,6 +48,21 @@ function fromTimeInForce(tif) {
   if (tif === "Day" || tif === "IOC" || tif.startsWith("Ext")) return "day";
   return null;
 }
+
+/**
+ * The Market Sessions (ADR-0013) a working order placed in tastytrade's own platform with an
+ * extended-hours time-in-force likely works in, in `BROKER_SESSIONS` order. UNVERIFIED (#36):
+ * this is the natural reading of each name, shown until the hand check (#5) is done; #6
+ * replaces it with the confirmed table. Read side only: tastytrade's `limits` still declare no
+ * sessions, so the core sends it `core` orders only, and `replaceOrder` still refuses these.
+ * @type {Readonly<Record<string, readonly BrokerSession[]>>}
+ */
+const LIKELY_SESSIONS = {
+  Ext: ["early", "core", "late"],
+  "GTC Ext": ["early", "core", "late"],
+  "Ext Overnight": ["overnight", "early", "core", "late"],
+  "GTC Ext Overnight": ["overnight", "early", "core", "late"],
+};
 
 /**
  * tastytrade's statuses as the contract's. Received, Routed, In Flight and Contingent haven't
@@ -203,10 +220,10 @@ export function sameLegs(raw, order) {
 
 /**
  * Order `raw`'s tastytrade time-in-force if it is an extended-hours one (`Ext`, `Ext Overnight`,
- * `GTC Ext`, `GTC Ext Overnight`), else null. The contract has no extended-hours time-in-force
- * yet (#210), so such an order is shown as `day` or `gtc`, and a replacement built from that
- * would quietly narrow it to core hours. Shares its prefixes with `fromTimeInForce`; #210
- * changes both.
+ * `GTC Ext`, `GTC Ext Overnight`), else null. Such an order reads back with its likely sessions
+ * (`LIKELY_SESSIONS`, unverified), but tastytrade declares no sessions it takes until #6
+ * confirms that mapping, so a replacement would go as `Day` or `GTC` and quietly narrow the
+ * order to core hours. Shares its prefixes with `fromTimeInForce`.
  * @param {any} raw
  * @returns {string | null}
  */
@@ -298,6 +315,7 @@ export function toBrokerOrder(raw) {
     priceEffect: effect === "Debit" ? "debit" : effect === "Credit" ? "credit" : null,
     submittedAt: isoTime(raw["received-at"]) ?? isoTime(raw["updated-at"]) ?? "",
     rejectReason: typeof raw["reject-reason"] === "string" && raw["reject-reason"] !== "" ? raw["reject-reason"] : null,
+    ...(Object.hasOwn(LIKELY_SESSIONS, raw["time-in-force"]) ? { sessions: [...LIKELY_SESSIONS[raw["time-in-force"]]] } : {}),
   };
 }
 

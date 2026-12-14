@@ -3,10 +3,20 @@
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
 // every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the
 // user changes its prices, its time-in-force and, for a single-Leg order, its quantity.
-import type { BrokerOrder } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { BrokerOrder, BrokerSession } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
-import { beyondCore, environmentLabel, needsLimitPrice, needsStopPrice, ORDER_TYPE_LABELS, sessionsLabel, TIME_IN_FORCE_LABELS, type TimeInForce } from "./orderTicket";
+import {
+  beyondCore,
+  environmentLabel,
+  needsLimitPrice,
+  needsStopPrice,
+  ORDER_TYPE_LABELS,
+  sessionsKey,
+  sessionsLabel,
+  TIME_IN_FORCE_LABELS,
+  type TimeInForce,
+} from "./orderTicket";
 
 /** How often the open orders are fetched again while the widget is on screen. */
 export const OPEN_ORDERS_REFRESH_MS = 5_000;
@@ -46,6 +56,19 @@ export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "ti
   const price = [ORDER_TYPE_LABELS[order.type], ...prices, order.priceEffect ?? null].filter(Boolean).join(" ");
   const sessions = beyondCore(order.sessions) ? sessionsLabel(order.sessions) : null;
   return [order.legs.map(legText).join(" / "), price, TIME_IN_FORCE_LABELS[order.timeInForce], sessions].filter(Boolean).join(" · ");
+}
+
+/**
+ * Why REPLACE isn't offered for `order`, or null when it is. A replacement keeps the order's
+ * Market Sessions, so one working in sessions its Broker didn't declare it takes (`declared`, as
+ * offeredChoices gives it) would only be refused by the core (`outside_limits`): e.g. a
+ * tastytrade `Ext` order placed in tastytrade's own platform (#36).
+ */
+export function replaceBlockedBySessions(order: Pick<BrokerOrder, "sessions">, declared: ReadonlyArray<readonly BrokerSession[]>): string | null {
+  if (!beyondCore(order.sessions)) return null;
+  const key = sessionsKey(order.sessions);
+  if (declared.some((set) => sessionsKey(set) === key)) return null;
+  return `This Broker doesn't take orders in ${sessionsLabel(order.sessions)}; change it at the Broker instead.`;
 }
 
 /** Who placed an order, for its row in the list. */

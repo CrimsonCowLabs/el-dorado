@@ -714,6 +714,29 @@ describe("orders: working orders", () => {
     expect(calls.every((c) => c.headers["accept-version"] === "20261012")).toBe(true);
     expect(new URL(calls[0].url).host).toBe("api.cert.tastyworks.com");
   });
+
+  // An extended-hours time-in-force placed in tastytrade's own platform, read with its natural
+  // meaning, unverified (#36; #6 confirms or corrects it).
+  it.each([
+    ["Ext", "day", ["early", "core", "late"]],
+    ["GTC Ext", "gtc", ["early", "core", "late"]],
+    ["Ext Overnight", "day", ["overnight", "early", "core", "late"]],
+    ["GTC Ext Overnight", "gtc", ["overnight", "early", "core", "late"]],
+  ])("reads a working %s order as %s in its likely sessions", async (tif, timeInForce, sessions) => {
+    const { broker } = plugin({ [`GET ${ORDERS}/live`]: () => pagedResponse([order({ "time-in-force": tif })]) });
+    const [read] = await broker.orders(ACCOUNT);
+    expect(read).toMatchObject({ id: "771043", timeInForce, sessions });
+  });
+
+  it.each([
+    ["Day", "day"],
+    ["GTC", "gtc"],
+  ])("reads a working %s order as %s with no sessions, so core only", async (tif, timeInForce) => {
+    const { broker } = plugin({ [`GET ${ORDERS}/live`]: () => pagedResponse([order({ "time-in-force": tif })]) });
+    const [read] = await broker.orders(ACCOUNT);
+    expect(read.timeInForce).toBe(timeInForce);
+    expect(read).not.toHaveProperty("sessions");
+  });
 });
 
 describe("orders: the Order Preview", () => {
@@ -1024,6 +1047,20 @@ describe("orders: replacing and cancelling", () => {
       expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
     }
   );
+
+  it("reads an Ext order back with its sessions, and still refuses to replace it, even with those sessions", async () => {
+    const ext = { ...original(), "time-in-force": "Ext" };
+    const { broker, fetch } = plugin({
+      ...noOrders(),
+      [`GET ${ORDERS}/live`]: () => pagedResponse([ext]),
+      [`GET ${ORDERS}/771043`]: () => json(200, { data: ext }),
+    });
+    const [read] = await broker.orders(ACCOUNT);
+    expect(read).toMatchObject({ id: "771043", timeInForce: "day", sessions: ["early", "core", "late"] });
+    const refusal = broker.replaceOrder(ACCOUNT, read.id, replacement({ timeInForce: read.timeInForce, sessions: read.sessions }));
+    await expect(refusal).rejects.toThrow(`This order's tastytrade time-in-force is "Ext" (extended hours), and replacing it here would narrow it to core hours; change it in tastytrade instead.`);
+    expect(sent(fetch, "PUT", `${ORDERS}/771043`)).toHaveLength(0);
+  });
 
   it.each([
     ["Day", "day"],

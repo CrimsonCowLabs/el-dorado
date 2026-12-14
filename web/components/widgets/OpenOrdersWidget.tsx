@@ -11,6 +11,7 @@ import {
   describeOpenOrder,
   OPEN_ORDERS_REFRESH_MS,
   placedByLabel,
+  replaceBlockedBySessions,
   replaceFormFor,
   type OpenOrder,
   type OpenOrdersResponse,
@@ -115,8 +116,8 @@ export default function OpenOrdersWidget() {
   });
   const linked = orderablePortfolios(portfolios);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
-  // A replacement's time-in-force is one the Broker declared; the core refuses any other.
-  const { timeInForce } = offeredChoices(brokers.find((b) => b.id === target?.link.brokerId)?.limits);
+  // A replacement's time-in-force and sessions are ones the Broker declared; the core refuses any other.
+  const { timeInForce, sessions: declaredSessions } = offeredChoices(brokers.find((b) => b.id === target?.link.brokerId)?.limits);
   const { data: open, error: listError } = useQuery({
     queryKey: ["open-orders", target?.id],
     queryFn: () => apiGet<OpenOrdersResponse>(`/api/portfolios/${target!.id}/orders`),
@@ -255,29 +256,39 @@ export default function OpenOrdersWidget() {
             </tr>
           </thead>
           <tbody>
-            {orders.map((o) => (
-              <tr key={o.id} data-testid="open-order">
-                <td title={`${o.id} · submitted ${o.submittedAt}`}>{describeOpenOrder(o)}</td>
-                <td>{o.status}</td>
-                <td className={o.placedBy ? "" : "dim"}>{placedByLabel(o.placedBy)}</td>
-                <td className="whitespace-nowrap">
-                  <button className="term-btn" type="button" disabled={blocked} data-testid="replace-order" onClick={() => startReplace(o)}>
-                    REPLACE
-                  </button>{" "}
-                  <button
-                    className="term-btn"
-                    type="button"
-                    disabled={blocked || cancel.isPending}
-                    data-testid="cancel-order"
-                    onClick={() => {
-                      if (window.confirm(cancelConfirmation(o, target.link.environment))) cancel.mutate({ id: target.id, orderId: o.id });
-                    }}
-                  >
-                    CANCEL
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {orders.map((o) => {
+              const notReplaceable = replaceBlockedBySessions(o, declaredSessions);
+              return (
+                <tr key={o.id} data-testid="open-order">
+                  <td title={`${o.id} · submitted ${o.submittedAt}`}>{describeOpenOrder(o)}</td>
+                  <td>{o.status}</td>
+                  <td className={o.placedBy ? "" : "dim"}>{placedByLabel(o.placedBy)}</td>
+                  <td className="whitespace-nowrap">
+                    <button
+                      className="term-btn"
+                      type="button"
+                      disabled={blocked || !!notReplaceable}
+                      title={notReplaceable ?? undefined}
+                      data-testid="replace-order"
+                      onClick={() => startReplace(o)}
+                    >
+                      REPLACE
+                    </button>{" "}
+                    <button
+                      className="term-btn"
+                      type="button"
+                      disabled={blocked || cancel.isPending}
+                      data-testid="cancel-order"
+                      onClick={() => {
+                        if (window.confirm(cancelConfirmation(o, target.link.environment))) cancel.mutate({ id: target.id, orderId: o.id });
+                      }}
+                    >
+                      CANCEL
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

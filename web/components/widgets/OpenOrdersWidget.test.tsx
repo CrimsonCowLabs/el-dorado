@@ -151,3 +151,45 @@ describe("open orders working beyond core", () => {
     expect(queries.some((q) => q.queryKey[0] === "brokers")).toBe(true);
   });
 });
+
+// A working order whose sessions its Broker doesn't declare it takes (#36): tastytrade reads an
+// `Ext` order placed in its own platform back with its likely sessions, but declares no
+// `limits.sessions`, so it takes `core` orders only. A stubbed Broker stands in for it.
+describe("an open order in sessions its Broker doesn't take", () => {
+  const CORE_ONLY_LIMITS = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit", "stop", "stop_limit"], timeInForce: ["day", "gtc"] };
+  const ext = {
+    ...working("771043", null),
+    legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 10 }],
+    type: "limit",
+    timeInForce: "day",
+    limitPrice: 150.25,
+    stopPrice: null,
+    priceEffect: "debit",
+    sessions: ["early", "core", "late"],
+  };
+  beforeEach(() => {
+    queries = [];
+    answers = {
+      portfolios: [{ id: 2, name: "tastytrade", link: { ...link("sandbox"), brokerId: "tastytrade" } }],
+      brokers: [{ id: "tastytrade", name: "tastytrade", enabled: true, limits: CORE_ONLY_LIMITS }],
+      settings: tradingSwitch("true"),
+      "open-orders": { environment: "sandbox", orders: [ext, working("771050", null)] },
+    };
+  });
+
+  it("lists the order with its sessions", () => {
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html).toContain("BUY 10 AAPL · Limit 150.25 debit · Day · Early + core + late");
+    expect(html.match(/data-testid="open-order"/g)).toHaveLength(2);
+  });
+
+  it("doesn't offer to replace it, says why, and still offers to cancel it", () => {
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    const replaceButtons = html.match(/<button[^>]*data-testid="replace-order"[^>]*>/g) ?? [];
+    expect(replaceButtons).toHaveLength(2);
+    expect(replaceButtons[0]).toContain("disabled");
+    expect(replaceButtons[0]).toContain("This Broker doesn&#x27;t take orders in Early + core + late; change it at the Broker instead.");
+    expect(replaceButtons[1]).not.toContain("disabled");
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*data-testid="cancel-order"/);
+  });
+});

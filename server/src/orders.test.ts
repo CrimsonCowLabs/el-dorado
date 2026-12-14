@@ -716,6 +716,34 @@ describe("listOpenOrders", () => {
     ]);
   });
 
+  // A Broker can read back an order in sessions it doesn't declare it takes: tastytrade's `Ext`
+  // order placed in its own platform (#36), while it declares `core` orders only.
+  it("lists an order in sessions its Broker doesn't take as it is, and refuses a replacement in them before the Broker sees it", async () => {
+    const working = await workingStop();
+    const { sessions: _declared, ...coreOnlyLimits } = paper.limits;
+    const previews: unknown[] = [];
+    const coreOnly = createBrokerRegistry();
+    coreOnly.register({
+      pluginId: "paper-broker",
+      enabled: () => true,
+      broker: {
+        ...paper,
+        limits: coreOnlyLimits,
+        orders: async (accountId) => (await paper.orders(accountId)).map((o) => ({ ...o, sessions: ["early", "core", "late"] as const })),
+        previewOrder: async (accountId, order) => {
+          previews.push(order);
+          return paper.previewOrder(accountId, order);
+        },
+      },
+    });
+    const result = await orders.listOpenOrders(coreOnly, portfolioId, opts());
+    expect(result.ok && result.orders).toEqual([expect.objectContaining({ id: working.id, sessions: ["early", "core", "late"], placedBy: user })]);
+    const replacement = stopSellAapl({ type: "limit", limitPrice: 125, stopPrice: null, sessions: ["early", "core", "late"] });
+    const preview = await orders.previewOrder(coreOnly, { portfolioId, order: replacement, cause: user, replaces: working.id }, opts());
+    expect(preview).toMatchObject({ ok: false, status: 400, reason: "outside_limits" });
+    expect(previews).toEqual([]);
+  });
+
   it("is a read, so it works with the Trading Switch off", async () => {
     await workingStop();
     config.setStoredSetting("TRADING_ENABLED", "false");
