@@ -260,21 +260,21 @@ describe("PluginPane's required Settings and needs setup (#40)", () => {
 
   it("tags a currently required Setting, in the needs-setup colour while the Plugin is on and it is missing", () => {
     const html = render({ ...plugin("a", true), needsSetup: true, settings: [MISSING, SET, LOUD] });
-    expect(tagOf(html, "Service token")).toContain('data-required="missing"');
+    expect(tagOf(html, "Service token")).toContain('data-required="needs-setup"');
     expect(tagOf(html, "Service token")).toContain("needs-setup");
-    expect(tagOf(html, "Proverb topic")).toContain('data-required="set"');
+    expect(tagOf(html, "Proverb topic")).toContain('data-required="dim"');
     expect(tagOf(html, "Proverb topic")).not.toContain("needs-setup");
     expect(html.match(/data-required=/g)).toHaveLength(2);
   });
 
   it("tags a required boolean beside its label too", () => {
     const html = render({ ...plugin("a", true), settings: [{ ...LOUD, required: true }] });
-    expect(html).toContain('data-required="set"');
+    expect(html).toContain('data-required="dim"');
   });
 
   it("keeps the tag dim while the Plugin is off", () => {
     const html = render({ ...plugin("a", false), settings: [MISSING] });
-    expect(html).toContain('data-required="set"');
+    expect(html).toContain('data-required="dim"');
     expect(html).not.toContain("needs-setup");
   });
 });

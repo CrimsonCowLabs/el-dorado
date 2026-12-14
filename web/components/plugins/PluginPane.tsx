@@ -5,7 +5,7 @@ import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
 import SettingField from "../settings/SettingField";
 import { helpPopoverId } from "../../lib/helpPopover";
-import { pluginSettingRequiredTag } from "../../lib/pluginsPage";
+import { pluginSettingRequiredTag, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
   describePluginConnection,
   describePluginSource,
@@ -181,20 +181,20 @@ type FieldProps = {
   pluginId: string;
   setting: PluginSettingView;
   /** Its "required" tag (#40), if any. */
-  requiredTag: "missing" | "set" | null;
+  requiredTag: PluginSettingRequiredTag | null;
   edit: PluginSettingEdit;
   onChange: (value: PluginSettingEdit) => void;
 };
 
 /** A currently required Setting's tag (Plugin API 2.4.0, #40): in the needs-setup colour while
  * the Plugin is on and the value is missing, else dim. */
-function RequiredTag({ tag }: { tag: "missing" | "set" | null }) {
+function RequiredTag({ tag }: { tag: PluginSettingRequiredTag | null }) {
   if (!tag) return null;
   return (
     <span
       data-required={tag}
-      className={`${tag === "missing" ? "needs-setup" : "dim"} text-[10px] uppercase`}
-      title={tag === "missing" ? "Required, and not set yet" : "Required"}
+      className={`${tag} text-[10px] uppercase`}
+      title={tag === "needs-setup" ? "Required, and not set yet" : "Required"}
     >
       required
     </span>

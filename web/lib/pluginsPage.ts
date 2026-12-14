@@ -121,12 +121,15 @@ export function pluginStatusDot(plugin: PluginView): PluginStatusDot {
   return "connected";
 }
 
-/** A Setting's "required" tag (Plugin API 2.4.0, #40): none unless it is required right now
- * (always, or while its `when` holds as saved); `missing`, in the needs-setup colour, while the
- * Plugin is on and the value is unset; else `set`, dim. */
-export function pluginSettingRequiredTag(plugin: PluginView, setting: PluginSettingView): "missing" | "set" | null {
+/** How a Setting's "required" tag shows (Plugin API 2.4.0, #40): in the needs-setup colour, or dim. */
+export type PluginSettingRequiredTag = "needs-setup" | "dim";
+
+/** A Setting's "required" tag: none unless it is required right now (always, or while its
+ * `when` holds as saved); in the needs-setup colour while the Plugin is on and the value is
+ * unset; else dim. */
+export function pluginSettingRequiredTag(plugin: PluginView, setting: PluginSettingView): PluginSettingRequiredTag | null {
   if (!setting.required) return null;
-  return plugin.enabled && setting.missing ? "missing" : "set";
+  return plugin.enabled && setting.missing ? "needs-setup" : "dim";
 }
 
 /** What a Plugin's switch sends, at once, or null when it has nothing to change. */

@@ -290,9 +290,6 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   });
 });
 
-// The acceptance test for eodgooch/OpenTerminal#176: the real example plugin, loaded as index.ts loads it, is
-// switched off through Settings, and with no restart its route answers 404 and the AI is no
-// longer offered its tool.
 // Required Settings and needs setup (Plugin API 2.4.0, #40): judged from saved values, on every read.
 describe("needs setup in /api/settings/plugins (Plugin API 2.4.0, #40)", () => {
   const BROKER: LoadedPlugin = {
@@ -351,6 +348,19 @@ describe("needs setup in /api/settings/plugins (Plugin API 2.4.0, #40)", () => {
     expect((await read()).needsSetup).toBe(true);
   });
 
+  it("doesn't require a when's Setting while the Setting deciding it is unset", async () => {
+    const undecided: LoadedPlugin = {
+      ...BROKER,
+      settings: [
+        definePluginSetting({ key: "env", label: "Env", type: "select", options: ["sandbox", "production"] }),
+        definePluginSetting({ key: "token", label: "Token", type: "secret", required: { when: { setting: "env", is: ["sandbox", "production"] } } }),
+      ],
+    };
+    appWith([undecided]);
+    expect(await read()).toMatchObject({ needsSetup: false, settings: [{ required: false }, { required: false, missing: false }] });
+    expect((await call("/api/settings/plugins", "PUT", { broker: { env: "sandbox" } })).body.plugins[0].needsSetup).toBe(true);
+  });
+
   it("never says a switched-off plugin needs setup, though its tags still show what is missing", async () => {
     appWith([{ ...BROKER, enabledByDefault: false }]);
     const plugin = await read();
@@ -391,6 +401,9 @@ describe("the tastytrade plugin's required secrets (#40)", () => {
   });
 });
 
+// The acceptance test for eodgooch/OpenTerminal#176: the real example plugin, loaded as index.ts loads it, is
+// switched off through Settings, and with no restart its route answers 404 and the AI is no
+// longer offered its tool.
 describe("switching the example plugin off in Settings, with no restart", () => {
   function anthropicReply(body: unknown) {
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });

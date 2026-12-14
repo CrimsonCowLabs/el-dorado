@@ -26,11 +26,11 @@ export interface PluginSetting {
   /** Whether the Plugin can't work without it (Plugin API 2.4.0, #40): never, always, or only
    * while the earlier select or boolean `when.setting` has one of the values `when.is` (a
    * boolean's as "true" or "false"). */
-  required: PluginSettingRequirement;
+  required: NormalizedPluginSettingRequirement;
 }
 
 /** A Plugin Setting's `required`, normalized: `is` is always a list. */
-export type PluginSettingRequirement = boolean | { when: { setting: string; is: string[] } };
+export type NormalizedPluginSettingRequirement = boolean | { when: { setting: string; is: string[] } };
 
 const TYPES: readonly PluginSettingType[] = ["text", "secret", "select", "boolean"];
 
@@ -110,7 +110,7 @@ export function definePluginSetting(raw: unknown): PluginSetting {
 
 /** Checks a `required`'s shape; whether its `when` names a fitting Setting needs the whole list
  * (see checkPluginSettingConditions). */
-function parseRequired(where: string, raw: unknown): PluginSettingRequirement {
+function parseRequired(where: string, raw: unknown): NormalizedPluginSettingRequirement {
   if (raw === undefined || raw === false) return false;
   if (raw === true) return true;
   const when = (raw as { when?: unknown } | null)?.when as { setting?: unknown; is?: unknown } | null | undefined;
@@ -168,6 +168,17 @@ export function isPluginSettingRequiredNow(
   valueOf: (key: string) => string | undefined
 ): boolean {
   if (typeof setting.required === "boolean") return setting.required;
+  return pluginSettingWhenHolds(setting, valueOf) === true;
+}
+
+/** Whether `setting`'s `when` holds right now, given its Plugin's current values by key: false
+ * while the Setting it names is unset or has another value, and undefined for a Setting with no
+ * `when`. */
+export function pluginSettingWhenHolds(
+  setting: PluginSetting,
+  valueOf: (key: string) => string | undefined
+): boolean | undefined {
+  if (typeof setting.required !== "object") return undefined;
   const { setting: on, is } = setting.required.when;
   const value = valueOf(on);
   return value !== undefined && is.includes(value);

@@ -235,8 +235,8 @@ describe("pluginSettingRequiredTag (#40)", () => {
   });
 
   it("tags a required Setting, in the needs-setup colour while the Plugin is on and it is missing", () => {
-    expect(pluginSettingRequiredTag(plugin("a"), setting(true, true))).toBe("missing");
-    expect(pluginSettingRequiredTag(plugin("a"), setting(true, false))).toBe("set");
-    expect(pluginSettingRequiredTag(plugin("a", false), setting(true, true))).toBe("set");
+    expect(pluginSettingRequiredTag(plugin("a"), setting(true, true))).toBe("needs-setup");
+    expect(pluginSettingRequiredTag(plugin("a"), setting(true, false))).toBe("dim");
+    expect(pluginSettingRequiredTag(plugin("a", false), setting(true, true))).toBe("dim");
   });
 });
