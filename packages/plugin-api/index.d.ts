@@ -45,6 +45,12 @@
 // page shows the report in place of the check's last answer. A new method on the API the core
 // hands in is additive, so a plugin built for 2.0.0 or 2.1.0 loads unchanged.
 //
+// Plugin API 2.3.0 adds `HostedApiClient.send` (#39): a plugin writes to its own hosted API
+// (POST/PUT/PATCH/DELETE) through the same License Key proxy, never cached, and every write
+// clears the plugin's cached reads. A failure the hosted API answered also carries its HTTP
+// `status`. A new method and a new optional field are additive, so a plugin built for an
+// earlier 2.x loads unchanged.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -55,7 +61,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.2.0";
+export declare const PLUGIN_API_VERSION: "2.3.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -117,11 +123,17 @@ export type PluginRouter = (req: any, res: any, next: (err?: any) => void) => vo
  */
 export type HostedApiFailureReason = "missing-key" | "invalid-key" | "rate-limited" | "unreachable";
 
-/** The outcome of one `HostedApiClient.get` call. Never throws; every failure is one of
- * the typed `HostedApiFailureReason`s above instead. */
+/** The outcome of one `HostedApiClient.get` or `send` call. Never throws; every failure is one
+ * of the typed `HostedApiFailureReason`s above instead. `status` (Plugin API 2.3.0) is the HTTP
+ * status when the hosted API did answer (absent for `missing-key` and when nothing answered),
+ * so a plugin can tell, say, a 409 or 422 it asked its hosted API to send from an outage: both
+ * are `unreachable`, since the reasons stay generic. */
 export type HostedApiResult<T> =
   | { ok: true; data: T; deprecated: boolean }
-  | { ok: false; reason: HostedApiFailureReason; deprecated: boolean };
+  | { ok: false; reason: HostedApiFailureReason; deprecated: boolean; status?: number };
+
+/** The methods `HostedApiClient.send` writes with (Plugin API 2.3.0). */
+export type HostedApiWriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
  * A core-provided client for calling this plugin's own hosted API (ADR-0008, #146): attaches
@@ -134,6 +146,14 @@ export type HostedApiResult<T> =
  */
 export interface HostedApiClient {
   get<T = unknown>(path: string): Promise<HostedApiResult<T>>;
+  /**
+   * Writes to the plugin's hosted API (Plugin API 2.3.0, #39): `method` on `path`, with `body`
+   * sent as JSON when given. Same key handling and failure reasons as `get`, but never cached
+   * or served from the cache. Every write, whatever it answers, clears this plugin's cached
+   * reads, so a `get` right after it asks the hosted API again. A 2xx with no body (a 204,
+   * say) is `data: null`. Never throws: a body JSON can't carry is `unreachable`, unsent.
+   */
+  send<T = unknown>(method: HostedApiWriteMethod, path: string, body?: unknown): Promise<HostedApiResult<T>>;
 }
 
 /** Options for `ServerPluginApi.hostedApiClient` (Plugin API 1.1.0). */

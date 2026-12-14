@@ -135,6 +135,9 @@ describe("cache persistence across restarts", () => {
       rows,
       load: vi.fn((key: string) => rows.get(key)),
       save: vi.fn((key: string, row: Row) => void rows.set(key, row)),
+      deletePrefix: vi.fn((prefix: string) => {
+        for (const key of [...rows.keys()]) if (key.startsWith(prefix)) rows.delete(key);
+      }),
     };
   }
   async function freshCache(backend: ReturnType<typeof memoryBackend>) {
@@ -187,6 +190,50 @@ describe("cache persistence across restarts", () => {
     expect(backend.rows.get("persist:expiry")!.expires).toBeGreaterThan(Date.now());
   });
 
+  // #39: a purge must reach the persisted copy too. Otherwise the next cacheGet misses
+  // memory, hydrates the purged value back from disk and serves it. The hosted-API client
+  // relies on this to drop a lapsed key's premium data at once, and reads after a write.
+  it("cacheDeletePrefix also deletes the persisted and stale copies, so a purged value never comes back", async () => {
+    const backend = memoryBackend();
+    const mod = await freshCache(backend);
+    mod.cacheSet("plugin:a:1", "a1", 60_000);
+    mod.cacheStore("plugin:a:2", "a2", 60_000);
+    mod.cacheSet("plugin:b:1", "b1", 60_000);
+
+    mod.cacheDeletePrefix("plugin:a:");
+
+    expect(backend.deletePrefix).toHaveBeenCalledWith("plugin:a:");
+    expect(mod.cacheGet("plugin:a:1")).toBeUndefined();
+    expect(mod.cacheGet("plugin:a:2")).toBeUndefined();
+    expect(mod.staleGet("plugin:a:2")).toBeUndefined();
+    expect(mod.cacheGet("plugin:b:1")).toBe("b1");
+
+    // And after a restart, nothing purged is loaded back from the backend.
+    const after = await freshCache(backend);
+    expect(after.cacheGet("plugin:a:1")).toBeUndefined();
+    expect(after.cacheGet("plugin:b:1")).toBe("b1");
+  });
+
+  it("when the backend's delete throws, the purge still holds: purged keys are never hydrated again", async () => {
+    const backend = memoryBackend();
+    backend.deletePrefix.mockImplementation(() => {
+      throw new Error("disk gone");
+    });
+    const mod = await freshCache(backend);
+    mod.cacheSet("plugin:d:1", "d1", 60_000);
+    mod.cacheSet("plugin:e:1", "e1", 60_000);
+
+    expect(() => mod.cacheDeletePrefix("plugin:d:")).not.toThrow();
+
+    expect(backend.rows.has("plugin:d:1")).toBe(true); // still on disk...
+    expect(mod.cacheGet("plugin:d:1")).toBeUndefined(); // ...but never served from it
+    expect(mod.staleGet("plugin:d:1")).toBeUndefined();
+    // A value cached again under the purged prefix afterwards is served normally.
+    mod.cacheSet("plugin:d:1", "d2", 60_000);
+    expect(mod.cacheGet("plugin:d:1")).toBe("d2");
+    expect(mod.cacheGet("plugin:e:1")).toBe("e1");
+  });
+
   it("a backend that throws never breaks a request", async () => {
     vi.resetModules();
     const mod = await import("./cache.js");
@@ -195,6 +242,9 @@ describe("cache persistence across restarts", () => {
         throw new Error("disk gone");
       },
       save: () => {
+        throw new Error("disk gone");
+      },
+      deletePrefix: () => {
         throw new Error("disk gone");
       },
     });

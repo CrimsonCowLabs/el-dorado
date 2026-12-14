@@ -118,7 +118,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.2.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.3.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);

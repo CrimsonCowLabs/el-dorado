@@ -178,7 +178,13 @@ describe("startDailyUniverseScan after a restart", () => {
   it("does not scan again after a real restart, when today's result only survives in the persisted cache", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-02T15:00:00Z") }); // 10:00 ET, Wed
     const rows = new Map<string, PersistedEntry>();
-    const backend = { load: (key: string) => rows.get(key), save: (key: string, row: PersistedEntry) => void rows.set(key, row) };
+    const backend = {
+      load: (key: string) => rows.get(key),
+      save: (key: string, row: PersistedEntry) => void rows.set(key, row),
+      deletePrefix: (prefix: string) => {
+        for (const key of [...rows.keys()]) if (key.startsWith(prefix)) rows.delete(key);
+      },
+    };
     // Each "process" gets fresh module instances (empty in-memory cache),
     // sharing only the persistence backend -- as across a server restart.
     async function bootProcess() {

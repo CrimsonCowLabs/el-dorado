@@ -9,6 +9,10 @@ export interface CachePersistence {
   load(key: string): PersistedEntry | undefined;
   /** May buffer: a cache write must never wait on disk. */
   save(key: string, entry: PersistedEntry): void;
+  /** Deletes every persisted row whose key starts with `prefix`, buffered writes included,
+   * so a purge (cacheDeletePrefix) can't be undone by the next memory miss hydrating the
+   * purged value back from disk (#39). */
+  deletePrefix(prefix: string): void;
 }
 let persistence: CachePersistence | null = null;
 
@@ -34,9 +38,24 @@ function persistSave(key: string, entry: PersistedEntry): void {
   }
 }
 
+// Prefixes whose persisted rows a purge failed to delete (the disk threw): those keys are
+// never hydrated again in this process, so the purge still holds. Values cached under them
+// afterwards live in memory as usual; only the restart-survival of these keys is lost.
+const unhydratablePrefixes = new Set<string>();
+
+function persistDeletePrefix(prefix: string): void {
+  if (!persistence) return;
+  try {
+    persistence.deletePrefix(prefix);
+  } catch {
+    unhydratablePrefixes.add(prefix);
+  }
+}
+
 /** On a memory miss, pull the key's last persisted value into memory: into the
  * fresh store if its TTL hasn't run out, and into the stale store either way. */
 function hydrate(key: string): Entry | undefined {
+  for (const prefix of unhydratablePrefixes) if (key.startsWith(prefix)) return undefined;
   const row = persistLoad(key);
   if (!row) return undefined;
   staleSetMemory(key, row.value);
@@ -162,18 +181,22 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 }
 
 /**
- * Evicts every fresh-tier entry whose key starts with `prefix`. Used by the plugin
- * hosted-API client (ADR-0008, #146) to purge a whole plugin's cache on a 401/403
- * without tracking which paths it has cached: every key it writes shares one
- * `license-proxy:<pluginId>:` prefix, so one call here clears all of them. Only the
- * fresh tier is touched -- callers that need "never serve a stale value after a
- * lapsed key" (this one does) must not have written to the stale tier in the first
- * place, rather than rely on this to clean it up too.
+ * Evicts every entry whose key starts with `prefix`: the fresh tier, the stale tier and the
+ * persisted copy (#39). Used by the plugin hosted-API client (ADR-0008, #146) to purge a whole
+ * plugin's cache on a 401/403, and after a write, without tracking which paths it has cached:
+ * every key it writes shares one `license-proxy:<pluginId>:` prefix, so one call here clears
+ * all of them. The persisted copy matters: production persists every key (data/cache.db), and
+ * a purge that left it would let the next memory miss hydrate the purged value straight back,
+ * serving a lapsed key's premium data until its TTL ran out.
  */
 export function cacheDeletePrefix(prefix: string): void {
-  for (const key of store.keys()) {
+  for (const key of [...store.keys()]) {
     if (key.startsWith(prefix)) store.delete(key);
   }
+  for (const key of [...staleStore.keys()]) {
+    if (key.startsWith(prefix)) staleStore.delete(key);
+  }
+  persistDeletePrefix(prefix);
 }
 
 export function cacheStore(key: string, value: unknown, ttlMs: number): void {

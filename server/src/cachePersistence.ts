@@ -61,6 +61,9 @@ export function openSqliteCachePersistence(file: string, opts: Options = {}): Sq
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires = excluded.expires, updated_at = excluded.updated_at`
   );
 
+  // substr/length rather than LIKE, so a `%` or `_` in the prefix is matched literally.
+  const deletePrefixStmt = db.prepare("DELETE FROM cache_entries WHERE substr(key, 1, length(@prefix)) = @prefix");
+
   const pending = new Map<string, PersistedEntry>();
   const lastPersisted = new Map<string, number>();
 
@@ -111,6 +114,14 @@ export function openSqliteCachePersistence(file: string, opts: Options = {}): Sq
     save(key, entry) {
       if (closed) return;
       pending.set(key, entry);
+    },
+    deletePrefix(prefix) {
+      if (closed) return;
+      for (const key of [...pending.keys()]) if (key.startsWith(prefix)) pending.delete(key);
+      for (const key of [...lastPersisted.keys()]) if (key.startsWith(prefix)) lastPersisted.delete(key);
+      // Synchronous, unlike save: a purge is rare, and it must be on disk before the caller
+      // goes on, or a restart in the flush window would bring the purged rows back.
+      deletePrefixStmt.run({ prefix });
     },
     flush: () => flushNow(false),
     close() {

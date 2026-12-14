@@ -66,6 +66,43 @@ describe("sqlite cache persistence", () => {
     b.close();
   });
 
+  it("deletePrefix removes flushed and still-buffered rows under the prefix, and nothing else (#39)", () => {
+    const p = openSqliteCachePersistence(file, { flushIntervalMs: 60_000 });
+    p.save("license-proxy:a:fp:/one", { value: 1, expires: 0 });
+    p.save("license-proxy:ab:fp:/x", { value: 9, expires: 0 }); // shares "license-proxy:a" but not the prefix
+    p.save("other", { value: 3, expires: 0 });
+    p.flush();
+    p.save("license-proxy:a:fp:/two", { value: 2, expires: 0 }); // buffered, not yet on disk
+
+    p.deletePrefix("license-proxy:a:");
+
+    expect(p.load("license-proxy:a:fp:/one")).toBeUndefined();
+    expect(p.load("license-proxy:a:fp:/two")).toBeUndefined();
+    p.close(); // the buffered row must not be flushed out on close either
+    const q = openSqliteCachePersistence(file);
+    expect(q.load("license-proxy:a:fp:/one")).toBeUndefined();
+    expect(q.load("license-proxy:a:fp:/two")).toBeUndefined();
+    expect(q.load("license-proxy:ab:fp:/x")!.value).toBe(9);
+    expect(q.load("other")!.value).toBe(3);
+    q.close();
+  });
+
+  it("deletePrefix treats LIKE wildcards in the prefix literally", () => {
+    const p = openSqliteCachePersistence(file);
+    p.save("a%b:1", { value: 1, expires: 0 });
+    p.save("aXb:1", { value: 2, expires: 0 });
+    p.save("a_c:1", { value: 3, expires: 0 });
+    p.save("aYc:1", { value: 4, expires: 0 });
+    p.flush();
+    p.deletePrefix("a%b:");
+    p.deletePrefix("a_c:");
+    expect(p.load("a%b:1")).toBeUndefined();
+    expect(p.load("a_c:1")).toBeUndefined();
+    expect(p.load("aXb:1")!.value).toBe(2);
+    expect(p.load("aYc:1")!.value).toBe(4);
+    p.close();
+  });
+
   it("skips values that can't be serialized instead of throwing", () => {
     const p = openSqliteCachePersistence(file);
     const circular: any = {};

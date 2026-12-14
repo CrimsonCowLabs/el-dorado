@@ -4,14 +4,20 @@
 // URL, caches successful responses briefly, purges that plugin's whole cache immediately on
 // a 401/403 (a lapsed subscription must lose access right away, never serve stale premium
 // data from cache), and classifies every failure into one of four reasons a widget can show
-// as "unavailable: <reason>".
+// as "unavailable: <reason>". Writes (`send`, Plugin API 2.3.0, #39) are never cached, and
+// every write attempt purges the plugin's cache too, so a read right after it is fresh.
 //
 // Deliberately contains no licensing/entitlement logic (ADR-0008's Plugin API must stay
 // generic): this module never decides whether a key is "allowed" anything -- it only
 // forwards it and reports what the hosted API said. The hosted API is what accepts or
 // rejects.
 import { createHash } from "node:crypto";
-import type { HostedApiClient, HostedApiFailureReason, HostedApiResult } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type {
+  HostedApiClient,
+  HostedApiFailureReason,
+  HostedApiResult,
+  HostedApiWriteMethod,
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache.js";
 import { getSetting } from "../config.js";
 
@@ -61,7 +67,11 @@ export function createHostedApiClient(
   { recordsStatus = false }: { recordsStatus?: boolean } = {}
 ): HostedApiClient {
   const call = hostedApiCaller(pluginId, baseUrl, recordsStatus);
-  return { get: <T>(path: string) => call<T>(path, { useCache: true }) };
+  return {
+    get: <T>(path: string) => call<T>(path, { useCache: true }),
+    send: <T>(method: HostedApiWriteMethod, path: string, body?: unknown) =>
+      call<T>(path, { useCache: false, write: { method, body } }),
+  };
 }
 
 /**
@@ -109,18 +119,36 @@ export async function checkHostedApiStatus(
   return hostedApiStatus(pluginId);
 }
 
-/** What the hosted API itself answered: every outcome but `missing-key`, which never asks it. */
+/** What the hosted API itself answered: every outcome but `missing-key`, which never asks it.
+ * `status` is the HTTP status, on a failure the hosted API answered (Plugin API 2.3.0, #39). */
 type HostedApiAnswer<T> =
   | { ok: true; data: T; deprecated: boolean }
-  | { ok: false; reason: Exclude<HostedApiFailureReason, "missing-key">; deprecated: boolean };
+  | { ok: false; reason: Exclude<HostedApiFailureReason, "missing-key">; deprecated: boolean; status?: number };
+
+/** By cache prefix (one per plugin): how many times that plugin's cache has been purged. A
+ * read caches its answer only if no purge happened while it was in flight, since an answer
+ * that started before a write or a 401/403 may predate it. Keyed by plugin, not client: a
+ * plugin's `statusPath` client and its other clients share one cache prefix. */
+const purgeGenerations = new Map<string, number>();
+
+/** A write (`send`): its method, and its body, sent as JSON when there is one. */
+type Write = { method: HostedApiWriteMethod; body: unknown };
 
 /** One plugin's proxied call: attaches the key, uses the cache unless told not to, and, when
  * `recordsStatus`, records the hosted API's own answer as the plugin's status. Never throws. */
 function hostedApiCaller(pluginId: string, baseUrl: string, recordsStatus: boolean) {
   const cachePrefix = `license-proxy:${pluginId}:`;
   const cacheKeyFor = (key: string, path: string) => `${cachePrefix}${keyFingerprint(key)}:${path}`;
+  const generation = () => purgeGenerations.get(cachePrefix) ?? 0;
+  const purge = () => {
+    purgeGenerations.set(cachePrefix, generation() + 1);
+    cacheDeletePrefix(cachePrefix);
+  };
 
-  return async function call<T>(path: string, { useCache }: { useCache: boolean }): Promise<HostedApiResult<T>> {
+  return async function call<T>(
+    path: string,
+    { useCache, write }: { useCache: boolean; write?: Write }
+  ): Promise<HostedApiResult<T>> {
     // Checked before the cache, not after: if the key has gone missing since an earlier
     // successful call cached a value, that cached value must stop being served too --
     // same "lose access immediately" requirement the 401/403 purge exists for below.
@@ -133,7 +161,17 @@ function hostedApiCaller(pluginId: string, baseUrl: string, recordsStatus: boole
       if (hit) return { ok: true, data: hit.data, deprecated: hit.deprecated };
     }
 
-    const answer = await ask<T>(key, path, cacheKey);
+    let answer: HostedApiAnswer<T>;
+    if (write) {
+      answer = await askToWrite<T>(key, path, write);
+      // Whatever came back, even a failure or a timeout (the hosted API may still have
+      // applied it), a write may have changed what this plugin's cached reads say: drop them
+      // all, so the next read asks again. Every key's entries go, not just this key's:
+      // refetching is cheaper than reasoning about whose reads a write touched.
+      purge();
+    } else {
+      answer = await ask<T>(key, path, cacheKey);
+    }
     if (recordsStatus) {
       const status = answer.ok ? "active" : STATUS_BY_FAILURE[answer.reason];
       lastAnswers.set(pluginId, { fingerprint: keyFingerprint(key), status });
@@ -141,36 +179,14 @@ function hostedApiCaller(pluginId: string, baseUrl: string, recordsStatus: boole
     return answer;
   };
 
-  /** Asks the hosted API itself, and caches a 2xx under `cacheKey`. */
+  /** Asks the hosted API for a read, and caches a 2xx under `cacheKey`. */
   async function ask<T>(key: string, path: string, cacheKey: string): Promise<HostedApiAnswer<T>> {
-
-    let res: Response;
-    try {
-      res = await fetch(`${baseUrl}${path}`, {
-        headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
-    } catch {
-      // Network error, DNS failure, timeout, connection refused -- the hosted API never
-      // answered at all. Never logs `err` here: it could embed the URL we just sent the
-      // key to, and nothing about this failure needs it.
-      return { ok: false, reason: "unreachable", deprecated: false };
-    }
-
+    const startedAt = generation();
+    const res = await request(key, path, {});
+    if (!(res instanceof Response)) return res;
     const deprecated = res.headers.has(DEPRECATION_HEADER);
-
-    if (res.status === 401 || res.status === 403) {
-      // A lapsed/revoked key: evict every path this client has ever cached for this
-      // plugin, not just this one, so the whole plugin loses cached access at once.
-      cacheDeletePrefix(cachePrefix);
-      return { ok: false, reason: "invalid-key", deprecated };
-    }
-    if (res.status === 429) {
-      return { ok: false, reason: "rate-limited", deprecated };
-    }
-    if (!res.ok) {
-      return { ok: false, reason: "unreachable", deprecated };
-    }
+    const failure = classifyFailure(res, deprecated);
+    if (failure) return failure;
 
     let data: T;
     try {
@@ -181,9 +197,81 @@ function hostedApiCaller(pluginId: string, baseUrl: string, recordsStatus: boole
       // didn't behave" failure, and just as important to catch here: this client's one
       // promise is that it never throws, and plugins/example/server.js's route (like any
       // plugin route) awaits this with no try/catch of its own, trusting that promise.
-      return { ok: false, reason: "unreachable", deprecated };
+      return { ok: false, reason: "unreachable", deprecated, status: res.status };
     }
-    cacheSet(cacheKey, { data, deprecated }, HOSTED_API_CACHE_TTL_MS);
+    // Purged while this read was in flight (a write, or a 401/403 on another path): its answer
+    // may predate that, so it is returned but not cached.
+    if (generation() === startedAt) cacheSet(cacheKey, { data, deprecated }, HOSTED_API_CACHE_TTL_MS);
     return { ok: true, data, deprecated };
+  }
+
+  /** Sends a write. Never cached. A 2xx with no body is `data: null` (a 204, say); one with a
+   * body that isn't JSON is `unreachable`, the same as a read's. */
+  async function askToWrite<T>(key: string, path: string, { method, body }: Write): Promise<HostedApiAnswer<T>> {
+    let payload: string | undefined;
+    try {
+      payload = body === undefined ? undefined : JSON.stringify(body);
+    } catch {
+      // A body JSON can't carry (circular, a BigInt) is a bug in the plugin, but this client
+      // never throws: it is a failed call that never reached the hosted API.
+      return { ok: false, reason: "unreachable", deprecated: false };
+    }
+    const res = await request(key, path, {
+      method,
+      body: payload,
+      headers: payload === undefined ? {} : { "Content-Type": "application/json" },
+    });
+    if (!(res instanceof Response)) return res;
+    const deprecated = res.headers.has(DEPRECATION_HEADER);
+    const failure = classifyFailure(res, deprecated);
+    if (failure) return failure;
+
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      return { ok: false, reason: "unreachable", deprecated, status: res.status };
+    }
+    if (text.trim() === "") return { ok: true, data: null as T, deprecated };
+    try {
+      return { ok: true, data: JSON.parse(text) as T, deprecated };
+    } catch {
+      return { ok: false, reason: "unreachable", deprecated, status: res.status };
+    }
+  }
+
+  /** Makes the request with the key attached. No answer at all is `unreachable`. */
+  async function request(
+    key: string,
+    path: string,
+    init: { method?: string; body?: string; headers?: Record<string, string> }
+  ): Promise<Response | HostedApiAnswer<never>> {
+    try {
+      return await fetch(`${baseUrl}${path}`, {
+        method: init.method,
+        body: init.body,
+        headers: { ...init.headers, Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch {
+      // Network error, DNS failure, timeout, connection refused -- the hosted API never
+      // answered at all. Never logs `err` here: it could embed the URL we just sent the
+      // key to, and nothing about this failure needs it.
+      return { ok: false, reason: "unreachable", deprecated: false };
+    }
+  }
+
+  /** Classifies a non-2xx answer (null for a 2xx), purging the plugin's cache on a 401/403. */
+  function classifyFailure(res: Response, deprecated: boolean): HostedApiAnswer<never> | null {
+    const { status } = res;
+    if (status === 401 || status === 403) {
+      // A lapsed/revoked key: evict every path this client has ever cached for this
+      // plugin, not just this one, so the whole plugin loses cached access at once.
+      purge();
+      return { ok: false, reason: "invalid-key", deprecated, status };
+    }
+    if (status === 429) return { ok: false, reason: "rate-limited", deprecated, status };
+    if (!res.ok) return { ok: false, reason: "unreachable", deprecated, status };
+    return null;
   }
 }
