@@ -10,9 +10,9 @@
 //   local copy is saved over it instead.
 // - Saving: an edit is saved about a second after the last one, so a widget drag is one save, and
 //   at once (keepalive) when the page is hidden or closed. The latest save wins, and saves go
-//   one at a time so an earlier one can't land after a later one. Nothing is saved until the
-//   server has answered a pull, so a page that couldn't load the server's copy never overwrites
-//   it blind. Nothing about saving is shown, and a failed save is only logged; it stays unsaved,
+//   one at a time so an earlier one can't land after a later one, but for the keepalive save,
+//   which can't wait on a page going away. Nothing is saved until the server has answered a
+//   pull, so a page that couldn't load the server's copy never overwrites it blind. Nothing about saving is shown, and a failed save is only logged; it stays unsaved,
 //   so the next edit, hide or pull saves it, and it is tried again on its own after RETRY_FIRST_MS,
 //   twice as long after each failure in a row, up to RETRY_MAX_MS (#44).
 // - Refreshing (#44): when the tab is shown or focused again, it pulls once more with the same
@@ -141,9 +141,13 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
   let unsaved = false;
   /** The debounced save, while one is waiting. */
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** A save is on its way; another waits for it (`again`), so they reach the server in order. */
-  let inFlight = false;
-  let again: { keepalive: boolean } | undefined;
+  /** Saves on their way. Another waits for them (`again`), so they reach the server in order;
+   * only a keepalive save, as the page goes away, doesn't wait. */
+  let inFlight = 0;
+  let again = false;
+  /** How many saves were sent, and the latest of them that has answered. */
+  let sends = 0;
+  let answered = 0;
   /** The next try of a save that failed, and how long the one after it waits. */
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = RETRY_FIRST_MS;
@@ -171,18 +175,24 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     clearTimeout(retryTimer);
     retryTimer = undefined;
     if (!pulled) return;
-    if (inFlight) {
-      again = { keepalive: keepalive || (again?.keepalive ?? false) };
+    // A page going away can't wait for the save on its way: it may unload before that answers,
+    // and a save waiting on it would never go. Its keepalive save goes at once, after the other.
+    if (inFlight > 0 && !keepalive) {
+      again = true;
       return;
     }
-    inFlight = true;
+    inFlight++;
+    const sent = ++sends;
     const workspace = workspaceOf(deps.readLocal());
     const key = workspaceKey(workspace);
     deps
       .saveWorkspace(workspace, { keepalive })
       .then((saved) => {
-        // Saves go one at a time, so each answer's version is the newest.
-        setSyncedVersion(saved.version);
+        // The latest save's version is the newest, even if an earlier one answers after it.
+        if (sent > answered) {
+          answered = sent;
+          setSyncedVersion(saved.version);
+        }
         // An edit made while this save was on its way is still unsaved.
         if (seen === key) unsaved = false;
         retryDelay = RETRY_FIRST_MS;
@@ -196,10 +206,10 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
         retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
       })
       .finally(() => {
-        inFlight = false;
-        const next = again;
-        again = undefined;
-        if (next && unsaved) save(next.keepalive);
+        inFlight--;
+        if (inFlight > 0 || !again) return;
+        again = false;
+        if (unsaved) save(false);
       });
   };
 

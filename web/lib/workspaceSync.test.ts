@@ -341,7 +341,6 @@ describe("saving the Workspace", () => {
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     store.edit({ activeSymbol: "XOM" });
-    hide();
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(server.saveWorkspace).toHaveBeenCalledTimes(1);
     answers[0]();
@@ -350,7 +349,29 @@ describe("saving the Workspace", () => {
     answers[1]();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.saves.map((s) => s.workspace.activeSymbol)).toEqual(["AMD", "XOM"]);
-    expect(server.saves[1].keepalive).toBe(true);
+    expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
+  });
+
+  it("sends an edit at once as the page closes, even while an earlier save is on its way", async () => {
+    // The page may unload before the earlier save answers, and with it anything waiting on it.
+    const { store, server } = await synced();
+    const realSave = server.saveWorkspace;
+    const answers: (() => void)[] = [];
+    server.saveWorkspace = vi.fn(
+      (ws: Workspace, o: { keepalive: boolean }) =>
+        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+    );
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    store.edit({ activeSymbol: "XOM" });
+    hide();
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true });
+    // When the page stays (only hidden), both answer and nothing is sent again.
+    answers.forEach((answer) => answer());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "XOM" }, version: 6 });
     expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
   });
 
