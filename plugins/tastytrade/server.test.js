@@ -45,6 +45,20 @@ describe("the tastytrade plugin", () => {
     expect(registered.broker.name).toBe("tastytrade");
   });
 
+  it("links each secret to tastytrade's page on where it comes from (Plugin API 2.4.0, #41)", () => {
+    const { api, registered } = fakeApi();
+    createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket })(api);
+    const OAUTH = "https://developer.tastytrade.com/docs/authentication/oauth2";
+    const SANDBOX = "https://developer.tastytrade.com/docs/sandbox";
+    expect(registered.settings.map((s) => [s.key, s.helpUrl])).toEqual([
+      ["order_environment", undefined],
+      ["production_client_secret", OAUTH],
+      ["production_refresh_token", OAUTH],
+      ["sandbox_client_secret", SANDBOX],
+      ["sandbox_refresh_token", SANDBOX],
+    ]);
+  });
+
   it("streams quotes from production over DXLink, even with sandbox credentials set too", async () => {
     const fetch = fakeFetch({
       "POST /oauth/token": () => tokenResponse("access-1"),

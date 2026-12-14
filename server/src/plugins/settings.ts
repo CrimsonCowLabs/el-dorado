@@ -8,7 +8,12 @@
 // only while an earlier select or boolean has one of some values. `missingRequiredPluginSettings`
 // says which of them are unset right now, from the values a caller resolved; the Plugins page
 // shows a switched-on Plugin missing one as needs setup.
+//
+// Plugin API 2.4.0 (#41) also adds `helpUrl`: an `https:` page about the Setting, which the
+// Plugins page links as Learn more in its ⓘ popover. A Plugin whose helpUrl is anything else
+// fails to load.
 import type { PluginSettingType } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { isHttpsUrl } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";
 
 /** A declared Plugin Setting, checked and normalized. */
@@ -27,6 +32,9 @@ export interface PluginSetting {
    * while the earlier select or boolean `when.setting` has one of the values `when.is` (a
    * boolean's as "true" or "false"). */
   required: NormalizedPluginSettingRequirement;
+  /** An `https:` page about it (Plugin API 2.4.0, #41), shown as Learn more in its ⓘ popover;
+   * absent when the Plugin gave none. */
+  helpUrl?: string;
 }
 
 /** A Plugin Setting's `required`, normalized: `is` is always a list. */
@@ -97,6 +105,10 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     fallback = d.default;
   }
 
+  if (d.helpUrl !== undefined && !isHttpsUrl(d.helpUrl)) {
+    throw new Error(`${where}'s helpUrl must be an https: URL, like "https://example.com/help"`);
+  }
+
   return {
     key,
     label: d.label,
@@ -105,6 +117,7 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     options,
     default: fallback,
     required: parseRequired(where, d.required),
+    ...(d.helpUrl !== undefined ? { helpUrl: (d.helpUrl as string).trim() } : {}),
   };
 }
 

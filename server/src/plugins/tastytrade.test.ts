@@ -39,6 +39,8 @@ describe("the tastytrade plugin", () => {
     });
     const [plugin] = loaded;
     expect(plugin.id).toBe("tastytrade");
+    // Its package homepage, the Plugins page's Docs link (Plugin API 2.4.0, #41).
+    expect(plugin.homepage).toBe("https://github.com/CrimsonCowLabs/el-dorado#use-tastytrade-for-market-data-and-your-accounts");
     expect(plugin.settings.map((s) => [s.key, s.type])).toEqual([
       ["order_environment", "select"],
       ["production_client_secret", "secret"],

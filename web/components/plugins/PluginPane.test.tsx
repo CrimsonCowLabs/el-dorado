@@ -278,3 +278,42 @@ describe("PluginPane's required Settings and needs setup (#40)", () => {
     expect(html).not.toContain("needs-setup");
   });
 });
+
+describe("PluginPane's docs links (Plugin API 2.4.0, #41)", () => {
+  const links = (html: string) => html.match(/<a [^>]*>[^<]*<\/a>/g) ?? [];
+  // The header: the Plugin's name, up to its on/off switch.
+  const headOf = (html: string) => html.slice(0, html.indexOf('<label for="plugin-'));
+
+  it("links the Plugin's https: homepage as Docs ↗ beside its name, in a new tab", () => {
+    const html = render({ ...plugin("a", true), homepage: "https://example.com/docs" });
+    const [docs] = links(headOf(html));
+    expect(docs).toContain('href="https://example.com/docs"');
+    expect(docs).toContain('target="_blank"');
+    expect(docs).toContain('rel="noopener noreferrer"');
+    expect(docs).toContain("Docs ↗");
+  });
+
+  it("shows no Docs link for a Plugin without a homepage", () => {
+    expect(render(plugin("a", true))).not.toContain("Docs ↗");
+  });
+
+  it("ends a Setting's ⓘ popover with Learn more ↗ for its helpUrl, for a field and a boolean alike", () => {
+    const html = render({
+      ...plugin("a", true),
+      settings: [
+        { ...TOKEN, description: "From your account.", helpUrl: "https://example.com/tokens" },
+        { ...LOUD, helpUrl: "https://example.com/loud" },
+      ],
+    });
+    const learnMore = links(html).filter((a) => a.includes("Learn more ↗"));
+    expect(learnMore).toHaveLength(2);
+    expect(learnMore[0]).toContain('href="https://example.com/tokens"');
+    expect(learnMore[1]).toContain('href="https://example.com/loud"');
+    for (const a of learnMore) expect(a).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('aria-label="About Shout it"');
+  });
+
+  it("has no Learn more for a Setting without a helpUrl", () => {
+    expect(render({ ...plugin("a", true), settings: [TOPIC] })).not.toContain("Learn more");
+  });
+});

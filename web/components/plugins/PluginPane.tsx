@@ -42,7 +42,8 @@ type Props = {
 /**
  * One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176). Its header
  * has the Plugin's on/off switch, which applies at once like the one in the list, and its
- * package `description`, when it has one, is the pane's intro (eodgooch/OpenTerminal#253). A trading
+ * package `description`, when it has one, is the pane's intro (eodgooch/OpenTerminal#253), and its package
+ * `homepage`, when an `https:` URL, is a **Docs ↗** link beside its name (#41). A trading
  * Plugin (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) shows a Trade Grant switch, off until the user turns
  * it on and separate from the Plugin's own switch; granting asks first, then applies at once.
  * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
@@ -75,10 +76,17 @@ export default function PluginPane({
   return (
     <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 id={headingId} className="amber flex items-center gap-2 text-[13px]">
-          <StatusDot plugin={plugin} />
-          {plugin.name}
-        </h2>
+        <span className="flex items-center gap-2">
+          <h2 id={headingId} className="amber flex items-center gap-2 text-[13px]">
+            <StatusDot plugin={plugin} />
+            {plugin.name}
+          </h2>
+          {plugin.homepage && (
+            <a href={plugin.homepage} target="_blank" rel="noopener noreferrer" className="dim underline">
+              Docs ↗
+            </a>
+          )}
+        </span>
         <label htmlFor={`plugin-${plugin.id}-enabled`} className="flex items-center gap-1">
           <input
             id={`plugin-${plugin.id}-enabled`}
@@ -219,7 +227,7 @@ function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: 
     );
   }
   const id = `setting-${view.name}`;
-  const help = !!meta.hint?.trim();
+  const help = !!meta.hint?.trim() || !!meta.helpUrl;
   return (
     <div className="relative flex justify-between">
       <span className="flex items-center gap-1">
@@ -235,7 +243,7 @@ function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: 
           {meta.label}
         </label>
         {tag}
-        {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
+        {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} helpUrl={meta.helpUrl} />}
       </span>
       <span className="dim">{describePluginSource(setting)}</span>
     </div>

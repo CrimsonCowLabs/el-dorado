@@ -495,6 +495,30 @@ describe("Plugin Settings", () => {
       }
     });
   });
+
+  describe("helpUrl (Plugin API 2.4.0, #41)", () => {
+    it("keeps an https: helpUrl on the setting, and gives a setting without one none", async () => {
+      const p = withSettings([
+        { key: "token", label: "Token", type: "secret", helpUrl: "https://example.com/where-tokens-come-from" },
+        { key: "plain", label: "Plain", type: "text" },
+      ]);
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      const { loaded } = await load(["a"]);
+      expect(log).not.toHaveBeenCalled();
+      expect(loaded[0].settings[0].helpUrl).toBe("https://example.com/where-tokens-come-from");
+      expect(loaded[0].settings[1]).not.toHaveProperty("helpUrl");
+    });
+
+    it("fails the plugin, with one clear log line, on a helpUrl that isn't an https: URL", async () => {
+      for (const helpUrl of ["http://example.com", "javascript:alert(1)", "example.com/help", "", "https://", 42]) {
+        const p = withSettings([{ key: "token", label: "Token", type: "secret", helpUrl }]);
+        const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+        expect((await load(["a"])).loaded).toEqual([]);
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log.mock.calls[0][0]).toMatch(/Setting "token"'s helpUrl must be an https: URL/);
+      }
+    });
+  });
 });
 
 describe("a hosted-API client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {

@@ -30,6 +30,9 @@
 // Plugin API 2.4.0 (#40) adds `required` to a Setting: the loader fails a plugin whose `when`
 // names a Setting it didn't declare earlier, one that isn't a select or a boolean, or a value
 // that Setting can't have.
+//
+// Plugin API 2.4.0 (#41) also adds `helpUrl` to a Setting: the loader fails a plugin whose
+// helpUrl isn't an `https:` URL. A plugin's package `homepage`, when `https:`, is its Docs link.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -77,6 +80,9 @@ export interface LoadedPlugin {
   id: string;
   /** Its package.json `description`, the Plugins page's intro for it (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
+  /** Its package.json `homepage`, only when it is an `https:` URL: the Docs link in its pane
+   * header (Plugin API 2.4.0, #41). */
+  homepage?: string;
   /** Its plugins config entry's `enabled`, which a stored or env Setting overrides. */
   enabledByDefault: boolean;
   /** The Plugin Settings its server entry declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), in order. */
@@ -288,6 +294,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       name: accepted.name,
       id: accepted.id,
       description: accepted.description,
+      ...(accepted.homepage ? { homepage: accepted.homepage } : {}),
       enabledByDefault: enabledByDefault.get(accepted.name) ?? true,
       settings: [],
       trades: false,

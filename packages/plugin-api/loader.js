@@ -162,10 +162,35 @@ function packageDescription(packageJson) {
 }
 
 /**
+ * Whether `value` is an absolute `https:` URL with a host: the only kind of link the core
+ * renders for a plugin (its package `homepage`, a Setting's `helpUrl`, #41).
+ *
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+export function isHttpsUrl(value) {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** Its package.json `homepage` when that is an `https:` URL, else undefined. @param {unknown} packageJson */
+function packageHomepage(packageJson) {
+  const homepage = /** @type {{ homepage?: unknown }} */ (packageJson).homepage;
+  const trimmed = typeof homepage === "string" ? homepage.trim() : undefined;
+  return isHttpsUrl(trimmed) ? trimmed : undefined;
+}
+
+/**
  * Decides which configured plugins to load, in config order. A plugin is skipped (with one
  * log line in `skipped`) if it isn't installed, fails the manifest check, or reuses an id.
  * Whether it has a server and/or web entry is read from its package.json `exports`
- * (`./server`, `./web`); its `description` is the Plugins page's intro for it.
+ * (`./server`, `./web`); its `description` is the Plugins page's intro for it, and its
+ * `homepage`, when an `https:` URL, the pane's Docs link (#41).
  *
  * @param {readonly string[]} names
  * @param {(name: string) => unknown} readPackageJson returns null when the package isn't installed
@@ -193,10 +218,12 @@ export function planPlugins(names, readPackageJson) {
       continue;
     }
     ids.set(check.id, name);
+    const homepage = packageHomepage(pkg);
     plan.accepted.push({
       name,
       id: check.id,
       description: packageDescription(pkg),
+      ...(homepage ? { homepage } : {}),
       hasServer: hasExport(pkg, "./server"),
       hasWeb: hasExport(pkg, "./web"),
     });

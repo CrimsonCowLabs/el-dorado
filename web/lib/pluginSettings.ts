@@ -25,6 +25,9 @@ type PluginSettingViewBase = {
   required: boolean;
   /** Required right now and unset from env, stored and default. */
   missing: boolean;
+  /** Its `https:` help page (Plugin API 2.4.0, #41), linked as Learn more in its ⓘ popover;
+   * absent when the Plugin gave none. */
+  helpUrl?: string;
 };
 
 /** One of a Plugin's own Settings as the server reports it. A secret never carries its value. */
@@ -42,6 +45,9 @@ export type PluginView = {
   name: string;
   /** Its package `description`, its pane's intro on the Plugins page (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
+  /** Its package `homepage`, linked as Docs in its pane header (Plugin API 2.4.0, #41); only
+   * when it is an `https:` URL. */
+  homepage?: string;
   enabled: boolean;
   /** Where `enabled` comes from; `default` is its entry in eldorado.config.json. */
   source: SettingSource;
@@ -184,11 +190,12 @@ export function pluginSettingAsSettingView(pluginId: string, setting: PluginSett
   return { ...base, secret: false, value };
 }
 
-/** A Plugin Setting's label, help (its `description`, shown in the ⓘ popover, eodgooch/OpenTerminal#253) and (for a
- * select) choices, as SettingField takes them. */
+/** A Plugin Setting's label, help (its `description`, shown in the ⓘ popover, eodgooch/OpenTerminal#253, and its
+ * `helpUrl`, linked there, #41) and (for a select) choices, as SettingField takes them. */
 export function pluginSettingFieldMeta(setting: PluginSettingView): SettingFieldMeta {
   const meta: SettingFieldMeta = { label: setting.label };
   if (setting.description) meta.hint = setting.description;
+  if (setting.helpUrl) meta.helpUrl = setting.helpUrl;
   if (setting.type === "select") meta.choices = setting.options.map((o) => ({ id: o.value, label: o.label }));
   return meta;
 }

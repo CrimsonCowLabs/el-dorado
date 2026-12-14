@@ -454,11 +454,18 @@ A plugin's `package.json` declares an id and the Plugin API major version it tar
 - **`./server`** default-exports `(api) => void | Promise<void>`. `api.registerAiTool({ def, run })` adds an AI tool after the built-ins. `api.registerRouter(router)` mounts one Express router at `/api/plugins/<id>`, behind the same `X-Api-Key` check as the other non-public routes. Server entries are imported by Node as-is, so ship JavaScript.
 - **Plugin Settings** (Plugin API 1.1.0). While its entry runs, a server entry declares a setting with `api.registerSetting({ key, label, description, type, options, default })`. `type` is `"text"`, `"secret"`, `"select"` (with `options`, each a string or `{ value, label }`) or `"boolean"`. `key` is lower-case letters, digits and `_`, and `enabled` is reserved for the on/off switch. The Plugins page draws the field under the plugin's heading; a plugin can't supply its own settings UI. `api.getSetting(key)` returns the current value as a string (`"true"`/`"false"` for a boolean), or `undefined` if nothing is set and there's no default. It reads the value fresh on every call, so call it when you need the value, not once at start-up, and a change applies with no restart. The value is stored as `plugin.<id>.<key>`. The env var `ELDORADO_PLUGIN_<ID>_<KEY>` (upper-cased, other characters as `_`) overrides it and shows as "set by environment". A `secret` is write-only, like the core API keys: Settings shows only whether it is set and its last 4 characters.
 - **Required settings** (Plugin API 2.4.0, #40). Add `required: true` to a setting your plugin can't work without, or `required: { when: { setting, is } }` when it is needed only while another of your settings has one of some values (`is` is a value or a list of them). That other setting must be a `select` (`is` naming its option values) or a `boolean` (`"true"` or `"false"`), declared before this one, or your plugin fails to load with a line saying why. A setting counts as set when it has a value from env, stored or its `default`; a `secret` has no default. While your plugin is switched on and a setting required right now is unset, its status dot on the Plugins page says **needs setup**, ahead of any connection or hosted-API status, and the field carries a "required" tag in the same colour. A core older than 2.4.0 ignores `required`, so your plugin still loads there.
+- **Docs links** (Plugin API 2.4.0, #41). Add `helpUrl` to a setting to point at a page about it, such as where its credential comes from: the Plugins page shows it as **Learn more ↗** at the bottom of the setting's ⓘ popover. It must be an `https:` URL, or your plugin fails to load with a line saying why. Your package.json's standard `homepage`, when it is an `https:` URL, shows as **Docs ↗** beside your plugin's name. Both open in a new tab. A `description` stays plain text: a URL in it isn't made a link. A core older than 2.4.0 ignores `helpUrl`.
 
 ```js
 export default function register(api) {
   api.registerSetting({ key: "region", label: "Region", type: "select", options: ["us", "eu"], default: "us" });
-  api.registerSetting({ key: "eu_token", label: "EU token", type: "secret", required: { when: { setting: "region", is: "eu" } } });
+  api.registerSetting({
+    key: "eu_token",
+    label: "EU token",
+    type: "secret",
+    required: { when: { setting: "region", is: "eu" } },
+    helpUrl: "https://example.com/docs/eu-tokens",
+  });
   api.registerAiTool({ def: { /* ... */ }, run: async () => ({ region: api.getSetting("region") }) });
 }
 ```
@@ -501,7 +508,7 @@ export default function register(api) {
 }
 ```
 
-Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado-plugin-api` (`packages/plugin-api`). The core implements Plugin API **2.4.0**; plugins that declare `"eldorado": { "pluginApi": 2 }` load. 2.0.0 is 1.4.0's surface under the new package name and manifest field (ADR-0015, #12), so a plugin built for 1.x (declaring its manifest under the old field name and importing the old package) is refused until it renames both. 2.1.0 adds the trading refusal `preview_warnings` (#26), 2.2.0 adds `reportConnectionStatus` (#33), 2.3.0 adds hosted-API writes, `send` (#39), and 2.4.0 adds required settings, `required` (#40). A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
+Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado-plugin-api` (`packages/plugin-api`). The core implements Plugin API **2.4.0**; plugins that declare `"eldorado": { "pluginApi": 2 }` load. 2.0.0 is 1.4.0's surface under the new package name and manifest field (ADR-0015, #12), so a plugin built for 1.x (declaring its manifest under the old field name and importing the old package) is refused until it renames both. 2.1.0 adds the trading refusal `preview_warnings` (#26), 2.2.0 adds `reportConnectionStatus` (#33), 2.3.0 adds hosted-API writes, `send` (#39), and 2.4.0 adds required settings, `required` (#40), and a setting's `helpUrl` (#41). A plugin that targets another major, that doesn't declare one, that throws while loading, or whose tool name or widget type is already taken is skipped with one log line, and the rest of the app keeps working.
 
 ### Plugins in Docker
 

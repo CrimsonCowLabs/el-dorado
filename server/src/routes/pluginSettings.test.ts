@@ -369,6 +369,30 @@ describe("needs setup in /api/settings/plugins (Plugin API 2.4.0, #40)", () => {
   });
 });
 
+describe("docs links in /api/settings/plugins (Plugin API 2.4.0, #41)", () => {
+  const DOCUMENTED: LoadedPlugin = {
+    name: "@acme/plugin-documented",
+    id: "documented",
+    description: "",
+    homepage: "https://example.com/docs",
+    enabledByDefault: true,
+    trades: false,
+    settings: [
+      definePluginSetting({ key: "token", label: "Token", type: "secret", helpUrl: "https://example.com/tokens" }),
+      definePluginSetting({ key: "note", label: "Note", type: "text" }),
+    ],
+  };
+
+  it("serves a plugin's https: homepage and each setting's helpUrl, and none where it has none", async () => {
+    appWith([DOCUMENTED, EXAMPLE]);
+    const [documented, example] = (await call("/api/settings/plugins")).body.plugins;
+    expect(documented.homepage).toBe("https://example.com/docs");
+    expect(documented.settings[0].helpUrl).toBe("https://example.com/tokens");
+    expect(documented.settings[1]).not.toHaveProperty("helpUrl");
+    expect(example).not.toHaveProperty("homepage");
+  });
+});
+
 // The acceptance test for #40 on the real tastytrade plugin: each Order Environment's secret
 // pair is required only while it is the one chosen.
 describe("the tastytrade plugin's required secrets (#40)", () => {

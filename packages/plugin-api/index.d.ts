@@ -56,6 +56,11 @@
 // values (`{ when }`). The Plugins page shows a switched-on plugin missing one as needs setup.
 // The loader fails a plugin whose `when` it can't check. An older core ignores the field, so a
 // plugin using it still loads on 2.3.
+// 2.4.0 also adds `helpUrl` to a Plugin Setting (#41): an `https:` page about it, which the
+// Plugins page links as **Learn more ↗** in the Setting's ⓘ popover; the loader fails a plugin
+// whose helpUrl isn't an `https:` URL, and an older core ignores it. The pane header links the
+// package.json's standard `homepage` as **Docs ↗** when it is an `https:` URL (no new field).
+// A `description` stays plain text: the core renders both links itself, never markup from it.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -224,6 +229,10 @@ export interface PluginSettingDefinition {
   /** Whether the plugin can't work without it (Plugin API 2.4.0, #40); see
    * PluginSettingRequirement. Left out, it is optional. */
   required?: PluginSettingRequirement;
+  /** An `https:` page about this Setting, such as where its credential comes from (Plugin API
+   * 2.4.0, #41). The Plugins page shows it as **Learn more ↗** at the bottom of the Setting's ⓘ
+   * popover, opening in a new tab. The loader fails the plugin if it isn't an `https:` URL. */
+  helpUrl?: string;
 }
 
 /**

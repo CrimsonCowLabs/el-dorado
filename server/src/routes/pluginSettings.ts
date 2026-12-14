@@ -43,6 +43,9 @@
 // unset from env, stored and default. A switched-on Plugin with one missing `needsSetup`.
 // Both are judged from saved values, on every read, so a `when` follows its Setting once saved.
 //
+// A Plugin's `https:` package `homepage` and a Setting's `helpUrl` (Plugin API 2.4.0, #41) are
+// served only when present, for the Plugins page to link as Docs and Learn more.
+//
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
@@ -90,6 +93,8 @@ interface PluginSettingViewBase {
   required: boolean;
   /** Required right now and unset from env, stored and default. */
   missing: boolean;
+  /** Its `https:` help page (Plugin API 2.4.0, #41), only when the Plugin gave one. */
+  helpUrl?: string;
 }
 
 /** One of a Plugin's own Settings as the Plugins page draws it. A secret never carries its value. */
@@ -106,6 +111,9 @@ export interface PluginView {
   name: string;
   /** Its package.json `description`, the Plugins page's intro for it (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
+  /** Its package.json `homepage`, its pane's Docs link (Plugin API 2.4.0, #41), only when it is
+   * an `https:` URL. */
+  homepage?: string;
   enabled: boolean;
   /** Where `enabled` came from; `default` is the plugins config entry. */
   source: SettingSource;
@@ -142,6 +150,7 @@ function settingView(
     editable: source !== "env",
     required,
     missing: required && !isPluginSettingValueSet(value),
+    ...(setting.helpUrl ? { helpUrl: setting.helpUrl } : {}),
   };
   switch (setting.type) {
     case "secret":
@@ -163,6 +172,7 @@ function view(plugin: LoadedPlugin): PluginView {
     id: plugin.id,
     name: plugin.name,
     description: plugin.description,
+    ...(plugin.homepage ? { homepage: plugin.homepage } : {}),
     enabled,
     source,
     editable: source !== "env",

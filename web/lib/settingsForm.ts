@@ -82,6 +82,9 @@ export type SettingFieldMeta = {
   label: string;
   placeholder?: string;
   hint?: string;
+  /** An `https:` page about the field, linked as Learn more in its ⓘ popover (a Plugin
+   * Setting's `helpUrl`, Plugin API 2.4.0, #41). Only with SettingField's `helpPopover`. */
+  helpUrl?: string;
   /** Shown as a select of these values, instead of a text input. */
   choices?: Array<{ id: string; label: string }>;
 };

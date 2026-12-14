@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Example El Dorado plugin: a server route, an AI tool and a widget. Not enabled by default.",
+  "homepage": "https://github.com/CrimsonCowLabs/el-dorado#try-the-example-plugin",
   "license": "MIT",
   "type": "module",
   "eldorado": {

@@ -8,8 +8,11 @@ type Props = {
   controlId: string;
   /** The field's label, naming the ⓘ ("About <label>"). */
   label: string;
-  /** The field's `description`. Blank draws nothing. */
+  /** The field's `description`, shown as plain text. Blank with no `helpUrl` draws nothing. */
   description: string;
+  /** An `https:` page about the field (a Plugin Setting's `helpUrl`, Plugin API 2.4.0, #41),
+   * linked as Learn more ↗ at the bottom of the popover. */
+  helpUrl?: string;
 };
 
 /**
@@ -22,10 +25,15 @@ type Props = {
  * The popover spans its nearest positioned ancestor, which the caller makes the field's label
  * row (`relative`), so it opens just under the ⓘ, is never wider than the field and stays within
  * a narrow screen. Opening it scrolls it into view if it fell below the fold.
+ *
+ * A field with a `helpUrl` (#41) ends the popover with a **Learn more ↗** link that opens in a
+ * new tab; Tab from the open ⓘ reaches it. The description is always plain text: no markup, and
+ * no link made from a URL in it.
  */
-export default function FieldHelp({ controlId, label, description }: Props) {
+export default function FieldHelp({ controlId, label, description, helpUrl }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLSpanElement>(null);
   const id = helpPopoverId(controlId);
 
@@ -39,6 +47,8 @@ export default function FieldHelp({ controlId, label, description }: Props) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!helpPopoverTakesEscape(true, e.key)) return;
       e.stopPropagation();
+      // Closing hides the Learn more link, so focus on it goes back to the ⓘ, not the page.
+      if (popoverRef.current?.contains(document.activeElement)) buttonRef.current?.focus();
       setOpen((o) => nextHelpPopoverOpen(o, { type: "key", key: e.key }));
     };
     document.addEventListener("pointerdown", onOutside);
@@ -51,10 +61,11 @@ export default function FieldHelp({ controlId, label, description }: Props) {
     };
   }, [open]);
 
-  if (!description.trim()) return null;
+  if (!description.trim() && !helpUrl) return null;
   return (
     <span ref={ref}>
       <button
+        ref={buttonRef}
         type="button"
         className="dim px-1 leading-none hover:text-[var(--amber)] focus-visible:text-[var(--amber)]"
         aria-label={`About ${label}`}
@@ -82,6 +93,16 @@ export default function FieldHelp({ controlId, label, description }: Props) {
         className="absolute left-0 right-0 top-full z-20 mt-1 block border border-[var(--border)] bg-[var(--panel)] p-2 font-normal normal-case text-[var(--text)]"
       >
         {description}
+        {helpUrl && (
+          <a
+            href={helpUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${description.trim() ? "mt-1 " : ""}block amber underline`}
+          >
+            Learn more ↗
+          </a>
+        )}
       </span>
     </span>
   );

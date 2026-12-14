@@ -31,7 +31,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
-  const popover = helpPopover && !!meta.hint?.trim();
+  const popover = helpPopover && (!!meta.hint?.trim() || !!meta.helpUrl);
   const describedBy = popover ? helpPopoverId(id) : undefined;
 
   let controlEl: ReactNode;
@@ -98,7 +98,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
             {meta.label}
           </label>
           {labelTag}
-          {popover && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
+          {popover && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} helpUrl={meta.helpUrl} />}
         </span>
         <span className="dim">
           {draft === null && setting.secret ? "will be cleared when you save" : describeSetting(setting)}

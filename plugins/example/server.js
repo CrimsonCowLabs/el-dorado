@@ -17,7 +17,9 @@
 //     Plugins page. The tool and the route use it whenever the caller doesn't ask for a topic. It
 //     is read with getSetting on every call, so changing it applies with no restart. It is
 //     `required: true` (Plugin API 2.4.0, #40), so the page tags it "required"; its default
-//     always sets it.
+//     always sets it. Its `helpUrl` (Plugin API 2.4.0, #41) links the proverbs of each topic,
+//     as Learn more in its ⓘ popover; the package `homepage`, this plugin's section of the
+//     README, is the pane's Docs link.
 //   - the Plugin Settings `sign_proverbs` and `signature` (Plugin API 2.4.0, #40): while signing
 //     is on, the AI tool's proverbs carry the signature, which is required only then
 //     (`required: { when }`), so switching signing on with no signature shows needs setup.
@@ -69,6 +71,7 @@ export default function registerExamplePlugin(api) {
     options: [{ value: "any", label: "Any topic" }, ...TOPICS],
     default: "any",
     required: true,
+    helpUrl: "https://github.com/CrimsonCowLabs/el-dorado/blob/main/plugins/example/proverbs.js",
   });
   api.registerSetting({
     key: "sign_proverbs",

@@ -184,6 +184,16 @@ describe("planPlugins", () => {
     expect(planPlugins(["odd"], () => odd).accepted[0].description).toBe("");
   });
 
+  it("takes its package homepage as its docs link only when it is an https: URL (#41)", () => {
+    /** @param {unknown} homepage */
+    const homepageOf = (homepage) => planPlugins(["p"], () => ({ name: "p", homepage, eldorado: { id: "p", pluginApi: 2 } })).accepted[0];
+    expect(homepageOf("https://example.com/docs").homepage).toBe("https://example.com/docs");
+    expect(homepageOf("  https://example.com/docs  ").homepage).toBe("https://example.com/docs");
+    for (const odd of [undefined, 42, "", "http://example.com", "javascript:alert(1)", "not a url", "https://"]) {
+      expect(homepageOf(odd)).not.toHaveProperty("homepage");
+    }
+  });
+
   it("skips a mismatched plugin with one line and keeps the rest", () => {
     const plan = planPlugins(["future", "good"], read);
     expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);

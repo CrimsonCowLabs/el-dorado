@@ -111,6 +111,7 @@ describe("example plugin server entry", () => {
           ],
           default: "any",
           required: true,
+          helpUrl: "https://github.com/CrimsonCowLabs/el-dorado/blob/main/plugins/example/proverbs.js",
         }
       );
     });
