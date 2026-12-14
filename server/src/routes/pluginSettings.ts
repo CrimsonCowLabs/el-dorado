@@ -38,6 +38,11 @@
 // it. Each grant or revoke that changes it is a `trade_grant` Audit Log Entry. A Plugin that
 // doesn't trade has no `tradeGrant`, and a PUT that sends it one is refused.
 //
+// A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
+// is required right now (always, or while its `when` holds), and `missing` while it is also
+// unset from env, stored and default. A switched-on Plugin with one missing `needsSetup`.
+// Both are judged from saved values, on every read, so a `when` follows its Setting once saved.
+//
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
@@ -56,13 +61,21 @@ import {
   setPluginEnabled,
   setStoredPluginSetting,
   setTradeGrant,
+  type ResolvedPluginSetting,
   type SettingSource,
 } from "../config.js";
 import { checkHostedApiStatus, hostedApiStatus, type HostedApiStatus } from "../plugins/hostedApiClient.js";
 import { pluginConnectionStatus, runConnectionCheck, type PluginConnectionStatus } from "../plugins/connectionChecks.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { marketDataSourceRegistry, type MarketDataSourceRegistry } from "../plugins/marketDataSources.js";
-import { acceptPluginSettingValue, resolveDeclaredPluginSetting, type PluginSetting } from "../plugins/settings.js";
+import {
+  acceptPluginSettingValue,
+  isPluginSettingRequiredNow,
+  isPluginSettingValueSet,
+  missingRequiredPluginSettings,
+  resolveDeclaredPluginSetting,
+  type PluginSetting,
+} from "../plugins/settings.js";
 import { secretView } from "./settings.js";
 
 interface PluginSettingViewBase {
@@ -72,6 +85,11 @@ interface PluginSettingViewBase {
   source: SettingSource;
   /** False when the source is env: the UI shows "set by environment" and won't edit it. */
   editable: boolean;
+  /** Whether the Plugin can't work without it right now (Plugin API 2.4.0, #40): always, or
+   * while its `when` holds, from saved values. */
+  required: boolean;
+  /** Required right now and unset from env, stored and default. */
+  missing: boolean;
 }
 
 /** One of a Plugin's own Settings as the Plugins page draws it. A secret never carries its value. */
@@ -95,6 +113,8 @@ export interface PluginView {
   editable: boolean;
   /** The Settings its server entry declared, in order (eodgooch/OpenTerminal#177). */
   settings: PluginSettingView[];
+  /** Switched on and missing a Setting it can't work without right now (Plugin API 2.4.0, #40). */
+  needsSetup: boolean;
   /** What its hosted API last said, only when it declared a `statusPath` (eodgooch/OpenTerminal#180). */
   status?: HostedApiStatus;
   /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (eodgooch/OpenTerminal#203). */
@@ -108,9 +128,21 @@ type Change =
   | { id: string; tradeGrant: boolean }
   | { id: string; key: string; value: string };
 
-function settingView(pluginId: string, setting: PluginSetting): PluginSettingView {
-  const { value, source } = resolveDeclaredPluginSetting(pluginId, setting);
-  const base = { key: setting.key, label: setting.label, description: setting.description, source, editable: source !== "env" };
+function settingView(
+  setting: PluginSetting,
+  { value, source }: ResolvedPluginSetting,
+  valueOf: (key: string) => string | undefined
+): PluginSettingView {
+  const required = isPluginSettingRequiredNow(setting, valueOf);
+  const base = {
+    key: setting.key,
+    label: setting.label,
+    description: setting.description,
+    source,
+    editable: source !== "env",
+    required,
+    missing: required && !isPluginSettingValueSet(value),
+  };
   switch (setting.type) {
     case "secret":
       return { ...base, type: "secret", ...secretView(value) };
@@ -125,6 +157,8 @@ function settingView(pluginId: string, setting: PluginSetting): PluginSettingVie
 
 function view(plugin: LoadedPlugin): PluginView {
   const { enabled, source } = resolvePluginEnabled(plugin.id, plugin.enabledByDefault);
+  const resolved = new Map(plugin.settings.map((s) => [s.key, resolveDeclaredPluginSetting(plugin.id, s)]));
+  const valueOf = (key: string) => resolved.get(key)?.value;
   return {
     id: plugin.id,
     name: plugin.name,
@@ -132,7 +166,8 @@ function view(plugin: LoadedPlugin): PluginView {
     enabled,
     source,
     editable: source !== "env",
-    settings: plugin.settings.map((s) => settingView(plugin.id, s)),
+    settings: plugin.settings.map((s) => settingView(s, resolved.get(s.key)!, valueOf)),
+    needsSetup: enabled && missingRequiredPluginSettings(plugin.settings, valueOf).length > 0,
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(plugin.id) } : {}),
     ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),

@@ -51,6 +51,12 @@
 // `status`. A new method and a new optional field are additive, so a plugin built for an
 // earlier 2.x loads unchanged.
 //
+// Plugin API 2.4.0 adds `required` to a Plugin Setting (#40): a Setting the plugin can't work
+// without, always (`true`) or only while an earlier select or boolean Setting has one of some
+// values (`{ when }`). The Plugins page shows a switched-on plugin missing one as needs setup.
+// The loader fails a plugin whose `when` it can't check. An older core ignores the field, so a
+// plugin using it still loads on 2.3.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -61,7 +67,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.3.0";
+export declare const PLUGIN_API_VERSION: "2.4.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -177,6 +183,18 @@ export type PluginSettingType = "text" | "secret" | "select" | "boolean";
 export type PluginSettingOption = string | { value: string; label: string };
 
 /**
+ * Whether a plugin can't work without a Setting (Plugin API 2.4.0, #40). `true`: always.
+ * `{ when }`: only while the Setting `when.setting` of the same plugin has one of the values in
+ * `is`. That Setting must be a `select` (`is` naming its option values) or a `boolean` (`is` as
+ * `"true"` or `"false"`), declared before this one; the loader fails the plugin otherwise.
+ *
+ * A Setting is set when it has a value from env, stored or its `default` (the order `getSetting`
+ * reads); a `secret` has no default, so only env or stored. A switched-on plugin missing a
+ * Setting required right now shows **needs setup** on the Plugins page, judged from saved values.
+ */
+export type PluginSettingRequirement = true | { when: { setting: string; is: string | readonly string[] } };
+
+/**
  * A Plugin Setting a server entry declares with `registerSetting` (Plugin API 1.1.0, ADR-0010).
  * The Plugins page draws the field itself, under the plugin's heading. Its value is stored
  * as `plugin.<id>.<key>`, and the env var `ELDORADO_PLUGIN_<ID>_<KEY>` (upper-cased, other
@@ -203,6 +221,9 @@ export interface PluginSettingDefinition {
    * one defaults to false. Saving an empty value in Settings clears the stored one, so the
    * default applies again. */
   default?: string | boolean;
+  /** Whether the plugin can't work without it (Plugin API 2.4.0, #40); see
+   * PluginSettingRequirement. Left out, it is optional. */
+  required?: PluginSettingRequirement;
 }
 
 /**

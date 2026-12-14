@@ -3,6 +3,11 @@
 // declaration and resolves a value; config.ts does the storage and the env > stored >
 // default order, and routes/pluginSettings.ts serves them to the Plugins page, which draws
 // each declared field itself (a Plugin can't supply its own settings UI).
+//
+// Plugin API 2.4.0 (#40) adds `required`: a Setting the Plugin can't work without, always or
+// only while an earlier select or boolean has one of some values. `missingRequiredPluginSettings`
+// says which of them are unset right now, from the values a caller resolved; the Plugins page
+// shows a switched-on Plugin missing one as needs setup.
 import type { PluginSettingType } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";
 
@@ -18,7 +23,14 @@ export interface PluginSetting {
   /** The value used when neither env nor a stored value is set. A boolean's is "true" or
    * "false" (false when the Plugin gave none); a secret never has one. */
   default: string | undefined;
+  /** Whether the Plugin can't work without it (Plugin API 2.4.0, #40): never, always, or only
+   * while the earlier select or boolean `when.setting` has one of the values `when.is` (a
+   * boolean's as "true" or "false"). */
+  required: PluginSettingRequirement;
 }
+
+/** A Plugin Setting's `required`, normalized: `is` is always a list. */
+export type PluginSettingRequirement = boolean | { when: { setting: string; is: string[] } };
 
 const TYPES: readonly PluginSettingType[] = ["text", "secret", "select", "boolean"];
 
@@ -85,7 +97,89 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     fallback = d.default;
   }
 
-  return { key, label: d.label, description: (d.description as string | undefined) ?? "", type, options, default: fallback };
+  return {
+    key,
+    label: d.label,
+    description: (d.description as string | undefined) ?? "",
+    type,
+    options,
+    default: fallback,
+    required: parseRequired(where, d.required),
+  };
+}
+
+/** Checks a `required`'s shape; whether its `when` names a fitting Setting needs the whole list
+ * (see checkPluginSettingConditions). */
+function parseRequired(where: string, raw: unknown): PluginSettingRequirement {
+  if (raw === undefined || raw === false) return false;
+  if (raw === true) return true;
+  const when = (raw as { when?: unknown } | null)?.when as { setting?: unknown; is?: unknown } | null | undefined;
+  const is = typeof when?.is === "string" ? [when.is] : when?.is;
+  if (
+    typeof raw !== "object" ||
+    typeof when !== "object" ||
+    when === null ||
+    typeof when.setting !== "string" ||
+    !Array.isArray(is) ||
+    is.length === 0 ||
+    !is.every((v) => typeof v === "string")
+  ) {
+    throw new Error(`${where}'s required must be true or { when: { setting, is } }, where is is a value or a list of them`);
+  }
+  return { when: { setting: when.setting, is: [...(is as string[])] } };
+}
+
+/**
+ * Throws a message naming what's wrong when a Setting is required `when` another that can't
+ * decide it: one the Plugin didn't declare, or declared after it, or that isn't a select or a
+ * boolean, or a value that Setting can never have. `settings` is the Plugin's whole list, in
+ * the order it declared them.
+ */
+export function checkPluginSettingConditions(settings: readonly PluginSetting[]): void {
+  settings.forEach((setting, index) => {
+    if (typeof setting.required !== "object") return;
+    const { setting: on, is } = setting.required.when;
+    const where = `Setting "${setting.key}" is required when "${on}"`;
+    const at = settings.findIndex((s) => s.key === on);
+    if (at === -1) throw new Error(`${where}, which isn't one of the plugin's Settings`);
+    if (at >= index) throw new Error(`${where}, which must be declared before it`);
+    const decider = settings[at];
+    if (decider.type === "boolean") {
+      const odd = is.find((v) => v !== "true" && v !== "false");
+      if (odd !== undefined) throw new Error(`${where} is "${odd}", but a boolean is "true" or "false"`);
+    } else if (decider.type === "select") {
+      const odd = is.find((v) => !decider.options.some((o) => o.value === v));
+      if (odd !== undefined) throw new Error(`${where} is "${odd}", which isn't one of its options`);
+    } else {
+      throw new Error(`${where}, a ${decider.type}: only a select or a boolean can decide that`);
+    }
+  });
+}
+
+/** Whether a resolved value counts as set: from env, stored or a default, and not empty. A
+ * secret has no default, so it is set only from env or stored. */
+export function isPluginSettingValueSet(value: string | undefined): boolean {
+  return value !== undefined && value !== "";
+}
+
+/** Whether `setting` is required right now, given its Plugin's current values by key. */
+export function isPluginSettingRequiredNow(
+  setting: PluginSetting,
+  valueOf: (key: string) => string | undefined
+): boolean {
+  if (typeof setting.required === "boolean") return setting.required;
+  const { setting: on, is } = setting.required.when;
+  const value = valueOf(on);
+  return value !== undefined && is.includes(value);
+}
+
+/** The Settings of a Plugin that are required right now and unset, in declared order, given
+ * its current values by key. A switched-on Plugin with any needs setup. */
+export function missingRequiredPluginSettings(
+  settings: readonly PluginSetting[],
+  valueOf: (key: string) => string | undefined
+): PluginSetting[] {
+  return settings.filter((s) => isPluginSettingRequiredNow(s, valueOf) && !isPluginSettingValueSet(valueOf(s.key)));
 }
 
 /**

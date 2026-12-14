@@ -6,7 +6,9 @@
 // Registers:
 //   - four secret Plugin Settings: the OAuth client secret and refresh token of the user's own
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
-//     tokens minted from them, stay on the API server.
+//     tokens minted from them, stay on the API server. The chosen Order Environment's pair is
+//     `required` (Plugin API 2.4.0, #40), so the Plugins page says the plugin needs setup until
+//     it is saved. An older core ignores that and loads the plugin all the same.
 //   - a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204), shown on the Plugins page. Between Checks,
 //     the plugin reports its connection itself (Plugin API 2.2.0, #33; #34) whenever either
 //     environment's token lock is taken or lifted, so the page never says "connected" while
@@ -124,12 +126,14 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
         label: `${label} client secret`,
         description: secretHelp,
         type: "secret",
+        required: { when: { setting: "order_environment", is: environment } },
       });
       api.registerSetting({
         key: `${environment}_refresh_token`,
         label: `${label} refresh token`,
         description: "From Create Grant on that OAuth app (my.tastytrade.com › Manage › My Profile › API). It doesn't expire.",
         type: "secret",
+        required: { when: { setting: "order_environment", is: environment } },
       });
     }
 

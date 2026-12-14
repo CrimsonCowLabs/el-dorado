@@ -15,7 +15,12 @@
 //     statusPath "/status" (Plugin API 1.1.0, eodgooch/OpenTerminal#180), so the Plugins page shows its status.
 //   - the Plugin Setting `topic` (Plugin API 1.1.0, eodgooch/OpenTerminal#177): "Proverb topic" on the
 //     Plugins page. The tool and the route use it whenever the caller doesn't ask for a topic. It
-//     is read with getSetting on every call, so changing it applies with no restart.
+//     is read with getSetting on every call, so changing it applies with no restart. It is
+//     `required: true` (Plugin API 2.4.0, #40), so the page tags it "required"; its default
+//     always sets it.
+//   - the Plugin Settings `sign_proverbs` and `signature` (Plugin API 2.4.0, #40): while signing
+//     is on, the AI tool's proverbs carry the signature, which is required only then
+//     (`required: { when }`), so switching signing on with no signature shows needs setup.
 //   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): quotes, Price Bars
 //     and option chains (with greeks) for the made-up
 //     symbol OTDEMO only (see demoQuotes.js). While the plugin is on, the core asks it first
@@ -63,7 +68,23 @@ export default function registerExamplePlugin(api) {
     type: "select",
     options: [{ value: "any", label: "Any topic" }, ...TOPICS],
     default: "any",
+    required: true,
   });
+  api.registerSetting({
+    key: "sign_proverbs",
+    label: "Sign proverbs",
+    description: "Whether the proverb tool's answers carry your signature.",
+    type: "boolean",
+  });
+  api.registerSetting({
+    key: "signature",
+    label: "Signature",
+    description: "The name the proverb tool signs with, while Sign proverbs is on.",
+    type: "text",
+    required: { when: { setting: "sign_proverbs", is: "true" } },
+  });
+  /** The signature to sign with, or undefined while signing is off or there is none. */
+  const signature = () => (api.getSetting("sign_proverbs") === "true" ? api.getSetting("signature") || undefined : undefined);
   /** The topic from Settings, or undefined for any topic. */
   const settingTopic = () => {
     const topic = api.getSetting("topic");
@@ -82,7 +103,10 @@ export default function registerExamplePlugin(api) {
         },
       },
     },
-    run: async (args) => ({ ...pickProverb(args.topic ?? settingTopic()), source: "El Dorado example plugin" }),
+    run: async (args) => {
+      const signedBy = signature();
+      return { ...pickProverb(args.topic ?? settingTopic()), source: "El Dorado example plugin", ...(signedBy ? { signedBy } : {}) };
+    },
   });
 
   // The statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180) is where the hosted API answers whether the

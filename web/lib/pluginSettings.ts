@@ -20,6 +20,11 @@ type PluginSettingViewBase = {
   source: SettingSource;
   /** False when set by environment: shown as such, and not editable. */
   editable: boolean;
+  /** Whether the Plugin can't work without it right now (Plugin API 2.4.0, #40): always, or
+   * while the Setting its `when` names has one of its values, as saved. */
+  required: boolean;
+  /** Required right now and unset from env, stored and default. */
+  missing: boolean;
 };
 
 /** One of a Plugin's own Settings as the server reports it. A secret never carries its value. */
@@ -44,6 +49,8 @@ export type PluginView = {
   editable: boolean;
   /** The Settings it declared, in order (eodgooch/OpenTerminal#177). */
   settings: PluginSettingView[];
+  /** Switched on and missing a Setting it can't work without right now (Plugin API 2.4.0, #40). */
+  needsSetup: boolean;
   /** What its hosted API last said about the License Key, only for a Plugin that declared a
    * `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180). */
   status?: PluginStatus;

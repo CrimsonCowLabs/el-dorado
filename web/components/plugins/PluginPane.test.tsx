@@ -14,6 +14,7 @@ const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "de
   source,
   editable: source !== "env",
   settings: [],
+  needsSetup: false,
 });
 
 const render = (
@@ -42,7 +43,7 @@ const render = (
     />
   );
 
-const base = { description: "", source: "default" as const, editable: true };
+const base = { description: "", source: "default" as const, editable: true, required: false, missing: false };
 const TOPIC: PluginSettingView = {
   ...base,
   key: "topic",
@@ -239,5 +240,41 @@ describe("PluginPane: a trading plugin's Trade Grant (eodgooch/OpenTerminal#203)
 
   it("offers none to a plugin that doesn't trade", () => {
     expect(render(plugin("example", true))).not.toContain("Trade Grant");
+  });
+});
+
+describe("PluginPane's required Settings and needs setup (#40)", () => {
+  const MISSING: PluginSettingView = { ...base, key: "token", label: "Service token", type: "secret", set: false, last4: null, required: true, missing: true };
+  const SET: PluginSettingView = { ...TOPIC, required: true };
+  const tagOf = (html: string, label: string) => {
+    const at = html.indexOf(`>${label}</label>`);
+    expect(at).toBeGreaterThan(-1);
+    return html.slice(at, html.indexOf("</span>", html.indexOf("data-required", at)) + 7);
+  };
+
+  it("shows needs setup on the pane's dot, and keeps Check enabled", () => {
+    const html = render({ ...plugin("a", true), needsSetup: true, settings: [MISSING], connection: { state: "not-checked" } });
+    expect(html).toContain('data-dot="needs-setup"');
+    expect(html).toMatch(/<button type="button" class="term-btn">Check<\/button>/);
+  });
+
+  it("tags a currently required Setting, in the needs-setup colour while the Plugin is on and it is missing", () => {
+    const html = render({ ...plugin("a", true), needsSetup: true, settings: [MISSING, SET, LOUD] });
+    expect(tagOf(html, "Service token")).toContain('data-required="missing"');
+    expect(tagOf(html, "Service token")).toContain("needs-setup");
+    expect(tagOf(html, "Proverb topic")).toContain('data-required="set"');
+    expect(tagOf(html, "Proverb topic")).not.toContain("needs-setup");
+    expect(html.match(/data-required=/g)).toHaveLength(2);
+  });
+
+  it("tags a required boolean beside its label too", () => {
+    const html = render({ ...plugin("a", true), settings: [{ ...LOUD, required: true }] });
+    expect(html).toContain('data-required="set"');
+  });
+
+  it("keeps the tag dim while the Plugin is off", () => {
+    const html = render({ ...plugin("a", false), settings: [MISSING] });
+    expect(html).toContain('data-required="set"');
+    expect(html).not.toContain("needs-setup");
   });
 });

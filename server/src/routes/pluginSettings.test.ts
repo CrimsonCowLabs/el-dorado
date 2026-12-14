@@ -106,8 +106,8 @@ describe("GET /api/settings/plugins", () => {
     appWith([EXAMPLE, OFF_BY_DEFAULT]);
     expect((await call("/api/settings/plugins")).body).toEqual({
       plugins: [
-        { id: "example", name: "@crimsoncowlabs/el-dorado-plugin-example", description: "Example plugin.", enabled: true, source: "default", editable: true, settings: [] },
-        { id: "off", name: "@acme/plugin-off", description: "", enabled: false, source: "default", editable: true, settings: [] },
+        { id: "example", name: "@crimsoncowlabs/el-dorado-plugin-example", description: "Example plugin.", enabled: true, source: "default", editable: true, settings: [], needsSetup: false },
+        { id: "off", name: "@acme/plugin-off", description: "", enabled: false, source: "default", editable: true, settings: [], needsSetup: false },
       ],
     });
   });
@@ -186,8 +186,8 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   it("lists each declared Setting with its value and source, in declaration order", async () => {
     appWith([ALL_TYPES]);
     expect(settingsOf((await call("/api/settings/plugins")).body, "all")).toEqual([
-      { key: "name", label: "Name", description: "Who you are.", type: "text", value: "anon", source: "default", editable: true },
-      { key: "token", label: "Token", description: "", type: "secret", set: false, last4: null, source: "default", editable: true },
+      { key: "name", label: "Name", description: "Who you are.", type: "text", value: "anon", source: "default", editable: true, required: false, missing: false },
+      { key: "token", label: "Token", description: "", type: "secret", set: false, last4: null, source: "default", editable: true, required: false, missing: false },
       {
         key: "topic",
         label: "Topic",
@@ -197,8 +197,10 @@ describe("Plugin Settings in /api/settings/plugins", () => {
         value: "any",
         source: "default",
         editable: true,
+        required: false,
+        missing: false,
       },
-      { key: "loud", label: "Loud", description: "", type: "boolean", value: false, source: "default", editable: true },
+      { key: "loud", label: "Loud", description: "", type: "boolean", value: false, source: "default", editable: true, required: false, missing: false },
     ]);
   });
 
@@ -291,6 +293,104 @@ describe("Plugin Settings in /api/settings/plugins", () => {
 // The acceptance test for eodgooch/OpenTerminal#176: the real example plugin, loaded as index.ts loads it, is
 // switched off through Settings, and with no restart its route answers 404 and the AI is no
 // longer offered its tool.
+// Required Settings and needs setup (Plugin API 2.4.0, #40): judged from saved values, on every read.
+describe("needs setup in /api/settings/plugins (Plugin API 2.4.0, #40)", () => {
+  const BROKER: LoadedPlugin = {
+    name: "@acme/plugin-broker",
+    id: "broker",
+    description: "",
+    enabledByDefault: true,
+    trades: false,
+    settings: [
+      definePluginSetting({ key: "env", label: "Env", type: "select", options: ["sandbox", "production"], default: "sandbox" }),
+      definePluginSetting({ key: "region", label: "Region", type: "text", default: "us", required: true }),
+      definePluginSetting({ key: "sandbox_token", label: "Sandbox token", type: "secret", required: { when: { setting: "env", is: "sandbox" } } }),
+      definePluginSetting({ key: "production_token", label: "Production token", type: "secret", required: { when: { setting: "env", is: ["production"] } } }),
+      definePluginSetting({ key: "note", label: "Note", type: "text" }),
+    ],
+  };
+  const read = async () => (await call("/api/settings/plugins")).body.plugins[0];
+  const tags = (plugin: any) =>
+    Object.fromEntries(plugin.settings.map((s: any) => [s.key, s.required ? (s.missing ? "missing" : "set") : "-"]));
+
+  it("says a switched-on plugin missing a currently required value needs setup, and which values are required and missing", async () => {
+    appWith([BROKER]);
+    const plugin = await read();
+    expect(plugin.needsSetup).toBe(true);
+    expect(tags(plugin)).toEqual({ env: "-", region: "set", sandbox_token: "missing", production_token: "-", note: "-" });
+  });
+
+  it("follows a when condition once its setting is saved, and clears once the value is saved", async () => {
+    appWith([BROKER]);
+    await call("/api/settings/plugins", "PUT", { broker: { sandbox_token: "sandbox-secret" } });
+    expect((await read()).needsSetup).toBe(false);
+    const switched = await call("/api/settings/plugins", "PUT", { broker: { env: "production" } });
+    expect(switched.body.plugins[0].needsSetup).toBe(true);
+    expect(tags(switched.body.plugins[0])).toMatchObject({ sandbox_token: "-", production_token: "missing" });
+    const saved = await call("/api/settings/plugins", "PUT", { broker: { production_token: "production-secret" } });
+    expect(saved.body.plugins[0].needsSetup).toBe(false);
+    expect(tags(saved.body.plugins[0])).toMatchObject({ production_token: "set" });
+  });
+
+  it("counts a value from env as set, and an env value deciding a when", async () => {
+    appWith([BROKER]);
+    process.env.ELDORADO_PLUGIN_BROKER_ENV = "production";
+    process.env.ELDORADO_PLUGIN_BROKER_PRODUCTION_TOKEN = "from-env";
+    expect((await read()).needsSetup).toBe(false);
+  });
+
+  it("counts a default as set, but not a cleared one with no default", async () => {
+    appWith([BROKER]);
+    await call("/api/settings/plugins", "PUT", { broker: { sandbox_token: "s", region: null } });
+    expect((await read()).needsSetup).toBe(false);
+    const noDefault: LoadedPlugin = {
+      ...BROKER,
+      settings: [definePluginSetting({ key: "region", label: "Region", type: "text", required: true })],
+    };
+    appWith([noDefault]);
+    expect((await read()).needsSetup).toBe(true);
+  });
+
+  it("never says a switched-off plugin needs setup, though its tags still show what is missing", async () => {
+    appWith([{ ...BROKER, enabledByDefault: false }]);
+    const plugin = await read();
+    expect(plugin.needsSetup).toBe(false);
+    expect(tags(plugin)).toMatchObject({ sandbox_token: "missing" });
+  });
+});
+
+// The acceptance test for #40 on the real tastytrade plugin: each Order Environment's secret
+// pair is required only while it is the one chosen.
+describe("the tastytrade plugin's required secrets (#40)", () => {
+  it("needs setup for the chosen Order Environment's pair, sandbox or production, until it is saved", async () => {
+    const { loaded } = await loadServerPlugins({
+      plugins: [{ name: "@crimsoncowlabs/el-dorado-plugin-tastytrade", enabled: true }],
+      readPackageJson: () => ({ eldorado: { id: "tastytrade", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
+      importServerEntry: (name) => import(`${name}/server`),
+      toolRegistry: (await import("../llm/toolRegistry.js")).createAiToolRegistry(),
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      log: (line) => {
+        throw new Error(line);
+      },
+    });
+    appWith(loaded);
+    const put = async (fields: Record<string, string>) => (await call("/api/settings/plugins", "PUT", { tastytrade: fields })).body.plugins[0];
+    const requiredKeys = (plugin: any) => plugin.settings.filter((s: any) => s.required).map((s: any) => s.key);
+
+    const sandbox = (await call("/api/settings/plugins")).body.plugins[0];
+    expect(sandbox.needsSetup).toBe(true);
+    expect(requiredKeys(sandbox)).toEqual(["sandbox_client_secret", "sandbox_refresh_token"]);
+    expect((await put({ sandbox_client_secret: "sb-secret" })).needsSetup).toBe(true);
+    expect((await put({ sandbox_refresh_token: "sb-refresh" })).needsSetup).toBe(false);
+
+    const production = await put({ order_environment: "production" });
+    expect(production.needsSetup).toBe(true);
+    expect(requiredKeys(production)).toEqual(["production_client_secret", "production_refresh_token"]);
+    expect((await put({ production_client_secret: "prod-secret", production_refresh_token: "prod-refresh" })).needsSetup).toBe(false);
+  });
+});
+
 describe("switching the example plugin off in Settings, with no restart", () => {
   function anthropicReply(body: unknown) {
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -373,13 +473,22 @@ describe("the example plugin's Proverb topic Setting", () => {
 
     const listed = (await call("/api/settings/plugins")).body.plugins[0].settings;
     expect(listed).toEqual([
-      expect.objectContaining({ key: "topic", label: "Proverb topic", type: "select", value: "any", source: "default", editable: true }),
+      expect.objectContaining({ key: "topic", label: "Proverb topic", type: "select", value: "any", source: "default", editable: true, required: true, missing: false }),
+      expect.objectContaining({ key: "sign_proverbs", type: "boolean", value: false, required: false }),
+      expect.objectContaining({ key: "signature", type: "text", value: null, required: false }),
     ]);
 
     expect((await call("/api/settings/plugins", "PUT", { example: { topic: "crowd" } })).status).toBe(200);
     expect(await proverbTopic()).toBe("crowd");
     expect((await call("/api/settings/plugins", "PUT", { example: { topic: "patience" } })).status).toBe(200);
     expect(await proverbTopic()).toBe("patience");
+
+    // Its signature is required only while signing is on (Plugin API 2.4.0, #40).
+    expect((await call("/api/settings/plugins")).body.plugins[0].needsSetup).toBe(false);
+    const signing = (await call("/api/settings/plugins", "PUT", { example: { sign_proverbs: true } })).body.plugins[0];
+    expect(signing.needsSetup).toBe(true);
+    expect(signing.settings[2]).toMatchObject({ key: "signature", required: true, missing: true });
+    expect((await call("/api/settings/plugins", "PUT", { example: { signature: "Ada" } })).body.plugins[0].needsSetup).toBe(false);
 
     process.env.ELDORADO_PLUGIN_EXAMPLE_TOPIC = "risk";
     expect(await proverbTopic()).toBe("risk");
@@ -502,7 +611,7 @@ describe("Trade Grants in /api/settings/plugins", () => {
     appWith([EXAMPLE, BOT]);
     const { plugins } = (await call("/api/settings/plugins")).body;
     expect(plugins[0]).not.toHaveProperty("tradeGrant");
-    expect(plugins[1]).toEqual({ id: "bot", name: "@acme/plugin-bot", description: "", enabled: true, source: "default", editable: true, settings: [], tradeGrant: false });
+    expect(plugins[1]).toEqual({ id: "bot", name: "@acme/plugin-bot", description: "", enabled: true, source: "default", editable: true, settings: [], needsSetup: false, tradeGrant: false });
   });
 
   it("grants and revokes it apart from switching the Plugin, auditing each change once", async () => {

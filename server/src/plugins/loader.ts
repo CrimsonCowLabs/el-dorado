@@ -26,6 +26,10 @@
 //
 // Plugin API 2.2.0 (#33) adds reportConnectionStatus: a plugin with a connection check reports its
 // connection by itself at any time, and the Plugins page shows the report like a check's answer.
+//
+// Plugin API 2.4.0 (#40) adds `required` to a Setting: the loader fails a plugin whose `when`
+// names a Setting it didn't declare earlier, one that isn't a select or a boolean, or a value
+// that Setting can't have.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -47,7 +51,7 @@ import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { recordConnectionReport } from "./connectionChecks.js";
-import { definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
+import { checkPluginSettingConditions, definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -299,6 +303,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, state, opts.brokers, opts.log);
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
+      checkPluginSettingConditions(staged.settings);
       plugin.settings = staged.settings;
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
       if (staged.connectionCheck) plugin.connectionCheck = staged.connectionCheck;

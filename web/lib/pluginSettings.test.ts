@@ -21,9 +21,10 @@ const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "de
   source,
   editable: source !== "env",
   settings: [],
+  needsSetup: false,
 });
 
-const base = { label: "Field", description: "", source: "default" as const, editable: true };
+const base = { label: "Field", description: "", source: "default" as const, editable: true, required: false, missing: false };
 const FIELDS: PluginSettingView[] = [
   { ...base, key: "name", type: "text", value: "anon" },
   { ...base, key: "token", type: "secret", set: true, last4: "1234", source: "stored" },

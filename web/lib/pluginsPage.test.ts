@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   confirmLeaving,
   pluginStatusDot,
+  pluginSettingRequiredTag,
   pluginsPageHref,
   pluginsPageItemId,
   pluginsPageItemIdOf,
@@ -11,7 +12,7 @@ import {
   tradeGrantUpdate,
   UNSAVED_EDITS_QUESTION,
 } from "./pluginsPage";
-import type { PluginView } from "./pluginSettings";
+import type { PluginSettingView, PluginView } from "./pluginSettings";
 import { LICENSE_KEY_SETTING, type SettingView } from "./settingsForm";
 
 // The Plugins page (eodgooch/OpenTerminal#252): which item a URL opens, what its list shows, and the requests its
@@ -25,6 +26,7 @@ const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): Pl
   source: "default",
   editable: true,
   settings: [],
+  needsSetup: false,
   ...extra,
 });
 
@@ -117,6 +119,17 @@ describe("pluginsPageList", () => {
 describe("pluginStatusDot", () => {
   const AT = "2026-12-05T18:30:00.000Z";
 
+  it("needs setup for a Plugin on that is missing a required Setting, over every other on-state (#40)", () => {
+    expect(pluginStatusDot(plugin("a", true, { needsSetup: true }))).toBe("needs-setup");
+    expect(pluginStatusDot(plugin("a", true, { needsSetup: true, connection: { state: "failed", message: "no", checkedAt: AT } }))).toBe("needs-setup");
+    expect(pluginStatusDot(plugin("a", true, { needsSetup: true, connection: { state: "ok", message: "ok", checkedAt: AT } }))).toBe("needs-setup");
+    expect(pluginStatusDot(plugin("a", true, { needsSetup: true, status: "not-checked" }))).toBe("needs-setup");
+  });
+
+  it("is off, not needs setup, for a Plugin switched off", () => {
+    expect(pluginStatusDot(plugin("a", false, { needsSetup: true }))).toBe("off");
+  });
+
   it("is off for a Plugin switched off, whatever its checks said", () => {
     expect(pluginStatusDot(plugin("a", false, { connection: { state: "failed", message: "no", checkedAt: AT } }))).toBe("off");
   });
@@ -200,5 +213,30 @@ describe("confirmLeaving", () => {
     expect(confirmLeaving(true, (q) => (asked.push(q), false))).toBe(false);
     expect(asked).toEqual([UNSAVED_EDITS_QUESTION]);
     expect(confirmLeaving(true, () => true)).toBe(true);
+  });
+});
+
+describe("pluginSettingRequiredTag (#40)", () => {
+  const setting = (required: boolean, missing: boolean): PluginSettingView => ({
+    key: "token",
+    label: "Token",
+    description: "",
+    source: "default",
+    editable: true,
+    required,
+    missing,
+    type: "secret",
+    set: !missing,
+    last4: null,
+  });
+
+  it("has no tag for a Setting not required right now", () => {
+    expect(pluginSettingRequiredTag(plugin("a"), setting(false, false))).toBeNull();
+  });
+
+  it("tags a required Setting, in the needs-setup colour while the Plugin is on and it is missing", () => {
+    expect(pluginSettingRequiredTag(plugin("a"), setting(true, true))).toBe("missing");
+    expect(pluginSettingRequiredTag(plugin("a"), setting(true, false))).toBe("set");
+    expect(pluginSettingRequiredTag(plugin("a", false), setting(true, true))).toBe("set");
   });
 });

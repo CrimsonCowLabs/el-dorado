@@ -5,6 +5,7 @@ import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
 import SettingField from "../settings/SettingField";
 import { helpPopoverId } from "../../lib/helpPopover";
+import { pluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
   describePluginConnection,
   describePluginSource,
@@ -155,6 +156,7 @@ export default function PluginPane({
                 key={setting.key}
                 pluginId={plugin.id}
                 setting={setting}
+                requiredTag={pluginSettingRequiredTag(plugin, setting)}
                 edit={settingsDraft[setting.key]}
                 onChange={(value) => onSettingChange(setting.key, value)}
               />
@@ -178,14 +180,32 @@ function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => 
 type FieldProps = {
   pluginId: string;
   setting: PluginSettingView;
+  /** Its "required" tag (#40), if any. */
+  requiredTag: "missing" | "set" | null;
   edit: PluginSettingEdit;
   onChange: (value: PluginSettingEdit) => void;
 };
 
+/** A currently required Setting's tag (Plugin API 2.4.0, #40): in the needs-setup colour while
+ * the Plugin is on and the value is missing, else dim. */
+function RequiredTag({ tag }: { tag: "missing" | "set" | null }) {
+  if (!tag) return null;
+  return (
+    <span
+      data-required={tag}
+      className={`${tag === "missing" ? "needs-setup" : "dim"} text-[10px] uppercase`}
+      title={tag === "missing" ? "Required, and not set yet" : "Required"}
+    >
+      required
+    </span>
+  );
+}
+
 /** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
-function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
+function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
   const view = pluginSettingAsSettingView(pluginId, setting);
   const meta = pluginSettingFieldMeta(setting);
+  const tag = <RequiredTag tag={requiredTag} />;
   if (setting.type !== "boolean") {
     return (
       <SettingField
@@ -194,6 +214,7 @@ function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
         draft={typeof edit === "boolean" ? undefined : edit}
         onChange={onChange}
         helpPopover
+        labelTag={tag}
       />
     );
   }
@@ -213,6 +234,7 @@ function PluginSettingField({ pluginId, setting, edit, onChange }: FieldProps) {
           />
           {meta.label}
         </label>
+        {tag}
         {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
       </span>
       <span className="dim">{describePluginSource(setting)}</span>

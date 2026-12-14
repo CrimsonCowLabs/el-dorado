@@ -15,6 +15,8 @@ type Props = {
   /** Show its hint behind an ⓘ beside the label instead of as dim text under the field, as the
    * Plugins page does (eodgooch/OpenTerminal#253). */
   helpPopover?: boolean;
+  /** Shown right after the label, such as a Plugin Setting's "required" tag (#40). */
+  labelTag?: ReactNode;
 };
 
 /**
@@ -25,7 +27,7 @@ type Props = {
  * with `choices` in SETTING_FIELDS is a select. The Plugins page draws a Plugin's own text,
  * select and secret Settings with it too, passing their `meta`, with `helpPopover`.
  */
-export default function SettingField({ setting, draft, onChange, meta: givenMeta, helpPopover = false }: Props) {
+export default function SettingField({ setting, draft, onChange, meta: givenMeta, helpPopover = false, labelTag }: Props) {
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
@@ -95,6 +97,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
           <label htmlFor={id} className="amber">
             {meta.label}
           </label>
+          {labelTag}
           {popover && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} />}
         </span>
         <span className="dim">

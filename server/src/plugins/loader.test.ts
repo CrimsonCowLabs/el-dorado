@@ -118,7 +118,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.3.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.4.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -337,9 +337,10 @@ describe("Plugin Settings", () => {
         type: "select",
         options: [{ value: "any", label: "any" }, { value: "risk", label: "Risk" }],
         default: "any",
+        required: false,
       },
-      { key: "token", label: "Token", description: "", type: "secret", options: [], default: undefined },
-      { key: "loud", label: "Loud", description: "", type: "boolean", options: [], default: "false" },
+      { key: "token", label: "Token", description: "", type: "secret", options: [], default: undefined, required: false },
+      { key: "loud", label: "Loud", description: "", type: "boolean", options: [], default: "false", required: false },
     ]);
   });
 
@@ -444,6 +445,55 @@ describe("Plugin Settings", () => {
     const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
     await load(["a"]);
     expect(() => p.api().registerSetting(TOPIC as any)).toThrow(/while the plugin loads/);
+  });
+
+  describe("required (Plugin API 2.4.0, #40)", () => {
+    const ENV = { key: "env", label: "Env", type: "select", options: ["sandbox", "production"], default: "sandbox" };
+    const LIVE = { key: "live", label: "Live", type: "boolean" };
+
+    it("accepts true and a when naming an earlier select or boolean, and keeps it normalized", async () => {
+      const p = withSettings([
+        ENV,
+        LIVE,
+        { key: "name", label: "Name", type: "text", required: true },
+        { key: "secret", label: "Secret", type: "secret", required: { when: { setting: "env", is: "production" } } },
+        { key: "token", label: "Token", type: "secret", required: { when: { setting: "live", is: ["true"] } } },
+        { key: "plain", label: "Plain", type: "text" },
+      ]);
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      const { loaded } = await load(["a"]);
+      expect(log).not.toHaveBeenCalled();
+      expect(loaded[0].settings.map((s) => [s.key, s.required])).toEqual([
+        ["env", false],
+        ["live", false],
+        ["name", true],
+        ["secret", { when: { setting: "env", is: ["production"] } }],
+        ["token", { when: { setting: "live", is: ["true"] } }],
+        ["plain", false],
+      ]);
+    });
+
+    it("fails the plugin, with one clear log line, on a when it can't check", async () => {
+      const bad: Array<[unknown[], RegExp]> = [
+        [[{ key: "x", label: "x", type: "text", required: "yes" }], /"x"'s required must be true or \{ when/],
+        [[{ key: "x", label: "x", type: "text", required: { when: { setting: "env" } } }], /"x"'s required must be true or \{ when/],
+        [[{ key: "x", label: "x", type: "text", required: { when: { setting: "env", is: [] } } }], /"x"'s required must be true or \{ when/],
+        [[{ key: "x", label: "x", type: "text", required: { when: { setting: "nope", is: "a" } } }], /"x" is required when "nope", which isn't one of the plugin's Settings/],
+        [[{ key: "x", label: "x", type: "text", required: { when: { setting: "env", is: "sandbox" } } }, ENV], /"x" is required when "env", which must be declared before it/],
+        [[{ key: "x", label: "x", type: "text", required: { when: { setting: "x", is: "a" } } }], /"x" is required when "x", which must be declared before it/],
+        [[{ key: "name", label: "n", type: "text" }, { key: "x", label: "x", type: "text", required: { when: { setting: "name", is: "a" } } }], /"x" is required when "name", a text: only a select or a boolean can decide that/],
+        [[ENV, { key: "x", label: "x", type: "text", required: { when: { setting: "env", is: ["sandbox", "paper"] } } }], /"x" is required when "env" is "paper", which isn't one of its options/],
+        [[LIVE, { key: "x", label: "x", type: "text", required: { when: { setting: "live", is: true } } }], /"x"'s required must be true or \{ when/],
+        [[LIVE, { key: "x", label: "x", type: "text", required: { when: { setting: "live", is: "yes" } } }], /"x" is required when "live" is "yes", but a boolean is "true" or "false"/],
+      ];
+      for (const [settings, message] of bad) {
+        const p = withSettings(settings);
+        const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+        expect((await load(["a"])).loaded).toEqual([]);
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log.mock.calls[0][0]).toMatch(message);
+      }
+    });
   });
 });
 

@@ -25,6 +25,7 @@ type Props = {
 
 const DOT_CLASS: Record<PluginStatusDot, string> = {
   off: "dim",
+  "needs-setup": "needs-setup",
   "not-checked": "amber",
   connected: "up",
   failed: "down",

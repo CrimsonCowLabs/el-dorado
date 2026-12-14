@@ -16,6 +16,7 @@ const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): Pl
   source: "default",
   editable: true,
   settings: [],
+  needsSetup: false,
   ...extra,
 });
 const licenseKey: SettingView = {
@@ -94,5 +95,14 @@ describe("PluginsList", () => {
     expect(html).toContain("No plugins are installed");
     expect(html).toContain('data-item="market-data"');
     expect(html).not.toContain('data-item="license-key"');
+  });
+});
+
+describe("PluginsList's needs setup (#40)", () => {
+  it("shows needs setup on a switched-on Plugin's dot, in its own colour", () => {
+    const html = row(render([plugin("a", true, { needsSetup: true, connection: { state: "ok", message: "ok", checkedAt: AT } })]), "a");
+    expect(html).toContain('data-dot="needs-setup"');
+    expect(html).toContain('class="needs-setup"');
+    expect(html).toContain("needs setup");
   });
 });

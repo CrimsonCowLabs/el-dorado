@@ -93,10 +93,10 @@ describe("example plugin server entry", () => {
   });
 
   describe("its Proverb topic Setting (Plugin API 1.1.0, eodgooch/OpenTerminal#177)", () => {
-    it("declares a select of every topic, defaulting to any", async () => {
+    it("declares a select of every topic, defaulting to any, required (Plugin API 2.4.0, #40)", async () => {
       const { api, settings } = fakeApi();
       await registerExamplePlugin(api);
-      expect(settings).toEqual([
+      expect(settings[0]).toEqual(
         {
           key: "topic",
           label: "Proverb topic",
@@ -110,8 +110,9 @@ describe("example plugin server entry", () => {
             "crowd",
           ],
           default: "any",
-        },
-      ]);
+          required: true,
+        }
+      );
     });
 
     it("picks the AI tool's topic when the model doesn't ask for one, read on every call", async () => {
@@ -129,6 +130,28 @@ describe("example plugin server entry", () => {
       await get(routers[0], "/proverb");
       await get(routers[0], "/proverb?topic=risk");
       expect(hostedCalls.map((c) => c.path)).toEqual(["/proverb?topic=trend", "/proverb?topic=risk"]);
+    });
+  });
+
+  describe("its signature Settings (Plugin API 2.4.0, #40: required when another Setting says so)", () => {
+    it("declares a boolean to sign proverbs, and a signature required only while it is on", async () => {
+      const { api, settings } = fakeApi();
+      await registerExamplePlugin(api);
+      expect(settings.slice(1).map((s) => [s.key, s.type, s.required])).toEqual([
+        ["sign_proverbs", "boolean", undefined],
+        ["signature", "text", { when: { setting: "sign_proverbs", is: "true" } }],
+      ]);
+    });
+
+    it("signs the AI tool's proverbs with the signature while signing is on", async () => {
+      const { api, tools, values } = fakeApi();
+      await registerExamplePlugin(api);
+      expect(await tools[0].run({})).not.toHaveProperty("signedBy");
+      values.sign_proverbs = "true";
+      values.signature = "Ada";
+      expect(await tools[0].run({})).toMatchObject({ signedBy: "Ada" });
+      values.sign_proverbs = "false";
+      expect(await tools[0].run({})).not.toHaveProperty("signedBy");
     });
   });
 

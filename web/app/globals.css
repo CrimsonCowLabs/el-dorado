@@ -9,6 +9,8 @@
   --amber-dim: #b36b00;
   --up: #00c853;
   --down: #ff3d3d;
+  /* A switched-on Plugin missing a Setting it needs (#40), apart from the amber "not checked". */
+  --needs-setup: #4fc3f7;
   --text: #d9d9d9;
   --text-dim: #808080;
 }
@@ -70,6 +72,9 @@ body {
 }
 .amber {
   color: var(--amber);
+}
+.needs-setup {
+  color: var(--needs-setup);
 }
 .dim {
   color: var(--text-dim);

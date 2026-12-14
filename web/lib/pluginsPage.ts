@@ -3,7 +3,7 @@
 // replaces Settings › Plugins in the Settings modal: the License Key, each Plugin's switch,
 // Trade Grant, Plugin Settings and Check, and the order of Market Data Sources.
 
-import type { PluginsUpdate, PluginView } from "./pluginSettings";
+import type { PluginSettingView, PluginsUpdate, PluginView } from "./pluginSettings";
 import type { SettingView } from "./settingsForm";
 
 /** Where the Plugins page lives. */
@@ -87,12 +87,12 @@ export function resolvePluginsPageItem(
   return plugin ? { kind: "plugin", plugin } : { kind: "unknown", id };
 }
 
-/** A Plugin's status dot in the list. Only states known today: "needs setup" waits for the
- * Plugin API to say what a Plugin needs (#8). */
-export type PluginStatusDot = "off" | "not-checked" | "connected" | "failed" | "nothing-to-check";
+/** A Plugin's status dot, in the list and its pane. */
+export type PluginStatusDot = "off" | "needs-setup" | "not-checked" | "connected" | "failed" | "nothing-to-check";
 
 const DOT_LABELS: Record<PluginStatusDot, string> = {
   off: "off",
+  "needs-setup": "needs setup",
   "not-checked": "on, not checked",
   connected: "connected",
   failed: "failed",
@@ -103,10 +103,13 @@ export function describePluginStatusDot(dot: PluginStatusDot): string {
   return DOT_LABELS[dot];
 }
 
-/** From its switch, its connection check (eodgooch/OpenTerminal#204) and its hosted-API status (eodgooch/OpenTerminal#180): a failed
- * answer from either wins, then one not given yet, then connected. */
+/** From its switch, whether it needs setup (Plugin API 2.4.0, #40), its connection check
+ * (eodgooch/OpenTerminal#204) and its hosted-API status (eodgooch/OpenTerminal#180): needs setup
+ * wins over every other on-state, then a failed answer from either, then one not given yet, then
+ * connected. */
 export function pluginStatusDot(plugin: PluginView): PluginStatusDot {
   if (!plugin.enabled) return "off";
+  if (plugin.needsSetup) return "needs-setup";
   const answers: Array<"ok" | "failed" | "not-checked"> = [];
   if (plugin.connection) answers.push(plugin.connection.state);
   if (plugin.status) {
@@ -116,6 +119,14 @@ export function pluginStatusDot(plugin: PluginView): PluginStatusDot {
   if (answers.includes("failed")) return "failed";
   if (answers.includes("not-checked")) return "not-checked";
   return "connected";
+}
+
+/** A Setting's "required" tag (Plugin API 2.4.0, #40): none unless it is required right now
+ * (always, or while its `when` holds as saved); `missing`, in the needs-setup colour, while the
+ * Plugin is on and the value is unset; else `set`, dim. */
+export function pluginSettingRequiredTag(plugin: PluginView, setting: PluginSettingView): "missing" | "set" | null {
+  if (!setting.required) return null;
+  return plugin.enabled && setting.missing ? "missing" : "set";
 }
 
 /** What a Plugin's switch sends, at once, or null when it has nothing to change. */
