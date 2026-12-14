@@ -21,14 +21,14 @@ import { envNumber } from "./env.js";
 // empty or non-numeric keeps the default), not a Setting in config.ts.
 const SCAN_SCHEDULE_DELAY_MINUTES = envNumber("SCAN_SCHEDULE_DELAY_MINUTES", 5);
 
-// Issue #94: scheduled re-evaluation of every open Credit Spread Position.
+// Issue eodgooch/OpenTerminal#94: scheduled re-evaluation of every open Credit Spread Position.
 // Core's open and close (16:00 ET, or 13:00 on an early close) and whether
-// today trades at all come from the market calendar package (ADR-0012, #208).
+// today trades at all come from the market calendar package (ADR-0012, eodgooch/OpenTerminal#208).
 // How long after core opens to wait before the first intraday management-eval
 // run (default 5 minutes), same reasoning as SCAN_SCHEDULE_DELAY_MINUTES.
 const MANAGEMENT_EVAL_OPEN_DELAY_MINUTES = envNumber("MANAGEMENT_EVAL_OPEN_DELAY_MINUTES", 5);
 // How often, in minutes, the intraday sweep re-runs during market hours
-// (default once an hour, per issue #94's cadence change).
+// (default once an hour, per issue eodgooch/OpenTerminal#94's cadence change).
 const MANAGEMENT_EVAL_INTERVAL_MINUTES = envNumber("MANAGEMENT_EVAL_INTERVAL_MINUTES", 60);
 // How long after market close to wait before the one extra after-close run
 // (default 10 minutes), giving quotes a few minutes to settle after 16:00 ET.
@@ -59,7 +59,7 @@ export function shouldRunDailyScan(now: Date, lastRunDateKey: string | null): bo
 }
 
 /**
- * Runs #3/#90's universe scan and pushes the result into the shared cache
+ * Runs eodgooch/OpenTerminal#3/eodgooch/OpenTerminal#90's universe scan and pushes the result into the shared cache
  * entry (UNIVERSE_SCAN_CACHE_KEY) for the `/credit-spread-candidates/latest`
  * route to read. Never throws: a total scan failure (e.g. a data-provider
  * outage -- not a per-ticker failure, which scanUniverse already swallows)
@@ -80,7 +80,7 @@ export async function runDailyUniverseScan(): Promise<void> {
 }
 
 /**
- * Issue #128: the ET date key of the most recent scan *attempt* recorded in
+ * Issue eodgooch/OpenTerminal#128: the ET date key of the most recent scan *attempt* recorded in
  * the universe-scan cache entry -- the later of its last success
  * (`scannedAt`) and its last failure (`lastError.attemptedAt`) -- or null if
  * neither exists. Used to seed startDailyUniverseScan's dedup state, since
@@ -113,7 +113,7 @@ function lastScanAttemptDateKey(entry: UniverseScanCacheEntry): string | null {
  * process alive on its own.
  *
  * `lastRunDateKey` lives in memory, but is seeded at start from the cached
- * scan result (issue #128, see lastScanAttemptDateKey), so a restart after
+ * scan result (issue eodgooch/OpenTerminal#128, see lastScanAttemptDateKey), so a restart after
  * today's run -- successful or failed -- doesn't run it again. That relies on
  * the cache persisting across restarts (index.ts wires setCachePersistence
  * before starting this); without it, a restart still re-runs the scan.
@@ -144,7 +144,7 @@ export function startDailyUniverseScan(intervalMs = 60_000): NodeJS.Timeout {
   return timer;
 }
 
-// ---- Issue #94: scheduled Credit Spread management-eval sweep ----
+// ---- Issue eodgooch/OpenTerminal#94: scheduled Credit Spread management-eval sweep ----
 
 /**
  * Pure decision function: should the intraday (hourly) management-eval
@@ -180,7 +180,7 @@ export function shouldRunAfterCloseManagementEval(now: Date, lastRunDateKey: str
 
 /**
  * Re-evaluates every open Credit Spread Position (across every portfolio)
- * against live option data, reusing #92's evaluateCreditSpreadPosition and
+ * against live option data, reusing eodgooch/OpenTerminal#92's evaluateCreditSpreadPosition and
  * the exact fetch-then-evaluate sequence routes/portfolio.ts's
  * GET /:id/positions/evaluate-credit-spread route uses. Never throws:
  *   - Enumerating open positions (allOpenCreditSpreadPositions, which can
@@ -273,7 +273,7 @@ export async function runManagementEvaluationSweep(): Promise<void> {
  * Known limitation: both `lastIntradayRunAt` and `lastAfterCloseRunDateKey`
  * are in-memory only -- not persisted across a restart, so a restart re-runs
  * the sweep on its first in-window tick. Accepted: the sweep is small (one
- * chain fetch per open position). Unlike startDailyUniverseScan (issue #128),
+ * chain fetch per open position). Unlike startDailyUniverseScan (issue eodgooch/OpenTerminal#128),
  * it isn't seeded from its cache.
  */
 export function startManagementEvalScheduler(intervalMs = 60_000): NodeJS.Timeout {
@@ -298,7 +298,7 @@ export function startManagementEvalScheduler(intervalMs = 60_000): NodeJS.Timeou
   return timer;
 }
 
-// ---- Issue #112: scheduled daily run of #111's congress-trades ingest ----
+// ---- Issue eodgooch/OpenTerminal#112: scheduled daily run of eodgooch/OpenTerminal#111's congress-trades ingest ----
 
 /**
  * Pure decision function: should the daily congress-trades ingest sync run
@@ -317,7 +317,7 @@ export function shouldRunCongressTradesSync(now: Date, lastRunDateKey: string | 
 }
 
 /**
- * Runs #111/#131's dailyCongressTradesSync() and records the outcome in
+ * Runs eodgooch/OpenTerminal#111/eodgooch/OpenTerminal#131's dailyCongressTradesSync() and records the outcome in
  * congressTradesSyncCache.ts. Never throws: a failure (e.g. the House
  * Clerk site being unreachable, or both Bargo and the Senate EFD scraper
  * failing/rate-limiting for this run -- see congressTradesIngest.ts's
@@ -356,7 +356,7 @@ export async function runCongressTradesSync(): Promise<void> {
  * own.
  *
  * Known limitation: `lastRunDateKey` here is in-memory only, not persisted
- * (unlike startDailyUniverseScan's, which issue #128 seeds from its cache) --
+ * (unlike startDailyUniverseScan's, which issue eodgooch/OpenTerminal#128 seeds from its cache) --
  * a server restart forgets it, so a restart shortly after today's run could
  * trigger a second (harmless, self-deduping) run the same day.
  */

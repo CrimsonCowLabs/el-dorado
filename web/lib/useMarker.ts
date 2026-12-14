@@ -15,7 +15,7 @@ export type Marker = {
 
 /**
  * One server-side marker (ADR-0010), such as setup.completedAt for the Setup Wizard or,
- * from #175, tour.completedAt for the Tour. Loaded once per page load: a marker only ever
+ * from eodgooch/OpenTerminal#175, tour.completedAt for the Tour. Loaded once per page load: a marker only ever
  * goes from unset to set, and only this browser sets it while the page is open.
  */
 export function useMarker(name: string): Marker {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildMultiLegOrder, buildOrder } from "./orderTicket";
 import { editFormFor, pendingOrderOrigin, type PendingOrderOrder } from "./pendingOrders";
 
-// The Pending Orders widget's logic (#202): a proposed order is edited in the order ticket's own
+// The Pending Orders widget's logic (eodgooch/OpenTerminal#202): a proposed order is edited in the order ticket's own
 // fields, so it must come back out of them as the same order.
 
 const equity: PendingOrderOrder = {
@@ -69,7 +69,7 @@ describe("editFormFor", () => {
     });
   });
 
-  // Order sessions (#220, ADR-0013): the ticket shows a proposed order's sessions and edits them.
+  // Order sessions (eodgooch/OpenTerminal#220, ADR-0013): the ticket shows a proposed order's sessions and edits them.
   it("fills the ticket with an extended-hours order's sessions, which build back into it, or are edited", () => {
     const ext: PendingOrderOrder = { ...equity, type: "limit", stopPrice: null, sessions: ["overnight", "early", "core", "late"] };
     const edit = editFormFor(ext);

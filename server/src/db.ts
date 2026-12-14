@@ -48,7 +48,7 @@ const PENDING_ACTION_COLUMNS: Array<{ name: string; ddl: string }> = [
 // server/src/schemas/creditSpread.ts and the POST /:id/credit-spreads route).
 const SPREAD_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "spread_id", ddl: "spread_id TEXT" }];
 
-// A Transaction imported from a Linked Portfolio's Broker (ADR-0011, #197): the Broker's own
+// A Transaction imported from a Linked Portfolio's Broker (ADR-0011, eodgooch/OpenTerminal#197): the Broker's own
 // ids for the fill, which a Portfolio imports once (see the unique index below), and for the
 // order it filled, whose Legs share a spread_id. NULL for every other Transaction.
 const BROKER_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
@@ -72,22 +72,22 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   ${TRANSACTION_COLUMNS.map((c) => c.ddl).join(",\n  ")}
 )`;
 
-// Which of a Linked Portfolio's Broker fills have been imported (#197): every fill executed
+// Which of a Linked Portfolio's Broker fills have been imported (eodgooch/OpenTerminal#197): every fill executed
 // from fills_from up to fills_through (ISO 8601), and NULL for both before the first import.
 // The next catch-up asks the Broker from fills_through on, and "import older history" from
-// before fills_from. Shared with the ADD COLUMN migration for a link made before #197.
+// before fills_from. Shared with the ADD COLUMN migration for a link made before eodgooch/OpenTerminal#197.
 const PORTFOLIO_LINK_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: "fills_from", ddl: "fills_from TEXT" },
   { name: "fills_through", ddl: "fills_through TEXT" },
 ];
 
 // Shared by audit_log's own CREATE TABLE below and its CHECK-constraint-widening
-// migration further down (#85), so the two copies of this table's shape -- and its two
+// migration further down (eodgooch/OpenTerminal#85), so the two copies of this table's shape -- and its two
 // append-only triggers -- can't drift apart from one another (a code-review catch on an
 // earlier draft of this migration, which duplicated both verbatim).
-// The order event types (#199) record Order Previews, placed orders and their fills, and
-// (#200) replaced and cancelled orders. pending_order (#202) is a Pending Order's lifecycle, and
-// trade_grant (#203) a Plugin's Trade Grant given or revoked.
+// The order event types (eodgooch/OpenTerminal#199) record Order Previews, placed orders and their fills, and
+// (eodgooch/OpenTerminal#200) replaced and cancelled orders. pending_order (eodgooch/OpenTerminal#202) is a Pending Order's lifecycle, and
+// trade_grant (eodgooch/OpenTerminal#203) a Plugin's Trade Grant given or revoked.
 const AUDIT_LOG_EVENT_TYPES =
   "'chat','tool_call','pending_action','memory_write','error','fallback','order_preview','order_place','order_fill','order_replace','order_cancel','pending_order','trade_grant'";
 /** The newest event type, which the CHECK-widening migration below sniffs for. */
@@ -151,13 +151,13 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 -- An Audit Log Entry (see CONTEXT.md): an append-only record of one unit of AI
 -- activity -- a full chat transcript, a Tool Call, a Pending Action lifecycle
 -- event, or a Memory Entry write -- plus call metadata and failures. No row
--- here is ever updated or deleted, including by the user (#23); the two
+-- here is ever updated or deleted, including by the user (eodgooch/OpenTerminal#23); the two
 -- triggers below enforce that at the DB layer, not just by omitting UPDATE/
 -- DELETE routes. The detail column is a JSON blob whose shape varies per
 -- event_type, documented at each write site (see server/src/audit.ts).
 CREATE TABLE IF NOT EXISTS audit_log (${AUDIT_LOG_COLUMNS_DDL});
 ${AUDIT_LOG_TRIGGERS_DDL}
--- A Congress Trade (issue #111): one normalized trade line disclosed in a House or
+-- A Congress Trade (issue eodgooch/OpenTerminal#111): one normalized trade line disclosed in a House or
 -- Senate Periodic Transaction Report, as produced by providers/houseClerk.ts's
 -- houseTrades() or providers/senateefd.ts's fetchRecentSenatePtrTrades()/
 -- fetchSenatePtrTradesSince(). transaction_type/transaction_date/amount_range_low/
@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS congress_trades (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS congress_trades_source_url_idx ON congress_trades(source_url);
--- A Linked Portfolio (ADR-0011, #196): a Portfolio tied to one account at one Broker,
+-- A Linked Portfolio (ADR-0011, eodgooch/OpenTerminal#196): a Portfolio tied to one account at one Broker,
 -- registered by the plugin whose id is broker_id. One row per Linked Portfolio; a manual
 -- Portfolio has none. An account links to one Portfolio at most. positions/balances are the
 -- Broker's last-synced report (JSON, as linkedPortfolios.ts stores it), which the Portfolio
@@ -207,13 +207,13 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
   -- A Broker's account ids are unique across its environments (see BrokerAccount.id).
   UNIQUE (broker_id, account_id)
 );
--- An order the core previewed for a Linked Portfolio (ADR-0011, #199), one row per Client
+-- An order the core previewed for a Linked Portfolio (ADR-0011, eodgooch/OpenTerminal#199), one row per Client
 -- Order ID, which the core assigns at the Order Preview. request is the order as previewed
 -- (JSON, without its id), which a place must match exactly; cause says who asked for it
 -- (JSON, see orders.ts). sent_at is set before the order is first sent to the Broker, and
 -- broker_order_id and status once the Broker has answered. Kept for the Audit Log's fill
 -- entries and the open-orders list. replaces is the Broker's id of the working order a
--- replacement was previewed for (#200), NULL for a new order. Deleting the Portfolio deletes
+-- replacement was previewed for (eodgooch/OpenTerminal#200), NULL for a new order. Deleting the Portfolio deletes
 -- its orders.
 CREATE TABLE IF NOT EXISTS orders (
   client_order_id TEXT PRIMARY KEY,
@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS orders (
   replaces TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_broker_order_idx ON orders(portfolio_id, broker_order_id);
--- A Pending Order (ADR-0011, #202): an order the AI assistant proposed for a Linked Portfolio,
+-- A Pending Order (ADR-0011, eodgooch/OpenTerminal#202): an order the AI assistant proposed for a Linked Portfolio,
 -- held for the user to edit, preview, confirm or reject (see pendingOrders.ts). Separate from
 -- pending_actions: it never writes the ledger, and once confirmed it goes through the core order
 -- path (orders.ts) with the Pending Order as its cause. request is the order as last proposed or
@@ -256,7 +256,7 @@ CREATE TABLE IF NOT EXISTS pending_orders (
 ${SETTINGS_TABLE_SQL}
 `);
 
-// Migration for a pre-#85 audit_log table: its event_type CHECK constraint predates the
+// Migration for a pre-eodgooch/OpenTerminal#85 audit_log table: its event_type CHECK constraint predates the
 // "fallback" event type (see audit.ts), and SQLite has no ALTER TABLE for widening a CHECK
 // in place (unlike the ADD COLUMN migration below, which SQLite does support directly) --
 // the standard SQLite workaround is to rename the old table aside, create a fresh one with
@@ -269,7 +269,7 @@ const auditLogSql = (
     | { sql: string }
     | undefined
 )?.sql;
-// The same rebuild widens it again for the order event types (#199), so it sniffs for the
+// The same rebuild widens it again for the order event types (eodgooch/OpenTerminal#199), so it sniffs for the
 // newest type: a table from before any of them is rebuilt once with them all.
 if (auditLogSql && !auditLogSql.includes(NEWEST_AUDIT_LOG_EVENT_TYPE)) {
   // Wrapped in one transaction (a code-review catch on an earlier draft, which ran this as
@@ -304,7 +304,7 @@ for (const col of TRANSACTION_COLUMNS) {
   }
 }
 
-// Migration for a transactions table whose source CHECK predates 'broker' (#197). SQLite can't
+// Migration for a transactions table whose source CHECK predates 'broker' (eodgooch/OpenTerminal#197). SQLite can't
 // widen a CHECK in place, so the table is rebuilt the way SQLite documents for a table other
 // tables point at (pending_actions.transaction_id): foreign keys off, a new table under a
 // temporary name, every row copied with its id, the old table dropped and the new one renamed,
@@ -332,7 +332,7 @@ if (!transactionsSql.includes("'broker'")) {
   }
 }
 
-// A Broker fill is imported into a Linked Portfolio once, however often it is fetched (#197).
+// A Broker fill is imported into a Linked Portfolio once, however often it is fetched (eodgooch/OpenTerminal#197).
 db.exec(
   "CREATE UNIQUE INDEX IF NOT EXISTS transactions_broker_fill_idx ON transactions(portfolio_id, broker_fill_id) WHERE broker_fill_id IS NOT NULL"
 );
@@ -344,7 +344,7 @@ for (const col of PORTFOLIO_LINK_FILL_COLUMNS) {
   if (!existingLinkColumns.has(col.name)) db.exec(`ALTER TABLE portfolio_links ADD COLUMN ${col.ddl}`);
 }
 
-// An orders table from #199 gains replaces (#200).
+// An orders table from eodgooch/OpenTerminal#199 gains replaces (eodgooch/OpenTerminal#200).
 const orderColumns = new Set((db.prepare("PRAGMA table_info(orders)").all() as Array<{ name: string }>).map((c) => c.name));
 if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replaces TEXT");
 

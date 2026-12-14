@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // Refreshes optionClasses.generated.js, the snapshot of which equity and ETF option classes trade
-// outside 09:30–16:00 ET (ADR-0012, #211). Run it with:
+// outside 09:30–16:00 ET (ADR-0012, eodgooch/OpenTerminal#211). Run it with:
 //
 //   npm run refresh-option-classes -w packages/market-calendar
 //

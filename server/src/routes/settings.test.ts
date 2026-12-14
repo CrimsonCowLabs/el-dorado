@@ -9,7 +9,7 @@ import { getSetting, openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSetting
 import { activeProvider } from "../llm/index.js";
 import { saveProviderSignIn } from "../llm/providerSignIn.js";
 
-// The Settings HTTP API (ADR-0010, #171), exercised over real HTTP with the real
+// The Settings HTTP API (ADR-0010, eodgooch/OpenTerminal#171), exercised over real HTTP with the real
 // requireApiKey. auth.ts resolves the API key at import time (and db.ts, which it imports,
 // opens DATA_DIR), so both are set before settings.js is dynamically imported.
 
@@ -291,7 +291,7 @@ describe("PUT /api/settings", () => {
     }
   });
 
-  it("saves and clears the License Key (#179), shown only as set with its last 4 characters", async () => {
+  it("saves and clears the License Key (eodgooch/OpenTerminal#179), shown only as set with its last 4 characters", async () => {
     const res = await call("PUT", { ELDORADO_LICENSE_KEY: "ot_live_license_key_K9pQ" });
     expect(res.status).toBe(200);
     expect(getSetting("ELDORADO_LICENSE_KEY")).toBe("ot_live_license_key_K9pQ");
@@ -512,7 +512,7 @@ describe("POST /api/settings/test-connection", () => {
     }
   });
 
-  it("tests openai-codex with its Provider Sign-in and no key, and says when it isn't signed in (#242)", async () => {
+  it("tests openai-codex with its Provider Sign-in and no key, and says when it isn't signed in (eodgooch/OpenTerminal#242)", async () => {
     const fetchMock = providerAnswers(200, { models: [{ slug: "gpt-6-luna", visibility: "list" }] });
     const notSignedIn = await testConnection({ LLM_PROVIDER: "openai-codex" });
     expect(notSignedIn.body).toMatchObject({ ok: false, reason: "not-signed-in" });

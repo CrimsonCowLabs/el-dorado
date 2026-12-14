@@ -1,5 +1,5 @@
 // @ts-check
-// The tastytrade plugin's option chain Market Data Source (Plugin API 1.2.0, ADR-0011, #205).
+// The tastytrade plugin's option chain Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#205).
 //
 // The core asks for one symbol's chain at one expiration (the nearest without one), gives a
 // source about 5 seconds, and caches the answer for a minute. The chain's structure (its

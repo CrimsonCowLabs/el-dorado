@@ -1,5 +1,5 @@
 // Registers every widget: the core's built-ins first, then each configured plugin's (ADR-0008,
-// #145), and each plugin's Tour steps (#178). Imported for its side effect by every module
+// eodgooch/OpenTerminal#145), and each plugin's Tour steps (eodgooch/OpenTerminal#178). Imported for its side effect by every module
 // that reads the widget registry (Workspace, Sidebar, Terminal), so all widgets are in place
 // before any of them render.
 //

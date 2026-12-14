@@ -6,12 +6,12 @@ import { pickProverb } from "./proverbs.js";
 
 /**
  * Fakes the ServerPluginApi the loader hands a plugin's entry, same as before, plus a fake
- * `hostedApiClient` (ADR-0008, #146): the real one's own cache/purge/classify behavior is
+ * `hostedApiClient` (ADR-0008, eodgooch/OpenTerminal#146): the real one's own cache/purge/classify behavior is
  * tested in isolation in server/src/plugins/hostedApiClient.test.ts, so here we only need a
  * stand-in whose `get()` returns whatever `hostedGet` says, to check that this plugin's
  * /proverb route maps a HostedApiResult onto the right HTTP status and JSON body.
  *
- * Plugin Settings (Plugin API 1.1.0, #177) are faked the same way: `registerSetting` records
+ * Plugin Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177) are faked the same way: `registerSetting` records
  * the declaration, and `getSetting` reads `opts.settings` (what Settings would hold), else the
  * declared default, at call time like the real one.
  *
@@ -92,7 +92,7 @@ describe("example plugin server entry", () => {
     expect(typeof result.proverb).toBe("string");
   });
 
-  describe("its Proverb topic Setting (Plugin API 1.1.0, #177)", () => {
+  describe("its Proverb topic Setting (Plugin API 1.1.0, eodgooch/OpenTerminal#177)", () => {
     it("declares a select of every topic, defaulting to any", async () => {
       const { api, settings } = fakeApi();
       await registerExamplePlugin(api);
@@ -132,8 +132,8 @@ describe("example plugin server entry", () => {
     });
   });
 
-  describe("GET /proverb (ADR-0008, #146: proxied through the plugin's hosted-API client)", () => {
-    it("declares the hosted stub's /status as its client's statusPath (Plugin API 1.1.0, #180)", () => {
+  describe("GET /proverb (ADR-0008, eodgooch/OpenTerminal#146: proxied through the plugin's hosted-API client)", () => {
+    it("declares the hosted stub's /status as its client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {
       const { api, clientOptions } = fakeApi();
       registerExamplePlugin(api);
       expect(clientOptions).toEqual([{ statusPath: "/status" }]);
@@ -188,7 +188,7 @@ describe("example plugin server entry", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #193, #194). How the core asks it first and falls back is
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194). How the core asks it first and falls back is
 // covered end-to-end with this plugin in server/src/plugins/exampleMarketDataSource.test.ts.
 describe("its demo Market Data Source", () => {
   it("serves quotes, Price Bars and option chains, only for the made-up demo symbol", async () => {

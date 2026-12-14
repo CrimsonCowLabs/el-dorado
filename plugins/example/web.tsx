@@ -5,7 +5,7 @@
 // and one Tour step pointing into that widget (Plugin API 1.1.0).
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
 //
-// The route it calls is proxied through the core's hosted-API client (ADR-0008, #146), so
+// The route it calls is proxied through the core's hosted-API client (ADR-0008, eodgooch/OpenTerminal#146), so
 // this widget's state carries not just loading/ok/error but the four classified "unavailable"
 // reasons the client can report, plus a deprecation notice -- see HostedApiFailureReason /
 // HostedApiResult in @crimsoncowlabs/el-dorado-plugin-api.
@@ -104,7 +104,7 @@ const registerExampleWidgets: WebPluginEntry = (api) => {
     symbolAware: false,
     defaultSize: { w: 4, h: 5 },
   });
-  // Plugin API 1.1.0 (#178): a step in the Tour, after the AI chat step. With the widget off
+  // Plugin API 1.1.0 (eodgooch/OpenTerminal#178): a step in the Tour, after the AI chat step. With the widget off
   // screen, the Tour offers Add it now, which adds this plugin's one widget.
   api.registerTourStep({
     id: "another",

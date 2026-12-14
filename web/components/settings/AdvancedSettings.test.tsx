@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import AdvancedSettings from "./AdvancedSettings";
 import type { SettingView } from "../../lib/settingsForm";
 
-// Settings › Advanced (ADR-0010's second tier, #173), server-rendered to static markup like
+// Settings › Advanced (ADR-0010's second tier, eodgooch/OpenTerminal#173), server-rendered to static markup like
 // the other component tests here.
 
 const advanced = (name: string, value: string | null, source: SettingView["source"] = "default"): SettingView => ({

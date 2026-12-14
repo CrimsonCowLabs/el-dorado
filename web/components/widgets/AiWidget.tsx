@@ -126,7 +126,7 @@ export default function AiWidget() {
       // transcript": onSuccess below appends the reply via a functional setMessages
       // update against whatever `messages` actually is at success time, so there's a
       // single source of truth for the transcript instead of two independently-maintained
-      // copies that can diverge (see appendMessage's doc comment and #69).
+      // copies that can diverge (see appendMessage's doc comment and eodgooch/OpenTerminal#69).
       const userMsg: Msg = { role: "user", content: text, image: image ?? undefined };
       const res = await apiPost<{ text: string; toolCalls?: ToolCallTrace[] }>("/api/ai/chat", {
         messages: toApiMessages([...messages, userMsg]),

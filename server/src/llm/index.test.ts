@@ -163,7 +163,7 @@ describe("resolveChatModel", () => {
   });
 });
 
-describe("fallbackProvider (#85)", () => {
+describe("fallbackProvider (eodgooch/OpenTerminal#85)", () => {
   const ORIGINAL_ENV = { ...process.env };
 
   afterEach(() => {
@@ -187,7 +187,7 @@ describe("fallbackProvider (#85)", () => {
   });
 });
 
-describe("chatWithFallback (#85)", () => {
+describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
   const ORIGINAL_ENV = { ...process.env };
 
   const baseRequest: LlmChatRequest = { system: "sys", messages: [{ role: "user", content: "hi" }] };

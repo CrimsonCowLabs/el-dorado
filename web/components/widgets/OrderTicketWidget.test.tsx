@@ -10,7 +10,7 @@ import {
 import OrderTicketWidget, { MultiLegFields, SingleLegFields } from "./OrderTicketWidget";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// The order ticket (#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
+// The order ticket (eodgooch/OpenTerminal#199), server-rendered with renderToStaticMarkup like PortfolioWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
 vi.mock("@tanstack/react-query", () => ({
@@ -73,7 +73,7 @@ describe("OrderTicketWidget", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("The Trading Switch is off");
   });
 
-  it("links to its Broker's Plugin on the Plugins page when that Plugin is off, and not while it's on (#254)", () => {
+  it("links to its Broker's Plugin on the Plugins page when that Plugin is off, and not while it's on (eodgooch/OpenTerminal#254)", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).not.toContain('data-testid="broker-plugin-link"');
     answers.portfolios = [{ id: 2, name: "Paper margin", link: { ...link("sandbox"), brokerAvailable: false } }];
     const html = renderToStaticMarkup(<OrderTicketWidget />);
@@ -86,7 +86,7 @@ describe("OrderTicketWidget", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("LINK ACCOUNT");
   });
 
-  // Multi-leg orders (#201).
+  // Multi-leg orders (eodgooch/OpenTerminal#201).
   it("offers a multi-leg order only when the Broker declares it takes more than one option Leg", () => {
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("MULTI-LEG");
     answers.brokers = [{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { maxLegs: 1, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["limit"], timeInForce: ["day"] } }];
@@ -119,7 +119,7 @@ describe("MultiLegFields", () => {
   });
 });
 
-// Order sessions (#220, ADR-0013), with the paper broker's own declared limits.
+// Order sessions (eodgooch/OpenTerminal#220, ADR-0013), with the paper broker's own declared limits.
 describe("order ticket sessions", () => {
   const coreOnly = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] } as const;
   const singleLeg = (patch: Partial<OrderTicketForm>, limits: Parameters<typeof offeredChoices>[0] = PAPER_BROKER_LIMITS) =>
@@ -170,7 +170,7 @@ describe("order ticket sessions", () => {
   });
 });
 
-// Per-class options sessions (#211): an option Leg shows its underlying's options phase and close.
+// Per-class options sessions (eodgooch/OpenTerminal#211): an option Leg shows its underlying's options phase and close.
 describe("order ticket options session", () => {
   const choices = offeredChoices(undefined);
   const singleLeg = (patch: Partial<OrderTicketForm>) =>

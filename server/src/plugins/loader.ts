@@ -1,4 +1,4 @@
-// The API server's plugin loader (ADR-0008, #145). At start-up, after the built-in AI tools
+// The API server's plugin loader (ADR-0008, eodgooch/OpenTerminal#145). At start-up, after the built-in AI tools
 // are registered, it loads each configured plugin's server entry and hands it a small
 // ServerPluginApi to register AI tools (into the shared AI tool registry) and one Express
 // router (mounted at /api/plugins/<id>, behind requireApiKey; see mount.ts).
@@ -7,21 +7,21 @@
 // pluginApi major, throws while loading or registering, or collides with an existing tool
 // name is skipped with exactly one log line, and none of its registrations land.
 //
-// Every listed plugin is loaded, switched on or off (ADR-0010, #176), and gated on its
+// Every listed plugin is loaded, switched on or off (ADR-0010, eodgooch/OpenTerminal#176), and gated on its
 // plugin.<id>.enabled Setting on every request: a switched-off plugin's router answers 404
 // and its AI tools are left out of the tool list, so switching it needs no restart.
 //
-// Plugin API 1.1.0 (#177) adds registerSetting/getSetting: a plugin declares its own Settings
+// Plugin API 1.1.0 (eodgooch/OpenTerminal#177) adds registerSetting/getSetting: a plugin declares its own Settings
 // while its entry runs (see settings.ts), and the Plugins page draws and saves them. It also
-// lets a hosted-API client declare a statusPath (#180), which the Plugins page shows and checks.
+// lets a hosted-API client declare a statusPath (eodgooch/OpenTerminal#180), which the Plugins page shows and checks.
 //
-// Plugin API 1.2.0 (ADR-0011, #193) adds registerMarketDataSource: a plugin's source goes into the
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193) adds registerMarketDataSource: a plugin's source goes into the
 // Market Data Source registry (see marketDataSources.ts), asked only while the plugin is on. It
-// also adds registerBroker (#196): a plugin's Broker goes into the Broker registry (brokers.ts),
-// reachable only while the plugin is on. And it adds declareTrading (#203): a plugin that trades
+// also adds registerBroker (eodgooch/OpenTerminal#196): a plugin's Broker goes into the Broker registry (brokers.ts),
+// reachable only while the plugin is on. And it adds declareTrading (eodgooch/OpenTerminal#203): a plugin that trades
 // gets a trading API (trading.ts) that reaches Brokers only through the core order path, and
 // only while the plugin is on and holds a Trade Grant, which the Plugins page offers it. And it
-// adds registerConnectionCheck (#204): the Plugins page shows the check's last answer and runs
+// adds registerConnectionCheck (eodgooch/OpenTerminal#204): the Plugins page shows the check's last answer and runs
 // it again on Check (see connectionChecks.ts).
 //
 // Plugin API 2.2.0 (#33) adds reportConnectionStatus: a plugin with a connection check reports its
@@ -71,19 +71,19 @@ export interface LoadedPlugin {
   name: string;
   /** Its manifest id: its routes live under /api/plugins/<id>, its Settings under plugin.<id>. */
   id: string;
-  /** Its package.json `description`, the Plugins page's intro for it (#253); "" when it has none. */
+  /** Its package.json `description`, the Plugins page's intro for it (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
   /** Its plugins config entry's `enabled`, which a stored or env Setting overrides. */
   enabledByDefault: boolean;
-  /** The Plugin Settings its server entry declared (Plugin API 1.1.0, #177), in order. */
+  /** The Plugin Settings its server entry declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), in order. */
   settings: PluginSetting[];
   /** Where its hosted API answers whether the License Key covers it, when its server entry
-   * declared a `statusPath` (Plugin API 1.1.0, #180); the Plugins page shows and checks it. */
+   * declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180); the Plugins page shows and checks it. */
   statusProbe?: StatusProbe;
-  /** Whether its server entry declared that it trades (Plugin API 1.2.0, #203), so the
+  /** Whether its server entry declared that it trades (Plugin API 1.2.0, eodgooch/OpenTerminal#203), so the
    * Plugins page offers it a Trade Grant. */
   trades: boolean;
-  /** Its connection check, when its server entry registered one (Plugin API 1.2.0, #204);
+  /** Its connection check, when its server entry registered one (Plugin API 1.2.0, eodgooch/OpenTerminal#204);
    * The Plugins page shows its last answer and runs it on Check. */
   connectionCheck?: PluginConnectionCheck;
 }
@@ -114,7 +114,7 @@ interface Staged {
 }
 
 /**
- * `state` says whether the plugin has loaded and is switched on, asked by its trading API (#203)
+ * `state` says whether the plugin has loaded and is switched on, asked by its trading API (eodgooch/OpenTerminal#203)
  * and its connection reports (#33); `brokers` is the registry it trades through. `log` takes a
  * misused report's line.
  */
@@ -147,9 +147,9 @@ async function runEntry(
       if (staged.router) throw new Error("a plugin can register only one router");
       staged.router = router;
     },
-    // ADR-0008/#146: the real cache-and-purge-and-classify client, scoped to this plugin's
+    // ADR-0008/eodgooch/OpenTerminal#146: the real cache-and-purge-and-classify client, scoped to this plugin's
     // own id so a 401/403 from one plugin's hosted API never purges another plugin's cache.
-    // Plugin API 1.1.0 (#180) adds an optional statusPath, declared while the entry runs like a
+    // Plugin API 1.1.0 (eodgooch/OpenTerminal#180) adds an optional statusPath, declared while the entry runs like a
     // Setting, so the Plugins page knows from start-up which plugins have a status.
     hostedApiClient(baseUrl: string, options?: HostedApiClientOptions) {
       if (options?.statusPath !== undefined) {
@@ -164,7 +164,7 @@ async function runEntry(
       }
       return createHostedApiClient(id, baseUrl);
     },
-    // Plugin API 1.1.0 (#177). Settings are declared while the entry runs, so the list Settings
+    // Plugin API 1.1.0 (eodgooch/OpenTerminal#177). Settings are declared while the entry runs, so the list Settings
     // › Plugins draws is fixed once the server is up; values are read fresh on every call.
     registerSetting(definition: PluginSettingDefinition) {
       if (!loading) throw new Error("registerSetting must be called while the plugin loads, before its entry returns");
@@ -177,19 +177,19 @@ async function runEntry(
       if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
       return resolveDeclaredPluginSetting(id, setting).value;
     },
-    // Plugin API 1.2.0 (ADR-0011, #193): declared while the entry runs, like a Setting.
+    // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): declared while the entry runs, like a Setting.
     registerMarketDataSource(source: MarketDataSource) {
       if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
       if (staged.marketDataSource) throw new Error("a plugin can register only one Market Data Source");
       staged.marketDataSource = validateMarketDataSource(source);
     },
-    // Plugin API 1.2.0 (ADR-0011, #196): declared while the entry runs, like a Market Data Source.
+    // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#196): declared while the entry runs, like a Market Data Source.
     registerBroker(broker: Broker) {
       if (!loading) throw new Error("registerBroker must be called while the plugin loads, before its entry returns");
       if (staged.broker) throw new Error("a plugin can register only one Broker");
       staged.broker = validateBroker(broker);
     },
-    // Plugin API 1.2.0 (ADR-0011, #203): declared while the entry runs; the API it returns is
+    // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#203): declared while the entry runs; the API it returns is
     // used at any time after, and checks the plugin's Trade Grant on every call.
     declareTrading() {
       if (!loading) throw new Error("declareTrading must be called while the plugin loads, before its entry returns");
@@ -197,7 +197,7 @@ async function runEntry(
       staged.trades = true;
       return createPluginTradingApi(state, brokers);
     },
-    // Plugin API 1.2.0 (#204): declared while the entry runs; run only from the Plugins page.
+    // Plugin API 1.2.0 (eodgooch/OpenTerminal#204): declared while the entry runs; run only from the Plugins page.
     registerConnectionCheck(check: PluginConnectionCheck) {
       if (!loading) throw new Error("registerConnectionCheck must be called while the plugin loads, before its entry returns");
       if (typeof check !== "function") throw new Error("a connection check must be a function () => Promise<{ ok, message }>");
@@ -293,7 +293,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       continue;
     }
     try {
-      // Its trading API (#203) refuses until its registrations have landed, and for good if they never do.
+      // Its trading API (eodgooch/OpenTerminal#203) refuses until its registrations have landed, and for good if they never do.
       let landed = false;
       const state: TradingPluginState = { pluginId: plugin.id, loaded: () => landed, enabled: () => isPluginEnabled(plugin) };
       const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, state, opts.brokers, opts.log);

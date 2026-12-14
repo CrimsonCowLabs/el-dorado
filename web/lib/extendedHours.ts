@@ -4,7 +4,7 @@ import type { Candle } from "./api";
 import type { HistorySessions } from "./history";
 
 /**
- * Extended-hours Price Bars on the chart (#216, after #215).
+ * Extended-hours Price Bars on the chart (eodgooch/OpenTerminal#216, after eodgooch/OpenTerminal#215).
  *
  * The intraday Chart Windows (1D, 5D and 1M) have an `EXT` toggle, off by
  * default. Off, the chart asks `/history` for `core` bars only and draws them
@@ -32,7 +32,7 @@ const EXTENDED_SESSIONS: readonly EquitySession[] = ["early", "late", "overnight
  * the served bars actually include. So a source that serves no extended-hours
  * bars (a core-only Market Data Source first in the order, or no Price Bar
  * store) leaves the label on `core`, and `overnight` counts only once a source
- * serves overnight bars; none does today (Yahoo has none; tastytrade is #217).
+ * serves overnight bars; none does today (Yahoo has none; tastytrade is #4).
  */
 export function shownSessions(params: { ext: boolean; candles: readonly Candle[] | undefined }): ReadonlySet<EquitySession> {
   const shown = new Set<EquitySession>(["core"]);
@@ -64,7 +64,7 @@ export type PriceBarDatum = {
  * Candlestick/OHLC-bar data for the price series. With `dimExtended` (EXT on),
  * each bar outside `core` carries a dimmed per-bar `color`, `borderColor` and
  * `wickColor`; core bars keep the series colours. Without it the data is
- * exactly what the chart drew before #216.
+ * exactly what the chart drew before eodgooch/OpenTerminal#216.
  */
 export function priceBarData(candles: readonly Candle[], dimExtended: boolean): PriceBarDatum[] {
   return candles.map((c) => {

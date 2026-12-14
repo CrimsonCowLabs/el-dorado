@@ -1,4 +1,4 @@
-// Signing in to the OpenAI Codex LLM Provider with a ChatGPT device code (ADR-0014, #237),
+// Signing in to the OpenAI Codex LLM Provider with a ChatGPT device code (ADR-0014, eodgooch/OpenTerminal#237),
 // kept free of React. Mirrors the server's /api/provider-sign-in/openai-codex
 // (server/src/routes/providerSignIn.ts). The server runs the whole flow; the browser only
 // ever sees the code, the link, the time left and who is signed in, never a token.

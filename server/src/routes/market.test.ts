@@ -29,7 +29,7 @@ import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 import { allStats } from "../providers/registry.js";
 import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
 
-// issue #90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
+// issue eodgooch/OpenTerminal#90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
 // queries the real sqlite db -- mocked here so the market.test.ts route-level tests
 // below never touch a db, matching marketTools.test.ts's existing vi.mock pattern for
 // cross-route-file reuse (see that file's own comment on why: it isolates this file's
@@ -189,7 +189,7 @@ describe("missingTodaysBar / marketLikelyOpenedToday", () => {
     expect(missingTodaysBar(candleOn("2026-11-25T00:00:00Z"), now)).toBe(false);
   });
 
-  // Issue #214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
+  // Issue eodgooch/OpenTerminal#214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
   // but the trading day is still today's ET date.
   it("is not stale at 19:30 EST when today's bar is present", () => {
     const now = new Date("2026-12-05T00:30:00Z"); // Friday Dec 4, 19:30 EST
@@ -237,7 +237,7 @@ describe("appendTodaysBar", () => {
     expect(patched).toBe(fresh);
   });
 
-  // Issue #214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
+  // Issue eodgooch/OpenTerminal#214: after 19:00 EST / 20:00 EDT the UTC date is already tomorrow,
   // so the quote-built bar must be dated by the ET trading day instead.
   it("appends nothing on a trading day at 19:30 EST when today's bar is present", async () => {
     const fetchMock = mockStaleNasdaqWithQuote("2026-12-04T00:00:00Z", 150);
@@ -317,7 +317,7 @@ describe("GET /history/:symbol", () => {
     expect(urls.some((u) => u.includes("api.nasdaq.com"))).toBe(false);
   });
 
-  // Issue #161: an intraday range is never filled with daily bars, so with
+  // Issue eodgooch/OpenTerminal#161: an intraday range is never filled with daily bars, so with
   // Yahoo down (and no Finnhub key) 1D is an error, not Nasdaq's daily data.
   it("does not fall back to Nasdaq's daily-only data when Yahoo fails outright for an intraday range", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
@@ -361,7 +361,7 @@ describe("GET /history/:symbol", () => {
   });
 });
 
-// Issue #162: freshness travels in headers, so the body stays a bare candle array.
+// Issue eodgooch/OpenTerminal#162: freshness travels in headers, so the body stays a bare candle array.
 describe("GET /history/:symbol freshness headers", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -419,7 +419,7 @@ describe("GET /history/:symbol freshness headers", () => {
   });
 });
 
-describe("GET /history/:symbol sessions (#215)", () => {
+describe("GET /history/:symbol sessions (eodgooch/OpenTerminal#215)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -463,7 +463,7 @@ describe("GET /history/:symbol sessions (#215)", () => {
   });
 });
 
-describe("GET /history/:symbol warmup (#224)", () => {
+describe("GET /history/:symbol warmup (eodgooch/OpenTerminal#224)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -507,7 +507,7 @@ describe("GET /history/:symbol warmup (#224)", () => {
     expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("WARM", "1D", "all", 50);
   });
 
-  // #230: YTD between January 1 and the year's first trading bar.
+  // eodgooch/OpenTerminal#230: YTD between January 1 and the year's first trading bar.
   it.each<Record<string, string>>([{ range: "YTD" }, { range: "YTD", warmup: "200" }])(
     "serves an empty window as an empty array, not an error (%o)",
     async (query) => {
@@ -574,7 +574,7 @@ describe("GET /history/:symbol cache TTL", () => {
     expect(intradayTtl).toBeDefined();
     expect(dailyTtl).toBeDefined();
     expect(intradayTtl as number).toBeLessThan(dailyTtl as number);
-    // Daily/weekly/monthly TTL is unchanged from its pre-#9 value.
+    // Daily/weekly/monthly TTL is unchanged from its pre-eodgooch/OpenTerminal#9 value.
     expect(dailyTtl).toBe(20_000);
   });
 
@@ -883,15 +883,15 @@ describe("GET /options/:symbol/credit-spread-candidates", () => {
   });
 });
 
-// Pure orchestration over a caller-supplied `scanOne` (issue #90): keeps these tests
+// Pure orchestration over a caller-supplied `scanOne` (issue eodgooch/OpenTerminal#90): keeps these tests
 // independent of the nasdaq/tradingview provider mocking the single-ticker describe
 // block above needs, since the behavior under test here -- aggregation, per-ticker
 // failure isolation, and skip-set filtering -- doesn't depend on what scanOne does
 // internally. The real route (tested separately below) passes the real
 // scanSymbolForCandidates as scanOne's default. scanUniverse still looks up the
-// universe's earnings up front (issue #127) before calling scanOne, so that
+// universe's earnings up front (issue eodgooch/OpenTerminal#127) before calling scanOne, so that
 // lookup is stubbed here to keep these tests off the network.
-describe("scanUniverse (issue #90: bulk universe scan orchestration)", () => {
+describe("scanUniverse (issue eodgooch/OpenTerminal#90: bulk universe scan orchestration)", () => {
   beforeEach(() => {
     vi.spyOn(tradingviewModule, "earningsCalendar").mockResolvedValue([]);
   });
@@ -958,7 +958,7 @@ describe("scanUniverse (issue #90: bulk universe scan orchestration)", () => {
   });
 });
 
-describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", () => {
+describe("GET /credit-spread-candidates (bulk universe scan route, issue eodgooch/OpenTerminal#90)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1028,11 +1028,11 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue #90)", 
   }, 20_000);
 });
 
-// Issue #126: Nasdaq's option-chain request returns every expiry from today to
+// Issue eodgooch/OpenTerminal#126: Nasdaq's option-chain request returns every expiry from today to
 // +60 days in one response, so a scan must not re-request it per expiry. These
 // tests stub `fetch` itself (not nasdaq.optionChainSet) so they count the real
 // upstream requests the scan makes.
-describe("option-chain fetching (issue #126: one Nasdaq request per ticker)", () => {
+describe("option-chain fetching (issue eodgooch/OpenTerminal#126: one Nasdaq request per ticker)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1172,11 +1172,11 @@ describe("option-chain fetching (issue #126: one Nasdaq request per ticker)", ()
   });
 });
 
-// Issue #127: the universe scan looks up earnings for the whole universe in
+// Issue eodgooch/OpenTerminal#127: the universe scan looks up earnings for the whole universe in
 // chunked TradingView requests up front, instead of one request per ticker.
 // These tests stub `fetch` itself (not tradingview.earningsCalendar) so they
 // count the real TradingView requests the scan makes.
-describe("earnings lookups (issue #127: batched across the universe scan)", () => {
+describe("earnings lookups (issue eodgooch/OpenTerminal#127: batched across the universe scan)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1289,7 +1289,7 @@ describe("earnings lookups (issue #127: batched across the universe scan)", () =
   });
 });
 
-describe("GET /credit-spread-candidates/latest (scheduled-scan read route, issue #91)", () => {
+describe("GET /credit-spread-candidates/latest (scheduled-scan read route, issue eodgooch/OpenTerminal#91)", () => {
   afterEach(() => {
     // Reset the shared cache entry so these tests don't leak state into each
     // other or into other describe blocks in this file.
@@ -1629,7 +1629,7 @@ describe("GET /earnings-history/:symbol", () => {
   });
 });
 
-// Issue #163: earnings history reads its daily bars from the shared Price Bar
+// Issue eodgooch/OpenTerminal#163: earnings history reads its daily bars from the shared Price Bar
 // store through the price-history service.
 describe("earningsHistory with the Price Bar store", () => {
   const DAY = 86_400;
@@ -1702,7 +1702,7 @@ describe("earningsHistory with the Price Bar store", () => {
 
     const rows = await earningsHistory("EARNFIXTURE", service(sources));
 
-    // Captured from the implementation before #163 (1Y window) for the four
+    // Captured from the implementation before eodgooch/OpenTerminal#163 (1Y window) for the four
     // quarters inside the window.
     expect(moves(rows).slice(1)).toEqual([
       -8.391284191006026, 14.746300211416493, -8.672735984666984, 15.312843029637765,
@@ -1761,7 +1761,7 @@ describe("earningsHistory with the Price Bar store", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #193): a switched-on plugin's Market Data Source is asked for
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): a switched-on plugin's Market Data Source is asked for
 // quotes before the built-in sources, which take over for whatever it doesn't serve.
 describe("getQuotes with a plugin's Market Data Source", () => {
   // The registry is the server's shared one; each test's source is switched off afterwards.
@@ -1860,7 +1860,7 @@ describe("quotesFromSources", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #194): a switched-on plugin's Market Data Source is asked for
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#194): a switched-on plugin's Market Data Source is asked for
 // an option chain before the built-in sources, which take over when it doesn't serve one.
 // Bulk features (the credit-spread universe scan) never ask it.
 describe("getOptionChain with a plugin's Market Data Source", () => {

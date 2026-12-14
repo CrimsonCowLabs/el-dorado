@@ -26,9 +26,9 @@ import {
 } from "./openaiCodex.js";
 
 // The openai-codex LLM Provider (ADR-0014): chosen like any other, with a Provider Sign-in for
-// its credentials (#237), chatting through the Codex backend's Responses API (#238), and
-// renewing its sign-in before the access token expires (#239), and handing a request to the
-// Fallback Provider when the ChatGPT plan's usage limit is reached (#241).
+// its credentials (eodgooch/OpenTerminal#237), chatting through the Codex backend's Responses API (eodgooch/OpenTerminal#238), and
+// renewing its sign-in before the access token expires (eodgooch/OpenTerminal#239), and handing a request to the
+// Fallback Provider when the ChatGPT plan's usage limit is reached (eodgooch/OpenTerminal#241).
 
 let sqlite: Database.Database;
 const ORIGINAL_ENV = { ...process.env };
@@ -59,7 +59,7 @@ describe("openai-codex LLM Provider", () => {
     expect(activeProvider().name).toBe("openai-codex");
   });
 
-  it("is a Fallback Provider choice (#241)", () => {
+  it("is a Fallback Provider choice (eodgooch/OpenTerminal#241)", () => {
     expect(FALLBACK_LLM_PROVIDER_CHOICES).toContain("openai-codex");
     process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
     expect(fallbackProvider()).toBe(openaiCodexProvider);
@@ -76,7 +76,7 @@ describe("openai-codex LLM Provider", () => {
   });
 });
 
-// --- chat (#238): the Codex backend's Responses API, streamed and read in full ---
+// --- chat (eodgooch/OpenTerminal#238): the Codex backend's Responses API, streamed and read in full ---
 
 /** A server-sent event stream, one `event:`/`data:` pair per event. */
 function sse(...events: Array<{ type: string } & Record<string, unknown>>): string {
@@ -88,7 +88,7 @@ const completed = (usage?: unknown) => ({
   response: { id: "resp_1", status: "completed", ...(usage ? { usage } : {}) },
 });
 
-// Event sequences as the spike (#236) saw them.
+// Event sequences as the spike (eodgooch/OpenTerminal#236) saw them.
 const TEXT_STREAM = sse(
   { type: "response.created", response: { id: "resp_1" } },
   { type: "response.in_progress", response: { id: "resp_1" } },
@@ -225,7 +225,7 @@ describe("openai-codex chat", () => {
     expect(body).not.toHaveProperty("tool_choice");
   });
 
-  // Images (#240): sent natively, as `input_image` data URIs, on the regular model.
+  // Images (eodgooch/OpenTerminal#240): sent natively, as `input_image` data URIs, on the regular model.
   it("needs no vision model: an image-bearing turn stays on the regular model", () => {
     expect(openaiCodexProvider.resolveVisionModel).toBeUndefined();
   });
@@ -341,7 +341,7 @@ describe("openai-codex chat", () => {
   });
 });
 
-// --- usage limits (#241): a 429 usage_limit_reached hands off to the Fallback Provider ---
+// --- usage limits (eodgooch/OpenTerminal#241): a 429 usage_limit_reached hands off to the Fallback Provider ---
 
 /** The 429 body for a used-up plan, as the Codex source (codex-api/src/api_bridge.rs) reads it. */
 const usageLimitBody = (extra: Record<string, unknown> = {}) =>
@@ -509,7 +509,7 @@ describe("parseCodexStream", () => {
   });
 });
 
-// --- keeping the sign-in alive (#239): refresh before expiry, one at a time ---
+// --- keeping the sign-in alive (eodgooch/OpenTerminal#239): refresh before expiry, one at a time ---
 
 describe("openai-codex sign-in refresh", () => {
   const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -533,7 +533,7 @@ describe("openai-codex sign-in refresh", () => {
     );
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-  // The shape the spike (#236) saw.
+  // The shape the spike (eodgooch/OpenTerminal#236) saw.
   const REFRESHED = {
     access_token: NEW_ACCESS,
     token_type: "Bearer",

@@ -5,7 +5,7 @@ import type { PluginView } from "../../lib/pluginSettings";
 import { pluginsPageList } from "../../lib/pluginsPage";
 import { LICENSE_KEY_SETTING, type SettingView } from "../../lib/settingsForm";
 
-// The Plugins page's list (#252), server-rendered to static markup like the other component tests here.
+// The Plugins page's list (eodgooch/OpenTerminal#252), server-rendered to static markup like the other component tests here.
 
 const AT = "2026-12-05T18:30:00.000Z";
 const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): PluginView => ({

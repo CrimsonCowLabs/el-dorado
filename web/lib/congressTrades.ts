@@ -12,7 +12,7 @@ function compareDisclosureDate(a: CongressTradeSortRow, b: CongressTradeSortRow,
   return dir === "asc" ? cmp : -cmp;
 }
 
-// Issue #113's acceptance criteria: sorting by amount uses the disclosed
+// Issue eodgooch/OpenTerminal#113's acceptance criteria: sorting by amount uses the disclosed
 // range's *lower bound* (amountRangeLow), not the label string or the high
 // end -- an unparseable House paper filing has no amountRangeLow at all (see
 // db.ts's comment on congress_trades), so those rows pin to the end

@@ -43,7 +43,7 @@ const DAY_SECONDS = 86_400;
  * Whether a chart's bars are intraday (real moments, shown in local time) or
  * daily-and-longer (nominal UTC-midnight dates, shown as-is). Decided from
  * the bars rather than the range, because one range can be either: 1M is
- * hourly for equities and crypto but daily for VIX (FRED) (issue #167).
+ * hourly for equities and crypto but daily for VIX (FRED) (issue eodgooch/OpenTerminal#167).
  *
  * The median spacing between bars is under a day for intraday series and a
  * day or more for daily+ ones; taking the median ignores overnight and

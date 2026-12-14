@@ -1,5 +1,5 @@
 // @ts-check
-// The paper broker (ADR-0011, #196): a Broker that simulates accounts and fills in memory. It is
+// The paper broker (ADR-0011, eodgooch/OpenTerminal#196): a Broker that simulates accounts and fills in memory. It is
 // the reference implementation of the Plugin API's Broker contract, the fixture the core's
 // Broker work is tested against, and a paper-trading Broker in its own right.
 //

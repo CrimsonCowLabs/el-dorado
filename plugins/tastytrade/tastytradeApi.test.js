@@ -1019,7 +1019,7 @@ describe("re-checking by itself (#29): after a network failure, the token is ask
   });
 });
 
-describe("sending (orders, #207)", () => {
+describe("sending (orders, #1)", () => {
   it("sends a JSON body with the method, token, User-Agent and any extra header, and resolves to `data`", async () => {
     const fetch = fakeFetch({
       "POST /oauth/token": () => tokenResponse("access-1"),

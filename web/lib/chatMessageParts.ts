@@ -1,4 +1,4 @@
-// Mirrors server/src/llm/types.ts's ChatMessagePart (#29) -- duplicated rather than shared
+// Mirrors server/src/llm/types.ts's ChatMessagePart (eodgooch/OpenTerminal#29) -- duplicated rather than shared
 // across the server/web workspace split, same as other server-shape types in this
 // workspace (Quote, ToolCallTrace, etc).
 export type ChatMessagePart = { type: "text"; text: string } | { type: "image"; mimeType: string; data: string };
@@ -29,7 +29,7 @@ export type ApiChatMessage = { role: "user" | "assistant"; content: string | Cha
  * in the request only" design: an image is live for the one turn it's attached to, and is
  * never resent after.
  *
- * As of #30, an image is also persisted server-side the first time a turn attaches it
+ * As of eodgooch/OpenTerminal#30, an image is also persisted server-side the first time a turn attaches it
  * (server/src/imageStore.ts), so this client-side drop is no longer the only thing
  * preventing an old image from ballooning a long conversation's request/Audit Log size --
  * server/src/llm/imageHistoryCap.ts's capLiveImages enforces the same window=1 cap

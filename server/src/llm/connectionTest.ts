@@ -1,5 +1,5 @@
 // Test connection for an LLM Provider (ADR-0010, "The Setup Wizard and how a first run is
-// detected"; #172). Sends the LLM Provider's cheapest request with the values given, which
+// detected"; eodgooch/OpenTerminal#172). Sends the LLM Provider's cheapest request with the values given, which
 // may not be saved yet, and turns the answer into a readable result. It never saves a Setting.
 //
 //   anthropic     GET  {ANTHROPIC_BASE_URL}/v1/models/{model}   (checks key and model)
@@ -8,7 +8,7 @@
 //                 Cloud doesn't need the key, so it wouldn't check it)
 //   ollama        GET  {OLLAMA_BASE_URL}/api/tags                 (no auth; model must be listed)
 //   openai-codex  GET  chatgpt.com/backend-api/codex/models?client_version=…  (the Provider
-//                 Sign-in's headers, as chat sends them; model must be a listed one, #242)
+//                 Sign-in's headers, as chat sends them; model must be a listed one, eodgooch/OpenTerminal#242)
 //
 // A failed test is a warning, not a verdict: the LLM Provider may only be down for now, so
 // the caller still lets the user save. Messages never contain the key, never repeat the
@@ -179,7 +179,7 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
       rejected: "OpenAI Codex rejected the ChatGPT sign-in. Sign in with ChatGPT again.",
     },
     wrongApiHint: "Its unofficial endpoint may have changed.",
-    // {"models": [{"slug", "visibility": "list" | "hide", …}]}, as seen in the spike (#236).
+    // {"models": [{"slug", "visibility": "list" | "hide", …}]}, as seen in the spike (eodgooch/OpenTerminal#236).
     // Only "list" models are offered; a hidden one counts as missing.
     verdict: async (res, model) => {
       if (!res.ok) return "wrong-api";

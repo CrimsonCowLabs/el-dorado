@@ -51,7 +51,7 @@ import {
 const LIST_ITEM = "";
 
 /**
- * The Plugins page (#252), at /settings/plugins/[id]: a list of the License Key, the Market Data
+ * The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id]: a list of the License Key, the Market Data
  * Sources and each Plugin, and a detail pane for the one the URL names (the first Plugin when it
  * names none). A Plugin's switch, and its Trade Grant after a confirmation, apply at once with
  * PUT /api/settings/plugins. Its Plugin Settings, the License Key (PUT /api/settings) and the
@@ -74,7 +74,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,
     queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
     staleTime: 0,
-    // A paid Plugin's status changes as its widgets' proxied calls come back (#180), and a
+    // A paid Plugin's status changes as its widgets' proxied calls come back (eodgooch/OpenTerminal#180), and a
     // Plugin may report its connection by itself (#33), so while either is listed, the list is
     // refreshed every few seconds.
     refetchInterval: (query) => (query.state.data && pluginsNeedRefresh(query.state.data.plugins) ? 5000 : false),
@@ -115,7 +115,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
         await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, update)
       ),
   });
-  // Check (#180, #204): asks again; the answer is the new list.
+  // Check (eodgooch/OpenTerminal#180, eodgooch/OpenTerminal#204): asks again; the answer is the new list.
   const check = useMutation({
     mutationFn: (id: string) => apiPost<PluginsResponse>(pluginCheckPath(id), {}),
     onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),

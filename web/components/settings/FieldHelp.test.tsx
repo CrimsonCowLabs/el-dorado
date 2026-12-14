@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import FieldHelp from "./FieldHelp";
 
-// The ⓘ beside a field on the Plugins page (#253), server-rendered to static markup like the
+// The ⓘ beside a field on the Plugins page (eodgooch/OpenTerminal#253), server-rendered to static markup like the
 // other component tests here. Its opening and closing are tested in lib/helpPopover.test.ts.
 
 const render = (description: string) =>

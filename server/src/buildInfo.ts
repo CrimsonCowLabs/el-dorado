@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Request, Response } from "express";
 
-// Which commit this process was built from (#164), so a container that was restarted
+// Which commit this process was built from (eodgooch/OpenTerminal#164), so a container that was restarted
 // but not rebuilt is obvious. The Docker image bakes /app/build-info.json in at build
 // time (scripts/build-info.sh); GIT_SHA/BUILD_TIME in the environment override it.
 // A plain `npm run dev` has neither, so it reports "dev".

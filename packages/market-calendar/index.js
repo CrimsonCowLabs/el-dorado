@@ -196,7 +196,7 @@ function sessionAt(now) {
 }
 
 /**
- * The options session of one underlying's option class at `now` (#211): its phase and when that
+ * The options session of one underlying's option class at `now` (eodgooch/OpenTerminal#211): its phase and when that
  * phase ends, in minutes since ET midnight (null when closed). `marketSession().optionsOpen`
  * stays the generic answer for a class on no list.
  *

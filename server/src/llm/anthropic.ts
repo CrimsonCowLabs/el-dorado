@@ -68,7 +68,7 @@ export const anthropicProvider: LlmProvider = {
       ...(tools && tools.length > 0 ? { tools: tools.map(toAnthropicTool) } : {}),
     });
     // Present on both a normal response and a refusal -- used for the Audit Log Entry's
-    // call-metadata token usage (#23). Guarded the same defensive way as
+    // call-metadata token usage (eodgooch/OpenTerminal#23). Guarded the same defensive way as
     // ollama.ts's parseToolCallArguments: omit `usage` entirely rather than throw
     // if the shape isn't what's expected.
     const usage =

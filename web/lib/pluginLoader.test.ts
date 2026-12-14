@@ -50,7 +50,7 @@ describe("registerWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  // So the workspace can tell which widgets belong to a switched-off Plugin (ADR-0010, #176).
+  // So the workspace can tell which widgets belong to a switched-off Plugin (ADR-0010, eodgooch/OpenTerminal#176).
   it("records which plugin each of its widgets belongs to, even if the plugin claims another", () => {
     const entry: WebPluginEntry = (api) => api.registerWidget({ ...widget("example-proverb"), pluginId: "spoofed" } as never);
     const { registry, load } = setup();
@@ -95,7 +95,7 @@ describe("registerWebPlugins", () => {
   });
 });
 
-// Plugin tour steps (Plugin API 1.1.0, ADR-0010, #178).
+// Plugin tour steps (Plugin API 1.1.0, ADR-0010, eodgooch/OpenTerminal#178).
 describe("registerWebPlugins: tour steps", () => {
   const step = { id: "reload", target: "example-reload", title: "Another proverb", body: "Click ANOTHER." };
 

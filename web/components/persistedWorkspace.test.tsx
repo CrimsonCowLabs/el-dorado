@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WidgetInstance } from "../store/terminal";
 
-// Issue #143: replacing the closed WidgetType union with the registry must not touch the
+// Issue eodgooch/OpenTerminal#143: replacing the closed WidgetType union with the registry must not touch the
 // persisted workspace. This rehydrates a blob in the exact shape the store wrote before the
 // change (zustand persist, key "openterminal-workspace", version 0; since #13 it reaches
 // "eldorado-workspace" through renamedLocalStorage) and checks every widget

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 
 /**
- * Copies the variables in the .env file at `path` into `env` (#183). A variable `env`
+ * Copies the variables in the .env file at `path` into `env` (eodgooch/OpenTerminal#183). A variable `env`
  * already has wins over the file, so one exported in the shell overrides `.env`. An empty
  * value counts as unset on either side, as `${KEY:-}` does in docker-compose.yml: an
  * empty line in the file (`KEY=`, as in a copy of .env.example) is skipped, leaving the

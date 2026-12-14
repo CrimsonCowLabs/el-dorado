@@ -48,7 +48,7 @@ export const SETTINGS = {
   FINNHUB_API_KEY: { tier: "setup", secret: true },
   BARGO_API_KEY: { tier: "advanced", secret: true },
   ELDORADO_LICENSE_KEY: { tier: "plugins", secret: true },
-  // The Trading Switch (ADR-0011, #199): "false" blocks every order from every source. Read on
+  // The Trading Switch (ADR-0011, eodgooch/OpenTerminal#199): "false" blocks every order from every source. Read on
   // every order through tradingEnabled() in orders.ts.
   TRADING_ENABLED: { tier: "advanced", default: "true" },
 } as const satisfies Record<string, SettingDefinition>;
@@ -158,8 +158,8 @@ function requireStore(name: SettingName): SettingsStore {
 // `plugin.<id>.<key>` in the same `settings` table (the dot keeps it apart from both the
 // env-var-style Setting names and the Markers), and resolves in the same order as a core
 // Setting: the env var ELDORADO_PLUGIN_<ID>_<KEY>, then the stored value, then the
-// default. The one every Plugin has is `enabled` (#176); Plugin Settings a Plugin declares
-// itself (#177) use the same naming.
+// default. The one every Plugin has is `enabled` (eodgooch/OpenTerminal#176); Plugin Settings a Plugin declares
+// itself (eodgooch/OpenTerminal#177) use the same naming.
 
 /** Where a Plugin Setting is stored: `plugin.<id>.<key>`. */
 export function pluginSettingName(pluginId: string, key: string): string {
@@ -218,7 +218,7 @@ export interface ResolvedPluginSetting {
 }
 
 /**
- * Resolves one of a Plugin's own Settings (Plugin API 1.1.0, #177): its env var
+ * Resolves one of a Plugin's own Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177): its env var
  * ELDORADO_PLUGIN_<ID>_<KEY>, else the stored `plugin.<id>.<key>`, else `fallback`.
  * `accept` turns a raw env or stored value into the value to use, or undefined when it isn't
  * a valid one (a select value that isn't an option, say), which then doesn't count as set.
@@ -248,7 +248,7 @@ export function setStoredPluginSetting(pluginId: string, key: string, value: str
   else store.set(name, value);
 }
 
-// The order of Market Data Sources (ADR-0011, #195): for each data kind, the Plugin ids whose
+// The order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195): for each data kind, the Plugin ids whose
 // sources the user put first on the Plugins page, stored as a JSON array under
 // `marketData.<kind>.order` in the same `settings` table. It is stored only (no env var), and
 // with none stored the `plugins` config order applies. Read on every call and never cached.
@@ -280,7 +280,7 @@ export function setMarketDataSourceOrder(kind: string, ids: readonly string[] | 
   else store.set(name, JSON.stringify(ids));
 }
 
-// Trade Grants (ADR-0011, #203): whether the user lets a Plugin that declared it trades place,
+// Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): whether the user lets a Plugin that declared it trades place,
 // replace and cancel orders through the core, stored as `plugin.<id>.tradeGrant` ("true" or
 // "false") in the same `settings` table. Off unless stored as on: there is deliberately no env
 // var and no default from the plugins config, so only the user, on the Plugins page, grants
@@ -316,7 +316,7 @@ export function normalizeFlag(value: string): string | undefined {
 // aren't Settings: no env var overrides them, the Settings API never lists or writes them,
 // and their dotted names can't collide with a Setting's (env-var-style) name. They live on
 // the server, not in localStorage, so a new browser doesn't start onboarding again.
-// `tour.completedAt` records that the Tour was finished or dismissed (#175).
+// `tour.completedAt` records that the Tour was finished or dismissed (eodgooch/OpenTerminal#175).
 
 /** Every Marker, by name. */
 export const MARKERS = ["setup.completedAt", "tour.completedAt"] as const;
@@ -341,7 +341,7 @@ export function setMarker(name: MarkerName, at: Date = new Date()): string {
   return value;
 }
 
-// Provider Sign-ins (ADR-0014, #237): the credentials an LLM Provider holds when the user signs
+// Provider Sign-ins (ADR-0014, eodgooch/OpenTerminal#237): the credentials an LLM Provider holds when the user signs
 // in to an account instead of pasting an API key (today only `openai-codex`). Each is stored as
 // one JSON value under `providerSignIn.<provider>` in the same `settings` table. Like a Marker,
 // it isn't a Setting: no env var overrides it (its tokens renew themselves, so a fixed env value

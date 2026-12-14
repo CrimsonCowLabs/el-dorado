@@ -229,7 +229,7 @@ describe("holiday table", () => {
   });
 });
 
-// Per-class options sessions (#211). SPY is a 16:15 late-close ETF with GTH, AAPL a single stock
+// Per-class options sessions (eodgooch/OpenTerminal#211). SPY is a 16:15 late-close ETF with GTH, AAPL a single stock
 // with GTH and Curb, and OTDEMO a class on no list. Closes are minutes since ET midnight.
 const at = (/** @type {number} */ h, /** @type {number} */ m) => h * 60 + m;
 const gth = (/** @type {number} */ closesAt) => ({ phase: "gth", closesAt });

@@ -182,7 +182,7 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 
 /**
  * Evicts every entry whose key starts with `prefix`: the fresh tier, the stale tier and the
- * persisted copy (#39). Used by the plugin hosted-API client (ADR-0008, #146) to purge a whole
+ * persisted copy (#39). Used by the plugin hosted-API client (ADR-0008, eodgooch/OpenTerminal#146) to purge a whole
  * plugin's cache on a 401/403, and after a write, without tracking which paths it has cached:
  * every key it writes shares one `license-proxy:<pluginId>:` prefix, so one call here clears
  * all of them. The persisted copy matters: production persists every key (data/cache.db), and

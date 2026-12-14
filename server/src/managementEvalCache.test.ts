@@ -39,7 +39,7 @@ const okResult: EvaluateCreditSpreadPositionResult = {
   daysToExpiration: 28,
 };
 
-describe("managementEvalCache merge logic (issue #94)", () => {
+describe("managementEvalCache merge logic (issue eodgooch/OpenTerminal#94)", () => {
   beforeEach(() => {
     cacheStore(MANAGEMENT_EVAL_CACHE_KEY, undefined, 1);
   });

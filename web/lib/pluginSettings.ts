@@ -1,7 +1,7 @@
 // The Plugins page's form logic (ADR-0010, "Plugins: compiled in, switched on or off at
-// runtime", #176), kept free of React like settingsForm.ts. Mirrors the server's
+// runtime", eodgooch/OpenTerminal#176), kept free of React like settingsForm.ts. Mirrors the server's
 // GET/PUT /api/settings/plugins (server/src/routes/pluginSettings.ts). Each Plugin's own
-// Settings (Plugin API 1.1.0, #177) are drawn from what the server declares, never from the
+// Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177) are drawn from what the server declares, never from the
 // Plugin's own UI, and saved beside its `enabled` in the same PUT.
 
 import type { SettingFieldMeta, SettingSource, SettingView } from "./settingsForm";
@@ -35,23 +35,23 @@ export type PluginView = {
   id: string;
   /** Its npm package name. */
   name: string;
-  /** Its package `description`, its pane's intro on the Plugins page (#253); "" when it has none. */
+  /** Its package `description`, its pane's intro on the Plugins page (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
   enabled: boolean;
   /** Where `enabled` comes from; `default` is its entry in eldorado.config.json. */
   source: SettingSource;
   /** False when set by environment: shown as such, and the switch is disabled. */
   editable: boolean;
-  /** The Settings it declared, in order (#177). */
+  /** The Settings it declared, in order (eodgooch/OpenTerminal#177). */
   settings: PluginSettingView[];
   /** What its hosted API last said about the License Key, only for a Plugin that declared a
-   * `statusPath` (Plugin API 1.1.0, #180). */
+   * `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180). */
   status?: PluginStatus;
-  /** Whether the user gave it a Trade Grant (ADR-0011, #203), only for a Plugin that declared it
+  /** Whether the user gave it a Trade Grant (ADR-0011, eodgooch/OpenTerminal#203), only for a Plugin that declared it
    * trades. Separate from `enabled`: switching a Plugin on never grants it. */
   tradeGrant?: boolean;
   /** Its connection check's last answer, only for a Plugin that registered one (Plugin API
-   * 1.2.0, #204). */
+   * 1.2.0, eodgooch/OpenTerminal#204). */
   connection?: PluginConnection;
 };
 
@@ -88,7 +88,7 @@ export function pluginCheckPath(id: string): string {
 }
 
 /** Whether any listed Plugin shows a status or a connection, which the Plugins page then keeps
- * fresh: both change without anyone pressing Check (#180), a connection when its Plugin
+ * fresh: both change without anyone pressing Check (eodgooch/OpenTerminal#180), a connection when its Plugin
  * reports it by itself (Plugin API 2.2.0, #33), which only a switched-on Plugin can. */
 export function pluginsNeedRefresh(plugins: PluginView[]): boolean {
   return plugins.some((p) => p.status !== undefined || (p.enabled && p.connection !== undefined));
@@ -115,7 +115,7 @@ export function isPluginOnInForm(plugin: PluginView, draft: PluginsDraft): boole
   return draft[plugin.id] ?? plugin.enabled;
 }
 
-/** Unsaved Trade Grant choices (#203), by Plugin id. */
+/** Unsaved Trade Grant choices (eodgooch/OpenTerminal#203), by Plugin id. */
 export type TradeGrantsDraft = Record<string, boolean>;
 
 /** Whether the form shows a Plugin's Trade Grant given: the draft's choice, else the saved state.
@@ -140,7 +140,7 @@ function settingChange(setting: PluginSettingView, edit: PluginSettingEdit): str
 }
 
 /** The changes a save sends: each editable Plugin the draft switches away from its state, each
- * trading Plugin's Trade Grant the draft changes (#203), and each editable Plugin Setting the
+ * trading Plugin's Trade Grant the draft changes (eodgooch/OpenTerminal#203), and each editable Plugin Setting the
  * draft changes. */
 export function buildPluginsUpdate(
   plugins: PluginView[],
@@ -177,7 +177,7 @@ export function pluginSettingAsSettingView(pluginId: string, setting: PluginSett
   return { ...base, secret: false, value };
 }
 
-/** A Plugin Setting's label, help (its `description`, shown in the ⓘ popover, #253) and (for a
+/** A Plugin Setting's label, help (its `description`, shown in the ⓘ popover, eodgooch/OpenTerminal#253) and (for a
  * select) choices, as SettingField takes them. */
 export function pluginSettingFieldMeta(setting: PluginSettingView): SettingFieldMeta {
   const meta: SettingFieldMeta = { label: setting.label };

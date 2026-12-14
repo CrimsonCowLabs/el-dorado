@@ -1,4 +1,4 @@
-// The AI assistant's propose_order Tool Call (ADR-0011, #202). Per ADR-0002 and ADR-0011 the
+// The AI assistant's propose_order Tool Call (ADR-0011, eodgooch/OpenTerminal#202). Per ADR-0002 and ADR-0011 the
 // model never sends an order itself: it can only create a Pending Order, which the user edits,
 // previews and confirms (or rejects) in the Pending Orders widget before anything reaches a
 // Broker. This module deliberately reaches only proposePendingOrder: nothing here can preview,

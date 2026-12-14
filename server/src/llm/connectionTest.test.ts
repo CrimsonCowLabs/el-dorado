@@ -5,7 +5,7 @@ import { testLlmConnection } from "./connectionTest.js";
 import { CODEX_CLIENT_VERSION, OPENAI_CODEX_DEFAULT_MODEL } from "./openaiCodex.js";
 import { markProviderSignInExpired, saveProviderSignIn } from "./providerSignIn.js";
 
-// Test connection (ADR-0010, #172): each LLM Provider's cheapest request, run against the
+// Test connection (ADR-0010, eodgooch/OpenTerminal#172): each LLM Provider's cheapest request, run against the
 // values given, with the provider's HTTP API stubbed through global fetch.
 
 const SECRET = "sk-secret-value-that-must-not-leak-1234";
@@ -251,7 +251,7 @@ describe("every provider", () => {
   });
 });
 
-describe("openai-codex (#242)", () => {
+describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
   // Its credentials are a Provider Sign-in in the settings store, not a key.
   let sqlite: Database.Database;
   const ACCESS_TOKEN = "codex-access-token-that-must-not-leak";

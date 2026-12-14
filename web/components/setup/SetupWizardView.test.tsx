@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import SetupWizardView, { type SetupWizardViewProps } from "./SetupWizardView";
 import { ADVANCED_FIELDS, type SettingView } from "../../lib/settingsForm";
 
-// The Setup Wizard's steps (ADR-0010, #174), server-rendered to static markup like the
+// The Setup Wizard's steps (ADR-0010, eodgooch/OpenTerminal#174), server-rendered to static markup like the
 // other component tests here.
 
 const settings: SettingView[] = [
@@ -71,13 +71,13 @@ describe("SetupWizardView", () => {
     expect(html).not.toContain('id="setting-GROQ_API_KEY"');
   });
 
-  it("offers OpenAI Codex as an LLM Provider (#242)", () => {
+  it("offers OpenAI Codex as an LLM Provider (eodgooch/OpenTerminal#242)", () => {
     const html = render({ step: "provider" });
     expect(html).toContain('value="openai-codex"');
     expect(html).toContain("OpenAI Codex (sign in with ChatGPT)");
   });
 
-  it("shows the ChatGPT sign-in panel in place of a key for OpenAI Codex, with the model and Test connection (#242)", () => {
+  it("shows the ChatGPT sign-in panel in place of a key for OpenAI Codex, with the model and Test connection (eodgooch/OpenTerminal#242)", () => {
     const signIn = <span>CHATGPT-SIGN-IN</span>;
     const html = render({
       step: "connection",
@@ -130,7 +130,7 @@ describe("SetupWizardView", () => {
     expect(buttons(html)).toEqual(["Take the tour", "Back", "Finish"]);
   });
 
-  it("points to the Plugins command, naming the installed Plugins, only when one is installed (#255)", () => {
+  it("points to the Plugins command, naming the installed Plugins, only when one is installed (eodgooch/OpenTerminal#255)", () => {
     const plugins = [
       { id: "tastytrade", enabled: false },
       { id: "paper-broker", enabled: false },

@@ -1,4 +1,4 @@
-# Fallback provider terms spike (issue #39)
+# Fallback provider terms spike (issue eodgooch/OpenTerminal#39)
 
 The quote/history fallback chain (Nasdaq → Stooq → Yahoo) is down to Yahoo too often since Nasdaq/Stooq started 403ing, and the news fallback is all RSS scraping. This spike firsthand-verifies the current free-tier terms of 8 candidate replacement/supplement providers, straight from each provider's own docs, so the next integration decision isn't made on stale roundup-article numbers.
 

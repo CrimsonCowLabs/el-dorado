@@ -6,7 +6,7 @@ import { equitySessionLabel } from "../lib/marketStatusLabel";
 
 /**
  * The current equity Market Session (ADR-0012), from the market calendar, for the order ticket
- * (#220). Display only: Arca's windows, which a Broker's own hours may be narrower than.
+ * (eodgooch/OpenTerminal#220). Display only: Arca's windows, which a Broker's own hours may be narrower than.
  */
 export default function MarketSessionStatus() {
   const [now, setNow] = useState(() => new Date());

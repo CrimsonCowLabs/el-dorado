@@ -1,4 +1,4 @@
-// Pure credit-spread candidate scanner (issue #89) -- no network/IO. Given
+// Pure credit-spread candidate scanner (issue eodgooch/OpenTerminal#89) -- no network/IO. Given
 // one expiration's already delta-annotated option rows (see
 // optionGreeks.ts's annotateChainWithDelta) for one side ("call" or "put"),
 // finds short-strike-near-18delta credit spread candidates paired with a
@@ -27,7 +27,7 @@ function utcMidnight(d: Date): number {
  * throwing) for an unparseable date -- callers that need a boolean should
  * check `isNaN` explicitly or use `isWithinDteWindow` below.
  *
- * Exported so creditSpreadManagement.ts (issue #92) can reuse this exact
+ * Exported so creditSpreadManagement.ts (issue eodgooch/OpenTerminal#92) can reuse this exact
  * date math for its own "final week" check instead of a second inline
  * reimplementation of the same UTC-midnight day-difference logic.
  */
@@ -191,7 +191,7 @@ export function findCreditSpreadCandidates(
   return candidates;
 }
 
-// ---- universe-scan skip-set filtering (issue #90) ----
+// ---- universe-scan skip-set filtering (issue eodgooch/OpenTerminal#90) ----
 // Pure, no IO: given a candidate list (already carrying `symbol`, from the
 // orchestration layer -- see routes/market.ts's scanSymbolForCandidates) and
 // a set of "symbol:expiration" pairs the caller already holds an open

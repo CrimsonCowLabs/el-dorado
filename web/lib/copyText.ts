@@ -1,5 +1,5 @@
 /**
- * Copying text to the clipboard (#243), for the sign-in code's Copy button. Browsers turn the
+ * Copying text to the clipboard (eodgooch/OpenTerminal#243), for the sign-in code's Copy button. Browsers turn the
  * async clipboard API off on insecure origins other than localhost, such as El Dorado opened
  * at a plain-http:// Tailscale or LAN address (ADR-0014 has it often running on another
  * machine), and it can also refuse (no permission, document not focused). Then the older

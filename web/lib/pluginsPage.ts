@@ -1,4 +1,4 @@
-// The Plugins page (#252), at /settings/plugins/[id]: which item a URL opens, what its list
+// The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id]: which item a URL opens, what its list
 // shows, and what its switches send, kept free of React like pluginSettings.ts. The page
 // replaces Settings › Plugins in the Settings modal: the License Key, each Plugin's switch,
 // Trade Grant, Plugin Settings and Check, and the order of Market Data Sources.
@@ -56,7 +56,7 @@ export function pluginsPageItemIdOf(item: PluginsPageItem | undefined): string |
 }
 
 /** Whether the License Key is listed: when a Plugin is installed (one may be paid), or a key is
- * already set and might want clearing. Unchanged from Settings › Plugins (#179). */
+ * already set and might want clearing. Unchanged from Settings › Plugins (eodgooch/OpenTerminal#179). */
 export function showsLicenseKey(plugins: PluginView[], licenseKey: SettingView | undefined): boolean {
   return !!licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
 }
@@ -88,7 +88,7 @@ export function resolvePluginsPageItem(
 }
 
 /** A Plugin's status dot in the list. Only states known today: "needs setup" waits for the
- * Plugin API to say what a Plugin needs (#251). */
+ * Plugin API to say what a Plugin needs (#8). */
 export type PluginStatusDot = "off" | "not-checked" | "connected" | "failed" | "nothing-to-check";
 
 const DOT_LABELS: Record<PluginStatusDot, string> = {
@@ -103,7 +103,7 @@ export function describePluginStatusDot(dot: PluginStatusDot): string {
   return DOT_LABELS[dot];
 }
 
-/** From its switch, its connection check (#204) and its hosted-API status (#180): a failed
+/** From its switch, its connection check (eodgooch/OpenTerminal#204) and its hosted-API status (eodgooch/OpenTerminal#180): a failed
  * answer from either wins, then one not given yet, then connected. */
 export function pluginStatusDot(plugin: PluginView): PluginStatusDot {
   if (!plugin.enabled) return "off";
@@ -128,7 +128,7 @@ export function tradeGrantQuestion(plugin: PluginView): string {
   return `Allow ${plugin.name} to place, replace and cancel orders?`;
 }
 
-/** What a Trade Grant's switch sends, at once (#203). Granting asks first, and a cancelled
+/** What a Trade Grant's switch sends, at once (eodgooch/OpenTerminal#203). Granting asks first, and a cancelled
  * question sends nothing; revoking never asks, since it only takes a permission away. */
 export function tradeGrantUpdate(
   plugin: PluginView,

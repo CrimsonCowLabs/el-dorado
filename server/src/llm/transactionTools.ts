@@ -3,7 +3,7 @@
 // Action, which a human must confirm or reject. Clones the NEWS_SEARCH_TOOL shape
 // in tools.ts (one exported ToolDef + one exported run...Tool function).
 //
-// Also home to get_transaction_history (#66): a read-only, on-demand lookup of
+// Also home to get_transaction_history (eodgooch/OpenTerminal#66): a read-only, on-demand lookup of
 // full Transaction history, for the assistant to answer questions like "what did
 // I pay for my NVDA puts" that fall outside the capped recent-20 snapshot
 // AiWidget.tsx auto-injects as context every turn (that snapshot exists only to
@@ -81,7 +81,7 @@ export async function runProposeTransactionTool(args: Record<string, unknown>): 
 
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number } | undefined;
   if (!portfolio) return { ok: false, error: "no portfolio exists to propose a transaction against" };
-  // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, #196).
+  // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, eodgooch/OpenTerminal#196).
   if (isLinkedPortfolio(portfolio.id)) return { ok: false, error: LINKED_PORTFOLIO_LOCKED };
 
   if (operation === "DELETE" || operation === "EDIT") {
@@ -97,7 +97,7 @@ export async function runProposeTransactionTool(args: Record<string, unknown>): 
     }
 
     if (operation === "DELETE") {
-      // Snapshot the *current* row so the Pending Action (and later, #23's audit
+      // Snapshot the *current* row so the Pending Action (and later, eodgooch/OpenTerminal#23's audit
       // trail) stays self-contained even after the transaction is actually
       // deleted on confirm.
       const pendingActionId = insertPendingAction(portfolio.id, "DELETE", transactionId, existing);

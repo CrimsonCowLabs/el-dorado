@@ -16,7 +16,7 @@ import {
 } from "../../lib/providerSignIn";
 
 /**
- * Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, #237), shown in Settings
+ * Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, eodgooch/OpenTerminal#237), shown in Settings
  * where other providers have a key. The sign-in takes effect at once, with no Save: the server
  * runs the device-code flow and stores the result, and this panel asks it every couple of
  * seconds while a code is pending, so it changes to "Signed in as …" by itself.

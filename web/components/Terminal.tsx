@@ -28,7 +28,7 @@ export default function Terminal() {
   const disabledPlugins = useDisabledPlugins((s) => s.disabled);
   const setDisabledPlugins = useDisabledPlugins((s) => s.setDisabled);
 
-  // Which Plugins are switched off is read once per page load (ADR-0010, #176), so a change
+  // Which Plugins are switched off is read once per page load (ADR-0010, eodgooch/OpenTerminal#176), so a change
   // saved on the Plugins page reaches the workspace on the next load.
   useEffect(() => {
     void loadDisabledPlugins(listWidgets(), apiGet<PluginsResponse>).then(setDisabledPlugins);
@@ -67,7 +67,7 @@ export default function Terminal() {
       </div>
       <CommandPalette />
       <SettingsModal />
-      {/* First run (ADR-0010, #174); its last page can start the Tour (#175). */}
+      {/* First run (ADR-0010, eodgooch/OpenTerminal#174); its last page can start the Tour (eodgooch/OpenTerminal#175). */}
       <SetupWizard onTakeTour={() => setTourOpen(true)} />
       <Tour />
     </div>

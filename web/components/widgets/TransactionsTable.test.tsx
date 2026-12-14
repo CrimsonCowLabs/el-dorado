@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import TransactionsTable, { type Tx } from "./TransactionsTable";
 
-// The Portfolio widget's Transactions list (#197): the Legs of a multi-leg fill show as one
+// The Portfolio widget's Transactions list (eodgooch/OpenTerminal#197): the Legs of a multi-leg fill show as one
 // group, and a Transaction imported from a Broker says so. Server-rendered, like
 // PortfolioWidget.test.tsx (no DOM in this suite).
 
@@ -31,7 +31,7 @@ describe("TransactionsTable", () => {
     expect(html).not.toContain("✕");
   });
 
-  it("offers a delete for one imported from a Broker once its Portfolio is unlinked, still marked BROKER (#198)", () => {
+  it("offers a delete for one imported from a Broker once its Portfolio is unlinked, still marked BROKER (eodgooch/OpenTerminal#198)", () => {
     const html = renderToStaticMarkup(<TransactionsTable txs={[msft]} onDelete={() => undefined} />);
     expect(html).toContain("BROKER");
     expect(html).toContain("✕");

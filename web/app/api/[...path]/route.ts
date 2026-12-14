@@ -62,8 +62,8 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
 
   const body = upstream.status === 204 ? null : await upstream.arrayBuffer();
   const responseHeaders = new Headers({ "content-type": upstream.headers.get("content-type") ?? "application/json" });
-  // Freshness of served history (issue #162) and where its Chart Window
-  // starts among warmup bars (#224); see web/lib/history.ts.
+  // Freshness of served history (issue eodgooch/OpenTerminal#162) and where its Chart Window
+  // starts among warmup bars (eodgooch/OpenTerminal#224); see web/lib/history.ts.
   for (const name of RELAYED_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value !== null) responseHeaders.set(name, value);

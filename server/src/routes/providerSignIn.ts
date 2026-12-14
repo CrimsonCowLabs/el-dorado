@@ -1,4 +1,4 @@
-// The Provider Sign-in HTTP API (ADR-0014, #237): sign in to `openai-codex` with a ChatGPT
+// The Provider Sign-in HTTP API (ADR-0014, eodgooch/OpenTerminal#237): sign in to `openai-codex` with a ChatGPT
 // device code, see whether it is signed in, and sign out.
 //
 //   GET    /api/provider-sign-in/openai-codex              -> ProviderSignInBody

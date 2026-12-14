@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// Proves db.ts widens an audit_log table made between #85 and #199, whose event_type CHECK
+// Proves db.ts widens an audit_log table made between eodgooch/OpenTerminal#85 and eodgooch/OpenTerminal#199, whose event_type CHECK
 // has "fallback" but not the order event types, keeping its rows and its append-only
 // triggers. Seeded with sqlite directly before db.ts's module-load migration runs, like
 // db.migration.test.ts.
@@ -49,7 +49,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
 });
 
-describe("audit_log CHECK-constraint migration for the order event types (#199)", () => {
+describe("audit_log CHECK-constraint migration for the order event types (eodgooch/OpenTerminal#199)", () => {
   it("keeps the rows already there", () => {
     expect(db.prepare("SELECT event_type FROM audit_log WHERE summary = ?").get("pre-existing row")).toEqual({ event_type: "fallback" });
   });

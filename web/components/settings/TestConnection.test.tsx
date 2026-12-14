@@ -4,7 +4,7 @@ import TestConnection from "./TestConnection";
 import SettingsForm from "./SettingsForm";
 import type { ConnectionTestResult } from "../../lib/connectionTest";
 
-// Test connection (ADR-0010, #172), server-rendered to static markup like the other
+// Test connection (ADR-0010, eodgooch/OpenTerminal#172), server-rendered to static markup like the other
 // component tests here.
 
 const render = (state: { available?: boolean; pending?: boolean; result?: ConnectionTestResult | null }) =>

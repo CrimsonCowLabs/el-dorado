@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { MouseEvent } from "react";
 import { pluginsPageHref } from "../../lib/pluginsPage";
 
-/** The Settings modal's way to the Plugins page (#252), where the License Key, each Plugin and
+/** The Settings modal's way to the Plugins page (eodgooch/OpenTerminal#252), where the License Key, each Plugin and
  * the order of Market Data Sources now live. `onOpen` may prevent the navigation. */
 export default function ManagePluginsLink({ onOpen }: { onOpen?: (e: MouseEvent<HTMLAnchorElement>) => void }) {
   return (

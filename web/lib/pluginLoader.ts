@@ -25,7 +25,7 @@ export type GeneratedWebPlugin = {
 type Deps = {
   registerWidget: WidgetRegistry["register"];
   getWidget: WidgetRegistry["get"];
-  /** Receives each loaded plugin's Tour steps (Plugin API 1.1.0, #178), in order. */
+  /** Receives each loaded plugin's Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178), in order. */
   registerTourStep: (step: LoadedPluginTourStep) => void;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
@@ -50,7 +50,7 @@ function oneLine(err: unknown): string {
 /**
  * Runs each plugin's web entry with a WebPluginApi and registers its widgets after the
  * built-ins, through the same registerWidget the built-ins use (ADR-0008), and hands on its
- * Tour steps (Plugin API 1.1.0, #178). A plugin whose entry throws, whose widget type is
+ * Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178). A plugin whose entry throws, whose widget type is
  * already taken, or whose tour step is bad is skipped with one log line and none of its
  * widgets or steps are registered, so a bad plugin never breaks the workspace.
  *

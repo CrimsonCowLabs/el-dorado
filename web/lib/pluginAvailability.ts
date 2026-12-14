@@ -1,7 +1,7 @@
 "use client";
 
 // Which Plugins are switched off, as far as the workspace is concerned (ADR-0010, "Plugins:
-// compiled in, switched on or off at runtime", #176). Every listed Plugin's web entry is in
+// compiled in, switched on or off at runtime", eodgooch/OpenTerminal#176). Every listed Plugin's web entry is in
 // the build; a switched-off one's widgets leave the add-widget menu, and any already in the
 // workspace show a "this add-on is disabled" placeholder. Read once per page load, so a
 // change made on the Plugins page shows in the workspace on the next load.

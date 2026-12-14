@@ -2,20 +2,20 @@
 // credentials are a Provider Sign-in (providerSignIn.ts), made by the device-code sign-in in
 // openaiCodexAuth.ts, not an API key Setting.
 //
-// chat() (#238) calls the Codex backend's Responses API with `stream: true` and `store: false`
+// chat() (eodgooch/OpenTerminal#238) calls the Codex backend's Responses API with `stream: true` and `store: false`
 // and reads the whole event stream before returning, so the LlmProvider contract stays
 // non-streaming. The endpoint is unofficial and may change. The request and event shapes were
-// checked against a real account in the spike (#236).
+// checked against a real account in the spike (eodgooch/OpenTerminal#236).
 //
 // chat() gets its tokens from credentialsForChat(), which renews them first when they are due
-// (#239, renewCodexSignIn() in openaiCodexAuth.ts).
+// (eodgooch/OpenTerminal#239, renewCodexSignIn() in openaiCodexAuth.ts).
 //
-// Images (#240) reach the model natively, as `input_image` data URIs on the regular model, so
+// Images (eodgooch/OpenTerminal#240) reach the model natively, as `input_image` data URIs on the regular model, so
 // there is no resolveVisionModel() and no Vision Model. The route's capLiveImages
 // (imageHistoryCap.ts) has already turned older images into text placeholders, as for every
 // LLM Provider.
 //
-// Usage limits (#241): when the ChatGPT plan's Codex limit is hit, the backend answers 429 with
+// Usage limits (eodgooch/OpenTerminal#241): when the ChatGPT plan's Codex limit is hit, the backend answers 429 with
 // an error of type `usage_limit_reached`. isRateLimitError() says so, so chatWithFallback (llm/index.ts)
 // hands the request to the Fallback Provider when one is set. Without one, the chat error names the plan
 // limit and when it resets (usageLimitResetsAt()).
@@ -36,13 +36,13 @@ import {
   type ToolDef,
 } from "./types.js";
 
-/** The model used when LLM_MODEL is unset: the first listed model in the spike (#236). */
+/** The model used when LLM_MODEL is unset: the first listed model in the spike (eodgooch/OpenTerminal#236). */
 export const OPENAI_CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
 /** The Codex backend: unofficial, so it may change (ADR-0014). */
 export const CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
 export const CODEX_RESPONSES_URL = `${CODEX_BASE_URL}/responses`;
-/** Sent as `client_version` when listing models (Test connection, #242). The backend requires
- * it and picks the catalog by it: the spike (#236) got the real list from the Codex CLI release
+/** Sent as `client_version` when listing models (Test connection, eodgooch/OpenTerminal#242). The backend requires
+ * it and picks the catalog by it: the spike (eodgooch/OpenTerminal#236) got the real list from the Codex CLI release
  * it was tested against, and only a hidden model from an older one. Set here alone. */
 export const CODEX_CLIENT_VERSION = "0.174.0";
 /**
@@ -80,7 +80,7 @@ export class CodexNotSignedInError extends Error {
   }
 }
 
-/** The credentials one chat call sends, renewed first when the access token is due (#239). A
+/** The credentials one chat call sends, renewed first when the access token is due (eodgooch/OpenTerminal#239). A
  * sign-in the refresh marked expired is not signed in, so the chat gets the 503 asking the user
  * to sign in again. A retryable refresh failure that leaves no working token throws
  * TokenRefreshFailedError, which is not an auth error. */
@@ -95,7 +95,7 @@ async function credentialsForChat(): Promise<{ accessToken: string; accountId: s
 }
 
 /** The headers that authenticate a request to the Codex backend, from the same credentials
- * chat uses (renewed first when due). Test connection (#242) sends them to list models.
+ * chat uses (renewed first when due). Test connection (eodgooch/OpenTerminal#242) sends them to list models.
  * Throws CodexNotSignedInError or TokenRefreshFailedError as credentialsForChat() does. */
 export async function codexAuthHeaders(): Promise<Record<string, string>> {
   return authHeaders(await credentialsForChat());
@@ -124,7 +124,7 @@ type InputContent =
   | { type: "input_image"; image_url: string };
 
 /** Neutral content part -> a Responses API content part. An image goes as an `input_image`
- * data URI, as checked in the spike (#236). `mimeType` is validated upstream
+ * data URI, as checked in the spike (eodgooch/OpenTerminal#236). `mimeType` is validated upstream
  * (validateImagePart in types.ts). */
 function toInputContent(role: ChatMessage["role"], part: ChatMessagePart): InputContent {
   if (part.type === "text") return { type: role === "assistant" ? "output_text" : "input_text", text: part.text };
@@ -144,7 +144,7 @@ function toCodexInputItem(message: ChatMessage) {
 }
 
 /** LLM_MODEL, but only while openai-codex is the Active Provider. As the Fallback Provider
- * (#241), LLM_MODEL holds the Active Provider's model id, which the Codex backend doesn't know. */
+ * (eodgooch/OpenTerminal#241), LLM_MODEL holds the Active Provider's model id, which the Codex backend doesn't know. */
 function configuredModel(): string | undefined {
   return getSetting("LLM_PROVIDER") === "openai-codex" ? getSetting("LLM_MODEL") : undefined;
 }
@@ -281,7 +281,7 @@ const USAGE_LIMIT_REACHED = "usage_limit_reached";
 
 /** When a usage limit resets: the error body's `resets_at` (Unix seconds) or
  * `resets_in_seconds`, as the Codex source reads them. Failing those, the `x-codex-primary-*`
- * (5-hour) and `x-codex-secondary-*` (weekly) headers seen in the spike (#236): the latest
+ * (5-hour) and `x-codex-secondary-*` (weekly) headers seen in the spike (eodgooch/OpenTerminal#236): the latest
  * `reset-at` of a window that is used up. */
 export function usageLimitResetsAt(error: Record<string, unknown>, headers: Headers, now = Date.now()): Date | undefined {
   const resetsAt = asNumber(error.resets_at);
@@ -359,7 +359,7 @@ export const openaiCodexProvider: LlmProvider = {
     return err instanceof CodexError && (err.status === 401 || err.status === 403);
   },
 
-  // The ChatGPT plan's Codex limit (#241) is a rate limit: llm/index.ts's chatWithFallback
+  // The ChatGPT plan's Codex limit (eodgooch/OpenTerminal#241) is a rate limit: llm/index.ts's chatWithFallback
   // retries the request on FALLBACK_LLM_PROVIDER when one is set (see
   // LlmProvider.isRateLimitError in types.ts).
   isRateLimitError(err: unknown): boolean {

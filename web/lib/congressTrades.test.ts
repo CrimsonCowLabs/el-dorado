@@ -12,7 +12,7 @@ describe("sortCongressTrades", () => {
     expect(sortCongressTrades(rows, "disclosureDate", "desc").map((r) => r.id)).toEqual(["C", "A", "B"]);
   });
 
-  // Issue #113's acceptance criteria: "sorting by amount uses the disclosed
+  // Issue eodgooch/OpenTerminal#113's acceptance criteria: "sorting by amount uses the disclosed
   // range's lower bound" -- amountRangeLow, not the label string or the high end.
   it("sorts by the amount range's lower bound (amountRangeLow), ascending and descending", () => {
     const rows = [row("A", "x", 50_001), row("B", "x", 1_001), row("C", "x", 15_001)];

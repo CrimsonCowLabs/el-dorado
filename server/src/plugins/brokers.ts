@@ -1,6 +1,6 @@
-// The Broker registry (Plugin API 1.2.0, ADR-0011, #196). A plugin's server entry registers at
+// The Broker registry (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#196). A plugin's server entry registers at
 // most one Broker, which the core keeps under the plugin's id. The core's routes (and Plugins
-// holding a Trade Grant, through plugins/trading.ts, #203) reach a Broker only through here,
+// holding a Trade Grant, through plugins/trading.ts, eodgooch/OpenTerminal#203) reach a Broker only through here,
 // never by importing its plugin, and only while that plugin is switched on.
 import {
   BROKER_INSTRUMENT_TYPES,

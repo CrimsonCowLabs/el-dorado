@@ -6,7 +6,7 @@ import { apiGet, fmt, pctClass } from "../../lib/api";
 import { useTerminal } from "../../store/terminal";
 
 // Mirrors the Candidate shape routes/market.ts's GET
-// /api/credit-spread-candidates returns (issue #90): the same
+// /api/credit-spread-candidates returns (issue eodgooch/OpenTerminal#90): the same
 // per-candidate shape the existing single-ticker
 // GET /options/:symbol/credit-spread-candidates already returns, aggregated
 // across the whole S&P 500 + Nasdaq 100 universe and filtered to exclude any
@@ -29,7 +29,7 @@ function variantLabel(longTargetDelta: number): string {
   return longTargetDelta === 0.13 ? "Wide (13Δ)" : "Narrow (8Δ)";
 }
 
-// Shape of GET /api/credit-spread-candidates/latest (issue #91): the
+// Shape of GET /api/credit-spread-candidates/latest (issue eodgooch/OpenTerminal#91): the
 // daily scheduled scan's last result, read from the server's cache rather
 // than re-running the ~500-ticker scan on every page load. `lastError` is
 // set when the most recent scheduled attempt failed -- the candidates (and
@@ -51,7 +51,7 @@ export default function CreditSpreadScanWidget() {
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
   const [results, setResults] = useState<Candidate[] | null>(null);
 
-  // Auto-fetches the daily scheduled scan's last result on mount (issue #91)
+  // Auto-fetches the daily scheduled scan's last result on mount (issue eodgooch/OpenTerminal#91)
   // so the panel shows something without requiring a manual click. Polls
   // occasionally so a scheduled run that completes while this panel is open
   // shows up without a page reload; cheap since it's just a local cache read

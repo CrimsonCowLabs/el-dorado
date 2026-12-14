@@ -1,4 +1,4 @@
-// Linked Portfolios (ADR-0011, #196): a Portfolio tied to one account at one Broker. The Broker
+// Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): a Portfolio tied to one account at one Broker. The Broker
 // is the truth for its Positions and balances, so they come from the Broker's last-synced
 // report (portfolio_links in db.ts) rather than the average-cost fold over its Transactions,
 // and its Transactions can't be added, edited or deleted by hand or by an AI Pending Action.
@@ -30,7 +30,7 @@ export interface PortfolioLink {
   linkedAt: string;
   /**
    * How far back its imported Transactions go: every Broker fill executed since then has been
-   * imported (#197). Null before the first import.
+   * imported (eodgooch/OpenTerminal#197). Null before the first import.
    */
   fillsFrom: string | null;
   /** Up to when its Broker's fills were last fetched, or null before the first import. */
@@ -93,7 +93,7 @@ export function allPortfolioLinks(): Map<number, PortfolioLink> {
   return new Map(rows.map((row) => [row.portfolio_id, toLink(row)]));
 }
 
-/** A Linked Portfolio's link as the API lists it, with whether its Broker is available (#198). */
+/** A Linked Portfolio's link as the API lists it, with whether its Broker is available (eodgooch/OpenTerminal#198). */
 export type PortfolioLinkView = PortfolioLink & { brokerAvailable: boolean };
 
 /** `link` with whether its Broker is available right now (see isBrokerAvailable). */
@@ -110,9 +110,9 @@ export function listLinkedPortfolios(registry: BrokerRegistry): Array<{ id: numb
 }
 
 /**
- * Whether a Linked Portfolio's Broker is available (#198): registered by a Plugin that is
+ * Whether a Linked Portfolio's Broker is available (eodgooch/OpenTerminal#198): registered by a Plugin that is
  * switched on. While it isn't, the Linked Portfolio is frozen at its last sync and takes no
- * orders, so the order path (orders.ts, #199) checks this before anything reaches a Broker. False for a
+ * orders, so the order path (orders.ts, eodgooch/OpenTerminal#199) checks this before anything reaches a Broker. False for a
  * manual Portfolio, which has no Broker.
  */
 export function isBrokerAvailable(registry: BrokerRegistry, portfolioId: number | string): boolean {
@@ -121,7 +121,7 @@ export function isBrokerAvailable(registry: BrokerRegistry, portfolioId: number 
 }
 
 /**
- * Unlinks a Linked Portfolio (ADR-0011, #198), whether or not its Broker is available: it
+ * Unlinks a Linked Portfolio (ADR-0011, eodgooch/OpenTerminal#198), whether or not its Broker is available: it
  * becomes a manual Portfolio of the same name that keeps every Transaction. Its imported ones
  * stay marked as from the Broker (`source = 'broker'`, with the Broker's fill and order ids),
  * which is still true, but they can now be edited like any other, and its Positions are worked

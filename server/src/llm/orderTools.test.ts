@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Broker } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// The AI assistant's propose_order tool (#202): it creates a Pending Order for a Linked
+// The AI assistant's propose_order tool (eodgooch/OpenTerminal#202): it creates a Pending Order for a Linked
 // Portfolio it names, and can never send an order to a Broker itself. Same tmp-DB pattern as
 // transactionTools.test.ts, with the paper broker in the server's one Broker registry.
 
@@ -73,7 +73,7 @@ describe("propose_order", () => {
     expect(row).toEqual({ portfolio_id: portfolioId, status: "pending" });
   });
 
-  it("offers the Market Sessions an order may work in, and keeps them on the Pending Order (ADR-0013, #219)", async () => {
+  it("offers the Market Sessions an order may work in, and keeps them on the Pending Order (ADR-0013, eodgooch/OpenTerminal#219)", async () => {
     const sessions = tools.PROPOSE_ORDER_TOOL.parameters.properties.sessions;
     expect(sessions).toMatchObject({ type: "array", items: { type: "string", enum: ["overnight", "early", "core", "late"] } });
     const order = {

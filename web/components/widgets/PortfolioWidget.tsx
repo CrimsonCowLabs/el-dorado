@@ -21,13 +21,13 @@ import LinkAccountForm from "./LinkAccountForm";
 import TransactionsTable, { type Tx } from "./TransactionsTable";
 
 // How often a Linked Portfolio's Transactions and Positions are fetched again, so fills the
-// server imports from its Broker (live, or by polling; #197) appear without a reload. The same
+// server imports from its Broker (live, or by polling; eodgooch/OpenTerminal#197) appear without a reload. The same
 // interval as this widget's other live data.
 const LINKED_REFRESH_MS = 30_000;
 
-// A Portfolio's `link` (ADR-0011, #196) is set when it is a Linked Portfolio: its Positions and
+// A Portfolio's `link` (ADR-0011, eodgooch/OpenTerminal#196) is set when it is a Linked Portfolio: its Positions and
 // balances come from its Broker, and its Transactions can't be added, edited or deleted here.
-// A single-leg holding (issue #52 keeps these keyed by symbol, or by
+// A single-leg holding (issue eodgooch/OpenTerminal#52 keeps these keyed by symbol, or by
 // symbol/option_type/strike/expiration for an OPTION).
 type SingleLegPosition = {
   symbol: string;
@@ -39,11 +39,11 @@ type SingleLegPosition = {
   avgCost: number;
   realizedPnl: number;
   multiplier: number;
-  /** A Linked Portfolio's Broker-reported mark (#206), when its Broker reports one. */
+  /** A Linked Portfolio's Broker-reported mark (eodgooch/OpenTerminal#206), when its Broker reports one. */
   markPrice?: number;
 };
-// A Credit Spread's two Legs folded into one entry (issue #52, ADR-0004).
-// Deliberately has no `avgCost` — see issue #54 Part B: the totals reducer
+// A Credit Spread's two Legs folded into one entry (issue eodgooch/OpenTerminal#52, ADR-0004).
+// Deliberately has no `avgCost` — see issue eodgooch/OpenTerminal#54 Part B: the totals reducer
 // below must not assume every position has one.
 type CreditSpreadPosition = {
   symbol: string;
@@ -65,7 +65,7 @@ type Position = SingleLegPosition | CreditSpreadPosition;
 // the fields a position's mark-to-market lookup needs.
 type OptionChain = { calls: Array<{ strike: number | null; lastPrice: number | null }>; puts: Array<{ strike: number | null; lastPrice: number | null }> };
 // Mirrors the success shape of GET /:id/positions/evaluate-credit-spread
-// (issue #92, server/src/creditSpreadManagement.ts's
+// (issue eodgooch/OpenTerminal#92, server/src/creditSpreadManagement.ts's
 // EvaluateCreditSpreadPositionResult's `ok: true` branch). On failure the
 // server returns a 4xx/502 with `{ error }`, which apiGet surfaces as a
 // thrown Error instead — see the per-row isError handling below.
@@ -185,7 +185,7 @@ export default function PortfolioWidget() {
     refetchInterval: link ? LINKED_REFRESH_MS : false,
   });
 
-  // "Import older history" (#197): a Linked Portfolio's Broker fills from the year before its history starts.
+  // "Import older history" (eodgooch/OpenTerminal#197): a Linked Portfolio's Broker fills from the year before its history starts.
   const importOlder = useMutation({
     mutationFn: () => apiPost<{ imported: number; fillsFrom: string }>(`/api/portfolios/${pid}/fills/import-older`, {}),
     onSuccess: () => {
@@ -194,7 +194,7 @@ export default function PortfolioWidget() {
     },
   });
 
-  // Unlinking (#198): the Portfolio becomes a manual one that keeps its Transactions.
+  // Unlinking (eodgooch/OpenTerminal#198): the Portfolio becomes a manual one that keeps its Transactions.
   const unlink = useMutation({
     mutationFn: () => apiDelete(`/api/portfolios/${pid}/link`),
     onSuccess: () => {
@@ -205,7 +205,7 @@ export default function PortfolioWidget() {
       qc.invalidateQueries({ queryKey: ["broker-accounts"] });
     },
   });
-  // While its Broker is unavailable (#198), a Linked Portfolio is frozen at its last sync.
+  // While its Broker is unavailable (eodgooch/OpenTerminal#198), a Linked Portfolio is frozen at its last sync.
   const frozen = link !== null && showsBrokerUnavailable(link, balances);
 
   const symbols = [...new Set(positions.filter((p) => p.instrumentType === "EQUITY").map((p) => p.symbol))];
@@ -216,7 +216,7 @@ export default function PortfolioWidget() {
   // expiration) pair covers every position sharing that pair regardless of
   // strike. A CREDIT_SPREAD entry needs the same chain (it already covers
   // both its legs' strikes in one fetch), so it shares this key set — no
-  // second fetch needed per issue #54's "what to build" note.
+  // second fetch needed per issue eodgooch/OpenTerminal#54's "what to build" note.
   const optionChainKeys = [
     ...new Set(
       positions
@@ -240,10 +240,10 @@ export default function PortfolioWidget() {
     return optionChainResults[idx]?.data;
   }
 
-  // Issue #93: one evaluate-credit-spread call per open (quantity > 0)
+  // Issue eodgooch/OpenTerminal#93: one evaluate-credit-spread call per open (quantity > 0)
   // CREDIT_SPREAD position with a known expiration, mirroring the chainFor/
   // useQueries pattern above exactly (one query per position rather than a
-  // single batched call — #92's endpoint only takes one spread at a time).
+  // single batched call — eodgooch/OpenTerminal#92's endpoint only takes one spread at a time).
   // refetchInterval matches this file's other live-data queries (quotes,
   // option chains) — there's no manual refresh control in this widget, so
   // "refreshed on demand" is satisfied the same way those already are.
@@ -275,7 +275,7 @@ export default function PortfolioWidget() {
     return rows.find((r) => r.strike === strike)?.lastPrice ?? null;
   }
 
-  // A live quote or chain price first, then the Broker's own mark for a Linked Portfolio (#206).
+  // A live quote or chain price first, then the Broker's own mark for a Linked Portfolio (eodgooch/OpenTerminal#206).
   function lastPriceFor(p: SingleLegPosition): number | null {
     const mark = p.markPrice ?? null;
     if (p.instrumentType !== "OPTION") {
@@ -285,9 +285,9 @@ export default function PortfolioWidget() {
     return priceAtStrike(chainFor(p.symbol, p.expiration), p.optionType, p.strike) ?? mark;
   }
 
-  // Shared by the per-row display (issue #54 Part A) and the totals reducer
+  // Shared by the per-row display (issue eodgooch/OpenTerminal#54 Part A) and the totals reducer
   // (Part B) so both compute a spread's live P&L the same way — the kind of
-  // duplication the #52 server-side code review flagged, avoided here by
+  // duplication the eodgooch/OpenTerminal#52 server-side code review flagged, avoided here by
   // pulling the math into computeCreditSpreadPnl (web/lib/creditSpreadPnl.ts)
   // and only looking up the two legs' chain prices in each caller.
   function creditSpreadPnlFor(p: CreditSpreadPosition) {
@@ -330,7 +330,7 @@ export default function PortfolioWidget() {
   });
 
   // Submits both Legs of a Credit Spread as one linked write via POST
-  // /:id/credit-spreads (issue #51/ADR-0004). Always builds short=SELL/
+  // /:id/credit-spreads (issue eodgooch/OpenTerminal#51/ADR-0004). Always builds short=SELL/
   // long=BUY sharing one symbol/option_type/expiration, so the server's
   // "opposite sides" and "same underlying" invariants can't be violated from
   // this form; validateCreditSpreadForm mirrors the two invariants that can
@@ -360,7 +360,7 @@ export default function PortfolioWidget() {
 
   const totals = positions.reduce(
     (acc, p) => {
-      // issue #54 Part B: CREDIT_SPREAD has no avgCost (see the #52
+      // issue eodgooch/OpenTerminal#54 Part B: CREDIT_SPREAD has no avgCost (see the eodgooch/OpenTerminal#52
       // aggregation shape) — the single-leg math below would divide/compare
       // against `undefined` and produce NaN, so it's branched out here and
       // computed via the same computeCreditSpreadPnl used for the per-row
@@ -420,7 +420,7 @@ export default function PortfolioWidget() {
       )}
 
       {link ? (
-        // A Linked Portfolio (ADR-0011, #196): no entry forms, since its Broker is the truth.
+        // A Linked Portfolio (ADR-0011, eodgooch/OpenTerminal#196): no entry forms, since its Broker is the truth.
         <div className="flex gap-2 p-1 items-center flex-wrap border-b border-[var(--border)]" data-testid="linked-portfolio">
           <span className="amber">LINKED</span>
           <span>{describeLink(link, brokers)}</span>
@@ -445,7 +445,7 @@ export default function PortfolioWidget() {
           {unlink.error && <span className="down">{(unlink.error as Error).message}</span>}
           <span className="dim ml-auto">Positions and balances come from the Broker; its fills are imported as Transactions, which can&apos;t be edited here.</span>
           {frozen && (
-            // #198: its Plugin is off or it can't be reached. Nothing is lost, and syncing resumes once it's back.
+            // eodgooch/OpenTerminal#198: its Plugin is off or it can't be reached. Nothing is lost, and syncing resumes once it's back.
             <div className="w-full down" data-testid="broker-unavailable">
               BROKER UNAVAILABLE{" "}
               <span className="dim">
@@ -544,8 +544,8 @@ export default function PortfolioWidget() {
           </thead>
           <tbody>
             {positions.map((p) => {
-              // Issue #54 Part A: a CREDIT_SPREAD position (both Legs already
-              // folded server-side per #52) renders as one row instead of two
+              // Issue eodgooch/OpenTerminal#54 Part A: a CREDIT_SPREAD position (both Legs already
+              // folded server-side per eodgooch/OpenTerminal#52) renders as one row instead of two
               // unrelated OPTION rows. Reuses this same table/columns rather
               // than a parallel one — "Avg Cost" and "Last" don't apply to a
               // two-leg spread, so this row repurposes them to show net
@@ -555,7 +555,7 @@ export default function PortfolioWidget() {
                 const pnl = creditSpreadPnlFor(p);
                 const sideLabel = p.optionType === "PUT" ? "Put" : "Call";
                 const typeLabel = `$${p.shortStrike}/${p.longStrike} ${sideLabel} Credit Spread exp ${p.expiration}`;
-                // Issue #93: only open (quantity > 0) spreads with a known
+                // Issue eodgooch/OpenTerminal#93: only open (quantity > 0) spreads with a known
                 // expiration are evaluated at all (see openCreditSpreads
                 // above). A closed spread can still appear here (the server
                 // keeps a fully-closed, quantity-0 spread row around so its
@@ -614,7 +614,7 @@ export default function PortfolioWidget() {
       ) : (
         <TransactionsTable
           txs={txs}
-          // A Linked Portfolio's Transactions can't be deleted by hand (#196).
+          // A Linked Portfolio's Transactions can't be deleted by hand (eodgooch/OpenTerminal#196).
           onDelete={
             link
               ? undefined

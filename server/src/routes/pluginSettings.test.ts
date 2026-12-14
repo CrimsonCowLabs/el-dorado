@@ -11,7 +11,7 @@ import { definePluginSetting } from "../plugins/settings.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
-// the Plugins page's API (ADR-0010, #176), over real HTTP with the real requireApiKey. As in
+// the Plugins page's API (ADR-0010, eodgooch/OpenTerminal#176), over real HTTP with the real requireApiKey. As in
 // settings.test.ts, auth.ts and db.ts read API_KEY and DATA_DIR at import time, so the
 // modules under test are imported only once both are set.
 
@@ -157,7 +157,7 @@ describe("PUT /api/settings/plugins", () => {
   });
 });
 
-// Plugin Settings (Plugin API 1.1.0, #177): each plugin's declared Settings, served beside its
+// Plugin Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177): each plugin's declared Settings, served beside its
 // on/off switch and saved in the same PUT, keyed by plugin id.
 describe("Plugin Settings in /api/settings/plugins", () => {
   const ALL_TYPES: LoadedPlugin = {
@@ -288,7 +288,7 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   });
 });
 
-// The acceptance test for #176: the real example plugin, loaded as index.ts loads it, is
+// The acceptance test for eodgooch/OpenTerminal#176: the real example plugin, loaded as index.ts loads it, is
 // switched off through Settings, and with no restart its route answers 404 and the AI is no
 // longer offered its tool.
 describe("switching the example plugin off in Settings, with no restart", () => {
@@ -350,7 +350,7 @@ describe("switching the example plugin off in Settings, with no restart", () => 
   });
 });
 
-// The acceptance test for #177: the real example plugin's "Proverb topic" Setting shows under
+// The acceptance test for eodgooch/OpenTerminal#177: the real example plugin's "Proverb topic" Setting shows under
 // it on the Plugins page, and changing it changes what the plugin does, with no restart; an
 // env var overrides it and shows as set by environment.
 describe("the example plugin's Proverb topic Setting", () => {
@@ -391,7 +391,7 @@ describe("the example plugin's Proverb topic Setting", () => {
   });
 });
 
-// The order of Market Data Sources (ADR-0011, #195): the Plugins page lists, for each data
+// The order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195): the Plugins page lists, for each data
 // kind, the sources that serve it, and saves the order the user sets as a stored Setting the
 // registry reads on the next request.
 describe("/api/settings/plugins/market-data-sources", () => {
@@ -477,7 +477,7 @@ describe("/api/settings/plugins/market-data-sources", () => {
   });
 });
 
-// Trade Grants (ADR-0011, #203): a Plugin that declared it trades is listed with its Trade Grant,
+// Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): a Plugin that declared it trades is listed with its Trade Grant,
 // off by default and apart from its on/off switch, and the user grants or revokes it in the same
 // PUT. Each grant or revoke is an Audit Log Entry of type trade_grant.
 describe("Trade Grants in /api/settings/plugins", () => {
@@ -531,7 +531,7 @@ describe("Trade Grants in /api/settings/plugins", () => {
   });
 });
 
-describe("connection checks in /api/settings/plugins (Plugin API 1.2.0, #204)", () => {
+describe("connection checks in /api/settings/plugins (Plugin API 1.2.0, eodgooch/OpenTerminal#204)", () => {
   afterEach(async () => {
     const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
     resetPluginConnections();

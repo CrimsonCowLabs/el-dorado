@@ -18,16 +18,16 @@ import {
 
 type Props = {
   plugin: PluginView;
-  /** Unsaved edits of this Plugin's own Settings (#177), by key. */
+  /** Unsaved edits of this Plugin's own Settings (eodgooch/OpenTerminal#177), by key. */
   settingsDraft: Record<string, PluginSettingEdit>;
   onSettingChange: (key: string, value: PluginSettingEdit) => void;
   /** Switches the Plugin on or off at once. */
   onSwitch: (on: boolean) => void;
-  /** Gives (after a confirmation) or revokes its Trade Grant at once (#203). */
+  /** Gives (after a confirmation) or revokes its Trade Grant at once (eodgooch/OpenTerminal#203). */
   onTradeGrant: (granted: boolean) => void;
   /** Its switch or Trade Grant is being saved. */
   switching?: boolean;
-  /** Asks a paid Plugin's hosted API for its status again (#180), and runs its connection check (#204). */
+  /** Asks a paid Plugin's hosted API for its status again (eodgooch/OpenTerminal#180), and runs its connection check (eodgooch/OpenTerminal#204). */
   onCheck: () => void;
   checking?: boolean;
   /** Its Plugin Settings' Save. */
@@ -39,21 +39,21 @@ type Props = {
 };
 
 /**
- * One Plugin on the Plugins page (#252; formerly Settings › Plugins, ADR-0010, #176). Its header
+ * One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176). Its header
  * has the Plugin's on/off switch, which applies at once like the one in the list, and its
- * package `description`, when it has one, is the pane's intro (#253). A trading
- * Plugin (Plugin API 1.2.0, ADR-0011, #203) shows a Trade Grant switch, off until the user turns
+ * package `description`, when it has one, is the pane's intro (eodgooch/OpenTerminal#253). A trading
+ * Plugin (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) shows a Trade Grant switch, off until the user turns
  * it on and separate from the Plugin's own switch; granting asks first, then applies at once.
  * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
  * still overrides it.
  *
- * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) shows its status as its
+ * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180) shows its status as its
  * hosted API last answered, and a Plugin that registered a connection check (Plugin API 1.2.0,
- * #204) shows its last answer in the check's own words; Check asks again, switched on or not.
+ * eodgooch/OpenTerminal#204) shows its last answer in the check's own words; Check asks again, switched on or not.
  *
- * Below are the Settings the Plugin declared (Plugin API 1.1.0, #177), drawn from their declared
+ * Below are the Settings the Plugin declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), drawn from their declared
  * type (a Plugin can't supply its own settings UI), with their own Save. Each one's
- * `description` is behind an ⓘ beside it (#253).
+ * `description` is behind an ⓘ beside it (eodgooch/OpenTerminal#253).
  */
 export default function PluginPane({
   plugin,
@@ -166,7 +166,7 @@ export default function PluginPane({
   );
 }
 
-/** Check (#180, #204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
+/** Check (eodgooch/OpenTerminal#180, eodgooch/OpenTerminal#204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
 function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
   return (
     <button type="button" className="term-btn" disabled={checking} onClick={onClick}>

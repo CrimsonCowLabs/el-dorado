@@ -1,4 +1,4 @@
-// Plugin Settings (Plugin API 1.1.0, ADR-0010, #177): the Settings a Plugin's server entry
+// Plugin Settings (Plugin API 1.1.0, ADR-0010, eodgooch/OpenTerminal#177): the Settings a Plugin's server entry
 // declares with `registerSetting` and reads with `getSetting`. This module checks a
 // declaration and resolves a value; config.ts does the storage and the env > stored >
 // default order, and routes/pluginSettings.ts serves them to the Plugins page, which draws
@@ -25,7 +25,7 @@ const TYPES: readonly PluginSettingType[] = ["text", "secret", "select", "boolea
 /** Lower-case only, so two keys of one Plugin can never map to the same env var. */
 const KEY = /^[a-z][a-z0-9_]*$/;
 
-/** `plugin.<id>.enabled` is the Plugin's on/off switch (#176), so no Plugin Setting may use it. */
+/** `plugin.<id>.enabled` is the Plugin's on/off switch (eodgooch/OpenTerminal#176), so no Plugin Setting may use it. */
 export const RESERVED_PLUGIN_SETTING_KEYS: ReadonlySet<string> = new Set(["enabled"]);
 
 /**

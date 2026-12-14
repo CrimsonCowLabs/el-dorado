@@ -28,7 +28,7 @@ describe("messageHasImage", () => {
     expect(messageHasImage(message)).toBe(false);
   });
 
-  it("is true for a persisted image-ref part, same as a raw image part (#30)", () => {
+  it("is true for a persisted image-ref part, same as a raw image part (eodgooch/OpenTerminal#30)", () => {
     const message: ChatMessage = {
       role: "user",
       content: [{ type: "image-ref", id: `${"a".repeat(64)}.png`, mimeType: "image/png" }],

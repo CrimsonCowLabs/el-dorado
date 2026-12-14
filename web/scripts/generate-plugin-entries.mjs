@@ -1,5 +1,5 @@
 // @ts-check
-// Build-time half of the web plugin loader (ADR-0008, #145). Next.js compiles the UI ahead of
+// Build-time half of the web plugin loader (ADR-0008, eodgooch/OpenTerminal#145). Next.js compiles the UI ahead of
 // time, so a plugin's web entry has to be in the module graph at build time. This script
 // reads the repo-root eldorado.config.json, applies the same manifest and pluginApi
 // major-version check as the API server, and writes generated/webPlugins.ts, which statically
@@ -47,7 +47,7 @@ function writeIfChanged(/** @type {string} */ file, /** @type {string} */ conten
  * The plugins config the build reads: ELDORADO_CONFIG, else the repo-root file. Same file
  * the API server reads. In the web Docker image (/app) the default resolves to
  * /eldorado.config.json, absent unless copied in, so a stock image has no plugins.
- * `||`, not `??`: an empty ELDORADO_CONFIG means unset, as everywhere else (#190).
+ * `||`, not `??`: an empty ELDORADO_CONFIG means unset, as everywhere else (eodgooch/OpenTerminal#190).
  * @param {Record<string, string | undefined>} [env]
  */
 export function pluginsConfigPath(env = process.env) {

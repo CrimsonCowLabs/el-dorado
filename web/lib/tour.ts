@@ -1,4 +1,4 @@
-// The Tour's steps (ADR-0010, "The Tour", #175), kept free of React and driver.js. Each step
+// The Tour's steps (ADR-0010, "The Tour", eodgooch/OpenTerminal#175), kept free of React and driver.js. Each step
 // points at a stable data-tour="…" attribute, never a CSS selector, so restyling the UI
 // can't break the Tour.
 
@@ -20,7 +20,7 @@ export type TourStep = {
   needsLlmProvider?: boolean;
 };
 
-/** A Plugin's step (Plugin API 1.1.0, #178), as the plugin loader hands it on: its id is
+/** A Plugin's step (Plugin API 1.1.0, eodgooch/OpenTerminal#178), as the plugin loader hands it on: its id is
  * namespaced as `<plugin id>.<step id>`, and `widget` is the plugin's own widget, when it has
  * exactly one, for Add it now. */
 export type LoadedPluginTourStep = TourStep & { pluginId: string };
@@ -118,7 +118,7 @@ export function tourCard(step: TourStep, page: { onScreen: boolean; aiConfigured
 }
 
 /**
- * Every step, in order: the built-ins, with `extra` steps (from #178, Plugins' tour steps)
+ * Every step, in order: the built-ins, with `extra` steps (from eodgooch/OpenTerminal#178, Plugins' tour steps)
  * after the AI step and before the TopBar step, as ADR-0010 places them.
  */
 export function tourSteps(extra: readonly TourStep[] = []): TourStep[] {

@@ -1,4 +1,4 @@
-// The Brokers registered by Plugins (ADR-0011, #196), for the UI's account picker. Read-only:
+// The Brokers registered by Plugins (ADR-0011, eodgooch/OpenTerminal#196), for the UI's account picker. Read-only:
 // linking an account makes a Linked Portfolio, which lives under /api/portfolios.
 import { Router } from "express";
 import { brokerRegistry } from "../plugins/brokers.js";

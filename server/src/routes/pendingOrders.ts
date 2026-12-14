@@ -1,4 +1,4 @@
-// The Pending Orders widget's routes (ADR-0011, #202). Thin: the lifecycle lives in
+// The Pending Orders widget's routes (ADR-0011, eodgooch/OpenTerminal#202). Thin: the lifecycle lives in
 // pendingOrders.ts, and every order check in the core's order path (orders.ts), which a
 // confirmed Pending Order goes through with itself as the cause.
 //

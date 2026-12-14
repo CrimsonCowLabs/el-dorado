@@ -1,4 +1,4 @@
-// The Plugins page's order of Market Data Sources (ADR-0011, #195), kept free of React like
+// The Plugins page's order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195), kept free of React like
 // pluginSettings.ts. Mirrors the server's GET/PUT /api/settings/plugins/market-data-sources
 // (server/src/routes/pluginSettings.ts): for each data kind some Plugin serves, its sources
 // first choice first. The saved order applies to the server's next request.

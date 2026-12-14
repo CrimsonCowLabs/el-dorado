@@ -1,4 +1,4 @@
-// The open-orders widget's logic (ADR-0011, #200), kept free of React. The widget lists a Linked
+// The open-orders widget's logic (ADR-0011, eodgooch/OpenTerminal#200), kept free of React. The widget lists a Linked
 // Portfolio's working orders as its Broker reports them (GET /api/portfolios/:id/orders) and
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
 // every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the

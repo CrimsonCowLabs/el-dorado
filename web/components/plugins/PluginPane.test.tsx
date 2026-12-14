@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import PluginPane from "./PluginPane";
 import type { PluginSettingEdit, PluginSettingView, PluginView } from "../../lib/pluginSettings";
 
-// One Plugin on the Plugins page (#252; formerly Settings › Plugins, ADR-0010, #176),
+// One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176),
 // server-rendered to static markup like the other component tests here.
 
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
@@ -86,7 +86,7 @@ describe("PluginPane", () => {
     expect(render(plugin("example", true))).toMatch(/widgets when you go back to the workspace/);
   });
 
-  it("draws the Plugin's declared Settings (#177) with their own Save", () => {
+  it("draws the Plugin's declared Settings (eodgooch/OpenTerminal#177) with their own Save", () => {
     const html = render({ ...plugin("example", true), settings: [TOPIC, TOKEN, LOUD] });
     expect(html).toContain("Proverb topic");
     expect(html).toMatch(/<select[^>]*id="setting-plugin\.example\.topic"/);
@@ -162,13 +162,13 @@ describe("PluginPane", () => {
     expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
   });
 
-  it("confirms a saved Plugin Setting the way the Settings modal does (#244)", () => {
+  it("confirms a saved Plugin Setting the way the Settings modal does (eodgooch/OpenTerminal#244)", () => {
     const html = render({ ...plugin("example", true), settings: [TOPIC] }, { saveSucceeded: true });
     expect(html).toContain("✓ Settings saved");
   });
 });
 
-describe("PluginPane: a paid plugin's status (#180)", () => {
+describe("PluginPane: a paid plugin's status (eodgooch/OpenTerminal#180)", () => {
   const paid = (status: NonNullable<PluginView["status"]>): PluginView => ({ ...plugin("paid", true), status });
 
   it("shows what the hosted API last said, in words", () => {
@@ -196,7 +196,7 @@ describe("PluginPane: a paid plugin's status (#180)", () => {
   });
 });
 
-describe("PluginPane: a plugin's connection check (#204)", () => {
+describe("PluginPane: a plugin's connection check (eodgooch/OpenTerminal#204)", () => {
   const broker = (connection: NonNullable<PluginView["connection"]>): PluginView => ({ ...plugin("broker", false), connection });
   const AT = "2026-12-05T18:30:00.000Z";
 
@@ -222,7 +222,7 @@ describe("PluginPane: a plugin's connection check (#204)", () => {
   });
 });
 
-describe("PluginPane: a trading plugin's Trade Grant (#203)", () => {
+describe("PluginPane: a trading plugin's Trade Grant (eodgooch/OpenTerminal#203)", () => {
   const bot = (tradeGrant: boolean): PluginView => ({ ...plugin("bot", true), tradeGrant });
 
   it("offers a Trade Grant, off, apart from the plugin's own switch, and says what it allows", () => {

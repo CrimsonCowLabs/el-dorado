@@ -3,7 +3,7 @@ import { readImage } from "../imageStore.js";
 
 // Serves a chat-attached image back by the id llm/auditImages.ts's toAuditMessages (or
 // imageStore.ts's saveImage directly) returned when it was persisted to disk under
-// DATA_DIR/images (#30). Mounted at /api/images behind requireApiKey (see index.ts) --
+// DATA_DIR/images (eodgooch/OpenTerminal#30). Mounted at /api/images behind requireApiKey (see index.ts) --
 // same auth gate as every other endpoint that can return a user's own data (Memory
 // Entries, the Audit Log, portfolios).
 export const imagesRouter = Router();

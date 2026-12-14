@@ -278,7 +278,7 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
  * bars for about the last 60 days and 1h bars for about 730. Note Yahoo also
  * appends its latest live point (stamped at the last trade time) even when
  * it falls outside the period; callers keep only the bars in their range.
- * Every session Yahoo has is included (#215): `early` from 04:00 ET and `late`
+ * Every session Yahoo has is included (eodgooch/OpenTerminal#215): `early` from 04:00 ET and `late`
  * to 20:00, beside `core`. It serves no overnight bars, its extended-hours
  * volume is 0 on past days, and it leaves small holes before 09:30 and after
  * about 19:00 (probed 2026-12-07). Its core bars are the same either way. */

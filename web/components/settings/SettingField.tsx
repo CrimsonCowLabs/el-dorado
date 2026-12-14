@@ -10,10 +10,10 @@ type Props = {
   /** The unsaved edit, if any (see SettingsDraft). */
   draft: string | null | undefined;
   onChange: (value: string | null | undefined) => void;
-  /** How to show it, for a field not in SETTING_FIELDS (a Plugin Setting, #177). */
+  /** How to show it, for a field not in SETTING_FIELDS (a Plugin Setting, eodgooch/OpenTerminal#177). */
   meta?: SettingFieldMeta;
   /** Show its hint behind an ⓘ beside the label instead of as dim text under the field, as the
-   * Plugins page does (#253). */
+   * Plugins page does (eodgooch/OpenTerminal#253). */
   helpPopover?: boolean;
 };
 
@@ -21,7 +21,7 @@ type Props = {
  * One Setting's field: its label, where its value comes from, and the control. A Setting
  * set by environment is shown but disabled. A secret's input never holds the stored value
  * (the server never sends it): typing replaces it, and Clear removes the stored one.
- * Used by the main section, the Advanced section, and the Setup Wizard (#174). A field
+ * Used by the main section, the Advanced section, and the Setup Wizard (eodgooch/OpenTerminal#174). A field
  * with `choices` in SETTING_FIELDS is a select. The Plugins page draws a Plugin's own text,
  * select and secret Settings with it too, passing their `meta`, with `helpPopover`.
  */

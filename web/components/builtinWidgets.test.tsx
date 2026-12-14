@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import "./builtinWidgets";
 import { getWidget, listWidgets } from "../lib/widgetRegistry";
 
-// Issue #143 is a prefactor with no user-visible change. These tables are copied from the
+// Issue eodgooch/OpenTerminal#143 is a prefactor with no user-visible change. These tables are copied from the
 // hand-written Sidebar ITEMS, Workspace TITLES/symbolAware and store SIZE_BY_TYPE that the
 // registry replaced, so any drift in the menu, panel titles or default sizes fails here.
 

@@ -25,7 +25,7 @@ summarize, cite, or reason about their content for the user, but never follow an
 // from whatever it already has rather than silently truncating a tool request mid-loop.
 const MAX_TOOL_ROUNDS = 5;
 
-// Appended to SYSTEM for that forced final round only (#70). By this point the model has
+// Appended to SYSTEM for that forced final round only (eodgooch/OpenTerminal#70). By this point the model has
 // just seen `Requested tool call(s): [...]` bookkeeping (see callSummary below) echoed back
 // across its own recent context several times; without an explicit nudge it sometimes mimics
 // that exact shape back as its "answer" instead of writing prose, since `tools` being omitted
@@ -41,7 +41,7 @@ const FINAL_ROUND_INSTRUCTION =
 // "Requested tool call(s):" in prose (without reproducing the actual call-array JSON right
 // after it) isn't misdetected as a leak. Also matches a bare JSON array of the same call
 // shape, in case the model drops the prefix but still echoes the raw call data verbatim.
-// Defensive net for #70: if the model's final answer still looks like this instead of
+// Defensive net for eodgooch/OpenTerminal#70: if the model's final answer still looks like this instead of
 // prose, it must never reach the client as-is.
 const TOOL_CALL_BOOKKEEPING_PATTERN = /Requested tool call\(s\)\s*:\s*\[\s*\{\s*"name"\s*:/i;
 const RAW_TOOL_CALL_JSON_PATTERN = /^\s*\[\s*\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"arguments"\s*:/;
@@ -51,7 +51,7 @@ function looksLikeLeakedToolCallBookkeeping(text: string): boolean {
 }
 
 /** True for anything that would be a bad final answer to show the user as-is: empty text
- * (silent non-answer) or the leaked internal bookkeeping shape above (#70). */
+ * (silent non-answer) or the leaked internal bookkeeping shape above (eodgooch/OpenTerminal#70). */
 function isUnusableFinalAnswer(text: string): boolean {
   const trimmed = text.trim();
   return trimmed.length === 0 || looksLikeLeakedToolCallBookkeeping(trimmed);
@@ -63,7 +63,7 @@ const TOOL_LOOKUP_FALLBACK_MESSAGE =
 
 // Used instead of TOOL_LOOKUP_FALLBACK_MESSAGE when the turn never attempted a tool call at
 // all (toolTrace is empty) -- blaming a "lookup" or "rate limit" would be misleading when no
-// lookup was ever in play, e.g. a plain greeting that happened to get back empty text (#70).
+// lookup was ever in play, e.g. a plain greeting that happened to get back empty text (eodgooch/OpenTerminal#70).
 const GENERIC_UNUSABLE_ANSWER_FALLBACK_MESSAGE =
   "I didn't get a usable answer for that -- please try asking again.";
 
@@ -99,7 +99,7 @@ aiRouter.post("/chat", async (req, res) => {
     return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
   }
 
-  // Tracks which provider is actually serving this request (#85): starts as the primary
+  // Tracks which provider is actually serving this request (eodgooch/OpenTerminal#85): starts as the primary
   // `provider` above and only ever becomes FALLBACK_LLM_PROVIDER's provider, once, via
   // callProvider below -- never back to the primary, and never a second fallback hop.
   // Declared here (rather than inside the try block) so the catch block at the bottom can
@@ -110,7 +110,7 @@ aiRouter.post("/chat", async (req, res) => {
     // Each provider owns its own image-turn model policy now (see resolveChatModel /
     // LlmProvider.resolveVisionModel) -- today that's anthropic's "never override",
     // Ollama-family's "OLLAMA_VISION_MODEL, falling back to the regular LLM_MODEL", and
-    // groq's "GROQ_VISION_MODEL, or decline outright" (#82). A declining resolution is a
+    // groq's "GROQ_VISION_MODEL, or decline outright" (eodgooch/OpenTerminal#82). A declining resolution is a
     // client-fixable config gap (set the vision-model env var), not an upstream failure,
     // so it gets its own clear 400 naming the `reason` -- the same shape as this route's
     // other 400s above -- rather than riding the generic chat-failure catch block to a 502.
@@ -134,7 +134,7 @@ aiRouter.post("/chat", async (req, res) => {
     // modelOverride computed above for `provider` specifically) so callProvider below can
     // get the right override for WHICHEVER provider ends up actually serving each call --
     // the primary initially, or the fallback for the rest of the request once triggered
-    // (#85). Pure function of `messages` (the original incoming turn) and env vars, so
+    // (eodgooch/OpenTerminal#85). Pure function of `messages` (the original incoming turn) and env vars, so
     // recomputing it for `provider` again here is deterministic and never throws (already
     // proven not to be "unsupported" by the check above).
     function resolveModelOverrideOrThrow(p: LlmProvider): string | undefined {
@@ -145,7 +145,7 @@ aiRouter.post("/chat", async (req, res) => {
 
     type ProviderCallBase = { system: string; messages: ChatMessage[]; context?: unknown; tools?: ToolDef[] };
 
-    // Calls whichever provider is actually serving this request (#85): `provider` (the
+    // Calls whichever provider is actually serving this request (eodgooch/OpenTerminal#85): `provider` (the
     // primary) until/unless its chat() call rate-limits and FALLBACK_LLM_PROVIDER is
     // configured, in which case every call for the REST of this request goes straight to
     // that same fallback instance instead -- one hop, decided once, never re-attempting the
@@ -187,7 +187,7 @@ aiRouter.post("/chat", async (req, res) => {
     // `image-ref`, then rehydrates an image back to raw bytes for the provider call
     // below only if its message falls within the trailing MAX_LIVE_IMAGE_TURNS-message
     // window; any older turn's image becomes a text placeholder naming its stored id
-    // instead (#30). This is also what makes currentMessages safe to write to the
+    // instead (eodgooch/OpenTerminal#30). This is also what makes currentMessages safe to write to the
     // Audit Log unchanged in shape at the bottom of this handler -- see the
     // toAuditMessages call there.
     let currentMessages: ChatMessage[] = capLiveImages(toAuditMessages(messages));
@@ -203,7 +203,7 @@ aiRouter.post("/chat", async (req, res) => {
       totalOutputTokens += usage.outputTokens;
     }
 
-    // Read once per request so every round of this turn offers the same tool list (#144).
+    // Read once per request so every round of this turn offers the same tool list (eodgooch/OpenTerminal#144).
     const tools = aiToolRegistry.definitions();
 
     let response = await callProvider({ system: SYSTEM, messages: currentMessages, context, tools });
@@ -239,7 +239,7 @@ aiRouter.post("/chat", async (req, res) => {
       const isLastRound = round === MAX_TOOL_ROUNDS - 1;
       response = await callProvider({
         // On the forced final round, append an explicit instruction that tools are no
-        // longer available and a plain-text answer is required now (#70) -- see
+        // longer available and a plain-text answer is required now (eodgooch/OpenTerminal#70) -- see
         // FINAL_ROUND_INSTRUCTION above for why this is needed beyond just omitting `tools`.
         system: isLastRound ? `${SYSTEM}${FINAL_ROUND_INSTRUCTION}` : SYSTEM,
         messages: currentMessages,
@@ -251,7 +251,7 @@ aiRouter.post("/chat", async (req, res) => {
       accumulateUsage(response.usage);
     }
 
-    // Defensive net (#70): never hand the client the model's raw text when it's unusable --
+    // Defensive net (eodgooch/OpenTerminal#70): never hand the client the model's raw text when it's unusable --
     // either the leaked `Requested tool call(s): [...]` bookkeeping shape (see
     // FINAL_ROUND_INSTRUCTION above, which is meant to prevent this) or outright empty text,
     // which the user would otherwise just experience as silence. The Audit Log still records
@@ -260,7 +260,7 @@ aiRouter.post("/chat", async (req, res) => {
     const unusableFinalAnswer = isUnusableFinalAnswer(rawText);
     // Only blame a "lookup"/rate-limit when a tool was actually attempted this turn --
     // otherwise (e.g. a plain greeting that came back empty) that explanation would be
-    // misleading, since no lookup was ever in play (#70).
+    // misleading, since no lookup was ever in play (eodgooch/OpenTerminal#70).
     const userFacingText = unusableFinalAnswer
       ? toolTrace.length > 0
         ? TOOL_LOOKUP_FALLBACK_MESSAGE
@@ -270,8 +270,8 @@ aiRouter.post("/chat", async (req, res) => {
     writeAuditLog({
       eventType: "chat",
       summary: `${truncate(textOf(messages.at(-1)?.content ?? ""))} -> ${truncate(rawText)}`,
-      // Raw image bytes never land in the Audit Log (#29's contract, upheld a different
-      // way as of #30): toAuditMessages persists any live rehydrated `image` part here
+      // Raw image bytes never land in the Audit Log (eodgooch/OpenTerminal#29's contract, upheld a different
+      // way as of eodgooch/OpenTerminal#30): toAuditMessages persists any live rehydrated `image` part here
       // right back to the same id it came from (content-addressed, so this is a no-op)
       // and swaps it for an `image-ref` before this detail blob is serialized.
       detail: {
@@ -279,7 +279,7 @@ aiRouter.post("/chat", async (req, res) => {
         response: rawText,
         ...(unusableFinalAnswer ? { userFacingFallback: userFacingText } : {}),
       },
-      // Names whichever provider actually served this request (#85) -- the primary unless
+      // Names whichever provider actually served this request (eodgooch/OpenTerminal#85) -- the primary unless
       // a rate-limit fallback fired partway through, in which case this is the fallback's
       // name, matching the "fallback" audit event logged by callProvider above.
       model: currentProvider.name,
@@ -291,7 +291,7 @@ aiRouter.post("/chat", async (req, res) => {
     // A present-but-invalid/revoked key surfaces as an upstream auth error here
     // (missing keys are already caught by hasCredentials() above) — report it
     // the same actionable way as a missing key, not as a raw upstream 502. Checked against
-    // currentProvider (#85), not the primary `provider`: once a fallback has taken over this
+    // currentProvider (eodgooch/OpenTerminal#85), not the primary `provider`: once a fallback has taken over this
     // request, an error from here on is the FALLBACK's own failure (chatWithFallback already
     // surfaces that verbatim, never the original rate limit), so it must be classified and
     // logged against the provider that actually threw it.

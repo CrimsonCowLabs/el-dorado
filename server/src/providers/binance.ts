@@ -101,7 +101,7 @@ const MAX_KLINES = 1000;
  * A Chart Window's klines: the latest ones at the window's interval. With
  * `barsBefore`, instead up to `barsBefore.bars` klines at the same interval
  * that open before `barsBefore.before` (epoch seconds): the warmup bars
- * before the window (#228).
+ * before the window (eodgooch/OpenTerminal#228).
  */
 export async function history(
   symbol: string,

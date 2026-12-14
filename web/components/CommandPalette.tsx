@@ -37,7 +37,7 @@ export default function CommandPalette() {
     }
   }, [open]);
 
-  // The installed Plugins, for a "Plugins: <name>" command each (#252). Until they load, or if
+  // The installed Plugins, for a "Plugins: <name>" command each (eodgooch/OpenTerminal#252). Until they load, or if
   // they can't, the palette still offers Plugins.
   const { data: plugins } = useQuery({
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,

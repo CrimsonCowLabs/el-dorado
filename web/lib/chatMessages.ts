@@ -5,7 +5,7 @@ export type ToolCallTrace = { name: string; arguments: Record<string, unknown> }
 // AiWidget's local chat transcript entry -- the UI's full in-memory shape, including the
 // optional per-turn image thumbnail and the assistant's tool-call trace. Kept here (rather
 // than only in AiWidget.tsx) so appendMessage below can be the single source of truth for
-// "add a message to the transcript" and be unit tested on its own, per #69.
+// "add a message to the transcript" and be unit tested on its own, per eodgooch/OpenTerminal#69.
 export type ChatTranscriptMessage = {
   role: "user" | "assistant";
   content: string;
@@ -21,7 +21,7 @@ export type ChatTranscriptMessage = {
  * appendMessage(m, ...)) update), instead of each independently reconstructing its own
  * copy of "the next message list".
  *
- * Before #69, the chat mutation's mutationFn separately rebuilt `next = [...messages,
+ * Before eodgooch/OpenTerminal#69, the chat mutation's mutationFn separately rebuilt `next = [...messages,
  * userMsg]` from its own closure over `messages` captured at mutate-call time, and
  * onSuccess then did a full `setMessages([...next, assistantMsg])` replace. That gave the
  * transcript two independent owners of "append the user's message" (send()'s optimistic

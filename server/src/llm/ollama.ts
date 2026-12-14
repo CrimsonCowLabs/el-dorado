@@ -68,7 +68,7 @@ function parseToolCallArguments(raw: unknown): Record<string, unknown> {
  * Distinguishes the two Ollama-backed providers that share the implementation below:
  * `ollama-cloud` (Ollama's hosted service, api-key auth, defaults to api.ollama.com when
  * OLLAMA_BASE_URL is unset) and `ollama` (a self-hosted server, no auth, no default --
- * see #77/ADR-0001). Everything else -- request shape, tool-call translation, response
+ * see eodgooch/OpenTerminal#77/ADR-0001). Everything else -- request shape, tool-call translation, response
  * parsing, isAuthError -- is identical between the two.
  */
 interface OllamaProviderConfig {
@@ -120,7 +120,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
           ...(config.useAuth ? { Authorization: `Bearer ${getSetting("OLLAMA_API_KEY")}` } : {}),
         },
         body: JSON.stringify({
-          // OLLAMA_MODEL is checked ahead of the shared LLM_MODEL (#85): when this provider
+          // OLLAMA_MODEL is checked ahead of the shared LLM_MODEL (eodgooch/OpenTerminal#85): when this provider
           // is only acting as FALLBACK_LLM_PROVIDER for some other active provider (e.g.
           // groq), LLM_MODEL holds THAT provider's model id, not a valid Ollama model name,
           // so a dedicated Setting is needed here. Shared by both ollama-cloud and the
@@ -172,7 +172,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
     // Identical for both ollama-cloud and the self-hosted `ollama` provider
     // (config.useAuth doesn't affect this policy).
     resolveVisionModel(): VisionModelResolution {
-      // OLLAMA_MODEL slots in between OLLAMA_VISION_MODEL and LLM_MODEL (#85), mirroring
+      // OLLAMA_MODEL slots in between OLLAMA_VISION_MODEL and LLM_MODEL (eodgooch/OpenTerminal#85), mirroring
       // the same reasoning as the chat() model chain above: LLM_MODEL may hold some other
       // active provider's model id when this provider is only serving as a fallback.
       return { model: getSetting("OLLAMA_VISION_MODEL") || getSetting("OLLAMA_MODEL") || getSetting("LLM_MODEL") };
@@ -185,5 +185,5 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
 export const ollamaProvider: LlmProvider = createOllamaProvider({ name: "ollama-cloud", useAuth: true });
 
 /** A self-hosted Ollama server -- no auth header ever sent, and OLLAMA_BASE_URL is
- * required (no silent fallback to the hosted default). See #77/ADR-0001. */
+ * required (no silent fallback to the hosted default). See eodgooch/OpenTerminal#77/ADR-0001. */
 export const ollamaSelfHostedProvider: LlmProvider = createOllamaProvider({ name: "ollama", useAuth: false });

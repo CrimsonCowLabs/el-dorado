@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import PortfolioWidget, { SpreadEvaluationCell } from "./PortfolioWidget";
 
-// Linked Portfolios (ADR-0011, #196): a Linked Portfolio shows its Broker account and balances,
+// Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): a Linked Portfolio shows its Broker account and balances,
 // and offers no way to add or delete a Transaction by hand. Server-rendered with
 // renderToStaticMarkup, as OptionsWidget.test.tsx does (no DOM in this suite).
 
@@ -59,7 +59,7 @@ describe("PortfolioWidget", () => {
     expect(html).toContain("MSFT");
   });
 
-  it("values a Broker position at its Broker's mark while there's no live quote (#206)", () => {
+  it("values a Broker position at its Broker's mark while there's no live quote (eodgooch/OpenTerminal#206)", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link }];
     answers.positions = [
       { symbol: "MSFT", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 10, avgCost: 300, realizedPnl: 0, multiplier: 1, markPrice: 312.5 },
@@ -77,7 +77,7 @@ describe("PortfolioWidget", () => {
     expect(html).toContain(`History from ${new Date("2025-12-05T12:00:00.000Z").toLocaleDateString()}`);
   });
 
-  it("shows a Linked Portfolio whose Broker's Plugin is off as frozen at its last sync (#198)", () => {
+  it("shows a Linked Portfolio whose Broker's Plugin is off as frozen at its last sync (eodgooch/OpenTerminal#198)", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
     answers.balances = { ...(answers.balances as object), syncedAt: "2026-01-02T15:00:00.000Z", reachable: false };
     const html = renderToStaticMarkup(<PortfolioWidget />).replace(/<!-- -->/g, "");
@@ -90,7 +90,7 @@ describe("PortfolioWidget", () => {
     expect(html).toContain("25,000.00");
   });
 
-  it("links the banner to its Broker's Plugin on the Plugins page, whether it's off or unreachable (#254)", () => {
+  it("links the banner to its Broker's Plugin on the Plugins page, whether it's off or unreachable (eodgooch/OpenTerminal#254)", () => {
     const bannerLink = /data-testid="broker-unavailable"[\s\S]*<a [^>]*data-testid="broker-plugin-link"[^>]*href="\/settings\/plugins\/paper-broker"/;
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
     expect(renderToStaticMarkup(<PortfolioWidget />)).toMatch(bannerLink);
@@ -107,7 +107,7 @@ describe("PortfolioWidget", () => {
     expect(renderToStaticMarkup(<PortfolioWidget />)).not.toContain('data-testid="broker-unavailable"');
   });
 
-  it("offers to unlink a Linked Portfolio, and not a manual one (#198)", () => {
+  it("offers to unlink a Linked Portfolio, and not a manual one (eodgooch/OpenTerminal#198)", () => {
     answers.portfolios = [{ id: 2, name: "Paper broker Paper margin", link: { ...link, brokerAvailable: false } }];
     expect(renderToStaticMarkup(<PortfolioWidget />)).toContain(">UNLINK<");
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
@@ -134,7 +134,7 @@ describe("PortfolioWidget", () => {
   });
 });
 
-// The recommendation cell of an open Credit Spread row (#93).
+// The recommendation cell of an open Credit Spread row (eodgooch/OpenTerminal#93).
 const evaluated = {
   ok: true as const,
   recommendation: "LET_EXPIRE" as const,

@@ -10,7 +10,7 @@ type OptionRow = {
   strike: number | null; lastPrice: number | null; bid: number | null; ask: number | null;
   volume: number | null; openInterest: number | null; impliedVolatility?: number | null; inTheMoney: boolean;
   // Greeks: the server works out delta for every chain; gamma, theta and vega come only
-  // from a plugin's Market Data Source that supplies them (ADR-0011, #194).
+  // from a plugin's Market Data Source that supplies them (ADR-0011, eodgooch/OpenTerminal#194).
   delta?: number | null; gamma?: number | null; theta?: number | null; vega?: number | null;
 };
 type Chain = {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import SettingsForm from "./SettingsForm";
 import type { SettingView } from "../../lib/settingsForm";
 
-// The Settings modal's fields (ADR-0010, #171), server-rendered to static markup like the
+// The Settings modal's fields (ADR-0010, eodgooch/OpenTerminal#171), server-rendered to static markup like the
 // other component tests here.
 
 const settings: SettingView[] = [

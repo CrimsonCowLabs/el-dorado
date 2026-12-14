@@ -44,7 +44,7 @@ describe("binance provider URL encoding", () => {
     expect(url.split("&").length).toBe(3); // symbol, interval, limit only
   });
 
-  it("asks history() for the klines before a window's first one, at its interval, for warmup bars (#228)", async () => {
+  it("asks history() for the klines before a window's first one, at its interval, for warmup bars (eodgooch/OpenTerminal#228)", async () => {
     const fetchMock = mockFetchOnce([]);
     await history("BTC", "1D", { before: 1_800_000_000, bars: 200 });
     const url = new URL(fetchMock.mock.calls[0][0] as string);

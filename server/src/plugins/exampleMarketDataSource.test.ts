@@ -12,7 +12,7 @@ import { createBrokerRegistry } from "./brokers.js";
 // The example plugin's made-up symbol, the only one its demo quote source serves.
 import { DEMO_SYMBOL } from "../../../plugins/example/demoQuotes.js";
 
-// Plugin API 1.2.0 (ADR-0011, #193), end to end with the real example plugin: loaded through
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193), end to end with the real example plugin: loaded through
 // the real loader into the server's Market Data Source registry, its demo source is the first
 // choice for quotes, the built-in sources take over for what it doesn't serve, and while the
 // plugin is switched off it is never asked.
@@ -97,7 +97,7 @@ describe("the example plugin's demo quote source", () => {
   });
 });
 
-// #194: the same demo source serves Price Bars and option chains (with greeks) for its symbol.
+// eodgooch/OpenTerminal#194: the same demo source serves Price Bars and option chains (with greeks) for its symbol.
 describe("the example plugin's demo Price Bars and option chains", () => {
   const candle = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
 

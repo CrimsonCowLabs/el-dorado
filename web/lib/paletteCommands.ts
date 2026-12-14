@@ -16,7 +16,7 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
 /** Shorter queries are left to symbol search, so a ticker like "SE" never opens a command. */
 const MIN_QUERY_LENGTH = 3;
 
-/** One "Plugins: <name>" command per installed Plugin, opening its item on the Plugins page (#252). */
+/** One "Plugins: <name>" command per installed Plugin, opening its item on the Plugins page (eodgooch/OpenTerminal#252). */
 function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): PaletteCommand[] {
   return plugins.map((p) => ({
     id: `plugin:${p.id}`,

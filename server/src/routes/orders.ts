@@ -1,4 +1,4 @@
-// The order ticket's (#199) and open-orders widget's (#200) routes (ADR-0011). Thin: every
+// The order ticket's (eodgooch/OpenTerminal#199) and open-orders widget's (eodgooch/OpenTerminal#200) routes (ADR-0011). Thin: every
 // check lives in the core's order path (orders.ts), which these call with the user as the cause.
 //
 //   POST /api/portfolios/:id/orders/preview                    { order }                -> the Order Preview and its Client Order ID

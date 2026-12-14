@@ -11,7 +11,7 @@ import { loadServerPlugins } from "./loader.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 
-// The paper-broker plugin (ADR-0011, #196), the reference Broker, loaded through the real
+// The paper-broker plugin (ADR-0011, eodgooch/OpenTerminal#196), the reference Broker, loaded through the real
 // loader from its installed package, the way the batteries-included image loads it.
 const here = dirname(fileURLToPath(import.meta.url));
 const NAME = "@crimsoncowlabs/el-dorado-plugin-paper-broker";

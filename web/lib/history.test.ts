@@ -44,7 +44,7 @@ describe("fetchHistory", () => {
     expect(history).toEqual({ candles: storedBars, asOf: Date.UTC(2026, 11, 3, 14, 50), stale: true });
   });
 
-  // #216: the EXT toggle asks for every Market Session; the default URL is unchanged.
+  // eodgooch/OpenTerminal#216: the EXT toggle asks for every Market Session; the default URL is unchanged.
   it("asks for sessions=all only when told to", async () => {
     const fetchMock = stubFetch(200, storedBars);
 
@@ -59,7 +59,7 @@ describe("fetchHistory", () => {
     ]);
   });
 
-  // #224: warmup bars come before the window, marked by X-Window-Start.
+  // eodgooch/OpenTerminal#224: warmup bars come before the window, marked by X-Window-Start.
   it("asks for warmup bars only when told to, and splits them off the window", async () => {
     const windowStart = storedBars[30].time;
     const fetchMock = stubFetch(200, storedBars, { "X-Window-Start": String(windowStart) });

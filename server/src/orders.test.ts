@@ -6,7 +6,7 @@ import type { Broker, BrokerOrderRequest, BrokerSession } from "@crimsoncowlabs/
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import { createBrokerRegistry } from "./plugins/brokers.js";
 
-// The core's order safety pipeline (ADR-0011, #199), tested against plugins/paper-broker, the
+// The core's order safety pipeline (ADR-0011, eodgooch/OpenTerminal#199), tested against plugins/paper-broker, the
 // reference Broker: Trading Switch, Broker available, the Broker's limits, a fresh Order
 // Preview of exactly the order, the Client Order ID with a retried send, and the Audit Log.
 // Its seeded margin account holds 100 AAPL. Same tmp-DB-and-dynamic-import pattern as
@@ -25,7 +25,7 @@ let paperOn = true;
 /** Calls to placeOrder that the next ones should swallow: the order reaches the Broker, the answer never arrives. */
 let lostAnswers = 0;
 let placeCalls = 0;
-/** When set, the Broker refuses every Order Preview with this message, as a read-only Broker does (#206). */
+/** When set, the Broker refuses every Order Preview with this message, as a read-only Broker does (eodgooch/OpenTerminal#206). */
 let previewRefusal: string | null = null;
 let portfolioId: number;
 /** The clock the pipeline reads. */
@@ -127,7 +127,7 @@ describe("previewOrder", () => {
     expect(result.ok && again.ok && result.clientOrderId !== again.clientOrderId).toBe(true);
   });
 
-  it("passes on the refusal of a Broker that doesn't take orders yet, and nothing can be placed from it (#206)", async () => {
+  it("passes on the refusal of a Broker that doesn't take orders yet, and nothing can be placed from it (eodgooch/OpenTerminal#206)", async () => {
     previewRefusal = "tastytrade orders come in a later release of the tastytrade plugin.";
     const result = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     expect(result).toMatchObject({ ok: false, status: 502, reason: "broker_failed" });
@@ -344,7 +344,7 @@ describe("sending an order again", () => {
     expect(placeCalls).toBe(1);
   });
 
-  it("stops retrying a Plugin's order once its Trade Grant is revoked (#203)", async () => {
+  it("stops retrying a Plugin's order once its Trade Grant is revoked (eodgooch/OpenTerminal#203)", async () => {
     lostAnswers = orders.ORDER_SEND_ATTEMPTS;
     let granted = true;
     const plugin = { kind: "plugin", pluginId: "bot" } as const;
@@ -375,7 +375,7 @@ describe("sending an order again", () => {
 });
 
 describe("the safety checks, before anything reaches the Broker", () => {
-  it("refuses a Plugin's order that comes without a Trade Grant check (#203), and audits it as the Plugin's", async () => {
+  it("refuses a Plugin's order that comes without a Trade Grant check (eodgooch/OpenTerminal#203), and audits it as the Plugin's", async () => {
     const plugin = { kind: "plugin", pluginId: "bot" } as const;
     const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: plugin }, opts());
     expect(preview).toMatchObject({ ok: false, status: 403, reason: "no_trade_grant" });
@@ -445,7 +445,7 @@ describe("the safety checks, before anything reaches the Broker", () => {
   });
 });
 
-// Order sessions (Plugin API 1.4.0, ADR-0013, #219): an order may name the Market Sessions it
+// Order sessions (Plugin API 1.4.0, ADR-0013, eodgooch/OpenTerminal#219): an order may name the Market Sessions it
 // works in. The paper broker declares all three sets ADR-0013 names.
 describe("order sessions", () => {
   const ext = ["early", "core", "late"] as const;
@@ -553,7 +553,7 @@ describe("order sessions", () => {
   });
 });
 
-// Multi-leg orders (#201): 2 to maxLegs option Legs at one net debit or credit limit price,
+// Multi-leg orders (eodgooch/OpenTerminal#201): 2 to maxLegs option Legs at one net debit or credit limit price,
 // previewed and placed as one order at the Broker.
 const putLeg = (side: "BUY" | "SELL", strike: number) => ({
   instrumentType: "OPTION" as const,
@@ -662,7 +662,7 @@ describe("fills of an order the core placed", () => {
   });
 });
 
-// Open orders (#200): a Linked Portfolio's working orders, replaced (after an Order Preview) or
+// Open orders (eodgooch/OpenTerminal#200): a Linked Portfolio's working orders, replaced (after an Order Preview) or
 // cancelled through the same core path. The paper broker leaves a stop order working.
 const stopSellAapl = (over: Partial<Omit<BrokerOrderRequest, "clientOrderId">> = {}) => ({
   legs: [{ instrumentType: "EQUITY" as const, symbol: "AAPL", side: "SELL" as const, quantity: 10 }],

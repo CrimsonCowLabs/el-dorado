@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 /**
  * The absolute path of the `name` bin of the package `name` installed for `fromDir`
- * (#188), read from the package's own package.json `bin`, so a release that moves the
+ * (eodgooch/OpenTerminal#188), read from the package's own package.json `bin`, so a release that moves the
  * file doesn't break us. Looks the package up in the node_modules dirs Node would search
  * from `fromDir`, without going through the package's `exports`, which may hide
  * package.json. For an unscoped package whose bin shares its name, such as concurrently.

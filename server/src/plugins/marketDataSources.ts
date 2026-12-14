@@ -1,12 +1,12 @@
-// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, #193). A plugin's server entry
+// The Market Data Source registry (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193). A plugin's server entry
 // registers one source naming the data kinds it serves; while the plugin is switched on, the
 // core asks it first for those kinds and the built-in sources are the fallback. A Price Bar
-// source may declare the Market Sessions its bars cover (Plugin API 1.3.0, #215).
+// source may declare the Market Sessions its bars cover (Plugin API 1.3.0, eodgooch/OpenTerminal#215).
 //
-// Quotes (#193), Price Bars and option chains (#194) are routed. A later kind adds a key to
+// Quotes (eodgooch/OpenTerminal#193), Price Bars and option chains (eodgooch/OpenTerminal#194) are routed. A later kind adds a key to
 // MARKET_DATA_KINDS, an optional function to MarketDataSource and a `<kind>Sources()` here;
 // nothing a plugin already does changes. Sources are kept in registration order, which is the
-// `plugins` config order. The order the user sets on the Plugins page (#195), a stored
+// `plugins` config order. The order the user sets on the Plugins page (eodgooch/OpenTerminal#195), a stored
 // Setting per kind, is read on every call and puts the sources it names first, in its order.
 import {
   MARKET_DATA_BAR_SESSIONS,
@@ -50,7 +50,7 @@ export interface PriceBarSource {
   /** Its name in the provider health stats: `plugin:<id>`. */
   name: string;
   priceBars: PriceBarFetcher;
-  /** The Market Sessions it declared its bars cover (Plugin API 1.3.0, #215); left out, `core`. */
+  /** The Market Sessions it declared its bars cover (Plugin API 1.3.0, eodgooch/OpenTerminal#215); left out, `core`. */
   sessions?: MarketDataBarSessions;
 }
 
@@ -61,7 +61,7 @@ export interface OptionChainSource {
   optionChains: OptionChainFetcher;
 }
 
-/** One kind's sources as the Plugins page lists them (#195). */
+/** One kind's sources as the Plugins page lists them (eodgooch/OpenTerminal#195). */
 export interface MarketDataKindSources {
   /** `stored` when the user saved an order for the kind, else `default` (the plugins config order). */
   order: "stored" | "default";
@@ -187,7 +187,7 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   for (const kind of kinds) {
     if (typeof fields[kind] !== "function") throw new Error(`its Market Data Source's "${kind}" must be a function`);
   }
-  // Plugin API 1.3.0 (#215): the Market Sessions its Price Bars cover, `core` when left out.
+  // Plugin API 1.3.0 (eodgooch/OpenTerminal#215): the Market Sessions its Price Bars cover, `core` when left out.
   const sessions = fields.priceBarSessions;
   if (sessions !== undefined && !(MARKET_DATA_BAR_SESSIONS as readonly unknown[]).includes(sessions)) {
     throw new Error(`its Market Data Source's "priceBarSessions" must be "core" or "all"`);
@@ -396,7 +396,7 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
  * with no contract that has a finite strike, is skipped. An answer is reused for
  * OPTION_CHAIN_SOURCE_TTL_MS under a key naming the sources asked, in order, so a chain cached
  * before a plugin was switched off, or before the sources were reordered on the Plugins page
- * (#195), is never served; while they stay the same the cached chain is served before any
+ * (eodgooch/OpenTerminal#195), is never served; while they stay the same the cached chain is served before any
  * source is asked, so a source that keeps failing doesn't hold it up. The rows' greeks are
  * passed through as given; the caller works out any missing delta.
  */

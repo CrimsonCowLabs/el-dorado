@@ -1,6 +1,6 @@
-// The core's order path (ADR-0011, #199): the one place every order to a Broker goes through,
+// The core's order path (ADR-0011, eodgooch/OpenTerminal#199): the one place every order to a Broker goes through,
 // whoever asks for it. The order ticket's routes are one caller, a confirmed Pending Order
-// (#202, pendingOrders.ts) another, and a Plugin holding a Trade Grant (#203, plugins/trading.ts) a
+// (eodgooch/OpenTerminal#202, pendingOrders.ts) another, and a Plugin holding a Trade Grant (eodgooch/OpenTerminal#203, plugins/trading.ts) a
 // third, each passing its own cause. Order safety lives here, not in each Broker:
 //
 //   0. a Plugin's call (cause `plugin`) passes its `admit` check: the Plugin is switched on and
@@ -17,7 +17,7 @@
 //      must treat as the same order, so a retry never makes a second one;
 //   7. every preview, place (or refusal) and fill is an Audit Log Entry naming its cause.
 //
-// Open orders (#200) go through the same path. listOpenOrders reads a Linked Portfolio's
+// Open orders (eodgooch/OpenTerminal#200) go through the same path. listOpenOrders reads a Linked Portfolio's
 // working orders from its Broker (a read, so the Trading Switch doesn't block it).
 // replaceOrder sends a replacement exactly as steps 1 to 7 send a new order: its Order Preview
 // (previewOrder with `replaces`) gives it its own Client Order ID, and it is sent only fresh and
@@ -61,7 +61,7 @@ export const ORDER_RESEND_WINDOW_MS = 60 * 60_000;
 
 /**
  * Who caused an order (ADR-0011): the user at the order ticket, a confirmed Pending Order
- * (#202) or a Plugin with a Trade Grant (#203). Every order event's Audit Log Entry names it.
+ * (eodgooch/OpenTerminal#202) or a Plugin with a Trade Grant (eodgooch/OpenTerminal#203). Every order event's Audit Log Entry names it.
  */
 export type OrderCause = { kind: "user" } | { kind: "pending_order"; pendingOrderId: number } | { kind: "plugin"; pluginId: string };
 
@@ -113,7 +113,7 @@ export type OpenOrder = BrokerOrder & { placedBy: OrderCause | null };
 
 export type OpenOrdersResult = { ok: true; environment: OrderEnvironment; orders: OpenOrder[] } | OrderRefusal;
 
-/** Why a Plugin may not trade right now (#203), or null when it may. */
+/** Why a Plugin may not trade right now (eodgooch/OpenTerminal#203), or null when it may. */
 export type AdmitRefusal = { reason: "no_trade_grant" | "plugin_off"; error: string };
 
 export type OrderOptions = {
@@ -121,7 +121,7 @@ export type OrderOptions = {
   sendTimeoutMs?: number;
   sendAttempts?: number;
   /**
-   * Step 0 (#203): asked first on every call whose cause is a Plugin, before the Trading Switch.
+   * Step 0 (eodgooch/OpenTerminal#203): asked first on every call whose cause is a Plugin, before the Trading Switch.
    * A Plugin's call without one is refused, so no path lets a Plugin trade unchecked.
    */
   admit?: () => AdmitRefusal | null;
@@ -200,7 +200,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
     return refuse(400, "invalid", "an order's priceEffect must be debit or credit");
   }
   if (legs.length > 1) {
-    // A multi-leg order (#201) is an options order at one net price, a debit or a credit.
+    // A multi-leg order (eodgooch/OpenTerminal#201) is an options order at one net price, a debit or a credit.
     if (legs.some((l) => l.instrumentType !== "OPTION")) return refuse(400, "invalid", "every Leg of a multi-leg order is an option");
     if (!needsLimit) return refuse(400, "invalid", "a multi-leg order needs a net limit price: make it a limit or stop_limit order");
     if (o.priceEffect == null) return refuse(400, "invalid", "a multi-leg order's net price is a debit or a credit: give its priceEffect");
@@ -275,7 +275,7 @@ type AuditContext = {
   link: PortfolioLink | null;
   clientOrderId?: string;
   order?: OrderDraft;
-  /** The Broker's id of the working order this one replaces (#200). */
+  /** The Broker's id of the working order this one replaces (eodgooch/OpenTerminal#200). */
   replaces?: string;
   /** The order as the caller sent it, recorded when it couldn't be checked. */
   requested?: unknown;
@@ -337,7 +337,7 @@ function askAdmit(admit: NonNullable<OrderOptions["admit"]>): OrderRefusal | nul
   return refusal ? refuse(403, refusal.reason, refusal.error) : null;
 }
 
-/** Step 0: whether a Plugin's call is let in (#203). Every other cause passes. */
+/** Step 0: whether a Plugin's call is let in (eodgooch/OpenTerminal#203). Every other cause passes. */
 function admitted(cause: OrderCause, admit: OrderOptions["admit"]): OrderRefusal | null {
   if (cause.kind !== "plugin") return null;
   if (!admit) return refuse(403, "no_trade_grant", "a Plugin trades only through its trading API, with a Trade Grant");
@@ -386,7 +386,7 @@ function toPreview(raw: unknown): BrokerOrderPreview {
 /**
  * Gets the Broker's Order Preview of an order for a Linked Portfolio and gives the order its
  * Client Order ID, after steps 1 to 3 above. With `replaces`, the Broker's id of a working
- * order, it previews a replacement for that order, which only replaceOrder can send (#200).
+ * order, it previews a replacement for that order, which only replaceOrder can send (eodgooch/OpenTerminal#200).
  * Every outcome is an Audit Log Entry naming `cause`.
  */
 export async function previewOrder(
@@ -481,7 +481,7 @@ export function placeOrder(
 
 /**
  * Replaces a working order, the Broker's `brokerOrderId`, with the replacement previewed for it
- * (previewOrder with `replaces`), under that preview's Client Order ID (#200). Sent exactly as
+ * (previewOrder with `replaces`), under that preview's Client Order ID (eodgooch/OpenTerminal#200). Sent exactly as
  * placeOrder sends a new order: after steps 1 to 3, only fresh and unchanged, and retried with
  * the same Client Order ID. Every outcome is an `order_replace` Audit Log Entry naming `cause`.
  */
@@ -529,7 +529,7 @@ async function send(
     | OrderRow
     | undefined;
   // A preview is for a new order or for replacing one particular working order, never both. A
-  // Plugin sends only its own previews, and no one else sends a Plugin's (#203).
+  // Plugin sends only its own previews, and no one else sends a Plugin's (eodgooch/OpenTerminal#203).
   if (
     !row ||
     row.broker_id !== link.brokerId ||
@@ -633,7 +633,7 @@ function warningsStop(cause: OrderCause, warnings: string[], acknowledged: strin
 /**
  * How far the order previewed under `clientOrderId` got: when it was first sent to its Broker
  * (null if never, so it can't have reached it), and the Broker's id and status once it answered.
- * A caller that keeps a Client Order ID (a Pending Order, #202) must send a sent order again under
+ * A caller that keeps a Client Order ID (a Pending Order, eodgooch/OpenTerminal#202) must send a sent order again under
  * that id rather than preview it afresh as a second order. Null for an unknown id.
  */
 export function sentOrder(clientOrderId: string): { sentAt: string | null; brokerOrderId: string | null; status: string | null } | null {
@@ -656,10 +656,10 @@ export function unsentFreshPreview(clientOrderId: string, now: Date): BrokerOrde
 }
 
 /**
- * A Linked Portfolio's working orders as its Broker reports them (#200), including ones placed
+ * A Linked Portfolio's working orders as its Broker reports them (eodgooch/OpenTerminal#200), including ones placed
  * outside El Dorado, each with who placed it through the core (null when no one did). A
  * read, so the Trading Switch doesn't block it; it needs the Broker to be available. Given an
- * `admit` check (a Plugin asking, #203), that is asked first.
+ * `admit` check (a Plugin asking, eodgooch/OpenTerminal#203), that is asked first.
  */
 export async function listOpenOrders(
   registry: BrokerRegistry,
@@ -707,7 +707,7 @@ function auditCancel(ctx: { cause: OrderCause; portfolioId: number; link: Portfo
 }
 
 /**
- * Cancels a working order, the Broker's `brokerOrderId`, at a Linked Portfolio's Broker (#200),
+ * Cancels a working order, the Broker's `brokerOrderId`, at a Linked Portfolio's Broker (eodgooch/OpenTerminal#200),
  * after steps 1 and 2 above (the Trading Switch, the Broker available). Sent once: a cancel
  * that fails is reported, so the user can check the open orders and try again. Every outcome
  * is an `order_cancel` Audit Log Entry naming `cause`.

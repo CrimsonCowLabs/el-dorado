@@ -17,7 +17,7 @@ describe("matchPaletteCommands", () => {
     expect(matchPaletteCommands("TA")).toEqual([]);
   });
 
-  it("finds the Plugins page, and each installed Plugin's item on it, by typing the start of Plugins (#252)", () => {
+  it("finds the Plugins page, and each installed Plugin's item on it, by typing the start of Plugins (eodgooch/OpenTerminal#252)", () => {
     const plugins = [
       { id: "example", name: "@crimsoncowlabs/el-dorado-plugin-example" },
       { id: "tastytrade", name: "@crimsoncowlabs/el-dorado-plugin-tastytrade" },

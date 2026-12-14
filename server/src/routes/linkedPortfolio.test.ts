@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Broker, BrokerBalances, BrokerPosition } from "@crimsoncowlabs/el-dorado-plugin-api";
 
-// Linked Portfolios (ADR-0011, #196): linking a Broker account, Broker-sourced Positions and
+// Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): linking a Broker account, Broker-sourced Positions and
 // balances, and the lock on hand-entered Transactions. Same tmp-DB-and-dynamic-import pattern
 // as portfolio.test.ts, since db.ts opens its sqlite file at import time. The routers are
 // mounted on a real express app and called over HTTP, the way the web app calls them.
@@ -25,7 +25,7 @@ let balances: BrokerBalances = { cash: 0 };
 let failing = false;
 
 const refuse = async (): Promise<never> => {
-  throw new Error("orders aren't part of #196");
+  throw new Error("orders aren't part of eodgooch/OpenTerminal#196");
 };
 const fakeBroker: Broker = {
   name: "Fake broker",
@@ -216,7 +216,7 @@ describe("a Linked Portfolio's Positions and balances", () => {
     expect(typeof bal.body.syncedAt).toBe("string");
   });
 
-  it("carry the Broker's mark price when it reports one (#206)", async () => {
+  it("carry the Broker's mark price when it reports one (eodgooch/OpenTerminal#206)", async () => {
     const id = await link();
     positions = [
       { symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300, markPrice: 312.25 },
@@ -326,7 +326,7 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
   });
 });
 
-describe("a Linked Portfolio whose Broker's Plugin is off (#198)", () => {
+describe("a Linked Portfolio whose Broker's Plugin is off (eodgooch/OpenTerminal#198)", () => {
   it("is listed with whether its Broker is available", async () => {
     const id = await link();
     const find = async () => (await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id);
@@ -384,7 +384,7 @@ describe("a Linked Portfolio whose Broker's Plugin is off (#198)", () => {
   });
 });
 
-/** Inserts a Transaction as the fill import (#197) writes one. */
+/** Inserts a Transaction as the fill import (eodgooch/OpenTerminal#197) writes one. */
 function brokerFill(
   portfolioId: number,
   fill: { id: string; order: string; symbol: string; side: "BUY" | "SELL"; quantity: number; price: number; at: string; option?: [string, number, string]; spread?: boolean }
@@ -414,7 +414,7 @@ function brokerFill(
   );
 }
 
-describe("unlinking a Linked Portfolio (#198)", () => {
+describe("unlinking a Linked Portfolio (eodgooch/OpenTerminal#198)", () => {
   it("turns it into a manual Portfolio that keeps every Transaction, even while its Plugin is off", async () => {
     positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 99, averagePrice: 1 }];
     const id = await link();

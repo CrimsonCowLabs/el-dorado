@@ -1,6 +1,6 @@
 // @ts-check
 // tastytrade's orders as the Broker contract's shapes, and the contract's orders as tastytrade's
-// order JSON (#207). Pure mapping, no I/O.
+// order JSON (#1). Pure mapping, no I/O.
 //
 // Facts relied on (docs/research/tastytrade-api.md, "Orders"):
 // - An order is `order-type` (Market, Limit, Stop, Stop Limit), `time-in-force` (Day, GTC; one

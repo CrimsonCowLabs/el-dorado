@@ -7,7 +7,7 @@ import type { NormalizedCongressTrade as SenateTrade } from "./providers/senatee
 
 // backfillCongressTrades/dailyCongressTradesSync drive houseClerk.ts's houseTrades(),
 // senateefd.ts's fetchSenatePtrTradesSince()/fetchRecentSenatePtrTrades(), and (for the
-// daily sync only, #131) bargo.ts's fetchBargoTrades() -- all mocked here so this
+// daily sync only, eodgooch/OpenTerminal#131) bargo.ts's fetchBargoTrades() -- all mocked here so this
 // file's tests exercise just congressTradesIngest.ts's own year/cutoff-date/fallback
 // logic and persistence, not real network scanning (which houseClerk.test.ts /
 // senateefd.test.ts / bargo.test.ts already cover on their own).
@@ -23,7 +23,7 @@ vi.mock("./providers/bargo.js", async () => {
   const actual = await vi.importActual<typeof import("./providers/bargo.js")>("./providers/bargo.js");
   return { ...actual, fetchBargoTrades: vi.fn() };
 });
-// bargo.ts's fetchBargoTrades is House's fallback tier (#132) -- mocked here for the
+// bargo.ts's fetchBargoTrades is House's fallback tier (eodgooch/OpenTerminal#132) -- mocked here for the
 // same reason as houseClerk.js/senateefd.js above: this file exercises the fallback
 // wiring/decision logic, not bargo.ts's own HTTP/mapping behavior (bargo.test.ts covers
 // that directly).
@@ -174,7 +174,7 @@ describe("ingestCongressTrades", () => {
     expect(allRows()).toHaveLength(2);
   });
 
-  // #131 code review finding: Bargo's sourceUrl (filing_portal) is "always the same
+  // eodgooch/OpenTerminal#131 code review finding: Bargo's sourceUrl (filing_portal) is "always the same
   // generic chamber-level URL ... never a per-filing link" (bargo.ts's mapBargoTrade
   // comment) -- every trade in a Bargo batch shares one sourceUrl, unlike House/Senate's
   // own per-filing sourceUrl. dailyCongressTradesSync re-fetches Bargo's sliding "most
@@ -293,7 +293,7 @@ describe("backfillCongressTrades", () => {
     expect(allRows()).toHaveLength(2); // one House row + one Senate row, not duplicated
   });
 
-  // ADR-0007 / #131: Bargo's free tier can't serve anything past its ~3-month ceiling,
+  // ADR-0007 / eodgooch/OpenTerminal#131: Bargo's free tier can't serve anything past its ~3-month ceiling,
   // so it has no role in the historical backfill window at all -- it must never even be
   // attempted here, unlike dailyCongressTradesSync below.
   it("never calls Bargo for the historical backfill window's Senate fetch", async () => {
@@ -312,13 +312,13 @@ describe("backfillCongressTrades", () => {
   });
 });
 
-// #131 / ADR-0007: the daily sync's Senate fetch tries Bargo first (comfortably inside
+// eodgooch/OpenTerminal#131 / ADR-0007: the daily sync's Senate fetch tries Bargo first (comfortably inside
 // its ~3-month free-tier ceiling, since the daily job only ever needs "what's new since
 // yesterday"), falling back to the direct senateefd.ts scraper's own "most recent
 // filings" cursor (fetchRecentSenatePtrTrades) on failure or rate-limit -- never
 // fetchSenatePtrTradesSince's backfill-window pager, which stays exclusive to
 // backfillCongressTrades above. House is unchanged (still houseClerk.ts only; House's
-// own Bargo fallback tier is #132, not this ticket).
+// own Bargo fallback tier is eodgooch/OpenTerminal#132, not this ticket).
 describe("dailyCongressTradesSync", () => {
   afterEach(() => {
     vi.clearAllMocks();

@@ -16,7 +16,7 @@ export default function Sidebar() {
         Add widget
       </div>
       {/* Registration order is the menu order (built-ins first, see builtinWidgets; then plugins).
-          A switched-off Plugin's widgets aren't offered (ADR-0010, #176). */}
+          A switched-off Plugin's widgets aren't offered (ADR-0010, eodgooch/OpenTerminal#176). */}
       {offeredWidgets(listWidgets(), disabledPlugins).map((def) => (
         <button
           key={def.type}

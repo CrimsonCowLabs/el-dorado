@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { createDeviceCodeSignIn } from "../llm/openaiCodexAuth.js";
 
-// The Provider Sign-in API (ADR-0014, #237) over real HTTP, with OpenAI's endpoints mocked.
+// The Provider Sign-in API (ADR-0014, eodgooch/OpenTerminal#237) over real HTTP, with OpenAI's endpoints mocked.
 // auth.ts resolves the API key at import time (and db.ts opens DATA_DIR), so both are set
 // before the route is dynamically imported.
 

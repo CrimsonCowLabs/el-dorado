@@ -34,7 +34,7 @@ export function applyLiveTick(candle: Candle, price: number): Candle {
  * only ones with a real "currently forming" bucket), and only when there's a
  * baseline candle and a usable price to merge in.
  *
- * And only in `core`, both now and for the last candle (#216): quotes carry
+ * And only in `core`, both now and for the last candle (eodgooch/OpenTerminal#216): quotes carry
  * only the regular-market price, so merging one into an extended-hours bar
  * would draw the wrong price and look LIVE. This lifts once quotes carry
  * extended-hours prices.

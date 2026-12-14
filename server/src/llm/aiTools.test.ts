@@ -12,8 +12,8 @@ import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionCha
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 
 describe("aiToolRegistry (built-ins)", () => {
-  // Pins the exact list and order the chat route sent before the registry existed (#144):
-  // each chat request's `tools` must stay exactly what it was, with propose_order (#202) after them.
+  // Pins the exact list and order the chat route sent before the registry existed (eodgooch/OpenTerminal#144):
+  // each chat request's `tools` must stay exactly what it was, with propose_order (eodgooch/OpenTerminal#202) after them.
   it("offers every built-in tool definition, in the pre-registry order", () => {
     expect(aiToolRegistry.definitions()).toEqual([
       NEWS_SEARCH_TOOL,

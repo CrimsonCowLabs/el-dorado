@@ -55,7 +55,7 @@ describe("groupTransactions", () => {
   });
 });
 
-describe("showsBrokerUnavailable (#198)", () => {
+describe("showsBrokerUnavailable (eodgooch/OpenTerminal#198)", () => {
   it("is true while the Broker's Plugin is off, or its last read didn't reach it", () => {
     expect(showsBrokerUnavailable(link, { reachable: true })).toBe(false);
     expect(showsBrokerUnavailable(link, undefined)).toBe(false);
@@ -64,7 +64,7 @@ describe("showsBrokerUnavailable (#198)", () => {
   });
 });
 
-describe("unlinkConfirmation (#198)", () => {
+describe("unlinkConfirmation (eodgooch/OpenTerminal#198)", () => {
   it("says the Portfolio keeps its Transactions and stops following its Broker", () => {
     const text = unlinkConfirmation("Paper broker Paper margin");
     expect(text).toContain("Paper broker Paper margin");

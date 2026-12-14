@@ -1,4 +1,4 @@
-// Which commit the web UI and the API were built from (#164), so a stale image (restarted
+// Which commit the web UI and the API were built from (eodgooch/OpenTerminal#164), so a stale image (restarted
 // but not rebuilt) is obvious. The web side's values are inlined by Next at build time from
 // NEXT_PUBLIC_BUILD_SHA/NEXT_PUBLIC_BUILD_TIME, which web/Dockerfile sets; the API's come
 // from GET /api/version. Without them (`npm run dev`) the SHA is "dev".

@@ -8,7 +8,7 @@ import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 
 // A plugin tool goes through the same chat loop as a built-in, so its Tool Calls are
-// recorded in the Audit Log exactly like any other (#145 acceptance). Uses the real shared
+// recorded in the Audit Log exactly like any other (eodgooch/OpenTerminal#145 acceptance). Uses the real shared
 // aiToolRegistry and AI route, with a throwaway DATA_DIR like the other route tests.
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];

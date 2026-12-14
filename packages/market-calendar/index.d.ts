@@ -48,7 +48,7 @@ export declare function marketSession(now: Date): MarketSession;
 export declare function tradingDayOf(instant: Date): string | null;
 
 /**
- * Where one option class is at an instant (#211): `gth` (Cboe C1's 07:30–09:25 session),
+ * Where one option class is at an instant (eodgooch/OpenTerminal#211): `gth` (Cboe C1's 07:30–09:25 session),
  * `rth` (the regular session), `curb` (Cboe C1's 16:00–16:15 session) or `closed`.
  */
 export type OptionsPhase = "gth" | "rth" | "curb" | "closed";

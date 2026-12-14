@@ -165,7 +165,7 @@ describe("Markers", () => {
   });
 });
 
-// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (#176).
+// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (eodgooch/OpenTerminal#176).
 describe("plugin enabled Setting (plugin.<id>.enabled)", () => {
   it("follows the plugins config default when nothing is stored", () => {
     expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
@@ -208,7 +208,7 @@ describe("plugin enabled Setting (plugin.<id>.enabled)", () => {
     expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
   });
 
-  it("names a Plugin Setting's store key and env var the way Plugin Settings will (#177)", () => {
+  it("names a Plugin Setting's store key and env var the way Plugin Settings will (eodgooch/OpenTerminal#177)", () => {
     expect(pluginSettingName("my-plugin", "enabled")).toBe("plugin.my-plugin.enabled");
     expect(pluginSettingEnvVar("my-plugin", "apiRegion")).toBe("ELDORADO_PLUGIN_MY_PLUGIN_APIREGION");
   });

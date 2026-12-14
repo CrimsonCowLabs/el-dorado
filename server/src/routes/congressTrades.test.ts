@@ -34,7 +34,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
 });
 
-// Issue #113's GET /api/congress-trades needs to turn arbitrary (and possibly
+// Issue eodgooch/OpenTerminal#113's GET /api/congress-trades needs to turn arbitrary (and possibly
 // malicious/malformed) query-string values into a safe, narrow filter shape
 // before any SQL gets built from it. These tests cover that parsing seam in
 // isolation, independent of the DB/route wiring (see the "GET /congress-trades
@@ -221,7 +221,7 @@ describe("GET /congress-trades (route)", () => {
     expect(body[0].memberName).toBe("John Doe");
   });
 
-  // Issue #114's symbol-scoped mode: only a row with a resolved ticker
+  // Issue eodgooch/OpenTerminal#114's symbol-scoped mode: only a row with a resolved ticker
   // matching the active symbol should show up. The seeded batch above
   // (house-1/AAPL, senate-1/MSFT, house-2/null-ticker) already mirrors the
   // "mixed batch including a null-ticker row" the issue asks for -- this

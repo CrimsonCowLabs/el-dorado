@@ -54,7 +54,7 @@ describe("buildPluginsUpdate", () => {
   });
 });
 
-describe("buildPluginsUpdate with Plugin Settings (#177)", () => {
+describe("buildPluginsUpdate with Plugin Settings (eodgooch/OpenTerminal#177)", () => {
   it("sends nothing for fields left alone or set back to what's saved", () => {
     expect(buildPluginsUpdate([withFields()], {}, { a: { name: "anon", topic: "any", loud: false, token: "" } })).toEqual({});
   });
@@ -123,7 +123,7 @@ describe("disabledPluginIds", () => {
   });
 });
 
-describe("a paid plugin's status (#180)", () => {
+describe("a paid plugin's status (eodgooch/OpenTerminal#180)", () => {
   it("is checked at /api/settings/plugins/<id>/check", () => {
     expect(pluginCheckPath("example")).toBe("/api/settings/plugins/example/check");
   });
@@ -140,7 +140,7 @@ describe("a paid plugin's status (#180)", () => {
   });
 });
 
-describe("a trading plugin's Trade Grant (#203)", () => {
+describe("a trading plugin's Trade Grant (eodgooch/OpenTerminal#203)", () => {
   const bot = (tradeGrant: boolean, enabled = true): PluginView => ({ ...plugin("bot", enabled), tradeGrant });
 
   it("shows the draft's choice, else what the server says", () => {

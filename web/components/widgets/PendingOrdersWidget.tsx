@@ -38,7 +38,7 @@ import { MultiLegFields, PreviewWarnings, previewOutdated, SingleLegFields } fro
 type AnyOrder = PendingOrderOrder | TicketOrder;
 
 /**
- * One Pending Order up for review (ADR-0011, #202): edited in the order ticket's fields, then
+ * One Pending Order up for review (ADR-0011, eodgooch/OpenTerminal#202): edited in the order ticket's fields, then
  * previewed, then confirmed or rejected. CONFIRM is enabled only for the exact order last
  * previewed while that Order Preview is fresh, and, when it has warnings, once the person has
  * ticked that they read them (#26); the server previews it again and places it through the core
@@ -199,7 +199,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
 }
 
 /**
- * The Pending Orders widget (ADR-0011, #202): orders the AI assistant proposed for a Linked
+ * The Pending Orders widget (ADR-0011, eodgooch/OpenTerminal#202): orders the AI assistant proposed for a Linked
  * Portfolio, each held until the user confirms or rejects it. Separate from Pending Actions,
  * which are AI-proposed ledger writes: a Pending Order goes to a Broker, and never writes the
  * ledger itself.

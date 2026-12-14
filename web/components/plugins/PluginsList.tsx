@@ -19,7 +19,7 @@ type Props = {
   onSwitch: (plugin: PluginView, on: boolean) => void;
   /** The id of the Plugin whose switch is being saved, if any. */
   switching?: string | null;
-  /** Called on a click on an item's link; it may prevent the navigation (unsaved edits, #252). */
+  /** Called on a click on an item's link; it may prevent the navigation (unsaved edits, eodgooch/OpenTerminal#252). */
   onNavigate: (e: MouseEvent<HTMLAnchorElement>, itemId: string) => void;
 };
 
@@ -44,7 +44,7 @@ export function StatusDot({ plugin }: { plugin: PluginView }) {
 }
 
 /**
- * The Plugins page's list (#252): a General group (the License Key, shown under its rule, and
+ * The Plugins page's list (eodgooch/OpenTerminal#252): a General group (the License Key, shown under its rule, and
  * the Market Data Sources), then a Plugins group in `plugins` config order, each Plugin with its
  * name, its on/off switch (which applies at once) and a status dot.
  */

@@ -284,7 +284,7 @@ describe("groqProvider", () => {
     ).rejects.toSatisfy((err: unknown) => !groqProvider.isAuthError(err));
   });
 
-  it("isRateLimitError is true for a 429 GroqHttpError, false for other statuses and non-Groq errors (#85)", async () => {
+  it("isRateLimitError is true for a 429 GroqHttpError, false for other statuses and non-Groq errors (eodgooch/OpenTerminal#85)", async () => {
     mockFetchOnce(429, "rate limited");
     await expect(
       groqProvider.chat({ system: "sys", messages: [{ role: "user", content: "hi" }] })

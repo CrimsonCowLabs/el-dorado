@@ -1,4 +1,4 @@
-// Signing in to the `openai-codex` LLM Provider with a ChatGPT device code (ADR-0014, #237).
+// Signing in to the `openai-codex` LLM Provider with a ChatGPT device code (ADR-0014, eodgooch/OpenTerminal#237).
 //
 //   1. POST auth.openai.com/api/accounts/deviceauth/usercode  {client_id}
 //        -> {device_auth_id, user_code, interval}; a 404 means device-code login isn't enabled
@@ -12,9 +12,9 @@
 // All of it runs on the server, so it works when El Dorado runs on another machine: the
 // browser only ever sees the user code, the link, the time left and the state (DeviceCodeView).
 //
-// Keeping it alive (#239): renewCodexSignIn() refreshes the access token shortly before its
+// Keeping it alive (eodgooch/OpenTerminal#239): renewCodexSignIn() refreshes the access token shortly before its
 // JWT `exp`, with a JSON `{grant_type: "refresh_token", client_id, refresh_token}` to
-// …/oauth/token (the shape the spike, #236, saw work). Refresh tokens rotate, so renewals run
+// …/oauth/token (the shape the spike, eodgooch/OpenTerminal#236, saw work). Refresh tokens rotate, so renewals run
 // one at a time and re-read the stored sign-in first: two chats at once never spend the same
 // refresh token. A refresh the server refuses for good marks the sign-in expired; a network
 // failure, a 5xx or any other answer leaves it as it was.
@@ -266,7 +266,7 @@ export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> 
 }
 
 /** Whether an error answer says device-code login is turned off for the account. Its exact
- * shape hasn't been seen (the spike's account had it on, #236), so this reads the error code
+ * shape hasn't been seen (the spike's account had it on, eodgooch/OpenTerminal#236), so this reads the error code
  * and message loosely, and never echoes them. */
 function mentionsDeviceCodeNotEnabled(body: any): boolean {
   const error = body?.error;
@@ -280,7 +280,7 @@ async function readJson(res: Response): Promise<any> {
   return res.json().catch(() => undefined);
 }
 
-// --- Keeping the sign-in alive (#239) ---
+// --- Keeping the sign-in alive (eodgooch/OpenTerminal#239) ---
 
 /** How long before the access token's `exp` a chat renews it. */
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;

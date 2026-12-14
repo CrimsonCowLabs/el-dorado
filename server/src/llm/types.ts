@@ -1,7 +1,7 @@
 /**
  * One piece of a ChatMessage's content. `text` is ordinary prose; `image` is an
- * inline screenshot pasted/dropped into the AI Assistant's chat input (#29), carried
- * as raw base64 bytes; `image-ref` (#30) is a *persisted* image, referenced by the id
+ * inline screenshot pasted/dropped into the AI Assistant's chat input (eodgooch/OpenTerminal#29), carried
+ * as raw base64 bytes; `image-ref` (eodgooch/OpenTerminal#30) is a *persisted* image, referenced by the id
  * `imageStore.ts`'s saveImage returned when it was written to disk under DATA_DIR.
  *
  * `image`'s `data` is request-only -- an incoming chat request is the only place this
@@ -138,7 +138,7 @@ export function validateChatMessages(messages: ChatMessage[]): string | null {
  */
 export interface ToolParameterSchema {
   type: "object";
-  /** `items` is the JSON schema of an `array` parameter's elements (propose_order's Legs, #202). */
+  /** `items` is the JSON schema of an `array` parameter's elements (propose_order's Legs, eodgooch/OpenTerminal#202). */
   properties: Record<string, { type: string; description?: string; enum?: string[]; items?: Record<string, unknown> }>;
   required?: string[];
   // Index signature so this satisfies Anthropic SDK's `input_schema` type (itself a loose
@@ -170,7 +170,7 @@ export interface LlmChatRequest {
   /**
    * Overrides the provider's normal model resolution (its own `LLM_MODEL` env lookup)
    * for this call only. Used by routes/ai.ts to route an image-bearing turn to
-   * `OLLAMA_VISION_MODEL` instead of the regular model under `ollama-cloud` (#29) --
+   * `OLLAMA_VISION_MODEL` instead of the regular model under `ollama-cloud` (eodgooch/OpenTerminal#29) --
    * most calls omit this and get the provider's own default.
    */
   model?: string;
@@ -182,7 +182,7 @@ export interface LlmChatResponse {
   refused: boolean;
   /** Present (and non-empty) when the model asked to invoke one or more tools instead of answering directly. */
   toolCalls?: ToolCall[];
-  /** Call metadata for the Audit Log Entry (#23). Omitted when the provider's response didn't carry usable token counts. */
+  /** Call metadata for the Audit Log Entry (eodgooch/OpenTerminal#23). Omitted when the provider's response didn't carry usable token counts. */
   usage?: { inputTokens: number; outputTokens: number };
 }
 
@@ -219,11 +219,11 @@ export interface LlmProvider {
   isAuthError(err: unknown): boolean;
   /**
    * Whether an error thrown by chat() means this provider rate-limited the request (HTTP
-   * 429 or equivalent) — decides whether llm/index.ts's chatWithFallback (#85) retries the
+   * 429 or equivalent) — decides whether llm/index.ts's chatWithFallback (eodgooch/OpenTerminal#85) retries the
    * same request against FALLBACK_LLM_PROVIDER instead of failing outright. Checked against
    * the provider's own typed error shape, not by guessing from error message text, same as
    * isAuthError above. Optional, mirroring resolveVisionModel below: only groq and
-   * openai-codex (its ChatGPT plan's usage limit, #241) implement this today, each on its
+   * openai-codex (its ChatGPT plan's usage limit, eodgooch/OpenTerminal#241) implement this today, each on its
    * own typed HTTP error; anthropic, ollama, and ollama-cloud don't
    * need to, and omitting it here means an error from one of them is never treated as a
    * rate limit, so FALLBACK_LLM_PROVIDER has no effect when one of them is active.
@@ -237,7 +237,7 @@ export interface LlmProvider {
    * handles images, so there's nothing to resolve and no override is ever needed.
    * Every Ollama-family provider defines this (prefers `OLLAMA_VISION_MODEL`, falling
    * back to the regular `LLM_MODEL`); a future provider whose regular model can't see
-   * images at all (e.g. Groq, #82) would return `{ unsupported: true, reason }` here
+   * images at all (e.g. Groq, eodgooch/OpenTerminal#82) would return `{ unsupported: true, reason }` here
    * instead of falling back to a model that can't read the image.
    */
   resolveVisionModel?(): VisionModelResolution;

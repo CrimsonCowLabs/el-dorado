@@ -14,7 +14,7 @@ import {
 import type { PluginView } from "./pluginSettings";
 import { LICENSE_KEY_SETTING, type SettingView } from "./settingsForm";
 
-// The Plugins page (#252): which item a URL opens, what its list shows, and the requests its
+// The Plugins page (eodgooch/OpenTerminal#252): which item a URL opens, what its list shows, and the requests its
 // switches send, kept free of React like pluginSettings.ts.
 
 const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): PluginView => ({

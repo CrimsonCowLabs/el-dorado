@@ -1,5 +1,5 @@
 // @ts-check
-// The tastytrade plugin's connection check (Plugin API 1.2.0 registerConnectionCheck, #204):
+// The tastytrade plugin's connection check (Plugin API 1.2.0 registerConnectionCheck, eodgooch/OpenTerminal#204):
 // what the Plugins page shows under the plugin, and what its Check button runs.
 //
 // For each environment with credentials set, it clears the token lock (#20), mints an access

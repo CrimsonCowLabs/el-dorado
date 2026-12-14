@@ -301,7 +301,7 @@ describe("POST /api/ai/chat", () => {
       expect(jsonArg.toolCalls).toHaveLength(5);
     });
 
-    it("tells the model on the forced final round that no more tools are available and it must answer now (#70)", async () => {
+    it("tells the model on the forced final round that no more tools are available and it must answer now (eodgooch/OpenTerminal#70)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const toolUseResponse = {
         stop_reason: "tool_use",
@@ -330,14 +330,14 @@ describe("POST /api/ai/chat", () => {
       expect(lastBody.system).toMatch(/final answer/i);
     });
 
-    it("replaces a leaked 'Requested tool call(s):' bookkeeping string with an honest fallback, never passing it to the client (#70)", async () => {
+    it("replaces a leaked 'Requested tool call(s):' bookkeeping string with an honest fallback, never passing it to the client (eodgooch/OpenTerminal#70)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const toolUseResponse = {
         stop_reason: "tool_use",
         content: [{ type: "tool_use", id: "call_1", name: "search_news", input: { symbol: "AAPL" } }],
       };
       // The final forced round still echoes the internal bookkeeping shape as if it were
-      // a real answer -- the exact failure mode #70 is about.
+      // a real answer -- the exact failure mode eodgooch/OpenTerminal#70 is about.
       const leakedBookkeepingResponse = {
         stop_reason: "end_turn",
         content: [
@@ -364,7 +364,7 @@ describe("POST /api/ai/chat", () => {
       await handler(req, res, () => {});
 
       // Confirms this reached the forced tools-omitted final round, matching the real
-      // round-cap-plus-leaked-bookkeeping scenario from #70, not just any early exit.
+      // round-cap-plus-leaked-bookkeeping scenario from eodgooch/OpenTerminal#70, not just any early exit.
       const providerCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.anthropic.com"));
       expect(providerCalls).toHaveLength(6);
       const lastBody = JSON.parse(providerCalls.at(-1)![1].body);
@@ -384,7 +384,7 @@ describe("POST /api/ai/chat", () => {
       expect(detail.userFacingFallback).toBe(jsonArg.text);
     });
 
-    it("does not misdetect prose that merely mentions the bookkeeping phrase as a leak (#70)", async () => {
+    it("does not misdetect prose that merely mentions the bookkeeping phrase as a leak (eodgooch/OpenTerminal#70)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       // Legitimate prose that names the internal phrase without reproducing the actual
       // call-array JSON shape right after it -- must pass through untouched.
@@ -409,7 +409,7 @@ describe("POST /api/ai/chat", () => {
       expect(res.json).toHaveBeenCalledWith({ text: genuineAnswer.content[0].text });
     });
 
-    it("falls back to an honest message instead of returning silent empty text as the final answer (#70)", async () => {
+    it("falls back to an honest message instead of returning silent empty text as the final answer (eodgooch/OpenTerminal#70)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const fetchMock = mockAgenticFetch([
         { stop_reason: "end_turn", content: [] }, // no text, no tool_use: a silent non-answer
@@ -425,11 +425,11 @@ describe("POST /api/ai/chat", () => {
       expect(jsonArg.text).toBeTruthy();
       expect(jsonArg.text).not.toBe("");
       // No tool was ever attempted this turn, so the fallback must not blame a "lookup" or
-      // rate limit -- that would be a misleading explanation for a plain empty answer (#70).
+      // rate limit -- that would be a misleading explanation for a plain empty answer (eodgooch/OpenTerminal#70).
       expect(jsonArg.text).not.toMatch(/lookup|rate limit/i);
     });
 
-    it("blames the lookup, not a generic non-answer, when empty text follows an attempted tool call (#70)", async () => {
+    it("blames the lookup, not a generic non-answer, when empty text follows an attempted tool call (eodgooch/OpenTerminal#70)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const fetchMock = mockAgenticFetch([
         {
@@ -464,7 +464,7 @@ describe("POST /api/ai/chat", () => {
       expect(res.json).toHaveBeenCalledWith({ text: "hi there" });
     });
 
-    it("chains get_quote with search_news in the same round to answer one research question (#20)", async () => {
+    it("chains get_quote with search_news in the same round to answer one research question (eodgooch/OpenTerminal#20)", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const fetchMock = mockAgenticFetch([
         {
@@ -556,7 +556,7 @@ describe("POST /api/ai/chat", () => {
     });
   });
 
-  describe("image input (#29)", () => {
+  describe("image input (eodgooch/OpenTerminal#29)", () => {
     const IMAGE_PART = { type: "image", mimeType: "image/png", data: "aGVsbG8=" };
 
     it("400s a request with an unsupported image mime type, before touching any provider", async () => {
@@ -704,7 +704,7 @@ describe("POST /api/ai/chat", () => {
     });
   });
 
-  describe("LLM provider fallback (#85)", () => {
+  describe("LLM provider fallback (eodgooch/OpenTerminal#85)", () => {
     // Routes a groq (primary) call to a 429, and any ollama (fallback, self-hosted at
     // OLLAMA_BASE_URL=http://localhost:11434) call per `ollamaResponses` (one JSON body per
     // round-trip, last one repeating); anything else (news RSS, etc.) gets a generic body.
@@ -896,10 +896,10 @@ describe("POST /api/ai/chat", () => {
   });
 });
 
-// The openai-codex LLM Provider's chat on the Codex backend (#238), end to end through the
+// The openai-codex LLM Provider's chat on the Codex backend (eodgooch/OpenTerminal#238), end to end through the
 // route: its Provider Sign-in lives in a Settings store, and the backend answers with a
 // Responses API event stream.
-describe("POST /api/ai/chat under openai-codex (#238)", () => {
+describe("POST /api/ai/chat under openai-codex (eodgooch/OpenTerminal#238)", () => {
   const ORIGINAL_ENV = { ...process.env };
   let sqlite: Database.Database;
 
@@ -1047,7 +1047,7 @@ describe("POST /api/ai/chat under openai-codex (#238)", () => {
     expect((res.json as any).mock.calls[0][0].error).toMatch(/Something broke/);
   });
 
-  it("sends the newest image natively on LLM_MODEL, and older images as their text placeholders (#240)", async () => {
+  it("sends the newest image natively on LLM_MODEL, and older images as their text placeholders (eodgooch/OpenTerminal#240)", async () => {
     signIn();
     process.env.LLM_MODEL = "gpt-6-luna";
     const fetchMock = mockCodexFetch([{ body: answer("A green square.", [30, 5]) }]);

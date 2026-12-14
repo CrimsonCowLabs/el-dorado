@@ -1,5 +1,5 @@
 // @ts-check
-// tastytrade's API quote token (GET /api-quote-tokens, #204): what opens a DXLink session.
+// tastytrade's API quote token (GET /api-quote-tokens, eodgooch/OpenTerminal#204): what opens a DXLink session.
 // It lasts 24 hours. Its `dxlink-url` and `level` are the only signal the API gives about the
 // feed: the sandbox was observed handing out level "demo" with a URL ending in /delayed, while
 // the docs' production example is level "api" at /realtime (docs/research/tastytrade-api.md).

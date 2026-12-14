@@ -1,5 +1,5 @@
 // @ts-check
-// The example plugin's demo Market Data Source (Plugin API 1.2.0, ADR-0011, #193, #194). It
+// The example plugin's demo Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194). It
 // serves quotes, Price Bars and option chains for one made-up symbol only, so switching the
 // example plugin on never puts a fake price on a real ticker: every other symbol is left out
 // of its answer and the core's built-in sources (Yahoo, Nasdaq, Finnhub, ...) serve it as

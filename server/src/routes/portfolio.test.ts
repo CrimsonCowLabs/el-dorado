@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import type { NasdaqChain, NasdaqOptionRow } from "../providers/nasdaq.js";
 
-// GET /:id/positions/evaluate-credit-spread (issue #92) calls into
+// GET /:id/positions/evaluate-credit-spread (issue eodgooch/OpenTerminal#92) calls into
 // routes/market.js's getOptionChain for live option data -- mocked here so
 // these route-level tests never make a real network/provider call, matching
 // market.test.ts's own vi.mock("./portfolio.js", ...) pattern for
@@ -491,12 +491,12 @@ describe("POST /:id/credit-spreads", () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
-  it("folds a spread's two legs into one CREDIT_SPREAD entry, unlike the same two transactions posted independently (issue #52)", async () => {
-    // Was originally written for #51 to guard the scope boundary the other
-    // way: before #52, GET /:id/positions didn't consult spread_id at all,
+  it("folds a spread's two legs into one CREDIT_SPREAD entry, unlike the same two transactions posted independently (issue eodgooch/OpenTerminal#52)", async () => {
+    // Was originally written for eodgooch/OpenTerminal#51 to guard the scope boundary the other
+    // way: before eodgooch/OpenTerminal#52, GET /:id/positions didn't consult spread_id at all,
     // so posting via /credit-spreads resolved to the same two independent
     // OPTION positions as posting the same SELL leg and BUY leg
-    // independently via /transactions. #52's job (per the issue) is exactly
+    // independently via /transactions. eodgooch/OpenTerminal#52's job (per the issue) is exactly
     // to change that: now the two paths diverge -- the unlinked legs still
     // fold to two independent OPTION positions (non-regression), while the
     // spread_id-linked legs fold to one CREDIT_SPREAD entry.
@@ -557,7 +557,7 @@ describe("POST /:id/credit-spreads", () => {
     const spreadPositions = positions.filter((p) => p.symbol === "SPREADCHK");
 
     // Non-regression: the unlinked (no spread_id) composite-key fold is
-    // byte-identical to before #52. It folds exactly as it did pre-#52: a
+    // byte-identical to before eodgooch/OpenTerminal#52. It folds exactly as it did pre-eodgooch/OpenTerminal#52: a
     // SELL with no prior BUY on that strike is a no-op (qty/realizedPnl both
     // stay 0, see the composite-key loop above), so only the BUY leg
     // (strike 460) survives the qty>0||realizedPnl!==0 filter -- this is
@@ -577,7 +577,7 @@ describe("POST /:id/credit-spreads", () => {
   });
 });
 
-describe("GET /:id/positions aggregates credit spreads (issue #52)", () => {
+describe("GET /:id/positions aggregates credit spreads (issue eodgooch/OpenTerminal#52)", () => {
   function validSpreadBody(overrides: Record<string, unknown> = {}) {
     return {
       symbol: "aggspy",
@@ -687,7 +687,7 @@ describe("GET /:id/positions aggregates credit spreads (issue #52)", () => {
   });
 });
 
-describe("heldCreditSpreadPairs (issue #90: skip-set for the bulk universe scan)", () => {
+describe("heldCreditSpreadPairs (issue eodgooch/OpenTerminal#90: skip-set for the bulk universe scan)", () => {
   function spreadBody(overrides: Record<string, unknown> = {}) {
     return {
       symbol: "held",
@@ -823,7 +823,7 @@ describe("heldCreditSpreadPairs (issue #90: skip-set for the bulk universe scan)
   });
 });
 
-describe("GET /:id/positions/evaluate-credit-spread (issue #92)", () => {
+describe("GET /:id/positions/evaluate-credit-spread (issue eodgooch/OpenTerminal#92)", () => {
   function optionRow(overrides: Partial<NasdaqOptionRow> = {}): NasdaqOptionRow {
     return {
       strike: 0,

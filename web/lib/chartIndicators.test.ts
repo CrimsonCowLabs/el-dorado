@@ -3,7 +3,7 @@ import type { Candle } from "./api";
 import { INDICATORS, windowIndicators } from "./chartIndicators";
 import { bollinger, ema, macd, rsi, sma, vwap } from "./indicators";
 
-// #224: the chart computes its indicators over the warmup bars and the window
+// eodgooch/OpenTerminal#224: the chart computes its indicators over the warmup bars and the window
 // together, then draws only the window.
 
 const DAY = 86_400;

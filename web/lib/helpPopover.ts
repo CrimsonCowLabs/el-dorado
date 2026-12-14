@@ -1,4 +1,4 @@
-// The ⓘ help popover beside a field on the Plugins page (#253), kept free of React so its
+// The ⓘ help popover beside a field on the Plugins page (eodgooch/OpenTerminal#253), kept free of React so its
 // opening and closing can be tested without a DOM. A click on the ⓘ, or Enter/Space with it
 // focused, opens or closes it; Escape, a click elsewhere or focus moving elsewhere closes it.
 // Hover never opens it.

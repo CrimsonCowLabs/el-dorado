@@ -246,7 +246,7 @@ export type NasdaqOptionRow = {
   // Market Data Source may supply it (and the other greeks below), and a
   // supplied delta is kept.
   delta: number | null;
-  // Optional greeks, only from a plugin's Market Data Source (ADR-0011, #194).
+  // Optional greeks, only from a plugin's Market Data Source (ADR-0011, eodgooch/OpenTerminal#194).
   gamma?: number | null;
   theta?: number | null;
   vega?: number | null;

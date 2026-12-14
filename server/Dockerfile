@@ -1,4 +1,4 @@
-# The plugin set (#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
+# The plugin set (eodgooch/OpenTerminal#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
 # (the default) installs every first-party plugin in plugins/, switched off, from
 # eldorado.batteries.json; PLUGIN_SET=none (the stock image) installs none. Either
 # stage leaves an overlay in /out that the stages below copy onto /: the config at
@@ -18,7 +18,7 @@ RUN node /scripts/install-plugin-set.mjs /out/eldorado.config.json /plugins /out
 
 FROM plugins-${PLUGIN_SET} AS plugin-set
 
-# Which commit this image is built from (#164): {"sha","builtAt"} from the repo's .git,
+# Which commit this image is built from (eodgooch/OpenTerminal#164): {"sha","builtAt"} from the repo's .git,
 # or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
 # The bind mount re-runs this step whenever the checkout changes, and copies nothing.
 FROM node:22-slim AS build-info
@@ -30,9 +30,9 @@ FROM node:22-slim AS build
 WORKDIR /app
 COPY package.json ./
 COPY server/package.json server/
-# The Plugin API package (ADR-0008, #145), a file: dependency of server/package.json.
+# The Plugin API package (ADR-0008, eodgooch/OpenTerminal#145), a file: dependency of server/package.json.
 COPY packages/plugin-api packages/plugin-api
-# The market calendar package (ADR-0012, #208), another file: dependency.
+# The market calendar package (ADR-0012, eodgooch/OpenTerminal#208), another file: dependency.
 COPY packages/market-calendar packages/market-calendar
 RUN npm install --workspace server --include-workspace-root=false || npm install --prefix server
 COPY server/tsconfig.json server/

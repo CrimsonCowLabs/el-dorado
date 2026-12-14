@@ -1,10 +1,10 @@
 // The single place that turns a message list carrying raw image bytes into one safe to
-// write to the Audit Log (#30): every `image` part gets persisted to disk (imageStore.ts
+// write to the Audit Log (eodgooch/OpenTerminal#30): every `image` part gets persisted to disk (imageStore.ts
 // -- content-addressed, so re-persisting the same bytes across e.g. the chat-turn Audit
 // Log write and a capped-history rehydration is a no-op) and replaced with an
 // `image-ref`, which carries only the resulting id + mimeType. Raw base64 `data` must
 // never reach writeAuditLog's `detail` blob -- this is the one function routes/ai.ts
-// calls to guarantee that, mirroring #29's own "images never land in the Audit Log"
+// calls to guarantee that, mirroring eodgooch/OpenTerminal#29's own "images never land in the Audit Log"
 // contract but satisfying it by reference instead of by blanket redaction.
 import { saveImage } from "../imageStore.js";
 import type { ChatMessage, ChatMessagePart } from "./types.js";

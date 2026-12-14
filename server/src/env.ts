@@ -1,7 +1,7 @@
 // Helpers for env-only variables (ADR-0010's third tier: not Settings, never in the UI), so
 // an empty value means unset: the same rule Settings (config.ts), the .env loader and
 // compose's `${KEY:-}` follow. Without it, an empty `API_PORT=` became port 0 and an empty
-// contact string an empty User-Agent (#190). Reads that already treat "" as unset (the
+// contact string an empty User-Agent (eodgooch/OpenTerminal#190). Reads that already treat "" as unset (the
 // `Number(...) || default` fetch knobs, truthiness checks on API_KEY) are left as they are.
 
 type Env = NodeJS.ProcessEnv;

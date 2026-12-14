@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openSettingsStore } from "./config.js";
 
-// Proves db.ts's migration (#85) for a pre-existing audit_log table whose event_type CHECK
+// Proves db.ts's migration (eodgooch/OpenTerminal#85) for a pre-existing audit_log table whose event_type CHECK
 // constraint predates the "fallback" event type -- see the migration block in db.ts, right
 // after its CREATE TABLE IF NOT EXISTS statements. A dedicated file (rather than a describe
 // block in db.test.ts) because it needs to seed the OLD schema with sqlite directly, before
@@ -18,7 +18,7 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-audit-migration-test-"));
   process.env.DATA_DIR = tmpDir;
 
-  // Seed a pre-#85 audit_log table (the exact shape db.ts used before this ticket) plus one
+  // Seed a pre-eodgooch/OpenTerminal#85 audit_log table (the exact shape db.ts used before this ticket) plus one
   // pre-existing row, exactly as a real deployment's terminal.db would already have it.
   const seed = new Database(join(tmpDir, "terminal.db"));
   seed.exec(`
@@ -54,7 +54,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
 });
 
-describe("audit_log CHECK-constraint migration for the new 'fallback' event type (#85)", () => {
+describe("audit_log CHECK-constraint migration for the new 'fallback' event type (eodgooch/OpenTerminal#85)", () => {
   it("preserves pre-existing rows across the migration", () => {
     const row = db
       .prepare("SELECT event_type, summary FROM audit_log WHERE summary = ?")
@@ -85,9 +85,9 @@ describe("audit_log CHECK-constraint migration for the new 'fallback' event type
   });
 });
 
-// The same pre-existing terminal.db predates the settings table (ADR-0010, #170) too, so
+// The same pre-existing terminal.db predates the settings table (ADR-0010, eodgooch/OpenTerminal#170) too, so
 // it also proves that an existing database gains that table on upgrade.
-describe("settings table on an existing terminal.db (#170)", () => {
+describe("settings table on an existing terminal.db (eodgooch/OpenTerminal#170)", () => {
   it("is created by the normal migration path, and stores Settings", () => {
     const store = openSettingsStore(db);
     store.set("LLM_MODEL", "m1");

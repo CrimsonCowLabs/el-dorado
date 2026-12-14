@@ -1,5 +1,5 @@
 // Pure presentation mapping for a Credit Spread Position's management
-// recommendation (issue #92's RecommendedAction, issue #93's per-row display).
+// recommendation (issue eodgooch/OpenTerminal#92's RecommendedAction, issue eodgooch/OpenTerminal#93's per-row display).
 // Kept separate from PortfolioWidget.tsx, like creditSpreadPnl.ts, so this
 // mapping is unit-testable without rendering JSX.
 export type RecommendedAction = "CLOSE" | "ROLL" | "LET_EXPIRE" | "HOLD";

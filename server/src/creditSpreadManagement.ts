@@ -1,5 +1,5 @@
 // Pure roll/close/expire decision engine for one open Credit Spread Position
-// (issue #92). No network/IO here -- recommendAction is a deterministic
+// (issue eodgooch/OpenTerminal#92). No network/IO here -- recommendAction is a deterministic
 // function of already-computed inputs, and evaluateCreditSpreadPosition
 // derives those inputs from a CreditSpreadPosition plus an already-fetched,
 // already-delta-annotated NasdaqChain (the route layer, routes/portfolio.ts,

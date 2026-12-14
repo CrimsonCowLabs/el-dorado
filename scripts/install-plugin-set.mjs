@@ -1,5 +1,5 @@
 // @ts-check
-// Installs a plugin set into a Docker image (#181). Used by the batteries-included build:
+// Installs a plugin set into a Docker image (eodgooch/OpenTerminal#181). Used by the batteries-included build:
 // both Dockerfiles run it with eldorado.batteries.json, which lists every first-party
 // plugin in plugins/, and copy the result into the image's node_modules. A real copy, not an
 // npm file: link, so the plugin resolves express and react from the image's own node_modules

@@ -34,7 +34,7 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     toolRegistry: aiToolRegistry,
     // The registry routes/market.ts asks for quotes before the built-in sources.
     marketDataSources: marketDataSourceRegistry,
-    // The registry the Linked Portfolio routes reach Brokers through (#196).
+    // The registry the Linked Portfolio routes reach Brokers through (eodgooch/OpenTerminal#196).
     brokers: brokerRegistry,
     log: (line) => console.warn(line),
   });

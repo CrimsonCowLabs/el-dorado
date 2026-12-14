@@ -1,4 +1,4 @@
-// Plugin connection checks (Plugin API 1.2.0, #204): a plugin that talks to an outside service
+// Plugin connection checks (Plugin API 1.2.0, eodgooch/OpenTerminal#204): a plugin that talks to an outside service
 // (a broker, a data vendor) registers a check that says whether it can reach that service with
 // the credentials in its Settings. The Plugins page shows the last answer and runs the check
 // again on Check. Only the last answer per plugin is kept, in memory: a restart starts again

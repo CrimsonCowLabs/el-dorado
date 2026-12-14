@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createWidgetRegistry, type WidgetDefinition } from "./widgetRegistry";
 
-// Issue #143: the registry replaces the hand-written widget union, render switch, title map
+// Issue eodgooch/OpenTerminal#143: the registry replaces the hand-written widget union, render switch, title map
 // and add-widget list. Each test builds its own registry so the module-level one the app
-// registers its built-ins into (and that plugins will register into, #145) stays untouched.
+// registers its built-ins into (and that plugins will register into, eodgooch/OpenTerminal#145) stays untouched.
 
 function def(type: string, overrides: Partial<WidgetDefinition> = {}): WidgetDefinition {
   return {

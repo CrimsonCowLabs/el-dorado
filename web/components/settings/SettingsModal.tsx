@@ -33,9 +33,9 @@ import { useTerminal } from "../../store/terminal";
  * renames and removes passkeys, and PasswordSettings and SessionSettings (#19) change the
  * password and sign out other sessions; each acts straight away and isn't part of the draft.
  * The License Key, the Plugins and the order of Market Data Sources live on the Plugins page
- * (#252), which **Manage plugins →** opens.
+ * (eodgooch/OpenTerminal#252), which **Manage plugins →** opens.
  * A successful save keeps the modal open, clears the draft and confirms it in SettingsFooter
- * until the next edit (#244).
+ * until the next edit (eodgooch/OpenTerminal#244).
  */
 export default function SettingsModal() {
   const open = useTerminal((s) => s.settingsOpen);
@@ -106,7 +106,7 @@ export default function SettingsModal() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!dirty) return;
-            // The modal stays open and the footer confirms the save (#244). Everything is saved, so
+            // The modal stays open and the footer confirms the save (eodgooch/OpenTerminal#244). Everything is saved, so
             // the form shows what's stored again; a secret just saved shows as set. Passed here, not
             // to useMutation, so a save that finishes after Settings was closed and reopened (which
             // resets the mutation) doesn't clear the reopened form.

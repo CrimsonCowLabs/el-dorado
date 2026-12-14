@@ -1,4 +1,4 @@
-// The Settings HTTP API (ADR-0010, #171): read and update the Settings the UI may change.
+// The Settings HTTP API (ADR-0010, eodgooch/OpenTerminal#171): read and update the Settings the UI may change.
 //
 //   GET /api/settings  -> { settings: SettingView[] }
 //   PUT /api/settings  { NAME: "value" | "" | null, ... } -> { settings: SettingView[] }
@@ -6,11 +6,11 @@
 //        -> ConnectionTestResult (see llm/connectionTest.ts and parseConnectionTest below)
 //
 // Every tier is served here (ADR-0010, "What the UI can change"): the setup tier (the main
-// section and the Setup Wizard), the advanced tier (Settings › Advanced, #173) and the plugins
-// tier, whose one core Setting is the License Key shown on the Plugins page (#179). Each
+// section and the Setup Wizard), the advanced tier (Settings › Advanced, eodgooch/OpenTerminal#173) and the plugins
+// tier, whose one core Setting is the License Key shown on the Plugins page (eodgooch/OpenTerminal#179). Each
 // Setting reports its tier, and the UI picks the section that shows it by that tier (the Setup
 // Wizard shows only the setup tier's fields). Switching a Plugin on or off and a Plugin's own
-// Settings have their own API (routes/pluginSettings.ts, #176/#177), because they're named
+// Settings have their own API (routes/pluginSettings.ts, eodgooch/OpenTerminal#176/eodgooch/OpenTerminal#177), because they're named
 // after the Plugin rather than being one of the fixed core Settings. Env-only settings are
 // not Settings at all, so they can never appear or be written.
 //
@@ -71,7 +71,7 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
 };
 
 /** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its
- * last 4 characters, never the value. Plugin Settings of type secret (#177) use it too. */
+ * last 4 characters, never the value. Plugin Settings of type secret (eodgooch/OpenTerminal#177) use it too. */
 export function secretView(value: string | undefined): { set: boolean; last4: string | null } {
   const last4 = value && value.length >= MIN_SECRET_LENGTH_FOR_LAST4 ? value.slice(-4) : null;
   return { set: Boolean(value), last4 };
@@ -181,7 +181,7 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
   };
 }
 
-// Test connection (ADR-0010, #172): always 200 with { ok, ... } once the body is valid, since
+// Test connection (ADR-0010, eodgooch/OpenTerminal#172): always 200 with { ok, ... } once the body is valid, since
 // a failed test is a warning the UI shows, not an error. Nothing is saved.
 settingsRouter.post("/test-connection", async (req, res, next) => {
   const parsed = parseConnectionTest(req.body);

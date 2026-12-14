@@ -5,7 +5,7 @@ import { chartFreshnessState } from "./chartFreshness";
 const NOW = 1_700_000_000_000;
 // What a chart shows with EXT off: regular-hours bars only.
 const CORE_ONLY: ReadonlySet<EquitySession> = new Set(["core"]);
-// EXT on with a source that serves early and late bars (Yahoo, #215).
+// EXT on with a source that serves early and late bars (Yahoo, eodgooch/OpenTerminal#215).
 const EXT_ON: ReadonlySet<EquitySession> = new Set(["core", "early", "late"]);
 
 describe("chartFreshnessState", () => {
@@ -222,7 +222,7 @@ describe("chartFreshnessState", () => {
     ).toBe("live");
   });
 
-  // #216: the label follows the sessions the chart shows. Every Market Session, with EXT off and on.
+  // eodgooch/OpenTerminal#216: the label follows the sessions the chart shows. Every Market Session, with EXT off and on.
   describe("follows the shown sessions", () => {
     const healthy = { range: "1D", quoteHasError: false, lastQuoteUpdatedAt: NOW - 500, now: NOW };
     const expected: Record<"off" | "on", Record<EquitySession, "live" | "closed">> = {

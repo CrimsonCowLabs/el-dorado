@@ -1,4 +1,4 @@
-// Tests the example widget's pure presentation (ADR-0008, #146): given a `State`, does it
+// Tests the example widget's pure presentation (ADR-0008, eodgooch/OpenTerminal#146): given a `State`, does it
 // render the right text/classes for each of the 4 unavailable reasons plus the deprecation
 // notice? Rendered via react-dom/server's renderToStaticMarkup, the same approach
 // web/components/widgets/CongressTradesWidget.test.tsx uses for a plain function component --
@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { PluginTourStep, WebPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import registerExampleWidgets, { ProverbPanel } from "./web.js";
 
-// Plugin tour steps (Plugin API 1.1.0, #178).
+// Plugin tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178).
 describe("the example web entry's tour step", () => {
   function register() {
     const steps: PluginTourStep[] = [];

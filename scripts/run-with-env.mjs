@@ -1,8 +1,8 @@
 // @ts-check
 // Runs concurrently for the root `npm run dev` and `npm start`, passing it this script's
-// arguments, after loading the repo root's .env into this process (#183), so the api and
+// arguments, after loading the repo root's .env into this process (eodgooch/OpenTerminal#183), so the api and
 // web it starts both inherit the same values (API_KEY included). concurrently's bin is
-// found from its package.json (#188) rather than a path inside the package. Docker doesn't
+// found from its package.json (eodgooch/OpenTerminal#188) rather than a path inside the package. Docker doesn't
 // run this; compose reads .env on the host instead.
 import { spawn } from "node:child_process";
 import { join } from "node:path";

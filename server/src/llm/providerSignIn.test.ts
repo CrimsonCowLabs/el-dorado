@@ -11,7 +11,7 @@ import {
   saveProviderSignIn,
 } from "./providerSignIn.js";
 
-// The Provider Sign-in store (ADR-0014, #237): kept in terminal.db's settings table, never a
+// The Provider Sign-in store (ADR-0014, eodgooch/OpenTerminal#237): kept in terminal.db's settings table, never a
 // Setting, and shown to the browser only as a status read from the ID token.
 
 function idToken(payload: Record<string, unknown>): string {

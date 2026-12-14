@@ -9,9 +9,9 @@ import { apiGet } from "../../lib/api";
 // event, or a Memory Entry write -- plus call metadata and failures. This
 // widget is read-only by design: there is no edit/delete affordance anywhere
 // here, mirroring the fact that /api/audit-log has no mutating route at all.
-// Besides AI activity, the log records order events (#199): an Order Preview, an order
-// placed, a fill, and (#200) an order replaced or cancelled, each naming who caused it, and
-// (#202) a Pending Order proposed, edited, confirmed or rejected, and (#203) a Plugin's Trade Grant
+// Besides AI activity, the log records order events (eodgooch/OpenTerminal#199): an Order Preview, an order
+// placed, a fill, and (eodgooch/OpenTerminal#200) an order replaced or cancelled, each naming who caused it, and
+// (eodgooch/OpenTerminal#202) a Pending Order proposed, edited, confirmed or rejected, and (eodgooch/OpenTerminal#203) a Plugin's Trade Grant
 // given or revoked.
 type AuditEventType = "chat" | "tool_call" | "pending_action" | "memory_write" | "error" | "order_preview" | "order_place" | "order_fill" | "order_replace" | "order_cancel" | "pending_order" | "trade_grant";
 

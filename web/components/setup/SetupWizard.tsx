@@ -35,7 +35,7 @@ type Props = {
 };
 
 /**
- * The first-run Setup Wizard (ADR-0010, #174): a full-screen overlay on top of the
+ * The first-run Setup Wizard (ADR-0010, eodgooch/OpenTerminal#174): a full-screen overlay on top of the
  * workspace, shown while the server's setup.completedAt marker is absent. That covers a
  * fresh DATA_DIR and an existing install upgrading to this version, once. Finishing it, or
  * skipping it at any step (Skip setup or Esc), sets the marker, so it doesn't come back
@@ -68,7 +68,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
     staleTime: 0,
   });
   const settings = data?.settings;
-  // The installed Plugins, for the last step's line about the Plugins command (#255). Until they
+  // The installed Plugins, for the last step's line about the Plugins command (eodgooch/OpenTerminal#255). Until they
   // load, or if they can't, that line isn't shown.
   const { data: plugins } = useQuery({
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,

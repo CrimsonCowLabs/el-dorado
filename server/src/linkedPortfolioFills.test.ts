@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Broker, BrokerFill, BrokerOrderRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// Importing a Linked Portfolio's Transactions from its Broker's fills (ADR-0011, #197), tested
+// Importing a Linked Portfolio's Transactions from its Broker's fills (ADR-0011, eodgooch/OpenTerminal#197), tested
 // against plugins/paper-broker, the reference Broker. Its seeded margin account has four fills:
 // AAPL (2026-01-15), MSFT (2026-02-10) and the two Legs of a SPY put spread (2026-04-01, one
 // order). Linking, "import older history" and the Transactions list are called over HTTP, the

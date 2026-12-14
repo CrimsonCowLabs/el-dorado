@@ -21,7 +21,7 @@ export type FreshnessState = "live" | "closed" | "stale";
  *  3. In a shown session but the quote feed is erroring, hasn't produced a
  *     successful update recently (within `staleAfterMs` of `now`), or the
  *     chart's own history fetch is erroring (e.g. the intraday provider
- *     failed over to cached/fallback data per #7) -> "stale". This is what
+ *     failed over to cached/fallback data per eodgooch/OpenTerminal#7) -> "stale". This is what
  *     catches a dead/rate-limited provider serving cached or fallback data
  *     without misleadingly showing "LIVE".
  *  4. Otherwise -> "live".

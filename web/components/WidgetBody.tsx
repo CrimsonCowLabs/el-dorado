@@ -13,11 +13,11 @@ export function widgetTitle(type: string): string {
 
 /**
  * Renders a widget from the registry. A persisted workspace can outlive the widget types
- * it was saved with (a plugin dropped from the build, #145), so an unregistered type gets
+ * it was saved with (a plugin dropped from the build, eodgooch/OpenTerminal#145), so an unregistered type gets
  * a placeholder naming it instead of crashing the grid. The panel's own remove button
  * still works, so the user can clear it out.
  *
- * A switched-off Plugin's widget (ADR-0010, #176) keeps its panel but shows a placeholder
+ * A switched-off Plugin's widget (ADR-0010, eodgooch/OpenTerminal#176) keeps its panel but shows a placeholder
  * instead of running, and so does one whose Plugin isn't known to be on yet, so it never
  * calls a route that may answer 404.
  */

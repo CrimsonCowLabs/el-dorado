@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { helpPopoverId, helpPopoverTakesEscape, helpPopoverTakesKey, nextHelpPopoverOpen } from "./helpPopover";
 
-// The ⓘ help popover on the Plugins page (#253): opened by a click, or Enter/Space on the
+// The ⓘ help popover on the Plugins page (eodgooch/OpenTerminal#253): opened by a click, or Enter/Space on the
 // focused ⓘ; closed by the same, by Escape, or by a click or focus elsewhere. Never by hover.
 
 describe("nextHelpPopoverOpen", () => {

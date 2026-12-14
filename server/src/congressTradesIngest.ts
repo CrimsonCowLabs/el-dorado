@@ -1,8 +1,8 @@
-// Ingest pipeline for Congress Trades (issue #111): accepts the normalized trade shape
+// Ingest pipeline for Congress Trades (issue eodgooch/OpenTerminal#111): accepts the normalized trade shape
 // produced by providers/houseClerk.ts's houseTrades() and providers/senateefd.ts's
 // fetchRecentSenatePtrTrades()/fetchSenatePtrTradesSince(), dedups against what's
 // already stored, and persists it to the congress_trades table (see db.ts). No HTTP
-// route/UI exposure (#113) and no automatic scheduling (#112) -- backfillCongressTrades
+// route/UI exposure (eodgooch/OpenTerminal#113) and no automatic scheduling (eodgooch/OpenTerminal#112) -- backfillCongressTrades
 // below is a plain callable function, meant to be invoked directly from a script or test.
 //
 // Type reconciliation: houseClerk.ts's NormalizedCongressTrade has transactionType/
@@ -143,7 +143,7 @@ export function ingestCongressTrades(trades: NormalizedCongressTrade[]): IngestR
 
 /**
  * House Clerk scan (houseClerk.ts's houseTrades) with Bargo's keyless House-filtered
- * trades wired in as a fallback tier (#132, see ADR-0007), via the same withFallback/
+ * trades wired in as a fallback tier (eodgooch/OpenTerminal#132, see ADR-0007), via the same withFallback/
  * tracked registry pattern `routes/market.ts` already uses to compose its own provider
  * chains. houseClerk.ts/bargo.ts stay unaware of each other -- this composition lives
  * here, at the one call site, the same way market.ts (not yahoo.ts/stooq.ts themselves)
@@ -202,7 +202,7 @@ export type BackfillResult = {
 const SENATE_DAILY_SYNC_RECENT_LIMIT = 50;
 
 /**
- * Senate fetch strategy for the *daily sync* job (#131, per ADR-0007
+ * Senate fetch strategy for the *daily sync* job (eodgooch/OpenTerminal#131, per ADR-0007
  * docs/adr/0007-bargo-is-senate-daily-sync-primary-and-house-fallback-not-a-full-replacement.md):
  * Bargo first -- the daily sync only ever needs "what's new since yesterday," comfortably
  * inside Bargo's ~3-month free-tier ceiling -- falling back to the direct senateefd.ts
@@ -228,8 +228,8 @@ function fetchSenateTradesForDailySync(): Promise<NormalizedCongressTrade[]> {
 /**
  * Shared ingest core for both the historical backfill (backfillCongressTrades) and the
  * daily sync (dailyCongressTradesSync) below: fetches the House current+prior-year
- * window -- identical for both call sites, since this ticket (#131) only changes the
- * *Senate* fetch strategy, not House's (House's own Bargo fallback tier is #132, not
+ * window -- identical for both call sites, since this ticket (eodgooch/OpenTerminal#131) only changes the
+ * *Senate* fetch strategy, not House's (House's own Bargo fallback tier is eodgooch/OpenTerminal#132, not
  * this one) -- concurrently with whichever `senateFetch` strategy the caller supplies,
  * then persists both through the same ingestCongressTrades/dedup path.
  *
@@ -266,14 +266,14 @@ async function runCongressTradesIngest(
  * Backfills the current calendar year plus the prior full year, across both the House
  * and Senate, persisting every normalized trade into congress_trades (deduped against
  * whatever's already stored). This is the *historical backfill* path -- the initial
- * data load the rest of #107 depends on, and the one entry point meant to be invoked
+ * data load the rest of eodgooch/OpenTerminal#107 depends on, and the one entry point meant to be invoked
  * directly (a script, a one-off REPL call, or a test) for "everything in the backfill
  * window," as opposed to dailyCongressTradesSync below, which is what the scheduler
- * (#112) actually calls on a recurring basis.
+ * (eodgooch/OpenTerminal#112) actually calls on a recurring basis.
  *
  * House: houseClerk.ts's houseTrades(year) maps directly onto "one calendar year," so
  * this calls it once per year in the backfill window, via houseTradesWithBargoFallback
- * (#132) rather than houseTrades directly -- backfill years are mostly outside Bargo's
+ * (eodgooch/OpenTerminal#132) rather than houseTrades directly -- backfill years are mostly outside Bargo's
  * ~3-month coverage anyway, but on the current/prior year a House Clerk outage can still
  * be masked by Bargo's fallback tier.
  *
@@ -294,12 +294,12 @@ export async function backfillCongressTrades(now: Date = new Date()): Promise<Ba
 }
 
 /**
- * Daily-sync counterpart to backfillCongressTrades above (#131): identical House fetch
+ * Daily-sync counterpart to backfillCongressTrades above (eodgooch/OpenTerminal#131): identical House fetch
  * (current + prior year, via houseTradesWithBargoFallback -- unchanged by this ticket,
- * its own Bargo fallback tier is #132), but Senate goes
+ * its own Bargo fallback tier is eodgooch/OpenTerminal#132), but Senate goes
  * through fetchSenateTradesForDailySync's Bargo-primary/senateefd.ts-fallback strategy
  * instead of the direct scraper exclusively. This is what scheduler.ts's
- * runCongressTradesSync calls for the recurring daily run (#112); backfillCongressTrades
+ * runCongressTradesSync calls for the recurring daily run (eodgooch/OpenTerminal#112); backfillCongressTrades
  * remains the one historical-backfill entry point, and is never called by the scheduler.
  */
 export async function dailyCongressTradesSync(now: Date = new Date()): Promise<BackfillResult> {

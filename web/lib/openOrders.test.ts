@@ -81,7 +81,7 @@ describe("buildReplacement", () => {
   });
 });
 
-// Order sessions (#220, ADR-0013), on an order the paper broker is holding: placed at 21:00 ET, in
+// Order sessions (eodgooch/OpenTerminal#220, ADR-0013), on an order the paper broker is holding: placed at 21:00 ET, in
 // `overnight`, to work in early, core and late, it rests until the early session.
 describe("an order working beyond core", () => {
   async function restingOrder(): Promise<OpenOrder> {

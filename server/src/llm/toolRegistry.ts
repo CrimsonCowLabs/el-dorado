@@ -1,8 +1,8 @@
-// The AI tool registry (#144): one place where a tool's definition (what the LLM Provider is
+// The AI tool registry (eodgooch/OpenTerminal#144): one place where a tool's definition (what the LLM Provider is
 // told about) and its runner (what a Tool Call with that name executes) are registered
 // together, replacing the AI route's hand-kept tool list and dispatch switch that had to be
 // edited in lockstep. Built-in tools register through exactly the same `register` call a
-// Plugin's server entry will use (ADR-0008, #145), so a plugin tool is no different from core.
+// Plugin's server entry will use (ADR-0008, eodgooch/OpenTerminal#145), so a plugin tool is no different from core.
 import type { ToolCall, ToolDef } from "./types.js";
 
 /**
@@ -21,7 +21,7 @@ export interface AiTool {
   run: AiToolRunner;
   /**
    * Whether the tool is switched on right now; left out means always. Asked on every call,
-   * so a switched-off Plugin's tools (ADR-0010, #176) drop out of the next chat request
+   * so a switched-off Plugin's tools (ADR-0010, eodgooch/OpenTerminal#176) drop out of the next chat request
    * with no restart. The plugin loader sets it; built-ins never do.
    */
   enabled?: () => boolean;

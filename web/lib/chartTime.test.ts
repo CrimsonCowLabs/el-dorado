@@ -36,7 +36,7 @@ describe("localTickMarkFormatter / localCrosshairTimeFormatter (America/New_York
   });
 });
 
-// Issue #167: whether the chart labels times is decided from the bars
+// Issue eodgooch/OpenTerminal#167: whether the chart labels times is decided from the bars
 // themselves, not the range — equity 1M is hourly, VIX 1M is daily.
 const HOUR = 3600;
 const DAY = 86_400;

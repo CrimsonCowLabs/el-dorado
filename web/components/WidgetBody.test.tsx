@@ -4,7 +4,7 @@ import WidgetBody, { widgetTitle } from "./WidgetBody";
 import { registerWidget } from "../lib/widgetRegistry";
 import type { WidgetInstance } from "../store/terminal";
 
-// Issue #143: a persisted workspace can hold a widget whose type is no longer registered
+// Issue eodgooch/OpenTerminal#143: a persisted workspace can hold a widget whose type is no longer registered
 // (a plugin was removed from the build, or a built-in was renamed). The workspace has to
 // keep rendering, show which type is missing, and leave the panel's remove button usable,
 // which it does as long as the body and title resolve without throwing.
@@ -36,7 +36,7 @@ describe("WidgetBody", () => {
   });
 });
 
-// ADR-0010, #176: a switched-off Plugin's widget already in the workspace keeps its panel
+// ADR-0010, eodgooch/OpenTerminal#176: a switched-off Plugin's widget already in the workspace keeps its panel
 // (title, remove button, Tour target) but shows a placeholder instead of running.
 registerWidget({
   type: "test-widget-body-plugin-probe",

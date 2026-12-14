@@ -77,7 +77,7 @@ describe("shouldApplyLiveTick", () => {
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: coreCandle, price: -5 })).toBe(false);
   });
 
-  // #216: quotes carry only the regular-market price, so ticking a bar outside `core`
+  // eodgooch/OpenTerminal#216: quotes carry only the regular-market price, so ticking a bar outside `core`
   // with it would show the wrong price as LIVE.
   it.each(["overnight", "early", "late", "closed"] as const)("is false in the %s session", (equitySession) => {
     expect(shouldApplyLiveTick({ equitySession, range: "1D", lastCandle: coreCandle, price: 101.5 })).toBe(false);

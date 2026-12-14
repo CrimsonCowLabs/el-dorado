@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// The request body for POST /:id/credit-spreads (issue #51): a single underlying
+// The request body for POST /:id/credit-spreads (issue eodgooch/OpenTerminal#51): a single underlying
 // symbol/option_type/expiration shared by both legs, plus each leg's own strike
 // and price and one shared quantity/executed_at. Because both legs are built from
 // these shared fields (see buildCreditSpreadLegs in routes/portfolio.ts), the

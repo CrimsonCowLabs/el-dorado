@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ChatGptSignInView, { type ChatGptSignInViewProps } from "./ChatGptSignInView";
 import type { ProviderSignInResponse } from "../../lib/providerSignIn";
 
-// The Sign in with ChatGPT panel (ADR-0014, #237), server-rendered to static markup like the
+// The Sign in with ChatGPT panel (ADR-0014, eodgooch/OpenTerminal#237), server-rendered to static markup like the
 // other Settings component tests.
 
 const noop = () => {};
@@ -112,7 +112,7 @@ describe("ChatGptSignInView", () => {
     expect(html).toContain("end the session from");
   });
 
-  it("says it uses the plan's Codex allowance, needs device code login and relies on an unofficial endpoint (#242)", () => {
+  it("says it uses the plan's Codex allowance, needs device code login and relies on an unofficial endpoint (eodgooch/OpenTerminal#242)", () => {
     const html = render({ signIn: notSignedIn, deviceCode: idle });
     expect(html).toContain("Codex allowance");
     expect(html).toContain("Needs device code login turned on");

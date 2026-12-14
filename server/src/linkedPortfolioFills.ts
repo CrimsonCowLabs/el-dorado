@@ -1,4 +1,4 @@
-// A Linked Portfolio's Transactions, imported from its Broker's fills (ADR-0011, #197). Each
+// A Linked Portfolio's Transactions, imported from its Broker's fills (ADR-0011, eodgooch/OpenTerminal#197). Each
 // fill becomes one Transaction with source 'broker', keyed by the Broker's fill id, so a fill
 // fetched again (by a re-import, a catch-up or the live stream) is never imported twice. The
 // Legs of a multi-leg order share a spread_id (ADR-0004's amendment), for display only: the
@@ -132,7 +132,7 @@ export function importFills(portfolioId: number, rawFills: readonly unknown[]): 
       );
       imported += changes;
       if (changes > 0 && f.orderId) orders.add(f.orderId);
-      // A fill of an order the core placed is an order event, audited with its cause (#199).
+      // A fill of an order the core placed is an order event, audited with its cause (eodgooch/OpenTerminal#199).
       if (changes > 0) auditImportedFill(portfolioId, f.id);
     }
     for (const orderId of orders) {

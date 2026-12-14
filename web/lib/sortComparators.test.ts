@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compareNullableNumeric } from "./sortComparators";
 
 // Shared by watchlistSort.ts (price/changePercent/volume) and congressTrades.ts
-// (amountRangeLow) -- a code-review catch on an earlier draft of issue #113's
+// (amountRangeLow) -- a code-review catch on an earlier draft of issue eodgooch/OpenTerminal#113's
 // congress-trades sort found the same "missing values pin to the end
 // regardless of direction" numeric comparator duplicated in both files, so
 // this extracts the one copy both now call.

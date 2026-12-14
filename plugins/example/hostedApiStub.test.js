@@ -44,7 +44,7 @@ describe("hostedApiStub", () => {
     expect(res.headers.get("deprecation")).toBe("true");
   });
 
-  describe("/status, the example plugin's statusPath (#180)", () => {
+  describe("/status, the example plugin's statusPath (eodgooch/OpenTerminal#180)", () => {
     const withDemoToken = { headers: { Authorization: `Bearer ${DEMO_HOSTED_TOKEN}` } };
 
     it("answers 200 to the demo token and 401 to any other", async () => {

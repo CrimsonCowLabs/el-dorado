@@ -1,5 +1,5 @@
 // @ts-check
-// tastytrade's account data as the Broker contract's shapes (#206): accounts, balances,
+// tastytrade's account data as the Broker contract's shapes (eodgooch/OpenTerminal#206): accounts, balances,
 // positions and fills. Pure mapping, no I/O.
 //
 // Facts relied on (docs/research/tastytrade-api.md, "Accounts, balances, positions and

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getMarker, openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 
-// The Markers HTTP API (ADR-0010, #174), exercised over real HTTP with the real
+// The Markers HTTP API (ADR-0010, eodgooch/OpenTerminal#174), exercised over real HTTP with the real
 // requireApiKey. auth.ts resolves the API key at import time (and db.ts, which it imports,
 // opens DATA_DIR), so both are set before the routes are dynamically imported.
 

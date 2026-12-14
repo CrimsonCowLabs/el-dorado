@@ -1,5 +1,5 @@
 // @ts-check
-// The tastytrade plugin's quote Market Data Source (Plugin API 1.2.0, ADR-0011, #204).
+// The tastytrade plugin's quote Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#204).
 //
 // The core asks for quotes by symbol (only those with no fresh cached quote) and gives a
 // source about 5 seconds. This source keeps a DXLink stream subscribed to exactly the symbols

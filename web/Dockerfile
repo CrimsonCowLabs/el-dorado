@@ -1,4 +1,4 @@
-# The plugin set (#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
+# The plugin set (eodgooch/OpenTerminal#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
 # (the default) installs every first-party plugin in plugins/, switched off, from
 # eldorado.batteries.json; PLUGIN_SET=none (the stock image) installs none. Either
 # stage leaves an overlay in /out that the stages below copy onto /: the config at
@@ -18,7 +18,7 @@ RUN node /scripts/install-plugin-set.mjs /out/eldorado.config.json /plugins /out
 
 FROM plugins-${PLUGIN_SET} AS plugin-set
 
-# Which commit this image is built from (#164): {"sha","builtAt"} from the repo's .git,
+# Which commit this image is built from (eodgooch/OpenTerminal#164): {"sha","builtAt"} from the repo's .git,
 # or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
 # The bind mount re-runs this step whenever the checkout changes, and copies nothing.
 FROM node:22-slim AS build-info
@@ -29,8 +29,8 @@ RUN --mount=type=bind,target=/ctx sh /ctx/scripts/build-info.sh /ctx > /build-in
 FROM node:22-slim AS build
 WORKDIR /app
 # web/package.json's file:../packages/plugin-api resolves to /packages/plugin-api from /app
-# (ADR-0008, #145), and its postinstall runs the plugin entry generator in scripts/. Likewise
-# file:../packages/market-calendar (ADR-0012, #208).
+# (ADR-0008, eodgooch/OpenTerminal#145), and its postinstall runs the plugin entry generator in scripts/. Likewise
+# file:../packages/market-calendar (ADR-0012, eodgooch/OpenTerminal#208).
 COPY packages/plugin-api /packages/plugin-api
 COPY packages/market-calendar /packages/market-calendar
 COPY web/package.json ./
@@ -41,7 +41,7 @@ COPY web/ ./
 # /eldorado.config.json, which the stock image doesn't have, so it builds with no plugins.
 # Every listed plugin is compiled in, switched on or off. For other plugins, see "Plugins" in the README.
 COPY --from=plugin-set /out/ /
-# The web UI shows its own build SHA and flags when the API's differs (#164). Next inlines
+# The web UI shows its own build SHA and flags when the API's differs (eodgooch/OpenTerminal#164). Next inlines
 # NEXT_PUBLIC_* into the client bundle at build time, so they must be set for this step.
 COPY --from=build-info /build-info.json /build-info.json
 RUN NEXT_PUBLIC_BUILD_SHA="$(node -p 'require("/build-info.json").sha')" \

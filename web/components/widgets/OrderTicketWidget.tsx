@@ -89,7 +89,7 @@ export const previewOutdated = <O,>(order: O | null, previewed: PreviewedOrder<O
   !canPlace(order, { ...previewed, acknowledged: true }, portfolioId, now);
 
 /**
- * The multi-leg ticket's fields (#201): the underlying, 2 to `maxLegs` option Legs (each with
+ * The multi-leg ticket's fields (eodgooch/OpenTerminal#201): the underlying, 2 to `maxLegs` option Legs (each with
  * its side, option and contracts), and one net limit price that is a debit or a credit.
  */
 export function MultiLegFields({
@@ -155,9 +155,9 @@ export function MultiLegFields({
 }
 
 /**
- * The single-leg ticket's fields (#199): an equity or option Leg, the order type with the prices
+ * The single-leg ticket's fields (eodgooch/OpenTerminal#199): an equity or option Leg, the order type with the prices
  * it needs, and the time-in-force, offering only the `choices` the Broker declared. Also how a
- * Pending Order is edited (#202).
+ * Pending Order is edited (eodgooch/OpenTerminal#202).
  */
 export function SingleLegFields({
   form,
@@ -168,7 +168,7 @@ export function SingleLegFields({
   choices: ReturnType<typeof offeredChoices>;
   onChange: (patch: Partial<OrderTicketForm>) => void;
 }) {
-  // Order sessions (ADR-0013, #220): offered only when the Broker declared more than core, for an
+  // Order sessions (ADR-0013, eodgooch/OpenTerminal#220): offered only when the Broker declared more than core, for an
   // equity limit order, with a fixed warning whenever they go beyond core. A set the order would
   // carry but the choice can't show (a Pending Order's, before its Broker's limits arrive or when
   // they don't declare it) is shown as it stands, never hidden.
@@ -255,8 +255,8 @@ export function SingleLegFields({
 }
 
 /**
- * The order ticket (ADR-0011, #199): a single-leg equity or option order, or a multi-leg option
- * order at a net debit or credit (#201), against one Linked Portfolio, through whichever Broker
+ * The order ticket (ADR-0011, eodgooch/OpenTerminal#199): a single-leg equity or option order, or a multi-leg option
+ * order at a net debit or credit (eodgooch/OpenTerminal#201), against one Linked Portfolio, through whichever Broker
  * owns it. A multi-leg order is offered only when the Broker declares it takes one, and never
  * with more Legs than it declares; it is previewed and placed as one order. The portfolio's
  * Order Environment is always on show. PLACE is enabled only for the exact order last previewed, while that Order Preview is

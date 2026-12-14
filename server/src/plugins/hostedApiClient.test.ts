@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHostedApiClient, hostedApiStatus } from "./hostedApiClient.js";
 
 /**
- * A tiny stand-in for a plugin's hosted API (ADR-0008, #146). Counts requests per path so
+ * A tiny stand-in for a plugin's hosted API (ADR-0008, eodgooch/OpenTerminal#146). Counts requests per path so
  * tests can assert a cache hit never reaches the network, and lets each test script a
  * canned response (status, body, headers) per path so every failure mode is reachable
  * without a real external service.
@@ -211,7 +211,7 @@ describe("createHostedApiClient", () => {
     expect(result).toEqual({ ok: false, reason: "rate-limited", deprecated: true, status: 429 });
   });
 
-  it("reads the license key on each call, not when the client is built (#179)", async () => {
+  it("reads the license key on each call, not when the client is built (eodgooch/OpenTerminal#179)", async () => {
     delete process.env.ELDORADO_LICENSE_KEY;
     const client = createHostedApiClient(freshPluginId(), baseUrl);
     process.env.ELDORADO_LICENSE_KEY = "key-set-later-1234";
@@ -219,7 +219,7 @@ describe("createHostedApiClient", () => {
     expect(result.ok && result.data).toMatchObject({ authHeader: "Bearer key-set-later-1234" });
   });
 
-  it("never serves a response cached under one key once the key is replaced (#179)", async () => {
+  it("never serves a response cached under one key once the key is replaced (eodgooch/OpenTerminal#179)", async () => {
     process.env.ELDORADO_LICENSE_KEY = "first-account-key";
     const client = createHostedApiClient(freshPluginId(), baseUrl);
     await client.get("/proverb"); // cached under the first key

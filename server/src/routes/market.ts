@@ -32,7 +32,7 @@ import { isVix, priceHistory, type PriceHistoryService } from "../priceHistory.j
 import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
-// (issue #157); re-exported so existing importers (scheduler.ts) keep working.
+// (issue eodgooch/OpenTerminal#157); re-exported so existing importers (scheduler.ts) keep working.
 export {
   appendTodaysBar,
   marketLikelyOpenedToday,
@@ -312,7 +312,7 @@ export const HISTORY_AS_OF_HEADER = "X-Data-As-Of";
 /** "true" when the candles are older than the window's normal freshness:
  * every provider failed and stored or last-known bars were served. */
 export const HISTORY_STALE_HEADER = "X-Data-Stale";
-/** Sent only when warmup bars were asked for (#224): the time (epoch
+/** Sent only when warmup bars were asked for (eodgooch/OpenTerminal#224): the time (epoch
  * seconds) of the first bar inside the Chart Window. The bars before it are
  * warmup bars, for the chart's indicators only. */
 export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
@@ -320,14 +320,14 @@ export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const rangeKey = String(req.query.range ?? "6M");
-  // Which Market Sessions an intraday window shows (#215): `core` (regular
+  // Which Market Sessions an intraday window shows (eodgooch/OpenTerminal#215): `core` (regular
   // hours) by default, so every Chart Window reads as it did before, or `all`.
   const sessions = String(req.query.sessions ?? "core");
   if (sessions !== "core" && sessions !== "all") {
     return res.status(400).json({ error: 'sessions must be "core" or "all"' });
   }
   // How many Price Bars from before the window to serve as warmup for the
-  // chart's indicators (#224). Opt-in: without it (or with 0) the response is
+  // chart's indicators (eodgooch/OpenTerminal#224). Opt-in: without it (or with 0) the response is
   // what it was before. The service caps it at MAX_WARMUP_BARS.
   const warmupRaw = String(req.query.warmup ?? "0");
   if (!/^\d+$/.test(warmupRaw)) {
@@ -341,11 +341,11 @@ marketRouter.get("/history/:symbol", async (req, res) => {
         : sessions === "all"
         ? await priceHistory.getHistoryWithFreshness(symbol, rangeKey, "all")
         : await priceHistory.getHistoryWithFreshness(symbol, rangeKey);
-    // An empty window (YTD before the year's first trading bar, #230) is
+    // An empty window (YTD before the year's first trading bar, eodgooch/OpenTerminal#230) is
     // expected and served as an empty array; no history at all is an error.
     if (!Array.isArray(data) || (data.length === 0 && !emptyWindow)) throw new Error("empty history from all providers");
     // Freshness travels in headers so the body stays the bare candle array
-    // every existing caller reads (issue #162, ADR-0009).
+    // every existing caller reads (issue eodgooch/OpenTerminal#162, ADR-0009).
     if (asOf !== null) res.set(HISTORY_AS_OF_HEADER, new Date(asOf).toISOString());
     res.set(HISTORY_STALE_HEADER, String(stale));
     if (warmup > 0 && windowStart !== undefined) res.set(HISTORY_WINDOW_START_HEADER, String(windowStart));
@@ -417,14 +417,14 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol
 // lookup, instead of re-implementing it -- same reuse pattern as getQuotes above.
 //
-// Cached per symbol, not per (symbol, expiry) (issue #126): Nasdaq returns every
+// Cached per symbol, not per (symbol, expiry) (issue eodgooch/OpenTerminal#126): Nasdaq returns every
 // expiry to +60 days in one response, so the front-month lookup and each dated
 // lookup within the TTL all select from one upstream request. The key prefix
 // differs from the old per-expiry `options:` keys on purpose: entries persisted
 // under those hold the old single-expiry shape and must never be read as a set.
 //
 // A switched-on plugin's Market Data Source is asked first (Plugin API 1.2.0, ADR-0011,
-// #194), unless `bulk` is set: bulk features (the universe scan) stay on the built-in
+// eodgooch/OpenTerminal#194), unless `bulk` is set: bulk features (the universe scan) stay on the built-in
 // sources. Its rows keep the greeks it gave; a missing delta is worked out like any other.
 export async function getOptionChain(
   symbol: string,
@@ -481,7 +481,7 @@ marketRouter.get("/options/:symbol", async (req, res) => {
   }
 });
 
-// ---- credit-spread candidate scanner (issue #89, bulk universe scan issue #90) ----
+// ---- credit-spread candidate scanner (issue eodgooch/OpenTerminal#89, bulk universe scan issue eodgooch/OpenTerminal#90) ----
 // Same long cache TTL as /calendar's earningsCalendar() call, for the same
 // reason: a public, keyless, best-effort lookup we don't want to hammer.
 const EARNINGS_CACHE_TTL = 3_600_000;
@@ -497,7 +497,7 @@ const earningsCacheKey = (symbol: string) => `earnings:${symbol}`;
 const lookupEarningsOneByOne: EarningsLookup = (symbol) =>
   cached(earningsCacheKey(symbol), EARNINGS_CACHE_TTL, () => tradingview.earningsCalendar([symbol]));
 
-// Symbols per TradingView earnings request in the universe scan (issue #127).
+// Symbols per TradingView earnings request in the universe scan (issue eodgooch/OpenTerminal#127).
 // earningsCalendar queries each symbol under three exchange prefixes, so a
 // chunk of 100 is a 300-ticker scanner request -- the size the issue asked for,
 // turning a ~500-ticker universe into 5 requests while keeping each request
@@ -506,7 +506,7 @@ const EARNINGS_CHUNK_SIZE = 100;
 
 /**
  * Looks up earnings for every ticker in `tickers` up front, in chunked
- * TradingView requests (issue #127) instead of one request per ticker, and
+ * TradingView requests (issue eodgooch/OpenTerminal#127) instead of one request per ticker, and
  * returns a lookup over the results. Tickers already in the per-symbol
  * earnings cache aren't re-requested; every fetched result is written back to
  * that cache, so later single-symbol lookups are cache hits. A symbol missing
@@ -567,7 +567,7 @@ export async function lookupUniverseEarnings(tickers: string[]): Promise<Earning
  * response -- one option-chain request per symbol), guards against the
  * yahoo-fallback expiry-mismatch gap, excludes a genuinely-upcoming earnings
  * date, then calls findCreditSpreadCandidates for calls and puts per
- * expiration. Exported (issue #90) so both the single-ticker route below and
+ * expiration. Exported (issue eodgooch/OpenTerminal#90) so both the single-ticker route below and
  * the bulk universe-scan route share this one implementation instead of the
  * bulk route re-running it over HTTP per ticker. `lookupEarnings` defaults to
  * a per-symbol cached lookup; the universe scan passes its batched one (see
@@ -590,7 +590,7 @@ export async function scanSymbolForCandidates(
   const chains = await Promise.all(
     qualifyingDates.map(async (date) => {
       // Each dated lookup selects from the same cached per-symbol response the
-      // front-month lookup fetched (issue #126), so none of these re-requests
+      // front-month lookup fetched (issue eodgooch/OpenTerminal#126), so none of these re-requests
       // the provider; reusing frontChain outright also skips re-annotating it.
       const chain = date === frontChain.selectedDate ? frontChain : await getOptionChain(symbol, date, { bulk });
       // Guards against the known yahoo-fallback gap where getOptionChain
@@ -658,7 +658,7 @@ const UNIVERSE_SCAN_CONCURRENCY = 8;
  * across 500+ symbols -- caught and skipped here so it can never fail the
  * whole batch. Runs in-process with a bounded worker pool (see
  * UNIVERSE_SCAN_CONCURRENCY) rather than 500+ HTTP self-requests. Earnings
- * for the whole universe are looked up first, in chunks (issue #127), and
+ * for the whole universe are looked up first, in chunks (issue eodgooch/OpenTerminal#127), and
  * handed to each `scanOne` call.
  */
 export async function scanUniverse(
@@ -685,7 +685,7 @@ export async function scanUniverse(
   return excludeHeldPositions(all, heldPairs).sort((a, b) => b.creditToWidthRatio - a.creditToWidthRatio);
 }
 
-// Bulk/universe version of the credit-spread scanner above (issue #90): scans
+// Bulk/universe version of the credit-spread scanner above (issue eodgooch/OpenTerminal#90): scans
 // every ticker in the manually-maintained S&P 500 + Nasdaq 100 universe file
 // (server/src/data/sp500-nasdaq100.json) instead of one symbol. Touches
 // portfolio/DB data (heldCreditSpreadPairs) so, unlike the rest of this
@@ -701,7 +701,7 @@ marketRouter.get("/credit-spread-candidates", requireApiKey, async (req, res) =>
   }
 });
 
-// Read-only companion to the live bulk-scan route above (issue #91): instead
+// Read-only companion to the live bulk-scan route above (issue eodgooch/OpenTerminal#91): instead
 // of re-running the ~500-ticker scan on every request, this reads whatever
 // the daily scheduled scan (server/src/scheduler.ts) last wrote into the
 // shared cache entry (see universeScanCache.ts). A cheap local cache read
@@ -1092,7 +1092,7 @@ const EARNINGS_LOOKBACK_SECONDS = 3 * 86_400;
 /**
  * Forecast vs actual per reported quarter, each with the next-day price move.
  * The daily bars come from the price-history service as a date range reaching
- * back to the oldest quarter (issue #163), so they are read from the stored
+ * back to the oldest quarter (issue eodgooch/OpenTerminal#163), so they are read from the stored
  * daily series the charts share: with the series stored and fresh this makes
  * no price fetch, and with nothing stored it fills the store for the charts.
  * A date range rather than the 1Y window, because the oldest quarter Nasdaq
@@ -1163,14 +1163,14 @@ marketRouter.get("/insider/:symbol", async (req, res) => {
   }
 });
 
-// ---- congress trades: global feed (issue #113) ----
+// ---- congress trades: global feed (issue eodgooch/OpenTerminal#113) ----
 //
 // Reads straight from the congress_trades table (see db.ts) that
-// congressTradesIngest.ts (#111) populates -- no provider/cache layer, same
+// congressTradesIngest.ts (eodgooch/OpenTerminal#111) populates -- no provider/cache layer, same
 // direct-db-read pattern as routes/portfolio.ts's GET "/" rather than this
 // file's usual provider-fallback + cache shape. This is the *global* feed
 // only (every member, every chamber); a symbol-scoped mode is a separate
-// ticket (#114) and isn't built here.
+// ticket (eodgooch/OpenTerminal#114) and isn't built here.
 //
 // Date-range filter applies to disclosure_date, not transaction_date: every
 // row has a non-null disclosure_date (it's NOT NULL in the schema), while
@@ -1185,7 +1185,7 @@ export type CongressTradesFilter = {
   transactionType: "buy" | "sell" | null;
   from: string | null;
   to: string | null;
-  // Issue #114's symbol-scoped mode: uppercased to match the casing
+  // Issue eodgooch/OpenTerminal#114's symbol-scoped mode: uppercased to match the casing
   // houseClerk.ts/senateefd.ts actually store ticker in (house's
   // TICKER_SHAPE_RE requires uppercase; the Senate eFD site's Ticker column
   // is rendered uppercase and senateefd.ts's extractTicker passes it through
@@ -1245,7 +1245,7 @@ export function buildCongressTradesQuery(filter: CongressTradesFilter): { sql: s
   if (filter.ticker) {
     // A null `ticker` column (unresolved/non-equity row) never equals a
     // non-null bound parameter in SQL, so this clause naturally excludes
-    // those rows from symbol mode -- see issue #114's acceptance criteria
+    // those rows from symbol mode -- see issue eodgooch/OpenTerminal#114's acceptance criteria
     // and this file's "treats a mixed batch..." route test below.
     clauses.push("ticker = ?");
     params.push(filter.ticker);
@@ -1254,7 +1254,7 @@ export function buildCongressTradesQuery(filter: CongressTradesFilter): { sql: s
   const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
   // Newest-disclosed-first by default; `id DESC` as a stable tiebreak for
   // rows sharing a disclosure_date (common -- many PTR lines land on the
-  // same filing date). The client sorts by amount client-side (issue #113's
+  // same filing date). The client sorts by amount client-side (issue eodgooch/OpenTerminal#113's
   // "sortable by the range's lower bound" requirement) rather than this
   // route taking a `sort` param, since the full filtered set is small enough
   // to ship in one response and re-sort in the widget.

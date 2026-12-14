@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// Proves db.ts brings a DB made by #199 up to #200: its audit_log, whose event_type CHECK has
+// Proves db.ts brings a DB made by eodgooch/OpenTerminal#199 up to eodgooch/OpenTerminal#200: its audit_log, whose event_type CHECK has
 // the first three order event types, is widened for order_replace and order_cancel (keeping its
 // rows and append-only triggers), and its orders table gains `replaces`. Seeded with sqlite
 // directly before db.ts's module-load migrations run, like db.orderAudit.migration.test.ts.
@@ -64,7 +64,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
 });
 
-describe("the #200 migrations of a #199 DB", () => {
+describe("the eodgooch/OpenTerminal#200 migrations of an eodgooch/OpenTerminal#199 DB", () => {
   it("keeps the audit rows already there", () => {
     expect(db.prepare("SELECT event_type FROM audit_log WHERE summary = ?").get("pre-existing fill")).toEqual({ event_type: "order_fill" });
   });
@@ -75,15 +75,15 @@ describe("the #200 migrations of a #199 DB", () => {
     }
   });
 
-  it("takes the Pending Order lifecycle event type (#202), which the same rebuild widens it for", () => {
+  it("takes the Pending Order lifecycle event type (eodgooch/OpenTerminal#202), which the same rebuild widens it for", () => {
     expect(() => writeAuditLog({ eventType: "pending_order", summary: "pending_order", detail: {} })).not.toThrow();
   });
 
-  it("takes the Trade Grant event type (#203), which the same rebuild widens it for", () => {
+  it("takes the Trade Grant event type (eodgooch/OpenTerminal#203), which the same rebuild widens it for", () => {
     expect(() => writeAuditLog({ eventType: "trade_grant", summary: "trade_grant", detail: {} })).not.toThrow();
   });
 
-  it("gives a #199 DB the pending_orders table (#202)", () => {
+  it("gives an eodgooch/OpenTerminal#199 DB the pending_orders table (eodgooch/OpenTerminal#202)", () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pending_orders'").get()).toEqual({ name: "pending_orders" });
   });
 

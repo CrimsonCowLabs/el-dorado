@@ -1,4 +1,4 @@
-// Pending Orders (ADR-0011, #202): an order the AI assistant proposes for a Linked Portfolio,
+// Pending Orders (ADR-0011, eodgooch/OpenTerminal#202): an order the AI assistant proposes for a Linked Portfolio,
 // held for the user to edit, preview, confirm or reject, the way a Pending Action is (ADR-0002).
 // Not a Pending Action: it never writes the ledger. Nothing reaches a Broker until the user
 // confirms it, and then it goes through the core order path (orders.ts) like a ticket order,

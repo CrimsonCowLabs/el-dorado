@@ -2,7 +2,7 @@
 // the registry (Workspace, Sidebar, Terminal), so the built-ins are in place before any of
 // them render; ES modules run this file once however many import it.
 //
-// Built-ins go through registerWidget exactly as a Plugin's web entry will (ADR-0008, #145),
+// Built-ins go through registerWidget exactly as a Plugin's web entry will (ADR-0008, eodgooch/OpenTerminal#145),
 // so a plugin widget is no different from these. Registration order is the add-widget menu
 // order: keep it, and never rename a `type`, since it's stored in persisted workspaces.
 
@@ -50,12 +50,12 @@ registerWidget({ type: "recap", title: "Market Recap", menuLabel: "MARKET RECAP"
 registerWidget({ type: "memory", title: "Memory", menuLabel: "MEMORY", component: MemoryWidget, symbolAware: false, defaultSize: { w: 5, h: 8 } });
 registerWidget({ type: "audit-log", title: "Audit Log", menuLabel: "AUDIT LOG", component: AuditLogWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
 registerWidget({ type: "credit-spread-scan", title: "Credit Spread Scanner", menuLabel: "SPREAD SCANNER", component: CreditSpreadScanWidget, symbolAware: false, defaultSize: { w: 12, h: 10 } });
-// Issue #114: congress-trades is symbol-aware (a ticker-filtered mode alongside #113's
+// Issue eodgooch/OpenTerminal#114: congress-trades is symbol-aware (a ticker-filtered mode alongside eodgooch/OpenTerminal#113's
 // global-only feed), so it gets the SymbolTag/link-to-active-symbol title bar.
 registerWidget({ type: "congress-trades", title: "Congress Trades", menuLabel: "CONGRESS TRADES", component: CongressTradesWidget, symbolAware: true, defaultSize: { w: 8, h: 10 } });
-// The order ticket (ADR-0011, #199): single-leg orders against a Linked Portfolio.
+// The order ticket (ADR-0011, eodgooch/OpenTerminal#199): single-leg orders against a Linked Portfolio.
 registerWidget({ type: "order-ticket", title: "Order Ticket", menuLabel: "ORDER TICKET", component: OrderTicketWidget, symbolAware: false, defaultSize: { w: 5, h: 9 } });
-// Open orders (ADR-0011, #200): a Linked Portfolio's working orders, replaced or cancelled.
+// Open orders (ADR-0011, eodgooch/OpenTerminal#200): a Linked Portfolio's working orders, replaced or cancelled.
 registerWidget({ type: "open-orders", title: "Open Orders", menuLabel: "OPEN ORDERS", component: OpenOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 9 } });
-// Pending Orders (ADR-0011, #202): orders the AI assistant proposed, confirmed or rejected here.
+// Pending Orders (ADR-0011, eodgooch/OpenTerminal#202): orders the AI assistant proposed, confirmed or rejected here.
 registerWidget({ type: "pending-orders", title: "Pending Orders", menuLabel: "PENDING ORDERS", component: PendingOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });

@@ -13,7 +13,7 @@ type Props = {
 };
 
 /**
- * The ⓘ beside a field on the Plugins page (#253): a click, or Enter/Space with it focused,
+ * The ⓘ beside a field on the Plugins page (eodgooch/OpenTerminal#253): a click, or Enter/Space with it focused,
  * opens a popover with the field's description (a disclosure: the ⓘ says whether it's
  * expanded); Escape, a click elsewhere or focus moving elsewhere closes it. Hover never opens
  * it. The popover is always in the markup (hidden while closed) so that the field's control and

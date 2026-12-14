@@ -9,7 +9,7 @@ import { getOptionChain } from "./market.js";
 import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
-// Linked Portfolios (ADR-0011, #196): refuseIfLinked guards every hand-entered ledger write.
+// Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
   linkAccount,
@@ -20,13 +20,13 @@ import {
   unlinkPortfolio,
   viewLink,
 } from "../linkedPortfolios.js";
-// A Linked Portfolio's Transactions are imported from its Broker's fills (#197).
+// A Linked Portfolio's Transactions are imported from its Broker's fills (eodgooch/OpenTerminal#197).
 import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
 
 export const portfolioRouter = Router();
 
-// Each Portfolio with its `link` to a Broker account (ADR-0011, #196), or null for a manual one.
-// A link says whether its Broker is available (#198): while its Plugin is off, it isn't.
+// Each Portfolio with its `link` to a Broker account (ADR-0011, eodgooch/OpenTerminal#196), or null for a manual one.
+// A link says whether its Broker is available (eodgooch/OpenTerminal#198): while its Plugin is off, it isn't.
 const linkOf = (portfolioId: number, links = allPortfolioLinks()) => {
   const link = links.get(portfolioId);
   return link ? viewLink(brokerRegistry, link) : null;
@@ -38,9 +38,9 @@ portfolioRouter.get("/", (_req, res) => {
 });
 
 /**
- * POST /linked (ADR-0011, #196): links one account at a registered Broker as a new Linked
+ * POST /linked (ADR-0011, eodgooch/OpenTerminal#196): links one account at a registered Broker as a new Linked
  * Portfolio, named `name` or after the Broker and account, syncs its Positions and balances
- * from the Broker, and imports the last 365 days of its fills as Transactions (#197). A failed
+ * from the Broker, and imports the last 365 days of its fills as Transactions (eodgooch/OpenTerminal#197). A failed
  * import still links: the server's fill importer tries again on its next round.
  */
 portfolioRouter.post("/linked", async (req, res) => {
@@ -55,7 +55,7 @@ portfolioRouter.post("/linked", async (req, res) => {
 });
 
 /**
- * POST /:id/fills/import-older (#197): imports the 365 days of a Linked Portfolio's Broker
+ * POST /:id/fills/import-older (eodgooch/OpenTerminal#197): imports the 365 days of a Linked Portfolio's Broker
  * fills before its history starts, and answers how many it imported and where its history
  * now starts. 404 for a manual Portfolio, 409 while its Broker's plugin is off, 502 when the
  * Broker fails.
@@ -67,7 +67,7 @@ portfolioRouter.post("/:id/fills/import-older", async (req, res) => {
 });
 
 /**
- * DELETE /:id/link (#198): unlinks a Linked Portfolio, even while its Broker's Plugin is off.
+ * DELETE /:id/link (eodgooch/OpenTerminal#198): unlinks a Linked Portfolio, even while its Broker's Plugin is off.
  * It becomes a manual Portfolio that keeps every Transaction (see unlinkPortfolio). 404 for a
  * Portfolio that isn't linked.
  */
@@ -110,9 +110,9 @@ portfolioRouter.post("/:id/transactions", (req, res) => {
     // Includes spread_id (validated, but nullable/optional, by txSchema) so a
     // manually-entered closing transaction -- e.g. buying back part of a
     // Credit Spread's short Leg -- can be linked to the spread it's closing
-    // out, for GET /:id/positions (issue #52) to fold it into that spread's
+    // out, for GET /:id/positions (issue eodgooch/OpenTerminal#52) to fold it into that spread's
     // aggregated entry instead of surfacing it as an unrelated OPTION
-    // position. Before #52 this column was silently dropped on insert even
+    // position. Before eodgooch/OpenTerminal#52 this column was silently dropped on insert even
     // though txSchema already validated it.
     const info = db
       .prepare(
@@ -142,7 +142,7 @@ const insertTransaction = db.prepare(
 );
 
 /**
- * POST /:id/credit-spreads (issue #51, ADR-0004): submits both Legs of a Credit
+ * POST /:id/credit-spreads (issue eodgooch/OpenTerminal#51, ADR-0004): submits both Legs of a Credit
  * Spread as one linked write instead of two independent manual entries with no
  * relationship to each other. The request shares one underlying symbol/
  * option_type/expiration/quantity/executed_at across both Legs and gives each
@@ -159,7 +159,7 @@ const insertTransaction = db.prepare(
  * Transaction is written) to validate each Leg, and writes both rows in one
  * db.transaction so a spread is never persisted half-written. Does not touch
  * position-aggregation (GET /:id/positions still folds each Leg into its own
- * Position) — that's issue #52.
+ * Position) — that's issue eodgooch/OpenTerminal#52.
  */
 portfolioRouter.post("/:id/credit-spreads", (req, res) => {
   if (refuseIfLinked(res, req.params.id)) return;
@@ -312,10 +312,10 @@ function classifySpreadGroup(group: TxRow[]): { shortStrike: number; longStrike:
 }
 
 /**
- * The spread_id the fill import (#197) gives the Legs of one multi-leg Broker order. Such a
+ * The spread_id the fill import (eodgooch/OpenTerminal#197) gives the Legs of one multi-leg Broker order. Such a
  * group is an order, not an ADR-0004 Credit Spread: it may have up to 4 Legs, mix shares and
  * options, or close a spread opened by an earlier order. So once its Portfolio is unlinked
- * (#198) it is never folded as a spread group; see brokerCreditSpreadOrder for when it makes
+ * (eodgooch/OpenTerminal#198) it is never folded as a spread group; see brokerCreditSpreadOrder for when it makes
  * a Credit Spread Position.
  */
 const isBrokerOrderGroup = (spreadId: string | null): spreadId is string => spreadId?.startsWith("broker-order:") ?? false;
@@ -339,7 +339,7 @@ function instrumentKey(tx: TxRow): string {
 const FLAT_EPSILON = 1e-9;
 
 /**
- * Advances a position that can be long or short by one Transaction (#198): a BUY adds to a
+ * Advances a position that can be long or short by one Transaction (eodgooch/OpenTerminal#198): a BUY adds to a
  * long position or covers a short one, a SELL reduces a long one or opens or adds to a short
  * one, and one that goes past flat opens the other way at its own price. `qty` is negative
  * while short, and `avgPrice` is the average entry price either way. Used for an instrument
@@ -366,7 +366,7 @@ function stepSigned(pos: LegFold, tx: TxRow): LegFold {
 }
 
 /**
- * The short and long Legs of a Broker order that opened a Credit Spread (#198): exactly two
+ * The short and long Legs of a Broker order that opened a Credit Spread (eodgooch/OpenTerminal#198): exactly two
  * OPTION instruments, each only sold or only bought, in equal quantities, meeting ADR-0004's
  * invariants (same symbol, option_type and expiration, different strikes, a net credit).
  * Null for any other order: an iron condor, a 3-Leg ratio, shares with an option, a debit
@@ -402,7 +402,7 @@ export type SingleLegPosition = {
   avgCost: number;
   realizedPnl: number;
   multiplier: number;
-  /** A Linked Portfolio's Broker-reported mark (#206), only when the Broker reported one. */
+  /** A Linked Portfolio's Broker-reported mark (eodgooch/OpenTerminal#206), only when the Broker reported one. */
   markPrice?: number;
 };
 
@@ -427,11 +427,11 @@ export type Position = SingleLegPosition | CreditSpreadPosition;
 /**
  * Aggregated positions with average cost and realized PnL (FIFO-free,
  * average-cost method). Transactions sharing a `spread_id` (ADR-0004, issue
- * #52) are folded Leg-by-Leg and combined into one `CREDIT_SPREAD` entry
+ * eodgooch/OpenTerminal#52) are folded Leg-by-Leg and combined into one `CREDIT_SPREAD` entry
  * instead of surfacing as two unrelated OPTION positions; a null `spread_id`
  * continues to use the original composite-key fold below, unchanged.
  *
- * Exported (issue #90) so the bulk credit-spread-candidate scan
+ * Exported (issue eodgooch/OpenTerminal#90) so the bulk credit-spread-candidate scan
  * (heldCreditSpreadPairs below, and ultimately routes/market.ts) can reuse
  * this exact computation across every portfolio instead of re-deriving
  * positions from raw Transactions a second time -- same reuse pattern as
@@ -439,7 +439,7 @@ export type Position = SingleLegPosition | CreditSpreadPosition;
  * llm/marketTools.ts.
  */
 export function computePositions(portfolioId: number | string): Position[] {
-  // A Linked Portfolio's Positions are the ones its Broker last reported (ADR-0011, #196).
+  // A Linked Portfolio's Positions are the ones its Broker last reported (ADR-0011, eodgooch/OpenTerminal#196).
   const fromBroker = linkedPositions(portfolioId);
   if (fromBroker) return fromBroker;
   const txs = db
@@ -449,8 +449,8 @@ export function computePositions(portfolioId: number | string): Position[] {
   // First pass: group by spread_id and classify each group's shape, so the
   // main loop below can decide per-transaction, in one pass, whether to fold
   // it as a spread Leg or through the ordinary composite-key path.
-  // The Legs of a multi-leg Broker order (#197) are kept apart: they fold per instrument, and
-  // may make a Credit Spread Position afterwards (#198).
+  // The Legs of a multi-leg Broker order (eodgooch/OpenTerminal#197) are kept apart: they fold per instrument, and
+  // may make a Credit Spread Position afterwards (eodgooch/OpenTerminal#198).
   const spreadGroups = new Map<string, TxRow[]>();
   const brokerOrders = new Map<string, TxRow[]>();
   for (const tx of txs) {
@@ -465,7 +465,7 @@ export function computePositions(portfolioId: number | string): Position[] {
     const classified = classifySpreadGroup(group);
     if (classified) validSpreads.set(spreadId, classified);
   }
-  // An instrument with Transactions imported from a Broker (an unlinked Portfolio's, #198)
+  // An instrument with Transactions imported from a Broker (an unlinked Portfolio's, eodgooch/OpenTerminal#198)
   // folds long or short, as a Broker account holds it; any other keeps the long-only fold.
   const signedKeys = new Set(
     txs.filter((tx) => tx.source === "broker" && !(tx.spread_id != null && validSpreads.has(tx.spread_id))).map(instrumentKey)
@@ -548,7 +548,7 @@ export function computePositions(portfolioId: number | string): Position[] {
 
   // A Broker order that opened a Credit Spread makes one Credit Spread Position of its two
   // instruments, while the short one is still short (or flat) and the long one long (or flat),
-  // whatever later orders closed of them (#198). Each instrument goes into one spread at most,
+  // whatever later orders closed of them (eodgooch/OpenTerminal#198). Each instrument goes into one spread at most,
   // the first such order's. Their paired contracts make the spread, and what is left over on
   // either Leg stays its own Position, so a naked short is never hidden inside a spread.
   const claimed = new Set<string>();
@@ -581,7 +581,7 @@ export function computePositions(portfolioId: number | string): Position[] {
   }
 
   const singleLegPositions = [...positions.values()]
-    // A short position (qty < 0, #198) is held as much as a long one.
+    // A short position (qty < 0, eodgooch/OpenTerminal#198) is held as much as a long one.
     .filter((p) => p.qty !== 0 || p.realizedPnl !== 0)
     .map((p) => ({
       symbol: p.symbol,
@@ -664,8 +664,8 @@ portfolioRouter.get("/:id/positions", async (req, res) => {
 });
 
 /**
- * GET /:id/balances (ADR-0011, #196): a Linked Portfolio's balances, as its Broker reports them.
- * `reachable` (#198) says whether this read reached the Broker; when it didn't (its Plugin is
+ * GET /:id/balances (ADR-0011, eodgooch/OpenTerminal#196): a Linked Portfolio's balances, as its Broker reports them.
+ * `reachable` (eodgooch/OpenTerminal#198) says whether this read reached the Broker; when it didn't (its Plugin is
  * off, or it failed), they are the last sync's, from `syncedAt`.
  */
 portfolioRouter.get("/:id/balances", async (req, res) => {
@@ -676,9 +676,9 @@ portfolioRouter.get("/:id/balances", async (req, res) => {
 });
 
 /**
- * GET /:id/positions/evaluate-credit-spread (issue #92): evaluates one open
+ * GET /:id/positions/evaluate-credit-spread (issue eodgooch/OpenTerminal#92): evaluates one open
  * Credit Spread Position against roll/close/expire rules, using live option
- * prices and #88's delta calculation. There's no stored position id
+ * prices and eodgooch/OpenTerminal#88's delta calculation. There's no stored position id
  * (computePositions recomputes positions fresh from Transactions every
  * call -- see that function's own doc comment), so the caller identifies
  * which spread it means via symbol/expiration/shortStrike/longStrike, the
@@ -742,7 +742,7 @@ portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) =>
 /**
  * Every currently-open Credit Spread Position across *every* portfolio,
  * paired with the portfolio id it belongs to. Extracted out of
- * heldCreditSpreadPairs (below) so issue #94's scheduled management-eval
+ * heldCreditSpreadPairs (below) so issue eodgooch/OpenTerminal#94's scheduled management-eval
  * sweep can reuse this exact "enumerate every portfolio, computePositions
  * each, filter to open CREDIT_SPREAD positions with a non-null expiration"
  * loop instead of re-deriving it a third time (heldCreditSpreadPairs was
@@ -777,7 +777,7 @@ export function allOpenCreditSpreadPositions(): Array<{ portfolioId: number; pos
 /**
  * Open Credit Spread Positions across *every* portfolio, as a skip-set of
  * "symbol:expiration" pairs (see creditSpreadScanner.ts's heldPairKey) --
- * issue #90's bulk universe scan must not re-surface a candidate on a
+ * issue eodgooch/OpenTerminal#90's bulk universe scan must not re-surface a candidate on a
  * ticker/expiration the user already holds a Credit Spread Position on.
  * There is no single default-portfolio guarantee (db.ts only seeds one named
  * "Main" if none exist at all -- the app fully supports multiple

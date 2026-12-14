@@ -1,7 +1,7 @@
 // @ts-check
-// The tastytrade Broker (ADR-0011). The read side (#206): accounts, balances and positions (with
+// The tastytrade Broker (ADR-0011). The read side (eodgooch/OpenTerminal#206): accounts, balances and positions (with
 // marks) from tastytrade's REST API, fills from its transactions, and the account streamer
-// keeping a Linked Portfolio's positions, balances and fills live. Orders (#207): the Order
+// keeping a Linked Portfolio's positions, balances and fills live. Orders (#1): the Order
 // Preview from tastytrade's dry-run, and place, replace and cancel over its order API, always
 // at an explicit `Accept-Version`. tastytrade doesn't refuse a repeated order, so the Client
 // Order ID goes in each order's `external-identifier`, and every place and replace first looks

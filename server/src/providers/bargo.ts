@@ -115,7 +115,7 @@ export type BargoTradesFilters = {
   page?: number;
 };
 
-/** Thrown specifically for a 429 response, so callers (and #131/#132's eventual
+/** Thrown specifically for a 429 response, so callers (and eodgooch/OpenTerminal#131/eodgooch/OpenTerminal#132's eventual
  * withFallback wiring) can distinguish "we're rate-limited, back off" from a generic
  * fetch/network failure rather than having both look identical. */
 export class BargoRateLimitError extends Error {
@@ -174,7 +174,7 @@ async function readErrorMessage(res: Response): Promise<string | undefined> {
 /** Fetches congressional trades from Bargo's /trades endpoint and maps them into the
  * shared NormalizedCongressTrade contract. A plain async function, no key required --
  * safe to call as-is and to later wrap in registry.ts's withFallback()/tracked() (not
- * done in this ticket; see #131/#132). Throws a descriptive Error on any non-2xx
+ * done in this ticket; see eodgooch/OpenTerminal#131/eodgooch/OpenTerminal#132). Throws a descriptive Error on any non-2xx
  * response; specifically a BargoRateLimitError on 429 so callers can tell "back off,
  * try again later" apart from every other failure. */
 export async function fetchBargoTrades(filters: BargoTradesFilters = {}): Promise<NormalizedCongressTrade[]> {

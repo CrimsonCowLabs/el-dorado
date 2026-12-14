@@ -2,7 +2,7 @@ import { readImage, saveImage } from "../imageStore.js";
 import type { ChatMessage, ChatMessagePart } from "./types.js";
 
 // Bounds how many of a conversation's *most recent* messages are allowed to carry a
-// live image to the LLM Provider on any one request (#30) -- i.e. a trailing window
+// live image to the LLM Provider on any one request (eodgooch/OpenTerminal#30) -- i.e. a trailing window
 // over message position, not a count of images. This distinction matters: a
 // conversation can carry exactly one image for its entire length (attached on turn 3,
 // never attached again), and that image must still stop being live once enough turns

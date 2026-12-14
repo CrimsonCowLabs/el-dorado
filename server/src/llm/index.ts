@@ -51,7 +51,7 @@ export function activeProvider(): LlmProvider {
  *   gets no override.
  * - A provider that defines it (every Ollama-family provider, today) gets whatever that
  *   policy returns, verbatim -- including `{ unsupported: true, reason }` for a future
- *   provider (e.g. Groq, #82) that declines rather than falling back to a text-only model.
+ *   provider (e.g. Groq, eodgooch/OpenTerminal#82) that declines rather than falling back to a text-only model.
  */
 export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[]): VisionModelResolution {
   if (!messages.some(messageHasImage)) return { model: undefined };
@@ -60,7 +60,7 @@ export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[])
 }
 
 /**
- * Resolves FALLBACK_LLM_PROVIDER (#85) to its provider, or undefined when it's unset --
+ * Resolves FALLBACK_LLM_PROVIDER (eodgooch/OpenTerminal#85) to its provider, or undefined when it's unset --
  * which is the default and means no fallback behavior at all, regardless of which provider
  * is active (current behavior unchanged). Unlike activeProvider() above, an unset value is
  * fine (opt-in feature); an unrecognized value is still a config error, not a silent
@@ -106,7 +106,7 @@ export type ChatWithFallbackOptions = {
 };
 
 /**
- * Calls `primary.chat(request)`. If that throws an error `primary.isRateLimitError` (#85)
+ * Calls `primary.chat(request)`. If that throws an error `primary.isRateLimitError` (eodgooch/OpenTerminal#85)
  * classifies as rate-limiting, and a fallback provider is available (FALLBACK_LLM_PROVIDER
  * by default, or `options.fallback` -- see routes/ai.ts, which resolves it once per request
  * and passes it in on every subsequent call so the same fallback instance keeps serving the

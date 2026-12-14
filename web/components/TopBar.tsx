@@ -43,7 +43,7 @@ export default function TopBar() {
     refetchInterval: 30_000,
   });
   const build = compareBuilds(webBuild(), apiBuild);
-  // The "new tour steps" dot (#178): a switched-on Plugin has a step the user hasn't toured.
+  // The "new tour steps" dot (eodgooch/OpenTerminal#178): a switched-on Plugin has a step the user hasn't toured.
   // Enabling a Plugin never starts the Tour itself; this dot is the only hint.
   const disabledPlugins = useDisabledPlugins((s) => s.disabled);
   const seenTourSteps = useSeenTourSteps((s) => s.seen);

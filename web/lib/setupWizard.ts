@@ -1,9 +1,9 @@
 // The Setup Wizard's step logic (ADR-0010, "The Setup Wizard and how a first run is
-// detected", #174), kept free of React. Its fields come from settingsFieldsFor, the same
+// detected", eodgooch/OpenTerminal#174), kept free of React. Its fields come from settingsFieldsFor, the same
 // list the Settings modal's main section shows, so the two can't drift apart; it never
 // shows an Advanced Setting. Its LLM Provider choices are Settings' own, OpenAI Codex included:
 // for a provider that signs in, the connection step shows the Settings sign-in panel where the
-// key field would be (#242).
+// key field would be (eodgooch/OpenTerminal#242).
 import type { PluginView } from "./pluginSettings";
 import { LLM_PROVIDER_CHOICES, settingsFieldsFor, type SettingsDraft } from "./settingsForm";
 
@@ -74,7 +74,7 @@ export function skipAiDraft(draft: SettingsDraft): SettingsDraft {
   return Object.fromEntries(Object.entries(draft).filter(([name]) => !AI_FIELDS.has(name)));
 }
 
-/** What the last step's line about the Plugins command names (#255): installed Plugins by id,
+/** What the last step's line about the Plugins command names (eodgooch/OpenTerminal#255): installed Plugins by id,
  * hyphens read as spaces ("paper-broker" is "paper broker"), and whether they are switched off. */
 export type PluginsNote = {
   names: string;

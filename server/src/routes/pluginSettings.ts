@@ -1,4 +1,4 @@
-// The Plugins page (ADR-0010, "Plugins: compiled in, switched on or off at runtime", #176):
+// The Plugins page (ADR-0010, "Plugins: compiled in, switched on or off at runtime", eodgooch/OpenTerminal#176):
 // list the installed Plugins and switch each one on or off.
 //
 //   GET /api/settings/plugins  -> { plugins: PluginView[] }
@@ -10,29 +10,29 @@
 //   PUT /api/settings/plugins/market-data-sources  { "<kind>": ["<id>", ...] | null, ... }
 //                              -> { kinds: MarketDataKindView[] }
 //
-// The order of Market Data Sources (ADR-0011, #195): for each data kind some Plugin serves,
+// The order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195): for each data kind some Plugin serves,
 // its sources first choice first, switched on or off, and whether that order was saved or is
 // the `plugins` config order. A PUT saves a kind's order (Plugin ids, each one that serves the
 // kind, at most once; any it leaves out keep their default order after it), or null clears it.
 // The registry reads the stored order on every request.
 //
-// A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, #180) is listed with its
+// A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180) is listed with its
 // `status`, as its hosted API last answered through the proxy (see hostedApiStatus in
 // plugins/hostedApiClient.ts). Check calls that path through the proxy, bypassing the cache, and
 // answers with the list.
 //
-// A Plugin that registered a connection check (Plugin API 1.2.0, #204) is listed with its
+// A Plugin that registered a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204) is listed with its
 // `connection`: not checked yet, or the check's last answer (ok or failed, its message, and when
 // it ran). Check runs it too, whether or not the Plugin is switched on. A Plugin with neither a
 // `statusPath` nor a connection check has no `status` or `connection`, and Check answers 404.
 //
-// Each Plugin's own Settings (Plugin API 1.1.0, #177) are listed under it and saved beside
+// Each Plugin's own Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177) are listed under it and saved beside
 // `enabled`, by key: a string for a text, secret or select ("" or null clears the stored
 // value), true/false for a boolean (null clears). A secret is write-only, as in
 // routes/settings.ts: a read shows only whether it is set and its last 4 characters, and an
 // error never repeats a value.
 //
-// A Plugin whose server entry declared that it trades (Plugin API 1.2.0, ADR-0011, #203) is
+// A Plugin whose server entry declared that it trades (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) is
 // listed with its `tradeGrant`, off until the user grants it, and saved beside `enabled` but
 // apart from it: switching a Plugin on never grants it, and the Trading Switch still overrides
 // it. Each grant or revoke that changes it is a `trade_grant` Audit Log Entry. A Plugin that
@@ -41,7 +41,7 @@
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
-// router. A PUT body is keyed by Plugin id so that each Plugin's own Settings (#177) can join
+// router. A PUT body is keyed by Plugin id so that each Plugin's own Settings (eodgooch/OpenTerminal#177) can join
 // `enabled` in the same object. As with PUT /api/settings, every change is checked before any
 // is saved, and one set by environment can't be written. A change applies to the next
 // request; the web app picks it up on its next page load.
@@ -86,20 +86,20 @@ export interface PluginView {
   id: string;
   /** Its npm package name. */
   name: string;
-  /** Its package.json `description`, the Plugins page's intro for it (#253); "" when it has none. */
+  /** Its package.json `description`, the Plugins page's intro for it (eodgooch/OpenTerminal#253); "" when it has none. */
   description: string;
   enabled: boolean;
   /** Where `enabled` came from; `default` is the plugins config entry. */
   source: SettingSource;
   /** False when the source is env: the UI shows "set by environment" and won't switch it. */
   editable: boolean;
-  /** The Settings its server entry declared, in order (#177). */
+  /** The Settings its server entry declared, in order (eodgooch/OpenTerminal#177). */
   settings: PluginSettingView[];
-  /** What its hosted API last said, only when it declared a `statusPath` (#180). */
+  /** What its hosted API last said, only when it declared a `statusPath` (eodgooch/OpenTerminal#180). */
   status?: HostedApiStatus;
-  /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (#203). */
+  /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (eodgooch/OpenTerminal#203). */
   tradeGrant?: boolean;
-  /** Its connection check's last answer, only for a Plugin that registered one (#204). */
+  /** Its connection check's last answer, only for a Plugin that registered one (eodgooch/OpenTerminal#204). */
   connection?: PluginConnectionStatus;
 }
 
@@ -199,7 +199,7 @@ function parseChanges(
   return { changes };
 }
 
-/** One data kind's Market Data Sources as the Plugins page lists them (#195). */
+/** One data kind's Market Data Sources as the Plugins page lists them (eodgooch/OpenTerminal#195). */
 export interface MarketDataKindView {
   kind: MarketDataKind;
   /** `stored` when an order was saved for the kind, `default` for the plugins config order. */

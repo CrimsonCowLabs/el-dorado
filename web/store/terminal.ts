@@ -6,7 +6,7 @@ import { renamedLocalStorage } from "../lib/renamedStorage";
 import { normalizeSymbol } from "../lib/symbol";
 import { getWidget } from "../lib/widgetRegistry";
 
-// Any type id the widget registry knows, built-in or (from #145) a plugin's. It's an open
+// Any type id the widget registry knows, built-in or (from eodgooch/OpenTerminal#145) a plugin's. It's an open
 // string rather than a union because the registry, not this file, decides which exist, and
 // a persisted workspace may hold a type that is no longer registered (Workspace renders a
 // placeholder for those).
@@ -29,7 +29,7 @@ type TerminalState = {
   commandOpen: boolean;
   /** The Settings modal (ADR-0010). Not persisted, so a reload never reopens it. */
   settingsOpen: boolean;
-  /** The Tour (ADR-0010, #175) is running. Not persisted, so a reload never restarts it. */
+  /** The Tour (ADR-0010, eodgooch/OpenTerminal#175) is running. Not persisted, so a reload never restarts it. */
   tourOpen: boolean;
   setActiveSymbol: (s: string) => void;
   setCommandOpen: (open: boolean) => void;

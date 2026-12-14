@@ -3,7 +3,7 @@ import type { BackfillResult } from "./congressTradesIngest.js";
 
 // Shared between scheduler.ts (writer, via writeCongressTradesSyncSuccess /
 // writeCongressTradesSyncFailure below) and ... nothing yet, on purpose
-// (issue #112 is server-only: no HTTP route exposes this status yet, per
+// (issue eodgooch/OpenTerminal#112 is server-only: no HTTP route exposes this status yet, per
 // that issue's scoping note). It exists so a failed scheduled sync is
 // visible somewhere other than stdout -- mirroring universeScanCache.ts's
 // reasoning for why "just log it" isn't enough: a server operator restarting

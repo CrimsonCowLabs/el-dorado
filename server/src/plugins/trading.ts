@@ -1,4 +1,4 @@
-// Trade Grants (Plugin API 1.2.0, ADR-0011, #203): the trading API a Plugin gets when its server
+// Trade Grants (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203): the trading API a Plugin gets when its server
 // entry calls declareTrading(). A Plugin never gets a Broker: every call goes through the core
 // order path (orders.ts) with the Plugin as its cause, exactly as the user's own orders do, and
 // orders.ts asks this module's `admit` check first on every call, before the Trading Switch:

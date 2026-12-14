@@ -22,7 +22,7 @@ const MARKET_DATA_FIELDS = new Set(["FINNHUB_API_KEY"]);
  * provider's key or base URL (or, for OpenAI Codex, its Sign in with ChatGPT panel), the model,
  * and the Finnhub key. Which fields show follows the provider chosen in the draft, before it's
  * saved. It never shows Advanced Settings, which have their own section (AdvancedSettings)
- * beside it in SettingsModal, as Plugins (#176) will.
+ * beside it in SettingsModal, as Plugins (eodgooch/OpenTerminal#176) will.
  */
 export default function SettingsForm({ settings, draft, onChange, connectionTest, providerSignIn }: Props) {
   const byName = new Map(settings.map((s) => [s.name, s]));

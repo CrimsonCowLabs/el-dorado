@@ -13,7 +13,7 @@ import { DEMO_HOSTED_TOKEN, startHostedApiStub } from "../../../plugins/example/
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
 
-// The acceptance tests for #180 (ADR-0010, Plugin API 1.1.0, "Status path"): the real example
+// The acceptance tests for eodgooch/OpenTerminal#180 (ADR-0010, Plugin API 1.1.0, "Status path"): the real example
 // plugin declares a statusPath on its hosted-API client, and the Plugins page reports what the
 // hosted API said, from proxied calls as they happen and from the Check button.
 //

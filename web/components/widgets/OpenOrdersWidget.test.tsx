@@ -5,7 +5,7 @@ import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
 import type { TimeInForce } from "../../lib/orderTicket";
 import OpenOrdersWidget, { ReplaceFields } from "./OpenOrdersWidget";
 
-// The open-orders widget (#200), server-rendered with renderToStaticMarkup like OrderTicketWidget.test.tsx.
+// The open-orders widget (eodgooch/OpenTerminal#200), server-rendered with renderToStaticMarkup like OrderTicketWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
 let queries: Array<{ queryKey: unknown[]; refetchInterval?: unknown }> = [];
@@ -98,7 +98,7 @@ describe("OpenOrdersWidget", () => {
   });
 });
 
-// Order sessions (#220, ADR-0013), on an order the paper broker is holding: placed at 21:00 ET, in
+// Order sessions (eodgooch/OpenTerminal#220, ADR-0013), on an order the paper broker is holding: placed at 21:00 ET, in
 // `overnight`, to work in early, core and late, it rests until the early session.
 describe("open orders working beyond core", () => {
   let order: OpenOrder;

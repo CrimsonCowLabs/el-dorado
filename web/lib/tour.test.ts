@@ -19,7 +19,7 @@ describe("tourSteps", () => {
     expect(ids.slice(-3)).toEqual(["ai", "plugin-x", "topbar"]);
   });
 
-  it("names the Settings and Plugins commands on the Command Palette step (#255)", () => {
+  it("names the Settings and Plugins commands on the Command Palette step (eodgooch/OpenTerminal#255)", () => {
     const palette = tourSteps().find((s) => s.id === "command-palette");
     expect(palette?.body).toContain("Type a command such as Settings or Plugins to run it.");
   });
@@ -61,7 +61,7 @@ describe("tourCard", () => {
   });
 });
 
-// Plugins' tour steps (Plugin API 1.1.0, #178).
+// Plugins' tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178).
 describe("pluginTourSteps", () => {
   const a = { id: "a.one", target: "a-one", title: "A", body: "a", widget: "a-widget", pluginId: "a" };
   const b = { id: "b.one", target: "b-one", title: "B", body: "b", pluginId: "b" };

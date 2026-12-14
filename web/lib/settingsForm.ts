@@ -1,5 +1,5 @@
-// The Settings modal's form logic (ADR-0010, #171), kept free of React so the modal, and
-// later the Setup Wizard (#174), share one definition of which fields show and what a save
+// The Settings modal's form logic (ADR-0010, eodgooch/OpenTerminal#171), kept free of React so the modal, and
+// later the Setup Wizard (eodgooch/OpenTerminal#174), share one definition of which fields show and what a save
 // sends. Mirrors the server's GET/PUT /api/settings (server/src/routes/settings.ts).
 
 export type SettingSource = "env" | "stored" | "default";
@@ -130,7 +130,7 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     ],
     hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
   },
-  // The Plugins page (ADR-0010's plugins tier, #179). Never shown by the Setup Wizard.
+  // The Plugins page (ADR-0010's plugins tier, eodgooch/OpenTerminal#179). Never shown by the Setup Wizard.
   ELDORADO_LICENSE_KEY: {
     label: "License Key",
     hint: "One key for every paid plugin on your account; buying another plugin doesn't change it. Free features never need it.",

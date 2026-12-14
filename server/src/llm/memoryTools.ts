@@ -21,7 +21,7 @@ export type MemoryEntry = {
 /**
  * The single INSERT entry point for every Memory Entry write. Routed through
  * here (rather than inlined in the tool handler below) so a later audit-log
- * hook (#23, which needs to record every Memory Entry write) is a one-line
+ * hook (eodgooch/OpenTerminal#23, which needs to record every Memory Entry write) is a one-line
  * change to this function instead of a hunt across the file.
  */
 export function createMemoryEntry(content: string, symbol: string | null, category: MemoryCategory | null): MemoryEntry {

@@ -1,5 +1,5 @@
 // @ts-check
-// One DXLink session to tastytrade's quote feed (#204, #205), kept to exactly the
+// One DXLink session to tastytrade's quote feed (eodgooch/OpenTerminal#204, eodgooch/OpenTerminal#205), kept to exactly the
 // subscriptions its consumers currently want: the quote source's Quote/Trade/Summary, the
 // Price Bar source's Candles and the option chain source's Quote/Greeks, all on one FEED
 // channel. The stream never decides what to subscribe to: it is told.

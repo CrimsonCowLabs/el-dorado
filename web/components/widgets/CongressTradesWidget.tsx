@@ -33,7 +33,7 @@ type ChamberFilter = "all" | "house" | "senate";
 type TypeFilter = "all" | "buy" | "sell";
 type RangeFilter = "all" | "7d" | "30d" | "90d";
 
-// Issue #113's global feed filters by disclosure_date on the server (see
+// Issue eodgooch/OpenTerminal#113's global feed filters by disclosure_date on the server (see
 // market.ts's buildCongressTradesQuery for why); these presets compute that
 // range client-side so the widget can offer simple terminal-style buttons
 // instead of a date-picker.
@@ -45,11 +45,11 @@ function presetRange(preset: RangeFilter, now = new Date()): { from?: string; to
   return { from: iso(from), to: iso(now) };
 }
 
-// Issue #114: a symbol-scoped mode alongside the global feed from #113,
+// Issue eodgooch/OpenTerminal#114: a symbol-scoped mode alongside the global feed from eodgooch/OpenTerminal#113,
 // toggled the same way NewsWidget.tsx toggles between "symbol" and "global"
 // (see that file's `mode` state + useWidgetSymbol usage). Defaults to
 // "global" rather than NewsWidget's "symbol" default, since that's this
-// widget's pre-#114 behavior -- an existing dashboard with this widget
+// widget's pre-eodgooch/OpenTerminal#114 behavior -- an existing dashboard with this widget
 // already saved shouldn't change what it shows on next load.
 type Mode = "symbol" | "global";
 
@@ -98,13 +98,13 @@ export default function CongressTradesWidget({ widget }: { widget: WidgetInstanc
 
   return (
     <div>
-      {/* Bargo attribution credit (ADR-0007 / #131, House-fallback coverage verified by #133):
+      {/* Bargo attribution credit (ADR-0007 / eodgooch/OpenTerminal#131, House-fallback coverage verified by eodgooch/OpenTerminal#133):
           Bargo's terms require "a visible, above-the-fold credit linking back to Bargo
           wherever you display the data" for any surface that can render Bargo-sourced
-          trades. #131 wired Bargo in as the Senate daily-sync primary (fetchSenateTradesForDailySync
+          trades. eodgooch/OpenTerminal#131 wired Bargo in as the Senate daily-sync primary (fetchSenateTradesForDailySync
           in congressTradesIngest.ts) and worded this credit as "Senate trade data provided
           in part by Bargo" -- deliberately scoped to Senate only, since that was accurate at
-          the time. #132 later added houseTradesWithBargoFallback, so House rows can now be
+          the time. eodgooch/OpenTerminal#132 later added houseTradesWithBargoFallback, so House rows can now be
           Bargo-sourced too whenever the House Clerk scan fails, which made that Senate-only
           wording stale/inaccurate for House-fallback-sourced rows even though this element
           itself was always rendered unconditionally. Generalized to cover both chambers here;

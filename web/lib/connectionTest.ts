@@ -1,5 +1,5 @@
-// Test connection for an LLM Provider (ADR-0010, #172), kept free of React so the Settings
-// modal and the Setup Wizard (#174) build the same request. Mirrors the server's
+// Test connection for an LLM Provider (ADR-0010, eodgooch/OpenTerminal#172), kept free of React so the Settings
+// modal and the Setup Wizard (eodgooch/OpenTerminal#174) build the same request. Mirrors the server's
 // POST /api/settings/test-connection (server/src/routes/settings.ts).
 import { chosenProvider, LLM_PROVIDER_CHOICES, type SettingsDraft, type SettingView } from "./settingsForm";
 
@@ -27,7 +27,7 @@ export type ConnectionTestResult =
 export type ConnectionTestRequest = Record<string, string | null>;
 
 /** Whether `provider` is an LLM Provider that can be tested ("none" can't): one with a key or
- * base URL, or one that signs in (OpenAI Codex, tested with its Provider Sign-in, #242). */
+ * base URL, or one that signs in (OpenAI Codex, tested with its Provider Sign-in, eodgooch/OpenTerminal#242). */
 export function canTestConnection(provider: string): boolean {
   return LLM_PROVIDER_CHOICES.some((c) => c.id === provider && (c.connectionSetting !== undefined || c.signIn === true));
 }

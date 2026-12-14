@@ -6,17 +6,17 @@
 //   - the AI tool `example_market_proverb` -- a free feature: always answered locally, no
 //     license key or network call involved, unaffected by anything below.
 //   - GET /api/plugins/example/proverb[?topic=risk|trend|patience|crowd]  (behind the API key)
-//     -- the "premium" half of this plugin (ADR-0008, #146): proxied through the core's
+//     -- the "premium" half of this plugin (ADR-0008, eodgooch/OpenTerminal#146): proxied through the core's
 //     hosted-API client to this plugin's own hosted API (a stub, see hostedApiStub.js, so
 //     the whole path demonstrates without a real external service) instead of answered
 //     locally, to show the License Key proxy end-to-end: key attached, cached briefly,
 //     purged on 401/403, every failure classified into one reason for the widget, and a
 //     Deprecation response header surfaced as a notice. Its hosted-API client declares the
-//     statusPath "/status" (Plugin API 1.1.0, #180), so the Plugins page shows its status.
-//   - the Plugin Setting `topic` (Plugin API 1.1.0, #177): "Proverb topic" on the
+//     statusPath "/status" (Plugin API 1.1.0, eodgooch/OpenTerminal#180), so the Plugins page shows its status.
+//   - the Plugin Setting `topic` (Plugin API 1.1.0, eodgooch/OpenTerminal#177): "Proverb topic" on the
 //     Plugins page. The tool and the route use it whenever the caller doesn't ask for a topic. It
 //     is read with getSetting on every call, so changing it applies with no restart.
-//   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, #193, #194): quotes, Price Bars
+//   - a demo Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): quotes, Price Bars
 //     and option chains (with greeks) for the made-up
 //     symbol OTDEMO only (see demoQuotes.js). While the plugin is on, the core asks it first
 //     for those, and the built-in sources serve every symbol it leaves out.
@@ -85,7 +85,7 @@ export default function registerExamplePlugin(api) {
     run: async (args) => ({ ...pickProverb(args.topic ?? settingTopic()), source: "El Dorado example plugin" }),
   });
 
-  // The statusPath (Plugin API 1.1.0, #180) is where the hosted API answers whether the
+  // The statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180) is where the hosted API answers whether the
   // License Key covers this plugin; the Plugins page shows that status and offers Check.
   const hostedClient = api.hostedApiClient(HOSTED_BASE_URL, { statusPath: "/status" });
   const router = express.Router();
@@ -99,7 +99,7 @@ export default function registerExamplePlugin(api) {
   });
   api.registerRouter(router);
 
-  // Plugin API 1.2.0 (ADR-0011, #193, #194): asked for quotes, Price Bars and option chains
+  // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): asked for quotes, Price Bars and option chains
   // before the built-in sources.
   api.registerMarketDataSource(demoMarketDataSource);
 }

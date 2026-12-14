@@ -5,7 +5,7 @@ import * as indicators from "../../lib/indicators";
 import { asOfLabel, type HistoryResponse } from "../../lib/history";
 import type { WidgetInstance } from "../../store/terminal";
 
-// Issue #162: when every provider fails, the server serves stored Price Bars
+// Issue eodgooch/OpenTerminal#162: when every provider fails, the server serves stored Price Bars
 // and flags them stale; the chart then shows an "as of" label beside its
 // freshness indicator, and hides it once a fresh response arrives. Rendered
 // with renderToStaticMarkup like CongressTradesWidget.test.tsx (no DOM here):
@@ -96,8 +96,8 @@ describe("ChartWidget as-of label", () => {
   });
 });
 
-// #224: the chart asks for warmup bars on every Chart Window, and the server
-// alone decides which windows serve them (#232); indicators use them, drawing doesn't.
+// eodgooch/OpenTerminal#224: the chart asks for warmup bars on every Chart Window, and the server
+// alone decides which windows serve them (eodgooch/OpenTerminal#232); indicators use them, drawing doesn't.
 describe("ChartWidget warmup bars", () => {
   const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
@@ -113,7 +113,7 @@ describe("ChartWidget warmup bars", () => {
   });
 
   // The server answers MAX with no warmup bars, its first bar marked as the
-  // window's start, so MAX draws every bar it is served, as before (#232).
+  // window's start, so MAX draws every bar it is served, as before (eodgooch/OpenTerminal#232).
   it("on MAX draws every bar served, with no warmup bars", async () => {
     initial.range = "MAX";
     const headers = { "x-window-start": String(storedBars[0].time) };
@@ -126,7 +126,7 @@ describe("ChartWidget warmup bars", () => {
     expect(history.warmup).toEqual([]);
   });
 
-  it.each(["1D", "5D", "1M"])("on %s with EXT on asks for every session's warmup bars (#226, #227)", async (range) => {
+  it.each(["1D", "5D", "1M"])("on %s with EXT on asks for every session's warmup bars (eodgooch/OpenTerminal#226, eodgooch/OpenTerminal#227)", async (range) => {
     initial.range = range;
     initial.ext = true;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
@@ -139,7 +139,7 @@ describe("ChartWidget warmup bars", () => {
   });
 
   // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).
-  // MAX is served no warmup bars, so its window's bars alone (#232).
+  // MAX is served no warmup bars, so its window's bars alone (eodgooch/OpenTerminal#232).
   it.each([
     ["1Y", 20],
     ["MAX", 0],
@@ -157,7 +157,7 @@ describe("ChartWidget warmup bars", () => {
   });
 });
 
-// #230: YTD between January 1 and the year's first trading bar has no bars.
+// eodgooch/OpenTerminal#230: YTD between January 1 and the year's first trading bar has no bars.
 describe("ChartWidget empty window", () => {
   it("shows an empty-state message on YTD, not an error, and computes no indicators", () => {
     initial.range = "YTD";
@@ -198,7 +198,7 @@ describe("ChartWidget empty window", () => {
   });
 });
 
-// #216: the EXT toggle on the intraday Chart Windows.
+// eodgooch/OpenTerminal#216: the EXT toggle on the intraday Chart Windows.
 describe("ChartWidget EXT toggle", () => {
   const extButton = /<button[^>]*>EXT<\/button>/;
   const queryKey = () => (useQueryMock.mock.calls[0][0] as { queryKey: unknown[] }).queryKey;

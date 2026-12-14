@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import LicenseKeyPane from "./LicenseKeyPane";
 import { LICENSE_KEY_SETTING, type SettingView } from "../../lib/settingsForm";
 
-// The License Key on the Plugins page (#179, #252), server-rendered to static markup like the
+// The License Key on the Plugins page (eodgooch/OpenTerminal#179, eodgooch/OpenTerminal#252), server-rendered to static markup like the
 // other component tests here.
 
 const licenseKey = (source: SettingView["source"], last4: string | null = "K9pQ"): SettingView => ({
@@ -67,7 +67,7 @@ describe("LicenseKeyPane", () => {
     expect(render(licenseKey("stored"), null, { dirty: true })).toContain("will be cleared when you save");
   });
 
-  it("has its own Save, which confirms the save the way the Settings modal does (#244)", () => {
+  it("has its own Save, which confirms the save the way the Settings modal does (eodgooch/OpenTerminal#244)", () => {
     expect(render(licenseKey("stored"), "new-key", { dirty: true })).toMatch(/<button type="submit"[^>]*>Save<\/button>/);
     expect(render(licenseKey("stored"), undefined, { saveSucceeded: true })).toContain("✓ Settings saved");
   });

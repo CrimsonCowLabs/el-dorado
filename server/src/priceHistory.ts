@@ -12,28 +12,28 @@ import { coreHours, etClock, etMinutesSinceMidnight, marketSession, tradingDayOf
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
 
 /**
- * The price-history service (issue #157): the one place that turns a symbol
+ * The price-history service (issue eodgooch/OpenTerminal#157): the one place that turns a symbol
  * and a Chart Window into candles. Both the chart (`GET /history/:symbol`)
  * and earnings history (`GET /earnings-history/:symbol`) get their candles
  * here, so neither builds its own provider chain.
  *
- * With a Price Bar store attached (ADR-0009, issue #158), the daily Chart
+ * With a Price Bar store attached (ADR-0009, issue eodgooch/OpenTerminal#158), the daily Chart
  * Windows (6M, YTD, 1Y) are served as slices of one stored 1d series per
  * symbol: a miss fetches that series once through the provider chain and
  * saves it, so switching between those windows makes no upstream call and
  * the bars survive a restart. Once a series is stored, a stale one is
- * refreshed incrementally (#159): only the bars since the last stored one
+ * refreshed incrementally (eodgooch/OpenTerminal#159): only the bars since the last stored one
  * (plus a few before it, for corrections) and today's bar are fetched.
- * 5Y and MAX (#160) are the same stored series aggregated on read into
+ * 5Y and MAX (eodgooch/OpenTerminal#160) are the same stored series aggregated on read into
  * weekly and monthly bars; the first of them to be asked for backfills the
- * series' full history once. The intraday windows (#161) have stored series
+ * series' full history once. The intraday windows (eodgooch/OpenTerminal#161) have stored series
  * of their own: 1D and 5D read 5-minute bars (5D aggregated into 15-minute
  * ones on read) and 1M reads 1-hour bars, refreshed incrementally by range
  * and only ever from a true intraday source. Crypto and VIX still go
  * straight to their providers, as does every window when no store is
- * attached; with warmup bars asked for, they fetch a longer range (#228).
+ * attached; with warmup bars asked for, they fetch a longer range (eodgooch/OpenTerminal#228).
  * The intraday series hold every Market Session
- * a source has (#215): each bar's session is derived from its time on read,
+ * a source has (eodgooch/OpenTerminal#215): each bar's session is derived from its time on read,
  * and the intraday windows show `core` only unless all sessions are asked for.
  */
 
@@ -51,7 +51,7 @@ export type ChartWindow = string;
  * A request for daily bars from `dailyFrom` (UTC epoch seconds) through
  * today, including today's still-forming bar if the provider has one. The
  * stored daily series is refreshed with these, so a refresh asks only for
- * the recent bars instead of a whole Chart Window (issue #159).
+ * the recent bars instead of a whole Chart Window (issue eodgooch/OpenTerminal#159).
  */
 export type DailyRange = { dailyFrom: number };
 
@@ -62,13 +62,13 @@ export type IntradayInterval = "5m" | "1h";
  * A request for intraday bars at `interval` with `from` <= time < `to` (UTC
  * epoch seconds); without `to` it runs through now, the still-forming bar
  * included. The stored intraday series are fetched and refreshed with these
- * (issue #161). Only a source with real intraday bars can answer one: Nasdaq
+ * (issue eodgooch/OpenTerminal#161). Only a source with real intraday bars can answer one: Nasdaq
  * and Stooq serve daily bars only, and refuse.
  */
 export type IntradayRange = { interval: IntradayInterval; from: number; to?: number };
 
 /**
- * Which Market Sessions an intraday Chart Window shows (#215): `core` (the
+ * Which Market Sessions an intraday Chart Window shows (eodgooch/OpenTerminal#215): `core` (the
  * default, regular hours) or `all` (every session the stored bars cover).
  * Daily windows are `core` only whatever is asked.
  */
@@ -80,7 +80,7 @@ export type CandleRequest = ChartWindow | DailyRange | IntradayRange;
 /**
  * A request for up to `bars` bars at a Chart Window's Bar Interval, all
  * starting before `before` (UTC epoch seconds): the warmup bars before a
- * window that a provider serves by count, as Binance and FRED's VIX do (#228).
+ * window that a provider serves by count, as Binance and FRED's VIX do (eodgooch/OpenTerminal#228).
  */
 export type BarsBefore = { window: ChartWindow; before: number; bars: number };
 
@@ -130,19 +130,19 @@ export type PriceHistoryOptions = {
   /** Clock, for tests. */
   now?: () => Date;
   /** The switched-on plugins' Price Bar sources (Plugin API 1.2.0, ADR-0011,
-   * #194), read on every fetch. They are asked first, before the built-in
+   * eodgooch/OpenTerminal#194), read on every fetch. They are asked first, before the built-in
    * providers, and their bars are stored like any other. A source that
-   * declares all sessions (Plugin API 1.3.0, #215) is asked for them; any
+   * declares all sessions (Plugin API 1.3.0, eodgooch/OpenTerminal#215) is asked for them; any
    * other answers `core` only. None by default; the live service reads the
    * plugin registry. */
   priceBarSources?: () => PriceBarSource[];
 };
 
 /**
- * Candles plus how fresh they are (issue #162). `asOf` is when the bars were
+ * Candles plus how fresh they are (issue eodgooch/OpenTerminal#162). `asOf` is when the bars were
  * last fetched from a provider (epoch ms): for a store-served window, the
  * series' recorded fetch time; otherwise when the candles were loaded. It is
- * null only for a value cached before #162. `stale` says the bars are older
+ * null only for a value cached before eodgooch/OpenTerminal#162. `stale` says the bars are older
  * than the window's normal freshness, because a refresh failed and stored
  * (or last-known cached) bars were served instead.
  */
@@ -151,7 +151,7 @@ export type HistoryResult = {
   asOf: number | null;
   stale: boolean;
   /**
-   * Only when warmup bars were asked for (#224): the time of the first bar
+   * Only when warmup bars were asked for (eodgooch/OpenTerminal#224): the time of the first bar
    * inside the Chart Window; the Price Bars before it are warmup bars, served
    * so a chart's indicators are warmed up from the window's first bar. A
    * window with no warmup support marks its own first bar.
@@ -159,7 +159,7 @@ export type HistoryResult = {
   windowStart?: number;
   /**
    * The window has no bars yet, though the symbol has history before it:
-   * YTD between January 1 and the year's first trading bar (#230). Served
+   * YTD between January 1 and the year's first trading bar (eodgooch/OpenTerminal#230). Served
    * as an empty window (no Price Bars, warmup bars included), not an error.
    */
   emptyWindow?: true;
@@ -171,21 +171,21 @@ export type PriceHistoryService = {
    * an error naming each provider's failure when every provider fails and
    * nothing is stored. An empty result is returned as-is; callers decide
    * whether that's an error. An intraday window (1D, 5D, 1M) shows `core`
-   * bars only unless `sessions` is `all` (#215); a daily window ignores it.
+   * bars only unless `sessions` is `all` (eodgooch/OpenTerminal#215); a daily window ignores it.
    */
   getHistory(symbol: string, window: ChartWindow, sessions?: Sessions, warmup?: number): Promise<Candle[]>;
   /**
    * getHistory(), plus when the candles were fetched and whether they are
-   * stale. With `warmup` > 0 (#224), up to that many Price Bars from before
+   * stale. With `warmup` > 0 (eodgooch/OpenTerminal#224), up to that many Price Bars from before
    * the window's start (capped at MAX_WARMUP_BARS) come first, and
    * `windowStart` marks the window's first bar. The daily windows (6M, YTD,
-   * 1Y), 5Y (weekly bars, #225), 1M (1h bars in `sessions`, #226), 1D and
-   * 5D (5m and 15m bars in `sessions`, #227) have warmup bars; MAX already
+   * 1Y), 5Y (weekly bars, eodgooch/OpenTerminal#225), 1M (1h bars in `sessions`, eodgooch/OpenTerminal#226), 1D and
+   * 5D (5m and 15m bars in `sessions`, eodgooch/OpenTerminal#227) have warmup bars; MAX already
    * holds all the history there is, and any other window serves itself
-   * alone. Crypto, VIX and windows served with no store attached (#228) have
+   * alone. Crypto, VIX and windows served with no store attached (eodgooch/OpenTerminal#228) have
    * them too, fetched as a longer range from their sources; one that can't
    * serve it serves the window alone, its first bar marked. YTD with no bars
-   * yet, for a symbol whose 1Y window has some, is an `emptyWindow` (#230).
+   * yet, for a symbol whose 1Y window has some, is an `emptyWindow` (eodgooch/OpenTerminal#230).
    */
   getHistoryWithFreshness(
     symbol: string,
@@ -196,7 +196,7 @@ export type PriceHistoryService = {
   /**
    * Daily candles for `symbol` from `from` (UTC epoch seconds) through today,
    * for readers that need a date range rather than a Chart Window (earnings
-   * history, issue #163). An equity's are read from the stored daily series,
+   * history, issue eodgooch/OpenTerminal#163). An equity's are read from the stored daily series,
    * refreshed through the providers only when it is stale or missing, so
    * they share bars (and fetches) with the 6M/YTD/1Y chart windows; when the
    * refresh fails, the stored bars are served. The series reaches back
@@ -252,7 +252,7 @@ const VIX_RANGE_N: Record<string, number> = {
 };
 
 /** A VIX Chart Window: its latest daily closes. For the bars before one
- * (#228), the closes before `before`: FRED serves the whole series either way. */
+ * (eodgooch/OpenTerminal#228), the closes before `before`: FRED serves the whole series either way. */
 async function vixHistory(request: ChartWindow | BarsBefore): Promise<Candle[]> {
   const candles = await vixSeries();
   return isBarsBefore(request)
@@ -261,7 +261,7 @@ async function vixHistory(request: ChartWindow | BarsBefore): Promise<Candle[]> 
 }
 
 /** The last download of FRED's whole VIX series, kept for a few seconds so a
- * window and the warmup bars before it share one download (#228). */
+ * window and the warmup bars before it share one download (eodgooch/OpenTerminal#228). */
 let vixDownload: { at: number; series: Promise<Candle[]> } | undefined;
 const VIX_DOWNLOAD_TTL_MS = 5_000;
 
@@ -316,7 +316,7 @@ export function yahooRange(rangeKey: string): { range: string; interval: string 
 // America/New_York would shift it a day off (2026-10-15T00:00:00Z, Nasdaq's
 // label for the Oct 15 session, is Oct 14 in ET). "Today", though, is the ET
 // trading date (todaysBarTime below), not the UTC date of `now`: from 19:00
-// EST / 20:00 EDT until midnight ET the UTC date is already tomorrow (#214).
+// EST / 20:00 EDT until midnight ET the UTC date is already tomorrow (eodgooch/OpenTerminal#214).
 function utcDateString(d: Date): string {
   return d.toISOString().slice(0, 10); // YYYY-MM-DD
 }
@@ -373,13 +373,13 @@ const DAILY_STORE_WINDOWS = new Set(["6M", "YTD", "1Y"]);
 export type AggregateInterval = "15m" | "1wk" | "1mo";
 
 /** Chart Windows served by aggregating the stored 1d series into longer bars
- * on read (issue #160), and the Bar Interval each is shown at. */
+ * on read (issue eodgooch/OpenTerminal#160), and the Bar Interval each is shown at. */
 const AGGREGATED_STORE_WINDOWS: Record<string, AggregateInterval> = { "5Y": "1wk", MAX: "1mo" };
 
 const DAY_SECONDS = 86_400;
 const WEEK_SECONDS = 7 * DAY_SECONDS;
 
-/** The most warmup bars a Chart Window is served before its start (#224):
+/** The most warmup bars a Chart Window is served before its start (eodgooch/OpenTerminal#224):
  * the longest lookback among the chart's indicators (SMA200). */
 export const MAX_WARMUP_BARS = 200;
 
@@ -391,12 +391,12 @@ function dailyWarmupDays(bars: number): number {
 
 /** Where a store-served Chart Window starting at `from` reads its bars from
  * to hold `warmup` bars before it, or null for a window served without
- * warmup bars. The daily windows read enough trading days (#224); 5Y reads
+ * warmup bars. The daily windows read enough trading days (eodgooch/OpenTerminal#224); 5Y reads
  * whole weeks, from the Monday `warmup` weeks before its own first Monday, so
- * its first warmup bar is a whole week too (#225). MAX already holds all the
+ * its first warmup bar is a whole week too (eodgooch/OpenTerminal#225). MAX already holds all the
  * history there is. The intraday windows read enough trading days to hold
  * `warmup` `core` bars at the Bar Interval they are shown at: 1M's 1h bars
- * (#226), 1D's 5m and 5D's 15m bars (#227). With EXT on, every session's
+ * (eodgooch/OpenTerminal#226), 1D's 5m and 5D's 15m bars (eodgooch/OpenTerminal#227). With EXT on, every session's
  * bars count, so the same reach holds more than enough. */
 function warmupReadFrom(window: ChartWindow, from: number, warmup: number): number | null {
   if (!hasWarmupBars(window)) return null;
@@ -416,7 +416,7 @@ function hasWarmupBars(window: ChartWindow): boolean {
 
 /** How far back the first fetch of a symbol's daily series reaches: the
  * longest daily window (1Y, with a few days' margin) plus MAX_WARMUP_BARS
- * trading days before it, so 1Y's indicators are warmed up (#224). */
+ * trading days before it, so 1Y's indicators are warmed up (eodgooch/OpenTerminal#224). */
 const FULL_SERIES_DAYS = 370 + dailyWarmupDays(MAX_WARMUP_BARS);
 
 /** Where a full-history backfill starts: the epoch, so each provider returns
@@ -452,7 +452,7 @@ export function isStoreWindow(window: ChartWindow): boolean {
 
 /**
  * Bars (oldest first) cut to a Chart Window that starts at `windowFrom`
- * (epoch seconds), keeping up to `warmup` bars from before it (#224).
+ * (epoch seconds), keeping up to `warmup` bars from before it (eodgooch/OpenTerminal#224).
  * `windowStart` is the time of the window's first bar; with no bars in the
  * window, nothing is served and it is null. Any Bar Interval: read the series
  * from far enough back, shape it (aggregate, keep its sessions), then slice.
@@ -564,7 +564,7 @@ function toDailyBar(c: Candle): PriceBar {
   return { time: day, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume ?? 0 };
 }
 
-// ---- intraday Chart Windows served from the Price Bar store (#161) ----
+// ---- intraday Chart Windows served from the Price Bar store (eodgooch/OpenTerminal#161) ----
 
 const INTERVAL_SECONDS: Record<IntradayInterval, number> = { "5m": 300, "1h": 3600 };
 
@@ -574,7 +574,7 @@ const INTERVAL_SECONDS: Record<IntradayInterval, number> = { "5m": 300, "1h": 36
  * daily bar must never fill an intraday interval. */
 const INTRADAY_PROVIDERS = ["yahoo", "finnhub"] as const;
 
-/** The Market Sessions each intraday source answers with (#215). Yahoo asks
+/** The Market Sessions each intraday source answers with (eodgooch/OpenTerminal#215). Yahoo asks
  * with includePrePost, so it has early and late bars too. Finnhub's extended
  * hours aren't verified, so it is taken as `core` only: an answer from it
  * never replaces stored extended-hours bars. */
@@ -602,7 +602,7 @@ type IntradayWindowSpec = {
   shape: (bars: PriceBar[], lastDays: LastDays) => PriceBar[];
   /** The fewest `core` bars a full trading day shows in the window, at the
    * Bar Interval it is shown at: how far back its warmup bars are read from
-   * (#226, #227). */
+   * (eodgooch/OpenTerminal#226, eodgooch/OpenTerminal#227). */
   coreBarsPerDay: number;
 };
 
@@ -631,7 +631,7 @@ function isCoreBar(bar: { time: number }): boolean {
 
 /** The bars in `sessions`: the `core` ones, or all of them. Filtered before
  * the bars are grouped into trading days, so a `core` window's days are
- * exactly what they were before extended-hours bars were stored (#215). */
+ * exactly what they were before extended-hours bars were stored (eodgooch/OpenTerminal#215). */
 function inSessions(bars: PriceBar[], sessions: Sessions): PriceBar[] {
   return sessions === "all" ? bars : bars.filter(isCoreBar);
 }
@@ -640,7 +640,7 @@ function inSessions(bars: PriceBar[], sessions: Sessions): PriceBar[] {
 const lastTradingDays: LastDays = (bars, n) => tradingDays(bars).slice(-n).flat();
 
 /** Every trading day with bars: how the bars before a window's trading days
- * are shaped into its warmup bars (#227). */
+ * are shaped into its warmup bars (eodgooch/OpenTerminal#227). */
 const everyTradingDay: LastDays = (bars) => tradingDays(bars).flat();
 
 /** Crypto's days: it trades around the clock, so it has no trading days to
@@ -698,7 +698,7 @@ const SHOWN_BAR_SECONDS: Record<string, number> = {
   "5Y": WEEK_SECONDS,
 };
 
-/** warmupReadFrom() for crypto, which trades around the clock (#228): every
+/** warmupReadFrom() for crypto, which trades around the clock (eodgooch/OpenTerminal#228): every
  * Bar Interval it is shown at is filled all day, every day, so `warmup` bars
  * are just `warmup` intervals back. One interval more covers a partial first
  * period (a 15m quarter), which the cut then drops. */
@@ -708,7 +708,7 @@ function aroundTheClockReadFrom(window: ChartWindow, from: number, warmup: numbe
 }
 
 /** How a symbol's bars fall into days, for a window shaped like a stored one
- * but served straight from its sources (#228): `lastDays` takes a window's
+ * but served straight from its sources (eodgooch/OpenTerminal#228): `lastDays` takes a window's
  * days, `everyDay` shapes the bars before them into warmup bars, and
  * `readFrom` is how far back to ask for `warmup` bars before the window. */
 type DayCounting = {
@@ -732,7 +732,7 @@ type WindowBars = { candles: Candle[]; windowStart?: number };
 
 /** What a refresh of a stored series fetched (oldest first), whether it was
  * saved to the store (true when there was nothing to save), and whether it
- * reached now, so the bars are as fresh as the fetch (#231). `replaces` is
+ * reached now, so the bars are as fresh as the fetch (eodgooch/OpenTerminal#231). `replaces` is
  * the range whose stored bars in `sessions` the fetch replaces rather than
  * adds to (an intraday refresh's; a daily one only adds). */
 type SeriesFetch = {
@@ -771,7 +771,7 @@ function shapeIntradayWindow(
 /** A daily or 5Y window's Price Bars shaped as the store shapes them: keyed to
  * UTC midnight, one bar a day, from `readFrom` on (the window's start `from`
  * without warmup), and aggregated into weekly bars for 5Y. With `readFrom`,
- * cut to `warmup` bars before the window (#228). */
+ * cut to `warmup` bars before the window (eodgooch/OpenTerminal#228). */
 function shapeDailyWindow(
   window: ChartWindow,
   candles: Candle[],
@@ -791,7 +791,7 @@ function shapeDailyWindow(
 
 /** Where an interval's stored series may be pruned up to: the earliest bar
  * any window that reads it may read, its warmup bars included (for 5m, 5D's
- * warmup reach, #227; for 1h, 1M's, #226). Nothing older is read. */
+ * warmup reach, eodgooch/OpenTerminal#227; for 1h, 1M's, eodgooch/OpenTerminal#226). Nothing older is read. */
 function intradayRetentionStart(interval: IntradayInterval, now: Date): number {
   return Math.min(
     ...Object.entries(INTRADAY_STORE_WINDOWS)
@@ -895,7 +895,7 @@ export function createPriceHistoryService(
    * like daily bars counts as that source failing, so intraday bars are never
    * stored as daily ones (the intraday paths check the other way round).
    * `sessions` is what an intraday request wants: only a source that declared
-   * all sessions (Plugin API 1.3.0, #215) is asked for `all`; the rest are
+   * all sessions (Plugin API 1.3.0, eodgooch/OpenTerminal#215) is asked for `all`; the rest are
    * asked as before 1.3.0, with no sessions, and answer `core`. */
   function pluginAttempts(
     request: MarketDataBarsRequest,
@@ -923,7 +923,7 @@ export function createPriceHistoryService(
    * the answer as the store would shape it: `days` says how its bars fall
    * into days (crypto's 1D and 5D take every bar rather than equities'
    * trading days), and an intraday window keeps its bars in `sessions` only
-   * (crypto passes `all`). With `warmup` (#228), the range reaches back far
+   * (crypto passes `all`). With `warmup` (eodgooch/OpenTerminal#228), the range reaches back far
    * enough for that many bars before the window, which `warmed` says, and
    * the shaped answer marks the window's first bar. Null for a window with
    * no such range. */
@@ -994,7 +994,7 @@ export function createPriceHistoryService(
 
   /**
    * A Chart Window not read from the store (no store attached, crypto, VIX).
-   * With `warmup` asked for (#228), the window's range is first asked for
+   * With `warmup` asked for (eodgooch/OpenTerminal#228), the window's range is first asked for
    * reaching back far enough for that many bars before it: of the plugins'
    * Price Bar sources, then of `byRange`'s built-in sources (the equity
    * providers, which serve a range), and shaped and cut as the store-served
@@ -1044,7 +1044,7 @@ export function createPriceHistoryService(
 
   /** A window a provider serves by count (crypto through Binance, VIX
    * through FRED), with up to `warmup` bars before its first one fetched
-   * from the same source at the same Bar Interval (#228), and that first
+   * from the same source at the same Bar Interval (eodgooch/OpenTerminal#228), and that first
    * bar marked. If those can't be fetched, the window is served alone. */
   async function withBarsBefore(
     source: CandleSource,
@@ -1068,7 +1068,7 @@ export function createPriceHistoryService(
   }
 
   /** The built-in equity sources that serve a range, for a no-store window's
-   * warmup (#228): the daily range providers for 1d bars, Nasdaq's answer
+   * warmup (eodgooch/OpenTerminal#228): the daily range providers for 1d bars, Nasdaq's answer
    * patched with today's bar as its window is; the true intraday sources for
    * 5m and 1h bars. */
   function equityRangeAttempts(symbol: string, request: MarketDataBarsRequest): Attempt[] {
@@ -1141,8 +1141,8 @@ export function createPriceHistoryService(
     if (latest === null) return { from: fullFrom, hasStored: false, coveredFrom: fullFrom };
     if (latest < fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
     // A series first fetched when a full fetch reached less far back (before
-    // #224's warmup bars), or stored before `coveredFrom` was recorded at
-    // all (#229), is fetched in full once, to the current reach.
+    // eodgooch/OpenTerminal#224's warmup bars), or stored before `coveredFrom` was recorded at
+    // all (eodgooch/OpenTerminal#229), is fetched in full once, to the current reach.
     const covered = store.coveredFrom(symbol, "1d");
     if (covered === null || covered > fullFrom) return { from: fullFrom, hasStored: true, coveredFrom: fullFrom };
     return { from: Math.max(fullFrom, latest - CORRECTION_DAYS * DAY_SECONDS), hasStored: true, coveredFrom: null };
@@ -1188,7 +1188,7 @@ export function createPriceHistoryService(
    * is stored, otherwise only the bars from refreshPlan() on, plus today's
    * bar once the market has opened. Returns what was fetched, as daily bars,
    * and whether it was saved, so a store write failure still leaves
-   * something to serve (#231). A failed fetch with bars already stored
+   * something to serve (eodgooch/OpenTerminal#231). A failed fetch with bars already stored
    * returns no bars and leaves those to be served; with nothing stored it
    * throws. A backfill asked for while a shallower refresh is in flight runs
    * after it, rather than sharing it. */
@@ -1202,7 +1202,7 @@ export function createPriceHistoryService(
       const range: DailyRange = { dailyFrom: from };
       let answered: { name: string; candles: Candle[] };
       try {
-        // The plugins' Price Bar sources first (ADR-0011, #194), then the built-ins.
+        // The plugins' Price Bar sources first (ADR-0011, eodgooch/OpenTerminal#194), then the built-ins.
         answered = await withFallback([
           ...pluginAttempts({ symbol, interval: "1d", from }).map(
             ([name, fetch]): [string, () => Promise<{ name: string; candles: Candle[] }>] => [
@@ -1273,7 +1273,7 @@ export function createPriceHistoryService(
     const backfill = aggregate !== undefined && (coveredFrom === null || coveredFrom > (readFrom ?? from));
     if (readFrom !== null) {
       // Read far enough back to hold the warmup bars, shape them, then cut to
-      // them (#224; 5Y's weekly ones #225).
+      // them (eodgooch/OpenTerminal#224; 5Y's weekly ones eodgooch/OpenTerminal#225).
       return cutToWarmup(await dailyFromStore(symbol, readFrom, store, backfill, shape), from, warmup);
     }
     return dailyFromStore(symbol, from, store, backfill, shape);
@@ -1298,7 +1298,7 @@ export function createPriceHistoryService(
     if (fetched.saved) {
       return { candles: shape(stored), ...storedFreshness(store.fetchedAt(symbol, "1d"), dailySeriesTtlMs) };
     }
-    // The save failed: serve the stored bars with what was fetched laid over them (#231).
+    // The save failed: serve the stored bars with what was fetched laid over them (eodgooch/OpenTerminal#231).
     const freshness = fetched.reachedNow
       ? { asOf: fetchStartedAt, stale: false }
       : storedFreshness(store.fetchedAt(symbol, "1d"), dailySeriesTtlMs);
@@ -1307,7 +1307,7 @@ export function createPriceHistoryService(
 
   /** The bars from `from` on in `stored` with `fetched` laid over them, one
    * per time, oldest first: what the store would hold had a save of
-   * `fetched` succeeded (#231). Like the save, an answer replaces the stored
+   * `fetched` succeeded (eodgooch/OpenTerminal#231). Like the save, an answer replaces the stored
    * bars in its range, but only those in the sessions it answered for, and
    * an empty one replaces nothing. */
   function overlay(stored: PriceBar[], fetched: SeriesFetch, from: number): PriceBar[] {
@@ -1368,10 +1368,10 @@ export function createPriceHistoryService(
    * an answer spaced like daily bars counts as that source failing. After a
    * save, bars older than any window reads are pruned. Returns what was
    * fetched and whether it was saved, so a store write failure still leaves
-   * something to serve (#231). A failed fetch with bars already stored
+   * something to serve (eodgooch/OpenTerminal#231). A failed fetch with bars already stored
    * returns no bars and leaves those to be served; with nothing stored it
    * throws. One fetch per series at a time: a request that a fetch in flight
-   * already covers shares it, a deeper one runs after it. The series holds every Market Session (#215): a source is
+   * already covers shares it, a deeper one runs after it. The series holds every Market Session (eodgooch/OpenTerminal#215): a source is
    * asked for all of them when it can serve them, and an answer from one that
    * serves `core` only replaces only the stored `core` bars in its range,
    * keeping the extended-hours bars another source stored. */
@@ -1395,7 +1395,7 @@ export function createPriceHistoryService(
       let bars: PriceBar[];
       let answered: Sessions;
       try {
-        // The plugins' Price Bar sources first (ADR-0011, #194), then the built-ins.
+        // The plugins' Price Bar sources first (ADR-0011, eodgooch/OpenTerminal#194), then the built-ins.
         const attempts: Array<[string, () => Promise<Candle[]>, Sessions]> = [
           ...pluginAttempts({ symbol, ...request }, "all"),
           ...INTRADAY_PROVIDERS.map((name): [string, () => Promise<Candle[]>, Sessions] => [
@@ -1427,7 +1427,7 @@ export function createPriceHistoryService(
       try {
         // An empty answer replaces nothing: it can't say the stored bars are wrong.
         // A core-only answer says nothing about the other sessions either, so the
-        // stored extended-hours bars in its range stay (#215).
+        // stored extended-hours bars in its range stay (eodgooch/OpenTerminal#215).
         if (bars.length > 0) {
           const kept = answered === "all" ? [] : store.getBars(symbol, interval, plan.from, to).filter((b) => !isCoreBar(b));
           store.replaceBars(symbol, interval, plan.from, to, [...kept, ...bars].sort((a, b) => a.time - b.time));
@@ -1458,7 +1458,7 @@ export function createPriceHistoryService(
    * first if it is stale or doesn't reach back to the window's start, then
    * read from that start, kept to the bars in `sessions` and shaped (1D's
    * last trading day, 5D's last five as 15m bars, 1M's 1h bars as stored).
-   * With `warmup` (1M #226; 1D and 5D #227), the series is fetched and read
+   * With `warmup` (1M eodgooch/OpenTerminal#226; 1D and 5D eodgooch/OpenTerminal#227), the series is fetched and read
    * from far enough back. The window is shaped from its start exactly as
    * without warmup; the bars in `sessions` before its first bar are shaped
    * the same way (5D's into 15m bars on the same clock quarters), and up to
@@ -1487,7 +1487,7 @@ export function createPriceHistoryService(
     const storedFresh = () => storedFreshness(store.fetchedAt(symbol, spec.interval), ttl);
     if (fetched.saved) return serve(stored, storedFresh());
     // The save failed: shape the stored bars with what was fetched laid over
-    // them (#231). Only a fetch that reached now makes the bars fresh.
+    // them (eodgooch/OpenTerminal#231). Only a fetch that reached now makes the bars fresh.
     return serve(
       overlay(stored, fetched, from),
       fetched.reachedNow ? { asOf: fetchStartedAt, stale: false } : storedFresh()
@@ -1526,8 +1526,8 @@ export function createPriceHistoryService(
   }
 
   /** Whether `result`, served for `window`, is YTD between January 1 and the
-   * year's first trading bar (#230): no Price Bars at all (a window with none
-   * is served without warmup bars too, #224), while the symbol's 1Y window
+   * year's first trading bar (eodgooch/OpenTerminal#230): no Price Bars at all (a window with none
+   * is served without warmup bars too, eodgooch/OpenTerminal#224), while the symbol's 1Y window
    * (with a store, a slice of the same stored series) has some, the newest
    * from before this year. That costs a 1Y load, only while YTD is empty. A
    * symbol with no history at all, one whose 1Y window can't be loaded, and
@@ -1552,8 +1552,8 @@ export function createPriceHistoryService(
     const ttl = isIntradayWindow(window) ? INTRADAY_HISTORY_TTL : HISTORY_TTL;
     const store = getStore();
     // Only the intraday windows have bars outside `core`. A `core` window keeps
-    // the cache key it had before #215, and a window without warmup the one it
-    // had before #224.
+    // the cache key it had before eodgooch/OpenTerminal#215, and a window without warmup the one it
+    // had before eodgooch/OpenTerminal#224.
     const shown: Sessions = isIntradayStoreWindow(window) ? sessions : "core";
     const key = `history:${symbol}:${window}${shown === "all" ? ":all" : ""}${warmup > 0 ? `:warmup${warmup}` : ""}`;
     const value = await cached<HistoryResult | Candle[]>(key, ttl, () => {
@@ -1573,7 +1573,7 @@ export function createPriceHistoryService(
         notStored(symbol, window, TRADING_DAYS, shown, warmup, builtIn, (request) => equityRangeAttempts(symbol, request))
       );
     });
-    // A value cached (and persisted) before #162 is a bare candle array.
+    // A value cached (and persisted) before eodgooch/OpenTerminal#162 is a bare candle array.
     if (Array.isArray(value)) return { candles: value, asOf: null, stale: false };
     // The memory cache serves its last-known value when a load fails (crypto,
     // VIX, no store), and a value can outlive its load by up to one cache TTL:

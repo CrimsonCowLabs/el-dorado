@@ -44,7 +44,7 @@ describe("buildPositionsContext", () => {
     expect(result).toEqual([creditSpread]);
     // Explicitly assert the fields the old symbol/instrumentType/quantity/avgCost-only
     // mapping silently dropped -- and that don't even exist as `avgCost` on this shape --
-    // are present and populated, per issue #65's acceptance criteria.
+    // are present and populated, per issue eodgooch/OpenTerminal#65's acceptance criteria.
     const [position] = result ?? [];
     expect(position).toMatchObject({
       shortStrike: 450,

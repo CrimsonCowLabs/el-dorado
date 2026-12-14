@@ -3,9 +3,9 @@ import type { WidgetInstance } from "../store/terminal";
 
 /**
  * Everything the workspace needs to know about one kind of widget. This is the single
- * place a widget is wired in (issue #143): the add-widget menu, the panel renderer and
+ * place a widget is wired in (issue eodgooch/OpenTerminal#143): the add-widget menu, the panel renderer and
  * addWidget's default size all read from here. Built-ins register through the same
- * registerWidget a Plugin's web entry will use (ADR-0008, #145), so the shape stays
+ * registerWidget a Plugin's web entry will use (ADR-0008, eodgooch/OpenTerminal#145), so the shape stays
  * generic: nothing here knows which widgets exist.
  */
 export type WidgetDefinition = {
@@ -24,7 +24,7 @@ export type WidgetDefinition = {
   /** Key that adds this widget together with Alt, shown as ⌥<key> in the menu. */
   shortcut?: string;
   /** The Plugin it comes from, set by the plugin loader; none for a built-in. A switched-off
-   * Plugin's widgets leave the add-widget menu and show a placeholder (ADR-0010, #176). */
+   * Plugin's widgets leave the add-widget menu and show a placeholder (ADR-0010, eodgooch/OpenTerminal#176). */
   pluginId?: string;
 };
 

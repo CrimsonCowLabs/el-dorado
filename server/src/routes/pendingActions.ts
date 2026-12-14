@@ -71,7 +71,7 @@ function respondTargetGone(res: Response, pa: PendingActionRow): void {
 pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   const pa = findPendingAction(req.params.id, req.params.paId);
   if (!pa) return res.status(404).json({ error: "pending action not found" });
-  // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, #196). Left
+  // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, eodgooch/OpenTerminal#196). Left
   // pending, like a gone target below, so the user can still reject it.
   if (refuseIfLinked(res, req.params.id)) return;
 

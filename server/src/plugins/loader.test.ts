@@ -203,7 +203,7 @@ describe("loadServerPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("gives each plugin's entry a working hostedApiClient scoped to its own plugin id (ADR-0008, #146)", async () => {
+  it("gives each plugin's entry a working hostedApiClient scoped to its own plugin id (ADR-0008, eodgooch/OpenTerminal#146)", async () => {
     const seen: unknown[] = [];
     const usesHostedClient: ServerPluginEntry = async (api) => {
       delete process.env.ELDORADO_LICENSE_KEY;
@@ -232,7 +232,7 @@ describe("loadServerPlugins", () => {
   });
 });
 
-// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (#176): every listed plugin
+// ADR-0010, "Plugins: compiled in, switched on or off at runtime" (eodgooch/OpenTerminal#176): every listed plugin
 // is loaded, and each request is gated on its plugin.<id>.enabled Setting.
 describe("a switched-off plugin", () => {
   afterEach(() => setSettingsStore(null));
@@ -286,7 +286,7 @@ describe("a switched-off plugin", () => {
   });
 });
 
-// Plugin API 1.1.0 (ADR-0010, #177): a server entry declares Plugin Settings with
+// Plugin API 1.1.0 (ADR-0010, eodgooch/OpenTerminal#177): a server entry declares Plugin Settings with
 // registerSetting and reads them with getSetting, env > stored > default, on every call.
 describe("Plugin Settings", () => {
   const values = new Map<string, string>();
@@ -447,7 +447,7 @@ describe("Plugin Settings", () => {
   });
 });
 
-describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
+describe("a hosted-API client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {
   const BASE = "https://hosted.example.invalid";
   const entryDeclaring = (...statusPaths: unknown[]) => {
     let given: Parameters<ServerPluginEntry>[0] | undefined;
@@ -489,7 +489,7 @@ describe("a hosted-API client's statusPath (Plugin API 1.1.0, #180)", () => {
   });
 });
 
-describe("a connection check (Plugin API 1.2.0, #204)", () => {
+describe("a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204)", () => {
   const check = async () => ({ ok: true as const, message: "connected" });
 
   it("is kept on the loaded plugin; a plugin without one has none", async () => {
@@ -628,8 +628,8 @@ describe("a reported connection status (Plugin API 2.2.0, #33)", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #193): a server entry registers a Market Data Source naming the
-// data kinds it serves: quotes (#193), Price Bars and option chains (#194).
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): a server entry registers a Market Data Source naming the
+// data kinds it serves: quotes (eodgooch/OpenTerminal#193), Price Bars and option chains (eodgooch/OpenTerminal#194).
 describe("a Market Data Source", () => {
   afterEach(() => setSettingsStore(null));
 
@@ -664,7 +664,7 @@ describe("a Market Data Source", () => {
     expect(marketDataSources.optionChainSources().map((s) => s.name)).toEqual(["plugin:chains", "plugin:all"]);
   });
 
-  it("carries the Market Sessions a Price Bar source declares, core when it declares none (Plugin API 1.3.0, #215)", async () => {
+  it("carries the Market Sessions a Price Bar source declares, core when it declares none (Plugin API 1.3.0, eodgooch/OpenTerminal#215)", async () => {
     const priceBars = async () => [];
     const { marketDataSources, log, load } = setup({
       ext: { pkg: manifest("ext"), entry: async () => ({ default: registering({ priceBars, priceBarSessions: "all" }) }) },
@@ -764,7 +764,7 @@ describe("a Market Data Source", () => {
   });
 });
 
-// Plugin API 1.2.0 (ADR-0011, #196): a server entry registers a Broker, under its plugin's id.
+// Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#196): a server entry registers a Broker, under its plugin's id.
 describe("a Broker", () => {
   afterEach(() => setSettingsStore(null));
 

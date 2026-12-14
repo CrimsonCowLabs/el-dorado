@@ -15,7 +15,7 @@ import {
   transaction,
 } from "./testing/fakeTastytrade.js";
 
-// The tastytrade Broker's read side (#206), through the plugin's entry as the core loads it:
+// The tastytrade Broker's read side (eodgooch/OpenTerminal#206), through the plugin's entry as the core loads it:
 // accounts, balances, positions and fills from tastytrade's REST API in the Order Environment's
 // own host, and the account streamer keeping them live. A fake fetch answers with fixture
 // responses shaped like tastytrade's documented ones and a fake WebSocket plays the account
@@ -573,7 +573,7 @@ describe("the account streamer", () => {
   });
 });
 
-// Orders (#207): previewed with tastytrade's dry-run, placed, replaced and cancelled over its
+// Orders (#1): previewed with tastytrade's dry-run, placed, replaced and cancelled over its
 // order API at an explicit Accept-Version, each order carrying its Client Order ID as its
 // external-identifier, which is looked up before every send.
 

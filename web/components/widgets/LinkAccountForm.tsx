@@ -12,7 +12,7 @@ import {
 
 /**
  * Picks an account at a registered Broker and links it as a new Linked Portfolio (ADR-0011,
- * #196). Only Brokers whose Plugin is switched on are offered, and an account that is already
+ * eodgooch/OpenTerminal#196). Only Brokers whose Plugin is switched on are offered, and an account that is already
  * linked can't be picked again. `onLinked` gets the new Linked Portfolio.
  */
 export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Portfolio) => void }) {

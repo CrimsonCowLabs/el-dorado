@@ -1,5 +1,5 @@
 // @ts-check
-// tastytrade's account streamer for one environment (#206): a one-directional WebSocket that
+// tastytrade's account streamer for one environment (eodgooch/OpenTerminal#206): a one-directional WebSocket that
 // pushes the full object whenever an account's orders, balances or positions change. The
 // Broker (broker.js) watches the accounts of its Linked Portfolios through it.
 //

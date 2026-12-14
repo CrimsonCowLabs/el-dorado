@@ -9,7 +9,7 @@ import {
   type MarketDataKindView,
 } from "./marketDataSourceOrder";
 
-// The Plugins page's order of Market Data Sources (ADR-0011, #195), kept free of React.
+// The Plugins page's order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195), kept free of React.
 
 const source = (id: string, enabled = true) => ({ id, name: `@acme/plugin-${id}`, enabled });
 

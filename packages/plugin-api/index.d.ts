@@ -10,20 +10,20 @@
 // Plugin API 1.2.0 adds Market Data Sources (registerMarketDataSource) to the server entry,
 // serving quotes, Price Bars and option chains (ADR-0011), and Brokers (registerBroker): accounts,
 // balances, positions, orders and fills behind a broker-neutral contract (ADR-0011). It also adds
-// Trade Grants (#203): a plugin declares that it trades (declareTrading), and while the user has
+// Trade Grants (eodgooch/OpenTerminal#203): a plugin declares that it trades (declareTrading), and while the user has
 // given it a Trade Grant on the Plugins page it previews, places, replaces and cancels orders
 // through the core's order path, never by reaching a Broker itself. And it adds connection
-// checks (registerConnectionCheck, #204): a plugin that talks to an outside service says whether
+// checks (registerConnectionCheck, eodgooch/OpenTerminal#204): a plugin that talks to an outside service says whether
 // it can reach it, and the Plugins page shows the answer with a Check button. A Broker's
-// positions may carry the optional `markPrice` (#206). All of these are additive.
+// positions may carry the optional `markPrice` (eodgooch/OpenTerminal#206). All of these are additive.
 //
-// Plugin API 1.3.0 adds extended-hours Price Bars (#215): a Market Data Source may declare
+// Plugin API 1.3.0 adds extended-hours Price Bars (eodgooch/OpenTerminal#215): a Market Data Source may declare
 // `priceBarSessions: "all"`, and is then asked for every Market Session's 5m and 1h bars with
 // `sessions: "all"` on its MarketDataBarsRequest. A source that doesn't declare it is asked
 // as before and treated as answering `core` only. Both fields are optional, so a plugin built
 // for 1.2.0 loads and behaves unchanged.
 //
-// Plugin API 1.4.0 adds order sessions (ADR-0013, #219): an order may name the Market Sessions
+// Plugin API 1.4.0 adds order sessions (ADR-0013, eodgooch/OpenTerminal#219): an order may name the Market Sessions
 // it works in (`sessions` on BrokerOrderRequest, BrokerOrder and so PluginOrderDraft), and a
 // Broker may declare the session sets it takes (`limits.sessions`). Left out, an order works in
 // `core` only and a Broker takes only that, as before, so the core never sends an order outside
@@ -71,7 +71,7 @@ export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
  * that names any other kind fails its plugin. Later minor versions add kinds here.
  */
 export declare const MARKET_DATA_KINDS: readonly MarketDataKind[];
-/** The Market Sessions a Price Bar request or `priceBarSessions` can name (Plugin API 1.3.0, #215). */
+/** The Market Sessions a Price Bar request or `priceBarSessions` can name (Plugin API 1.3.0, eodgooch/OpenTerminal#215). */
 export declare const MARKET_DATA_BAR_SESSIONS: readonly MarketDataBarSessions[];
 /** The Market Sessions an order may work in, in trading-day order (Plugin API 1.4.0, ADR-0013). */
 export declare const BROKER_SESSIONS: readonly BrokerSession[];
@@ -117,7 +117,7 @@ export type PluginRouter = (req: any, res: any, next: (err?: any) => void) => vo
 
 /**
  * Why a hosted-API call failed, for a widget to show as "unavailable: <reason>" (ADR-0008,
- * #146). Deliberately just these four -- no entitlement-specific reasons -- because this
+ * eodgooch/OpenTerminal#146). Deliberately just these four -- no entitlement-specific reasons -- because this
  * client doesn't interpret the key or decide what it's allowed; the hosted API does, and
  * everything it can say back collapses into one of these from the caller's point of view.
  */
@@ -136,7 +136,7 @@ export type HostedApiResult<T> =
 export type HostedApiWriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
- * A core-provided client for calling this plugin's own hosted API (ADR-0008, #146): attaches
+ * A core-provided client for calling this plugin's own hosted API (ADR-0008, eodgooch/OpenTerminal#146): attaches
  * `ELDORADO_LICENSE_KEY` as a bearer token (read on the server, never sent to or exposed
  * in the browser), caches a successful response for a few hours, and purges this plugin's
  * whole cache the moment the hosted API answers 401 or 403, so a lapsed subscription loses
@@ -206,7 +206,7 @@ export interface PluginSettingDefinition {
 }
 
 /**
- * What a plugin's connection check answers (Plugin API 1.2.0, #204): whether the plugin can
+ * What a plugin's connection check answers (Plugin API 1.2.0, eodgooch/OpenTerminal#204): whether the plugin can
  * reach the outside service it depends on with the credentials in its Settings, and one or two
  * readable sentences saying so (or why not), which the Plugins page shows as they are. The
  * message must never contain a secret.
@@ -214,7 +214,7 @@ export interface PluginSettingDefinition {
 export type PluginConnectionCheckResult = { ok: true; message?: string } | { ok: false; message: string };
 
 /**
- * A plugin's connection check (Plugin API 1.2.0, #204), run on the API server when the user
+ * A plugin's connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204), run on the API server when the user
  * clicks Check under the plugin on the Plugins page, whether or not the plugin is switched on
  * (so credentials can be checked before switching it on). A check that throws, or takes longer
  * than 15 seconds, is shown as failed.
@@ -265,7 +265,7 @@ export interface MarketDataQuote {
 export type MarketDataBarInterval = "5m" | "1h" | "1d";
 
 /**
- * Which Market Sessions' Price Bars a request covers (Plugin API 1.3.0, #215): `core` is
+ * Which Market Sessions' Price Bars a request covers (Plugin API 1.3.0, eodgooch/OpenTerminal#215): `core` is
  * regular hours only (09:30-16:00 ET); `all` is every session the source has bars for (early,
  * core, late and, where it has them, overnight).
  */
@@ -283,7 +283,7 @@ export interface MarketDataBarsRequest {
   from: number;
   to?: number;
   /**
-   * Optional (Plugin API 1.3.0, #215): the Market Sessions to answer with. Left out, it is
+   * Optional (Plugin API 1.3.0, eodgooch/OpenTerminal#215): the Market Sessions to answer with. Left out, it is
    * `core`. Only a source that declares `priceBarSessions: "all"` is ever asked for `all`, and
    * only for 5m and 1h bars: 1d bars are always `core`.
    */
@@ -370,7 +370,7 @@ export interface MarketDataSource {
    */
   priceBars?: (request: MarketDataBarsRequest) => Promise<MarketDataBar[]>;
   /**
-   * Optional (Plugin API 1.3.0, #215): the Market Sessions `priceBars` can serve. Declare
+   * Optional (Plugin API 1.3.0, eodgooch/OpenTerminal#215): the Market Sessions `priceBars` can serve. Declare
    * `"all"` to be asked for every session's 5m and 1h bars (`sessions: "all"`); the answer then
    * replaces the stored bars of every session in the range asked. Left out, it is `"core"`:
    * the source is never asked for all sessions, and its answer replaces only the stored `core`
@@ -485,7 +485,7 @@ export interface BrokerPosition {
   /** Realized profit or loss the Broker reports for the position, if it does. */
   realizedPnl?: number | null;
   /**
-   * Optional (an additive 1.2.0 field, #206): the Broker's current mark per share or contract
+   * Optional (an additive 1.2.0 field, eodgooch/OpenTerminal#206): the Broker's current mark per share or contract
    * (not multiplied), if it reports one. The Portfolio widget values the position at a live
    * quote first and falls back to this mark, then to `averagePrice`.
    */
@@ -651,7 +651,7 @@ export interface Broker {
 }
 
 // ---------------------------------------------------------------------------------------
-// Trading through the core (Plugin API 1.2.0, ADR-0011, Trade Grants, #203)
+// Trading through the core (Plugin API 1.2.0, ADR-0011, Trade Grants, eodgooch/OpenTerminal#203)
 // ---------------------------------------------------------------------------------------
 
 /** An order as a Plugin asks for it: a `BrokerOrderRequest` before the core gives it its Client Order ID. */
@@ -741,7 +741,7 @@ export type PluginOpenOrdersResult =
   | PluginTradingRefusal;
 
 /**
- * The core's trading API for a plugin that declared it trades (Plugin API 1.2.0, ADR-0011, #203).
+ * The core's trading API for a plugin that declared it trades (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203).
  * A plugin never gets a Broker itself: every call goes through the core's order path, as the
  * user's own orders do (the Trading Switch, the Broker's availability and limits, an Order
  * Preview and its Client Order ID, a retried send), and every order event is an Audit Log Entry
@@ -789,7 +789,7 @@ export interface ServerPluginApi {
   registerRouter(router: PluginRouter): void;
   /**
    * Builds a `HostedApiClient` for calling this plugin's hosted API at `baseUrl` (ADR-0008,
-   * #146). See `HostedApiClient` above for what it does and doesn't do. A paid plugin may
+   * eodgooch/OpenTerminal#146). See `HostedApiClient` above for what it does and doesn't do. A paid plugin may
    * pass a `statusPath` (Plugin API 1.1.0) for the Plugins page to show and check its
    * status; call it while the entry runs. A second `statusPath` fails the plugin.
    */
@@ -823,7 +823,7 @@ export interface ServerPluginApi {
    */
   registerBroker(broker: Broker): void;
   /**
-   * Declares that this plugin trades (Plugin API 1.2.0, ADR-0011, #203) and returns its trading
+   * Declares that this plugin trades (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) and returns its trading
    * API (see `PluginTradingApi`). Call it while the entry runs; keep the API and use it at any
    * time after. Declaring is what puts a Trade Grant switch beside the plugin on the
    * Plugins page; the grant is off until the user turns it on, and is separate from switching the
@@ -832,7 +832,7 @@ export interface ServerPluginApi {
    */
   declareTrading(): PluginTradingApi;
   /**
-   * Registers this plugin's connection check (Plugin API 1.2.0, #204; see `PluginConnectionCheck`).
+   * Registers this plugin's connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204; see `PluginConnectionCheck`).
    * Call it while the entry runs. At most one per plugin. The Plugins page then shows the
    * plugin's connection (not checked yet, connected, or failed, with the check's message and when
    * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.

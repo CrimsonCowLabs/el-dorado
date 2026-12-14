@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir } from "./db.js";
 
-// A screenshot pasted/dropped into the AI Assistant's chat input (#29) is saved here,
+// A screenshot pasted/dropped into the AI Assistant's chat input (eodgooch/OpenTerminal#29) is saved here,
 // once, under DATA_DIR -- the same "a plain file under dataDir" pattern auth.ts uses for
 // .api-key, rather than a new SQLite table: an image is an opaque blob with no fields to
 // query/filter/join on (unlike transactions, memory_entries, audit_log), so a table would
-// only add a migration and a BLOB column for no relational benefit. See #30.
+// only add a migration and a BLOB column for no relational benefit. See eodgooch/OpenTerminal#30.
 export const imagesDir = join(dataDir, "images");
 mkdirSync(imagesDir, { recursive: true });
 

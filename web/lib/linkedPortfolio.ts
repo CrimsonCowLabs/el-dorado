@@ -1,4 +1,4 @@
-// Linked Portfolios (ADR-0011, #196) as the web app sees them: the shapes of GET /api/portfolios,
+// Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196) as the web app sees them: the shapes of GET /api/portfolios,
 // GET /api/brokers and GET /api/brokers/:id/accounts, and how a link is described.
 
 export type OrderEnvironment = "sandbox" | "production";
@@ -11,12 +11,12 @@ export type PortfolioLink = {
   accountName: string;
   environment: OrderEnvironment;
   linkedAt: string;
-  /** How far back its Transactions, imported from the Broker's fills, go (#197); null before the first import. */
+  /** How far back its Transactions, imported from the Broker's fills, go (eodgooch/OpenTerminal#197); null before the first import. */
   fillsFrom: string | null;
   /** Up to when the Broker's fills were last fetched; null before the first import. */
   fillsThrough: string | null;
   /**
-   * Whether its Broker is available (#198): its Plugin is switched on. While it isn't, the
+   * Whether its Broker is available (eodgooch/OpenTerminal#198): its Plugin is switched on. While it isn't, the
    * Linked Portfolio is frozen at its last sync and takes no orders.
    */
   brokerAvailable: boolean;
@@ -44,7 +44,7 @@ export type LinkedBalances = {
   netLiquidation: number | null;
   currency: string;
   syncedAt: string | null;
-  /** Whether this read reached the Broker (#198); when it didn't, these are from `syncedAt`. */
+  /** Whether this read reached the Broker (eodgooch/OpenTerminal#198); when it didn't, these are from `syncedAt`. */
   reachable: boolean;
 };
 
@@ -60,14 +60,14 @@ export function describeLink(link: PortfolioLink, brokers: readonly BrokerSummar
 }
 
 /**
- * Whether a Linked Portfolio shows "Broker unavailable" (#198): its Broker's Plugin is off, or
+ * Whether a Linked Portfolio shows "Broker unavailable" (eodgooch/OpenTerminal#198): its Broker's Plugin is off, or
  * the last read of its balances didn't reach the Broker. Either way it shows its last sync.
  */
 export function showsBrokerUnavailable(link: PortfolioLink, balances: Pick<LinkedBalances, "reachable"> | undefined): boolean {
   return !link.brokerAvailable || balances?.reachable === false;
 }
 
-/** What the user confirms before unlinking a Linked Portfolio (#198). */
+/** What the user confirms before unlinking a Linked Portfolio (eodgooch/OpenTerminal#198). */
 export function unlinkConfirmation(portfolioName: string): string {
   return (
     `Unlink "${portfolioName}" from its Broker? It becomes a manual Portfolio that keeps every Transaction, ` +
@@ -79,7 +79,7 @@ export function unlinkConfirmation(portfolioName: string): string {
 export type TransactionGroup<T> = { spreadId: string | null; legs: T[] };
 
 /**
- * Groups Transactions for display (ADR-0004 and its amendment, #197): the Legs sharing a
+ * Groups Transactions for display (ADR-0004 and its amendment, eodgooch/OpenTerminal#197): the Legs sharing a
  * `spread_id` (a Credit Spread, or a multi-leg order filled at a Broker) form one group, placed
  * where the first of them is, and every other Transaction is a group of its own. Order is kept.
  */

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import PendingOrdersWidget from "./PendingOrdersWidget";
 
-// The Pending Orders widget (#202), server-rendered with renderToStaticMarkup like OpenOrdersWidget.test.tsx.
+// The Pending Orders widget (eodgooch/OpenTerminal#202), server-rendered with renderToStaticMarkup like OpenOrdersWidget.test.tsx.
 
 let answers: Record<string, unknown> = {};
 let queries: Array<{ queryKey: unknown[]; refetchInterval?: unknown }> = [];
@@ -108,7 +108,7 @@ describe("PendingOrdersWidget", () => {
   });
 });
 
-// Order sessions (#220, ADR-0013), for a Pending Order at the paper broker.
+// Order sessions (eodgooch/OpenTerminal#220, ADR-0013), for a Pending Order at the paper broker.
 describe("Pending Orders working beyond core", () => {
   const overnight = () => pendingOrder({ order: { ...pendingOrder().order, sessions: ["overnight", "early", "core", "late"] } });
   beforeEach(() => {

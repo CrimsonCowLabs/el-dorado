@@ -27,7 +27,7 @@ const {
 }));
 
 // dailyCongressTradesSync drives real network scanning (houseClerk.js/senateefd.js/
-// bargo.js, #131) and real db persistence (via db.js, which opens a real sqlite file as
+// bargo.js, eodgooch/OpenTerminal#131) and real db persistence (via db.js, which opens a real sqlite file as
 // an import-time side effect) -- fully mocked here (no importOriginal, unlike the
 // routes/market.js mock below) so this file's tests never touch a db, and so
 // runCongressTradesSync's own tests exercise just its try/catch + cache-writing logic,
@@ -146,7 +146,7 @@ describe("runDailyUniverseScan", () => {
   });
 });
 
-// Issue #128: a restart must not re-run a scan that already ran today. The
+// Issue eodgooch/OpenTerminal#128: a restart must not re-run a scan that already ran today. The
 // cache entry (persisted across restarts in production) is the only state a
 // fresh scheduler has, so each test writes it, then starts a new scheduler.
 describe("startDailyUniverseScan after a restart", () => {
@@ -277,7 +277,7 @@ describe("startDailyUniverseScan after a restart", () => {
   });
 });
 
-// Issue #94: scheduled re-evaluation of every open Credit Spread Position,
+// Issue eodgooch/OpenTerminal#94: scheduled re-evaluation of every open Credit Spread Position,
 // once an hour during market hours plus once more shortly after close.
 describe("shouldRunIntradayManagementEval", () => {
   it("is false before the post-open delay has elapsed (09:34 ET)", () => {
@@ -340,7 +340,7 @@ describe("shouldRunAfterCloseManagementEval", () => {
   });
 });
 
-// The market calendar (ADR-0012, #208): Thanksgiving, Thu 2026-11-26, is an NYSE holiday and
+// The market calendar (ADR-0012, eodgooch/OpenTerminal#208): Thanksgiving, Thu 2026-11-26, is an NYSE holiday and
 // Fri 2026-11-27 is an early close, when core ends at 13:00 ET. Both are EST (UTC-5).
 describe("scheduler on an NYSE holiday", () => {
   const thanksgiving = (etTime: string) => new Date(`2026-11-26T${etTime}:00-05:00`);
@@ -531,7 +531,7 @@ describe("runManagementEvaluationSweep", () => {
   });
 });
 
-// Issue #112: scheduled daily run of #111's congress-trades ingest pipeline.
+// Issue eodgooch/OpenTerminal#112: scheduled daily run of eodgooch/OpenTerminal#111's congress-trades ingest pipeline.
 // Unlike shouldRunDailyScan/shouldRunIntradayManagementEval/
 // shouldRunAfterCloseManagementEval above, this has no market-hours gate --
 // congressional disclosure filings have nothing to do with market hours --
@@ -615,7 +615,7 @@ describe("runCongressTradesSync", () => {
     expect(entry.lastError).toMatchObject({ message: "house clerk site unreachable" });
   });
 
-  // #131: when the daily sync's Senate fetch exhausts both Bargo and the direct
+  // eodgooch/OpenTerminal#131: when the daily sync's Senate fetch exhausts both Bargo and the direct
   // scraper (see congressTradesIngest.ts's fetchSenateTradesForDailySync), withFallback
   // rejects with a combined error naming both providers -- this is exactly the kind of
   // "both failed" case that must still surface as a clean, logged, cache-recorded
@@ -635,7 +635,7 @@ describe("runCongressTradesSync", () => {
   });
 });
 
-// #190: an empty value (`export SCAN_SCHEDULE_DELAY_MINUTES=`, or compose's `${VAR:-}`)
+// eodgooch/OpenTerminal#190: an empty value (`export SCAN_SCHEDULE_DELAY_MINUTES=`, or compose's `${VAR:-}`)
 // means unset, so each knob keeps its documented default instead of becoming 0.
 describe("scheduler knobs set to the empty string", () => {
   let scheduler: typeof import("./scheduler.js");

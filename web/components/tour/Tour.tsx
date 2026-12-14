@@ -40,7 +40,7 @@ function actionButton(label: string, onClick: (button: HTMLButtonElement) => voi
 }
 
 /**
- * The Tour (ADR-0010, #175): a driver.js walkthrough of the workspace, run while the
+ * The Tour (ADR-0010, eodgooch/OpenTerminal#175): a driver.js walkthrough of the workspace, run while the
  * store's tourOpen is set (the wizard's "Take the tour", the TopBar's ?, or the palette's
  * "Take the tour"). Steps come from lib/tour.ts. Finishing or dismissing it sets the
  * tour.completedAt marker.
@@ -64,7 +64,7 @@ export default function Tour() {
 
   useEffect(() => {
     if (!open) return;
-    // Switched-on Plugins' steps go between the AI and TopBar steps (#178). Read as the Tour
+    // Switched-on Plugins' steps go between the AI and TopBar steps (eodgooch/OpenTerminal#178). Read as the Tour
     // starts: which Plugins are on is known once per page load.
     const pluginSteps = activePluginTourSteps(useDisabledPlugins.getState().disabled);
     const steps = tourSteps(pluginSteps);

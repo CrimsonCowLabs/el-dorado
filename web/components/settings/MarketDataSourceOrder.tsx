@@ -17,9 +17,9 @@ type Props = {
 };
 
 /**
- * The order of Market Data Sources on the Plugins page (ADR-0011, #195): for each data kind
+ * The order of Market Data Sources on the Plugins page (ADR-0011, eodgooch/OpenTerminal#195): for each data kind
  * a Plugin serves, its sources first choice first, each with up and down buttons. A switched-
- * off source keeps its place but isn't asked. It has its own Save there (#252), and the server
+ * off source keeps its place but isn't asked. It has its own Save there (eodgooch/OpenTerminal#252), and the server
  * follows a saved order from its next request. With no stored order the plugins config order
  * applies, and a saved one can be taken back to it. Nothing shows when no Plugin serves market data.
  */

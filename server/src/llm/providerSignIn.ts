@@ -1,4 +1,4 @@
-// The Provider Sign-in store (ADR-0014, CONTEXT.md "Provider Sign-in"; #237): the tokens an
+// The Provider Sign-in store (ADR-0014, CONTEXT.md "Provider Sign-in"; eodgooch/OpenTerminal#237): the tokens an
 // LLM Provider holds when the user signs in to an account instead of pasting an API key.
 // Today only `openai-codex` has one, from a ChatGPT device-code sign-in (see openaiCodexAuth.ts).
 //
@@ -7,8 +7,8 @@
 // a route. What the browser may see is providerSignInStatus(): "signed in as <email> (<plan>)",
 // expired, or not signed in, read from the ID token's claims.
 //
-// Later issues extend this module rather than reading the stored JSON themselves: chat (#238)
-// reads the tokens with readProviderSignIn(), and refresh (#239) saves rotated tokens with
+// Later issues extend this module rather than reading the stored JSON themselves: chat (eodgooch/OpenTerminal#238)
+// reads the tokens with readProviderSignIn(), and refresh (eodgooch/OpenTerminal#239) saves rotated tokens with
 // saveProviderSignIn() and marks a sign-in that can't be renewed with markProviderSignInExpired().
 import { deleteStoredProviderSignIn, getStoredProviderSignIn, setStoredProviderSignIn } from "../config.js";
 
@@ -23,7 +23,7 @@ export interface ProviderSignInTokens {
   /** The ChatGPT account the tokens act for (`chatgpt_account_id`), sent as ChatGPT-Account-ID. */
   accountId?: string;
   /** When the server allows the next refresh (`earliest_refresh_at`, as epoch ms), if it said
-   * (#239). A refresh before then is skipped while the access token still works. */
+   * (eodgooch/OpenTerminal#239). A refresh before then is skipped while the access token still works. */
   earliestRefreshAt?: number;
 }
 
@@ -31,7 +31,7 @@ export interface ProviderSignInTokens {
 export interface ProviderSignIn extends ProviderSignInTokens {
   /** When the user signed in (ISO 8601). */
   signedInAt: string;
-  /** Set when the sign-in can no longer be renewed (#239). Kept, not deleted, until the user
+  /** Set when the sign-in can no longer be renewed (eodgooch/OpenTerminal#239). Kept, not deleted, until the user
    * signs in again or out. */
   expired?: boolean;
 }
@@ -58,7 +58,7 @@ export function readProviderSignIn(provider: SignInLlmProvider): ProviderSignIn 
 }
 
 /** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). A refresh
- * (#239) passes the original `at`, so signedInAt stays when the user signed in. */
+ * (eodgooch/OpenTerminal#239) passes the original `at`, so signedInAt stays when the user signed in. */
 export function saveProviderSignIn(provider: SignInLlmProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
   const value: ProviderSignIn = { ...tokens, signedInAt: at.toISOString() };
   setStoredProviderSignIn(provider, JSON.stringify(value));

@@ -41,11 +41,11 @@ const COPY_BUTTON: Record<CopyResult | "idle", { label: string; className: strin
 };
 
 /**
- * The OpenAI Codex sign-in panel's markup (ADR-0014, #237): where other LLM Providers have a key
+ * The OpenAI Codex sign-in panel's markup (ADR-0014, eodgooch/OpenTerminal#237): where other LLM Providers have a key
  * field, it shows whether a ChatGPT account is signed in, and runs the device-code sign-in: a
  * short code in large type with a copy button, the link to enter it at, and a countdown. It
  * holds no state; ChatGptSignIn owns the requests, the timer and the copy. When Copy fails, an
- * effect here selects the code so the user can copy it by hand (#243).
+ * effect here selects the code so the user can copy it by hand (eodgooch/OpenTerminal#243).
  */
 export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
   const { data, loadError, busy, actionError, copy } = props;

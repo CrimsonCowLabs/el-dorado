@@ -22,7 +22,7 @@ describe("appendMessage", () => {
     expect(result).not.toBe(original);
   });
 
-  // Regression for #69: a user message and the assistant's reply to it must each be
+  // Regression for eodgooch/OpenTerminal#69: a user message and the assistant's reply to it must each be
   // addable exactly once via independent appendMessage calls -- simulating send()'s
   // optimistic append followed by onSuccess's functional-update append -- with no
   // duplication and no drop, regardless of how many times either step runs.

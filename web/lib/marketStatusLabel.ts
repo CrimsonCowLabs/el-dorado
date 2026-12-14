@@ -9,7 +9,7 @@ const SESSION_CLASS: Record<EquitySession, string> = {
 };
 
 /**
- * The equity Market Session alone (ADR-0012), e.g. "NYSE ARCA LATE", for the order ticket (#220).
+ * The equity Market Session alone (ADR-0012), e.g. "NYSE ARCA LATE", for the order ticket (eodgooch/OpenTerminal#220).
  * Green in core, amber in the extended sessions, red when the equity market is closed.
  */
 export function equitySessionLabel(equity: EquitySession): { text: string; className: string } {

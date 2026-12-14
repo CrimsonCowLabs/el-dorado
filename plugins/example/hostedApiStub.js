@@ -1,5 +1,5 @@
 // @ts-check
-// A stand-in "hosted API" for the example plugin (ADR-0008, #146): plays the role of the
+// A stand-in "hosted API" for the example plugin (ADR-0008, eodgooch/OpenTerminal#146): plays the role of the
 // real paid service a real plugin would call through the core's hosted-API client, so the
 // whole proxy path (key attached, cached, purged on 401/403, status classified, deprecation
 // surfaced) can be exercised and demonstrated with no real external service.
@@ -28,7 +28,7 @@ export const DEMO_HOSTED_TOKEN = "demo-hosted-token";
  *   ?simulate=rate-limited -> 429, regardless of the bearer token
  *   ?simulate=deprecated   -> otherwise-normal response with a Deprecation header set
  *
- * GET /status is the example plugin's `statusPath` (Plugin API 1.1.0, #180). It answers 401 to
+ * GET /status is the example plugin's `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180). It answers 401 to
  * any token but DEMO_HOSTED_TOKEN, and to that one as `statusMode()` says: 200, 403 (the
  * account's license doesn't include this plugin) or no answer at all (a timeout).
  *

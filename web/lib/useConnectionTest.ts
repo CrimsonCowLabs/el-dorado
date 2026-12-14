@@ -22,10 +22,10 @@ export type ConnectionTest = {
 };
 
 /**
- * Test connection (ADR-0010, #172) for the values in a Settings draft, before they're
+ * Test connection (ADR-0010, eodgooch/OpenTerminal#172) for the values in a Settings draft, before they're
  * saved. Testing never saves. Any edit to the tested values hides the old result, so a
  * result always describes what the form shows; only the latest run's answer is kept.
- * Shared by the Settings modal and the Setup Wizard (#174); render it with
+ * Shared by the Settings modal and the Setup Wizard (eodgooch/OpenTerminal#174); render it with
  * <TestConnection test={…} />.
  */
 export function useConnectionTest(settings: SettingView[] | undefined, draft: SettingsDraft): ConnectionTest {

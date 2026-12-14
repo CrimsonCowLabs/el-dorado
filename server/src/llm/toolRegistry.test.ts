@@ -46,7 +46,7 @@ describe("createAiToolRegistry", () => {
     expect(registry.definitions().map((d) => d.name)).toEqual(["a"]);
   });
 
-  // A switched-off Plugin's tools (ADR-0010, #176): asked on every call, so a change applies
+  // A switched-off Plugin's tools (ADR-0010, eodgooch/OpenTerminal#176): asked on every call, so a change applies
   // to the next chat request.
   it("leaves out a tool whose enabled check says no, asking again each time", () => {
     const registry = createAiToolRegistry();

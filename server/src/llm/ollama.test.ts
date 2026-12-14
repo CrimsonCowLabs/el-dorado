@@ -215,7 +215,7 @@ describe("ollamaProvider", () => {
     expect(body.model).toBe("vision-model");
   });
 
-  it("prefers OLLAMA_MODEL over LLM_MODEL when both are set (#85)", async () => {
+  it("prefers OLLAMA_MODEL over LLM_MODEL when both are set (eodgooch/OpenTerminal#85)", async () => {
     process.env.OLLAMA_MODEL = "llama3.1";
     process.env.LLM_MODEL = "should-be-ignored";
     const fetchMock = mockFetchOnce(200, { message: { content: "ok" } });
@@ -287,7 +287,7 @@ describe("ollamaSelfHostedProvider", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("prefers OLLAMA_MODEL over LLM_MODEL for the self-hosted provider too (#85) -- needed when ollama is only a fallback for a provider whose model lives in LLM_MODEL", async () => {
+  it("prefers OLLAMA_MODEL over LLM_MODEL for the self-hosted provider too (eodgooch/OpenTerminal#85) -- needed when ollama is only a fallback for a provider whose model lives in LLM_MODEL", async () => {
     process.env.OLLAMA_MODEL = "llama3.1";
     process.env.LLM_MODEL = "openai/gpt-oss-120b"; // e.g. Groq's model id, when ollama is only the fallback
     const fetchMock = mockFetchOnce(200, { message: { content: "ok" } });
@@ -299,7 +299,7 @@ describe("ollamaSelfHostedProvider", () => {
     delete process.env.OLLAMA_MODEL;
   });
 
-  it("resolveVisionModel chain is OLLAMA_VISION_MODEL || OLLAMA_MODEL || LLM_MODEL (#85)", () => {
+  it("resolveVisionModel chain is OLLAMA_VISION_MODEL || OLLAMA_MODEL || LLM_MODEL (eodgooch/OpenTerminal#85)", () => {
     process.env.LLM_MODEL = "text-only-fallback";
     expect(ollamaSelfHostedProvider.resolveVisionModel?.()).toEqual({ model: "text-only-fallback" });
 

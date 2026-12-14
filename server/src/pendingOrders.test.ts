@@ -6,7 +6,7 @@ import type { Broker, BrokerOrderRequest } from "@crimsoncowlabs/el-dorado-plugi
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 import { createBrokerRegistry } from "./plugins/brokers.js";
 
-// Pending Orders (ADR-0011, #202): an order the AI assistant proposes, held for the user to
+// Pending Orders (ADR-0011, eodgooch/OpenTerminal#202): an order the AI assistant proposes, held for the user to
 // edit, preview, confirm or reject. Tested against plugins/paper-broker through the same kind of
 // forwarding registry as orders.test.ts, so a test can count what reached the Broker and make
 // a send lose its answer. Same tmp-DB-and-dynamic-import pattern.

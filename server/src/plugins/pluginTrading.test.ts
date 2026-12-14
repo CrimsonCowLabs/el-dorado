@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PluginOrderDraft, PluginTradingApi, ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 
-// Trade Grants (ADR-0011, #203): a Plugin that declares it trades reaches Brokers only through
+// Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): a Plugin that declares it trades reaches Brokers only through
 // the core's order path, and only while it is switched on and holds a Trade Grant. Tested with
 // a small test Plugin ("trade-bot") that trades against the real paper-broker plugin, both
 // loaded through the real loader, over a tmp terminal.db (the orders.test.ts pattern).

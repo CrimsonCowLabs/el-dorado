@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { optionsSessionLabel } from "../lib/optionsSessionLabel";
 
 /**
- * The options session of one underlying's option class (#211), from the market calendar, for the
+ * The options session of one underlying's option class (eodgooch/OpenTerminal#211), from the market calendar, for the
  * option chain and the order ticket. Display only; the top bar keeps the generic options flag.
  */
 export default function OptionsSessionStatus({ underlying }: { underlying: string }) {

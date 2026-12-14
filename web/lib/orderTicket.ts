@@ -1,6 +1,6 @@
-// The order ticket's form logic (ADR-0011, #199), kept free of React. The ticket places a
+// The order ticket's form logic (ADR-0011, eodgooch/OpenTerminal#199), kept free of React. The ticket places a
 // single-leg equity or option order, or a multi-leg option order at a net debit or credit
-// (#201), against one Linked Portfolio, through the server's order path
+// (eodgooch/OpenTerminal#201), against one Linked Portfolio, through the server's order path
 // (server/src/orders.ts), which does every safety check itself; what's here only shapes
 // the order, offers what the Broker declared it can carry, and keeps Place disabled until the
 // order on screen is the one last previewed and that preview is still fresh.
@@ -75,7 +75,7 @@ export type OrderLeg = {
 
 /**
  * An order, as the order routes take it: one Leg, or 2 to the Broker's maxLegs option Legs at
- * one net limit price with its `priceEffect`, a debit or a credit (#201).
+ * one net limit price with its `priceEffect`, a debit or a credit (eodgooch/OpenTerminal#201).
  */
 export type TicketOrder = {
   legs: OrderLeg[];
@@ -134,11 +134,11 @@ export function buildOrder(form: OrderTicketForm): { order: TicketOrder } | { er
   };
 }
 
-/** One Leg of the multi-leg ticket (#201), as typed: an option on the ticket's underlying. */
+/** One Leg of the multi-leg ticket (eodgooch/OpenTerminal#201), as typed: an option on the ticket's underlying. */
 export type LegForm = { side: "BUY" | "SELL"; optionType: "CALL" | "PUT"; strike: string; expiration: string; quantity: string };
 
 /**
- * The multi-leg ticket's fields (#201): Legs on one underlying, at one net limit price that is a
+ * The multi-leg ticket's fields (eodgooch/OpenTerminal#201): Legs on one underlying, at one net limit price that is a
  * debit or a credit. A multi-leg order is always a limit order.
  */
 export type MultiLegForm = { symbol: string; legs: LegForm[]; limitPrice: string; priceEffect: "debit" | "credit"; timeInForce: TimeInForce };
@@ -198,7 +198,7 @@ export function buildMultiLegOrder(form: MultiLegForm, maxLegs: number): { order
 
 /**
  * An Order Preview on show. `sent` once a send of it was tried and failed. The open-orders
- * widget (#200) shows a replacement's preview the same way, with its own order shape.
+ * widget (eodgooch/OpenTerminal#200) shows a replacement's preview the same way, with its own order shape.
  */
 export type PreviewedOrder<O = TicketOrder> = {
   order: O;
@@ -331,7 +331,7 @@ const BEYOND_CORE_WARNING = "Outside core hours liquidity is thin, spreads are w
 const OVERNIGHT_WARNING =
   "Overnight, an order may be routed to an alternative trading system (ATS) with no price protection, and a fill before midnight ET is dated the next trading day.";
 
-/** The fixed warning for an order working beyond `core` (#210, Decision 3), or null for a `core` order. */
+/** The fixed warning for an order working beyond `core` (#3, Decision 3), or null for a `core` order. */
 export function sessionsWarning(set: readonly BrokerSession[] | undefined): string | null {
   if (!beyondCore(set)) return null;
   return set.includes("overnight") ? `${BEYOND_CORE_WARNING} ${OVERNIGHT_WARNING}` : BEYOND_CORE_WARNING;

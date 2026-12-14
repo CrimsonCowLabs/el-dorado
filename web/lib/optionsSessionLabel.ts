@@ -9,7 +9,7 @@ const PHASES: Record<OptionsPhase, { words: (until: string) => string; className
 };
 
 /**
- * One underlying's options session (#211), e.g. "SPY OPTIONS OPEN · RTH UNTIL 16:15" or
+ * One underlying's options session (eodgooch/OpenTerminal#211), e.g. "SPY OPTIONS OPEN · RTH UNTIL 16:15" or
  * "AAPL OPTIONS CURB · UNTIL 16:15". Display only: the Broker decides what it accepts.
  */
 export function optionsSessionLabel(underlying: string, session: OptionsSession): { text: string; className: string } {

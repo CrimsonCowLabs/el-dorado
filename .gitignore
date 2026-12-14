@@ -14,10 +14,10 @@ docker-compose.override.yml
 data/*.db*
 data/.api-key
 
-# Persisted chat images (#30) -- user-uploaded content, never checked in
+# Persisted chat images (eodgooch/OpenTerminal#30) -- user-uploaded content, never checked in
 data/images/
 
-# Plugin web entries generated from eldorado.config.json at build time (#145)
+# Plugin web entries generated from eldorado.config.json at build time (eodgooch/OpenTerminal#145)
 web/generated/
 
 # The tastytrade check script (#35): its credentials, and the records each run writes

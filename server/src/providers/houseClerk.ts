@@ -217,9 +217,9 @@ export function toIsoDate(mdY: string): string {
   return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
 }
 
-// Shared output contract with the sibling Senate scanner (#110) — kept here
-// as this module's own copy per #109's instructions (some duplication is
-// fine; #111 reconciles both scanners' copies into one shared module).
+// Shared output contract with the sibling Senate scanner (eodgooch/OpenTerminal#110) — kept here
+// as this module's own copy per eodgooch/OpenTerminal#109's instructions (some duplication is
+// fine; eodgooch/OpenTerminal#111 reconciles both scanners' copies into one shared module).
 //
 // Deviation from the contract as given in the ticket: `transactionType`,
 // `transactionDate`, `amountRangeLow`, and `amountRangeHigh` are nullable

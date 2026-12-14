@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// The Pending Orders routes (#202) over HTTP, the way the Pending Orders widget calls them,
+// The Pending Orders routes (eodgooch/OpenTerminal#202) over HTTP, the way the Pending Orders widget calls them,
 // against the paper broker. The lifecycle itself is tested in pendingOrders.test.ts; this proves
 // the wiring, and that a confirmed Pending Order's order events name it as their cause.
 

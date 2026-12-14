@@ -28,13 +28,13 @@ export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", 
 
 /**
  * The Market Sessions a Price Bar request or a source's `priceBarSessions` can name (Plugin API
- * 1.3.0, #215): `core` (regular hours) or `all`.
+ * 1.3.0, eodgooch/OpenTerminal#215): `core` (regular hours) or `all`.
  * @type {readonly import("./index.js").MarketDataBarSessions[]}
  */
 export const MARKET_DATA_BAR_SESSIONS = Object.freeze(/** @type {const} */ (["core", "all"]));
 
 /**
- * The Market Sessions an order may work in (Plugin API 1.4.0, ADR-0013, #219), in the order they
+ * The Market Sessions an order may work in (Plugin API 1.4.0, ADR-0013, eodgooch/OpenTerminal#219), in the order they
  * run in one trading day: NYSE Arca's `overnight`, `early`, `core` and `late` (ADR-0012). An
  * order's `sessions` and a Broker's `limits.sessions` are sets of these. It is separate from
  * MARKET_DATA_BAR_SESSIONS, whose `core` or `all` is a Price Bar request's scope, not a session.

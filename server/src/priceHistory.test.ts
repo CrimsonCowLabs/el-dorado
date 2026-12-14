@@ -62,7 +62,7 @@ function sources(overrides: Partial<PriceHistorySources> = {}) {
 }
 
 describe("price-history service: provider order per window", () => {
-  // Nasdaq and Stooq serve daily bars only, so (issue #161) an intraday
+  // Nasdaq and Stooq serve daily bars only, so (issue eodgooch/OpenTerminal#161) an intraday
   // window never asks them, store or no store.
   it.each(["1D", "5D", "1M"])("tries only yahoo, then finnhub, for intraday window %s", async (window) => {
     const { sources: s, calls } = sources();
@@ -194,10 +194,10 @@ describe("price-history service: failures and caching", () => {
   });
 });
 
-// ---- daily windows served from the Price Bar store (issue #158) ----
+// ---- daily windows served from the Price Bar store (issue eodgooch/OpenTerminal#158) ----
 
 const DAY = 86_400;
-/** How far back a first fetch of the daily series reaches: 1Y plus 200 trading days, with margin (#224). */
+/** How far back a first fetch of the daily series reaches: 1Y plus 200 trading days, with margin (eodgooch/OpenTerminal#224). */
 const FULL_FETCH_DAYS = 664;
 const NOW = new Date("2026-12-03T15:00:00Z"); // a Thursday, 10:00 ET
 const utc = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
@@ -379,7 +379,7 @@ describe("price-history service: daily windows from the Price Bar store", () => 
   });
 });
 
-// ---- incremental refresh of the stored daily series (issue #159) ----
+// ---- incremental refresh of the stored daily series (issue eodgooch/OpenTerminal#159) ----
 
 describe("price-history service: incremental refresh of the stored daily series", () => {
   let store: PriceBarStore;
@@ -394,7 +394,7 @@ describe("price-history service: incremental refresh of the stored daily series"
   /** Stores a year of daily bars through yesterday, fetched a minute before NOW: stale.
    * Recorded as the symbol's whole history, as a full fetch records it, so a
    * refresh is incremental (a series with no coverage recorded is fetched in
-   * full once, #229). */
+   * full once, eodgooch/OpenTerminal#229). */
   function seed(symbol: string) {
     store.upsertBars(symbol, "1d", dailySeries("2025-11-28", "2026-12-02"));
     store.recordFetch(symbol, "1d", NOW.getTime() - 60_000);
@@ -576,7 +576,7 @@ describe("price-history service: incremental refresh of the stored daily series"
   });
 });
 
-// ---- weekly and monthly bars aggregated from the daily series (issue #160) ----
+// ---- weekly and monthly bars aggregated from the daily series (issue eodgooch/OpenTerminal#160) ----
 
 describe("aggregateBars", () => {
   const d = (date: string, open: number, high: number, low: number, close: number, volume: number): Candle => ({
@@ -786,7 +786,7 @@ describe("price-history service: 5Y and MAX from the stored daily series", () =>
   });
 });
 
-// ---- intraday windows from stored 5m and 1h bars (issue #161) ----
+// ---- intraday windows from stored 5m and 1h bars (issue eodgooch/OpenTerminal#161) ----
 
 describe("price-history service: intraday windows from the Price Bar store", () => {
   let store: PriceBarStore;
@@ -948,8 +948,8 @@ describe("price-history service: intraday windows from the Price Bar store", () 
   });
 
   // These bars run outside `core`, so they are read with every session shown
-  // (#215); the default `core` view's days are tested with the extended-hours bars below.
-  describe("23/5 bars, grouped by trading day (#213)", () => {
+  // (eodgooch/OpenTerminal#215); the default `core` view's days are tested with the extended-hours bars below.
+  describe("23/5 bars, grouped by trading day (eodgooch/OpenTerminal#213)", () => {
     /** 5m bars on every 23/5 trading day `days` (December, so ET is UTC-5):
      * from 21:00 ET the evening before (02:00 UTC) to 20:00 ET (01:00 UTC the
      * next day), with the 20:00-21:00 pause between days. Only bars before
@@ -1152,8 +1152,8 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     await fresh(service, "INTRAPRUNE", "1D");
     await fresh(service, "INTRAPRUNE", "1M");
 
-    // 5m is kept back to 5D's warmup reach (#227): 10 days, then 8 trading days' worth of
-    // calendar days (26) for 200 core 15m bars. 1h back to 1M's warmup reach (#226): a calendar
+    // 5m is kept back to 5D's warmup reach (eodgooch/OpenTerminal#227): 10 days, then 8 trading days' worth of
+    // calendar days (26) for 200 core 15m bars. 1h back to 1M's warmup reach (eodgooch/OpenTerminal#226): a calendar
     // month, then 34 trading days' worth of calendar days (62) for 200 core bars.
     expect(store.getBars("INTRAPRUNE", "5m", 0, NOW_S - 36 * DAY)).toEqual([]);
     expect(store.getBars("INTRAPRUNE", "5m", NOW_S - 36 * DAY, NOW_S).length).toBeGreaterThan(1500);
@@ -1178,7 +1178,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
   });
 });
 
-// ---- freshness of the served bars when every provider fails (issue #162) ----
+// ---- freshness of the served bars when every provider fails (issue eodgooch/OpenTerminal#162) ----
 
 describe("price-history service: freshness of served bars", () => {
   let store: PriceBarStore;
@@ -1299,7 +1299,7 @@ describe("price-history service: freshness of served bars", () => {
   });
 });
 
-// ---- a plugin's Market Data Source for Price Bars (Plugin API 1.2.0, ADR-0011, #194) ----
+// ---- a plugin's Market Data Source for Price Bars (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#194) ----
 
 describe("price-history service: a plugin's Price Bar source", () => {
   let store: PriceBarStore;
@@ -1437,9 +1437,9 @@ describe("price-history service: a plugin's Price Bar source", () => {
   });
 });
 
-// ---- extended-hours Price Bars: all sessions stored, filtered on read (#215, ADR-0009) ----
+// ---- extended-hours Price Bars: all sessions stored, filtered on read (eodgooch/OpenTerminal#215, ADR-0009) ----
 
-describe("price-history service: extended-hours bars (#215)", () => {
+describe("price-history service: extended-hours bars (eodgooch/OpenTerminal#215)", () => {
   let store: PriceBarStore;
   beforeEach(() => {
     store = openPriceBarStore(":memory:");
@@ -1608,7 +1608,7 @@ describe("price-history service: extended-hours bars (#215)", () => {
       const all = await fresh(svc(s, () => NOW, [{ name: "plugin:coreonly", priceBars }]), "EXTKEEP", "5D", "all");
 
       expect(calls).toEqual([]);
-      // Asked just as before #215, with no sessions.
+      // Asked just as before eodgooch/OpenTerminal#215, with no sessions.
       expect(asked(priceBars)).not.toHaveProperty("sessions");
       const stored = store.getBars("EXTKEEP", "5m", 0, Infinity);
       expect(stored.filter((b) => b.volume === 0)).toEqual(extended);
@@ -1660,9 +1660,9 @@ describe("price-history service: extended-hours bars (#215)", () => {
   });
 });
 
-// ---- warmup bars before a daily Chart Window (#224) ----
+// ---- warmup bars before a daily Chart Window (eodgooch/OpenTerminal#224) ----
 
-describe("price-history service: warmup bars for the daily windows (#224) and 5Y (#225)", () => {
+describe("price-history service: warmup bars for the daily windows (eodgooch/OpenTerminal#224) and 5Y (eodgooch/OpenTerminal#225)", () => {
   let dir: string;
   let store: PriceBarStore;
   beforeEach(() => {
@@ -1769,7 +1769,7 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     expect(s.nasdaq).toHaveBeenLastCalledWith("WARMDEEP", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
   });
 
-  it("serves a warmed daily window from the stored and fetched bars when saving the deeper fetch fails (#231)", async () => {
+  it("serves a warmed daily window from the stored and fetched bars when saving the deeper fetch fails (eodgooch/OpenTerminal#231)", async () => {
     const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
     for (const symbol of ["WARMDSAVED", "WARMDUNSAVED"]) {
       store.upsertBars(symbol, "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
@@ -1796,7 +1796,7 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     }
   });
 
-  it("deepens, once, a series stored before its coverage date was recorded (#229)", async () => {
+  it("deepens, once, a series stored before its coverage date was recorded (eodgooch/OpenTerminal#229)", async () => {
     const shallowFrom = NOW.getTime() / 1000 - 400 * DAY;
     store.upsertBars("WARMNOCOV", "1d", dailySeries(isoDay(shallowFrom), "2026-12-02"));
     store.recordFetch("WARMNOCOV", "1d", NOW.getTime() - 60_000);
@@ -1820,7 +1820,7 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     expect(calls).toEqual(["nasdaq", "nasdaq", "nasdaq"]);
   });
 
-  it("fetches a recently listed symbol stored before coverage tracking in full only once (#229)", async () => {
+  it("fetches a recently listed symbol stored before coverage tracking in full only once (eodgooch/OpenTerminal#229)", async () => {
     store.upsertBars("WARMNEW", "1d", dailySeries("2026-09-01", "2026-12-02"));
     store.recordFetch("WARMNEW", "1d", NOW.getTime() - 60_000);
     const { sources: s, calls } = deepSources(dailySeries("2026-09-01", "2026-12-03"));
@@ -1842,7 +1842,7 @@ describe("price-history service: warmup bars for the daily windows (#224) and 5Y
     expect(calls).toEqual(["nasdaq", "nasdaq", "nasdaq"]);
   });
 
-  it("serves 5Y with 200 whole weekly bars before the window, aggregated from the daily series (#225)", async () => {
+  it("serves 5Y with 200 whole weekly bars before the window, aggregated from the daily series (eodgooch/OpenTerminal#225)", async () => {
     const svc = service(deepSources().sources);
 
     const plain = await svc.getHistoryWithFreshness("WARM5Y", "5Y");
@@ -1917,9 +1917,9 @@ describe("sliceWithWarmup", () => {
   });
 });
 
-// ---- warmup bars before 1M's 1h window (#226) ----
+// ---- warmup bars before 1M's 1h window (eodgooch/OpenTerminal#226) ----
 
-describe("price-history service: warmup bars for 1M (#226)", () => {
+describe("price-history service: warmup bars for 1M (eodgooch/OpenTerminal#226)", () => {
   let store: PriceBarStore;
   beforeEach(() => {
     store = openPriceBarStore(":memory:");
@@ -2028,7 +2028,7 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
     expect(all.candles.findIndex((c) => c.time === all.windowStart)).toBe(200);
   });
 
-  it("serves a warmed 1M from the stored and fetched bars when saving the missing older part fails (#231)", async () => {
+  it("serves a warmed 1M from the stored and fetched bars when saving the missing older part fails (eodgooch/OpenTerminal#231)", async () => {
     const { sources: s } = sources({ yahoo: hourlySource(ALL) });
     const service = svc(s);
     await plain(service, "WARM1MSAVED", "core");
@@ -2080,7 +2080,7 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
     expect(result.candles[0].time).toBe(at("2026-10-26T13:30:00Z"));
   });
 
-  // The same bars served straight from the sources, with no store to read (#228, #233).
+  // The same bars served straight from the sources, with no store to read (eodgooch/OpenTerminal#228, eodgooch/OpenTerminal#233).
   describe("with no store attached", () => {
     const noStore = (s: PriceHistorySources) =>
       createPriceHistoryService(s, { now: () => NOW, priceBarSources: () => [] });
@@ -2124,9 +2124,9 @@ describe("price-history service: warmup bars for 1M (#226)", () => {
   });
 });
 
-// ---- warmup bars before 1D's and 5D's 5m windows (#227) ----
+// ---- warmup bars before 1D's and 5D's 5m windows (eodgooch/OpenTerminal#227) ----
 
-describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
+describe("price-history service: warmup bars for 1D and 5D (eodgooch/OpenTerminal#227)", () => {
   let store: PriceBarStore;
   beforeEach(() => {
     store = openPriceBarStore(":memory:");
@@ -2297,7 +2297,7 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
   });
 
   it.each(["1D", "5D"] as const)(
-    "serves a warmed %s from the stored and fetched bars when saving the missing older part fails (#231)",
+    "serves a warmed %s from the stored and fetched bars when saving the missing older part fails (eodgooch/OpenTerminal#231)",
     async (window) => {
       const { sources: s } = sources({ yahoo: fiveMinuteSource() });
       const service = svc(s);
@@ -2327,7 +2327,7 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     }
   );
 
-  it("drops a stored bar a failed-to-save refresh no longer has, as a saved one would (#231)", async () => {
+  it("drops a stored bar a failed-to-save refresh no longer has, as a saved one would (eodgooch/OpenTerminal#231)", async () => {
     let now = MONDAY;
     const dropped = at("2026-11-30T14:45:00Z");
     const yahoo = fiveMinuteSource("2026-09-01", () => now);
@@ -2367,7 +2367,7 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
     expect(result.candles[0].time).toBe(at("2026-11-24T14:30:00Z"));
   });
 
-  // The same bars served straight from the sources, with no store to read (#228, #233).
+  // The same bars served straight from the sources, with no store to read (eodgooch/OpenTerminal#228, eodgooch/OpenTerminal#233).
   // 1D in core is covered with the other no-store windows below.
   describe("with no store attached", () => {
     const noStore = (s: PriceHistorySources) =>
@@ -2436,9 +2436,9 @@ describe("price-history service: warmup bars for 1D and 5D (#227)", () => {
   });
 });
 
-// ---- warmup bars on the paths that don't read the store: crypto, VIX, no store (#228) ----
+// ---- warmup bars on the paths that don't read the store: crypto, VIX, no store (eodgooch/OpenTerminal#228) ----
 
-describe("price-history service: warmup bars for crypto, VIX and store-less windows (#228)", () => {
+describe("price-history service: warmup bars for crypto, VIX and store-less windows (eodgooch/OpenTerminal#228)", () => {
   /** `n` bars `step` seconds apart, the last one starting `step` before `end`. */
   const spaced = (n: number, step: number, end: number): Candle[] =>
     Array.from({ length: n }, (_, i) => end - (n - i) * step).map((t) => ({
@@ -2670,9 +2670,9 @@ describe("price-history service: warmup bars for crypto, VIX and store-less wind
   });
 });
 
-// #230: between January 1 and the year's first trading bar, YTD has no bars.
+// eodgooch/OpenTerminal#230: between January 1 and the year's first trading bar, YTD has no bars.
 // That's expected, so it's served as an empty window rather than an error.
-describe("price-history service: YTD before the year's first trading bar (#230)", () => {
+describe("price-history service: YTD before the year's first trading bar (eodgooch/OpenTerminal#230)", () => {
   let dir: string;
   let store: PriceBarStore;
   beforeEach(() => {

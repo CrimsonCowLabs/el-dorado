@@ -171,7 +171,7 @@ describe("findCreditSpreadCandidates", () => {
   });
 });
 
-describe("excludeHeldPositions (issue #90: skip ticker/expiration pairs with an open Credit Spread Position)", () => {
+describe("excludeHeldPositions (issue eodgooch/OpenTerminal#90: skip ticker/expiration pairs with an open Credit Spread Position)", () => {
   function candidate(symbol: string, expiration: string) {
     return { symbol, expiration } as { symbol: string; expiration: string };
   }

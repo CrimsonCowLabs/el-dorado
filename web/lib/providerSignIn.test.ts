@@ -4,7 +4,7 @@ import { FALLBACK_LLM_PROVIDER_CHOICES, LLM_PROVIDER_CHOICES, settingsFieldsFor,
 import { buildConnectionTestRequest, canTestConnection } from "./connectionTest";
 import { stepFields } from "./setupWizard";
 
-// Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, #237).
+// Sign in with ChatGPT for the OpenAI Codex LLM Provider (ADR-0014, eodgooch/OpenTerminal#237).
 
 describe("describeSignIn", () => {
   it("names the account and its plan", () => {
@@ -59,16 +59,16 @@ describe("OpenAI Codex as an LLM Provider choice", () => {
     expect(settingsFieldsFor("openai-codex")).toEqual(["LLM_PROVIDER", "LLM_MODEL", "FINNHUB_API_KEY"]);
   });
 
-  it("is a Fallback Provider choice (#241)", () => {
+  it("is a Fallback Provider choice (eodgooch/OpenTerminal#241)", () => {
     expect(FALLBACK_LLM_PROVIDER_CHOICES.map((c) => c.id)).toContain("openai-codex");
   });
 
-  it("is connection-testable, with its sign-in rather than a key (#242)", () => {
+  it("is connection-testable, with its sign-in rather than a key (eodgooch/OpenTerminal#242)", () => {
     expect(canTestConnection("openai-codex")).toBe(true);
     expect(buildConnectionTestRequest([], { LLM_PROVIDER: "openai-codex" })).toEqual({ LLM_PROVIDER: "openai-codex" });
   });
 
-  it("asks only for the model on the Setup Wizard's connection step, beside the sign-in panel (#242)", () => {
+  it("asks only for the model on the Setup Wizard's connection step, beside the sign-in panel (eodgooch/OpenTerminal#242)", () => {
     expect(stepFields("connection", "openai-codex")).toEqual(["LLM_MODEL"]);
   });
 });

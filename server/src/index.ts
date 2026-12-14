@@ -97,7 +97,7 @@ app.use(
   // route below (whose body-parsing happens later, via the blanket express.json()).
   requireApiKey,
   rateLimit({ windowMs: 60_000, max: 10 }),
-  // A screenshot pasted into the AI Assistant's chat input (#29) travels as an inline
+  // A screenshot pasted into the AI Assistant's chat input (eodgooch/OpenTerminal#29) travels as an inline
   // base64 image part on ChatMessage.content. MAX_IMAGE_BYTES (llm/types.ts) bounds one
   // image at 15MB raw, which *base64-encodes to exactly 20MB* (15MB is a multiple of 3,
   // so there's no rounding to even help) -- before counting the rest of the JSON body
@@ -137,38 +137,38 @@ app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
 app.use("/api/portfolios", requireApiKey, ordersRouter);
-// Pending Orders the AI assistant proposed, for the user to confirm or reject (ADR-0011, #202).
+// Pending Orders the AI assistant proposed, for the user to confirm or reject (ADR-0011, eodgooch/OpenTerminal#202).
 app.use("/api/pending-orders", requireApiKey, pendingOrdersRouter);
-// The Brokers Plugins registered (ADR-0011, #196), for linking an account as a Linked Portfolio.
+// The Brokers Plugins registered (ADR-0011, eodgooch/OpenTerminal#196), for linking an account as a Linked Portfolio.
 app.use("/api/brokers", requireApiKey, brokersRouter);
 app.use("/api/memory", requireApiKey, memoryRouter);
 app.use("/api/audit-log", requireApiKey, auditLogRouter);
-// Settings (ADR-0010, #171): read and update the UI-editable Settings, behind X-Api-Key.
+// Settings (ADR-0010, eodgooch/OpenTerminal#171): read and update the UI-editable Settings, behind X-Api-Key.
 // Secrets are write-only; see routes/settings.ts.
 mountSettingsRoutes(app);
-// Markers (ADR-0010, #174): setup.completedAt, which decides whether the Setup Wizard
+// Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
-// Provider Sign-in (ADR-0014, #237): sign in to openai-codex with a ChatGPT device code. The
+// Provider Sign-in (ADR-0014, eodgooch/OpenTerminal#237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server; see routes/providerSignIn.ts.
 mountProviderSignInRoutes(app);
-// A chat-attached image persisted to disk under DATA_DIR/images (#30), served back by
+// A chat-attached image persisted to disk under DATA_DIR/images (eodgooch/OpenTerminal#30), served back by
 // its content-addressed id. No dedicated rate limit (unlike /api/ai's stricter one) --
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)
 // live images, so normal use never approaches the cost /api/ai's limit guards against.
 app.use("/api/images", requireApiKey, imagesRouter);
-// Plugins (ADR-0008, #145): each configured plugin's server entry registers its AI tools
+// Plugins (ADR-0008, eodgooch/OpenTerminal#145): each configured plugin's server entry registers its AI tools
 // (after the built-ins) and its router, mounted at /api/plugins/<id> behind requireApiKey.
 // Loaded before listen() so the first chat request already sees every plugin tool. With no
 // plugins configured this registers and mounts nothing; a bad plugin is skipped with one
 // log line instead of stopping the server. Every listed plugin is loaded, and each request
-// is gated on its plugin.<id>.enabled Setting (ADR-0010, #176): the Plugins page switches
+// is gated on its plugin.<id>.enabled Setting (ADR-0010, eodgooch/OpenTerminal#176): the Plugins page switches
 // one off or on at /api/settings/plugins, with no restart.
 const plugins = await loadConfiguredServerPlugins();
 mountPluginRoutes(app, plugins.router);
 mountPluginSettingsRoutes(app, plugins.loaded);
 
-// Unauthenticated, like /api/status: which commit is running (#164), so a container that
+// Unauthenticated, like /api/status: which commit is running (eodgooch/OpenTerminal#164), so a container that
 // was restarted but not rebuilt shows up as a stale SHA.
 app.get("/api/version", versionHandler(buildInfo));
 
@@ -189,33 +189,33 @@ app.listen(PORT, HOST, () => {
   );
 });
 
-// Issue #91: runs #3/#90's universe scan once a day, shortly after market
+// Issue eodgooch/OpenTerminal#91: runs eodgooch/OpenTerminal#3/eodgooch/OpenTerminal#90's universe scan once a day, shortly after market
 // open, so the dashboard panel reflects a scheduled run's results without
 // requiring a manual "Scan now" click. See scheduler.ts for the scheduling
 // logic and universeScanCache.ts for where its results are read from (the
 // new keyless GET /api/credit-spread-candidates/latest route).
 startDailyUniverseScan();
 
-// Issue #94: re-evaluates every open Credit Spread Position once an hour
-// during market hours, plus once more shortly after close, reusing #91's
+// Issue eodgooch/OpenTerminal#94: re-evaluates every open Credit Spread Position once an hour
+// during market hours, plus once more shortly after close, reusing eodgooch/OpenTerminal#91's
 // scheduling infrastructure. Server-only for now: see scheduler.ts and
 // managementEvalCache.ts for the scheduling/caching logic -- no HTTP route
-// reads this cache yet, since #93's PortfolioWidget already fetches each
+// reads this cache yet, since eodgooch/OpenTerminal#93's PortfolioWidget already fetches each
 // open credit spread's evaluation live on mount (30s refetchInterval),
 // which is always at least as fresh as this hourly cache.
 startManagementEvalScheduler();
 
-// Issue #112: runs #111's congress-trades daily sync once a day so new
+// Issue eodgooch/OpenTerminal#112: runs eodgooch/OpenTerminal#111's congress-trades daily sync once a day so new
 // disclosures get picked up without a manual trigger. No market-hours gate
 // (unlike the two schedulers above) -- see scheduler.ts's
-// shouldRunCongressTradesSync for why. Per #131/ADR-0007, the Senate side of
+// shouldRunCongressTradesSync for why. Per eodgooch/OpenTerminal#131/ADR-0007, the Senate side of
 // this daily run tries Bargo first, falling back to the direct senateefd.ts
 // scraper -- see congressTradesIngest.ts's dailyCongressTradesSync. See
 // congressTradesSyncCache.ts for where a failed run's status is recorded
-// (no HTTP route reads it yet, since #112 is server-only).
+// (no HTTP route reads it yet, since eodgooch/OpenTerminal#112 is server-only).
 startCongressTradesSync();
 
-// Issue #197: keeps every Linked Portfolio's Transactions up to date with its Broker's fills.
+// Issue eodgooch/OpenTerminal#197: keeps every Linked Portfolio's Transactions up to date with its Broker's fills.
 // Its first round catches up on the fills made while the server was down; after that it takes
 // live fills from a Broker's update stream, or polls a Broker that has none. See
 // linkedPortfolioFills.ts.

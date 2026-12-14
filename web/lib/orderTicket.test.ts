@@ -29,7 +29,7 @@ import {
 import { ApiError } from "./api";
 import { PAPER_BROKER_LIMITS } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// The order ticket's form logic (#199).
+// The order ticket's form logic (eodgooch/OpenTerminal#199).
 
 const form = (over: Partial<typeof EMPTY_TICKET> = {}) => ({ ...EMPTY_TICKET, symbol: "aapl", quantity: "10", limitPrice: "150", ...over });
 
@@ -150,7 +150,7 @@ describe("the ticket's other rules", () => {
   });
 });
 
-// Multi-leg orders (#201): 2 to the Broker's maxLegs option Legs at one net debit or credit.
+// Multi-leg orders (eodgooch/OpenTerminal#201): 2 to the Broker's maxLegs option Legs at one net debit or credit.
 describe("the multi-leg ticket", () => {
   const leg = (side: "BUY" | "SELL", strike: string, optionType: "CALL" | "PUT" = "PUT") => ({ side, optionType, strike, expiration: "2027-01-15", quantity: "1" });
   const spread = (over: Partial<MultiLegForm> = {}): MultiLegForm => ({
@@ -221,7 +221,7 @@ describe("the multi-leg ticket", () => {
   });
 });
 
-// Order sessions (#220, ADR-0013), against the paper broker's own declared limits.
+// Order sessions (eodgooch/OpenTerminal#220, ADR-0013), against the paper broker's own declared limits.
 describe("order sessions", () => {
   const coreOnly: BrokerLimits = { maxLegs: 4, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: ["market", "limit"], timeInForce: ["day"] };
   const paper = offeredChoices(PAPER_BROKER_LIMITS);

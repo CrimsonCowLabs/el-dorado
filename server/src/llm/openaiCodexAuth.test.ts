@@ -8,8 +8,8 @@ import {
 } from "./openaiCodexAuth.js";
 import type { ProviderSignInTokens } from "./providerSignIn.js";
 
-// The ChatGPT device-code sign-in (ADR-0014, #237), against mocked OpenAI HTTP. The response
-// shapes are the ones the spike (#236) and the Codex CLI's device_code_auth.rs show.
+// The ChatGPT device-code sign-in (ADR-0014, eodgooch/OpenTerminal#237), against mocked OpenAI HTTP. The response
+// shapes are the ones the spike (eodgooch/OpenTerminal#236) and the Codex CLI's device_code_auth.rs show.
 
 /** A JWT-shaped ID token with the claims a ChatGPT sign-in carries. */
 function fakeIdToken(claims: Record<string, unknown> = {}): string {

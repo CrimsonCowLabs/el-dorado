@@ -301,7 +301,7 @@ describe("the paper broker", () => {
     });
   });
 
-  // Order sessions (Plugin API 1.4.0, ADR-0013, #219): a limit order fills at once only in one of
+  // Order sessions (Plugin API 1.4.0, ADR-0013, eodgooch/OpenTerminal#219): a limit order fills at once only in one of
   // its sessions, from the market calendar's Market Session at the injected clock; otherwise it
   // rests open until an orders, positions or fills call made during one of them.
   describe("sessions", () => {

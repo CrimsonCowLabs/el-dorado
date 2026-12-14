@@ -152,7 +152,7 @@ button.term-btn.active {
   border-color: var(--amber-dim) !important;
 }
 
-/* The Tour (ADR-0010, #175): driver.js's popover in the terminal's colours. */
+/* The Tour (ADR-0010, eodgooch/OpenTerminal#175): driver.js's popover in the terminal's colours. */
 .driver-popover.ot-tour {
   --driver-popover-font-family: "SF Mono", "Menlo", "Consolas", "Liberation Mono", monospace;
   background-color: var(--panel);

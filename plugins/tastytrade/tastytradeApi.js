@@ -1,6 +1,6 @@
 // @ts-check
-// tastytrade's REST API for one Order Environment (ADR-0011, #204): the OAuth refresh-token
-// exchange, authenticated GETs, and (for orders, #207) authenticated POST, PUT and DELETE. Runs
+// tastytrade's REST API for one Order Environment (ADR-0011, eodgooch/OpenTerminal#204): the OAuth refresh-token
+// exchange, authenticated GETs, and (for orders, #1) authenticated POST, PUT and DELETE. Runs
 // only on the API server, so the client secret, the refresh token and every access token stay
 // here and never reach the browser.
 //

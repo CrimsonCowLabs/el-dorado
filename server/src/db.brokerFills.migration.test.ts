@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// Proves db.ts's migration (#197) for a terminal.db made before a Transaction could be
+// Proves db.ts's migration (eodgooch/OpenTerminal#197) for a terminal.db made before a Transaction could be
 // imported from a Broker: its transactions.source CHECK allows only 'manual' and 'ai', and
 // portfolio_links has no record of which fills were imported. Seeds that old schema with
 // sqlite directly, before db.ts runs against this DATA_DIR, like db.migration.test.ts.
@@ -71,7 +71,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
 });
 
-describe("transactions on a terminal.db from before Broker imports (#197)", () => {
+describe("transactions on a terminal.db from before Broker imports (eodgooch/OpenTerminal#197)", () => {
   it("keeps its existing Transactions, and the Pending Actions that point at them", () => {
     expect(db.prepare("SELECT id, symbol, source FROM transactions").all()).toEqual([{ id: 7, symbol: "AAPL", source: "manual" }]);
     expect(db.prepare("SELECT transaction_id FROM pending_actions").get()).toEqual({ transaction_id: 7 });

@@ -20,9 +20,9 @@ type Props = {
 const DEFAULT_HINT = "Changes apply to the next request. Settings set by environment can only be changed there.";
 
 /**
- * One item's fields on the Plugins page (#252) with its own Save: a Plugin's Settings, the
+ * One item's fields on the Plugins page (eodgooch/OpenTerminal#252) with its own Save: a Plugin's Settings, the
  * License Key, or the order of Market Data Sources. Below them, one line of status, the way the
- * Settings modal's footer shows it: a failed save's error, else "✓ Settings saved" (#244) until
+ * Settings modal's footer shows it: a failed save's error, else "✓ Settings saved" (eodgooch/OpenTerminal#244) until
  * the next edit, else the hint.
  */
 export default function SaveForm({ label, children, dirty, saving, saveSucceeded, saveError, onSave, hint = DEFAULT_HINT }: Props) {

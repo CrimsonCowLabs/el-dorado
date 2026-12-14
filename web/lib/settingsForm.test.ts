@@ -101,7 +101,7 @@ describe("buildSettingsUpdate", () => {
   });
 });
 
-describe("the License Key (#179)", () => {
+describe("the License Key (eodgooch/OpenTerminal#179)", () => {
   const licenseKey = (source: SettingView["source"], last4: string | null = "K9pQ"): SettingView => ({
     ...secret(LICENSE_KEY_SETTING, last4, source),
     tier: "plugins",

@@ -8,7 +8,7 @@ import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 
-// The tastytrade plugin (ADR-0011, #204, #205, #206), loaded through the real loader from its installed
+// The tastytrade plugin (ADR-0011, eodgooch/OpenTerminal#204, eodgooch/OpenTerminal#205, eodgooch/OpenTerminal#206), loaded through the real loader from its installed
 // package, the way the batteries-included image loads it: switched off, with no credentials.
 // Its own tests (plugins/tastytrade) cover OAuth, DXLink, quotes, Price Bars, option chains and the
 // Broker (accounts, positions, fills and the account streamer) against fixtures.

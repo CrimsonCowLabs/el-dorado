@@ -45,7 +45,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [range, setRange] = useState<Range>("6M");
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [active, setActive] = useState<Set<Indicator>>(new Set(["SMA20"]));
-  // EXT (#216): show extended-hours bars, dimmed, on 1D/5D/1M. Off by default,
+  // EXT (eodgooch/OpenTerminal#216): show extended-hours bars, dimmed, on 1D/5D/1M. Off by default,
   // so the chart and its indicators stay on regular-hours (`core`) bars.
   const [ext, setExt] = useState(false);
   const sessions = historySessions(range, ext);
@@ -61,7 +61,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   const { data: history, error } = useQuery({
     queryKey: ["history", symbol, range, sessions],
-    // Every window asks for warmup bars too (#224, #232), and the server
+    // Every window asks for warmup bars too (eodgooch/OpenTerminal#224, eodgooch/OpenTerminal#232), and the server
     // decides which windows serve them (MAX doesn't): the indicators are
     // computed over them and the window, while only the window is drawn
     // (and the live tick merges into its last bar).
@@ -72,7 +72,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const candles = history?.candles;
   const warmupBars = history?.warmup;
   // Shown while every provider is failing and stored bars are served instead
-  // (issue #162); the next fresh response hides it.
+  // (issue eodgooch/OpenTerminal#162); the next fresh response hides it.
   const asOf = asOfLabel(history);
 
   // Same fast-polled quote the quote widget uses, shared via the react-query
@@ -98,7 +98,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const shown = useMemo(() => shownSessions({ ext: showExtended, candles }), [showExtended, candles]);
 
   // Freshness indicator state (1D/5D only) — "live" during a shown session with a
-  // healthy, recently-updated quote feed; "closed" outside the shown sessions (#216);
+  // healthy, recently-updated quote feed; "closed" outside the shown sessions (eodgooch/OpenTerminal#216);
   // "stale" if the feed is erroring or hasn't ticked recently, which is what
   // keeps a dead/rate-limited provider from showing a misleading "LIVE" tag.
   const freshness: FreshnessState | null = chartFreshnessState({
@@ -125,7 +125,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Computed once per candles/active change, shared by both the chart overlays
   // below and the hover legend — avoids recomputing the same series twice.
-  // Computed over the warmup bars too, but cut to the window (#224).
+  // Computed over the warmup bars too, but cut to the window (eodgooch/OpenTerminal#224).
   const indicatorData = useMemo(
     () => (candles ? windowIndicators(warmupBars ?? [], candles, active) : null),
     [candles, warmupBars, active]
@@ -192,7 +192,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (!el || !candles || candles.length === 0) return;
 
     // Times are shown whenever the bars are intraday (1D/5D, and 1M's hourly
-    // bars), never for daily UTC-midnight bars such as VIX's (issue #167).
+    // bars), never for daily UTC-midnight bars such as VIX's (issue eodgooch/OpenTerminal#167).
     const time = chartTimeOptions(candles);
     const chart = createChart(el, {
       layout: { background: { color: "#0a0a0a" }, textColor: "#808080", fontSize: 10, attributionLogo: false },
@@ -211,7 +211,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const upColor = "#00c853";
     const downColor = "#ff3d3d";
 
-    // With EXT on, bars outside `core` carry dimmed per-bar colours (#216).
+    // With EXT on, bars outside `core` carry dimmed per-bar colours (eodgooch/OpenTerminal#216).
     let priceSeries: ISeriesApi<SeriesType>;
     if (chartType === "candles") {
       priceSeries = chart.addSeries(CandlestickSeries, {
@@ -296,7 +296,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
   // Runs only on 1D/5D (useLivePrice is disabled otherwise, so livePrice won't change),
-  // and only in `core`: quotes carry the regular-market price only (#216).
+  // and only in `core`: quotes carry the regular-market price only (eodgooch/OpenTerminal#216).
   useEffect(() => {
     const series = priceSeriesRef.current;
     const baseline = lastMergedCandleRef.current;
@@ -371,7 +371,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       </div>
       {error && <div className="p-2 down">Error: {(error as Error).message}</div>}
       {/* An empty window is expected, not an error: YTD before the year's
-          first trading bar (#230). Nothing is drawn, warmup bars included. */}
+          first trading bar (eodgooch/OpenTerminal#230). Nothing is drawn, warmup bars included. */}
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}
       <div className="relative flex-1 min-h-0">
         {legend && (

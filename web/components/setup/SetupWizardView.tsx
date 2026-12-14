@@ -15,7 +15,7 @@ export type SetupWizardViewProps = {
   /** The chosen Active Provider (the draft's, else the saved one). */
   provider: string;
   aiSkipped: boolean;
-  /** The installed Plugins, for the last step's line about the Plugins command (#255). Undefined
+  /** The installed Plugins, for the last step's line about the Plugins command (eodgooch/OpenTerminal#255). Undefined
    * while they load (or if they can't), which shows no line, as none installed does. */
   plugins?: readonly InstalledPlugin[];
   /** Shown under the connection step's fields: the wizard passes <TestConnection />. */
@@ -48,7 +48,7 @@ const NEXT_LABEL: Record<WizardStep, string> = {
 };
 
 /**
- * The Setup Wizard's markup (ADR-0010, #174), one step at a time. It holds no state: the
+ * The Setup Wizard's markup (ADR-0010, eodgooch/OpenTerminal#174), one step at a time. It holds no state: the
  * SetupWizard container owns the step, the draft and the saves. Each step is a form, so
  * Enter moves on; Tab moves between its fields and buttons, and Esc skips setup.
  */
@@ -222,7 +222,7 @@ function StepBody(props: SetupWizardViewProps) {
               press Ctrl+K (⌘K on a Mac) and run <span className="amber">Plugins</span>.
             </p>
           )}
-          {/* Terminal passes onTakeTour (#175); without it this stays a disabled placeholder. */}
+          {/* Terminal passes onTakeTour (eodgooch/OpenTerminal#175); without it this stays a disabled placeholder. */}
           <div className="flex items-center gap-2">
             <button type="button" className="term-btn" onClick={props.onTakeTour} disabled={!props.onTakeTour}>
               Take the tour

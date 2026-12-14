@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import SettingsFooter from "./SettingsFooter";
 
 // The Settings modal's footer, server-rendered to static markup like the other component
-// tests here. Saving Settings confirms that it saved (#244).
+// tests here. Saving Settings confirms that it saved (eodgooch/OpenTerminal#244).
 
 const render = (state: Partial<Parameters<typeof SettingsFooter>[0]> = {}) =>
   renderToStaticMarkup(

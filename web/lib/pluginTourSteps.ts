@@ -1,6 +1,6 @@
 "use client";
 
-// Plugins' Tour steps (Plugin API 1.1.0, ADR-0010, #178): the steps the plugin loader hands
+// Plugins' Tour steps (Plugin API 1.1.0, ADR-0010, eodgooch/OpenTerminal#178): the steps the plugin loader hands
 // on, and which of them the user has already seen in a Tour, for the TopBar ?'s "new tour
 // steps" dot.
 //

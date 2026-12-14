@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// #190: the government data sources identify us by a contact string read once at import.
+// eodgooch/OpenTerminal#190: the government data sources identify us by a contact string read once at import.
 // An empty value (`export SEC_EDGAR_CONTACT=`, or compose's `${VAR:-}`) means unset, so the
 // User-Agent keeps the documented default contact rather than becoming "ElDorado ".
 async function freshImport<T>(path: string, env: Record<string, string>): Promise<T> {

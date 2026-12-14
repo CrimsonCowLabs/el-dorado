@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import OptionsWidget from "./OptionsWidget";
 import type { WidgetInstance } from "../../store/terminal";
 
-// Issue #194: an option chain served by a plugin's Market Data Source can carry greeks, and
+// Issue eodgooch/OpenTerminal#194: an option chain served by a plugin's Market Data Source can carry greeks, and
 // the widget shows delta, gamma, theta, vega and IV when they are present. Server-rendered
 // with renderToStaticMarkup, as CongressTradesWidget.test.tsx does (no DOM in this suite).
 
@@ -71,7 +71,7 @@ describe("OptionsWidget", () => {
   });
 });
 
-// Per-class options sessions (#211): the chain shows its underlying's options phase and close.
+// Per-class options sessions (eodgooch/OpenTerminal#211): the chain shows its underlying's options phase and close.
 describe("OptionsWidget options session", () => {
   afterEach(() => {
     vi.useRealTimers();

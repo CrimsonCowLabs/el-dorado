@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import CongressTradesWidget from "./CongressTradesWidget";
 import type { WidgetInstance } from "../../store/terminal";
 
-// Issue #133 (verification pass for #131/#132): #131 added an unconditional, above-the-fold
+// Issue eodgooch/OpenTerminal#133 (verification pass for eodgooch/OpenTerminal#131/eodgooch/OpenTerminal#132): eodgooch/OpenTerminal#131 added an unconditional, above-the-fold
 // Bargo attribution credit to this widget's first rendered element (ADR-0007's "visible,
 // above-the-fold credit linking back to Bargo wherever you display the data" requirement).
 // This file proves that credit renders regardless of *which* tier actually sourced a given
-// row's data -- the Senate daily-sync primary path (#131's fetchSenateTradesForDailySync) or
-// the House fallback path (#132's houseTradesWithBargoFallback, which only serves data when
+// row's data -- the Senate daily-sync primary path (eodgooch/OpenTerminal#131's fetchSenateTradesForDailySync) or
+// the House fallback path (eodgooch/OpenTerminal#132's houseTradesWithBargoFallback, which only serves data when
 // the House Clerk scan has failed) -- plus regardless of loading/error/empty state, since the
 // credit element sits outside all of those conditionals in the component's JSX.
 //
@@ -23,7 +23,7 @@ import type { WidgetInstance } from "../../store/terminal";
 // What this does NOT exercise: clicking the HOUSE/SENATE/mode filter buttons to change the
 // component's internal `chamber`/`mode` state post-mount -- that needs real DOM events
 // (fireEvent/userEvent), which needs jsdom + @testing-library/react, neither of which is a
-// dependency here. That gap is intentionally not a regression risk for this ticket: #131's PR
+// dependency here. That gap is intentionally not a regression risk for this ticket: eodgooch/OpenTerminal#131's PR
 // (see its description) already had a reviewer flag "the Bargo credit renders even when the
 // widget is filtered to House-only" and the author confirmed that's deliberate, per the
 // issue's "rendered unconditionally whenever the widget renders" acceptance criterion -- not

@@ -1,5 +1,5 @@
 // @ts-check
-// The tastytrade plugin's server entry (ADR-0011, #204). Plain JavaScript (type-checked through
+// The tastytrade plugin's server entry (ADR-0011, eodgooch/OpenTerminal#204). Plain JavaScript (type-checked through
 // JSDoc), like the other first-party plugins, so the API server imports it with no build step,
 // and with no npm dependencies: it uses Node's own fetch and WebSocket (Node 22).
 //
@@ -7,20 +7,20 @@
 //   - four secret Plugin Settings: the OAuth client secret and refresh token of the user's own
 //     tastytrade OAuth app, for production and for the sandbox. They, and the 15-minute access
 //     tokens minted from them, stay on the API server.
-//   - a connection check (Plugin API 1.2.0, #204), shown on the Plugins page. Between Checks,
+//   - a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204), shown on the Plugins page. Between Checks,
 //     the plugin reports its connection itself (Plugin API 2.2.0, #33; #34) whenever either
 //     environment's token lock is taken or lifted, so the page never says "connected" while
 //     orders, account data, quotes or Price Bars are locked out.
 //   - a Market Data Source for quotes, Price Bars and option chains, backed by one DXLink
 //     session from production, because the sandbox has no usable market data: quotes from
-//     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, #205)
+//     Quote/Trade/Summary events (quotes.js), Price Bars from Candle events (candles.js, eodgooch/OpenTerminal#205)
 //     and option chains from the nested option-chain endpoint with Quote and Greeks events
-//     (options.js, #205). Each subscribes only to what the core has asked for, and drops it
+//     (options.js, eodgooch/OpenTerminal#205). Each subscribes only to what the core has asked for, and drops it
 //     once nobody asks.
 //   - an Order Environment Plugin Setting (`sandbox` by default, or `production`) and a Broker
-//     (#206) for the accounts of that environment: balances, positions with marks, and fills
+//     (eodgooch/OpenTerminal#206) for the accounts of that environment: balances, positions with marks, and fills
 //     from tastytrade's transactions, kept live by its account streamer (broker.js), and orders
-//     (#207): the dry-run Order Preview, place, replace and cancel (broker.js, orderData.js).
+//     (#1): the dry-run Order Preview, place, replace and cancel (broker.js, orderData.js).
 //
 // It logs which hosts orders and quotes go to at start, and again when the Order Environment
 // changes (#28).

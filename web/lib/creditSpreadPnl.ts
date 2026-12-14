@@ -1,8 +1,8 @@
 // Pure math for a CREDIT_SPREAD position's live mark-to-market, mirroring how
 // web/lib/creditSpread.ts split the credit-spread form-validation math out of
-// PortfolioWidget.tsx. Lets both the per-row display (issue #54 Part A) and
-// the portfolio-totals reducer (issue #54 Part B) share one computation
-// instead of duplicating it, which is the kind of duplication the #52
+// PortfolioWidget.tsx. Lets both the per-row display (issue eodgooch/OpenTerminal#54 Part A) and
+// the portfolio-totals reducer (issue eodgooch/OpenTerminal#54 Part B) share one computation
+// instead of duplicating it, which is the kind of duplication the eodgooch/OpenTerminal#52
 // server-side code review flagged.
 export type CreditSpreadPnlInput = {
   /** Contracts still open on both legs (the server's `quantity`, already the

@@ -1,4 +1,4 @@
-// The Markers HTTP API (ADR-0010, #174): the server-side, one-time timestamps the web app
+// The Markers HTTP API (ADR-0010, eodgooch/OpenTerminal#174): the server-side, one-time timestamps the web app
 // uses to decide whether to show onboarding (see MARKERS in config.ts).
 //
 //   GET /api/markers        -> { markers: { "setup.completedAt": "2026-…Z" | null, ... } }

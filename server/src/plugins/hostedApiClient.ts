@@ -31,7 +31,7 @@ const FETCH_TIMEOUT_MS = Number(process.env.PROVIDER_FETCH_TIMEOUT_MS) || 9000;
 export const HOSTED_API_CACHE_TTL_MS = 4 * 3_600_000;
 
 // RFC 8594's standard `Deprecation` response header. This repo had no earlier convention for
-// signaling deprecation (see AGENTS.md research notes for #146); this is the one this client
+// signaling deprecation (see AGENTS.md research notes for eodgooch/OpenTerminal#146); this is the one this client
 // recognizes. Its value isn't inspected -- presence alone means "please update the plugin".
 const DEPRECATION_HEADER = "deprecation";
 
@@ -42,7 +42,7 @@ const DEPRECATION_HEADER = "deprecation";
 
 /** Reads the License Key Setting (env, else the key saved on the Plugins page) fresh on
  * every call, never once at module scope or when a client is built, so a key saved, replaced
- * or cleared in Settings applies to the very next call with no restart (ADR-0010, #179). */
+ * or cleared in Settings applies to the very next call with no restart (ADR-0010, eodgooch/OpenTerminal#179). */
 function readLicenseKey(): string | null {
   return getSetting("ELDORADO_LICENSE_KEY") || null;
 }
@@ -59,7 +59,7 @@ function keyFingerprint(key: string): string {
  * (and so its purge-on-401/403) to this plugin only; `baseUrl` is the plugin's own hosted
  * base URL (ADR-0008 says nothing about where a plugin's base URL is configured -- that's
  * left to the plugin's own server entry). `recordsStatus` is set for the one client a plugin
- * declared its `statusPath` on (Plugin API 1.1.0, #180): only that client's answers become
+ * declared its `statusPath` on (Plugin API 1.1.0, eodgooch/OpenTerminal#180): only that client's answers become
  * the plugin's status, since a plugin's other clients may call other hosted APIs. */
 export function createHostedApiClient(
   pluginId: string,
@@ -75,7 +75,7 @@ export function createHostedApiClient(
 }
 
 /**
- * A plugin's status on the Plugins page (Plugin API 1.1.0 `statusPath`, ADR-0010, #180): what
+ * A plugin's status on the Plugins page (Plugin API 1.1.0 `statusPath`, ADR-0010, eodgooch/OpenTerminal#180): what
  * its hosted API itself last answered for the current License Key, through the client that
  * declared the `statusPath` (a call answered from the cache changes nothing).
  * `active` is a 2xx, `not-included` a 401/403 ("not included in your license"), `unreachable`

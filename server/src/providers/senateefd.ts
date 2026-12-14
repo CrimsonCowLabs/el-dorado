@@ -462,7 +462,7 @@ async function withSessionRetry<T>(fn: (session: Session) => Promise<T>): Promis
 
 /** Fetches and parses the most recent Senate Periodic Transaction Reports (PTRs),
  * newest-first. No persistence, no ticker resolution — just normalized trades for
- * a downstream ingest pipeline (see #111) to consume.
+ * a downstream ingest pipeline (see eodgooch/OpenTerminal#111) to consume.
  *
  * `limit` bounds how many *filings* are requested, not how many trades come back:
  * a filing can report multiple trades, and a filing whose own fetch fails
@@ -496,7 +496,7 @@ const SENATE_BACKFILL_MAX_PAGES = 500;
 
 /**
  * Fetches and parses every Senate PTR disclosed on or after `cutoffDate` (an ISO
- * "YYYY-MM-DD" string), for an ingest backfill (#111) that needs "everything since
+ * "YYYY-MM-DD" string), for an ingest backfill (eodgooch/OpenTerminal#111) that needs "everything since
  * date X" rather than fetchRecentSenatePtrTrades's "most recent N filings" cursor.
  *
  * Senate eFD's listing endpoint has no date-range query parameter of its own (unlike

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPaperBroker } from "@crimsoncowlabs/el-dorado-plugin-paper-broker/paperBroker";
 
-// The order ticket's routes (#199) over HTTP, the way the web app calls them, against the paper
+// The order ticket's routes (eodgooch/OpenTerminal#199) over HTTP, the way the web app calls them, against the paper
 // broker. The checks themselves are tested in orders.test.ts; this proves the wiring and that
 // the ticket's orders are caused by the user.
 
@@ -112,7 +112,7 @@ async function placeWorkingStop(stopPrice: number) {
   return placed.body.order as { id: string };
 }
 
-describe("the open-orders routes (#200)", () => {
+describe("the open-orders routes (eodgooch/OpenTerminal#200)", () => {
   it("lists, replaces after a preview, and cancels a working order, each with the user as its cause", async () => {
     const working = await placeWorkingStop(100);
     const listed = await get(`/api/portfolios/${portfolioId}/orders`);

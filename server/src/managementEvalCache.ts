@@ -3,7 +3,7 @@ import type { CreditSpreadPosition } from "./routes/portfolio.js";
 import type { EvaluateCreditSpreadPositionResult } from "./creditSpreadManagement.js";
 
 // Shared between scheduler.ts (writer, via writeManagementEvalSweepResults
-// below) and ... nothing yet, on purpose (issue #94 is server-only: this
+// below) and ... nothing yet, on purpose (issue eodgooch/OpenTerminal#94 is server-only: this
 // cache is write-only infrastructure for now, with no HTTP route reading it
 // and no change to web/'s PortfolioWidget, which already fetches each open
 // credit spread's evaluation live on mount with a 30s refetchInterval --
@@ -117,7 +117,7 @@ export function writeManagementEvalSweepResults(outcomes: ManagementEvalOutcome[
 }
 
 /** Reads the scheduler's whole management-eval snapshot. No HTTP route or
- * widget reads this yet (issue #94 is server-only -- see this module's top
+ * widget reads this yet (issue eodgooch/OpenTerminal#94 is server-only -- see this module's top
  * comment); prefers the fresh (non-expired) cache entry, falls back to the
  * stale copy, and finally falls back to an empty list (e.g. right after a
  * fresh server start, before the first scheduled sweep has run). */

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prints {"sha":"...","builtAt":"..."} for the Docker images (#164), so a running
+# Prints {"sha":"...","builtAt":"..."} for the Docker images (eodgooch/OpenTerminal#164), so a running
 # container can say which commit it was built from. Run by both Dockerfiles with the
 # repo bind-mounted; needs no git binary.
 #

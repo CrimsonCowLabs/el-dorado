@@ -14,7 +14,7 @@ type Props = {
 
 /**
  * The Settings modal's footer: one line of status, then Cancel and Save. The status is a failed
- * save's error, else the confirmation of a successful one ("✓ Settings saved", #244), else a
+ * save's error, else the confirmation of a successful one ("✓ Settings saved", eodgooch/OpenTerminal#244), else a
  * failed Test connection's warning, else the hint. The confirmation lasts while nothing differs
  * from what was saved, so the next edit clears it. While it shows, Cancel reads Close, since there
  * is nothing left to cancel. A failed test warns but never disables Save.

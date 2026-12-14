@@ -1,4 +1,4 @@
-// The Pending Orders widget's logic (ADR-0011, #202), kept free of React. A Pending Order is an
+// The Pending Orders widget's logic (ADR-0011, eodgooch/OpenTerminal#202), kept free of React. A Pending Order is an
 // order the AI assistant proposed for a Linked Portfolio (GET /api/pending-orders). The user
 // edits it in the order ticket's own fields (orderTicket.ts), previews it, then confirms or
 // rejects it; the server re-previews a confirmed one and places it through the core order path.
