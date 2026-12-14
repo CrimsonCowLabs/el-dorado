@@ -116,7 +116,8 @@ export default function OpenOrdersWidget() {
   });
   const linked = orderablePortfolios(portfolios);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
-  // A replacement's time-in-force and sessions are ones the Broker declared; the core refuses any other.
+  // A replacement's time-in-force is one the Broker declared, and REPLACE is offered only for an
+  // order in sessions it declared; the core refuses any other.
   const { timeInForce, sessions: declaredSessions } = offeredChoices(brokers.find((b) => b.id === target?.link.brokerId)?.limits);
   const { data: open, error: listError } = useQuery({
     queryKey: ["open-orders", target?.id],

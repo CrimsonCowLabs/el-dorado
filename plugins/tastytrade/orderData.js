@@ -65,6 +65,16 @@ const LIKELY_SESSIONS = {
 };
 
 /**
+ * A working order's `sessions` field for tastytrade time-in-force `tif`: its likely sessions
+ * when it is extended-hours, else nothing, so the order works in `core` only.
+ * @param {unknown} tif
+ * @returns {{ sessions?: BrokerSession[] }}
+ */
+function likelySessions(tif) {
+  return typeof tif === "string" && Object.hasOwn(LIKELY_SESSIONS, tif) ? { sessions: [...LIKELY_SESSIONS[tif]] } : {};
+}
+
+/**
  * tastytrade's statuses as the contract's. Received, Routed, In Flight and Contingent haven't
  * reached the exchange yet; Cancel Requested and Replace Requested are still working, but a
  * change to them is under way, so they are `pending` too.
@@ -315,7 +325,7 @@ export function toBrokerOrder(raw) {
     priceEffect: effect === "Debit" ? "debit" : effect === "Credit" ? "credit" : null,
     submittedAt: isoTime(raw["received-at"]) ?? isoTime(raw["updated-at"]) ?? "",
     rejectReason: typeof raw["reject-reason"] === "string" && raw["reject-reason"] !== "" ? raw["reject-reason"] : null,
-    ...(Object.hasOwn(LIKELY_SESSIONS, raw["time-in-force"]) ? { sessions: [...LIKELY_SESSIONS[raw["time-in-force"]]] } : {}),
+    ...likelySessions(raw["time-in-force"]),
   };
 }
 

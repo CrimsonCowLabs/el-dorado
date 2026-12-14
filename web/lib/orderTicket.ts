@@ -300,8 +300,13 @@ export function sessionsOffered(choices: ReturnType<typeof offeredChoices>, form
  * carries sessions the ticket isn't showing.
  */
 export function withDeclaredSessions(form: OrderTicketForm, choices: ReturnType<typeof offeredChoices>): OrderTicketForm {
-  const key = sessionsKey(form.sessions);
-  return choices.sessions.some((set) => sessionsKey(set) === key) ? form : { ...form, sessions: CORE_ONLY };
+  return isDeclaredSessions(form.sessions, choices.sessions) ? form : { ...form, sessions: CORE_ONLY };
+}
+
+/** Whether `set` is one of the session sets a Broker declared (`declared`, as offeredChoices gives them). */
+export function isDeclaredSessions(set: readonly BrokerSession[], declared: ReadonlyArray<readonly BrokerSession[]>): boolean {
+  const key = sessionsKey(set);
+  return declared.some((d) => sessionsKey(d) === key);
 }
 
 /** The sessions the ticket's order works in: its chosen set for an equity limit order, else `core`. */

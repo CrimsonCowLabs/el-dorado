@@ -11,8 +11,8 @@ import {
   environmentLabel,
   needsLimitPrice,
   needsStopPrice,
+  isDeclaredSessions,
   ORDER_TYPE_LABELS,
-  sessionsKey,
   sessionsLabel,
   TIME_IN_FORCE_LABELS,
   type TimeInForce,
@@ -65,9 +65,7 @@ export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "ti
  * tastytrade `Ext` order placed in tastytrade's own platform (#36).
  */
 export function replaceBlockedBySessions(order: Pick<BrokerOrder, "sessions">, declared: ReadonlyArray<readonly BrokerSession[]>): string | null {
-  if (!beyondCore(order.sessions)) return null;
-  const key = sessionsKey(order.sessions);
-  if (declared.some((set) => sessionsKey(set) === key)) return null;
+  if (!beyondCore(order.sessions) || isDeclaredSessions(order.sessions, declared)) return null;
   return `This Broker doesn't take orders in ${sessionsLabel(order.sessions)}; change it at the Broker instead.`;
 }
 
