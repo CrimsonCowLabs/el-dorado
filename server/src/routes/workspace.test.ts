@@ -98,6 +98,32 @@ describe("GET /api/workspace", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String) });
   });
+
+  it("answers 204 with nothing when the page already has the stored version (?known=)", async () => {
+    await call("PUT", "/api/workspace", { workspace });
+    await call("PUT", "/api/workspace", { workspace });
+    const res = await call("GET", "/api/workspace?known=2");
+    expect(res.status).toBe(204);
+    expect(res.body).toBeUndefined();
+  });
+
+  it.each([
+    ["an older version", "1"],
+    ["a newer version, as after the database was replaced", "9"],
+    ["something that isn't a version", "two"],
+    ["an empty value", ""],
+  ])("answers the whole Workspace when the page knows %s", async (_, known) => {
+    await call("PUT", "/api/workspace", { workspace });
+    await call("PUT", "/api/workspace", { workspace });
+    const res = await call("GET", `/api/workspace?known=${known}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ workspace, version: 2 });
+  });
+
+  it("answers 401 to ?known= without the API key, saying nothing about the version", async () => {
+    const res = await call("GET", "/api/workspace?known=0", undefined, {});
+    expect(res.status).toBe(401);
+  });
 });
 
 describe("PUT /api/workspace", () => {
