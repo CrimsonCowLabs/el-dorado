@@ -38,7 +38,6 @@ import {
   pluginSwitchUpdate,
   pluginsPageItemIdOf,
   resolvePluginsPageItem,
-  tradeGrantUpdate,
 } from "../../lib/pluginsPage";
 import {
   buildSettingsUpdate,
@@ -55,7 +54,7 @@ const LIST_ITEM = "";
  * The Plugins page (eodgooch/OpenTerminal#252), the Settings page's Plugins section (#51) at
  * /settings/plugins/[id], inside SettingsShell: a list of the License Key, the Market Data
  * Sources and each Plugin, and a detail pane for the one the URL names (the first Plugin when it
- * names none). A Plugin's switch, and its Trade Grant after a confirmation, apply at once with
+ * names none). A Plugin's switch applies at once with
  * PUT /api/settings/plugins. Its Plugin Settings, the License Key (PUT /api/settings) and the
  * order of Market Data Sources (PUT MARKET_DATA_SOURCES_PATH) each have their own Save; leaving
  * an item or the page with unsaved edits asks first. Below about 720px wide it is two screens at
@@ -92,7 +91,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   // The TopBar's AI indicator comes from /api/status.
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ["status"] });
 
-  // A Plugin's switch or Trade Grant, applied at once. A switch changes which Market Data
+  // A Plugin's switch, applied at once. It changes which Market Data
   // Sources are on, so their list is asked for again.
   const switchPlugin = useMutation({
     mutationFn: ({ update }: { id: string; update: PluginsUpdate }) => putPlugins(update),
@@ -181,10 +180,6 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     const update = pluginSwitchUpdate(plugin, on);
     if (update) switchPlugin.mutate({ id: plugin.id, update });
   };
-  const onTradeGrant = (plugin: PluginView, granted: boolean) => {
-    const update = tradeGrantUpdate(plugin, granted, (q) => window.confirm(q));
-    if (update) switchPlugin.mutate({ id: plugin.id, update });
-  };
   const switching = switchPlugin.isPending ? switchPlugin.variables.id : null;
 
   const detail = (() => {
@@ -216,7 +211,6 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
               setPluginSettingsDraft((d) => ({ ...d, [plugin.id]: { ...d[plugin.id], [key]: value } }))
             }
             onSwitch={(on) => onSwitch(plugin, on)}
-            onTradeGrant={(granted) => onTradeGrant(plugin, granted)}
             switching={switching === plugin.id}
             onCheck={() => check.mutate(plugin.id)}
             checking={check.isPending && check.variables === plugin.id}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTastytradePlugin } from "./server.js";
 import { USER_AGENT } from "./tastytradeApi.js";
-import { FAKE_TIMERS, fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, tokenResponse } from "./testing/fakeTastytrade.js";
+import { FAKE_TIMERS, accountsResponse, fakeFetch, fakeWebSocketClass, json, quoteTokenResponse, tokenResponse } from "./testing/fakeTastytrade.js";
 
 /** A stand-in for the core's ServerPluginApi: Settings from a map, registrations captured. */
 function fakeApi(values = {}) {
@@ -400,7 +400,7 @@ describe("the connection report (#34): the Plugins page shows a locked environme
   const BOTH = { ...PRODUCTION, ...SANDBOX };
   const SECRETS = ["prod-secret", "prod-refresh", "sb-secret", "sb-refresh", "prod-access", "sb-access"];
   const INVALID = json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } });
-  const PERSON = "Nothing is sent to tastytrade until the credentials change or Check is pressed on the Plugins page.";
+  const PERSON = "Nothing is sent to tastytrade until the credentials change or Check is pressed in Settings › Brokers.";
   const isProduction = (call) => new URL(call.url).host === "api.tastyworks.com";
 
   /** Starts the plugin with `routes` and `values`; every report it makes is in `reports`. */
@@ -586,5 +586,98 @@ describe("the connection report (#34): the Plugins page shows a locked environme
     await failed(broker.accounts());
     expect(reports).toHaveLength(2);
     expect(reports[1].ok).toBe(false);
+  });
+});
+
+describe("each User's own tastytrade (Plugin API 2.6.0, #65)", () => {
+  const ANNS = { sandbox_client_secret: "ann-secret", sandbox_refresh_token: "ann-refresh", production_client_secret: "ann-prod", production_refresh_token: "ann-prod-refresh" };
+  const BEAS = { sandbox_client_secret: "bea-secret", sandbox_refresh_token: "bea-refresh" };
+
+  /** A core with Users: Ann (1, the first Admin) and Bea (2) each have their own Settings. */
+  function usersApi() {
+    const { api, registered } = fakeApi();
+    const byUser = { 1: ANNS, 2: BEAS };
+    /** @type {number | undefined} */
+    let acting;
+    api.getSetting = (key, options) => {
+      if (!registered.settings.some((s) => s.key === key)) throw new Error(`undeclared ${key}`);
+      const userId = options?.server ? 1 : options?.userId ?? acting;
+      return userId === undefined ? undefined : byUser[userId]?.[key];
+    };
+    api.actingUserId = () => acting;
+    return { api, registered, as: (userId) => (acting = userId) };
+  }
+
+  /** tastytrade, where each refresh token's access token reaches its own account. */
+  function brokerage() {
+    return fakeFetch({
+      "POST /oauth/token": (call) => tokenResponse(`access-${call.body.refresh_token}`),
+      "GET /customers/me": () => json(200, { data: {} }),
+
+      "GET /customers/me/accounts": (call) =>
+        accountsResponse([{ number: call.headers.authorization === "Bearer access-ann-refresh" ? "5WTANN1" : "5WTBEA1" }]),
+      "GET /api-quote-tokens": () => quoteTokenResponse(),
+    });
+  }
+
+  it("declares every Setting per-user: each User signs in to their own tastytrade", () => {
+    const { api, registered } = usersApi();
+    createTastytradePlugin({ fetch: brokerage(), WebSocket: fakeWebSocketClass().WebSocket, log: () => {} })(api);
+    expect(registered.settings.every((s) => s.perUser === true)).toBe(true);
+  });
+
+  it("lists each User only the accounts their own credentials reach", async () => {
+    const fetch = brokerage();
+    const { api, registered, as } = usersApi();
+    createTastytradePlugin({ fetch, WebSocket: fakeWebSocketClass().WebSocket, log: () => {} })(api);
+    as(1);
+    expect((await registered.broker.accounts()).map((a) => a.id)).toEqual(["sandbox:5WTANN1"]);
+    as(2);
+    expect((await registered.broker.accounts()).map((a) => a.id)).toEqual(["sandbox:5WTBEA1"]);
+    const minted = fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).map((c) => c.body.client_secret);
+    expect(minted).toEqual(["ann-secret", "bea-secret"]);
+  });
+
+  it("reaches no account outside a User's call", () => {
+    const { api, registered } = usersApi();
+    createTastytradePlugin({ fetch: brokerage(), WebSocket: fakeWebSocketClass().WebSocket, log: () => {} })(api);
+    expect(() => registered.broker.accounts()).toThrow(/only for a User/);
+  });
+
+  it("checks each User's own credentials", async () => {
+    const fetch = brokerage();
+    const { api, registered, as } = usersApi();
+    createTastytradePlugin({ fetch, WebSocket: fakeWebSocketClass().WebSocket, log: () => {} })(api);
+    as(2);
+    const answer = await registered.check();
+    expect(answer).toMatchObject({ ok: true });
+    expect(answer.message).toMatch(/Production: not set up/);
+    expect(fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).map((c) => c.body.client_secret)).toEqual(["bea-secret"]);
+  });
+
+  it("serves the server's market data from the first Admin's production credentials, whoever asks", async () => {
+    const fetch = brokerage();
+    const { WebSocket, sockets } = fakeWebSocketClass();
+    const { api, registered, as } = usersApi();
+    createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
+    as(2);
+    const pending = registered.source.quotes(["AAPL"]);
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].handshake();
+    sockets[0].server({ type: "FEED_DATA", channel: 1, data: ["Trade", ["Trade", "AAPL", 210.5, 1000, 1714426405535]] });
+    expect(await pending).toMatchObject([{ symbol: "AAPL", price: 210.5 }]);
+    expect(fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).map((c) => c.body.client_secret)).toEqual(["ann-prod"]);
+  });
+
+  it("logs each User's hosts under their id, and the server's market data on its own", async () => {
+    const logged = [];
+    const { api, registered, as } = usersApi();
+    createTastytradePlugin({ fetch: brokerage(), WebSocket: fakeWebSocketClass().WebSocket, log: (line) => logged.push(line) })(api);
+    expect(logged).toEqual(["[tastytrade] Quotes and Price Bars: production (https://api.tastyworks.com)."]);
+    as(2);
+    await registered.broker.accounts();
+    expect(logged[1]).toBe(
+      "[tastytrade] User 2's orders and account data: sandbox (https://api.cert.tastyworks.com). Quotes and Price Bars: production (https://api.tastyworks.com)."
+    );
   });
 });

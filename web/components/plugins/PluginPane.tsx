@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import SaveForm from "./SaveForm";
 import SetupGuide from "./SetupGuide";
 import { StatusDot } from "./PluginsList";
@@ -11,8 +12,10 @@ import {
   describePluginConnection,
   describePluginSource,
   describePluginStatus,
+  personalPluginSettings,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
+  serverPluginSettings,
   type PluginSettingEdit,
   type PluginSettingView,
   type PluginView,
@@ -25,9 +28,7 @@ type Props = {
   onSettingChange: (key: string, value: PluginSettingEdit) => void;
   /** Switches the Plugin on or off at once. */
   onSwitch: (on: boolean) => void;
-  /** Gives (after a confirmation) or revokes its Trade Grant at once (eodgooch/OpenTerminal#203). */
-  onTradeGrant: (granted: boolean) => void;
-  /** Its switch or Trade Grant is being saved. */
+  /** Its switch is being saved. */
   switching?: boolean;
   /** Asks a paid Plugin's hosted API for its status again (eodgooch/OpenTerminal#180), and runs its connection check (eodgooch/OpenTerminal#204). */
   onCheck: () => void;
@@ -44,18 +45,20 @@ type Props = {
  * One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176). Its header
  * has the Plugin's on/off switch, which applies at once like the one in the list, and its
  * package `description`, when it has one, is the pane's intro (eodgooch/OpenTerminal#253), and its package
- * `homepage`, when an `https:` URL, is a **Docs ↗** link beside its name (#41). A trading
- * Plugin (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) shows a Trade Grant switch, off until the user turns
- * it on and separate from the Plugin's own switch; granting asks first, then applies at once.
- * With it, the Plugin can place, replace and cancel orders through the core; the Trading Switch
- * still overrides it.
+ * `homepage`, when an `https:` URL, is a **Docs ↗** link beside its name (#41).
  *
  * A Plugin that declared setup steps (Plugin API 2.4.0, #42) has its setup guide right under the
  * header, switched on or off; one without steps has none.
  *
+ * A Trade Grant is each User's own, so it is given in Settings › Brokers, not here (#65); so are
+ * a Plugin's per-user Settings, such as a Broker's credentials, which each User saves for
+ * themselves there. This pane says so for a Plugin that has some, and draws only its server
+ * Settings, which only an Admin changes.
+ *
  * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180) shows its status as its
  * hosted API last answered, and a Plugin that registered a connection check (Plugin API 1.2.0,
  * eodgooch/OpenTerminal#204) shows its last answer in the check's own words; Check asks again, switched on or not.
+ * For a Plugin with per-user Settings, that is the Admin's own connection, with their own.
  *
  * Below are the Settings the Plugin declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), drawn from their declared
  * type (a Plugin can't supply its own settings UI), with their own Save. Each one's
@@ -66,7 +69,6 @@ export default function PluginPane({
   settingsDraft,
   onSettingChange,
   onSwitch,
-  onTradeGrant,
   switching = false,
   onCheck,
   checking = false,
@@ -78,6 +80,8 @@ export default function PluginPane({
 }: Props) {
   const headingId = `plugin-${plugin.id}-heading`;
   const guide = pluginSetupGuide(plugin);
+  const serverSettings = serverPluginSettings(plugin);
+  const personal = personalPluginSettings(plugin).length > 0;
   return (
     <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
@@ -109,24 +113,14 @@ export default function PluginPane({
         {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
         you go back to the workspace.
       </div>
-      {plugin.tradeGrant !== undefined && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`plugin-${plugin.id}-trade-grant`} className="flex items-center gap-1">
-            <input
-              id={`plugin-${plugin.id}-trade-grant`}
-              type="checkbox"
-              checked={plugin.tradeGrant}
-              disabled={switching}
-              onChange={(e) => onTradeGrant(e.target.checked)}
-            />
-            Trade Grant
-          </label>
-          <span className="dim">
-            This plugin trades. With a Trade Grant it can place, replace and cancel orders in your Linked Portfolios,
-            through the same checks as your own orders; each is in the Audit Log under its id. The Trading Switch still
-            stops every order.
-          </span>
-        </div>
+      {(personal || plugin.tradeGrant !== undefined) && (
+        <p className="dim" data-personal-note>
+          {personal ? "Each User signs in with their own credentials" : "Each User gives it their own Trade Grant"} in{" "}
+          <Link href="/settings/brokers" className="underline">
+            Settings › Brokers
+          </Link>
+          {personal ? ", yours included." : "."}
+        </p>
       )}
       {plugin.status && (
         <div className="flex items-center justify-between gap-2">
@@ -155,7 +149,7 @@ export default function PluginPane({
           )}
         </div>
       )}
-      {plugin.settings.length > 0 && (
+      {serverSettings.length > 0 && (
         <SaveForm
           label={`${plugin.name} settings`}
           dirty={dirty}
@@ -165,7 +159,7 @@ export default function PluginPane({
           onSave={onSave}
         >
           <div className="flex flex-col gap-3" aria-labelledby={headingId} role="group">
-            {plugin.settings.map((setting) => (
+            {serverSettings.map((setting) => (
               <PluginSettingField
                 key={setting.key}
                 pluginId={plugin.id}
@@ -183,7 +177,7 @@ export default function PluginPane({
 }
 
 /** Check (eodgooch/OpenTerminal#180, eodgooch/OpenTerminal#204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
-function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
+export function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
   return (
     <button type="button" className="term-btn" disabled={checking} onClick={onClick}>
       {checking ? "Checking…" : "Check"}
@@ -216,7 +210,8 @@ function RequiredTag({ tag }: { tag: PluginSettingRequiredTag | null }) {
 }
 
 /** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
-function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
+export function PluginSettingField(
+{ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
   const view = pluginSettingAsSettingView(pluginId, setting);
   const meta = pluginSettingFieldMeta(setting);
   const tag = <RequiredTag tag={requiredTag} />;

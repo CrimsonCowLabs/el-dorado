@@ -16,7 +16,7 @@
 import type { Broker, BrokerFill, BrokerUnsubscribe } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { db } from "./db.js";
-import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, withTimeout } from "./linkedPortfolios.js";
 import { auditImportedFill } from "./orders.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
@@ -153,7 +153,7 @@ export type FillImportResult =
 function brokerFor(registry: BrokerRegistry, portfolioId: number) {
   const link = getPortfolioLink(portfolioId);
   if (!link) return { ok: false as const, status: 404 as const, error: "a manual Portfolio has no Broker" };
-  const broker = registry.get(link.brokerId);
+  const broker = registry.get(link.brokerId, portfolioUser(portfolioId));
   if (!broker) return { ok: false as const, status: 409 as const, error: `the Broker "${link.brokerId}" is switched off` };
   return { ok: true as const, link, broker };
 }
@@ -267,7 +267,7 @@ export function startFillImports(
 
   async function round(portfolioId: number) {
     const link = getPortfolioLink(portfolioId);
-    const broker = link ? registry.get(link.brokerId) : undefined;
+    const broker = link ? registry.get(link.brokerId, portfolioUser(portfolioId)) : undefined;
     const sub = subscriptions.get(portfolioId);
     if (sub && sub.broker !== broker) unsubscribe(portfolioId);
     if (!link || !broker || stopped) return;

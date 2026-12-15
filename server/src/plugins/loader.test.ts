@@ -1,4 +1,5 @@
 import express, { Router } from "express";
+import { actAs } from "../auth.js";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
@@ -6,6 +7,7 @@ import type { PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loa
 import { pluginSettingName, setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
+import { actAsUser } from "./actingUser.js";
 import { loadServerPlugins } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
@@ -51,10 +53,10 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
   return { toolRegistry, marketDataSources, brokers, log, importServerEntry, load };
 }
 
-/** Mounts `router` the way index.ts does (minus the API key, covered in mount.test.ts) and GETs `path`. */
+/** Mounts `router` the way index.ts does (minus the API key, covered in mount.test.ts, so as the first Admin) and GETs `path`. */
 async function get(router: Router, path: string): Promise<{ status: number; body: unknown }> {
   const app = express();
-  app.use("/api/plugins", router);
+  app.use("/api/plugins", actAs(), router);
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   try {
@@ -118,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.5.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.6.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -338,9 +340,10 @@ describe("Plugin Settings", () => {
         options: [{ value: "any", label: "any" }, { value: "risk", label: "Risk" }],
         default: "any",
         required: false,
+        perUser: false,
       },
-      { key: "token", label: "Token", description: "", type: "secret", options: [], default: undefined, required: false },
-      { key: "loud", label: "Loud", description: "", type: "boolean", options: [], default: "false", required: false },
+      { key: "token", label: "Token", description: "", type: "secret", options: [], default: undefined, required: false, perUser: false },
+      { key: "loud", label: "Loud", description: "", type: "boolean", options: [], default: "false", required: false, perUser: false },
     ]);
   });
 
@@ -519,7 +522,94 @@ describe("Plugin Settings", () => {
       }
     });
   });
+
+  // Plugin API 2.6.0 (#65): a per-user Setting is each User's own, read as the User the core is
+  // calling the plugin for.
+  describe("per-user", () => {
+    const TOKEN = { key: "token", label: "Token", type: "secret", perUser: true };
+    const MODE = { key: "mode", label: "Mode", type: "select", options: ["paper", "live"], default: "paper", perUser: true };
+    const name = (key: string) => pluginSettingName("a", key);
+
+    it("reads the acting User's value, a named User's, or the first Admin's for the server, and the default with none", async () => {
+      memoryStore();
+      const store = memorySettingsStore(values);
+      store.setForUser(1, name("token"), "ann-token");
+      store.setForUser(2, name("token"), "bea-token");
+      store.setForUser(2, name("mode"), "live");
+      const p = withSettings([TOKEN, MODE]);
+      const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      await load(["a"]);
+      const api = p.api();
+      expect(api.actingUserId()).toBeUndefined();
+      expect(api.getSetting("token")).toBeUndefined();
+      expect(api.getSetting("mode")).toBe("paper");
+      expect(actAsUser(2, () => [api.actingUserId(), api.getSetting("token"), api.getSetting("mode")])).toEqual([2, "bea-token", "live"]);
+      expect(api.getSetting("token", { userId: 1 })).toBe("ann-token");
+      expect(api.getSetting("token", { server: true })).toBe("ann-token");
+      // It stays with the async work the call starts.
+      expect(await actAsUser(2, async () => (await Promise.resolve(), api.getSetting("token")))).toBe("bea-token");
+    });
+
+    it("takes its env var as the first Admin's value only", async () => {
+      memoryStore();
+      memorySettingsStore(values).setForUser(2, name("token"), "bea-token");
+      setEnv("ELDORADO_PLUGIN_A_TOKEN", "env-token");
+      const p = withSettings([TOKEN]);
+      const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      await load(["a"]);
+      expect(p.api().getSetting("token", { userId: 1 })).toBe("env-token");
+      expect(p.api().getSetting("token", { userId: 2 })).toBe("bea-token");
+      expect(p.api().getSetting("token", { userId: 3 })).toBeUndefined();
+    });
+
+    it("gives the first Admin the server-wide value saved before it was per-user, once, never over their own", async () => {
+      memoryStore();
+      const store = memorySettingsStore(values);
+      store.set(name("token"), "owners-token");
+      store.set(name("mode"), "live");
+      store.setForUser(1, name("mode"), "paper");
+      const p = withSettings([TOKEN, MODE]);
+      const { load } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      await load(["a"]);
+      expect(store.getForUser(1, name("token"))).toBe("owners-token");
+      expect(store.getForUser(1, name("mode"))).toBe("paper");
+      expect(store.getForUser(2, name("token"))).toBeUndefined();
+      // Cleared by the first Admin, it isn't brought back at the next start.
+      store.deleteForUser(1, name("token"));
+      await setup({ a: { pkg: manifest("a"), entry: withSettings([TOKEN, MODE]).entry } }).load(["a"]);
+      expect(store.getForUser(1, name("token"))).toBeUndefined();
+    });
+
+    it("runs a plugin's AI tool for the User whose chat it is, and tells it who", async () => {
+      memoryStore();
+      memorySettingsStore(values).setForUser(2, name("token"), "bea-token");
+      let api: Parameters<ServerPluginEntry>[0] | undefined;
+      const entry: ServerPluginEntry = (a) => {
+        api = a;
+        a.registerSetting(TOKEN as any);
+        a.registerAiTool({
+          def: { name: "whose_token", description: "", parameters: { type: "object", properties: {} } },
+          run: async (_args, context) => ({ context, acting: api!.actingUserId(), token: api!.getSetting("token") }),
+        });
+      };
+      const { load, toolRegistry } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: entry }) } });
+      await load(["a"]);
+      expect(await executeToolCall(toolRegistry, { name: "whose_token", arguments: {} }, { userId: 2 })).toEqual({
+        context: { userId: 2 },
+        acting: 2,
+        token: "bea-token",
+      });
+    });
+
+    it("fails a plugin whose perUser isn't true or false", async () => {
+      const p = withSettings([{ ...TOKEN, perUser: "yes" }]);
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      expect((await load(["a"])).loaded).toEqual([]);
+      expect(log.mock.calls[0][0]).toMatch(/Setting "token"'s perUser must be true or false/);
+    });
+  });
 });
+
 
 describe("a hosted-API client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {
   const BASE = "https://hosted.example.invalid";
@@ -870,8 +960,8 @@ describe("a Broker", () => {
     await load(["paper"]);
     expect(log).not.toHaveBeenCalled();
     expect(brokers.list()).toEqual([{ id: "paper", name: "Test broker", enabled: true, limits }]);
-    expect(await brokers.get("paper")!.accounts()).toEqual([{ id: "A1", name: "Margin" }]);
-    expect(brokers.get("nope")).toBeUndefined();
+    expect(await brokers.get("paper", 1)!.accounts()).toEqual([{ id: "A1", name: "Margin" }]);
+    expect(brokers.get("nope", 1)).toBeUndefined();
   });
 
   it("isn't reachable while its plugin is switched off, and is again once it's on, with no reload", async () => {
@@ -880,10 +970,10 @@ describe("a Broker", () => {
     const { brokers, load } = setup({ paper: { pkg: manifest("paper"), entry: async () => ({ default: registering(broker()) }) } });
     await load(["paper"]);
     setPluginEnabled("paper", false);
-    expect(brokers.get("paper")).toBeUndefined();
+    expect(brokers.get("paper", 1)).toBeUndefined();
     expect(brokers.list()).toMatchObject([{ id: "paper", enabled: false }]);
     setPluginEnabled("paper", true);
-    expect(brokers.get("paper")).toBeDefined();
+    expect(brokers.get("paper", 1)).toBeDefined();
   });
 
   it("accepts a class instance, keeping its methods bound", async () => {
@@ -916,7 +1006,7 @@ describe("a Broker", () => {
     const { brokers, log, load } = setup({ cls: { pkg: manifest("cls"), entry: async () => ({ default: registering(new Paper()) }) } });
     await load(["cls"]);
     expect(log).not.toHaveBeenCalled();
-    expect(await brokers.get("cls")!.accounts()).toEqual([{ id: "C", name: "Cash" }]);
+    expect(await brokers.get("cls", 1)!.accounts()).toEqual([{ id: "C", name: "Cash" }]);
   });
 
   it("keeps an optional stream of live fills, bound to the plugin's object, and leaves it out when there's none", async () => {
@@ -933,11 +1023,11 @@ describe("a Broker", () => {
     });
     await load(["live", "plain"]);
     expect(log).not.toHaveBeenCalled();
-    const stop = brokers.get("live")!.subscribeFills!("A1", () => undefined);
+    const stop = brokers.get("live", 1)!.subscribeFills!("A1", () => undefined);
     expect(stream.listener).not.toBeNull();
     stop();
     expect(stream.listener).toBeNull();
-    expect(brokers.get("plain")!.subscribeFills).toBeUndefined();
+    expect(brokers.get("plain", 1)!.subscribeFills).toBeUndefined();
   });
 
   const withLimits = (l: Record<string, unknown>) => broker({ limits: { ...limits, ...l } });

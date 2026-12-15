@@ -11,6 +11,7 @@ import type { Broker, BrokerAccount, BrokerBalances, BrokerPosition, OrderEnviro
 import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { accountTypeOf, type AccountType, type AccountTypeSource } from "./accountTypes.js";
 import { db } from "./db.js";
+import { portfolioUser } from "./portfolioOwnership.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
 import type { SingleLegPosition } from "./routes/portfolio.js";
 
@@ -99,7 +100,7 @@ export type PortfolioLinkView = PortfolioLink & { brokerAvailable: boolean };
 
 /** `link` with whether its Broker is available right now (see isBrokerAvailable). */
 export function viewLink(registry: BrokerRegistry, link: PortfolioLink): PortfolioLinkView {
-  return { ...link, brokerAvailable: registry.get(link.brokerId) !== undefined };
+  return { ...link, brokerAvailable: registry.available(link.brokerId) };
 }
 
 /** The given Users' Linked Portfolios, by id, with each one's name and its link as the API lists
@@ -282,7 +283,7 @@ export async function syncLinkedPortfolio(
 ): Promise<boolean> {
   const row = linkRow(portfolioId);
   if (!row) return false;
-  const broker = registry.get(row.broker_id);
+  const broker = registry.get(row.broker_id, portfolioUser(row.portfolio_id));
   if (!broker) return false;
   let rawPositions: unknown;
   let rawBalances: unknown;
@@ -344,7 +345,7 @@ export async function linkAccount(
     accountType,
   }: { userId: number; brokerId: string; accountId: string; name?: string; accountType?: AccountType }
 ): Promise<LinkAccountResult> {
-  const broker = registry.get(brokerId);
+  const broker = registry.get(brokerId, userId);
   if (!broker) return { ok: false, status: 404, error: `no switched-on Broker "${brokerId}"` };
   let accounts;
   try {

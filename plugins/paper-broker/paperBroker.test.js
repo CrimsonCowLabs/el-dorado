@@ -67,6 +67,37 @@ describe("the paper-broker server entry", () => {
       server.close();
     }
   });
+
+  it("gives each User their own simulated login, the first Admin's under the ids from before Users (#65)", async () => {
+    const { api, brokers } = fakeApi();
+    /** @type {number | undefined} */
+    let acting = 1;
+    api.actingUserId = () => acting;
+    await registerPaperBroker(api);
+    const paper = brokers[0];
+    const ids = async () => (await paper.accounts()).map((/** @type {{ id: string }} */ a) => a.id);
+    expect(await ids()).toEqual(["PAPER-MARGIN", "PAPER-IRA"]);
+    acting = 2;
+    expect(await ids()).toEqual(["U2-PAPER-MARGIN", "U2-PAPER-IRA"]);
+    // One User's order isn't in another's account, and another's account can't be reached.
+    await paper.placeOrder("U2-PAPER-MARGIN", {
+      clientOrderId: "bea-1",
+      type: "limit",
+      timeInForce: "day",
+      limitPrice: 100,
+      legs: [{ symbol: "AAPL", instrumentType: "EQUITY", side: "BUY", quantity: 1 }],
+    });
+    await expect(paper.balances("PAPER-MARGIN")).rejects.toThrow(/no paper account/);
+    acting = 1;
+    await expect(paper.orders("U2-PAPER-MARGIN")).rejects.toThrow(/no paper account/);
+    expect(await paper.orders("PAPER-MARGIN")).toEqual([]);
+  });
+
+  it("has one login on a core with no Users (before Plugin API 2.6.0)", async () => {
+    const { api, brokers } = fakeApi();
+    await registerPaperBroker(api);
+    expect((await brokers[0].accounts()).map((/** @type {{ id: string }} */ a) => a.id)).toEqual(["PAPER-MARGIN", "PAPER-IRA"]);
+  });
 });
 
 describe("the paper broker", () => {

@@ -63,7 +63,7 @@ export async function checkConnection({ production, sandbox }) {
   if (!production.configured() && !sandbox.configured()) {
     return {
       ok: false,
-      message: "Set a client secret and refresh token for production (for quotes) or the sandbox on the Plugins page.",
+      message: "Set a client secret and refresh token for production (for quotes) or the sandbox in Settings › Brokers.",
     };
   }
   const results = await Promise.all(

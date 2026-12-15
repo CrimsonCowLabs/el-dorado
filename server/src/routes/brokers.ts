@@ -14,7 +14,7 @@ brokersRouter.get("/", (_req, res) => {
 
 /** A switched-on Broker's accounts, each with the User's Linked Portfolio it is linked to, if any. */
 brokersRouter.get("/:id/accounts", async (req, res) => {
-  const broker = brokerRegistry.get(req.params.id);
+  const broker = brokerRegistry.get(req.params.id, currentUser(req).id);
   if (!broker) return res.status(404).json({ error: `no switched-on Broker "${req.params.id}"` });
   try {
     res.json(withLinkedPortfolios(currentUser(req).id, req.params.id, await readBrokerAccounts(broker)));

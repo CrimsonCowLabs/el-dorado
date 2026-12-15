@@ -246,17 +246,21 @@ function sessionsProblem(order) {
 
 /**
  * Builds a paper broker with fresh seeded accounts.
- * @param {{ now?: () => Date }} [options] `now` is the clock fills and orders are stamped with.
+ * @param {{ now?: () => Date; accountPrefix?: string }} [options] `now` is the clock fills and
+ *   orders are stamped with. `accountPrefix` goes before each account's id, so one User's paper
+ *   accounts are never another's (#65).
  * @returns {Broker}
  */
-export function createPaperBroker({ now = () => new Date() } = {}) {
+export function createPaperBroker({ now = () => new Date(), accountPrefix = "" } = {}) {
   /** @type {Map<string, PaperAccount>} */
   const accounts = new Map();
   for (const seed of seedAccounts()) {
     /** @type {Holding[]} */
     const positions = [];
     for (const fill of seed.fills) applyToPositions(positions, fill);
-    accounts.set(seed.id, { id: seed.id, name: seed.name, accountType: seed.accountType, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
+    const id = `${accountPrefix}${seed.id}`;
+    accounts.set(id, { id, name: seed.name,
+ accountType: seed.accountType, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
   }
   let nextId = 1;
 

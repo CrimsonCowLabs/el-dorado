@@ -143,8 +143,23 @@ const MAX_ORDER_PAGES = 25;
 const FIRST_SENT_WITHIN_MS = 2 * 60 * 60 * 1000;
 
 /**
+ * What tastytrade takes that the contract carries: up to 4 Legs (an options order; the core
+ * allows more than one Leg only when all are options), equities and equity options. Crypto and
+ * futures aren't in the contract's instrument types, and linked orders (OCO, OTO, OTOCO) aren't in
+ * its order shape, so neither is offered.
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerLimits}
+ */
+export const TASTYTRADE_LIMITS = {
+  maxLegs: 4,
+  instrumentTypes: ["EQUITY", "OPTION"],
+  orderTypes: ["market", "limit", "stop", "stop_limit"],
+  timeInForce: ["day", "gtc"],
+};
+
+/**
  * @param {{
  *   apis: Record<TastytradeEnvironment, TastytradeApi>;
+
  *   streamers: Record<TastytradeEnvironment, AccountStreamer>;
  *   orderEnvironment: () => TastytradeEnvironment;
  *   log?: (line: string) => void;
@@ -428,16 +443,7 @@ export function createTastytradeBroker({ apis, streamers, orderEnvironment, log 
 
   return {
     name: "tastytrade",
-    // What tastytrade takes that the contract carries: up to 4 Legs (an options order; the core
-    // allows more than one Leg only when all are options), equities and equity options. Crypto
-    // and futures aren't in the contract's instrument types, and linked orders (OCO, OTO,
-    // OTOCO) aren't in its order shape, so neither is offered.
-    limits: {
-      maxLegs: 4,
-      instrumentTypes: ["EQUITY", "OPTION"],
-      orderTypes: ["market", "limit", "stop", "stop_limit"],
-      timeInForce: ["day", "gtc"],
-    },
+    limits: TASTYTRADE_LIMITS,
 
     accounts: () => listAccounts(orderEnvironment()),
 

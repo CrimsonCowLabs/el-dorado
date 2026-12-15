@@ -73,6 +73,18 @@
 // picker guesses one from the account's label. An optional field, so a Broker built for an
 // earlier 2.x loads and links unchanged.
 //
+// Plugin API 2.6.0 adds per-user Plugin Settings (ADR-0021, #65): a Setting declared `perUser`
+// is each User's own, set by each User in Settings › Brokers, rather than the server's, set by an
+// Admin on the Plugins page. A Broker's credentials are per-user, so each User signs in to their
+// own brokerage. The core calls a plugin's Broker, connection check, AI tools and router for one
+// User at a time, and `getSetting` reads that User's value; `actingUserId()` says who it is,
+// `getSetting(key, { userId })` reads a given User's (for work a plugin does later on its own,
+// say from a timer), and `getSetting(key, { server: true })` the first Admin's, for the server's
+// own use (a Market Data Source, say). A plugin's AI tool's `run` is also told which User the
+// Tool Call is for. All are additive: an older core ignores `perUser` (the Setting is then the
+// server's) and has no `actingUserId`, so a plugin feature-detects it with
+// `api.actingUserId?.()`.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -83,7 +95,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.5.0";
+export declare const PLUGIN_API_VERSION: "2.6.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -133,7 +145,15 @@ export interface PluginToolDef {
  */
 export interface PluginAiTool {
   def: PluginToolDef;
-  run: (args: Record<string, unknown>) => Promise<unknown>;
+  /** `context` (Plugin API 2.6.0, #65) names the User whose chat turn made the Tool Call; the
+   * tool runs for them, so `getSetting` reads their per-user Settings. An older core passes none. */
+  run: (args: Record<string, unknown>, context?: PluginCallContext) => Promise<unknown>;
+}
+
+/** Who the core is calling a plugin for (Plugin API 2.6.0, #65). */
+export interface PluginCallContext {
+  /** The User's id. */
+  userId: number;
 }
 
 /** Any Express-compatible router or middleware, e.g. `express.Router()`. */
@@ -246,7 +266,25 @@ export interface PluginSettingDefinition {
    * 2.4.0, #41). The Plugins page shows it as **Learn more ↗** at the bottom of the Setting's ⓘ
    * popover, opening in a new tab. The loader fails the plugin if it isn't an `https:` URL. */
   helpUrl?: string;
+  /**
+   * Whether each User has their own value (Plugin API 2.6.0, ADR-0021, #65), such as a Broker's
+   * credentials: each User sets theirs in Settings › Brokers and sees only their own, and
+   * `getSetting` reads the value of the User the core is calling the plugin for. Left out, the
+   * Setting is the server's, which only an Admin sets, on the Plugins page. Its env var, when
+   * set, is the first Admin's value only, never every User's. `required` and setup steps judge
+   * a per-user Setting by each User's own value. An older core ignores it.
+   */
+  perUser?: boolean;
 }
+
+/** Whose value `getSetting` reads of a per-user Setting (Plugin API 2.6.0, #65). A server
+ * Setting ignores it. */
+export type PluginSettingReadOptions =
+  /** That User's value, say for a stream a plugin keeps open for them. */
+  | { userId: number; server?: never }
+  /** The first Admin's value, for the server's own use, such as a Market Data Source every User
+   * shares. */
+  | { server: true; userId?: never };
 
 /**
  * One of a plugin's setup steps (Plugin API 2.4.0, #42), declared with `registerSetupSteps`. The
@@ -884,8 +922,21 @@ export interface ServerPluginApi {
    * (env, else stored, else default), so a change in Settings applies with no restart.
    * Always a string: a `boolean` is "true" or "false", a `select` one of its option values.
    * Undefined when nothing is set and there is no default. Throws for an undeclared key.
+   *
+   * A `perUser` Setting (Plugin API 2.6.0, #65) is the value of the User the core is calling the
+   * plugin for (see `actingUserId`), or of the User `options` names; with neither, its default.
    */
-  getSetting(key: string): string | undefined;
+  getSetting(key: string, options?: PluginSettingReadOptions): string | undefined;
+  /**
+   * The id of the User the core is calling the plugin for right now (Plugin API 2.6.0, #65): it
+   * calls a Broker's methods for the User whose account it is, a connection check for the User
+   * who pressed Check, an AI tool for the User whose chat it is, and a router for the User who
+   * made the request. The id stays with the work those calls start (their promises and timers).
+   * Undefined outside any of them, such as in a Market Data Source, which is the server's. Keep
+   * each User's own state (a session, a token) apart by it. A core older than 2.6.0 has no such
+   * method: call it as `api.actingUserId?.()`.
+   */
+  actingUserId(): number | undefined;
   /**
    * Registers this plugin's Market Data Source (Plugin API 1.2.0, ADR-0011). Call it while the
    * entry runs. At most one per plugin; when several plugins serve the same kind, the order of
@@ -916,6 +967,11 @@ export interface ServerPluginApi {
    * Call it while the entry runs. At most one per plugin. The Plugins page then shows the
    * plugin's connection (not checked yet, connected, or failed, with the check's message and when
    * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.
+   *
+   * A plugin with a `perUser` Setting (Plugin API 2.6.0, #65) is checked with each User's own:
+   * any User may press Check, in Settings › Brokers, and the check runs for them (see
+   * `actingUserId`), its answer theirs alone. A report (below) made while the core calls the
+   * plugin for a User is likewise that User's; one made outside any User's call is the server's.
    */
   registerConnectionCheck(check: PluginConnectionCheck): void;
   /**

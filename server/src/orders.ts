@@ -330,7 +330,7 @@ function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: A
 function reach(registry: BrokerRegistry, portfolioId: number) {
   const link = getPortfolioLink(portfolioId);
   if (!link) return { refusal: refuse(404, "not_linked", "orders go to a Linked Portfolio, and this Portfolio isn't linked to a Broker"), link };
-  const broker = isBrokerAvailable(registry, portfolioId) ? registry.get(link.brokerId) : undefined;
+  const broker = isBrokerAvailable(registry, portfolioId) ? registry.get(link.brokerId, portfolioUser(portfolioId)) : undefined;
   if (!broker) return { refusal: refuse(409, "broker_unavailable", `the Broker "${link.brokerId}" is unavailable, so this Linked Portfolio takes no orders`), link };
   return { refusal: null, link, broker };
 }

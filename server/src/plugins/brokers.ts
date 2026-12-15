@@ -2,6 +2,11 @@
 // most one Broker, which the core keeps under the plugin's id. The core's routes (and Plugins
 // holding a Trade Grant, through plugins/trading.ts, eodgooch/OpenTerminal#203) reach a Broker only through here,
 // never by importing its plugin, and only while that plugin is switched on.
+//
+// A Broker's credentials are each User's own (Plugin API 2.6.0, ADR-0021, #65), so the core gets
+// a Broker for one User, whose account it reaches: every call to it runs for that User (see
+// actingUser.ts), and the plugin reads that User's credentials. Ask for the User whose Portfolio
+// or request it is, never anyone else.
 import {
   BROKER_INSTRUMENT_TYPES,
   BROKER_MAX_LEGS,
@@ -12,6 +17,7 @@ import {
   type BrokerLimits,
   type BrokerSession,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { actAsUser } from "./actingUser.js";
 
 /** A plugin's Broker as the loader hands it over. */
 export interface RegisteredBroker {
@@ -36,12 +42,36 @@ export interface BrokerRegistry {
   register(entry: RegisteredBroker): void;
   /** Every registered Broker, switched on or off, in plugins config order. */
   list(): BrokerSummary[];
-  /** The Broker registered by plugin `id`, or undefined when there's none or its plugin is off. */
-  get(id: string): Broker | undefined;
+  /** Whether plugin `id` registered a Broker and is switched on: whether its Broker can be reached. */
+  available(id: string): boolean;
+  /**
+   * The Broker registered by plugin `id`, as `userId` reaches it (#65): each of its calls runs for
+   * them, with their credentials. The same object each time for the same User. Undefined when
+   * there's none or its plugin is off.
+   */
+  get(id: string, userId: number): Broker | undefined;
+}
+
+/** `broker` with every call run for `userId` (#65), so the plugin reads that User's credentials. */
+function forUser(broker: Broker, userId: number): Broker {
+  // Each method is looked up on every call, as calling the Broker itself would.
+  const as =
+    (method: (typeof BROKER_METHODS)[number] | "subscribeFills") =>
+    (...args: unknown[]) =>
+      actAsUser(userId, () => (broker[method] as (...a: unknown[]) => unknown).apply(broker, args));
+  return {
+    name: broker.name,
+    limits: broker.limits,
+    ...Object.fromEntries(BROKER_METHODS.map((m) => [m, as(m)])),
+    ...(broker.subscribeFills ? { subscribeFills: as("subscribeFills") } : {}),
+  } as Broker;
 }
 
 export function createBrokerRegistry(): BrokerRegistry {
   const entries: RegisteredBroker[] = [];
+  /** Each entry's Broker as each User reaches it, made once. */
+  const users = new Map<RegisteredBroker, Map<number, Broker>>();
+  const entry = (id: string) => entries.find((e) => e.pluginId === id);
   return {
     register(entry) {
       if (entries.some((e) => e.pluginId === entry.pluginId)) throw new Error(`a Broker is already registered as "${entry.pluginId}"`);
@@ -55,10 +85,19 @@ export function createBrokerRegistry(): BrokerRegistry {
         limits: broker.limits,
       }));
     },
-    get(id) {
-      const entry = entries.find((e) => e.pluginId === id);
-      return entry && entry.enabled() ? entry.broker : undefined;
+    available(id) {
+      return entry(id)?.enabled() === true;
     },
+    get(id, userId) {
+      const found = entry(id);
+      if (!found || !found.enabled()) return undefined;
+      let byUser = users.get(found);
+      if (!byUser) users.set(found, (byUser = new Map()));
+      let broker = byUser.get(userId);
+      if (!broker) byUser.set(userId, (broker = forUser(found.broker, userId)));
+      return broker;
+    },
+
   };
 }
 

@@ -7,7 +7,13 @@
 // Plugin API 2.2.0 (#33) lets such a plugin report its connection by itself, at any time
 // (reportConnectionStatus): a report replaces the last answer, as if a check had just answered,
 // and the next Check overwrites it in turn. The loader decides which reports count.
+//
+// Plugin API 2.6.0 (#65): a Plugin with per-user Settings (a Broker's credentials) is checked with
+// each User's own, so a check run for a User, and a report made while the core calls the Plugin
+// for one, is that User's answer, kept apart from everyone else's. Anything else is the server's.
+// A User sees their own answer, else the server's.
 import type { PluginConnectionCheck } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { actAsUser } from "./actingUser.js";
 
 /** How long a check may take before it is shown as failed. */
 export const CONNECTION_CHECK_TIMEOUT_MS = 15_000;
@@ -17,13 +23,19 @@ export type PluginConnectionStatus =
   | { state: "not-checked" }
   | { state: "ok" | "failed"; message: string; checkedAt: string };
 
+/** Each answer, by plugin and whose it is: a User's, or the server's. */
 const lastAnswers = new Map<string, PluginConnectionStatus>();
-/** How many reports each plugin has made (#33), so a check that was overtaken by one can tell. */
+/** How many reports each plugin has made for each (#33), so a check that was overtaken by one can tell. */
 const reportsMade = new Map<string, number>();
 
-/** The last answer of a plugin's check, or "not checked yet". */
-export function pluginConnectionStatus(pluginId: string): PluginConnectionStatus {
-  return lastAnswers.get(pluginId) ?? { state: "not-checked" };
+/** Where a plugin's answer for `userId` is kept; with none, the server's. Plugin ids never hold a space. */
+const keyOf = (pluginId: string, userId: number | undefined) => (userId === undefined ? pluginId : `${pluginId} ${userId}`);
+
+/** The last answer of a plugin's check as `userId` sees it: their own (#65), else the server's,
+ * else "not checked yet". With no User, the server's. */
+export function pluginConnectionStatus(pluginId: string, userId?: number): PluginConnectionStatus {
+  const own = userId === undefined ? undefined : lastAnswers.get(keyOf(pluginId, userId));
+  return own ?? lastAnswers.get(pluginId) ?? { state: "not-checked" };
 }
 
 /** Forgets every answer (tests). */
@@ -42,30 +54,35 @@ function toConnectionStatus(answer: unknown, checkedAt: string): PluginConnectio
 
 /**
  * Keeps a plugin's own report of its connection (Plugin API 2.2.0, #33) in place of its last
- * answer, stamped with now. Returns false, keeping what was there, when the report is malformed.
+ * answer, stamped with now: `userId`'s (#65), or the server's with none. Returns false, keeping
+ * what was there, when the report is malformed.
  */
-export function recordConnectionReport(pluginId: string, report: unknown): boolean {
+export function recordConnectionReport(pluginId: string, report: unknown, userId?: number): boolean {
   const status = toConnectionStatus(report, new Date().toISOString());
   if (!status) return false;
-  lastAnswers.set(pluginId, status);
-  reportsMade.set(pluginId, (reportsMade.get(pluginId) ?? 0) + 1);
+  const key = keyOf(pluginId, userId);
+  lastAnswers.set(key, status);
+  reportsMade.set(key, (reportsMade.get(key) ?? 0) + 1);
   return true;
 }
 
 /** Runs a plugin's check, keeps its answer and returns it, unless the plugin reported its
- * connection while the check ran: that newer report is kept and returned instead. Never throws. */
+ * connection while the check ran: that newer report is kept and returned instead. Never throws.
+ * With `userId` (#65), the check runs for that User, and its answer is theirs. */
 export async function runConnectionCheck(
   pluginId: string,
   check: PluginConnectionCheck,
-  timeoutMs = CONNECTION_CHECK_TIMEOUT_MS
+  timeoutMs = CONNECTION_CHECK_TIMEOUT_MS,
+  userId?: number
 ): Promise<PluginConnectionStatus> {
-  const reportsBefore = reportsMade.get(pluginId) ?? 0;
+  const key = keyOf(pluginId, userId);
+  const reportsBefore = reportsMade.get(key) ?? 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let status: PluginConnectionStatus;
   const checkedAt = () => new Date().toISOString();
   try {
     const answer: unknown = await Promise.race([
-      check(),
+      userId === undefined ? check() : actAsUser(userId, check),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(timeoutMs / 1000)} seconds`)), timeoutMs);
       }),
@@ -77,7 +94,8 @@ export async function runConnectionCheck(
     clearTimeout(timer);
   }
   // A report made while the check ran (#33) is newer than its answer, so it stays.
-  if ((reportsMade.get(pluginId) ?? 0) !== reportsBefore) return pluginConnectionStatus(pluginId);
-  lastAnswers.set(pluginId, status);
+  if ((reportsMade.get(key) ?? 0) !== reportsBefore) return pluginConnectionStatus(pluginId, userId);
+  lastAnswers.set(key, status);
+
   return status;
 }

@@ -37,6 +37,14 @@
 // Plugin API 2.4.0 (#42) also adds registerSetupSteps: a plugin's setup steps, declared once
 // while its entry runs, checked against its Settings and connection check once the entry has
 // run (see setupSteps.ts), so they may name Settings registered after them.
+//
+// Plugin API 2.6.0 (#65) adds per-user Settings (`perUser`), each User's own, such as a Broker's
+// credentials. The core calls a plugin for one User at a time (actingUser.ts): its router for the
+// User who made the request, its AI tools for the User whose chat it is (and passes them as the
+// tool's context), and its Broker and connection check through brokers.ts and connectionChecks.ts.
+// `getSetting` reads a per-user Setting as that User has it, and `actingUserId()` says who they
+// are. Once a plugin has loaded, each per-user Setting's old server-wide value is given to the
+// first Admin, once (config.ts, movePluginSettingToFirstAdmin).
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -48,17 +56,22 @@ import {
   type PluginConnectionCheckResult,
   type PluginRouter,
   type PluginSettingDefinition,
+  type PluginSettingReadOptions,
+
   type ServerPluginApi,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { planPlugins, type PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
+import { currentUser } from "../auth.js";
+import { movePluginSettingToFirstAdmin, pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
+import { FIRST_ADMIN_ID } from "../users.js";
+import { actAsUser, actingUserId } from "./actingUser.js";
 import type { AiTool, AiToolRegistry } from "../llm/toolRegistry.js";
 import { createHostedApiClient } from "./hostedApiClient.js";
 import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { recordConnectionReport } from "./connectionChecks.js";
-import { checkPluginSettingConditions, definePluginSetting, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
+import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 
 export interface LoadServerPluginsOptions {
@@ -121,7 +134,7 @@ export interface LoadServerPluginsResult {
 
 /** What one plugin's entry asked for, held back until the whole entry has run successfully. */
 interface Staged {
-  tools: AiTool[];
+  tools: PluginAiTool[];
   router: PluginRouter | null;
   settings: PluginSetting[];
   statusProbe?: StatusProbe;
@@ -191,11 +204,14 @@ async function runEntry(
       if (staged.settings.some((s) => s.key === setting.key)) throw new Error(`the Setting "${setting.key}" is declared twice`);
       staged.settings.push(setting);
     },
-    getSetting(key: string) {
+    // Plugin API 2.6.0 (#65): a per-user Setting is the acting User's, or the one `options` names.
+    getSetting(key: string, options?: PluginSettingReadOptions) {
       const setting = staged.settings.find((s) => s.key === key);
       if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
-      return resolveDeclaredPluginSetting(id, setting).value;
+      const userId = options?.server === true ? FIRST_ADMIN_ID : typeof options?.userId === "number" ? options.userId : actingUserId();
+      return resolveDeclaredPluginSetting(id, setting, userId).value;
     },
+    actingUserId,
     // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): declared while the entry runs, like a Setting.
     registerMarketDataSource(source: MarketDataSource) {
       if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
@@ -231,7 +247,10 @@ async function runEntry(
       if (!state.loaded()) return;
       if (!staged.connectionCheck) return logOnce("it registered no connection check");
       if (!state.enabled()) return;
-      if (!recordConnectionReport(id, report)) {
+      // A Plugin with per-user Settings is connected with each User's own (#65): a report made while
+      // the core calls it for a User is that User's. Any other report is the server's.
+      const userId = hasPerUserSettings(staged.settings) ? actingUserId() : undefined;
+      if (!recordConnectionReport(id, report, userId)) {
         logOnce("a malformed connection status (it needs ok true or false, and a message when false)");
       }
     },
@@ -252,7 +271,7 @@ async function runEntry(
 }
 
 /** Throws the registry's own clash error before anything is registered, so a clash leaves no trace. */
-function assertNoToolClash(registry: AiToolRegistry, tools: AiTool[]): void {
+function assertNoToolClash(registry: AiToolRegistry, tools: PluginAiTool[]): void {
   const seen = new Set<string>();
   for (const { def } of tools) {
     if (registry.get(def.name) || seen.has(def.name)) throw new Error(`AI tool "${def.name}" is already registered`);
@@ -289,6 +308,16 @@ export function isPluginEnabled(plugin: LoadedPlugin): boolean {
  */
 function onlyWhileEnabled(plugin: LoadedPlugin): RequestHandler {
   return (_req, _res, next) => (isPluginEnabled(plugin) ? next() : next("router"));
+}
+
+/** Runs the rest of a plugin's router for the User who made the request (#65), so its
+ * `getSetting` reads their per-user Settings. */
+const asRequestingUser: RequestHandler = (req, _res, next) => actAsUser(currentUser(req).id, next);
+
+/** A plugin's AI tool, run for the User whose chat turn made the Tool Call (#65), who is also
+ * passed to it as its context. */
+function toolForUser(tool: PluginAiTool): Pick<AiTool, "def" | "run"> {
+  return { def: tool.def, run: (args, context) => actAsUser(context.userId, () => tool.run(args, { userId: context.userId })) };
 }
 
 export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise<LoadServerPluginsResult> {
@@ -333,7 +362,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;
       if (staged.connectionCheck) plugin.connectionCheck = staged.connectionCheck;
       for (const { key } of staged.settings) envVarOwners.set(pluginSettingEnvVar(plugin.id, key), plugin.name);
-      for (const tool of staged.tools) opts.toolRegistry.register({ ...tool, enabled: () => isPluginEnabled(plugin) });
+      for (const tool of staged.tools) opts.toolRegistry.register({ ...toolForUser(tool), enabled: () => isPluginEnabled(plugin) });
       if (staged.marketDataSource) {
         opts.marketDataSources.register({
           pluginId: plugin.id,
@@ -345,10 +374,11 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
         opts.brokers.register({ pluginId: plugin.id, enabled: () => isPluginEnabled(plugin), broker: staged.broker });
       }
       if (staged.router) {
-        parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), staged.router as RequestHandler);
+        parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), asRequestingUser, staged.router as RequestHandler);
         mounted = true;
       }
       plugin.trades = staged.trades;
+      for (const { key } of staged.settings.filter((s) => s.perUser)) movePluginSettingToFirstAdmin(plugin.id, key);
       loaded.push(plugin);
       landed = true;
     } catch (err) {

@@ -39,10 +39,19 @@
 // `trade_grant` Audit Log Entry, in the granting User's Audit Log. A Plugin that
 // doesn't trade has no `tradeGrant`, and a PUT that sends it one is refused.
 //
-// Switching a Plugin on or off, its own Settings and the order of Market Data Sources are the
-// server's, so only an Admin changes them (ADR-0021, #64): a PUT from anyone else that changes
-// one is refused with 403 and saves nothing, as is Check, which updates the server's status. A Trade Grant is each User's own, so any User saves
-// theirs. Every User reads the list, which the web app needs to know which Plugins are on.
+// Switching a Plugin on or off, its own server Settings and the order of Market Data Sources are
+// the server's, so only an Admin changes them (ADR-0021, #64): a PUT from anyone else that changes
+// one is refused with 403 and saves nothing. A Trade Grant is each User's own, so any User saves
+// theirs. Every User reads the list, which the web app needs to know which Plugins are on, but
+// only an Admin is shown a Plugin's server Settings (#65).
+//
+// A per-user Setting (Plugin API 2.6.0, #65), such as a Broker's credentials, is each User's own:
+// listed with `perUser: true` as the User asking has it, and saved by any User, for themselves
+// alone. Its env var is the first Admin's only. A Plugin with one is checked with each User's own
+// Settings: any User may Check it, which runs its connection check for them, and its `connection`
+// is theirs (else the server's). Check of any other Plugin, and of a paid Plugin's hosted-API
+// status, is the server's, so only an Admin's. `needsSetup` and `setupSteps` are judged from the
+// asking User's own values of the per-user Settings.
 //
 // A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
 // is required right now (always, or while its `when` holds), and `missing` while it is also
@@ -67,13 +76,14 @@
 import express, { Router, type Express, type Request } from "express";
 import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
-import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey } from "../auth.js";
+import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey, type CurrentUser } from "../auth.js";
 import {
   getTradeGrant,
   resolvePluginEnabled,
   setMarketDataSourceOrder,
   setPluginEnabled,
   setStoredPluginSetting,
+  setStoredUserPluginSetting,
   setTradeGrant,
   type ResolvedPluginSetting,
   type SettingSource,
@@ -84,6 +94,7 @@ import type { LoadedPlugin } from "../plugins/loader.js";
 import { marketDataSourceRegistry, type MarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import {
   acceptPluginSettingValue,
+  hasPerUserSettings,
   isPluginSettingRequiredNow,
   isPluginSettingValueSet,
   missingRequiredPluginSettings,
@@ -107,6 +118,8 @@ interface PluginSettingViewBase {
   missing: boolean;
   /** Its `https:` help page (Plugin API 2.4.0, #41), only when the Plugin gave one. */
   helpUrl?: string;
+  /** Whether it is each User's own (Plugin API 2.6.0, #65): its value is the asking User's. */
+  perUser: boolean;
 }
 
 /** One of a Plugin's own Settings as the Plugins page draws it. A secret never carries its value. */
@@ -142,7 +155,8 @@ export interface PluginView {
   source: SettingSource;
   /** False when the source is env: the UI shows "set by environment" and won't switch it. */
   editable: boolean;
-  /** The Settings its server entry declared, in order (eodgooch/OpenTerminal#177). */
+  /** The Settings its server entry declared, in order (eodgooch/OpenTerminal#177): for an Admin all of
+   * them, for anyone else only the per-user ones (#65). */
   settings: PluginSettingView[];
   /** Switched on and missing a Setting it can't work without right now (Plugin API 2.4.0, #40). */
   needsSetup: boolean;
@@ -150,7 +164,8 @@ export interface PluginView {
   status?: HostedApiStatus;
   /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (eodgooch/OpenTerminal#203). */
   tradeGrant?: boolean;
-  /** Its connection check's last answer, only for a Plugin that registered one (eodgooch/OpenTerminal#204). */
+  /** Its connection check's last answer, only for a Plugin that registered one (eodgooch/OpenTerminal#204):
+   * the asking User's own, else the server's (#65). */
   connection?: PluginConnectionStatus;
   /** Its setup steps, in order, only for a Plugin that declared some (Plugin API 2.4.0, #42). */
   setupSteps?: PluginSetupStepView[];
@@ -159,7 +174,7 @@ export interface PluginView {
 type Change =
   | { id: string; enabled: boolean }
   | { id: string; tradeGrant: boolean }
-  | { id: string; key: string; value: string };
+  | { id: string; key: string; value: string; perUser: boolean };
 
 function settingView(
   setting: PluginSetting,
@@ -176,6 +191,7 @@ function settingView(
     required,
     missing: required && !isPluginSettingValueSet(value),
     ...(setting.helpUrl ? { helpUrl: setting.helpUrl } : {}),
+    perUser: setting.perUser,
   };
   switch (setting.type) {
     case "secret":
@@ -189,11 +205,14 @@ function settingView(
   }
 }
 
-/** A Plugin as `userId` sees it: its Trade Grant is theirs (#63). */
-function view(plugin: LoadedPlugin, userId: number): PluginView {
+/** A Plugin as `user` sees it: its Trade Grant (#63), per-user Settings and connection (#65) are
+ * theirs, and only an Admin sees its server Settings. */
+function view(plugin: LoadedPlugin, user: CurrentUser): PluginView {
+  const userId = user.id;
   const { enabled, source } = resolvePluginEnabled(plugin.id, plugin.enabledByDefault);
-  const resolved = new Map(plugin.settings.map((s) => [s.key, resolveDeclaredPluginSetting(plugin.id, s)]));
+  const resolved = new Map(plugin.settings.map((s) => [s.key, resolveDeclaredPluginSetting(plugin.id, s, userId)]));
   const valueOf = (key: string) => resolved.get(key)?.value;
+  const shown = user.role === "admin" ? plugin.settings : plugin.settings.filter((s) => s.perUser);
   return {
     id: plugin.id,
     name: plugin.name,
@@ -202,18 +221,18 @@ function view(plugin: LoadedPlugin, userId: number): PluginView {
     enabled,
     source,
     editable: source !== "env",
-    settings: plugin.settings.map((s) => settingView(s, resolved.get(s.key)!, valueOf)),
+    settings: shown.map((s) => settingView(s, resolved.get(s.key)!, valueOf)),
     needsSetup: enabled && missingRequiredPluginSettings(plugin.settings, valueOf).length > 0,
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(userId, plugin.id) } : {}),
-    ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),
-    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf) } : {}),
+    ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id, userId) } : {}),
+    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf, userId) } : {}),
   };
 }
 
-/** A Plugin's setup steps (#42), each with whether it is done right now. */
-function setupStepViews(plugin: LoadedPlugin, valueOf: (key: string) => string | undefined): PluginSetupStepView[] {
-  const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id).state === "ok";
+/** A Plugin's setup steps (#42), each with whether it is done right now for `userId`. */
+function setupStepViews(plugin: LoadedPlugin, valueOf: (key: string) => string | undefined, userId: number): PluginSetupStepView[] {
+  const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id, userId).state === "ok";
   return (plugin.setupSteps ?? []).map((step) => ({
     text: step.text,
     ...(step.url ? { url: step.url } : {}),
@@ -237,10 +256,11 @@ function parseSettingValue(where: string, setting: PluginSetting, raw: unknown):
   return { value };
 }
 
-/** Validates a PUT body into the changes to save, or an HTTP error. */
+/** Validates a PUT body from `userId` into the changes to save, or an HTTP error. */
 function parseChanges(
   plugins: readonly LoadedPlugin[],
-  body: unknown
+  body: unknown,
+  userId: number
 ): { changes: Change[] } | { status: number; error: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { status: 400, error: 'Expected an object of Plugin ids to { "enabled": true | false, "<setting key>": value }.' };
@@ -273,10 +293,10 @@ function parseChanges(
       if (!setting) return { status: 400, error: `${id}.${field} can't be changed here.` };
       const parsed = parseSettingValue(`${id}.${field}`, setting, raw);
       if ("error" in parsed) return { status: 400, error: parsed.error };
-      if (resolveDeclaredPluginSetting(id, setting).source === "env") {
+      if (resolveDeclaredPluginSetting(id, setting, userId).source === "env") {
         return { status: 409, error: `${id}.${field} is set by environment, so it can't be changed here.` };
       }
-      changes.push({ id, key: field, value: parsed.value });
+      changes.push({ id, key: field, value: parsed.value, perUser: setting.perUser });
     }
   }
   return { changes };
@@ -356,7 +376,7 @@ function saveTradeGrant(userId: number, pluginId: string, granted: boolean): voi
 
 function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: MarketDataSourceRegistry): Router {
   const router = Router();
-  const list = (req: Request) => ({ plugins: plugins.map((plugin) => view(plugin, currentUser(req).id)) });
+  const list = (req: Request) => ({ plugins: plugins.map((plugin) => view(plugin, currentUser(req))) });
   const kinds = () => ({ kinds: marketDataKindViews(plugins, registry) });
   router.get("/market-data-sources", (_req, res) => {
     res.json(kinds());
@@ -371,31 +391,43 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     res.json(list(req));
   });
   router.put("/", (req, res) => {
-    const parsed = parseChanges(plugins, req.body);
+    const userId = currentUser(req).id;
+    const parsed = parseChanges(plugins, req.body, userId);
     if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-    // A Trade Grant is the User's own; switching a Plugin and its Settings are the server's.
-    if (!isAdmin(req) && parsed.changes.some((change) => !("tradeGrant" in change))) {
+    // A Trade Grant and a per-user Setting are the User's own; switching a Plugin and its server
+    // Settings are the server's.
+    const usersOwn = (change: Change) => "tradeGrant" in change || ("perUser" in change && change.perUser);
+    if (!isAdmin(req) && !parsed.changes.every(usersOwn)) {
       return res.status(403).json({ error: ADMIN_ONLY_ERROR });
     }
     for (const change of parsed.changes) {
       if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
-      else if ("tradeGrant" in change) saveTradeGrant(currentUser(req).id, change.id, change.tradeGrant);
+      else if ("tradeGrant" in change) saveTradeGrant(userId, change.id, change.tradeGrant);
+      else if (change.perUser) setStoredUserPluginSetting(userId, change.id, change.key, change.value);
       else setStoredPluginSetting(change.id, change.key, change.value);
     }
     res.json(list(req));
   });
-  router.post("/:id/check", requireAdmin, async (req, res) => {
+  router.post("/:id/check", async (req, res) => {
     const plugin = plugins.find((p) => p.id === req.params.id);
-    if (!plugin?.statusProbe && !plugin?.connectionCheck) {
+    // A Plugin with per-user Settings is checked with the asking User's own, for them (#65);
+    // anything else Check updates is the server's, so only an Admin's.
+    const personal = plugin !== undefined && hasPerUserSettings(plugin.settings);
+    const admin = isAdmin(req);
+    if (!admin && !personal) return res.status(403).json({ error: ADMIN_ONLY_ERROR });
+    if (!(admin && plugin?.statusProbe) && !plugin?.connectionCheck) {
       return res.status(404).json({ error: `${req.params.id} has no status to check.` });
     }
     const { statusProbe, connectionCheck } = plugin;
+    const userId = personal ? currentUser(req).id : undefined;
+
     await Promise.all([
-      statusProbe ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
-      connectionCheck ? runConnectionCheck(plugin.id, connectionCheck) : undefined,
+      statusProbe && admin ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
+      connectionCheck ? runConnectionCheck(plugin.id, connectionCheck, undefined, userId) : undefined,
     ]);
     res.json(list(req));
   });
+
   return router;
 }
 

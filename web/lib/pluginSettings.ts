@@ -28,6 +28,9 @@ type PluginSettingViewBase = {
   /** Its `https:` help page (Plugin API 2.4.0, #41), linked as Learn more in its ⓘ popover;
    * absent when the Plugin gave none. */
   helpUrl?: string;
+  /** Whether it is each User's own (Plugin API 2.6.0, #65), such as a Broker's credentials: its
+   * value is the signed-in User's, and they save it in Settings › Brokers. Else the server's. */
+  perUser?: boolean;
 };
 
 /** One of a Plugin's own Settings as the server reports it. A secret never carries its value. */
@@ -53,18 +56,19 @@ export type PluginView = {
   source: SettingSource;
   /** False when set by environment: shown as such, and the switch is disabled. */
   editable: boolean;
-  /** The Settings it declared, in order (eodgooch/OpenTerminal#177). */
+  /** The Settings it declared, in order (eodgooch/OpenTerminal#177): an Admin is sent all of them, anyone else
+   * only the per-user ones (#65). */
   settings: PluginSettingView[];
   /** Switched on and missing a Setting it can't work without right now (Plugin API 2.4.0, #40). */
   needsSetup: boolean;
   /** What its hosted API last said about the License Key, only for a Plugin that declared a
    * `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180). */
   status?: PluginStatus;
-  /** Whether the user gave it a Trade Grant (ADR-0011, eodgooch/OpenTerminal#203), only for a Plugin that declared it
-   * trades. Separate from `enabled`: switching a Plugin on never grants it. */
+  /** Whether the signed-in User gave it a Trade Grant (ADR-0011, eodgooch/OpenTerminal#203), only for a Plugin that
+   * declared it trades. Separate from `enabled`: switching a Plugin on never grants it. */
   tradeGrant?: boolean;
   /** Its connection check's last answer, only for a Plugin that registered one (Plugin API
-   * 1.2.0, eodgooch/OpenTerminal#204). */
+   * 1.2.0, eodgooch/OpenTerminal#204): for a Plugin with per-user Settings, the signed-in User's own (#65). */
   connection?: PluginConnection;
   /** Its setup steps, in order, only for a Plugin that declared some (Plugin API 2.4.0, #42). */
   setupSteps?: PluginSetupStepView[];
@@ -219,7 +223,29 @@ export function describePluginSource(plugin: Pick<PluginView, "source">): string
   return plugin.source === "stored" ? "saved" : "default";
 }
 
+/** A Plugin's per-user Settings (Plugin API 2.6.0, #65), which each User saves in Settings › Brokers. */
+export function personalPluginSettings(plugin: PluginView): PluginSettingView[] {
+  return plugin.settings.filter((s) => s.perUser === true);
+}
+
+/** A Plugin's server Settings, which an Admin saves on the Plugins page. */
+export function serverPluginSettings(plugin: PluginView): PluginSettingView[] {
+  return plugin.settings.filter((s) => s.perUser !== true);
+}
+
+/** The Plugins listed in Settings › Brokers (#65): each switched-on one with per-user Settings
+ * (a Broker's credentials) or a Trade Grant to give, in `plugins` config order. */
+export function brokersPagePlugins(plugins: PluginView[]): PluginView[] {
+  return plugins.filter((p) => p.enabled && (p.tradeGrant !== undefined || personalPluginSettings(p).length > 0));
+}
+
+/** What a save of one Plugin's per-user Settings in Settings › Brokers sends: only those. */
+export function buildPersonalPluginUpdate(plugin: PluginView, edits: Record<string, PluginSettingEdit>): PluginsUpdate {
+  return buildPluginsUpdate([{ ...plugin, settings: personalPluginSettings(plugin) }], {}, { [plugin.id]: edits });
+}
+
 /** The ids of the Plugins switched off. */
+
 export function disabledPluginIds(plugins: PluginView[]): Set<string> {
   return new Set(plugins.filter((p) => !p.enabled).map((p) => p.id));
 }

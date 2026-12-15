@@ -342,6 +342,60 @@ export function setStoredPluginSetting(pluginId: string, key: string, value: str
   else store.set(name, value);
 }
 
+// Per-user Plugin Settings (Plugin API 2.6.0, ADR-0021, #65): a Setting a Plugin declares
+// `perUser`, such as a Broker's credentials, is each User's own, stored as `plugin.<id>.<key>`
+// among that User's values in `user_settings`. Its env var is the first Admin's value only: one
+// person's credentials in the environment must never become every User's.
+
+/**
+ * Resolves one of a Plugin's per-user Settings as `userId` has it: for the first Admin, its env
+ * var, then their stored value; for anyone else, their stored value; then `fallback`. With no
+ * User, `fallback`. `accept` is as for resolvePluginSetting.
+ */
+export function resolveUserPluginSetting(
+  pluginId: string,
+  key: string,
+  accept: (raw: string) => string | undefined,
+  fallback: string | undefined,
+  userId: number | undefined
+): ResolvedPluginSetting {
+  if (userId === FIRST_ADMIN_ID) {
+    const raw = process.env[pluginSettingEnvVar(pluginId, key)];
+    const env = raw ? accept(raw) : undefined;
+    if (env !== undefined) return { value: env, source: "env" };
+  }
+  const storedRaw = userId === undefined ? undefined : store?.getForUser(userId, pluginSettingName(pluginId, key));
+  const stored = storedRaw ? accept(storedRaw) : undefined;
+  if (stored !== undefined) return { value: stored, source: "stored" };
+  return { value: fallback, source: "default" };
+}
+
+/** Stores `userId`'s own value of one of a Plugin's per-user Settings; "" clears it. */
+export function setStoredUserPluginSetting(userId: number, pluginId: string, key: string, value: string): void {
+  const name = pluginSettingName(pluginId, key);
+  if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
+  if (value === "") store.deleteForUser(userId, name);
+  else store.setForUser(userId, name, value);
+}
+
+/**
+ * Gives the first Admin, the upgraded Owner Account, a copy of a Plugin Setting's server-wide
+ * stored value once the Plugin declares it per-user (#65): the credentials the owner saved
+ * before there were Users stay theirs. It copies once per Setting (guarded by a
+ * `migration.perUser.plugin.<id>.<key>` row), so a value the first Admin later clears isn't
+ * brought back, and never over a value they already have. As with moveUsersOwnSettings, the
+ * server-wide row stays where it was, unread, for a server rolled back to before #65.
+ */
+export function movePluginSettingToFirstAdmin(pluginId: string, key: string): void {
+  if (!store) return;
+  const name = pluginSettingName(pluginId, key);
+  const guard = `migration.perUser.${name}`;
+  if (store.get(guard)) return;
+  const value = store.get(name);
+  if (value && store.getForUser(FIRST_ADMIN_ID, name) === undefined) store.setForUser(FIRST_ADMIN_ID, name, value);
+  store.set(guard, new Date().toISOString());
+}
+
 // The order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195): for each data kind, the Plugin ids whose
 // sources the user put first on the Plugins page, stored as a JSON array under
 // `marketData.<kind>.order` in the same `settings` table. It is stored only (no env var), and

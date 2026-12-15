@@ -178,7 +178,7 @@ function findLinkedPortfolio(userId: number, portfolio: unknown): { id: number }
 /** `raw` checked against the Linked Portfolio's Broker's limits, while that Broker is available. */
 function checkFor(registry: BrokerRegistry, portfolioId: number, raw: unknown): { ok: true; order: OrderDraft } | PendingOrderRefusal {
   const link = getPortfolioLink(portfolioId);
-  const broker = link && isBrokerAvailable(registry, portfolioId) ? registry.get(link.brokerId) : undefined;
+  const broker = link && isBrokerAvailable(registry, portfolioId) ? registry.get(link.brokerId, portfolioUser(portfolioId)) : undefined;
   if (!link || !broker) return refuse(409, `the Broker${link ? ` "${link.brokerId}"` : ""} is unavailable, so this Linked Portfolio takes no orders`);
   const checked = checkOrder(raw, broker.limits);
   return checked.ok ? checked : refuse(400, checked.error);

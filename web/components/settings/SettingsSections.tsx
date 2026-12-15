@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import BrokerPlugins from "./BrokerPlugins";
 import BrokersSettings from "./BrokersSettings";
+
 import ChatGptSignIn from "./ChatGptSignIn";
 import PasskeySettings from "./PasskeySettings";
 import SettingsFooter from "./SettingsFooter";
@@ -39,7 +41,14 @@ type DraftForm = {
  * a save until the next edit (eodgooch/OpenTerminal#244). Each section has its own draft, which
  * it reports to SettingsShell, so leaving the section with unsaved edits asks first.
  */
-function DraftSection({ children }: { children: (form: DraftForm) => ReactNode }) {
+function DraftSection({
+  children,
+  alsoUnsaved = false,
+}: {
+  children: (form: DraftForm) => ReactNode;
+  /** Unsaved edits in the section that aren't core Settings (a Broker's, #65), so leaving asks first. */
+  alsoUnsaved?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SettingsDraft>({});
 
@@ -63,7 +72,7 @@ function DraftSection({ children }: { children: (form: DraftForm) => ReactNode }
 
   const update = data ? buildSettingsUpdate(data.settings, draft) : {};
   const dirty = Object.keys(update).length > 0;
-  useUnsavedEdits(dirty);
+  useUnsavedEdits(dirty || alsoUnsaved);
   const onChange = (name: string, value: string | null | undefined) =>
     setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
   // A failed test warns beside Save but never disables it: the provider may only be down for now.
@@ -140,11 +149,18 @@ export function MarketDataSection() {
   );
 }
 
-/** Settings › Brokers (ADR-0021, #64): the User's own Trading Switch. */
+/** Settings › Brokers (ADR-0021, #64, #65): the User's own Trading Switch, which the footer saves,
+ * and their own Broker credentials, connections and Trade Grants, each Plugin with its own Save. */
 export function BrokersSection() {
+  const [brokersUnsaved, setBrokersUnsaved] = useState(false);
   return (
-    <DraftSection>
-      {({ settings, draft, onChange }) => <BrokersSettings settings={settings} draft={draft} onChange={onChange} />}
+    <DraftSection alsoUnsaved={brokersUnsaved}>
+      {({ settings, draft, onChange }) => (
+        <div className="flex flex-col gap-3">
+          <BrokersSettings settings={settings} draft={draft} onChange={onChange} />
+          <BrokerPlugins onUnsavedChange={setBrokersUnsaved} />
+        </div>
+      )}
     </DraftSection>
   );
 }

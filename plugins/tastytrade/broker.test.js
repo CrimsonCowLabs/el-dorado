@@ -110,7 +110,7 @@ describe("the Order Environment", () => {
     await expect(broker.accounts()).rejects.toThrow(HINT);
     const sent = fetch.calls.length;
     await expect(broker.balances("sandbox:5WT0001")).rejects.toThrow(HINT);
-    await expect(broker.accounts()).rejects.toThrow(/Check is pressed on the Plugins page/);
+    await expect(broker.accounts()).rejects.toThrow(/Check is pressed in Settings › Brokers/);
     expect(fetch.calls).toHaveLength(sent);
     // Check tries again, and shows the same reason while it holds.
     const check = await registered.check();

@@ -31,7 +31,6 @@ const render = (
       settingsDraft={state.settingsDraft ?? {}}
       onSettingChange={() => {}}
       onSwitch={() => {}}
-      onTradeGrant={() => {}}
       switching={state.switching}
       onCheck={() => {}}
       checking={state.checking}
@@ -63,7 +62,6 @@ function input(html: string, id: string): string {
   return match[0];
 }
 const toggle = (html: string, id: string) => input(html, `plugin-${id}-enabled`);
-const grant = (html: string, id: string) => input(html, `plugin-${id}-trade-grant`);
 
 describe("PluginPane", () => {
   it("heads the pane with the Plugin's name and its on/off switch, showing whether it's on", () => {
@@ -223,25 +221,33 @@ describe("PluginPane: a plugin's connection check (eodgooch/OpenTerminal#204)", 
   });
 });
 
-describe("PluginPane: a trading plugin's Trade Grant (eodgooch/OpenTerminal#203)", () => {
+// A Trade Grant and a per-user Setting are each User's own, given and saved in Settings › Brokers
+// (ADR-0021, #65), so the Plugins page, an Admin's, offers neither.
+describe("PluginPane: what each User sets in Settings › Brokers (#65)", () => {
   const bot = (tradeGrant: boolean): PluginView => ({ ...plugin("bot", true), tradeGrant });
+  const HOST: PluginSettingView = { ...base, key: "host", label: "Host", type: "text", value: "https://broker.test", perUser: false };
+  const TOKEN: PluginSettingView = { ...base, key: "token", label: "Your token", type: "secret", set: true, last4: "1111", perUser: true };
 
-  it("offers a Trade Grant, off, apart from the plugin's own switch, and says what it allows", () => {
+  it("offers no Trade Grant, and points to Settings › Brokers for it", () => {
     const html = render(bot(false));
-    expect(grant(html, "bot")).not.toContain("checked");
+    expect(html).not.toContain("plugin-bot-trade-grant");
     expect(toggle(html, "bot")).toContain("checked");
-    expect(html).toContain("Trade Grant");
-    expect(html).toMatch(/place, replace and cancel orders/);
+    expect(html).toMatch(/Each User gives it their own Trade Grant in/);
+    expect(html).toContain('href="/settings/brokers"');
   });
 
-  it("shows a saved grant", () => {
-    expect(grant(render(bot(true)), "bot")).toContain("checked");
+  it("draws only the server Settings, and says each User signs in with their own credentials", () => {
+    const html = render({ ...plugin("broker", true), settings: [HOST, TOKEN] });
+    expect(html).toContain("Host");
+    expect(html).not.toContain("Your token");
+    expect(html).toMatch(/Each User signs in with their own credentials in/);
   });
 
-  it("offers none to a plugin that doesn't trade", () => {
-    expect(render(plugin("example", true))).not.toContain("Trade Grant");
+  it("says nothing of Settings › Brokers for a plugin with neither", () => {
+    expect(render({ ...plugin("example", true), settings: [HOST] })).not.toContain("/settings/brokers");
   });
 });
+
 
 describe("PluginPane's required Settings and needs setup (#40)", () => {
   const MISSING: PluginSettingView = { ...base, key: "token", label: "Service token", type: "secret", set: false, last4: null, required: true, missing: true };

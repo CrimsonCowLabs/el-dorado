@@ -187,8 +187,8 @@ describe("Plugin Settings in /api/settings/plugins", () => {
   it("lists each declared Setting with its value and source, in declaration order", async () => {
     appWith([ALL_TYPES]);
     expect(settingsOf((await call("/api/settings/plugins")).body, "all")).toEqual([
-      { key: "name", label: "Name", description: "Who you are.", type: "text", value: "anon", source: "default", editable: true, required: false, missing: false },
-      { key: "token", label: "Token", description: "", type: "secret", set: false, last4: null, source: "default", editable: true, required: false, missing: false },
+      { key: "name", label: "Name", description: "Who you are.", type: "text", value: "anon", source: "default", editable: true, required: false, missing: false, perUser: false },
+      { key: "token", label: "Token", description: "", type: "secret", set: false, last4: null, source: "default", editable: true, required: false, missing: false, perUser: false },
       {
         key: "topic",
         label: "Topic",
@@ -200,8 +200,9 @@ describe("Plugin Settings in /api/settings/plugins", () => {
         editable: true,
         required: false,
         missing: false,
+        perUser: false,
       },
-      { key: "loud", label: "Loud", description: "", type: "boolean", value: false, source: "default", editable: true, required: false, missing: false },
+      { key: "loud", label: "Loud", description: "", type: "boolean", value: false, source: "default", editable: true, required: false, missing: false, perUser: false },
     ]);
   });
 

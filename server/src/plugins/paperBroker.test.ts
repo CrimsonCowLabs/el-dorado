@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
+import { actAs } from "../auth.js";
 import { setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createBrokerRegistry } from "./brokers.js";
@@ -43,9 +44,9 @@ describe("the paper-broker plugin", () => {
     const { brokers, loaded } = await load(true);
     expect(loaded.map((p) => p.id)).toEqual(["paper-broker"]);
     expect(brokers.list()).toMatchObject([{ id: "paper-broker", name: "Paper broker", enabled: true, limits: { maxLegs: 4 } }]);
-    const accounts = await brokers.get("paper-broker")!.accounts();
+    const accounts = await brokers.get("paper-broker", 1)!.accounts();
     expect(accounts.map((a) => a.id)).toEqual(["PAPER-MARGIN", "PAPER-IRA"]);
-    expect((await brokers.get("paper-broker")!.positions("PAPER-MARGIN")).length).toBeGreaterThan(0);
+    expect((await brokers.get("paper-broker", 1)!.positions("PAPER-MARGIN")).length).toBeGreaterThan(0);
   });
 
   it("starts switched off when its config entry says so, as in the batteries-included image", async () => {
@@ -53,9 +54,9 @@ describe("the paper-broker plugin", () => {
     setSettingsStore(memorySettingsStore(values));
     const { brokers } = await load(false);
     expect(brokers.list()).toMatchObject([{ id: "paper-broker", enabled: false }]);
-    expect(brokers.get("paper-broker")).toBeUndefined();
+    expect(brokers.get("paper-broker", 1)).toBeUndefined();
     setPluginEnabled("paper-broker", true);
-    expect(brokers.get("paper-broker")).toBeDefined();
+    expect(brokers.get("paper-broker", 1)).toBeDefined();
   });
 
   // Plugin API 2.2.0 (#33): its POST /connection reports a connection, so the flow can be tried
@@ -67,7 +68,7 @@ describe("the paper-broker plugin", () => {
     const log = vi.fn<(line: string) => void>();
     const { loaded, router } = await load(true, log);
     const app = express();
-    app.use("/api/plugins", router!);
+    app.use("/api/plugins", actAs(), router!);
     const server = app.listen(0);
     await new Promise((r) => server.once("listening", r));
     const post = (body: unknown) =>

@@ -12,9 +12,13 @@
 // Plugin API 2.4.0 (#41) also adds `helpUrl`: an `https:` page about the Setting, which the
 // Plugins page links as Learn more in its ⓘ popover. A Plugin whose helpUrl is anything else
 // fails to load.
+//
+// Plugin API 2.6.0 (#65) adds `perUser`: a Setting each User has their own value of, such as a
+// Broker's credentials, stored and resolved per User by config.ts. Everything else about it
+// (its type, default, `required`) is as for a server Setting, judged by each User's own value.
 import type { PluginSettingType } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { isHttpsUrl } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { normalizeFlag, resolvePluginSetting, type ResolvedPluginSetting } from "../config.js";
+import { normalizeFlag, resolvePluginSetting, resolveUserPluginSetting, type ResolvedPluginSetting } from "../config.js";
 
 /** A declared Plugin Setting, checked and normalized. */
 export interface PluginSetting {
@@ -35,6 +39,8 @@ export interface PluginSetting {
   /** An `https:` page about it (Plugin API 2.4.0, #41), shown as Learn more in its ⓘ popover;
    * absent when the Plugin gave none. */
   helpUrl?: string;
+  /** Whether each User has their own value (Plugin API 2.6.0, #65), rather than the server one. */
+  perUser: boolean;
 }
 
 /** A Plugin Setting's `required`, normalized: `is` is always a list. */
@@ -105,6 +111,8 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     fallback = d.default;
   }
 
+  if (d.perUser !== undefined && typeof d.perUser !== "boolean") throw new Error(`${where}'s perUser must be true or false`);
+
   const helpUrl = typeof d.helpUrl === "string" ? d.helpUrl.trim() : d.helpUrl;
   if (helpUrl !== undefined && !isHttpsUrl(helpUrl)) {
     throw new Error(`${where}'s helpUrl must be an https: URL, like "https://example.com/help"`);
@@ -119,6 +127,7 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     default: fallback,
     required: parseRequired(where, d.required),
     ...(helpUrl !== undefined ? { helpUrl } : {}),
+    perUser: d.perUser === true,
   };
 }
 
@@ -218,7 +227,16 @@ export function acceptPluginSettingValue(setting: PluginSetting, raw: string): s
   return raw;
 }
 
-/** One Plugin Setting's current value and where it came from, read fresh on every call. */
-export function resolveDeclaredPluginSetting(pluginId: string, setting: PluginSetting): ResolvedPluginSetting {
-  return resolvePluginSetting(pluginId, setting.key, (raw) => acceptPluginSettingValue(setting, raw), setting.default);
+/** One Plugin Setting's current value and where it came from, read fresh on every call. A
+ * per-user one (#65) is `userId`'s, or its default with no User. */
+export function resolveDeclaredPluginSetting(pluginId: string, setting: PluginSetting, userId?: number): ResolvedPluginSetting {
+  const accept = (raw: string) => acceptPluginSettingValue(setting, raw);
+  if (setting.perUser) return resolveUserPluginSetting(pluginId, setting.key, accept, setting.default, userId);
+  return resolvePluginSetting(pluginId, setting.key, accept, setting.default);
+}
+
+/** Whether a Plugin declared any per-user Setting (#65): its Check is then each User's own, and
+ * it is listed in each User's Settings › Brokers. */
+export function hasPerUserSettings(settings: readonly PluginSetting[]): boolean {
+  return settings.some((s) => s.perUser);
 }
