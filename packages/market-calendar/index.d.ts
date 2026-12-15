@@ -47,6 +47,23 @@ export declare function marketSession(now: Date): MarketSession;
  */
 export declare function tradingDayOf(instant: Date): string | null;
 
+/** One equity session of a trading day, its open and close in minutes since ET midnight. */
+export interface TradingDaySession {
+  equity: Exclude<EquitySession, "closed">;
+  /** For `overnight`, the evening before the trading day. */
+  open: number;
+  close: number;
+}
+
+/**
+ * The equity sessions of trading day `date` (YYYY-MM-DD, ET) in time order, overnight (from the
+ * evening before) first, or null when `date` is not a trading day.
+ */
+export declare function tradingDaySessions(date: string): TradingDaySession[] | null;
+
+/** The next instant after `now` at which the equity session changes, and the session it changes to. */
+export declare function nextSessionChange(now: Date): { at: Date; equity: EquitySession };
+
 /**
  * Where one option class is at an instant (eodgooch/OpenTerminal#211): `gth` (Cboe C1's 07:30–09:25 session),
  * `rth` (the regular session), `curb` (Cboe C1's 16:00–16:15 session) or `closed`.

@@ -195,6 +195,57 @@ function sessionAt(now) {
   return closed;
 }
 
+/** @param {string} date YYYY-MM-DD */
+function previousDate(date) {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The equity sessions of trading day `date` (YYYY-MM-DD, ET), in time order, each with its open
+ * and close in minutes since ET midnight, or null when `date` is not a trading day. The overnight
+ * session opens the evening before (its `open` is that evening's 21:00) and is left out before
+ * OVERNIGHT_LAUNCH. An early-close day ends core at 13:00 and late at 17:00 (#74).
+ * @param {string} date
+ * @returns {import("./index.js").TradingDaySession[] | null}
+ */
+export function tradingDaySessions(date) {
+  if (!isTradingDay(date)) return null;
+  const earlyClose = earlyCloseSet.has(date);
+  const coreClose = earlyClose ? EARLY_CLOSE_CORE_CLOSE : CORE_CLOSE;
+  /** @type {import("./index.js").TradingDaySession[]} */
+  const sessions = [];
+  if (previousDate(date) >= OVERNIGHT_LAUNCH) sessions.push({ equity: "overnight", open: OVERNIGHT_OPEN, close: EARLY_OPEN });
+  sessions.push(
+    { equity: "early", open: EARLY_OPEN, close: CORE_OPEN },
+    { equity: "core", open: CORE_OPEN, close: coreClose },
+    { equity: "late", open: coreClose, close: earlyClose ? EARLY_CLOSE_LATE_CLOSE : LATE_CLOSE }
+  );
+  return sessions;
+}
+
+/** Every equity session boundary falls on an ET half hour, and ET is a whole number of hours off UTC. */
+const HALF_HOUR_MS = 30 * 60_000;
+/** Longer than any run of closed days (a weekend beside a holiday), so the search always ends. */
+const SEARCH_LIMIT_MS = 14 * 24 * 60 * 60_000;
+
+/**
+ * The next instant after `now` at which the equity session changes, and the session it changes
+ * to (#74): when the current session ends, or when a closed market next opens.
+ * @param {Date} now
+ * @returns {{ at: Date, equity: import("./index.js").EquitySession }}
+ */
+export function nextSessionChange(now) {
+  const current = marketSession(now).equity;
+  const limit = now.getTime() + SEARCH_LIMIT_MS;
+  for (let t = Math.floor(now.getTime() / HALF_HOUR_MS) * HALF_HOUR_MS + HALF_HOUR_MS; t <= limit; t += HALF_HOUR_MS) {
+    const equity = marketSession(new Date(t)).equity;
+    if (equity !== current) return { at: new Date(t), equity };
+  }
+  throw new Error(`No Market Session change within 14 days of ${now.toISOString()}`);
+}
+
 /**
  * The options session of one underlying's option class at `now` (eodgooch/OpenTerminal#211): its phase and when that
  * phase ends, in minutes since ET midnight (null when closed). `marketSession().optionsOpen`

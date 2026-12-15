@@ -10,8 +10,10 @@ import {
   etMinutesSinceMidnight,
   formatEtMinutes,
   marketSession,
+  nextSessionChange,
   optionsSession,
   tradingDayOf,
+  tradingDaySessions,
 } from "./index.js";
 import { CURB_CLASSES, GTH_CLASSES, LATE_CLOSE_CLASSES } from "./optionClasses.generated.js";
 
@@ -332,5 +334,77 @@ describe("EQUITY_SESSION_MINUTES", () => {
       lateClose: "20:00",
       overnightOpen: "21:00",
     });
+  });
+});
+
+// #74: the sign-in page's session board asks when the session next changes and what a trading
+// day's sessions are, rather than knowing a boundary itself.
+describe("nextSessionChange", () => {
+  /** @type {[string, string, string, string][]} */
+  const changes = [
+    ["Monday 10:00 core, to late at 16:00", "2026-12-14T10:00:00-05:00", "2026-12-14T16:00:00-05:00", "late"],
+    ["Monday 09:29:59 early, to core at 09:30", "2026-12-14T09:29:59-05:00", "2026-12-14T09:30:00-05:00", "core"],
+    ["Monday 09:30 core exactly, to late at 16:00", "2026-12-14T09:30:00-05:00", "2026-12-14T16:00:00-05:00", "late"],
+    ["Monday 18:00 late, to the pause at 20:00", "2026-12-14T18:00:00-05:00", "2026-12-14T20:00:00-05:00", "closed"],
+    ["Monday 20:15, the pause, to overnight at 21:00", "2026-12-14T20:15:00-05:00", "2026-12-14T21:00:00-05:00", "overnight"],
+    ["Monday 22:00 overnight, to early at 04:00 Tuesday", "2026-12-14T22:00:00-05:00", "2026-12-15T04:00:00-05:00", "early"],
+    ["Friday 20:30, to Sunday's overnight", "2026-12-18T20:30:00-05:00", "2026-12-20T21:00:00-05:00", "overnight"],
+    ["Saturday noon, to Sunday's overnight", "2026-12-19T12:00:00-05:00", "2026-12-20T21:00:00-05:00", "overnight"],
+    ["Christmas Eve 14:00, late on an early close, to closed at 17:00", "2026-12-24T14:00:00-05:00", "2026-12-24T17:00:00-05:00", "closed"],
+    ["Christmas Day noon, a Friday, to Sunday's overnight", "2026-12-25T12:00:00-05:00", "2026-12-27T21:00:00-05:00", "overnight"],
+    ["MLK Day noon, to overnight at 21:00 that evening", "2027-01-18T12:00:00-05:00", "2027-01-18T21:00:00-05:00", "overnight"],
+    ["spring-forward Sunday 01:30 EST, to overnight at 21:00 EDT", "2027-03-14T01:30:00-05:00", "2027-03-14T21:00:00-04:00", "overnight"],
+  ];
+
+  it.each(changes)("%s (%s)", (_name, instant, at, equity) => {
+    const change = nextSessionChange(new Date(instant));
+    expect(change.at.toISOString()).toBe(new Date(at).toISOString());
+    expect(change.equity).toBe(equity);
+  });
+
+  it("agrees with marketSession on both sides of every change across a week", () => {
+    let now = new Date("2026-12-24T00:00:00-05:00");
+    const end = new Date("2027-01-04T00:00:00-05:00");
+    while (now < end) {
+      const { at, equity } = nextSessionChange(now);
+      expect(at.getTime()).toBeGreaterThan(now.getTime());
+      expect(marketSession(new Date(at.getTime() - 1)).equity).toBe(marketSession(now).equity);
+      expect(marketSession(at).equity).toBe(equity);
+      expect(equity).not.toBe(marketSession(now).equity);
+      now = at;
+    }
+  });
+});
+
+describe("tradingDaySessions", () => {
+  const fmt = (/** @type {ReturnType<typeof tradingDaySessions>} */ sessions) =>
+    sessions?.map(({ equity, open, close }) => `${equity} ${formatEtMinutes(open)}-${formatEtMinutes(close)}`);
+
+  it("lists an ordinary trading day's four sessions in time order, overnight from the evening before", () => {
+    expect(fmt(tradingDaySessions("2026-12-15"))).toEqual([
+      "overnight 21:00-04:00",
+      "early 04:00-09:30",
+      "core 09:30-16:00",
+      "late 16:00-20:00",
+    ]);
+  });
+
+  it("closes core at 13:00 and late at 17:00 on an early-close day", () => {
+    expect(fmt(tradingDaySessions("2026-12-24"))).toEqual([
+      "overnight 21:00-04:00",
+      "early 04:00-09:30",
+      "core 09:30-13:00",
+      "late 13:00-17:00",
+    ]);
+  });
+
+  it("is null on a weekend or a holiday", () => {
+    expect(tradingDaySessions("2026-12-19")).toBeNull();
+    expect(tradingDaySessions("2026-12-25")).toBeNull();
+  });
+
+  it("has no overnight session before OVERNIGHT_LAUNCH", () => {
+    expect(fmt(tradingDaySessions("2026-12-04"))?.[0]).toBe("early 04:00-09:30");
+    expect(fmt(tradingDaySessions("2026-12-07"))?.[0]).toBe("overnight 21:00-04:00");
   });
 });
