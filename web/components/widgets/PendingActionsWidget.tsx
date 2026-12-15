@@ -7,7 +7,7 @@ import { parseCash } from "../../lib/accountBalances";
 
 type Portfolio = { id: number; name: string };
 
-type PendingAction = {
+export type PendingAction = {
   id: number;
   portfolio_id: number;
   operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
@@ -106,7 +106,11 @@ function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
   );
 }
 
-function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number }) {
+/**
+ * A proposed Transaction ADD, EDIT or DELETE: confirmed as it stands or as changed here, or
+ * rejected. Also lists a statement's opening Transactions on the Accounts page (#59).
+ */
+export function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number }) {
   const qc = useQueryClient();
   const payload = JSON.parse(pa.payload) as TxPayload;
   const [form, setForm] = useState<Form>(() => formFromPayload(payload));
@@ -115,6 +119,8 @@ function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number }) {
     qc.invalidateQueries({ queryKey: ["pending-actions", pid] });
     qc.invalidateQueries({ queryKey: ["positions", pid] });
     qc.invalidateQueries({ queryKey: ["transactions", pid] });
+    // The Accounts page's values count the Positions a confirmed Transaction changes.
+    qc.invalidateQueries({ queryKey: ["portfolio-values"] });
   }
 
   const confirm = useMutation({

@@ -56,7 +56,7 @@ export type ProposeTransactionResult =
 type TransactionRow = Record<string, unknown>;
 
 /** Inserts the pending_actions row — the single DB-mutating "propose" step every operation funnels through. */
-function insertPendingAction(
+export function insertPendingAction(
   portfolioId: number,
   operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH",
   transactionId: number | null,
@@ -143,22 +143,32 @@ export const PROPOSE_CASH_BALANCE_TOOL: ToolDef = {
 export type ProposeCashBalanceResult = { ok: true; pendingActionId: number; portfolio: string; cash: number } | { ok: false; error: string };
 
 /**
- * Executes the propose_cash_balance tool call (ADR-0019, #55): a SET_CASH Pending Action for the
- * manual Portfolio named by id or name (case ignored), whose payload is `{ cash }`.
+ * The Portfolio a tool's `portfolio` argument names: by id, else by exact name, else by name with
+ * case ignored. An error listing every Portfolio for none, or for more than one.
  */
-export async function runProposeCashBalanceTool(args: Record<string, unknown>): Promise<ProposeCashBalanceResult> {
-  const parsed = cashBalanceSchema.safeParse(args.cash);
-  if (!parsed.success) return { ok: false, error: "cash (a number of dollars) is required" };
+export function findNamedPortfolio(portfolio: unknown): { ok: true; id: number; name: string } | { ok: false; error: string } {
   const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
   const choices = `Portfolios: ${all.map((p) => `"${p.name}" (id ${p.id})`).join(", ")}`;
-  const named = typeof args.portfolio === "number" ? String(args.portfolio) : typeof args.portfolio === "string" ? args.portfolio.trim() : "";
+  const named = typeof portfolio === "number" ? String(portfolio) : typeof portfolio === "string" ? portfolio.trim() : "";
   const byId = /^\d+$/.test(named) ? all.filter((p) => p.id === Number(named)) : [];
   const exact = all.filter((p) => p.name === named);
   // Names are unique as stored; ignoring case could still match two, which is no explicit target.
   const matches = byId.length ? byId : exact.length ? exact : all.filter((p) => p.name.toLowerCase() === named.toLowerCase());
   if (matches.length > 1) return { ok: false, error: `${JSON.stringify(named)} names more than one Portfolio: give its exact name or id. ${choices}.` };
   const [found] = matches;
-  if (!found) return { ok: false, error: `no Portfolio ${JSON.stringify(args.portfolio ?? null)}. ${choices}.` };
+  if (!found) return { ok: false, error: `no Portfolio ${JSON.stringify(portfolio ?? null)}. ${choices}.` };
+  return { ok: true, ...found };
+}
+
+/**
+ * Executes the propose_cash_balance tool call (ADR-0019, #55): a SET_CASH Pending Action for the
+ * manual Portfolio named by id or name (case ignored), whose payload is `{ cash }`.
+ */
+export async function runProposeCashBalanceTool(args: Record<string, unknown>): Promise<ProposeCashBalanceResult> {
+  const parsed = cashBalanceSchema.safeParse(args.cash);
+  if (!parsed.success) return { ok: false, error: "cash (a number of dollars) is required" };
+  const found = findNamedPortfolio(args.portfolio);
+  if (!found.ok) return found;
   if (isLinkedPortfolio(found.id)) return { ok: false, error: LINKED_PORTFOLIO_CASH };
   const pendingActionId = insertPendingAction(found.id, "SET_CASH", null, { cash: parsed.data });
   return { ok: true, pendingActionId, portfolio: found.name, cash: parsed.data };

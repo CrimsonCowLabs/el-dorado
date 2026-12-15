@@ -228,6 +228,40 @@ describe("AccountsList", () => {
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/4/pending-actions/9/reject", {}));
   });
 
+  it("lists a statement's opening Transactions on the Portfolio's row, to confirm as changed or reject (#59)", async () => {
+    const opening = (symbol: string, quantity: number, price: number) =>
+      JSON.stringify({ symbol, side: "BUY", quantity, price, executed_at: "2026-03-31T12:00:00.000Z", instrument_type: "EQUITY", option_type: null, strike: null, expiration: null });
+    pendingActions = {
+      3: [
+        { id: 11, operation: "ADD", payload: opening("AAPL", 10, 150), created_at: "2026-04-01T00:00:00Z" },
+        { id: 12, operation: "ADD", payload: opening("VTI", 25.5, 200), created_at: "2026-04-01T00:00:00Z" },
+        { id: 13, operation: "SET_CASH", payload: '{"cash":12345.67}', created_at: "2026-04-01T00:00:00Z" },
+      ],
+    };
+    renderList();
+    const proposals = await screen.findByTestId("transaction-proposals");
+    expect(proposals.closest("[data-testid=account-row]")?.textContent).toContain("My Roth");
+    expect(within(proposals).getByText("AI proposes 2 Transactions")).toBeTruthy();
+    expect(screen.getAllByTestId("transaction-proposals")).toHaveLength(1);
+    expect(screen.getAllByTestId("cash-proposal")).toHaveLength(1);
+
+    const [aapl] = within(proposals).getAllByRole("button", { name: "CONFIRM" });
+    fireEvent.change(within(proposals).getByDisplayValue("150"), { target: { value: "151.5" } });
+    fireEvent.click(aapl);
+    await waitFor(() =>
+      expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/11/confirm", {
+        symbol: "AAPL",
+        side: "BUY",
+        quantity: 10,
+        price: 151.5,
+        executed_at: "2026-03-31T12:00:00.000Z",
+        instrument_type: "EQUITY",
+      })
+    );
+    fireEvent.click(within(proposals).getAllByRole("button", { name: "REJECT" })[1]);
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/12/reject", {}));
+  });
+
   it("makes a new Portfolio of the type chosen, taxable unless another is", async () => {
     renderList();
     const typeSelect = (await screen.findByLabelText("New Portfolio's Account Type")) as HTMLSelectElement;

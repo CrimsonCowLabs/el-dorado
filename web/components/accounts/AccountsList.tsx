@@ -16,6 +16,7 @@ import {
   type ValuationRange,
 } from "../../lib/valuationHistory";
 import AccountTypeSelect from "../AccountTypeSelect";
+import { PendingActionCard, type PendingAction } from "../widgets/PendingActionsWidget";
 import { Sparkline, ValuationChart } from "./ValuationChart";
 
 /** How long the Accounts page waits before asking for its Portfolios' values again. */
@@ -165,6 +166,8 @@ export default function AccountsList() {
                     {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
                     <CashProposals portfolio={p} onConfirmed={refresh} />
                   </div>
+                  {/* A Linked Portfolio's too, so one proposed before it was linked can be rejected. */}
+                  <TransactionProposals portfolio={p} />
                 </li>
               ))}
             </ul>
@@ -236,15 +239,35 @@ function RebuildHistory({ portfolio, onRebuilt }: { portfolio: Portfolio; onRebu
   );
 }
 
-type PendingAction = { id: number; operation: string; payload: string; created_at: string };
+/** A Portfolio's open Pending Actions, shared by its cash and Transaction proposals. */
+const usePendingActions = (portfolio: Portfolio) =>
+  useQuery({
+    queryKey: ["pending-actions", portfolio.id],
+    queryFn: () => apiGet<PendingAction[]>(`/api/portfolios/${portfolio.id}/pending-actions`),
+  }).data ?? [];
+
+/**
+ * A Portfolio's AI-proposed Transactions, such as a statement's opening ones (#59): each confirmed,
+ * perhaps changed, or rejected, as in the Workspace's Pending Actions widget.
+ */
+function TransactionProposals({ portfolio }: { portfolio: Portfolio }) {
+  const proposals = usePendingActions(portfolio).filter((pa) => pa.operation !== "SET_CASH");
+  if (proposals.length === 0) return null;
+  return (
+    <div className="mt-1 border border-[var(--border)]" data-testid="transaction-proposals">
+      <div className="amber px-2 pt-1">
+        AI proposes {proposals.length} Transaction{proposals.length === 1 ? "" : "s"}
+      </div>
+      {proposals.map((pa) => (
+        <PendingActionCard key={pa.id} pa={pa} pid={portfolio.id} />
+      ))}
+    </div>
+  );
+}
 
 /** A manual Portfolio's AI-proposed Cash Balances (SET_CASH Pending Actions, #55): each confirmed, perhaps changed, or rejected. */
 function CashProposals({ portfolio, onConfirmed }: { portfolio: Portfolio; onConfirmed: () => void }) {
-  const { data = [] } = useQuery({
-    queryKey: ["pending-actions", portfolio.id],
-    queryFn: () => apiGet<PendingAction[]>(`/api/portfolios/${portfolio.id}/pending-actions`),
-  });
-  const proposals = data.filter((pa) => pa.operation === "SET_CASH");
+  const proposals = usePendingActions(portfolio).filter((pa) => pa.operation === "SET_CASH");
   return (
     <>
       {proposals.map((pa) => (

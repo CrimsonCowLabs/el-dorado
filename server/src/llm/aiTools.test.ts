@@ -13,10 +13,12 @@ import {
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuationTools.js";
+import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./statementTools.js";
 
 describe("aiToolRegistry (built-ins)", () => {
   // Pins the exact list and order the chat route sent before the registry existed (eodgooch/OpenTerminal#144):
-  // each chat request's `tools` must stay exactly what it was, with propose_order (eodgooch/OpenTerminal#202) propose_cash_balance (#55) and get_valuation_history (#58) after them.
+  // each chat request's `tools` must stay exactly what it was, with propose_order (eodgooch/OpenTerminal#202) propose_cash_balance (#55),
+  // get_valuation_history (#58) and propose_statement_import (#59) after them.
   it("offers every built-in tool definition, in the pre-registry order", () => {
     expect(aiToolRegistry.definitions()).toEqual([
       NEWS_SEARCH_TOOL,
@@ -29,6 +31,7 @@ describe("aiToolRegistry (built-ins)", () => {
       PROPOSE_ORDER_TOOL,
       PROPOSE_CASH_BALANCE_TOOL,
       GET_VALUATION_HISTORY_TOOL,
+      PROPOSE_STATEMENT_IMPORT_TOOL,
     ]);
   });
 
@@ -43,5 +46,6 @@ describe("aiToolRegistry (built-ins)", () => {
     expect(aiToolRegistry.get(PROPOSE_ORDER_TOOL.name)?.run).toBe(runProposeOrderTool);
     expect(aiToolRegistry.get(PROPOSE_CASH_BALANCE_TOOL.name)?.run).toBe(runProposeCashBalanceTool);
     expect(aiToolRegistry.get(GET_VALUATION_HISTORY_TOOL.name)?.run).toBe(runGetValuationHistoryTool);
+    expect(aiToolRegistry.get(PROPOSE_STATEMENT_IMPORT_TOOL.name)?.run).toBe(runProposeStatementImportTool);
   });
 });

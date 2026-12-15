@@ -88,6 +88,66 @@ describe("AccountsAiPanel", () => {
     ]);
   });
 
+  describe("importing a statement (#59)", () => {
+    const lastTurn = () => {
+      const calls = vi.mocked(apiPost).mock.calls.filter(([p]) => p === "/api/ai/chat");
+      const body = calls[calls.length - 1][1] as { messages: Array<{ role: string; content: unknown }> };
+      return body.messages[body.messages.length - 1];
+    };
+
+    it("sends pasted text for the Portfolio chosen, then looks for the Pending Actions it proposed", async () => {
+      renderBoth();
+      const importer = screen.getByTestId("statement-import");
+      const into = (await within(importer).findByLabelText("Portfolio to import into")) as HTMLSelectElement;
+      await waitFor(() => expect(within(into).getAllByRole("option", { hidden: true })).toHaveLength(2));
+      fireEvent.change(into, { target: { value: "2" } });
+      fireEvent.change(within(importer).getByLabelText("Statement text"), { target: { value: "AAPL 10 @ $150.00\nCash $1,000.00" } });
+      fireEvent.click(within(importer).getByText("IMPORT"));
+
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/ai/chat", expect.anything()));
+      const turn = lastTurn();
+      expect(turn.role).toBe("user");
+      expect(turn.content).toEqual(expect.stringContaining('my Portfolio "My Roth" (id 2) with propose_statement_import'));
+      expect(turn.content).toEqual(expect.stringContaining("Statement:\nAAPL 10 @ $150.00\nCash $1,000.00"));
+      expect((within(importer).getByLabelText("Statement text") as HTMLTextAreaElement).value).toBe("");
+      await waitFor(() => expect(transcript(screen.getByTestId("widget"))).toHaveLength(2));
+    });
+
+    it("sends a screenshot for the Vision Model to read", async () => {
+      renderBoth();
+      const importer = screen.getByTestId("statement-import");
+      await within(importer).findByLabelText("Portfolio to import into");
+      const shot = new File([new Uint8Array([137, 80, 78, 71])], "statement.png", { type: "image/png" });
+      fireEvent.change(within(importer).getByLabelText("Statement screenshot"), { target: { files: [shot] } });
+      const button = within(importer).getByText("IMPORT") as HTMLButtonElement;
+      await waitFor(() => expect(button.disabled).toBe(false));
+      fireEvent.click(button);
+
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/ai/chat", expect.anything()));
+      expect(lastTurn().content).toEqual([
+        { type: "text", text: expect.stringMatching(/"Main" \(id 1\)[\s\S]*The statement is in the attached screenshot\.$/) },
+        { type: "image", mimeType: "image/png", data: "iVBORw==" },
+      ]);
+    });
+
+    it("refuses a file that isn't a supported image, and offers no Linked Portfolio", async () => {
+      vi.mocked(apiGet).mockImplementation(async (path: string) => {
+        if (path === "/api/status") return { ai: true };
+        if (path === "/api/portfolios") return [portfolios[0], { ...portfolios[1], link: { brokerId: "b", accountId: "a" } }];
+        return [];
+      });
+      renderBoth();
+      const importer = screen.getByTestId("statement-import");
+      const into = await within(importer).findByLabelText("Portfolio to import into");
+      expect(within(into).getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual(["Main"]);
+      fireEvent.change(within(importer).getByLabelText("Statement screenshot"), {
+        target: { files: [new File(["%PDF"], "statement.pdf", { type: "application/pdf" })] },
+      });
+      expect(await within(importer).findByText('Unsupported image type "application/pdf".')).toBeTruthy();
+      expect((within(importer).getByText("IMPORT") as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
+
   it("shows a failed turn in both", async () => {
     vi.mocked(apiPost).mockRejectedValue(new Error("AI assistant unavailable"));
     renderBoth();

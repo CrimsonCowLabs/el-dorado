@@ -110,16 +110,44 @@ async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: str
   return context;
 }
 
-export default function AiChat({ intro, placeholder }: { intro: ReactNode; placeholder: string }) {
+/**
+ * Reads a pasted, dropped or chosen screenshot for a turn, rejecting an unsupported type or an
+ * over-limit file with an immediate, specific message (see SUPPORTED_IMAGE_TYPES/MAX_IMAGE_BYTES).
+ */
+export async function readChatImage(file: File): Promise<{ ok: true; image: ImageAttachment } | { ok: false; error: string }> {
+  if (!SUPPORTED_IMAGE_TYPES.has(file.type)) return { ok: false, error: `Unsupported image type "${file.type || "unknown"}".` };
+  if (file.size > MAX_IMAGE_BYTES) {
+    return { ok: false, error: `Image too large (${(file.size / (1024 * 1024)).toFixed(1)}MB, max ${MAX_IMAGE_BYTES / (1024 * 1024)}MB).` };
+  }
+  try {
+    return { ok: true, image: await readImageFile(file) };
+  } catch {
+    return { ok: false, error: "Couldn't read that image — try again." };
+  }
+}
+
+/**
+ * Sends a turn to the one conversation with every turn's context, then refreshes the Pending
+ * Actions, which the reply may have proposed (a statement import's on the Accounts page, #59).
+ */
+export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment | null }) => Promise<void> {
   const qc = useQueryClient();
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const watchlist = useTerminal((s) => s.watchlist);
+  const sendTurn = useAiChat((s) => s.send);
+  return async ({ text, image }) => {
+    await sendTurn({ text, image, context: () => chatContext(qc, activeSymbol, watchlist) });
+    await qc.invalidateQueries({ queryKey: ["pending-actions"] });
+  };
+}
+
+export default function AiChat({ intro, placeholder }: { intro: ReactNode; placeholder: string }) {
   // The TopBar's /api/status query, for the set-up link while no LLM Provider is configured.
   const { data: status } = useQuery(statusQuery);
   const messages = useAiChat((s) => s.messages);
   const pending = useAiChat((s) => s.pending);
   const error = useAiChat((s) => s.error);
-  const sendTurn = useAiChat((s) => s.send);
+  const sendTurn = useSendChatTurn();
   const [input, setInput] = useState("");
   const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -130,24 +158,12 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
     scrollRef.current?.scrollTo?.({ top: 1e9 });
   }, [messages.length, pending]);
 
-  // Shared by paste and drop: rejects an unsupported type or an over-limit file with an
-  // immediate, specific message (see SUPPORTED_IMAGE_TYPES/MAX_IMAGE_BYTES above), otherwise
-  // reads the file and attaches it for the next send().
+  // Shared by paste and drop: reads the file and attaches it for the next send(), or says why not.
   const attachImageFile = async (file: File) => {
-    if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
-      setAttachError(`Unsupported image type "${file.type || "unknown"}".`);
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setAttachError(`Image too large (${(file.size / (1024 * 1024)).toFixed(1)}MB, max ${MAX_IMAGE_BYTES / (1024 * 1024)}MB).`);
-      return;
-    }
-    try {
-      setAttachedImage(await readImageFile(file));
-      setAttachError(null);
-    } catch {
-      setAttachError("Couldn't read that image — try again.");
-    }
+    const read = await readChatImage(file);
+    if (!read.ok) return setAttachError(read.error);
+    setAttachedImage(read.image);
+    setAttachError(null);
   };
 
   const send = () => {
@@ -156,7 +172,7 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
     const image = attachedImage;
     setInput("");
     setAttachedImage(null);
-    void sendTurn({ text, image, context: () => chatContext(qc, activeSymbol, watchlist) });
+    void sendTurn({ text, image });
   };
 
   return (

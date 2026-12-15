@@ -15,6 +15,7 @@ import {
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuationTools.js";
+import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./statementTools.js";
 
 export const aiToolRegistry = createAiToolRegistry();
 
@@ -33,3 +34,5 @@ aiToolRegistry.register({ def: PROPOSE_ORDER_TOOL, run: runProposeOrderTool });
 aiToolRegistry.register({ def: PROPOSE_CASH_BALANCE_TOOL, run: runProposeCashBalanceTool });
 // Valuation history from Daily Valuations is read-only (ADR-0020, #58).
 aiToolRegistry.register({ def: GET_VALUATION_HISTORY_TOOL, run: runGetValuationHistoryTool });
+// A statement is imported only as Pending Actions: opening Transactions and a SET_CASH (ADR-0019, #59).
+aiToolRegistry.register({ def: PROPOSE_STATEMENT_IMPORT_TOOL, run: runProposeStatementImportTool });
