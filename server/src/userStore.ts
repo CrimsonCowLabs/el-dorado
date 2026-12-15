@@ -89,6 +89,13 @@ export interface UserStore {
    * with. Throws UsernameTakenError when another User has the username.
    */
   add(username: string, password: string, role: UserRole, alsoDo?: (user: User) => void): Promise<User>;
+  /**
+   * Someone gets an account of their own, with the username and password they chose (Sign-up mode,
+   * ADR-0021: Invite, #70): a User who isn't an Admin and has no temporary password. `alsoDo` runs
+   * in the same transaction, as add's does, and whatever it throws undoes the sign-up, as when the
+   * invite it uses turns out to be spent. Throws UsernameTakenError when another User has the username.
+   */
+  signUp(username: string, password: string, alsoDo?: (user: User) => void): Promise<User>;
   /** Makes the User an Admin or not. Throws NoSuchUserError, or AdminRequiredError (lastAdminProblem). */
   setRole(userId: number, role: UserRole): void;
   /** Disables the User, ending every one of their Web Sessions and API Tokens (#68), or enables them
@@ -237,7 +244,7 @@ export function openUserStore(
   const getDisabled = db.prepare("SELECT disabled FROM users WHERE id = ?");
   const enabledAdmins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND disabled = 0 ORDER BY id");
   const insertUser = db.prepare(
-    "INSERT INTO users (username, password_hash, role, created_at, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, ?, 1)"
+    "INSERT INTO users (username, password_hash, role, created_at, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, ?, ?)"
   );
   const updateRole = db.prepare("UPDATE users SET role = ? WHERE id = ?");
   const updateDisabled = db.prepare("UPDATE users SET disabled = ? WHERE id = ?");
@@ -285,6 +292,29 @@ export function openUserStore(
   const exists = () => (countUsers.get() as { n: number }).n > 0;
   const isoNow = () => new Date(now()).toISOString();
 
+  /** Adds a User with `alsoDo` in the same transaction; `temporary` when an Admin chose the password. */
+  const insertNewUser = async (
+    username: string,
+    password: string,
+    role: UserRole,
+    temporary: boolean,
+    alsoDo?: (user: User) => void
+  ): Promise<User> => {
+    const hash = await hashPassword(password, scryptCost);
+    const at = isoNow();
+    try {
+      return db.transaction(() => {
+        const id = Number(insertUser.run(normalizeUsername(username), hash, role, at, at, temporary ? 1 : 0).lastInsertRowid);
+        const added = user(id)!;
+        alsoDo?.(added);
+        return added;
+      })();
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new UsernameTakenError();
+      throw err;
+    }
+  };
+
   // Hashed when no User has the username, so a wrong username takes as long to refuse as a
   // wrong password and the response time doesn't tell which was wrong.
   let decoyHash: Promise<string> | null = null;
@@ -319,20 +349,12 @@ export function openUserStore(
       return (getDisabled.get(userId) as { disabled: number } | undefined)?.disabled === 1;
     },
 
-    async add(username, password, role, alsoDo) {
-      const hash = await hashPassword(password, scryptCost);
-      const at = isoNow();
-      try {
-        return db.transaction(() => {
-          const id = Number(insertUser.run(normalizeUsername(username), hash, role, at, at).lastInsertRowid);
-          const added = user(id)!;
-          alsoDo?.(added);
-          return added;
-        })();
-      } catch (err) {
-        if (isUniqueViolation(err)) throw new UsernameTakenError();
-        throw err;
-      }
+    add(username, password, role, alsoDo) {
+      return insertNewUser(username, password, role, true, alsoDo);
+    },
+
+    signUp(username, password, alsoDo) {
+      return insertNewUser(username, password, "user", false, alsoDo);
     },
 
     setRole(userId, role) {

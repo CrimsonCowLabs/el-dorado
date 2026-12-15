@@ -5,18 +5,28 @@ import { useState, type FormEvent } from "react";
 import {
   addUser,
   changeUser,
+  createInvite,
   deleteConfirmed,
   deleteUser,
+  fetchInvites,
   fetchUsers,
+  inviteLink,
+  invitesQueryKey,
+  inviteStatusText,
   isSignedInUser,
   newUserProblem,
+  revokeInvite,
+  setSignUpMode,
+  SIGN_UP_MODES,
   signUpModeText,
   temporaryPasswordProblem,
   userStatus,
   usersQueryKey,
   resetUserPassword,
+  type SignUpMode,
   type UserAccount,
 } from "../../lib/users";
+import { copyText } from "../../lib/copyText";
 import { webSessionQuery } from "../../lib/useWebSession";
 
 type Result = { ok: boolean; message: string } | null;
@@ -25,7 +35,8 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 
 /**
  * Settings › Users (ADR-0021, #67), in the Server group, for Admins: every User on the server, and
- * Sign-up mode, which is Closed, so this is where each User gets their account. An Admin adds a
+ * Sign-up mode. With it Closed, this is where each User gets their account; with it Invite (#70),
+ * an Admin also makes invite links here, and revokes them. An Admin adds a
  * User with a temporary password, which the User changes at their first sign-in; promotes or
  * demotes one; disables one (they can't sign in, and their sessions end) or enables them again;
  * resets one's password to a new temporary one; or deletes one with all their data, after typing
@@ -80,20 +91,121 @@ export default function UsersSettings() {
           )}
         </section>
         <AddUser run={run} />
-        {data && (
-          <section className="flex flex-col gap-2" aria-labelledby="settings-sign-up-title">
-            <h3 id="settings-sign-up-title" className="panel-title">
-              Sign-up
-            </h3>
-            <p className="dim">{signUpModeText(data.signUpMode)}</p>
-          </section>
-        )}
+        {data && <SignUpSettings mode={data.signUpMode} />}
       </div>
     </div>
   );
 }
 
 type Run = (change: () => Promise<unknown>, done: string) => Promise<boolean>;
+
+/**
+ * Sign-up mode (ADR-0021), and with it Invite (#70) the invite links: an Admin makes one, which is
+ * shown once to copy and send, and sees each one's state, revoking one not yet used.
+ */
+export function SignUpSettings({ mode }: { mode: SignUpMode }) {
+  const queryClient = useQueryClient();
+  const invites = useQuery({ queryKey: invitesQueryKey, queryFn: fetchInvites, enabled: mode === "invite" });
+  const [result, setResult] = useState<Result>(null);
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
+
+  async function run(change: () => Promise<unknown>, done: string | null) {
+    setBusy(true);
+    setResult(null);
+    try {
+      await change();
+      if (done) setResult({ ok: true, message: done });
+    } catch (err) {
+      setResult({ ok: false, message: messageOf(err) });
+    } finally {
+      setBusy(false);
+      // ["users"] is a prefix of the invites' key, so this reloads them too.
+      await queryClient.invalidateQueries({ queryKey: usersQueryKey });
+    }
+  }
+
+  async function changeMode(next: SignUpMode) {
+    setLink(null);
+    await run(() => setSignUpMode(next), null);
+  }
+
+  async function makeInvite() {
+    setCopied(null);
+    await run(async () => {
+      const { token } = await createInvite();
+      setLink(inviteLink(window.location.origin, token));
+    }, null);
+  }
+
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="settings-sign-up-title">
+      <h3 id="settings-sign-up-title" className="panel-title">
+        Sign-up
+      </h3>
+      <label className="flex flex-col gap-1">
+        Sign-up mode
+        <select value={mode} disabled={busy} onChange={(e) => void changeMode(e.target.value as SignUpMode)}>
+          {SIGN_UP_MODES.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="dim">{signUpModeText(mode)}</p>
+      {mode === "invite" && (
+        <div className="flex flex-col gap-2">
+          <button type="button" className="term-btn amber self-start" disabled={busy} onClick={() => void makeInvite()}>
+            Make an invite link
+          </button>
+          {link && (
+            <div className="flex flex-col gap-1" role="status">
+              <span>Send this link to the person you&apos;re inviting. It is shown only now, works once, and expires in 7 days.</span>
+              <span className="flex items-center gap-2">
+                <input readOnly aria-label="Invite link" value={link} className="flex-1" onFocus={(e) => e.target.select()} />
+                <button type="button" className="term-btn" onClick={() => void copyText(link).then(setCopied)}>
+                  {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+                </button>
+              </span>
+            </div>
+          )}
+          {invites.data && invites.data.length > 0 && (
+            <ul className="flex flex-col" aria-label="Invites">
+              {invites.data.map((invite) => (
+                <li key={invite.id} className="py-1 border-b border-[var(--border)] flex items-center justify-between gap-2">
+                  <span>
+                    <span className="dim">Made {invite.createdAt.slice(0, 10)}{invite.createdBy ? ` by ${invite.createdBy}` : ""} · </span>
+                    {inviteStatusText(invite)}
+                  </span>
+                  <button
+                    type="button"
+                    className="term-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        () => revokeInvite(invite.id),
+                        invite.status === "pending" ? "The invite was revoked: its link no longer works." : null
+                      )
+                    }
+                  >
+                    {invite.status === "pending" ? "Revoke" : "Remove"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {result && (
+        <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
+          {result.message}
+        </span>
+      )}
+    </section>
+  );
+}
 
 /** One User, with what an Admin can do to them. Reset and Delete each open a small form first. */
 export function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolean; run: Run }) {

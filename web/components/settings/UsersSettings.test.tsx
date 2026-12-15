@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import UsersSettings from "./UsersSettings";
-import type { UserAccount } from "../../lib/users";
+import type { Invite, UserAccount } from "../../lib/users";
 
 // Settings › Users (ADR-0021, #67): an Admin sees every User and adds, promotes, disables, resets
 // and deletes them through /api/users. The API server is faked here: it answers as the real one
@@ -13,6 +13,8 @@ const ann: UserAccount = { id: 1, username: "Ann", role: "admin", disabled: fals
 const bea: UserAccount = { id: 2, username: "Bea", role: "user", disabled: false, mustChangePassword: true, createdAt: "2026-12-02T00:00:00Z" };
 
 let users: UserAccount[];
+let signUpMode: "closed" | "invite";
+let invites: Invite[];
 let calls: Array<{ method: string; url: string; body?: unknown }>;
 
 const json = (status: number, body: unknown) =>
@@ -20,6 +22,8 @@ const json = (status: number, body: unknown) =>
 
 beforeEach(() => {
   users = [ann, bea];
+  signUpMode = "closed";
+  invites = [];
   calls = [];
   vi.stubGlobal(
     "fetch",
@@ -28,7 +32,28 @@ beforeEach(() => {
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, url, body });
       if (url === "/auth/session") return json(200, { signedIn: true, username: "ann", role: "admin" });
-      if (url === "/api/users" && method === "GET") return json(200, { users, signUpMode: "closed" });
+      if (url === "/api/users" && method === "GET") return json(200, { users, signUpMode });
+      if (url === "/api/settings" && method === "PUT") {
+        signUpMode = body.SIGN_UP_MODE;
+        return json(200, { settings: [] });
+      }
+      if (url === "/api/users/invites" && method === "GET") return json(200, { invites });
+      if (url === "/api/users/invites" && method === "POST") {
+        const invite: Invite = {
+          id: invites.length + 1,
+          createdBy: "Ann",
+          createdAt: "2026-12-14T12:00:00.000Z",
+          expiresAt: "2026-12-21T12:00:00.000Z",
+          status: "pending",
+          usedBy: null,
+        };
+        invites = [invite, ...invites];
+        return json(201, { invite, token: "the-token" });
+      }
+      if (url.startsWith("/api/users/invites/") && method === "DELETE") {
+        invites = invites.filter((i) => `/api/users/invites/${i.id}` !== url);
+        return new Response(null, { status: 204 });
+      }
       if (url === "/api/users" && method === "POST") {
         const added = { ...bea, id: 3, username: body.username, role: body.role };
         users = [...users, added];
@@ -124,5 +149,25 @@ describe("UsersSettings", () => {
     expect((await screen.findByRole("status")).textContent).toMatch(/Bea and all their data were deleted/);
     expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/users/2?confirm=Bea")).toBe(true);
     await waitFor(() => expect(screen.queryByRole("listitem", { name: "Bea" })).toBeNull());
+  });
+
+  // #70
+  it("sets Sign-up to Invite, makes an invite link shown once, and revokes it", async () => {
+    await row("Ann");
+    expect(screen.queryByRole("button", { name: "Make an invite link" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Sign-up mode"), { target: { value: "invite" } });
+    expect(await screen.findByText(/^Invite:/)).toBeTruthy();
+    expect(calls.find((c) => c.url === "/api/settings")?.body).toEqual({ SIGN_UP_MODE: "invite" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Make an invite link" }));
+    const link = (await screen.findByLabelText("Invite link")) as HTMLInputElement;
+    expect(link.value).toBe(`${window.location.origin}/sign-up?invite=the-token`);
+    const list = within(await screen.findByRole("list", { name: "Invites" }));
+    expect(list.getByText(/Unused · expires 2026-12-21/)).toBeTruthy();
+
+    fireEvent.click(list.getByRole("button", { name: "Revoke" }));
+    expect((await screen.findByText(/invite was revoked/)).textContent).toMatch(/no longer works/);
+    expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/users/invites/1")).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Invites" })).toBeNull());
   });
 });

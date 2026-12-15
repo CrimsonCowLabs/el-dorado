@@ -3,7 +3,8 @@ import { pageGate } from "@/lib/pageGate";
 import { currentSession, usersExist, SESSION_COOKIE } from "@/lib/webSession";
 
 // The page gate (#17, ADR-0016): every page needs a live Web Session. Before the first User
-// exists only the Setup Wizard's /setup is served; while signed out only /sign-in. It fails
+// exists only the Setup Wizard's /setup is served; while signed out only /sign-in and /sign-up
+// (an invite link's, #70). It fails
 // closed: when the API server can't answer, no page is served. A User signed in with a temporary
 // password (#67) is served only the page where they choose their own.
 //

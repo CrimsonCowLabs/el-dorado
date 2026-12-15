@@ -3,7 +3,8 @@
 // make. The API server applies every rule (unique usernames, the Admins it needs) and has the
 // last word; this module only says what to offer and how to describe a User.
 
-import { apiGet, apiPatch, apiPost, ApiError } from "./api";
+import { apiGet, apiPatch, apiPost, apiPut, ApiError } from "./api";
+import { SIGN_UP_PATH } from "./pageGate";
 import { MIN_PASSWORD_LENGTH } from "./accountForm";
 import type { UserRole } from "./useWebSession";
 
@@ -19,8 +20,26 @@ export type UserAccount = {
   createdAt: string;
 };
 
-/** Who can get an account (ADR-0021). Only Closed so far: an Admin adds every User here. */
-export type SignUpMode = "closed";
+/** Who can get an account (ADR-0021): Closed, where an Admin adds every User here (#67), or Invite,
+ * where an Admin's invite links let people sign up too (#70). */
+export type SignUpMode = "closed" | "invite";
+
+export const SIGN_UP_MODES: Array<{ id: SignUpMode; label: string }> = [
+  { id: "closed", label: "Closed" },
+  { id: "invite", label: "Invite" },
+];
+
+/** An invite link as Settings › Users lists one (#70): never its token. */
+export type Invite = {
+  id: number;
+  /** The Admin who made it, or null once they are deleted. */
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+  status: "pending" | "used" | "expired";
+  /** The User it made, once used (null once they are deleted). */
+  usedBy: string | null;
+};
 
 export type UsersList = { users: UserAccount[]; signUpMode: SignUpMode };
 
@@ -51,6 +70,47 @@ async function sendExpectingNoContent(method: "POST" | "DELETE", path: string, b
   if (res.ok) return;
   const data = await res.json().catch(() => ({}));
   throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data);
+}
+
+/** Sets Sign-up mode, a server Setting, as Settings saves every other. */
+export async function setSignUpMode(mode: SignUpMode): Promise<void> {
+  await apiPut("/api/settings", { SIGN_UP_MODE: mode });
+}
+
+export const INVITES_API_PATH = `${USERS_API_PATH}/invites`;
+
+export const invitesQueryKey = ["users", "invites"];
+
+export async function fetchInvites(): Promise<Invite[]> {
+  return (await apiGet<{ invites: Invite[] }>(INVITES_API_PATH)).invites;
+}
+
+/** Makes an invite; `token` goes in its link and is never available again. */
+export function createInvite(): Promise<{ invite: Invite; token: string }> {
+  return apiPost(INVITES_API_PATH, {});
+}
+
+/** Revokes an invite, or removes a used or expired one from the list. */
+export function revokeInvite(id: number): Promise<void> {
+  return sendExpectingNoContent("DELETE", `${INVITES_API_PATH}/${id}`);
+}
+
+/** The link that opens the sign-up page with the invite, at the web app's `origin`. */
+export function inviteLink(origin: string, token: string): string {
+  return `${origin}${SIGN_UP_PATH}?invite=${encodeURIComponent(token)}`;
+}
+
+/** What an invite's row says about it: whether it can still be used, and until when, or by whom it was. */
+export function inviteStatusText(invite: Invite): string {
+  const day = (iso: string) => iso.slice(0, 10);
+  switch (invite.status) {
+    case "pending":
+      return `Unused · expires ${day(invite.expiresAt)}`;
+    case "expired":
+      return `Expired ${day(invite.expiresAt)}`;
+    case "used":
+      return invite.usedBy ? `Used by ${invite.usedBy}` : "Used";
+  }
 }
 
 /** Gives a User a temporary password, ending their sessions. */
@@ -99,5 +159,7 @@ export function signUpModeText(mode: SignUpMode): string {
   switch (mode) {
     case "closed":
       return "Closed: only an Admin adds Users, here, each with a temporary password they change at their first sign-in.";
+    case "invite":
+      return "Invite: an Admin also makes invite links here, each usable once within 7 days, with which one person chooses their own username and password and becomes a User.";
   }
 }

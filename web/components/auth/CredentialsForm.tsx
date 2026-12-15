@@ -14,7 +14,8 @@ export function goToNextPage() {
  * The username-and-password form (#17): the sign-in page's, or with `createAccount` the Setup
  * Wizard's first step, which asks for the password twice. On success the server has set the
  * session cookie, so this loads the page the user was going to (or the workspace) in full, or
- * calls `onSignedIn` instead. On the sign-in page it is the fallback to a passkey (#18):
+ * calls `onSignedIn` instead. With `signUp` it is the sign-up page's (ADR-0021, #70): it asks for the
+ * password twice too, and signs up at /auth/sign-up, with the invite when there is one. On the sign-in page it is the fallback to a passkey (#18):
  * `notice` says why no passkey is offered, `footer` holds the way back to one, and `aside` is
  * the welcome beside the form (see AuthScreen).
  */
@@ -22,7 +23,8 @@ export default function CredentialsForm({
   title,
   intro,
   submitLabel,
-  createAccount = false,
+  createAccount: firstUser = false,
+  signUp,
   notice,
   footer,
   aside,
@@ -32,6 +34,8 @@ export default function CredentialsForm({
   intro: ReactNode;
   submitLabel: string;
   createAccount?: boolean;
+  /** Signing up as Sign-up mode allows: with Invite, `invite` is the link's token. */
+  signUp?: { invite?: string };
   notice?: ReactNode;
   footer?: ReactNode;
   aside?: ReactNode;
@@ -42,13 +46,16 @@ export default function CredentialsForm({
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const createAccount = firstUser || signUp !== undefined;
 
   async function submit() {
     const problem = createAccount ? newAccountProblem({ username, password, confirm }) : null;
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
-    const refused = await submitCredentials(createAccount ? "/auth/account" : "/auth/sign-in", { username, password });
+    const refused = signUp
+      ? await submitCredentials("/auth/sign-up", { username, password, ...(signUp.invite === undefined ? {} : { invite: signUp.invite }) })
+      : await submitCredentials(firstUser ? "/auth/account" : "/auth/sign-in", { username, password });
     if (refused) {
       setBusy(false);
       setError(refused);

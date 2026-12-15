@@ -37,6 +37,15 @@ describe("pageGate", () => {
     expect(pageGate({ pathname: "/change-password", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
   });
 
+  it("serves the sign-up page while signed out, and only once a User exists (#70)", () => {
+    expect(pageGate({ pathname: "/sign-up", usersExist: true, signedIn: false })).toBeNull();
+    expect(pageGate({ pathname: "/sign-up", usersExist: false, signedIn: false })).toEqual({ redirect: "/setup" });
+    expect(pageGate({ pathname: "/sign-up", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
+    expect(pageGate({ pathname: "/sign-up", usersExist: true, signedIn: true, mustChangePassword: true })).toEqual({
+      redirect: "/change-password",
+    });
+  });
+
   it("serves a User signed in with a temporary password only the page where they choose their own (#67)", () => {
     const gate = (pathname: string) => pageGate({ pathname, usersExist: true, signedIn: true, mustChangePassword: true });
     expect(gate("/change-password")).toBeNull();

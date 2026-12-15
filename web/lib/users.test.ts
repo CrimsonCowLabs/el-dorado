@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { deleteConfirmed, isSignedInUser, newUserProblem, signUpModeText, userStatus, type UserAccount } from "./users";
+import {
+  deleteConfirmed,
+  inviteLink,
+  inviteStatusText,
+  isSignedInUser,
+  newUserProblem,
+  signUpModeText,
+  userStatus,
+  type Invite,
+  type UserAccount,
+} from "./users";
 
 // Settings › Users (#67): what the page offers and says, before the API server has the last word.
 
@@ -30,7 +40,28 @@ describe("users", () => {
     expect(isSignedInUser(bea, undefined)).toBe(false);
   });
 
-  it("says what Sign-up Closed means", () => {
+  it("says what Sign-up Closed and Invite mean", () => {
     expect(signUpModeText("closed")).toMatch(/^Closed: only an Admin adds Users/);
+    expect(signUpModeText("invite")).toMatch(/^Invite: .*once within 7 days/);
+  });
+
+  // #70
+  it("makes an invite's link to the sign-up page", () => {
+    expect(inviteLink("https://eldorado.example", "a+b/c")).toBe("https://eldorado.example/sign-up?invite=a%2Bb%2Fc");
+  });
+
+  it("describes an invite's state", () => {
+    const invite: Invite = {
+      id: 1,
+      createdBy: "Ann",
+      createdAt: "2026-12-14T12:00:00.000Z",
+      expiresAt: "2026-12-21T12:00:00.000Z",
+      status: "pending",
+      usedBy: null,
+    };
+    expect(inviteStatusText(invite)).toBe("Unused · expires 2026-12-21");
+    expect(inviteStatusText({ ...invite, status: "expired" })).toBe("Expired 2026-12-21");
+    expect(inviteStatusText({ ...invite, status: "used", usedBy: "Bea" })).toBe("Used by Bea");
+    expect(inviteStatusText({ ...invite, status: "used" })).toBe("Used");
   });
 });

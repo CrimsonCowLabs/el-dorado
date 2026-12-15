@@ -93,6 +93,13 @@ export function signIn(username: unknown, password: unknown): Promise<SessionRes
   return postCredentials("/sessions", username, password);
 }
 
+/** Signs up as Sign-up mode allows (ADR-0021): with Invite (#70), using an Admin's invite link.
+ * Makes a User with the username and password they chose, and opens a Web Session. */
+export async function signUp({ username, password, invite }: { username: unknown; password: unknown; invite: unknown }): Promise<SessionResult> {
+  const answer = await callAuthApi("POST", "/sign-up", { body: { username, password, invite } });
+  return answer instanceof Response ? sessionResult(answer) : answer;
+}
+
 /** Signs in with a passkey's answer to a sign-in challenge (#18), opening a Web Session. */
 export async function signInWithPasskey(response: unknown): Promise<SessionResult> {
   const answer = await callAuthApi("POST", "/sessions/passkey", { body: { response } });

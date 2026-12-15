@@ -16,6 +16,9 @@ import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.j
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { eachUsersDeviceCodeSignIn, mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountAuthRoutes } from "./routes/auth.js";
+import { mountSignUpRoutes } from "./routes/signUp.js";
+import { mountInviteRoutes } from "./routes/invites.js";
+import { openInviteStore } from "./invites.js";
 import { mountWorkspaceRoutes } from "./routes/workspace.js";
 import { openWorkspaceStore } from "./workspace.js";
 import { openUserStore } from "./userStore.js";
@@ -160,6 +163,14 @@ mountAuthRoutes(app, {
   throttle: createSignInThrottle(),
   passkeys: openPasskeys(db, { relyingParty: relyingPartyFor(webOrigin()) }),
 });
+// Signing up (ADR-0021): with Sign-up mode Invite (#70), whoever opens an Admin's invite link
+// chooses a username and password and becomes a User. Beside the auth API, for the same reasons.
+const inviteStore = openInviteStore(db);
+mountSignUpRoutes(app, {
+  store: userStore,
+  invites: inviteStore,
+  startUsersData: (user) => startUsersData(db, user.id),
+});
 
 // No API key here by design (market.ts routes proxy free, keyless public data),
 // but still bounded per-IP: unlike /api/ai and /api/portfolios, an unauthenticated
@@ -197,6 +208,8 @@ const deviceCodeSignIns = eachUsersDeviceCodeSignIn();
 // Settings › Users (ADR-0021, #67): an Admin adds, disables, deletes, promotes and demotes Users,
 // and resets their passwords. A new User starts with a "Main" Portfolio; a deleted one's data goes
 // with them (usersData.ts).
+// Its invite links (#70), ahead of the rest of /api/users.
+mountInviteRoutes(app, { invites: inviteStore });
 mountUserRoutes(app, {
   store: userStore,
   startUsersData: (user) => startUsersData(db, user.id),

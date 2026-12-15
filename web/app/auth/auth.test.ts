@@ -12,6 +12,7 @@ import { POST as changePassword } from "./password/route";
 import { POST as passwordConfirmationOptions } from "./password/options/route";
 import { GET as sessionStatus } from "./session/route";
 import { POST as signIn } from "./sign-in/route";
+import { GET as signUpStatus, POST as signUp } from "./sign-up/route";
 import { POST as signOut } from "./sign-out/route";
 import { POST as signOutOthers } from "./sign-out-others/route";
 
@@ -151,6 +152,62 @@ describe("POST /auth/account", () => {
 
     expect(res.status).toBe(409);
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("/auth/sign-up (#70)", () => {
+  it("signs up with an invite and signs straight in", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/auth/sign-up": { status: 201, body: { session: { id: "new-user-session", expiresAt: EXPIRES } } },
+    });
+
+    const res = await signUp(
+      post("http://localhost:3000/auth/sign-up", { username: "bea", password: "bea's password", invite: "tok" })
+    );
+
+    expect(res.status).toBe(201);
+    expect(res.headers.get("set-cookie")).toContain(`${SESSION_COOKIE}=new-user-session`);
+    expect(await res.text()).not.toContain("new-user-session");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ username: "bea", password: "bea's password", invite: "tok" });
+  });
+
+  it("passes on a refused invite with its message, and sets no cookie", async () => {
+    apiAnswering({ "POST /api/auth/sign-up": { status: 410, body: { error: "This invite has expired." } } });
+
+    const res = await signUp(post("http://localhost:3000/auth/sign-up", { username: "bea", password: "12345678", invite: "old" }));
+
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ error: "This invite has expired." });
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("refuses a request from another site, or a body that isn't JSON, before asking the API server", async () => {
+    const fetchMock = apiAnswering({});
+    const crossSite = post(
+      "http://localhost:3000/auth/sign-up",
+      { username: "evil", password: "12345678", invite: "tok" },
+      { "sec-fetch-site": "cross-site" }
+    );
+    const textPlain = new NextRequest("http://localhost:3000/auth/sign-up", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ username: "evil", password: "12345678", invite: "tok" }),
+    });
+
+    expect((await signUp(crossSite)).status).toBe(403);
+    expect((await signUp(textPlain)).status).toBe(415);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("asks the API server whether the invite can be used", async () => {
+    const fetchMock = apiAnswering({
+      "GET /api/auth/sign-up": { status: 200, body: { signUpMode: "invite", invite: "valid" } },
+    });
+
+    const res = await signUpStatus(new NextRequest("http://localhost:3000/auth/sign-up?invite=a%2Bb"));
+
+    expect(await res.json()).toEqual({ signUpMode: "invite", invite: "valid" });
+    expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("invite")).toBe("a+b");
   });
 });
 

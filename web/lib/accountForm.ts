@@ -1,4 +1,4 @@
-// What the Setup Wizard's account step (#17) checks before it asks the API server, which applies
+// What the Setup Wizard's account step (#17), and the sign-up page (#70), check before they ask the API server, which applies
 // the same rules (server/src/userStore.ts, credentialsProblem) and has the last word.
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -20,8 +20,8 @@ export function newAccountProblem({
 
 /** POSTs the credentials to one of the /auth routes; the error message when it is refused. */
 export async function submitCredentials(
-  path: "/auth/sign-in" | "/auth/account",
-  credentials: { username: string; password: string }
+  path: "/auth/sign-in" | "/auth/account" | "/auth/sign-up",
+  credentials: { username: string; password: string; invite?: string }
 ): Promise<string | null> {
   try {
     const res = await fetch(path, {
