@@ -190,7 +190,7 @@ mountUserRoutes(app, {
   store: userStore,
   startUsersData: (user) => startUsersData(db, user.id),
   deleteUsersRows: (userId) => deleteUsersRows(db, userId),
-  afterUserDeleted,
+  afterUserDeleted: (userId) => afterUserDeleted(userId),
 });
 // Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.

@@ -222,6 +222,9 @@ describe("promoting, demoting and the Admins the server needs", () => {
     expect((await call("PATCH", "/api/users/abc", { session: ann, body: { role: "admin" } })).status).toBe(404);
     expect((await call("PATCH", `/api/users/${beaId}`, { session: ann, body: {} })).status).toBe(400);
     expect((await call("PATCH", `/api/users/${beaId}`, { session: ann, body: { disabled: "yes" } })).status).toBe(400);
+    // One change a call: both at once is refused, and nothing changes.
+    expect((await call("PATCH", `/api/users/${beaId}`, { session: ann, body: { role: "admin", disabled: true } })).status).toBe(400);
+    expect((await call("GET", "/api/users", { session: ann })).body.users[1]).toMatchObject({ role: "user", disabled: false });
   });
 });
 

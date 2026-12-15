@@ -3,7 +3,7 @@
 //
 //   GET    /api/users                  -> { users: [UserAccount], signUpMode }
 //   POST   /api/users  { username, password, role? }   -> 201 { user } | 400 | 409
-//   PATCH  /api/users/:id  { role?, disabled? }         -> { user } | 400 | 404 | 409
+//   PATCH  /api/users/:id  { role } | { disabled }      -> { user } | 400 | 404 | 409
 //   POST   /api/users/:id/password  { password }       -> 204 | 400 | 404
 //   DELETE /api/users/:id?confirm=<username>           -> 204 | 400 | 404 | 409
 //
@@ -73,8 +73,9 @@ function usersRouter({ store, startUsersData, deleteUsersRows, afterUserDeleted 
       const id = userIdParam(req.params.id);
       if (id === null) return res.status(404).json(NOT_FOUND);
       const { role, disabled } = req.body ?? {};
-      if (role === undefined && disabled === undefined) {
-        return res.status(400).json({ error: "Send a role, or whether the User is disabled." });
+      // One change a call, so a refused one never leaves the other half made.
+      if ((role === undefined) === (disabled === undefined)) {
+        return res.status(400).json({ error: "Send either a role or whether the User is disabled." });
       }
       if (role !== undefined && !isRole(role)) return res.status(400).json({ error: 'role must be "admin" or "user".' });
       if (disabled !== undefined && typeof disabled !== "boolean") return res.status(400).json({ error: "disabled must be true or false." });

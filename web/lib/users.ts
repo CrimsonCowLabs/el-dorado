@@ -37,8 +37,8 @@ export async function addUser(input: { username: string; password: string; role:
   return (await apiPost<{ user: UserAccount }>(USERS_API_PATH, input)).user;
 }
 
-/** Promotes or demotes a User, or disables or enables one. */
-export async function changeUser(id: number, change: { role?: UserRole; disabled?: boolean }): Promise<UserAccount> {
+/** Promotes or demotes a User, or disables or enables one: one change a call. */
+export async function changeUser(id: number, change: { role: UserRole } | { disabled: boolean }): Promise<UserAccount> {
   return (await apiPatch<{ user: UserAccount }>(`${USERS_API_PATH}/${id}`, change)).user;
 }
 

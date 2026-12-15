@@ -57,8 +57,13 @@ function deleteAuditLog(db: Database.Database, userId: number): void {
 
 const AUDIT_LOG_NO_DELETE = "audit_log_no_delete";
 
-/** Once the User's rows are gone: deletes their Stored Images and tells every Plugin. */
-export function afterUserDeleted(userId: number): void {
-  rmSync(userImagesDir(userId), { recursive: true, force: true });
-  notifyPluginsUserRemoved(userId);
+/** Once the User's rows are gone: deletes their Stored Images and tells every Plugin. The User is
+ * already deleted, so a failure here is logged rather than thrown, and the Plugins are told anyway. */
+export function afterUserDeleted(userId: number, log: (line: string) => void = console.error): void {
+  try {
+    rmSync(userImagesDir(userId), { recursive: true, force: true });
+  } catch (err) {
+    log(`[users] Couldn't delete the Stored Images of deleted User ${userId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  notifyPluginsUserRemoved(userId, log);
 }

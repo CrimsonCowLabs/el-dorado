@@ -6,6 +6,20 @@
 // it resets the first Admin, the one User there was before Users could be added.
 import { normalizeUsername, passwordProblem, type UserStore } from "./userStore.js";
 
+/**
+ * The command line's `--username <name>` or `--username=<name>`: `{ username }`, undefined when it
+ * names no one (the first Admin), or an error for a `--username` with no name, which must never
+ * fall back to resetting the first Admin instead.
+ */
+export function usernameArg(argv: string[]): { username?: string } | { error: string } {
+  const at = argv.findIndex((arg) => arg === "--username" || arg.startsWith("--username="));
+  if (at === -1) return {};
+  const arg = argv[at];
+  const name = arg === "--username" ? argv[at + 1] : arg.slice("--username=".length);
+  if (!name || name.startsWith("--") || !normalizeUsername(name)) return { error: "--username needs a User's name. Nothing was changed." };
+  return { username: name };
+}
+
 export async function resetPassword({
   store,
   username,
@@ -19,7 +33,7 @@ export async function resetPassword({
   if (!store.exists()) {
     return { ok: false, message: "There is no account yet. Open the web app to create it in the Setup Wizard." };
   }
-  const user = username === undefined ? store.firstAdmin() : store.byUsername(normalizeUsername(username));
+  const user = username === undefined ? store.firstAdmin() : store.byUsername(username);
   if (user === undefined) return { ok: false, message: `There is no User named ${normalizeUsername(username ?? "")}. Nothing was changed.` };
   const password = await readPassword(`New password for ${user.username}: `);
   const confirm = await readPassword("Repeat the new password: ");

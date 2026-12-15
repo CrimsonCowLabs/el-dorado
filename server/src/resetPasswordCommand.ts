@@ -6,7 +6,7 @@
 import { createInterface } from "node:readline";
 import { db } from "./db.js";
 import { openUserStore } from "./userStore.js";
-import { resetPassword } from "./resetPassword.js";
+import { resetPassword, usernameArg } from "./resetPassword.js";
 
 function askHidden(prompt: string): Promise<string> {
   return new Promise((resolve) => {
@@ -32,20 +32,16 @@ async function firstLineOfStdin(): Promise<string> {
   return text.split(/\r?\n/)[0] ?? "";
 }
 
-function usernameArg(argv: string[]): string | undefined {
-  const i = argv.indexOf("--username");
-  return i === -1 ? undefined : argv[i + 1];
-}
 
 let piped: Promise<string> | null = null;
 const readPassword = (prompt: string) =>
   process.stdin.isTTY ? askHidden(prompt) : (piped ??= firstLineOfStdin());
 
-const result = await resetPassword({
-  store: openUserStore(db),
-  username: usernameArg(process.argv.slice(2)),
-  readPassword,
-});
+const arg = usernameArg(process.argv.slice(2));
+const result =
+  "error" in arg
+    ? { ok: false, message: arg.error }
+    : await resetPassword({ store: openUserStore(db), username: arg.username, readPassword });
 db.close();
 console.log(result.message);
 process.exitCode = result.ok ? 0 : 1;

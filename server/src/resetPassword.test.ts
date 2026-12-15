@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openUserStore, type UserStore } from "./userStore.js";
-import { resetPassword } from "./resetPassword.js";
+import { resetPassword, usernameArg } from "./resetPassword.js";
 
 // The recovery command (#17): run on the server when a User is locked out of the web app.
 
@@ -47,6 +47,15 @@ describe("resetPassword", () => {
     expect(store.checkSession(aarons.id)).not.toBeNull();
     // The password is the one typed on the server, not a temporary one.
     expect(store.list()[1].mustChangePassword).toBe(false);
+  });
+
+  it("reads --username from the command line, and refuses one with no name rather than resetting the first Admin", () => {
+    expect(usernameArg([])).toEqual({});
+    expect(usernameArg(["--username", "bea"])).toEqual({ username: "bea" });
+    expect(usernameArg(["--username=bea"])).toEqual({ username: "bea" });
+    for (const argv of [["--username"], ["--username="], ["--username", "--other"], ["--username", "  "]]) {
+      expect(usernameArg(argv)).toEqual({ error: expect.stringContaining("needs a User's name") });
+    }
   });
 
   it("changes nothing for a username no User has", async () => {
