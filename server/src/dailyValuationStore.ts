@@ -116,8 +116,8 @@ export interface DailyValuationStore {
   ): number | null;
   /** The job's record of `date`, or null if it hasn't run for it. */
   run(date: string): ValuationRun | null;
-  /** Every trading day the job has a record of, oldest first. A day missing from them is one it missed (#57). */
-  runDates(): string[];
+  /** The job's record of every trading day it tried, oldest first (#57 finds the days it missed from them). */
+  runs(): ValuationRun[];
   /** Records an attempt at `date`, at `at` (ISO 8601). */
   recordAttempt(date: string, at: string): ValuationRun;
   /** Records that `date` is done: every Portfolio valued, or no retries left. */
@@ -256,8 +256,8 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
       const row = selectRun.get(date) as RunRow | undefined;
       return row ? run(row) : null;
     },
-    runDates() {
-      return (db.prepare("SELECT date FROM daily_valuation_runs ORDER BY date").all() as Array<{ date: string }>).map((r) => r.date);
+    runs() {
+      return (db.prepare("SELECT date, attempts, last_attempt_at, finished_at FROM daily_valuation_runs ORDER BY date").all() as RunRow[]).map(run);
     },
     recordAttempt(date, at) {
       db.prepare(

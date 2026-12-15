@@ -33,13 +33,15 @@ export function transactionDay(executedAt: string): string {
   return executedAt.slice(0, 10);
 }
 
-const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+/** The calendar date `days` after `date` (before, when negative). */
+const shiftDay = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const earliest = (dates: readonly string[]) => dates.reduce((a, b) => (b < a ? b : a));
 
 /** The trading days from `from` to `to`, both inclusive, by the market calendar. */
 export function tradingDays(from: string, to: string, calendar: ValuationCalendar = MARKET_CALENDAR): string[] {
   const days: string[] = [];
   // Midday ET of each date, so the calendar reads that date's core hours.
-  for (let d = from; d <= to; d = nextDay(d)) if (calendar.coreHours(new Date(`${d}T17:00:00Z`)) !== null) days.push(d);
+  for (let d = from; d <= to; d = shiftDay(d, 1)) if (calendar.coreHours(new Date(`${d}T17:00:00Z`)) !== null) days.push(d);
   return days;
 }
 
@@ -159,8 +161,6 @@ export async function backfillPortfolio(portfolioId: number, dates: readonly str
   return result;
 }
 
-const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-
 /**
  * Rebuild history: backfills a manual Portfolio's every trading day from its first Transaction's
  * to the one before `today` (today's is the job's), replacing backfilled Daily Valuations and never
@@ -171,20 +171,20 @@ export async function rebuildHistory(portfolioId: number, today: string, deps: B
   if (deps.isLinked(portfolioId)) return "linked";
   const days = deps.transactions(portfolioId).map((tx) => transactionDay(tx.executed_at));
   if (days.length === 0) return { stored: [], skipped: [] };
-  const first = days.reduce((a, b) => (b < a ? b : a));
-  return backfillPortfolio(portfolioId, tradingDays(first, dayBefore(today), deps.calendar), deps, { replace: true });
+  return backfillPortfolio(portfolioId, tradingDays(earliest(days), shiftDay(today, -1), deps.calendar), deps, { replace: true });
 }
 
 /**
  * The trading days the job missed: those after the first day it has a record of and before
- * `today`, with no record of their own, so the server was down at their close. None before the job
- * first ran: earlier history is Rebuild history's.
+ * `today` that it never finished, so the server was down at their close or went down before the
+ * job was done with them (the job only ever tries today). None before the job first ran: earlier
+ * history is Rebuild history's.
  */
 export function missedDays(store: DailyValuationStore, today: string, calendar: ValuationCalendar = MARKET_CALENDAR): string[] {
-  const ran = store.runDates();
-  if (ran.length === 0) return [];
-  const known = new Set(ran);
-  return tradingDays(nextDay(ran[0]), dayBefore(today), calendar).filter((d) => !known.has(d));
+  const runs = store.runs();
+  if (runs.length === 0) return [];
+  const finished = new Set(runs.filter((r) => r.finishedAt !== null).map((r) => r.date));
+  return tradingDays(shiftDay(runs[0].date, 1), shiftDay(today, -1), calendar).filter((d) => !finished.has(d));
 }
 
 /**
@@ -205,7 +205,7 @@ export async function fillMissedValuations(deps: BackfillDeps, { now = new Date(
         ...deps.store.list({ portfolioIds: [id] }).slice(0, 1).map((v) => v.date),
       ];
       if (starts.length === 0) continue;
-      const first = starts.reduce((a, b) => (b < a ? b : a));
+      const first = earliest(starts);
       const result = await backfillPortfolio(id, missed.filter((d) => d >= first), deps, { replace: false });
       for (const s of result.skipped) console.warn(`[daily-valuation] ${s.date}: Portfolio ${id} not backfilled: ${s.problem}`);
       results.set(id, result);

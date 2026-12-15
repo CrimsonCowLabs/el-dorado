@@ -225,7 +225,7 @@ function RebuildHistory({ portfolio, onRebuilt }: { portfolio: Portfolio; onRebu
         className="term-btn"
         disabled={rebuild.isPending}
         aria-label={`Rebuild ${portfolio.name}'s history`}
-        title="Recompute this Portfolio's value on every trading day since its first Transaction. Rebuilt days are approximate (today's cash, no option prices) and never replace a Daily Valuation taken at the close."
+        title="Recompute this Portfolio's value on every trading day since its first Transaction. Rebuilt days are approximate (today's cash, options without a stored price left out) and never replace a Daily Valuation taken at the close."
         onClick={() => rebuild.mutate()}
       >
         {rebuild.isPending ? "REBUILDING…" : "REBUILD HISTORY"}

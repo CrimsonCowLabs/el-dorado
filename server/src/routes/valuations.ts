@@ -31,7 +31,7 @@ export function valuationsRouter({
   /** Every Portfolio, with its Account Type. */
   portfolios: () => Array<{ id: number; accountType: string }>;
   /** Rebuilds one Portfolio's history up to the day before `today`: rebuildHistory with its deps. */
-  rebuild?: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
+  rebuild: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
   now?: () => Date;
 }): Router {
   const router = Router();
@@ -46,13 +46,13 @@ export function valuationsRouter({
   });
   router.post("/:id/rebuild", async (req, res) => {
     const id = Number(req.params.id);
-    if (!rebuild || !Number.isInteger(id)) return res.status(404).json({ error: "no such Portfolio" });
+    if (!Number.isInteger(id)) return res.status(404).json({ error: "no such Portfolio" });
     if (rebuilding.has(id)) return res.status(409).json({ error: "this Portfolio's history is already being rebuilt" });
     rebuilding.add(id);
     try {
       const result = await rebuild(id, etClock(now()).date);
       if (result === "not found") return res.status(404).json({ error: "no such Portfolio" });
-      if (result === "linked") return res.status(409).json({ error: "a Linked Portfolio's history is its Broker's, so it can't be rebuilt" });
+      if (result === "linked") return res.status(409).json({ error: "a Linked Portfolio can't be backfilled: its past exists only at its Broker" });
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "rebuilding history failed" });

@@ -194,16 +194,20 @@ describe("rebuildHistory", () => {
 });
 
 describe("missed days at start-up", () => {
-  it("are the trading days since the job first ran, before today, with no record of their own", () => {
+  it("are the trading days since the job first ran, before today, that it never finished", () => {
     expect(missedDays(store, "2026-12-07")).toEqual([]);
     store.recordAttempt("2026-11-30", "2026-11-30T21:30:00Z");
     store.recordAttempt("2026-12-02", "2026-12-02T21:30:00Z");
+    store.finishRun("2026-12-02", "2026-12-02T21:31:00Z");
+    // Dec 3 was tried, but the server went down before the job finished it.
+    store.recordAttempt("2026-12-03", "2026-12-03T21:30:00Z");
     expect(missedDays(store, "2026-12-07")).toEqual(["2026-12-01", "2026-12-03", "2026-12-04"]);
   });
 
   it("are backfilled for manual Portfolios only, from when each existed, keeping what is already stored", async () => {
     store.recordAttempt("2026-11-30", "2026-11-30T21:30:00Z");
     store.recordAttempt("2026-12-02", "2026-12-02T21:30:00Z");
+    store.finishRun("2026-12-02", "2026-12-02T21:31:00Z");
     const live = { portfolioId: 1, date: "2026-12-02", value: 3550, cash: 1000, kind: "live" as const, cashApproximate: false, incomplete: false, positions: [] };
     store.save(live);
     store.save({ ...live, date: "2026-12-04", kind: "backfilled", value: 1 });
