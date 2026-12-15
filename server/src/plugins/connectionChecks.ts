@@ -10,8 +10,8 @@
 //
 // Plugin API 2.6.0 (#65): a Plugin with per-user Settings (a Broker's credentials) is checked with
 // each User's own, so a check run for a User, and a report made while the core calls the Plugin
-// for one, is that User's answer, kept apart from everyone else's. Anything else is the server's.
-// A User sees their own answer, else the server's.
+// for one, is that User's answer, kept apart from everyone else's. Anything else is the server's,
+// which no User sees for such a Plugin: it isn't made with their credentials.
 import type { PluginConnectionCheck } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { actAsUser } from "./actingUser.js";
 
@@ -31,11 +31,10 @@ const reportsMade = new Map<string, number>();
 /** Where a plugin's answer for `userId` is kept; with none, the server's. Plugin ids never hold a space. */
 const keyOf = (pluginId: string, userId: number | undefined) => (userId === undefined ? pluginId : `${pluginId} ${userId}`);
 
-/** The last answer of a plugin's check as `userId` sees it: their own (#65), else the server's,
- * else "not checked yet". With no User, the server's. */
+/** The last answer of a plugin's check: `userId`'s own (#65), or the server's with none, else
+ * "not checked yet". */
 export function pluginConnectionStatus(pluginId: string, userId?: number): PluginConnectionStatus {
-  const own = userId === undefined ? undefined : lastAnswers.get(keyOf(pluginId, userId));
-  return own ?? lastAnswers.get(pluginId) ?? { state: "not-checked" };
+  return lastAnswers.get(keyOf(pluginId, userId)) ?? { state: "not-checked" };
 }
 
 /** Forgets every answer (tests). */
@@ -72,8 +71,7 @@ export function recordConnectionReport(pluginId: string, report: unknown, userId
 export async function runConnectionCheck(
   pluginId: string,
   check: PluginConnectionCheck,
-  timeoutMs = CONNECTION_CHECK_TIMEOUT_MS,
-  userId?: number
+  { timeoutMs = CONNECTION_CHECK_TIMEOUT_MS, userId }: { timeoutMs?: number; userId?: number } = {}
 ): Promise<PluginConnectionStatus> {
   const key = keyOf(pluginId, userId);
   const reportsBefore = reportsMade.get(key) ?? 0;
@@ -96,6 +94,6 @@ export async function runConnectionCheck(
   // A report made while the check ran (#33) is newer than its answer, so it stays.
   if ((reportsMade.get(key) ?? 0) !== reportsBefore) return pluginConnectionStatus(pluginId, userId);
   lastAnswers.set(key, status);
-
   return status;
+
 }

@@ -159,8 +159,8 @@ export const TASTYTRADE_LIMITS = {
 /**
  * @param {{
  *   apis: Record<TastytradeEnvironment, TastytradeApi>;
-
- *   streamers: Record<TastytradeEnvironment, AccountStreamer>;
+ *   streamers
+: Record<TastytradeEnvironment, AccountStreamer>;
  *   orderEnvironment: () => TastytradeEnvironment;
  *   log?: (line: string) => void;
  *   now?: () => number;

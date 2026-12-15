@@ -210,8 +210,8 @@ function RequiredTag({ tag }: { tag: PluginSettingRequiredTag | null }) {
 }
 
 /** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
-export function PluginSettingField(
-{ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
+export function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
+
   const view = pluginSettingAsSettingView(pluginId, setting);
   const meta = pluginSettingFieldMeta(setting);
   const tag = <RequiredTag tag={requiredTag} />;

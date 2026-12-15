@@ -237,6 +237,12 @@ describe("a Broker with per-user credentials", () => {
     expect(tokenFor("BEA-1")).toEqual(new Set([BEAS_TOKEN]));
   });
 
+  it("shows no User the connection the Plugin reports outside any User's call, nor ticks their Check step", async () => {
+    api.reportConnectionStatus({ ok: true, message: "market data flowing" });
+    expect((await pluginAs("bea-session")).connection).toEqual({ state: "not-checked" });
+    expect((await pluginAs("ann-session")).connection).toEqual({ state: "not-checked" });
+  });
+
   it("is checked by each User with their own credentials, each seeing only their own answer", async () => {
     const beas = await call("POST", "/api/settings/plugins/fake-broker/check", "bea-session");
     expect(beas.status).toBe(200);

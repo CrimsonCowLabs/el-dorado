@@ -971,7 +971,8 @@ export interface ServerPluginApi {
    * A plugin with a `perUser` Setting (Plugin API 2.6.0, #65) is checked with each User's own:
    * any User may press Check, in Settings › Brokers, and the check runs for them (see
    * `actingUserId`), its answer theirs alone. A report (below) made while the core calls the
-   * plugin for a User is likewise that User's; one made outside any User's call is the server's.
+   * plugin for a User is likewise that User's; one made outside any User's call is the server's,
+   * which no User is shown, since it wasn't made with their credentials.
    */
   registerConnectionCheck(check: PluginConnectionCheck): void;
   /**

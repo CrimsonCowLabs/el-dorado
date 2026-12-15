@@ -520,7 +520,8 @@ describe("the tastytrade plugin's setup steps (#42)", () => {
     expect((await done())[3]).toBe(false);
     await put({ sandbox_refresh_token: "sb-refresh" });
     expect((await done())[3]).toBe(true);
-    recordConnectionReport("tastytrade", { ok: true, message: "Sandbox: connected, 1 account." });
+    // tastytrade connects with each User's own credentials (#65): the report is the first Admin's, who asks here.
+    recordConnectionReport("tastytrade", { ok: true, message: "Sandbox: connected, 1 account." }, 1);
     expect(await done()).toEqual([false, false, false, true, true]);
 
     // Production's pair counts only once production is the Order Environment.

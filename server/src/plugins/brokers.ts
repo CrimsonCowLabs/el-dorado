@@ -97,8 +97,8 @@ export function createBrokerRegistry(): BrokerRegistry {
       if (!broker) byUser.set(userId, (broker = forUser(found.broker, userId)));
       return broker;
     },
-
   };
+
 }
 
 /** The server's one registry, filled by the plugin loader at start-up. */

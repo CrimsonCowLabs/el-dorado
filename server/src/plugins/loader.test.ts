@@ -610,7 +610,6 @@ describe("Plugin Settings", () => {
   });
 });
 
-
 describe("a hosted-API client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {
   const BASE = "https://hosted.example.invalid";
   const entryDeclaring = (...statusPaths: unknown[]) => {

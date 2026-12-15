@@ -57,8 +57,8 @@ import {
   type PluginRouter,
   type PluginSettingDefinition,
   type PluginSettingReadOptions,
-
   type ServerPluginApi,
+
 } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { planPlugins, type PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { currentUser } from "../auth.js";

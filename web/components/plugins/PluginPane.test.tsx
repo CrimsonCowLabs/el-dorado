@@ -248,7 +248,6 @@ describe("PluginPane: what each User sets in Settings › Brokers (#65)", () => 
   });
 });
 
-
 describe("PluginPane's required Settings and needs setup (#40)", () => {
   const MISSING: PluginSettingView = { ...base, key: "token", label: "Service token", type: "secret", set: false, last4: null, required: true, missing: true };
   const SET: PluginSettingView = { ...TOPIC, required: true };

@@ -259,8 +259,8 @@ export function createPaperBroker({ now = () => new Date(), accountPrefix = "" }
     const positions = [];
     for (const fill of seed.fills) applyToPositions(positions, fill);
     const id = `${accountPrefix}${seed.id}`;
-    accounts.set(id, { id, name: seed.name,
- accountType: seed.accountType, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
+    accounts.set(id, { id, name: seed.name, accountType: seed.accountType, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
+
   }
   let nextId = 1;
 

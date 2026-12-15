@@ -49,7 +49,7 @@
 // listed with `perUser: true` as the User asking has it, and saved by any User, for themselves
 // alone. Its env var is the first Admin's only. A Plugin with one is checked with each User's own
 // Settings: any User may Check it, which runs its connection check for them, and its `connection`
-// is theirs (else the server's). Check of any other Plugin, and of a paid Plugin's hosted-API
+// is theirs alone, never the server's. Check of any other Plugin, and of a paid Plugin's hosted-API
 // status, is the server's, so only an Admin's. `needsSetup` and `setupSteps` are judged from the
 // asking User's own values of the per-user Settings.
 //
@@ -165,7 +165,7 @@ export interface PluginView {
   /** Whether the user gave it a Trade Grant, only for a Plugin that declared it trades (eodgooch/OpenTerminal#203). */
   tradeGrant?: boolean;
   /** Its connection check's last answer, only for a Plugin that registered one (eodgooch/OpenTerminal#204):
-   * the asking User's own, else the server's (#65). */
+   * the asking User's own for a Plugin with per-user Settings (#65), else the server's. */
   connection?: PluginConnectionStatus;
   /** Its setup steps, in order, only for a Plugin that declared some (Plugin API 2.4.0, #42). */
   setupSteps?: PluginSetupStepView[];
@@ -213,6 +213,8 @@ function view(plugin: LoadedPlugin, user: CurrentUser): PluginView {
   const resolved = new Map(plugin.settings.map((s) => [s.key, resolveDeclaredPluginSetting(plugin.id, s, userId)]));
   const valueOf = (key: string) => resolved.get(key)?.value;
   const shown = user.role === "admin" ? plugin.settings : plugin.settings.filter((s) => s.perUser);
+  // A Plugin with per-user Settings is connected with each User's own, so a User sees only their own answer.
+  const connectionOf = hasPerUserSettings(plugin.settings) ? userId : undefined;
   return {
     id: plugin.id,
     name: plugin.name,
@@ -225,14 +227,19 @@ function view(plugin: LoadedPlugin, user: CurrentUser): PluginView {
     needsSetup: enabled && missingRequiredPluginSettings(plugin.settings, valueOf).length > 0,
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
     ...(plugin.trades ? { tradeGrant: getTradeGrant(userId, plugin.id) } : {}),
-    ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id, userId) } : {}),
-    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf, userId) } : {}),
+    ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id, connectionOf) } : {}),
+    ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf, connectionOf) } : {}),
   };
 }
 
-/** A Plugin's setup steps (#42), each with whether it is done right now for `userId`. */
-function setupStepViews(plugin: LoadedPlugin, valueOf: (key: string) => string | undefined, userId: number): PluginSetupStepView[] {
-  const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id, userId).state === "ok";
+/** A Plugin's setup steps (#42), each with whether it is done right now, its Check step by
+ * `connectionOf`'s answer: a User's own (#65), or the server's with none. */
+function setupStepViews(
+  plugin: LoadedPlugin,
+  valueOf: (key: string) => string | undefined,
+  connectionOf: number | undefined
+): PluginSetupStepView[] {
+  const connected = !!plugin.connectionCheck && pluginConnectionStatus(plugin.id, connectionOf).state === "ok";
   return (plugin.setupSteps ?? []).map((step) => ({
     text: step.text,
     ...(step.url ? { url: step.url } : {}),
@@ -420,15 +427,14 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     }
     const { statusProbe, connectionCheck } = plugin;
     const userId = personal ? currentUser(req).id : undefined;
-
     await Promise.all([
       statusProbe && admin ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
-      connectionCheck ? runConnectionCheck(plugin.id, connectionCheck, undefined, userId) : undefined,
+      connectionCheck ? runConnectionCheck(plugin.id, connectionCheck, { userId }) : undefined,
     ]);
     res.json(list(req));
   });
-
   return router;
+
 }
 
 /** Mounts the Plugins page's API at /api/settings/plugins behind the X-Api-Key check, for
