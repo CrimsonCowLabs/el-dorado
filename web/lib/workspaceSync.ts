@@ -10,13 +10,15 @@
 //   local copy is saved over it instead.
 // - Saving: an edit is saved about a second after the last one, so a widget drag is one save, and
 //   at once (keepalive) when the page is hidden or closed. The latest save wins, and saves go
-//   one at a time so an earlier one can't land after a later one. Nothing is saved until the
-//   server has answered a pull, so a page that couldn't load the server's copy never overwrites
-//   it blind. Nothing about saving is shown, and a failed save is only logged; it stays unsaved,
-//   so the next edit, hide or pull saves it.
-//
-// Seams for refreshing on focus and retrying failed saves (#44): `pull()` asks the server again
-// and applies the same loading rules, and `flush()` saves an unsaved change now.
+//   one at a time so an earlier one can't land after a later one, but for the keepalive save,
+//   which can't wait on a page going away. Nothing is saved until the server has answered a
+//   pull, so a page that couldn't load the server's copy never overwrites it blind. Nothing about saving is shown, and a failed save is only logged; it stays unsaved,
+//   so the next edit, hide or pull saves it, and it is tried again on its own after RETRY_FIRST_MS,
+//   twice as long after each failure in a row, up to RETRY_MAX_MS (#44).
+// - Refreshing (#44): when the tab is shown or focused again, it pulls once more with the same
+//   rules, so a save from another tab or device shows up. It sends the version it has, and the
+//   server answers "unchanged", downloading nothing, when that is still the latest. An unsaved
+//   edit is saved over a newer copy rather than replaced by it.
 
 import type { LayoutItem, WidgetInstance } from "../store/terminal";
 
@@ -31,6 +33,10 @@ export type Workspace = {
 /** GET and PUT /api/workspace's answer: no Workspace at version 0 until one is saved. */
 export type ServerWorkspace = { workspace: Workspace | null; version: number; updatedAt: string | null };
 
+/** A GET's answer: the server's Workspace, or "unchanged" when it is still the version the page
+ * said it had (`?known=`), so nothing is downloaded. */
+export type WorkspaceAnswer = ServerWorkspace | "unchanged";
+
 export const WORKSPACE_PATH = "/api/workspace";
 
 /** Where the local copy is set aside, once, when the server's copy replaces it. */
@@ -42,6 +48,11 @@ export const SYNCED_VERSION_KEY = "eldorado-workspace-synced-version";
 /** How long after the last edit a change is saved. */
 export const SAVE_DELAY_MS = 1000;
 
+/** How long after a failed save it is tried again; each failure in a row doubles it, up to
+ * RETRY_MAX_MS. */
+export const RETRY_FIRST_MS = 5_000;
+export const RETRY_MAX_MS = 5 * 60_000;
+
 export interface WorkspaceSyncDeps {
   /** The Workspace a browser with nothing saved shows. */
   defaults: Workspace;
@@ -51,12 +62,16 @@ export interface WorkspaceSyncDeps {
   applyServerCopy(workspace: Workspace): void;
   /** Calls `onChange` whenever the page's state changes; returns the unsubscribe. */
   subscribe(onChange: () => void): () => void;
-  fetchWorkspace(): Promise<ServerWorkspace>;
+  /** GET /api/workspace. With `known`, a version this page already has, the server answers
+   * "unchanged" instead of the Workspace when its version is still that one. */
+  fetchWorkspace(known: number | null): Promise<WorkspaceAnswer>;
   /** `keepalive` is set when the page is going away, so the save outlives it. */
   saveWorkspace(workspace: Workspace, options: { keepalive: boolean }): Promise<ServerWorkspace>;
   storage: Pick<Storage, "getItem" | "setItem">;
   /** Calls `onHidden` when the page is hidden or closed; returns the unsubscribe. */
   onPageHidden(onHidden: () => void): () => void;
+  /** Calls `onVisible` when the page is shown or focused again; returns the unsubscribe. */
+  onPageVisible(onVisible: () => void): () => void;
 }
 
 export interface WorkspaceSync {
@@ -80,13 +95,14 @@ export function decideOnServerCopy({
   syncedVersion,
   unsaved,
 }: {
-  server: ServerWorkspace;
+  server: WorkspaceAnswer;
   local: Workspace;
   defaults: Workspace;
   syncedVersion: number | null;
   unsaved: boolean;
 }): ServerCopyDecision {
   if (unsaved) return "upload";
+  if (server === "unchanged") return "keep";
   if (!server.workspace) return sameWorkspace(local, defaults) ? "keep" : "upload";
   if (sameWorkspace(server.workspace, local)) return "keep";
   if (syncedVersion !== null && server.version <= syncedVersion) return "upload";
@@ -125,46 +141,75 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
   let unsaved = false;
   /** The debounced save, while one is waiting. */
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** A save is on its way; another waits for it (`again`), so they reach the server in order. */
-  let inFlight = false;
-  let again: { keepalive: boolean } | undefined;
+  /** Saves on their way. Another waits for them (`again`), so they reach the server in order;
+   * only a keepalive save, as the page goes away, doesn't wait. */
+  let inFlight = 0;
+  let again = false;
+  /** How many saves were sent, and the latest of them that has answered. */
+  let sends = 0;
+  let answered = 0;
+  /** The next try of a save that failed, and how long the one after it waits. */
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = RETRY_FIRST_MS;
   /** The server has answered a pull. Until then nothing is saved, so a page that couldn't load
    * the server's copy never overwrites it blind; the next successful pull saves the edit. */
   let pulled = false;
   let stopped = false;
 
-  const syncedVersion = (): number | null => {
+  /** The server version this page's copy last matched. It is read from localStorage once, as the
+   * local copy is, and then kept in memory: other tabs at this address write the same key when
+   * they save, and their version says nothing about what this page shows. */
+  let syncedVersion: number | null = (() => {
     const raw = storage.getItem(SYNCED_VERSION_KEY);
     const n = raw === null ? NaN : Number(raw);
     return Number.isInteger(n) ? n : null;
+  })();
+  const setSyncedVersion = (version: number) => {
+    syncedVersion = version;
+    storage.setItem(SYNCED_VERSION_KEY, String(version));
   };
-  const setSyncedVersion = (version: number) => storage.setItem(SYNCED_VERSION_KEY, String(version));
 
   const save = (keepalive: boolean) => {
     clearTimeout(timer);
     timer = undefined;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
     if (!pulled) return;
-    if (inFlight) {
-      again = { keepalive: keepalive || (again?.keepalive ?? false) };
+    // A page going away can't wait for the save on its way: it may unload before that answers,
+    // and a save waiting on it would never go. Its keepalive save goes at once, after the other.
+    if (inFlight > 0 && !keepalive) {
+      again = true;
       return;
     }
-    inFlight = true;
+    inFlight++;
+    const sent = ++sends;
     const workspace = workspaceOf(deps.readLocal());
     const key = workspaceKey(workspace);
     deps
       .saveWorkspace(workspace, { keepalive })
       .then((saved) => {
-        // Saves go one at a time, so each answer's version is the newest.
-        setSyncedVersion(saved.version);
+        // The latest save's version is the newest, even if an earlier one answers after it.
+        if (sent > answered) {
+          answered = sent;
+          setSyncedVersion(saved.version);
+        }
         // An edit made while this save was on its way is still unsaved.
         if (seen === key) unsaved = false;
+        retryDelay = RETRY_FIRST_MS;
       })
-      .catch((err: unknown) => console.warn("Couldn't save the Workspace:", err))
+      .catch((err: unknown) => {
+        console.warn("Couldn't save the Workspace:", err);
+        if (stopped) return;
+        // Tried again later, and later each time, so a stopped API isn't sent a save a second.
+        // The next edit, focus or hide tries sooner.
+        retryTimer = setTimeout(() => flush(), retryDelay);
+        retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+      })
       .finally(() => {
-        inFlight = false;
-        const next = again;
-        again = undefined;
-        if (next && unsaved) save(next.keepalive);
+        inFlight--;
+        if (inFlight > 0 || !again) return;
+        again = false;
+        if (unsaved) save(false);
       });
   };
 
@@ -181,11 +226,23 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     timer = setTimeout(() => save(false), SAVE_DELAY_MS);
   });
   const stopHidden = deps.onPageHidden(() => flush({ keepalive: true }));
+  const stopVisible = deps.onPageVisible(() => void pull());
 
-  const pull = async () => {
-    let server: ServerWorkspace;
+  /** The pull on its way. Coming back to a tab can fire both its show and focus events, and a
+   * pull asked for while one is on its way is that one. */
+  let pulling: Promise<void> | undefined;
+  const pull = (): Promise<void> => {
+    pulling ??= pullOnce().finally(() => (pulling = undefined));
+    return pulling;
+  };
+
+  const pullOnce = async () => {
+    let server: WorkspaceAnswer;
     try {
-      server = await deps.fetchWorkspace();
+      // The first pull downloads the whole copy: an edit whose save never landed survives a
+      // reload at the version it was made from, and only the server's copy can show it is one.
+      // After that, the page knows its own unsaved edits, and asks only whether there is news.
+      server = await deps.fetchWorkspace(pulled ? syncedVersion : null);
     } catch (err) {
       console.warn("Couldn't load the Workspace:", err);
       return;
@@ -197,23 +254,24 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       server,
       local,
       defaults: deps.defaults,
-      syncedVersion: syncedVersion(),
+      syncedVersion,
       unsaved,
     });
+    const copy = server === "unchanged" ? null : server;
     if (decision === "keep") {
-      if (server.workspace) setSyncedVersion(server.version);
+      if (copy?.workspace) setSyncedVersion(copy.version);
     } else if (decision === "upload") {
       // The local copy is a change the server lacks, unsaved until a save of it succeeds. A
       // waiting debounced save sends it; otherwise it goes now (after any save on its way).
       unsaved = true;
       if (timer === undefined) save(false);
-    } else if (server.workspace) {
+    } else if (copy?.workspace) {
       if (!sameWorkspace(local, deps.defaults) && storage.getItem(BEFORE_SYNC_KEY) === null) {
         storage.setItem(BEFORE_SYNC_KEY, JSON.stringify(local));
       }
-      seen = workspaceKey(server.workspace);
-      setSyncedVersion(server.version);
-      deps.applyServerCopy(server.workspace);
+      seen = workspaceKey(copy.workspace);
+      setSyncedVersion(copy.version);
+      deps.applyServerCopy(copy.workspace);
     }
   };
 
@@ -227,6 +285,7 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       stopped = true;
       unsubscribe();
       stopHidden();
+      stopVisible();
       flush();
     },
   };

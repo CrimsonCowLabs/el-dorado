@@ -3,6 +3,8 @@
 // for a signed-in Web Session).
 //
 //   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt }
+//   GET /api/workspace?known=<version>  -> 204, nothing, when that is still the stored version
+//                                          (#44: a tab coming back into focus asks this way)
 //   PUT /api/workspace  { workspace }   -> the same body, after storing it
 //
 // A PUT replaces the Workspace and bumps its version; the latest save wins. One that isn't the
@@ -16,8 +18,10 @@ import { WORKSPACE_MAX_BYTES, workspaceProblem, type Workspace, type WorkspaceSt
 function workspaceRouter(store: WorkspaceStore) {
   const router = Router();
 
-  router.get("/", (_req, res) => {
-    res.json(store.get());
+  router.get("/", (req, res) => {
+    const stored = store.get();
+    if (req.query.known === String(stored.version)) return res.status(204).end();
+    res.json(stored);
   });
 
   router.put("/", (req, res) => {

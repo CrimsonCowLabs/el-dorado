@@ -2,12 +2,18 @@
 
 import { useEffect } from "react";
 import { DEFAULT_WORKSPACE, useTerminal } from "../store/terminal";
-import { apiGet, ApiError } from "./api";
-import { startWorkspaceSync, WORKSPACE_PATH, type ServerWorkspace, type Workspace } from "./workspaceSync";
+import { ApiError } from "./api";
+import {
+  startWorkspaceSync,
+  WORKSPACE_PATH,
+  type ServerWorkspace,
+  type Workspace,
+  type WorkspaceAnswer,
+} from "./workspaceSync";
 
 // Connects the page to the Workspace's sync rules (lib/workspaceSync.ts, ADR-0017, #43): the
 // zustand store, localStorage, the /api/workspace calls through the web app's /api proxy (which
-// needs a Web Session) and the page's hide and close events.
+// needs a Web Session) and the page's hide, close, show and focus events.
 
 /** Browsers refuse a keepalive request whose body is over 64 KB; a larger save goes as usual. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
@@ -25,6 +31,31 @@ async function saveWorkspace(workspace: Workspace, { keepalive }: { keepalive: b
     throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data);
   }
   return res.json();
+}
+
+/** GET /api/workspace; with `known`, the server answers 204 when its version is still that one. */
+async function fetchWorkspace(known: number | null): Promise<WorkspaceAnswer> {
+  const res = await fetch(known === null ? WORKSPACE_PATH : `${WORKSPACE_PATH}?known=${known}`, { cache: "no-store" });
+  if (res.status === 204) return "unchanged";
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data);
+  }
+  return res.json();
+}
+
+/** The tab is shown again (`visibilitychange`) or its window regains focus (`focus`). Switching
+ * back to a tab can fire both; the sync module makes them one pull. */
+function onPageVisible(onVisible: () => void): () => void {
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") onVisible();
+  };
+  window.addEventListener("focus", onVisible);
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    window.removeEventListener("focus", onVisible);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
 }
 
 function onPageHidden(onHidden: () => void): () => void {
@@ -47,10 +78,11 @@ export function useWorkspaceSync(): void {
       readLocal: () => useTerminal.getState(),
       applyServerCopy: (workspace) => useTerminal.setState(workspace),
       subscribe: (onChange) => useTerminal.subscribe(onChange),
-      fetchWorkspace: () => apiGet<ServerWorkspace>(WORKSPACE_PATH),
+      fetchWorkspace,
       saveWorkspace,
       storage: window.localStorage,
       onPageHidden,
+      onPageVisible,
     });
     return () => sync.stop();
   }, []);

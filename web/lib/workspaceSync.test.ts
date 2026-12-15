@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BEFORE_SYNC_KEY,
+  RETRY_MAX_MS,
   SAVE_DELAY_MS,
   startWorkspaceSync,
   SYNCED_VERSION_KEY,
   type ServerWorkspace,
   type Workspace,
+  type WorkspaceAnswer,
   type WorkspaceSync,
 } from "./workspaceSync";
 
@@ -64,16 +66,26 @@ function fakeStore(initial: Workspace) {
 function fakeServer(initial: ServerWorkspace = { workspace: null, version: 0, updatedAt: null }) {
   let stored = initial;
   const saves: { workspace: Workspace; keepalive: boolean }[] = [];
+  /** Every GET's answer: the Workspace downloaded, or "unchanged" when the page had its version. */
+  const gets: WorkspaceAnswer[] = [];
   let answerGet: () => void = () => {};
   return {
     saves,
+    gets,
     get stored() {
       return stored;
     },
-    fetchWorkspace: () =>
-      new Promise<ServerWorkspace>((resolve) => {
-        const answer = stored;
-        answerGet = () => resolve(answer);
+    /** A save from another browser. */
+    saveElsewhere(workspace: Workspace) {
+      stored = { workspace, version: stored.version + 1, updatedAt: new Date().toISOString() };
+    },
+    fetchWorkspace: (known: number | null) =>
+      new Promise<WorkspaceAnswer>((resolve) => {
+        const answer: WorkspaceAnswer = known !== null && known === stored.version ? "unchanged" : stored;
+        answerGet = () => {
+          gets.push(answer);
+          resolve(answer);
+        };
       }),
     /** The server's answer to the page's GET arrives. */
     answer: async () => {
@@ -95,34 +107,51 @@ const storage = {
 };
 
 let hide: () => void;
+let show: () => void;
 let sync: WorkspaceSync | undefined;
+const tabs: WorkspaceSync[] = [];
 
+/** Opens the workspace in a tab. Tabs at one address share localStorage (`storage`). `hide` and
+ * `show` act on the last tab opened; each tab's own are on what this returns. */
 function start(store: ReturnType<typeof fakeStore>, server: ReturnType<typeof fakeServer>) {
+  const page = { hide: () => {}, show: () => {} };
   sync = startWorkspaceSync({
     defaults: DEFAULTS,
     readLocal: store.readLocal,
     applyServerCopy: store.applyServerCopy,
     subscribe: store.subscribe,
-    fetchWorkspace: server.fetchWorkspace,
+    fetchWorkspace: (known) => server.fetchWorkspace(known),
     saveWorkspace: (ws, options) => server.saveWorkspace(ws, options),
     storage,
     onPageHidden: (cb) => {
-      hide = cb;
-      return () => {};
+      page.hide = cb;
+      return () => (page.hide = () => {});
+    },
+    onPageVisible: (cb) => {
+      page.show = cb;
+      return () => (page.show = () => {});
     },
   });
-  return sync;
+  tabs.push(sync);
+  hide = () => page.hide();
+  show = () => page.show();
+  return { ...sync, hide, show };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   memory.clear();
   hide = () => {};
+  show = () => {};
 });
 
-afterEach(() => {
+afterEach(async () => {
+  tabs.splice(0).forEach((tab) => tab.stop());
   sync?.stop();
   sync = undefined;
+  // Let the saves made on stopping answer before any console spy is taken away.
+  await vi.advanceTimersByTimeAsync(0);
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -312,7 +341,6 @@ describe("saving the Workspace", () => {
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     store.edit({ activeSymbol: "XOM" });
-    hide();
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     expect(server.saveWorkspace).toHaveBeenCalledTimes(1);
     answers[0]();
@@ -321,7 +349,29 @@ describe("saving the Workspace", () => {
     answers[1]();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.saves.map((s) => s.workspace.activeSymbol)).toEqual(["AMD", "XOM"]);
-    expect(server.saves[1].keepalive).toBe(true);
+    expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
+  });
+
+  it("sends an edit at once as the page closes, even while an earlier save is on its way", async () => {
+    // The page may unload before the earlier save answers, and with it anything waiting on it.
+    const { store, server } = await synced();
+    const realSave = server.saveWorkspace;
+    const answers: (() => void)[] = [];
+    server.saveWorkspace = vi.fn(
+      (ws: Workspace, o: { keepalive: boolean }) =>
+        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+    );
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    store.edit({ activeSymbol: "XOM" });
+    hide();
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true });
+    // When the page stays (only hidden), both answer and nothing is sent again.
+    answers.forEach((answer) => answer());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "XOM" }, version: 6 });
     expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
   });
 
@@ -331,16 +381,18 @@ describe("saving the Workspace", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const realFetch = server.fetchWorkspace;
     let failNext = true;
-    server.fetchWorkspace = () => (failNext ? ((failNext = false), Promise.reject(new Error("503"))) : realFetch());
+    server.fetchWorkspace = (known) =>
+      failNext ? ((failNext = false), Promise.reject(new Error("503"))) : realFetch(known);
     const s = startWorkspaceSync({
       defaults: DEFAULTS,
       readLocal: store.readLocal,
       applyServerCopy: store.applyServerCopy,
       subscribe: store.subscribe,
-      fetchWorkspace: () => server.fetchWorkspace(),
+      fetchWorkspace: (known) => server.fetchWorkspace(known),
       saveWorkspace: (ws, o) => server.saveWorkspace(ws, o),
       storage,
       onPageHidden: () => () => {},
+      onPageVisible: () => () => {},
     });
     sync = s;
     await vi.advanceTimersByTimeAsync(0);
@@ -366,6 +418,199 @@ describe("saving the Workspace", () => {
     hide();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.stored.workspace).toEqual(MINE);
+    warn.mockRestore();
+  });
+});
+
+describe("retrying a save that failed", () => {
+  /** A synced page whose saves fail while `down` is set, as with the API stopped. */
+  async function apiStopped() {
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null });
+    const tab = start(store, server);
+    await server.answer();
+    const api = { down: true, attempts: [] as number[] };
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = (ws, o) => {
+      api.attempts.push(Date.now());
+      return api.down ? Promise.reject(new Error("fetch failed")) : realSave(ws, o);
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    return { store, server, tab, api };
+  }
+  it("keeps the edit in the page and saves it with the next edit once the API is back", async () => {
+    const { store, server, api } = await apiStopped();
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(api.attempts).toHaveLength(1);
+    expect(store.state.activeSymbol).toBe("AMD");
+    expect(server.stored.version).toBe(4);
+
+    api.down = false;
+    store.edit({ watchlist: ["NVDA", "AMD"] });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD", watchlist: ["NVDA", "AMD"] }, version: 5 });
+  });
+
+  it("saves the edit the next time the tab is focused once the API is back", async () => {
+    const { store, server, tab, api } = await apiStopped();
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    api.down = false;
+    tab.show();
+    await server.answer();
+    expect(server.gets.at(-1)).toBe("unchanged");
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD" }, version: 5 });
+    expect(api.attempts).toHaveLength(2);
+  });
+
+  it("tries again on its own, a little later each time, until the API is back", async () => {
+    const { store, server, api } = await apiStopped();
+    const t0 = Date.now();
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 615_000);
+    const gaps = api.attempts.map((t, n) => t - (n === 0 ? t0 : api.attempts[n - 1]));
+    expect(gaps).toEqual([SAVE_DELAY_MS, 5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000]);
+
+    api.down = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD" }, version: 5 });
+    // Saved: nothing more is sent.
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(api.attempts).toHaveLength(9);
+  });
+
+  it("starts again from a short wait after a save gets through", async () => {
+    const { store, api } = await apiStopped();
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 5_000 + 10_000);
+    expect(api.attempts).toHaveLength(3);
+    api.down = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.attempts).toHaveLength(4);
+
+    api.down = true;
+    store.edit({ activeSymbol: "XOM" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    const failedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(api.attempts.slice(4)).toEqual([failedAt, failedAt + 5_000]);
+  });
+
+  it("keeps one retry waiting however many edits fail, so an outage isn't sent a storm", async () => {
+    const { store, api } = await apiStopped();
+    for (let n = 0; n < 30; n++) {
+      store.edit({ watchlist: [`S${n}`] });
+      await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS + 100);
+    }
+    // One save per edit, as when the API is up, and no retries piled up behind them: the
+    // failures in a row have pushed the next try out to the longest wait.
+    expect(api.attempts).toHaveLength(30);
+    const lastFailed = api.attempts[29];
+    await vi.advanceTimersByTimeAsync(lastFailed + RETRY_MAX_MS - 1 - Date.now());
+    expect(api.attempts).toHaveLength(30);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.attempts).toHaveLength(31);
+  });
+
+  it("stops retrying when the workspace closes", async () => {
+    const { store, tab, api } = await apiStopped();
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    tab.stop(); // still tries once more as it closes
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(api.attempts).toHaveLength(2);
+  });
+});
+
+describe("refreshing when the tab comes back into focus", () => {
+  /** Two tabs at one address, both showing the server's copy, sharing localStorage. */
+  async function twoTabs() {
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null });
+    const storeA = fakeStore(MINE);
+    const tabA = start(storeA, server);
+    await server.answer();
+    const storeB = fakeStore(MINE);
+    const tabB = start(storeB, server);
+    await server.answer();
+    return { server, storeA, tabA, storeB, tabB };
+  }
+
+  it("shows an edit saved in another tab when this one is focused", async () => {
+    const { server, storeA, storeB, tabB } = await twoTabs();
+    storeA.edit({ watchlist: ["NVDA", "AMD"] });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.stored.version).toBe(5);
+
+    tabB.show();
+    await server.answer();
+    expect(storeB.state).toEqual({ ...MINE, watchlist: ["NVDA", "AMD"] });
+    // Taking it is not an edit: nothing is saved back.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toHaveLength(1);
+  });
+
+  it("downloads nothing when focused while it already has the latest version", async () => {
+    const { server, storeB, tabB } = await twoTabs();
+    expect(server.gets).toHaveLength(2);
+    tabB.show();
+    await server.answer();
+    expect(server.gets.slice(2)).toEqual(["unchanged"]);
+    expect(storeB.state).toEqual(MINE);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+  });
+
+  it("downloads its whole copy on load, even with a version saved from an earlier visit", async () => {
+    // An edit whose save never landed survives a reload in localStorage, at the version it was
+    // made from, so only the server's copy can tell whether it is a change the server lacks.
+    memory.set(SYNCED_VERSION_KEY, "4");
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    expect(server.gets).toEqual([{ workspace: OTHER, version: 4, updatedAt: null }]);
+    expect(server.saves).toEqual([{ workspace: MINE, keepalive: false }]);
+  });
+
+  it("asks the server once when coming back to the tab fires both its show and focus events", async () => {
+    const { server, tabB } = await twoTabs();
+    const fetchWorkspace = vi.spyOn(server, "fetchWorkspace");
+    tabB.show();
+    tabB.show();
+    await server.answer();
+    expect(fetchWorkspace).toHaveBeenCalledTimes(1);
+    // Once that answer is in, the next return to the tab asks again.
+    tabB.show();
+    await server.answer();
+    expect(fetchWorkspace).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an unsaved edit on focus and saves it over a newer copy from elsewhere", async () => {
+    const { server, storeB, tabB } = await twoTabs();
+    server.saveElsewhere(OTHER);
+    storeB.edit({ activeSymbol: "AMD" });
+    tabB.show();
+    await server.answer();
+    expect(storeB.state).toEqual({ ...MINE, activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.saves).toEqual([{ workspace: { ...MINE, activeSymbol: "AMD" }, keepalive: false }]);
+    expect(server.stored.version).toBe(6);
+  });
+
+  it("saves on focus an edit whose save failed, when the server has nothing newer", async () => {
+    const { server, storeB, tabB } = await twoTabs();
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementation(realSave);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    storeB.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.stored.version).toBe(4);
+
+    tabB.show();
+    await server.answer();
+    expect(server.gets.at(-1)).toBe("unchanged");
+    expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD" }, version: 5 });
     warn.mockRestore();
   });
 });
