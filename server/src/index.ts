@@ -12,6 +12,8 @@ import { mountSettingsRoutes } from "./routes/settings.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountOwnerAccountRoutes } from "./routes/ownerAccount.js";
+import { mountWorkspaceRoutes } from "./routes/workspace.js";
+import { openWorkspaceStore } from "./workspace.js";
 import { openOwnerAccountStore } from "./ownerAccount.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
@@ -110,6 +112,11 @@ app.use(
   express.json({ limit: "40mb" }),
   aiRouter
 );
+
+// The Owner Account's Workspace (ADR-0017, #43): its widgets, layout, watchlist and active symbol,
+// kept here so every browser and address shows the same one. Mounted ahead of the blanket
+// express.json() below because it parses its own body with a 256 KB cap (routes/workspace.ts).
+mountWorkspaceRoutes(app, openWorkspaceStore(db));
 
 app.use(express.json());
 

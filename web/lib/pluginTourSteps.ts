@@ -8,7 +8,8 @@
 // one-time timestamps that only go from unset to set; this is a set of step ids that grows as
 // Plugins are switched on. And the dot is only a hint: a new browser showing it once more
 // costs nothing, while keeping it on the server would need a new kind of stored value and
-// endpoint. The workspace layout lives in localStorage for the same reason.
+// endpoint. It isn't part of the Workspace, which is kept on the server (ADR-0017, #43) because
+// losing a layout at a new address does cost something.
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";

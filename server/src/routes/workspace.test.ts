@@ -1,0 +1,153 @@
+import Database from "better-sqlite3";
+import express from "express";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openWorkspaceStore, type WorkspaceStore } from "../workspace.js";
+
+// The Workspace HTTP API (ADR-0017, #43), exercised over real HTTP with the real requireApiKey.
+// auth.ts resolves the API key at import time (and db.ts, which it imports, opens DATA_DIR), so
+// both are set before the routes are dynamically imported. The blanket express.json() the API
+// mounts after it is mounted here too, to show the Workspace's own body limit comes first.
+
+const API_KEY = "test-api-key";
+const ORIGINAL_ENV = { ...process.env };
+let tmpDir: string;
+let mountWorkspaceRoutes: (typeof import("./workspace.js"))["mountWorkspaceRoutes"];
+let sqlite: Database.Database;
+let store: WorkspaceStore;
+let app: express.Express;
+
+const workspace = {
+  activeSymbol: "NVDA",
+  widgets: [
+    { id: "w-chart", type: "chart", linked: true },
+    // A Plugin's widget whose Plugin is gone: kept, as the web app shows a placeholder for it.
+    { id: "w-gone-1", type: "removed-plugin-widget", linked: false, symbol: "MSFT" },
+  ],
+  layout: [
+    { i: "w-chart", x: 0, y: 0, w: 7, h: 12 },
+    { i: "w-gone-1", x: 7, y: 0, w: 5, h: 6 },
+  ],
+  watchlist: ["NVDA", "SPY"],
+};
+
+beforeAll(async () => {
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-workspace-test-"));
+  process.env.DATA_DIR = tmpDir;
+  process.env.API_KEY = API_KEY;
+  ({ mountWorkspaceRoutes } = await import("./workspace.js"));
+});
+
+afterAll(() => {
+  rmSync(tmpDir, { recursive: true, force: true });
+  process.env = { ...ORIGINAL_ENV };
+});
+
+beforeEach(() => {
+  sqlite = new Database(":memory:");
+  store = openWorkspaceStore(sqlite);
+  app = express();
+  mountWorkspaceRoutes(app, store);
+  app.use(express.json());
+});
+
+afterEach(() => sqlite.close());
+
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = { "x-api-key": API_KEY }
+) {
+  const server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
+      method,
+      headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : undefined };
+  } finally {
+    server.close();
+  }
+}
+
+describe("who can read and save the Workspace", () => {
+  it("answers 401 without the API key, and saves nothing", async () => {
+    expect((await call("GET", "/api/workspace", undefined, {})).status).toBe(401);
+    expect((await call("PUT", "/api/workspace", { workspace }, {})).status).toBe(401);
+    expect(store.get().workspace).toBeNull();
+  });
+});
+
+describe("GET /api/workspace", () => {
+  it("answers no Workspace at version 0 before any browser saved one", async () => {
+    const res = await call("GET", "/api/workspace");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null });
+  });
+
+  it("answers the saved Workspace with its version", async () => {
+    await call("PUT", "/api/workspace", { workspace });
+    const res = await call("GET", "/api/workspace");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String) });
+  });
+});
+
+describe("PUT /api/workspace", () => {
+  it("stores the Workspace and bumps its version on every save", async () => {
+    const first = await call("PUT", "/api/workspace", { workspace });
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ workspace, version: 1 });
+
+    const next = { ...workspace, watchlist: ["TSLA"] };
+    const second = await call("PUT", "/api/workspace", { workspace: next });
+    expect(second.body).toMatchObject({ workspace: next, version: 2 });
+    expect((await call("GET", "/api/workspace")).body).toMatchObject({ workspace: next, version: 2 });
+  });
+
+  it.each([
+    ["no workspace at all", {}],
+    ["a workspace that isn't an object", { workspace: [] }],
+    ["no activeSymbol", { workspace: { ...workspace, activeSymbol: undefined } }],
+    ["widgets that aren't an array", { workspace: { ...workspace, widgets: {} } }],
+    ["a layout item that isn't an object", { workspace: { ...workspace, layout: [1] } }],
+    ["a watchlist entry that isn't a symbol", { workspace: { ...workspace, watchlist: [{}] } }],
+  ])("refuses %s with 400, and keeps the stored Workspace", async (_, body) => {
+    await call("PUT", "/api/workspace", { workspace });
+    const res = await call("PUT", "/api/workspace", body);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual(expect.any(String));
+    expect(store.get()).toMatchObject({ workspace, version: 1 });
+  });
+
+  it("refuses a body that isn't JSON with 400", async () => {
+    const res = await call("PUT", "/api/workspace", "{not json");
+    expect(res.status).toBe(400);
+    expect(store.get().workspace).toBeNull();
+  });
+
+  it("takes a Workspace larger than the API's usual 100 KB body", async () => {
+    const big = { ...workspace, watchlist: Array.from({ length: 20_000 }, (_, n) => `S${n}`) };
+    expect(JSON.stringify({ workspace: big }).length).toBeGreaterThan(150 * 1024);
+    const res = await call("PUT", "/api/workspace", { workspace: big });
+    expect(res.status).toBe(200);
+    expect(store.get().workspace?.watchlist).toHaveLength(20_000);
+  });
+
+  it("refuses a Workspace over the 256 KB cap with 413, and keeps the stored one", async () => {
+    await call("PUT", "/api/workspace", { workspace });
+    const huge = { ...workspace, watchlist: Array.from({ length: 40_000 }, (_, n) => `SYMBOL${n}`) };
+    expect(JSON.stringify({ workspace: huge }).length).toBeGreaterThan(256 * 1024);
+    const res = await call("PUT", "/api/workspace", { workspace: huge });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toEqual(expect.any(String));
+    expect(store.get()).toMatchObject({ workspace, version: 1 });
+  });
+});

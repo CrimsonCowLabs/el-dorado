@@ -5,6 +5,7 @@ import { persist } from "zustand/middleware";
 import { renamedLocalStorage } from "../lib/renamedStorage";
 import { normalizeSymbol } from "../lib/symbol";
 import { getWidget } from "../lib/widgetRegistry";
+import { workspaceOf, type Workspace } from "../lib/workspaceSync";
 
 // Any type id the widget registry knows, built-in or (from eodgooch/OpenTerminal#145) a plugin's. It's an open
 // string rather than a union because the registry, not this file, decides which exist, and
@@ -61,6 +62,14 @@ const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "w-macro", x: 7, y: 12, w: 5, h: 7 },
 ];
 
+/** The Workspace a browser with nothing saved shows (ADR-0017: it never seeds the server's). */
+export const DEFAULT_WORKSPACE: Workspace = {
+  activeSymbol: "AAPL",
+  widgets: DEFAULT_WIDGETS,
+  layout: DEFAULT_LAYOUT,
+  watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY"],
+};
+
 // Only reached for a type nothing registered, which the add-widget menu can't offer; it
 // keeps addWidget total rather than writing a layout item with no size.
 const FALLBACK_SIZE = { w: 6, h: 8 };
@@ -68,10 +77,7 @@ const FALLBACK_SIZE = { w: 6, h: 8 };
 export const useTerminal = create<TerminalState>()(
   persist(
     (set) => ({
-      activeSymbol: "AAPL",
-      widgets: DEFAULT_WIDGETS,
-      layout: DEFAULT_LAYOUT,
-      watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY"],
+      ...DEFAULT_WORKSPACE,
       commandOpen: false,
       settingsOpen: false,
       tourOpen: false,
@@ -119,10 +125,24 @@ export const useTerminal = create<TerminalState>()(
       removeFromWatchlist: (s) => set((st) => ({ watchlist: st.watchlist.filter((x) => x !== s) })),
       resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT }),
     }),
+    // The local copy of the Workspace (ADR-0017, #43): a cache of the server's, shown at once on
+    // load and kept in step with it by lib/workspaceSync.ts. Only the Workspace is kept, never
+    // whether the Command Palette, Settings or the Tour is open, and a copy saved before #43
+    // (which kept commandOpen) restores only its Workspace.
     {
       name: "eldorado-workspace",
       storage: renamedLocalStorage("openterminal-workspace"),
-      partialize: ({ settingsOpen, tourOpen, ...persisted }) => persisted,
+      partialize: (state): Workspace => workspaceOf(state),
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<Workspace>;
+        return {
+          ...current,
+          activeSymbol: saved.activeSymbol ?? current.activeSymbol,
+          widgets: saved.widgets ?? current.widgets,
+          layout: saved.layout ?? current.layout,
+          watchlist: saved.watchlist ?? current.watchlist,
+        };
+      },
     }
   )
 );

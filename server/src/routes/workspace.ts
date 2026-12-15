@@ -1,0 +1,56 @@
+// The Workspace HTTP API (ADR-0017, #43): the Owner Account's one Workspace, behind the
+// X-Api-Key check like every other non-public route (the web app's /api proxy adds the key only
+// for a signed-in Web Session).
+//
+//   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt }
+//   PUT /api/workspace  { workspace }   -> the same body, after storing it
+//
+// A PUT replaces the Workspace and bumps its version; the latest save wins. One that isn't the
+// basic shape answers 400 and one over WORKSPACE_MAX_BYTES 413, and neither changes what is
+// stored.
+import express, { Router, type ErrorRequestHandler, type Express } from "express";
+import { requireApiKey } from "../auth.js";
+import { rateLimit } from "../rateLimit.js";
+import { WORKSPACE_MAX_BYTES, workspaceProblem, type Workspace, type WorkspaceStore } from "../workspace.js";
+
+function workspaceRouter(store: WorkspaceStore) {
+  const router = Router();
+
+  router.get("/", (_req, res) => {
+    res.json(store.get());
+  });
+
+  router.put("/", (req, res) => {
+    const workspace: unknown = req.body?.workspace;
+    const problem = workspaceProblem(workspace);
+    if (problem) return res.status(400).json({ error: problem });
+    res.json(store.put(workspace as Workspace));
+  });
+
+  return router;
+}
+
+/** A body that is too large or isn't JSON, as JSON rather than Express's HTML error page. */
+const bodyProblem: ErrorRequestHandler = (err, _req, res, next) => {
+  if (err?.type === "entity.too.large") {
+    return res.status(413).json({ error: `A Workspace is at most ${WORKSPACE_MAX_BYTES / 1024} KB.` });
+  }
+  if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "The body isn't JSON." });
+  next(err);
+};
+
+/** Mounts the Workspace API at /api/workspace behind the X-Api-Key check. It parses its own
+ * body, up to WORKSPACE_MAX_BYTES, so it must be mounted ahead of the API's blanket
+ * express.json(), whose 100 KB default would otherwise refuse a large Workspace first. That also
+ * puts it ahead of the API's per-IP /api limit, so it has one of its own, the same size; the web
+ * app saves at most about once a second. */
+export function mountWorkspaceRoutes(app: Express, store: WorkspaceStore): void {
+  app.use(
+    "/api/workspace",
+    requireApiKey,
+    rateLimit({ windowMs: 60_000, max: 240 }),
+    express.json({ limit: WORKSPACE_MAX_BYTES }),
+    workspaceRouter(store),
+    bodyProblem
+  );
+}

@@ -27,7 +27,8 @@ const savedState = {
     widgets: savedWidgets,
     layout: savedWidgets.map((w, n) => ({ i: w.id, x: 0, y: n * 4, w: 4, h: 4 })),
     watchlist: ["AAPL", "NVDA"],
-    commandOpen: false,
+    // Saved before #43, when an open Command Palette was persisted too.
+    commandOpen: true,
   },
   version: 0,
 };
@@ -63,5 +64,16 @@ describe("persisted workspace from before the widget registry", () => {
     expect(st.widgets).toEqual(JSON.parse(JSON.stringify(savedWidgets)));
     expect(st.layout).toEqual(savedState.state.layout);
     expect(st.activeSymbol).toBe("NVDA");
+  });
+});
+
+describe("what the local copy of the Workspace keeps (ADR-0017, #43)", () => {
+  it("neither restores nor saves whether the Command Palette is open", async () => {
+    const { useTerminal } = await import("../store/terminal");
+    await useTerminal.persist.rehydrate();
+    expect(useTerminal.getState().commandOpen).toBe(false);
+    useTerminal.getState().setCommandOpen(true);
+    const saved = JSON.parse(memory.get("eldorado-workspace")!).state;
+    expect(Object.keys(saved).sort()).toEqual(["activeSymbol", "layout", "watchlist", "widgets"]);
   });
 });

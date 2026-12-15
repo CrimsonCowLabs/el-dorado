@@ -398,6 +398,8 @@ To check which commit is running:
 - The web UI shows its own short SHA at the right end of the top bar; hover it for both build times. If the web and API images were built from different commits, it turns red and shows both SHAs.
 - Compare the SHA with `git rev-parse HEAD`. If they differ, rebuild.
 
+**Your workspace now lives on the server.** Your widgets, layout, watchlist and active symbol are kept in `DATA_DIR/terminal.db`, so every browser and every address (localhost, a Tailscale IP, a MagicDNS name) shows the same workspace after you sign in ([ADR-0017](docs/adr/0017-the-workspace-is-kept-on-the-server-and-localstorage-only-caches-it.md)). Before this, each address kept its own copy in the browser. After upgrading, **open El Dorado first at the address that has your real layout**: the first browser with a saved workspace seeds the server's copy, and every other browser then takes that one. A browser that only ever had the default layout never seeds it. If a browser's own layout is replaced, it is kept once in that browser; run `localStorage.getItem("eldorado-workspace-before-sync")` in its console to see it.
+
 The build reads the SHA from `.git`. If that isn't available (a git worktree, whose `.git` is a pointer outside the build context, or a source tarball), pass it in: `GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build`. Without either, and in a plain `npm run dev`, the SHA is `dev`.
 
 <br/>
