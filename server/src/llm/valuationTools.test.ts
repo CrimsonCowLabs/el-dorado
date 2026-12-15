@@ -64,7 +64,8 @@ describe("runGetValuationHistoryTool", () => {
     if (!result.ok) throw new Error(result.error);
     expect(result).toMatchObject({ range: "YTD", from: "2026-01-01", to: "2026-12-14" });
     // Main alone until the Roth's first day: 1000, then 1100 + 2000, 2100 is Main-less (Main has none
-    // on Dec 2, inside its span) so it is left out, then 1200 + 2500.
+    // on Dec 2, inside its span) so it is left out, then 1200 + 2500. The balance's change counts the
+    // Roth's whole value, so the Roth is marked as having started in the range.
     expect(result.total).toEqual({
       start: 1000,
       end: 3700,
@@ -84,6 +85,7 @@ describe("runGetValuationHistoryTool", () => {
         name: "Main",
         accountType: "taxable",
         linked: false,
+        startedInRange: false,
         start: 1000,
         end: 1200,
         change: 200,
@@ -101,6 +103,7 @@ describe("runGetValuationHistoryTool", () => {
         name: "My Roth",
         accountType: "roth_ira",
         linked: false,
+        startedInRange: true,
         start: 2000,
         end: 2500,
         change: 500,
@@ -146,7 +149,7 @@ describe("runGetValuationHistoryTool", () => {
   it("thins a long series to evenly spaced days, always keeping the first and last", () => {
     const series = Array.from({ length: 1000 }, (_, i) => ({ date: `d${i}`, value: i, backfilled: false }));
     const thinned = tools.summarizeSeries(series).points;
-    expect(thinned).toHaveLength(tools.MAX_POINTS);
+    expect(thinned).toHaveLength(tools.MAX_POINTS_PER_SERIES);
     expect(thinned[0]).toEqual({ date: "d0", value: 0 });
     expect(thinned.at(-1)).toEqual({ date: "d999", value: 999 });
   });

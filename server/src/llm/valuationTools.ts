@@ -14,7 +14,7 @@ import type { ToolDef } from "./types.js";
  * every later tool round, so years of daily points across several Portfolios are thinned to
  * evenly spaced days; the start, end and change are always worked out from the whole series.
  */
-export const MAX_POINTS = 60;
+export const MAX_POINTS_PER_SERIES = 60;
 
 const DEFAULT_RANGE: ValuationRange = "YTD";
 
@@ -25,10 +25,12 @@ export const GET_VALUATION_HISTORY_TOOL: ToolDef = {
     "(taxable, retirement, other) and of their whole balance, from the Daily Valuation stored at each trading " +
     "day's close. For each series it gives the first and last value in the range, the change in dollars and " +
     "percent, and up to " +
-    `${MAX_POINTS} evenly spaced days. Use it for questions like 'how did my Roth do this year?'. Today's value ` +
+    `${MAX_POINTS_PER_SERIES} evenly spaced days. Use it for questions like 'how did my Roth do this year?'. Today's value ` +
     "isn't in it until the close; current values are in the portfolios context. A point marked approximate was " +
     "recomputed after the fact (its cash is the current Cash Balance, and an option may be left out), so say so " +
-    "when it matters. Read-only: it changes nothing.",
+    "when it matters. A change is not investment performance: it counts cash put in or taken out, and the " +
+    "balance's or a group's change counts the whole value of a Portfolio that started in the range " +
+    "(startedInRange). Read-only: it changes nothing.",
   parameters: {
     type: "object",
     properties: {
@@ -55,7 +57,7 @@ export interface SeriesSummary {
   days: number;
   /** How many of them are approximate. */
   approximateDays: number;
-  /** The days, thinned to at most MAX_POINTS. */
+  /** The days, thinned to at most MAX_POINTS_PER_SERIES. */
   points: SeriesPoint[];
 }
 
@@ -69,7 +71,11 @@ export type GetValuationHistoryResult =
       to: string;
       total: SeriesSummary;
       groups: Array<{ id: AccountTypeGroupId } & SeriesSummary>;
-      portfolios: Array<{ id: number; name: string; accountType: string; linked: boolean } & SeriesSummary>;
+      /**
+       * Each Portfolio; `startedInRange` when its first day in the range comes after the balance's,
+       * so the balance's and its group's change count its whole value.
+       */
+      portfolios: Array<{ id: number; name: string; accountType: string; linked: boolean; startedInRange: boolean } & SeriesSummary>;
     }
   | { ok: false; error: string };
 
@@ -93,7 +99,7 @@ export function summarizeSeries(series: readonly HistoryPoint[]): SeriesSummary 
     changePct: first && change !== null && first.value !== 0 ? cents((change / Math.abs(first.value)) * 100) : null,
     days: series.length,
     approximateDays: series.filter((p) => p.backfilled).length,
-    points: thin(series, MAX_POINTS).map((p) => ({ date: p.date, value: cents(p.value), ...(p.backfilled ? { approximate: true as const } : {}) })),
+    points: thin(series, MAX_POINTS_PER_SERIES).map((p) => ({ date: p.date, value: cents(p.value), ...(p.backfilled ? { approximate: true as const } : {}) })),
   };
 }
 
@@ -112,6 +118,7 @@ export async function runGetValuationHistoryTool(args: Record<string, unknown>):
   const points = openDailyValuationStore(db).list({ portfolioIds: portfolios.map((p) => p.id) });
   const today = etClock(new Date()).date;
   const history = valuationHistory(points, portfolios, range, today);
+  const firstDay = history.total[0]?.date;
   return {
     ok: true,
     range,
@@ -119,12 +126,16 @@ export async function runGetValuationHistoryTool(args: Record<string, unknown>):
     to: today,
     total: summarizeSeries(history.total),
     groups: history.groups.map((g) => ({ id: g.id, ...summarizeSeries(g.points) })),
-    portfolios: portfolios.map((p, i) => ({
-      id: p.id,
-      name: p.name,
-      accountType: p.accountType,
-      linked: isLinkedPortfolio(p.id),
-      ...summarizeSeries(history.portfolios[i].points),
-    })),
+    portfolios: portfolios.map((p) => {
+      const series = history.portfolios.find((s) => s.id === p.id)?.points ?? [];
+      return {
+        id: p.id,
+        name: p.name,
+        accountType: p.accountType,
+        linked: isLinkedPortfolio(p.id),
+        startedInRange: series.length > 0 && firstDay !== undefined && series[0].date > firstDay,
+        ...summarizeSeries(series),
+      };
+    }),
   };
 }
