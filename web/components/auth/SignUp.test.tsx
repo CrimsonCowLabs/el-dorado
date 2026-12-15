@@ -27,4 +27,11 @@ describe("SignUpView", () => {
     expect(html).toContain("SIGN UP");
     expect(html).not.toContain('type="password"');
   });
+
+  it("asks anyone to create an account while Sign-up is Open (#71), with no invite", () => {
+    const html = renderToStaticMarkup(<SignUpView page={{ kind: "form" }} />);
+    expect(html).toContain("Create an account on El Dorado");
+    expect(html).not.toContain("invited");
+    expect(html.match(/type="password"/g)).toHaveLength(2);
+  });
 });

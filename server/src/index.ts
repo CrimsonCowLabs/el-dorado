@@ -164,7 +164,9 @@ mountAuthRoutes(app, {
   passkeys: openPasskeys(db, { relyingParty: relyingPartyFor(webOrigin()) }),
 });
 // Signing up (ADR-0021): with Sign-up mode Invite (#70), whoever opens an Admin's invite link
-// chooses a username and password and becomes a User. Beside the auth API, for the same reasons.
+// chooses a username and password and becomes a User; with Open (#71), anyone at the sign-in page
+// does, 5 an hour per client address (one address for everyone unless TRUST_PROXY=1, above) up to
+// the Admin's maximum number of Users. Beside the auth API, for the same reasons.
 const inviteStore = openInviteStore(db);
 mountSignUpRoutes(app, {
   store: userStore,

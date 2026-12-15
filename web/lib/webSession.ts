@@ -93,10 +93,22 @@ export function signIn(username: unknown, password: unknown): Promise<SessionRes
   return postCredentials("/sessions", username, password);
 }
 
-/** Signs up as Sign-up mode allows (ADR-0021): with Invite (#70), using an Admin's invite link.
- * Makes a User with the username and password they chose, and opens a Web Session. */
-export async function signUp({ username, password, invite }: { username: unknown; password: unknown; invite: unknown }): Promise<SessionResult> {
-  const answer = await callAuthApi("POST", "/sign-up", { body: { username, password, invite } });
+/** Signs up as Sign-up mode allows (ADR-0021): with Invite (#70), using an Admin's invite link, or
+ * with Open (#71), with none. Makes a User with the username and password they chose, and opens a
+ * Web Session. `forwardedFor` is the browser request's X-Forwarded-For, relayed as the /api proxy
+ * relays it: Open sign-up's limit per client address reads it, but only under TRUST_PROXY. */
+export async function signUp({
+  username,
+  password,
+  invite,
+  forwardedFor,
+}: {
+  username: unknown;
+  password: unknown;
+  invite: unknown;
+  forwardedFor?: string | null;
+}): Promise<SessionResult> {
+  const answer = await callAuthApi("POST", "/sign-up", { body: { username, password, invite }, forwardedFor });
   return answer instanceof Response ? sessionResult(answer) : answer;
 }
 
@@ -135,11 +147,12 @@ export function passkeyPath(id: string): string {
 async function callAuthApi(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
-  { body, sessionId }: { body?: unknown; sessionId?: string }
+  { body, sessionId, forwardedFor }: { body?: unknown; sessionId?: string; forwardedFor?: string | null }
 ): Promise<Response | { ok: false; status: number; error: string }> {
   const extra: Record<string, string> = {};
   if (body !== undefined) extra["content-type"] = "application/json";
   if (sessionId) extra[SESSION_HEADER] = sessionId;
+  if (forwardedFor) extra["x-forwarded-for"] = forwardedFor;
   try {
     return await fetch(authApiUrl(path), {
       method,

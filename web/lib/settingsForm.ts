@@ -177,8 +177,9 @@ export const ADVANCED_FIELDS = ["SHARED_AI", "BARGO_API_KEY"];
  * but is personal (ADR-0021), so it isn't in Settings › Advanced, which holds the server's. */
 export const BROKERS_FIELDS = ["TRADING_ENABLED"];
 
-/** Settings › Users' (#67): Sign-up mode, which that page shows rather than Settings › Advanced. */
-export const USERS_FIELDS = ["SIGN_UP_MODE"];
+/** Settings › Users' (#67): Sign-up mode and the maximum number of Users (#71), which that page
+ * shows rather than Settings › Advanced. */
+export const USERS_FIELDS = ["SIGN_UP_MODE", "MAX_USERS"];
 
 /** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go
  * last), less Settings › AI's, Settings › Brokers' and Settings › Users' own. */

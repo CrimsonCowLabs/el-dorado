@@ -211,6 +211,36 @@ describe("/auth/sign-up (#70)", () => {
   });
 });
 
+describe("/auth/sign-up with Sign-up mode Open (#71)", () => {
+  it("signs up with no invite, relaying the browser's X-Forwarded-For for the per-address limit", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/auth/sign-up": { status: 201, body: { session: { id: "open-session", expiresAt: EXPIRES } } },
+    });
+
+    const res = await signUp(
+      post("http://localhost:3000/auth/sign-up", { username: "cy", password: "cy's password" }, { "x-forwarded-for": "203.0.113.7" })
+    );
+
+    expect(res.status).toBe(201);
+    expect(res.headers.get("set-cookie")).toContain(`${SESSION_COOKIE}=open-session`);
+    const sent = fetchMock.mock.calls[0][1];
+    expect(new Headers(sent?.headers).get("x-forwarded-for")).toBe("203.0.113.7");
+    expect(JSON.parse(String(sent?.body))).toEqual({ username: "cy", password: "cy's password", invite: null });
+  });
+
+  it("relays the per-address limit with its Retry-After", async () => {
+    const fetchMock = apiAnswering({
+      "POST /api/auth/sign-up": { status: 429, body: { error: "Try again later." }, headers: { "retry-after": "1800" } },
+    });
+
+    const res = await signUp(post("http://localhost:3000/auth/sign-up", { username: "cy", password: "cy's password" }));
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("1800");
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has("x-forwarded-for")).toBe(false);
+  });
+});
+
 describe("POST /auth/sign-out", () => {
   it("ends the session on the API server, clears the cookie and goes to sign-in", async () => {
     const fetchMock = apiAnswering({ "DELETE /api/auth/sessions/current": { status: 204 } });

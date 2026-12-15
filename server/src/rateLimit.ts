@@ -43,3 +43,29 @@ export function rateLimit({ windowMs, max }: { windowMs: number; max: number }) 
 
   return middleware;
 }
+
+/** A fixed-window count per key, for a route that limits only some of its calls, such as Open
+ * sign-up's 5 accounts an hour per client address (#71). */
+export interface WindowLimit {
+  /** Counts one call for `key`: null when it is allowed, else the seconds until it would be. */
+  take(key: string): number | null;
+}
+
+export function windowLimit({ windowMs, max, now = Date.now }: { windowMs: number; max: number; now?: () => number }): WindowLimit {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return {
+    take(key) {
+      const at = now();
+      // Swept as it goes, so a key seen once (a forged address under TRUST_PROXY=1) doesn't stay.
+      for (const [k, entry] of hits) if (at >= entry.resetAt) hits.delete(k);
+      const entry = hits.get(key);
+      if (!entry) {
+        hits.set(key, { count: 1, resetAt: at + windowMs });
+        return null;
+      }
+      if (entry.count >= max) return Math.max(1, Math.ceil((entry.resetAt - at) / 1000));
+      entry.count += 1;
+      return null;
+    },
+  };
+}

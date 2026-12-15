@@ -67,9 +67,12 @@ export const SETTINGS = {
   // through tradingEnabled() in orders.ts. The env var, when set, is every User's.
   TRADING_ENABLED: { tier: "advanced", default: "true", perUser: true },
   // Sign-up mode (ADR-0021, #67): who can get an account. "closed", where an Admin adds every User
-  // from Settings › Users, or "invite" (#70), where an Admin's invite links let people sign up too;
-  // Open comes later (#71). Read through signUpMode().
+  // from Settings › Users, "invite" (#70), where an Admin's invite links let people sign up too, or
+  // "open" (#71), where anyone at the sign-in page can. Read through signUpMode().
   SIGN_UP_MODE: { tier: "advanced", default: "closed" },
+  // The most Users Open sign-up (#71) makes room for, counting every User; unset, no maximum. An
+  // Admin can still add Users beyond it. Read through maxUsers().
+  MAX_USERS: { tier: "advanced" },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type SettingName = keyof typeof SETTINGS;
@@ -261,14 +264,21 @@ export function getSetting<N extends SettingName>(name: N, userId?: number): Set
   return resolveSetting(name, userId).value as SettingValue<N>;
 }
 
-/** The Sign-up modes this server offers (ADR-0021): Closed (#67) and Invite (#70). */
-export const SIGN_UP_MODES = ["closed", "invite"] as const;
+/** The Sign-up modes this server offers (ADR-0021): Closed (#67), Invite (#70) and Open (#71). */
+export const SIGN_UP_MODES = ["closed", "invite", "open"] as const;
 export type SignUpMode = (typeof SIGN_UP_MODES)[number];
 
 /** Who can get an account (ADR-0021). A value this server doesn't offer, as from env, is Closed. */
 export function signUpMode(): SignUpMode {
   const value = getSetting("SIGN_UP_MODE");
   return (SIGN_UP_MODES as readonly string[]).includes(value) ? (value as SignUpMode) : "closed";
+}
+
+/** The most Users Open sign-up makes room for (#71), or null for no maximum. A value that isn't a
+ * whole number above 0, as from env, is no maximum. */
+export function maxUsers(): number | null {
+  const value = getSetting("MAX_USERS");
+  return value !== undefined && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null;
 }
 
 /** Whether Shared AI is on (ADR-0021, #69): a User without an LLM Provider of their own may use

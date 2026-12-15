@@ -109,6 +109,7 @@ describe("GET /api/settings", () => {
         "GROQ_API_KEY",
         "LLM_MODEL",
         "LLM_PROVIDER",
+        "MAX_USERS",
         "OLLAMA_API_KEY",
         "OLLAMA_BASE_URL",
         "ANTHROPIC_BASE_URL",
@@ -130,10 +131,19 @@ describe("GET /api/settings", () => {
     expect((await call("PUT", { TRADING_ENABLED: "maybe" })).status).toBe(400);
   });
 
-  it("reports Sign-up mode, Closed by default, and takes no other mode yet (#67)", async () => {
+  it("reports Sign-up mode, Closed by default, and takes only Closed, Invite and Open (#67, #70, #71)", async () => {
     expect(byName((await call("GET")).body).SIGN_UP_MODE).toMatchObject({ tier: "advanced", source: "default", value: "closed" });
-    expect((await call("PUT", { SIGN_UP_MODE: "open" })).status).toBe(400);
+    expect((await call("PUT", { SIGN_UP_MODE: "anyone" })).status).toBe(400);
+    expect((await call("PUT", { SIGN_UP_MODE: "open" })).status).toBe(200);
     expect((await call("PUT", { SIGN_UP_MODE: "closed" })).status).toBe(200);
+  });
+
+  it("takes a maximum number of Users that is a whole number above 0, or none (#71)", async () => {
+    expect(byName((await call("GET")).body).MAX_USERS).toMatchObject({ tier: "advanced", source: "default", value: null });
+    for (const bad of ["0", "-1", "2.5", "many"]) expect((await call("PUT", { MAX_USERS: bad })).status).toBe(400);
+    expect((await call("PUT", { MAX_USERS: "50" })).status).toBe(200);
+    expect(byName((await call("GET")).body).MAX_USERS).toMatchObject({ source: "stored", value: "50" });
+    expect((await call("PUT", { MAX_USERS: null })).status).toBe(200);
   });
 
   it("reports each Advanced Setting's tier, and one set by environment as not editable", async () => {

@@ -5,6 +5,7 @@ import {
   inviteStatusText,
   isSignedInUser,
   newUserProblem,
+  parseMaxUsers,
   signUpModeText,
   userStatus,
   type Invite,
@@ -43,6 +44,7 @@ describe("users", () => {
   it("says what Sign-up Closed and Invite mean", () => {
     expect(signUpModeText("closed")).toMatch(/^Closed: only an Admin adds Users/);
     expect(signUpModeText("invite")).toMatch(/^Invite: .*once within 7 days/);
+    expect(signUpModeText("open")).toMatch(/^Open: anyone .*5 tries an hour/);
   });
 
   // #70
@@ -63,5 +65,11 @@ describe("users", () => {
     expect(inviteStatusText({ ...invite, status: "expired" })).toBe("Expired 2026-12-21");
     expect(inviteStatusText({ ...invite, status: "used", usedBy: "Bea" })).toBe("Used by Bea");
     expect(inviteStatusText({ ...invite, status: "used" })).toBe("Used");
+  });
+
+  it("reads the maximum number of Users an Admin typed (#71)", () => {
+    expect(parseMaxUsers(" 25 ")).toEqual({ max: 25 });
+    expect(parseMaxUsers("")).toEqual({ max: null });
+    for (const bad of ["0", "-3", "2.5", "ten", "1234567890"]) expect(parseMaxUsers(bad)).toHaveProperty("problem");
   });
 });

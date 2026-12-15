@@ -2,7 +2,7 @@
 // this is the only way a second User gets an account; with Invite (#70) an Admin's invite links,
 // made at /api/users/invites (invites.ts), let people sign up too (signUp.ts).
 //
-//   GET    /api/users                  -> { users: [UserAccount], signUpMode }
+//   GET    /api/users                  -> { users: [UserAccount], signUpMode, maxUsers: { value, editable } }
 //   POST   /api/users  { username, password, role? }   -> 201 { user } | 400 | 409
 //   PATCH  /api/users/:id  { role } | { disabled }      -> { user } | 400 | 404 | 409
 //   POST   /api/users/:id/password  { password }       -> 204 | 400 | 404
@@ -18,7 +18,7 @@
 // Token can't reset that Admin's own password (#68).
 import { Router, type Express } from "express";
 import { currentUser, isApiTokenCall, requireAdmin, requireApiKey, WEB_SESSION_ONLY_ERROR } from "../auth.js";
-import { signUpMode } from "../config.js";
+import { maxUsers, resolveSetting, signUpMode } from "../config.js";
 import {
   AdminRequiredError,
   NoSuchUserError,
@@ -53,7 +53,12 @@ function usersRouter({ store, startUsersData, deleteUsersRows, afterUserDeleted 
   const NOT_FOUND = { error: "There is no such User." };
 
   router.get("/", (_req, res) => {
-    res.json({ users: store.list(), signUpMode: signUpMode() });
+    // The maximum number of Users is editable here unless an env var sets it (#71).
+    res.json({
+      users: store.list(),
+      signUpMode: signUpMode(),
+      maxUsers: { value: maxUsers(), editable: resolveSetting("MAX_USERS").source !== "env" },
+    });
   });
 
   router.post("/", async (req, res, next) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inviteFrom, signUpPage } from "./signUp";
+import { inviteFrom, offersSignUp, signUpPage } from "./signUp";
 
 // The sign-up page (#70): the form for an invite that can be used, and otherwise why not.
 
@@ -33,5 +33,28 @@ describe("inviteFrom", () => {
     expect(inviteFrom("?invite=a%2Bb")).toBe("a+b");
     expect(inviteFrom("?invite=")).toBeUndefined();
     expect(inviteFrom("")).toBeUndefined();
+  });
+});
+
+// Sign-up mode Open (#71): the form with no invite, unless the server has its maximum number of Users.
+describe("Open sign-up", () => {
+  it("shows the form with no invite, ignoring one in the link", () => {
+    expect(signUpPage(undefined, { signUpMode: "open", full: false })).toEqual({ kind: "form" });
+    expect(signUpPage("tok", { signUpMode: "open", invite: "unknown", full: false })).toEqual({ kind: "form" });
+  });
+
+  it("says so once the maximum number of Users is reached", () => {
+    expect(signUpPage(undefined, { signUpMode: "open", full: true })).toMatchObject({
+      kind: "refused",
+      message: expect.stringMatching(/as many Users as its Admins allow/),
+    });
+  });
+
+  it("offers Create account on the sign-in page only while Open with room", () => {
+    expect(offersSignUp({ signUpMode: "open", full: false })).toBe(true);
+    expect(offersSignUp({ signUpMode: "open", full: true })).toBe(false);
+    expect(offersSignUp({ signUpMode: "invite" })).toBe(false);
+    expect(offersSignUp({ signUpMode: "closed" })).toBe(false);
+    expect(offersSignUp(null)).toBe(false);
   });
 });

@@ -28,6 +28,24 @@ describe("SignInView", () => {
     expect(html).not.toMatch(/passkey instead|Sign in with passkey/);
   });
 
+  // #71: Create account appears only while Sign-up mode is Open, with room for another User.
+  it("offers Create account, beside the passkey or the password form, only when sign-up is open", () => {
+    const views = [
+      { usable: true, usePassword: false },
+      { usable: true, usePassword: true },
+      { usable: false, usePassword: false },
+    ] as const;
+    for (const { usable, usePassword } of views) {
+      const choice = usable ? { usable: true as const } : { usable: false as const, reason: "No passkey yet." };
+      const open = renderToStaticMarkup(<SignInView choice={choice} usePassword={usePassword} canSignUp />);
+      expect(open).toContain("Create account");
+      expect(open).toContain('href="/sign-up"');
+      const shut = renderToStaticMarkup(<SignInView choice={choice} usePassword={usePassword} />);
+      expect(shut).not.toContain("Create account");
+      expect(shut).not.toContain('href="/sign-up"');
+    }
+  });
+
   // ADR-0018 (#53): the sign-in page doubles as the landing page.
   describe("the welcome beside the form", () => {
     const states = {

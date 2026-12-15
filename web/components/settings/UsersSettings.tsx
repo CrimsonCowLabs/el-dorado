@@ -15,7 +15,10 @@ import {
   inviteStatusText,
   isSignedInUser,
   newUserProblem,
+  OPEN_SIGN_UP_WARNING,
+  parseMaxUsers,
   revokeInvite,
+  setMaxUsers,
   setSignUpMode,
   SIGN_UP_MODES,
   signUpModeText,
@@ -23,6 +26,7 @@ import {
   userStatus,
   usersQueryKey,
   resetUserPassword,
+  type MaxUsers,
   type SignUpMode,
   type UserAccount,
 } from "../../lib/users";
@@ -36,7 +40,9 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 /**
  * Settings › Users (ADR-0021, #67), in the Server group, for Admins: every User on the server, and
  * Sign-up mode. With it Closed, this is where each User gets their account; with it Invite (#70),
- * an Admin also makes invite links here, and revokes them. An Admin adds a
+ * an Admin also makes invite links here, and revokes them; with it Open (#71), anyone can create an
+ * account at the sign-in page, and the Admin is warned what that shares and can set a maximum
+ * number of Users. An Admin adds a
  * User with a temporary password, which the User changes at their first sign-in; promotes or
  * demotes one; disables one (they can't sign in, and their sessions end) or enables them again;
  * resets one's password to a new temporary one; or deletes one with all their data, after typing
@@ -91,7 +97,7 @@ export default function UsersSettings() {
           )}
         </section>
         <AddUser run={run} />
-        {data && <SignUpSettings mode={data.signUpMode} />}
+        {data && <SignUpSettings mode={data.signUpMode} maxUsers={data.maxUsers} />}
       </div>
     </div>
   );
@@ -101,9 +107,11 @@ type Run = (change: () => Promise<unknown>, done: string) => Promise<boolean>;
 
 /**
  * Sign-up mode (ADR-0021), and with it Invite (#70) the invite links: an Admin makes one, which is
- * shown once to copy and send, and sees each one's state, revoking one not yet used.
+ * shown once to copy and send, and sees each one's state, revoking one not yet used. With Open
+ * (#71), the warning that every User shares the server's market-data quotas, and the maximum
+ * number of Users.
  */
-export function SignUpSettings({ mode }: { mode: SignUpMode }) {
+export function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?: MaxUsers }) {
   const queryClient = useQueryClient();
   const invites = useQuery({ queryKey: invitesQueryKey, queryFn: fetchInvites, enabled: mode === "invite" });
   const [result, setResult] = useState<Result>(null);
@@ -155,6 +163,14 @@ export function SignUpSettings({ mode }: { mode: SignUpMode }) {
         </select>
       </label>
       <p className="dim">{signUpModeText(mode)}</p>
+      {mode === "open" && (
+        <>
+          <p className="amber" role="note">
+            {OPEN_SIGN_UP_WARNING}
+          </p>
+          {maxUsers && <MaxUsersField key={maxUsers.value ?? "none"} maxUsers={maxUsers} busy={busy} run={run} />}
+        </>
+      )}
       {mode === "invite" && (
         <div className="flex flex-col gap-2">
           <button type="button" className="term-btn amber self-start" disabled={busy} onClick={() => void makeInvite()}>
@@ -204,6 +220,64 @@ export function SignUpSettings({ mode }: { mode: SignUpMode }) {
         </span>
       )}
     </section>
+  );
+}
+
+/** The maximum number of Users Open sign-up makes room for (#71): blank for no maximum. An Admin
+ * can still add Users beyond it. */
+function MaxUsersField({
+  maxUsers,
+  busy,
+  run,
+}: {
+  maxUsers: MaxUsers;
+  busy: boolean;
+  run: (change: () => Promise<unknown>, done: string | null) => Promise<void>;
+}) {
+  const [typed, setTyped] = useState(maxUsers.value === null ? "" : String(maxUsers.value));
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const parsed = parseMaxUsers(typed);
+    if ("problem" in parsed) return setProblem(parsed.problem);
+    setProblem(null);
+    await run(
+      () => setMaxUsers(parsed.max),
+      parsed.max === null ? "There is no maximum number of Users." : `Sign-up stops once there are ${parsed.max} Users.`
+    );
+  }
+
+  return (
+    <form className="flex flex-col gap-1" onSubmit={(e) => void save(e)}>
+      <span className="flex items-end gap-2">
+        <label className="flex flex-col gap-1">
+          Maximum number of Users
+          <input
+            inputMode="numeric"
+            value={typed}
+            placeholder="No maximum"
+            disabled={!maxUsers.editable}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        </label>
+        {maxUsers.editable && (
+          <button type="submit" className="term-btn" disabled={busy}>
+            Save
+          </button>
+        )}
+      </span>
+      <span className="dim">
+        {maxUsers.editable
+          ? "Counts every User, disabled ones too. Blank for no maximum. An Admin can still add Users here beyond it."
+          : "Set by environment (MAX_USERS), so it can't be changed here."}
+      </span>
+      {problem && (
+        <span className="down" role="alert">
+          {problem}
+        </span>
+      )}
+    </form>
   );
 }
 

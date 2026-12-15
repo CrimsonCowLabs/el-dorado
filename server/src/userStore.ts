@@ -81,6 +81,8 @@ export interface UserStore {
   create(username: string, password: string): Promise<User>;
   /** Every User, oldest first, for Settings › Users (#67). */
   list(): UserAccount[];
+  /** How many Users there are, disabled ones too: what Open sign-up's maximum counts (#71). */
+  count(): number;
   /** Whether an Admin disabled the User (#67), so they can't sign in. */
   isDisabled(userId: number): boolean;
   /**
@@ -91,7 +93,7 @@ export interface UserStore {
   add(username: string, password: string, role: UserRole, alsoDo?: (user: User) => void): Promise<User>;
   /**
    * Someone gets an account of their own, with the username and password they chose (Sign-up mode,
-   * ADR-0021: Invite, #70): a User who isn't an Admin and has no temporary password. `alsoDo` runs
+   * ADR-0021: Invite, #70, and Open, #71): a User who isn't an Admin and has no temporary password. `alsoDo` runs
    * in the same transaction, as add's does, and whatever it throws undoes the sign-up, as when the
    * invite it uses turns out to be spent. Throws UsernameTakenError when another User has the username.
    */
@@ -343,6 +345,10 @@ export function openUserStore(
 
     list() {
       return (listAccounts.all() as AccountRow[]).map(toAccount);
+    },
+
+    count() {
+      return (countUsers.get() as { n: number }).n;
     },
 
     isDisabled(userId) {

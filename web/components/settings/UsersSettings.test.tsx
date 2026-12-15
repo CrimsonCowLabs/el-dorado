@@ -13,7 +13,8 @@ const ann: UserAccount = { id: 1, username: "Ann", role: "admin", disabled: fals
 const bea: UserAccount = { id: 2, username: "Bea", role: "user", disabled: false, mustChangePassword: true, createdAt: "2026-12-02T00:00:00Z" };
 
 let users: UserAccount[];
-let signUpMode: "closed" | "invite";
+let signUpMode: "closed" | "invite" | "open";
+let maxUsers: number | null;
 let invites: Invite[];
 let calls: Array<{ method: string; url: string; body?: unknown }>;
 
@@ -23,6 +24,7 @@ const json = (status: number, body: unknown) =>
 beforeEach(() => {
   users = [ann, bea];
   signUpMode = "closed";
+  maxUsers = null;
   invites = [];
   calls = [];
   vi.stubGlobal(
@@ -32,9 +34,10 @@ beforeEach(() => {
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, url, body });
       if (url === "/auth/session") return json(200, { signedIn: true, username: "ann", role: "admin" });
-      if (url === "/api/users" && method === "GET") return json(200, { users, signUpMode });
+      if (url === "/api/users" && method === "GET") return json(200, { users, signUpMode, maxUsers: { value: maxUsers, editable: true } });
       if (url === "/api/settings" && method === "PUT") {
-        signUpMode = body.SIGN_UP_MODE;
+        if ("SIGN_UP_MODE" in body) signUpMode = body.SIGN_UP_MODE;
+        if ("MAX_USERS" in body) maxUsers = body.MAX_USERS === null ? null : Number(body.MAX_USERS);
         return json(200, { settings: [] });
       }
       if (url === "/api/users/invites" && method === "GET") return json(200, { invites });
@@ -169,5 +172,34 @@ describe("UsersSettings", () => {
     expect((await screen.findByText(/invite was revoked/)).textContent).toMatch(/no longer works/);
     expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/users/invites/1")).toBe(true);
     await waitFor(() => expect(screen.queryByRole("list", { name: "Invites" })).toBeNull());
+  });
+
+  // #71
+  it("sets Sign-up to Open, warns that every User shares the market-data quotas, and sets a maximum number of Users", async () => {
+    await row("Ann");
+    expect(screen.queryByText(/market-data quotas/)).toBeNull();
+    expect(screen.queryByLabelText("Maximum number of Users")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Sign-up mode"), { target: { value: "open" } });
+    expect(await screen.findByText(/^Open:/)).toBeTruthy();
+    expect(calls.find((c) => c.url === "/api/settings")?.body).toEqual({ SIGN_UP_MODE: "open" });
+    expect(screen.getByRole("note").textContent).toMatch(/Every User shares this server's market-data quotas/);
+
+    const max = (await screen.findByLabelText("Maximum number of Users")) as HTMLInputElement;
+    expect(max.value).toBe("");
+    fireEvent.change(max, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/whole number above 0/);
+    expect(calls.some((c) => c.body !== undefined && "MAX_USERS" in (c.body as object))).toBe(false);
+
+    fireEvent.change(max, { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Sign-up stops once there are 25 Users.")).toBeTruthy();
+    expect(calls.filter((c) => c.url === "/api/settings").at(-1)?.body).toEqual({ MAX_USERS: "25" });
+    await waitFor(() => expect((screen.getByLabelText("Maximum number of Users") as HTMLInputElement).value).toBe("25"));
+
+    fireEvent.change(screen.getByLabelText("Maximum number of Users"), { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("There is no maximum number of Users.")).toBeTruthy();
+    expect(calls.filter((c) => c.url === "/api/settings").at(-1)?.body).toEqual({ MAX_USERS: null });
   });
 });

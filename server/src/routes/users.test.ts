@@ -121,6 +121,7 @@ describe("Settings › Users (#67)", () => {
     expect(list.body).toEqual({
       users: [{ id: 1, username: "Ann", role: "admin", disabled: false, mustChangePassword: false, createdAt: expect.any(String) }],
       signUpMode: "closed",
+      maxUsers: { value: null, editable: true },
     });
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { rateLimit } from "./rateLimit.js";
+import { rateLimit, windowLimit } from "./rateLimit.js";
 import type { NextFunction, Request, Response } from "express";
 
 function fakeReq(ip: string): Request {
@@ -57,5 +57,19 @@ describe("rateLimit", () => {
     vi.advanceTimersByTime(windowMs * 2 + 1);
 
     expect(limiter._hits.size).toBe(0);
+  });
+});
+
+describe("windowLimit (#71)", () => {
+  it("allows max takes per key a window, says how long until the next, and starts again after", () => {
+    let now = 0;
+    const limit = windowLimit({ windowMs: 60_000, max: 2, now: () => now });
+    expect(limit.take("a")).toBeNull();
+    expect(limit.take("a")).toBeNull();
+    now = 15_000;
+    expect(limit.take("a")).toBe(45);
+    expect(limit.take("b")).toBeNull();
+    now = 60_000;
+    expect(limit.take("a")).toBeNull();
   });
 });

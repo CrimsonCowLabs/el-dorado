@@ -20,13 +20,15 @@ export type UserAccount = {
   createdAt: string;
 };
 
-/** Who can get an account (ADR-0021): Closed, where an Admin adds every User here (#67), or Invite,
- * where an Admin's invite links let people sign up too (#70). */
-export type SignUpMode = "closed" | "invite";
+/** Who can get an account (ADR-0021): Closed, where an Admin adds every User here (#67), Invite,
+ * where an Admin's invite links let people sign up too (#70), or Open, where anyone at the sign-in
+ * page can (#71). */
+export type SignUpMode = "closed" | "invite" | "open";
 
 export const SIGN_UP_MODES: Array<{ id: SignUpMode; label: string }> = [
   { id: "closed", label: "Closed" },
   { id: "invite", label: "Invite" },
+  { id: "open", label: "Open" },
 ];
 
 /** An invite link as Settings › Users lists one (#70): never its token. */
@@ -41,7 +43,11 @@ export type Invite = {
   usedBy: string | null;
 };
 
-export type UsersList = { users: UserAccount[]; signUpMode: SignUpMode };
+/** The most Users Open sign-up makes room for (#71): null for no maximum. Not editable here when an
+ * env var sets it. */
+export type MaxUsers = { value: number | null; editable: boolean };
+
+export type UsersList = { users: UserAccount[]; signUpMode: SignUpMode; maxUsers: MaxUsers };
 
 export const USERS_API_PATH = "/api/users";
 
@@ -75,6 +81,19 @@ async function sendExpectingNoContent(method: "POST" | "DELETE", path: string, b
 /** Sets Sign-up mode, a server Setting, as Settings saves every other. */
 export async function setSignUpMode(mode: SignUpMode): Promise<void> {
   await apiPut("/api/settings", { SIGN_UP_MODE: mode });
+}
+
+/** Sets the maximum number of Users (#71), a server Setting; null for no maximum. */
+export async function setMaxUsers(max: number | null): Promise<void> {
+  await apiPut("/api/settings", { MAX_USERS: max === null ? null : String(max) });
+}
+
+/** The maximum number of Users the Admin typed, or why it can't be saved: blank is no maximum. */
+export function parseMaxUsers(typed: string): { max: number | null } | { problem: string } {
+  const value = typed.trim();
+  if (value === "") return { max: null };
+  if (!/^[1-9]\d{0,8}$/.test(value)) return { problem: "Enter a whole number above 0, or leave it blank for no maximum." };
+  return { max: Number(value) };
 }
 
 export const INVITES_API_PATH = `${USERS_API_PATH}/invites`;
@@ -161,5 +180,11 @@ export function signUpModeText(mode: SignUpMode): string {
       return "Closed: only an Admin adds Users, here, each with a temporary password they change at their first sign-in.";
     case "invite":
       return "Invite: an Admin also makes invite links here, each usable once within 7 days, with which one person chooses their own username and password and becomes a User.";
+    case "open":
+      return "Open: anyone who reaches the sign-in page can create an account there: 5 tries an hour from each address (from everyone together, unless the API server has TRUST_PROXY set), and up to the maximum number of Users below if one is set.";
   }
 }
+
+/** The warning Settings › Users shows while Sign-up is Open (ADR-0021). */
+export const OPEN_SIGN_UP_WARNING =
+  "Every User shares this server's market-data quotas, so every account created here spends them. New Users bring their own LLM Provider, unless Shared AI is on, when they may use the server's.";

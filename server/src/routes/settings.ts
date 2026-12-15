@@ -84,6 +84,7 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
   TRADING_ENABLED: oneOf("TRADING_ENABLED", ["true", "false"]),
   SIGN_UP_MODE: oneOf("SIGN_UP_MODE", SIGN_UP_MODES),
   SHARED_AI: oneOf("SHARED_AI", ["true", "false"]),
+  MAX_USERS: (value) => (/^[1-9]\d{0,8}$/.test(value) ? null : "MAX_USERS must be a whole number above 0, or empty for no maximum."),
 };
 
 /** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its

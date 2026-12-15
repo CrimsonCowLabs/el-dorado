@@ -10,10 +10,11 @@ import PasskeyOffer from "./PasskeyOffer";
 const TITLE = "SIGN UP";
 
 /**
- * The sign-up page (ADR-0021): with Sign-up mode Invite (#70), whoever opens an Admin's invite link
- * chooses their username and password here and becomes a User, signed straight in, then is
- * offered a passkey as the first User is at /setup. A link that is used, expired or revoked, or
- * Sign-up switched to Closed, gets a message saying so instead of the form.
+ * The sign-up page (ADR-0021): with Sign-up mode Invite (#70), whoever opens an Admin's invite link,
+ * and with Open (#71) anyone, from the sign-in page's Create account, chooses their username and
+ * password here and becomes a User, signed straight in, then is offered a passkey as the first
+ * User is at /setup. A link that is used, expired or revoked, Sign-up switched to Closed, or Open
+ * with the server's maximum number of Users reached, gets a message saying so instead of the form.
  */
 export default function SignUp() {
   // undefined while it asks whether the invite can be used.
@@ -53,9 +54,13 @@ export function SignUpView({ page, onSignedUp }: { page: SignUpPage | undefined;
   return (
     <CredentialsForm
       title={TITLE}
-      intro="You've been invited to El Dorado. Choose the username and password you'll sign in with."
+      intro={
+        page.invite === undefined
+          ? "Create an account on El Dorado. Choose the username and password you'll sign in with."
+          : "You've been invited to El Dorado. Choose the username and password you'll sign in with."
+      }
       submitLabel="Create account"
-      signUp={{ invite: page.invite }}
+      signUp={page.invite === undefined ? {} : { invite: page.invite }}
       onSignedIn={onSignedUp}
       footer={
         <a className="dim underline" href={SIGN_IN_PATH}>

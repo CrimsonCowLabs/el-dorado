@@ -1,5 +1,5 @@
 // The sign-up page (ADR-0021), in the browser: what it shows, from what the API server says about
-// Sign-up mode and, for an invite link (#70), the invite. The API server checks it all again when
+// Sign-up mode and, for an invite link (#70), the invite, or with Open (#71) whether there is room. The API server checks it all again when
 // the form is sent, and has the last word.
 
 import type { SignUpMode } from "./users";
@@ -7,9 +7,9 @@ import type { SignUpMode } from "./users";
 export type InviteStatus = "valid" | "used" | "expired" | "unknown";
 
 /** What GET /auth/sign-up answers. */
-export type SignUpStatus = { signUpMode: SignUpMode; invite?: InviteStatus };
+export type SignUpStatus = { signUpMode: SignUpMode; invite?: InviteStatus; full?: boolean };
 
-/** The sign-up page: its form, or why there isn't one. */
+/** The sign-up page: its form (with Open, `invite` is undefined), or why there isn't one. */
 export type SignUpPage = { kind: "form"; invite?: string } | { kind: "refused"; message: string };
 
 export const SIGN_UP_STATUS_PATH = "/auth/sign-up";
@@ -31,13 +31,26 @@ export async function fetchSignUpStatus(invite: string | undefined): Promise<Sig
   }
 }
 
+/** Whether the sign-in page offers Create account (#71): only while Sign-up is Open and there is
+ * room for another User. */
+export function offersSignUp(status: SignUpStatus | null): boolean {
+  return status?.signUpMode === "open" && status.full !== true;
+}
+
 const ASK_AN_ADMIN = "Ask an Admin of this El Dorado for a new invite link.";
 
-/** What the sign-up page shows for this invite (or none), given what the API server said. */
+/** What the sign-up page shows for this invite (or none), given what the API server said. With
+ * Open, nobody needs an invite, so one in the link is ignored. */
 export function signUpPage(invite: string | undefined, status: SignUpStatus | null): SignUpPage {
-  if (status === null) return { kind: "refused", message: "El Dorado couldn't check your invite. Reload in a moment." };
+  if (status === null) return { kind: "refused", message: "El Dorado couldn't check whether you can sign up. Reload in a moment." };
   if (status.signUpMode === "closed") {
     return { kind: "refused", message: "Sign-up is closed on this El Dorado: an Admin creates every account. Ask one for yours." };
+  }
+  if (status.signUpMode === "open") {
+    if (status.full) {
+      return { kind: "refused", message: "This El Dorado has as many Users as its Admins allow, so no more accounts can be created. Ask an Admin for one." };
+    }
+    return { kind: "form" };
   }
   if (invite === undefined) return { kind: "refused", message: `You need an invite link to sign up here. ${ASK_AN_ADMIN}` };
   switch (status.invite) {
