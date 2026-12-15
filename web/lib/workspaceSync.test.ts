@@ -567,7 +567,7 @@ describe("saving the Workspace", () => {
     store.edit({ activeSymbol: "XOM" });
     hide();
     expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
-    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB, user: null });
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB, user: 1 });
     // When the page stays (only hidden), both answer and nothing is sent again.
     answers.forEach((answer) => answer());
     await vi.advanceTimersByTimeAsync(5000);
@@ -873,6 +873,16 @@ describe("another User signing in to this browser", () => {
     await server.answer();
     expect(store.state).toEqual(DEFAULTS);
     await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+  });
+
+  it("treats a copy that never synced as the first Admin's too, so it never seeds Bea's", async () => {
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: null, version: 0, updatedAt: null, user: BEA });
+    start(store, server);
+    await server.answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.state).toEqual(DEFAULTS);
     expect(server.saves).toEqual([]);
   });
 

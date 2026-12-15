@@ -205,7 +205,7 @@ describe("each User's own values", () => {
     expect(usersGrantingTrade("other-bot")).toEqual([]);
   });
 
-  it("are moved from the shared settings to the first Admin's on upgrade, and nothing else is", () => {
+  it("are copied from the shared settings to the first Admin's on upgrade, and nothing else is", () => {
     const insert = sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)");
     insert.run("setup.completedAt", "2026-01-01T00:00:00.000Z");
     insert.run("tour.completedAt", "2026-01-02T00:00:00.000Z");
@@ -221,11 +221,20 @@ describe("each User's own values", () => {
     expect(getSetting("TRADING_ENABLED", 1)).toBe("false");
     expect(getTradeGrant(1, "trade-bot")).toBe(true);
     expect(getMarker(2, "setup.completedAt")).toBeUndefined();
-    expect(sqlite.prepare("SELECT name FROM settings ORDER BY name").all()).toEqual([
-      { name: "LLM_MODEL" },
-      { name: "plugin.trade-bot.enabled" },
-      { name: "plugin.trade-bot.tradegrant" },
-    ]);
+    expect(getSetting("LLM_MODEL")).toBe("m");
+    expect(
+      (sqlite.prepare("SELECT name FROM user_settings ORDER BY name").all() as { name: string }[]).map((r) => r.name)
+    ).toEqual(["TRADING_ENABLED", "plugin.trade-bot.tradeGrant", "setup.completedAt", "tour.completedAt"]);
+  });
+
+  it("are copied only once: one the first Admin clears later isn't brought back, and a rolled-back server still reads the old rows", () => {
+    sqlite.prepare("INSERT INTO settings (name, value) VALUES ('TRADING_ENABLED', 'false')").run();
+    moveUsersOwnSettings(sqlite);
+    clearStoredSetting("TRADING_ENABLED", 1);
+    moveUsersOwnSettings(sqlite);
+    expect(getSetting("TRADING_ENABLED", 1)).toBe("true");
+    // What a server from before #63 reads: the server-wide row, as it was.
+    expect(sqlite.prepare("SELECT value FROM settings WHERE name = 'TRADING_ENABLED'").get()).toEqual({ value: "false" });
   });
 
   it("are the same in the in-memory store tests use", () => {

@@ -52,9 +52,9 @@ export const SETTINGS = {
   FINNHUB_API_KEY: { tier: "setup", secret: true },
   BARGO_API_KEY: { tier: "advanced", secret: true },
   ELDORADO_LICENSE_KEY: { tier: "plugins", secret: true },
-  // The Trading Switch (ADR-0011, eodgooch/OpenTerminal#199): "false" blocks every order from every source. Read on
-  // every order through tradingEnabled() in orders.ts. Each User has their own (ADR-0021, #63),
-  // which governs the orders on their Portfolios; the env var, when set, is every User's.
+  // The Trading Switch (ADR-0011, eodgooch/OpenTerminal#199): each User has their own (ADR-0021, #63),
+  // and "false" blocks every order on their Portfolios, from every source. Read on every order
+  // through tradingEnabled() in orders.ts. The env var, when set, is every User's.
   TRADING_ENABLED: { tier: "advanced", default: "true", perUser: true },
 } as const satisfies Record<string, SettingDefinition>;
 
@@ -138,26 +138,33 @@ export function memorySettingsStore(values: Map<string, string> = new Map()): Se
     deleteForUser: (userId, name) => void values.delete(own(userId, name)),
     usersWith: (name) =>
       [...values]
-        .filter(([key]) => key.endsWith(`:${name}`) && /^\d+$/.test(key.slice(0, key.length - name.length - 1)))
-        .map(([key, value]) => ({ userId: Number(key.slice(0, key.length - name.length - 1)), value }))
+        .map(([key, value]) => ({ match: /^(\d+):(.*)$/s.exec(key), value }))
+        .filter(({ match }) => match?.[2] === name)
+        .map(({ match, value }) => ({ userId: Number(match![1]), value }))
         .sort((a, b) => a.userId - b.userId),
   };
 }
 
+/** Recorded in `settings` once moveUsersOwnSettings has run, so it runs only once. */
+const USERS_OWN_SETTINGS_MOVED = "migration.usersOwnSettings";
+
 /**
- * Moves what was stored server-wide before each User had their own (#63) to the first Admin, the
- * upgraded Owner Account it belonged to: the Markers, the Trading Switch and every Trade Grant.
- * db.ts runs it at start-up; a no-op once they have moved, and on a database that never had any.
+ * Gives the first Admin, the upgraded Owner Account they belonged to, a copy of what was stored
+ * server-wide before each User had their own (#63): the Markers, the Trading Switch and every
+ * Trade Grant. db.ts runs it at start-up, and it copies only once, so a value the first Admin later
+ * clears isn't brought back. The server-wide rows stay where they were, unread, so a server rolled
+ * back to before #63 still finds them, with the Trading Switch as it was rather than back on.
  */
 export function moveUsersOwnSettings(db: Database.Database): void {
   const names = [...MARKERS, ...perUserSettingNames()].map((name) => `'${name}'`).join(", ");
   const owned = `name IN (${names}) OR name GLOB 'plugin.*.${TRADE_GRANT_KEY}'`;
   db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM settings WHERE name = ?").get(USERS_OWN_SETTINGS_MOVED)) return;
     db.prepare(
       `INSERT OR IGNORE INTO user_settings (user_id, name, value, updated_at)
        SELECT ?, name, value, updated_at FROM settings WHERE ${owned}`
     ).run(FIRST_ADMIN_ID);
-    db.prepare(`DELETE FROM settings WHERE ${owned}`).run();
+    db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run(USERS_OWN_SETTINGS_MOVED, new Date().toISOString());
   })();
 }
 

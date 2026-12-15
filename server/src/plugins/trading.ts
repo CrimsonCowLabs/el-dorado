@@ -42,7 +42,7 @@ function pluginReady(state: TradingPluginState): AdmitRefusal | null {
 
 const noGrant = (pluginId: string): AdmitRefusal => ({
   reason: "no_trade_grant",
-  error: `the Plugin "${pluginId}" has no Trade Grant: the user grants one on the Plugins page`,
+  error: `the Plugin "${pluginId}" has no Trade Grant: the User whose Portfolio it is grants one on the Plugins page`,
 });
 
 /** Whether the Plugin may trade on one of `userId`'s Portfolios right now, or why not. */

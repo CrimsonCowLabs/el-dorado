@@ -448,7 +448,7 @@ for (const table of [
 }
 // The Markers, the Trading Switch and the Trade Grants were the Owner Account's, kept in the
 // shared `settings` table; each User now has their own in `user_settings` (#63), and the ones
-// there were become the first Admin's.
+// there were are copied, once, to the first Admin.
 moveUsersOwnSettings(db);
 
 // A portfolios table from before #61 has names unique across every User: it is rebuilt with them

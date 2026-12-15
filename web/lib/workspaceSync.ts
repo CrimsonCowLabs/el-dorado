@@ -89,7 +89,7 @@ export const SYNCED_KEY = "eldorado-workspace-synced";
  * known database, and removed when the browser next matches one. */
 export const OLD_SYNCED_VERSION_KEY = "eldorado-workspace-synced-version";
 
-/** The id of the User whose Workspace this browser's copy is (#63). A browser that synced before
+/** The id of the User whose Workspace this browser's copy is (#63). A browser from before
  * then has none, and its copy is the first Admin's, the one Workspace there was. */
 export const OWNER_KEY = "eldorado-workspace-user";
 
@@ -193,13 +193,13 @@ function fromOtherUser(owner: number | null, server: ServerWorkspace): boolean {
   return owner !== null && typeof server.user === "number" && server.user !== owner;
 }
 
-/** The User whose Workspace this browser's copy is, from localStorage: the one it names, or the
- * first Admin for a browser that synced before #63, or null if it never synced. */
-function readOwner(storage: Pick<Storage, "getItem">, synced: Remembered | null): number | null {
+/** The User whose Workspace this browser's copy is, from localStorage: the one it names, or else the
+ * first Admin. A copy from before #63, synced or only ever local, was the one owner's; and so no
+ * copy of unknown owner can seed another User's empty Workspace. */
+function readOwner(storage: Pick<Storage, "getItem">): number {
   const raw = storage.getItem(OWNER_KEY);
   const user = raw === null ? NaN : Number(raw);
-  if (Number.isInteger(user) && user > 0) return user;
-  return synced === null ? null : FIRST_ADMIN_ID;
+  return Number.isInteger(user) && user > 0 ? user : FIRST_ADMIN_ID;
 }
 
 /** What this browser remembers it last matched, from localStorage: a SyncedVersion, or a version
@@ -281,7 +281,7 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     storage.removeItem(OLD_SYNCED_VERSION_KEY);
   };
   /** The User whose Workspace this page's copy is (#63), read once and kept like `synced`. */
-  let owner = readOwner(storage, synced);
+  let owner: number = readOwner(storage);
   const setOwner = (user: number | undefined) => {
     if (user === undefined) return;
     owner = user;

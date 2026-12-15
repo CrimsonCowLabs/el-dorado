@@ -287,14 +287,16 @@ describe("the Users migration (#60)", () => {
     expect(db.prepare("SELECT user_id FROM workspace").all()).toEqual([{ user_id: 1 }]);
   });
 
-  it("makes the Markers, the Trading Switch and the Trade Grants the first Admin's, and leaves the server's Settings shared (#63)", () => {
+  it("gives the first Admin the Markers, the Trading Switch and the Trade Grants, and leaves the server's Settings shared (#63)", () => {
     expect(db.prepare("SELECT user_id, name, value, updated_at FROM user_settings ORDER BY name").all()).toEqual([
       { user_id: 1, name: "TRADING_ENABLED", value: "false", updated_at: "then" },
       { user_id: 1, name: "plugin.trade-bot.tradeGrant", value: "true", updated_at: "then" },
       { user_id: 1, name: "setup.completedAt", value: "2026-11-01T00:00:00.000Z", updated_at: "then" },
       { user_id: 1, name: "tour.completedAt", value: "2026-11-02T00:00:00.000Z", updated_at: "then" },
     ]);
-    expect(db.prepare("SELECT name FROM settings ORDER BY name").all()).toEqual([{ name: "FINNHUB_API_KEY" }, { name: "plugin.trade-bot.enabled" }]);
+    // The server-wide rows stay, unread, for a server rolled back to before #63.
+    expect(db.prepare("SELECT value FROM settings WHERE name = 'TRADING_ENABLED'").get()).toEqual({ value: "false" });
+    expect(db.prepare("SELECT value FROM settings WHERE name = 'FINNHUB_API_KEY'").get()).toEqual({ value: "a-key" });
   });
 
   it("is a no-op the second time", () => {
