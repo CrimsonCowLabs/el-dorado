@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BEFORE_SYNC_KEY,
+  RETRY_FIRST_MS,
   RETRY_MAX_MS,
   SAVE_DELAY_MS,
+  OLD_SYNCED_VERSION_KEY,
   startWorkspaceSync,
-  SYNCED_VERSION_KEY,
+  SYNCED_KEY,
+  type SaveAnswer,
   type ServerWorkspace,
+  type SyncedVersion,
   type Workspace,
   type WorkspaceAnswer,
   type WorkspaceSync,
@@ -62,26 +66,47 @@ function fakeStore(initial: Workspace) {
   };
 }
 
-/** The server's one Workspace, answered when the test says so. */
-function fakeServer(initial: ServerWorkspace = { workspace: null, version: 0, updatedAt: null }) {
-  let stored = initial;
+/** The identity of the server's terminal.db in most tests, made by its first save. */
+const DB = "db-1";
+
+/** The server's one Workspace, answered when the test says so. Its identity is DB unless the test
+ * says otherwise, and none until something is saved. */
+function fakeServer(
+  initial: Omit<ServerWorkspace, "identity"> & { identity?: string | null } = { workspace: null, version: 0, updatedAt: null }
+) {
+  let stored: ServerWorkspace = { identity: initial.workspace ? DB : null, ...initial };
+  /** A save creates the row, and with it an identity, if there was none. */
+  const bump = (workspace: Workspace): ServerWorkspace => ({
+    workspace,
+    version: stored.version + 1,
+    updatedAt: new Date().toISOString(),
+    identity: stored.identity ?? "db-made-by-first-save",
+  });
   const saves: { workspace: Workspace; keepalive: boolean }[] = [];
+  /** Saves refused for naming another database's identity. */
+  const refused: Workspace[] = [];
   /** Every GET's answer: the Workspace downloaded, or "unchanged" when the page had its version. */
   const gets: WorkspaceAnswer[] = [];
   let answerGet: () => void = () => {};
   return {
     saves,
+    refused,
     gets,
     get stored() {
       return stored;
     },
     /** A save from another browser. */
     saveElsewhere(workspace: Workspace) {
-      stored = { workspace, version: stored.version + 1, updatedAt: new Date().toISOString() };
+      stored = bump(workspace);
     },
-    fetchWorkspace: (known: number | null) =>
+    /** Another terminal.db in place of this one: another volume, a backup or a fresh DATA_DIR. */
+    replaceDatabase(next: ServerWorkspace) {
+      stored = next;
+    },
+    fetchWorkspace: (known: SyncedVersion | null) =>
       new Promise<WorkspaceAnswer>((resolve) => {
-        const answer: WorkspaceAnswer = known !== null && known === stored.version ? "unchanged" : stored;
+        const unchanged = known !== null && known.identity === stored.identity && known.version === stored.version;
+        const answer: WorkspaceAnswer = unchanged ? "unchanged" : stored;
         answerGet = () => {
           gets.push(answer);
           resolve(answer);
@@ -92,9 +117,17 @@ function fakeServer(initial: ServerWorkspace = { workspace: null, version: 0, up
       answerGet();
       await vi.advanceTimersByTimeAsync(0);
     },
-    saveWorkspace: async (workspace: Workspace, { keepalive }: { keepalive: boolean }) => {
+    /** Refuses a save naming another database's identity than the stored one, as PUT does. */
+    saveWorkspace: async (
+      workspace: Workspace,
+      { keepalive, identity = null }: { keepalive: boolean; identity?: string | null }
+    ): Promise<SaveAnswer> => {
+      if (identity !== null && stored.identity !== null && identity !== stored.identity) {
+        refused.push(workspace);
+        return "other-database";
+      }
       saves.push({ workspace, keepalive });
-      stored = { workspace, version: stored.version + 1, updatedAt: new Date().toISOString() };
+      stored = bump(workspace);
       return stored;
     },
   };
@@ -104,6 +137,14 @@ const memory = new Map<string, string>();
 const storage = {
   getItem: (k: string) => memory.get(k) ?? null,
   setItem: (k: string, v: string) => void memory.set(k, v),
+  removeItem: (k: string) => void memory.delete(k),
+};
+
+/** What this browser remembers it last matched: a version of one terminal.db's Workspace. */
+const remember = (version: number, identity = DB) => memory.set(SYNCED_KEY, JSON.stringify({ identity, version }));
+const remembered = (): SyncedVersion | null => {
+  const raw = memory.get(SYNCED_KEY);
+  return raw === undefined ? null : JSON.parse(raw);
 };
 
 let hide: () => void;
@@ -218,7 +259,7 @@ describe("taking the server's Workspace", () => {
     await server.answer();
     expect(store.state).toEqual(MINE);
     expect(memory.has(BEFORE_SYNC_KEY)).toBe(false);
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("4");
+    expect(remembered()).toEqual({ identity: DB, version: 4 });
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.saves).toEqual([]);
   });
@@ -237,24 +278,180 @@ describe("taking the server's Workspace", () => {
 
   it("uploads this browser's copy when the server's isn't newer than the one it last saved", async () => {
     // This browser saved version 4, then changed its copy without the save reaching the server.
-    memory.set(SYNCED_VERSION_KEY, "4");
+    remember(4);
     const store = fakeStore(MINE);
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
     start(store, server);
     await server.answer();
     expect(store.state).toEqual(MINE);
     expect(server.saves).toEqual([{ workspace: MINE, keepalive: false }]);
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("5");
+    expect(remembered()).toEqual({ identity: DB, version: 5 });
   });
 
   it("takes the server's copy when another browser saved after this one", async () => {
-    memory.set(SYNCED_VERSION_KEY, "3");
+    remember(3);
     const store = fakeStore(MINE);
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
     start(store, server);
     await server.answer();
     expect(store.state).toEqual(OTHER);
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("4");
+    expect(remembered()).toEqual({ identity: DB, version: 4 });
+  });
+});
+
+// #47: switching to another data volume or starting a fresh DATA_DIR puts
+// another terminal.db behind the server, whose versions count from its own start. A browser that
+// remembers a version of another database's Workspace treats itself as never synced.
+describe("a terminal.db replaced behind the server", () => {
+  const OLDER: Workspace = { ...MINE, watchlist: ["XOM"] };
+
+  it("takes the new database's copy, though its version is lower, and doesn't upload its own", async () => {
+    remember(9);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 3, updatedAt: null, identity: "db-2" });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(remembered()).toEqual({ identity: "db-2", version: 3 });
+  });
+
+  it("isn't answered 'unchanged' by a database at the same version, and takes its whole copy", async () => {
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null });
+    const tab = start(store, server);
+    await server.answer();
+    server.replaceDatabase({ workspace: OTHER, version: 4, updatedAt: null, identity: "db-2" });
+    tab.show();
+    await server.answer();
+    expect(server.gets.at(-1)).toEqual({ workspace: OTHER, version: 4, updatedAt: null, identity: "db-2" });
+    expect(store.state).toEqual(OTHER);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(remembered()).toEqual({ identity: "db-2", version: 4 });
+  });
+
+  it("seeds an empty new database from a browser with a Workspace of its own, as on a first install", async () => {
+    remember(9);
+    const store = fakeStore(MINE);
+    const server = fakeServer();
+    start(store, server);
+    await server.answer();
+    expect(server.saves).toEqual([{ workspace: MINE, keepalive: false }]);
+    expect(remembered()).toEqual({ identity: "db-made-by-first-save", version: 1 });
+  });
+
+  it("never seeds an empty new database from a browser showing the defaults", async () => {
+    remember(9);
+    const store = fakeStore(DEFAULTS);
+    const server = fakeServer();
+    start(store, server);
+    await server.answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+  });
+
+  it("sets the replaced copy aside, over an older one, since a database swap is when a layout is lost", async () => {
+    memory.set(BEFORE_SYNC_KEY, JSON.stringify(OLDER));
+    remember(9);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 3, updatedAt: null, identity: "db-2" });
+    start(store, server);
+    await server.answer();
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(MINE);
+  });
+
+  it("keeps the older copy set aside when what it replaced was only the defaults", async () => {
+    memory.set(BEFORE_SYNC_KEY, JSON.stringify(OLDER));
+    remember(9);
+    const store = fakeStore(DEFAULTS);
+    const server = fakeServer({ workspace: OTHER, version: 3, updatedAt: null, identity: "db-2" });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(OLDER);
+  });
+
+  it("keeps the first copy set aside when the same database has a newer copy", async () => {
+    memory.set(BEFORE_SYNC_KEY, JSON.stringify(OLDER));
+    remember(3);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(OLDER);
+  });
+
+  it("takes the new database's copy over an edit made before it answered, and sets the edit aside", async () => {
+    remember(9);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 3, updatedAt: null, identity: "db-2" });
+    start(store, server);
+    store.edit({ activeSymbol: "AMD" });
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual({ ...MINE, activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(server.refused).toEqual([]);
+  });
+
+  it("never saves an edit retried across the swap over the new database's copy, and takes that copy", async () => {
+    // The edit's save fails while the API restarts onto another DATA_DIR; its retry is refused.
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = vi.fn().mockRejectedValueOnce(new Error("fetch failed")).mockImplementation(realSave);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    server.replaceDatabase({ workspace: OTHER, version: 2, updatedAt: null, identity: "db-2" });
+
+    await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS);
+    expect(server.refused).toEqual([{ ...MINE, activeSymbol: "AMD" }]);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(server.stored).toMatchObject({ workspace: OTHER, version: 2, identity: "db-2" });
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual({ ...MINE, activeSymbol: "AMD" });
+    expect(remembered()).toEqual({ identity: "db-2", version: 2 });
+    // Nothing is left to save, or to try again.
+    await vi.advanceTimersByTimeAsync(RETRY_MAX_MS * 2);
+    expect(server.saves).toEqual([]);
+    expect(server.refused).toHaveLength(1);
+  });
+});
+
+// A browser that synced before #47 remembers only a version, under the old key, and can't tell
+// which database it was of: it counts as a different one.
+describe("a browser that synced before Workspaces had an identity", () => {
+  it.each([
+    ["higher than the server's", "9"],
+    ["equal to the server's", "4"],
+  ])("takes the server's copy on its first load with a remembered version %s, and doesn't upload", async (_, old) => {
+    memory.set(OLD_SYNCED_VERSION_KEY, old);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(remembered()).toEqual({ identity: DB, version: 4 });
+    expect(memory.has(OLD_SYNCED_VERSION_KEY)).toBe(false);
+  });
+
+  it("sets the replaced copy aside over an older one, as on any change of database", async () => {
+    memory.set(BEFORE_SYNC_KEY, JSON.stringify({ ...MINE, watchlist: ["XOM"] }));
+    memory.set(OLD_SYNCED_VERSION_KEY, "4");
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(MINE);
   });
 });
 
@@ -278,7 +475,7 @@ describe("saving the Workspace", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(server.saves).toHaveLength(1);
     expect(server.saves[0].workspace.layout[0]).toEqual({ i: "w-chart", x: 20, y: 0, w: 7, h: 12 });
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("5");
+    expect(remembered()).toEqual({ identity: DB, version: 5 });
   });
 
   it("doesn't save a change that leaves the Workspace as it was", async () => {
@@ -336,7 +533,7 @@ describe("saving the Workspace", () => {
     const realSave = server.saveWorkspace;
     server.saveWorkspace = vi.fn(
       (ws: Workspace, o: { keepalive: boolean }) =>
-        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+        new Promise<SaveAnswer>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
     );
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
@@ -349,7 +546,7 @@ describe("saving the Workspace", () => {
     answers[1]();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.saves.map((s) => s.workspace.activeSymbol)).toEqual(["AMD", "XOM"]);
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
+    expect(remembered()).toEqual({ identity: DB, version: 6 });
   });
 
   it("sends an edit at once as the page closes, even while an earlier save is on its way", async () => {
@@ -359,20 +556,20 @@ describe("saving the Workspace", () => {
     const answers: (() => void)[] = [];
     server.saveWorkspace = vi.fn(
       (ws: Workspace, o: { keepalive: boolean }) =>
-        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+        new Promise<SaveAnswer>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
     );
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     store.edit({ activeSymbol: "XOM" });
     hide();
     expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
-    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true });
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB });
     // When the page stays (only hidden), both answer and nothing is sent again.
     answers.forEach((answer) => answer());
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
     expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "XOM" }, version: 6 });
-    expect(memory.get(SYNCED_VERSION_KEY)).toBe("6");
+    expect(remembered()).toEqual({ identity: DB, version: 6 });
   });
 
   it("saves nothing until the server has answered once, then saves the edit over its copy", async () => {
@@ -564,12 +761,12 @@ describe("refreshing when the tab comes back into focus", () => {
   it("downloads its whole copy on load, even with a version saved from an earlier visit", async () => {
     // An edit whose save never landed survives a reload in localStorage, at the version it was
     // made from, so only the server's copy can tell whether it is a change the server lacks.
-    memory.set(SYNCED_VERSION_KEY, "4");
+    remember(4);
     const store = fakeStore(MINE);
     const server = fakeServer({ workspace: OTHER, version: 4, updatedAt: null });
     start(store, server);
     await server.answer();
-    expect(server.gets).toEqual([{ workspace: OTHER, version: 4, updatedAt: null }]);
+    expect(server.gets).toEqual([{ workspace: OTHER, version: 4, updatedAt: null, identity: DB }]);
     expect(server.saves).toEqual([{ workspace: MINE, keepalive: false }]);
   });
 

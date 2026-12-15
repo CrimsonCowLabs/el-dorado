@@ -2,10 +2,17 @@
 // X-Api-Key check like every other non-public route (the web app's /api proxy adds the key only
 // for a signed-in Web Session).
 //
-//   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt }
-//   GET /api/workspace?known=<version>  -> 204, nothing, when that is still the stored version
-//                                          (#44: a tab coming back into focus asks this way)
-//   PUT /api/workspace  { workspace }   -> the same body, after storing it
+//   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt, identity }
+//   GET /api/workspace?known=<version>&identity=<identity>
+//                                       -> 204, nothing, when that is still the stored version
+//                                          of this terminal.db's Workspace (#44: a tab coming
+//                                          back into focus asks this way; #47: the identity)
+//   PUT /api/workspace  { workspace, identity? }
+//                                       -> the same body, after storing it; 409 when `identity`
+//                                          names another terminal.db than this one's (#47)
+//
+// `identity` is made with the first save and never changes after (#47), so a browser can tell a
+// replaced or fresh terminal.db from the one whose version it remembers.
 //
 // A PUT replaces the Workspace and bumps its version; the latest save wins. One that isn't the
 // basic shape answers 400 and one over WORKSPACE_MAX_BYTES 413, and neither changes what is
@@ -20,7 +27,12 @@ function workspaceRouter(store: WorkspaceStore) {
 
   router.get("/", (req, res) => {
     const stored = store.get();
-    if (req.query.known === String(stored.version)) return res.status(204).end();
+    // The same version in another terminal.db is another Workspace (#47), so it counts only with
+    // this one's identity; before the first save there is none, and nothing is "unchanged".
+    const { known, identity } = req.query;
+    if (stored.identity !== null && identity === stored.identity && known === String(stored.version)) {
+      return res.status(204).end();
+    }
     res.json(stored);
   });
 
@@ -28,6 +40,14 @@ function workspaceRouter(store: WorkspaceStore) {
     const workspace: unknown = req.body?.workspace;
     const problem = workspaceProblem(workspace);
     if (problem) return res.status(400).json({ error: problem });
+    // A save names the identity of the database it was made from (#47). Another one's would
+    // replace this Workspace with a layout built on that one, so it is refused; the browser then
+    // takes this one. One naming none, or any save to an empty database, is taken.
+    const named: unknown = req.body.identity;
+    const { identity } = store.get();
+    if (typeof named === "string" && identity !== null && named !== identity) {
+      return res.status(409).json({ error: "This save is of another database's Workspace." });
+    }
     res.json(store.put(workspace as Workspace));
   });
 
