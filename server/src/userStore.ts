@@ -91,13 +91,14 @@ export interface UserStore {
   add(username: string, password: string, role: UserRole, alsoDo?: (user: User) => void): Promise<User>;
   /** Makes the User an Admin or not. Throws NoSuchUserError, or AdminRequiredError (lastAdminProblem). */
   setRole(userId: number, role: UserRole): void;
-  /** Disables the User, ending every one of their Web Sessions, or enables them again. Throws as setRole. */
+  /** Disables the User, ending every one of their Web Sessions and API Tokens (#68), or enables them
+   * again. Throws as setRole. */
   setDisabled(userId: number, disabled: boolean): void;
   /** An Admin's reset (#67): gives the User a temporary password they must change at their next
    * sign-in, and ends every one of their Web Sessions. Their passkeys are left alone. */
   setTemporaryPassword(userId: number, password: string): Promise<void>;
   /**
-   * Deletes the User, with their passkeys and Web Sessions; `alsoDo` runs in the same transaction,
+   * Deletes the User, with their passkeys, Web Sessions and API Tokens; `alsoDo` runs in the same transaction,
    * to delete the rest of their data. Throws as setRole.
    */
   remove(userId: number, alsoDo?: (userId: number) => void): void;
@@ -255,6 +256,7 @@ export function openUserStore(
   const deleteUserSessionsBut = db.prepare("DELETE FROM web_sessions WHERE user_id = ? AND id_hash <> ?");
   const deleteExpired = db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?");
   const deletePasskeys = db.prepare("DELETE FROM passkeys WHERE user_id = ?");
+  const deleteApiTokens = db.prepare("DELETE FROM api_tokens WHERE user_id = ?");
 
   type UserRow = { id: number; username: string; role: UserRole };
   type AccountRow = UserRow & { disabled: number; must_change_password: number; created_at: string };
@@ -346,7 +348,10 @@ export function openUserStore(
         if (disabled) assertNotNeededAdmin(userId);
         else if (!user(userId)) throw new NoSuchUserError();
         updateDisabled.run(disabled ? 1 : 0, userId);
-        if (disabled) deleteUserSessions.run(userId);
+        if (disabled) {
+          deleteUserSessions.run(userId);
+          deleteApiTokens.run(userId);
+        }
       })();
     },
 
@@ -363,10 +368,11 @@ export function openUserStore(
       db.transaction(() => {
         assertNotNeededAdmin(userId);
         alsoDo?.(userId);
-        // Their passkeys and Web Sessions go with them (ON DELETE CASCADE); deleted here too, so
-        // they go even on a connection with foreign keys off.
+        // Their passkeys, Web Sessions and API Tokens go with them (ON DELETE CASCADE); deleted
+        // here too, so they go even on a connection with foreign keys off.
         deleteUserSessions.run(userId);
         deletePasskeys.run(userId);
+        deleteApiTokens.run(userId);
         deleteUser.run(userId);
       })();
     },

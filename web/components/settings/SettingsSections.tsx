@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import ApiTokenSettings from "./ApiTokenSettings";
 import BrokerPlugins from "./BrokerPlugins";
 import BrokersSettings from "./BrokersSettings";
 
@@ -174,7 +175,7 @@ export function AdvancedSection() {
   );
 }
 
-/** Settings › Profile: the passkeys, the password and the other sessions (#18, #19). Each acts
+/** Settings › Profile: the passkeys, the password, the other sessions and the API Tokens (#18, #19, #68). Each acts
  * straight away, so it has no draft and no footer. */
 export function ProfileSection() {
   return (
@@ -183,6 +184,7 @@ export function ProfileSection() {
         <PasskeySettings />
         <PasswordSettings />
         <SessionSettings />
+        <ApiTokenSettings />
       </div>
     </SectionBody>
   );

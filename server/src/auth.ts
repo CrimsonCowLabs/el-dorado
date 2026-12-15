@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { dataDir } from "./db.js";
+import type { ApiTokenScope } from "./apiTokens.js";
 import { FIRST_ADMIN_ID, type User } from "./users.js";
 
 const keyFile = join(dataDir, ".api-key");
@@ -58,7 +59,19 @@ export function setSessionUserLookup(lookup: SessionUserLookup | null): void {
   lookupSessionUser = lookup;
 }
 
+/** Looks up an API Token's User and scope (#68): the ApiTokenStore's check, set by index.ts. */
+export type ApiTokenLookup = (token: string) => (CurrentUser & { scope: ApiTokenScope; mustChangePassword?: boolean }) | null;
+
+let lookupApiToken: ApiTokenLookup | null = null;
+
+/** Sets how requireApiKey finds an API Token's User. Without one, every API Token is refused. */
+export function setApiTokenLookup(lookup: ApiTokenLookup | null): void {
+  lookupApiToken = lookup;
+}
+
 const currentUsers = new WeakMap<Request, CurrentUser>();
+/** The requests that act for a User through a Web Session the web proxy forwarded. */
+const webSessionRequests = new WeakSet<Request>();
 
 /** The User the request acts for. Only for a route behind requireApiKey, which sets it. */
 export function currentUser(req: Request): CurrentUser {
@@ -96,14 +109,48 @@ export function resetApiKeyAloneWarning(): void {
   warnedApiKeyAlone = false;
 }
 
+/** The API Token a script sends as `Authorization: Bearer <token>`, or null when it sends none. */
+function bearerToken(req: Request): string | null {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(req.header("authorization") ?? "");
+  return match ? match[1] : null;
+}
+
+/** What a read-only API Token may still do: read. */
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export const READ_ONLY_TOKEN_ERROR = "This API Token is read-only: it can't change anything.";
+
 /**
- * Guards every route that isn't public: the call needs the API key, and then acts for a User
- * (currentUser): the web proxy's X-Session-Id names a live Web Session, whose User it is (an
- * ended or expired one is refused with 401, and one whose User must still replace a temporary
- * password with 403, #67), and with `API_KEY` alone it acts as the first
- * Admin and logs a deprecation warning (ADR-0021).
+ * Guards every route that isn't public, and works out the User the call acts for (currentUser):
+ *
+ * - An API Token (#68), sent as `Authorization: Bearer <token>` and needing no `API_KEY`, acts as its
+ *   User. An unknown, revoked or expired one, or a disabled User's, is refused with 401; a
+ *   read-only one may only read (GET), and is refused anything else with 403.
+ * - Otherwise the call needs the API key. The web proxy's X-Session-Id names a live Web Session,
+ *   whose User it is (an ended or expired one is refused with 401), and with `API_KEY` alone it
+ *   acts as the first Admin and logs a deprecation warning (ADR-0021).
+ *
+ * Either way a User who must still replace a temporary password (#67) is refused with 403.
  */
 export function requireApiKey(req: Request, res: Response, next: NextFunction): void {
+  const token = bearerToken(req);
+  if (token !== null) {
+    const user = lookupApiToken?.(token) ?? null;
+    if (!user) {
+      res.status(401).json({ error: "The API Token is unknown, revoked or expired." });
+      return;
+    }
+    if (user.mustChangePassword) {
+      res.status(403).json({ error: MUST_CHANGE_PASSWORD_ERROR, mustChangePassword: true });
+      return;
+    }
+    if (user.scope === "read" && !READ_METHODS.has(req.method)) {
+      res.status(403).json({ error: READ_ONLY_TOKEN_ERROR });
+      return;
+    }
+    currentUsers.set(req, { id: user.id, role: user.role });
+    return next();
+  }
   if (!hasApiKey(req)) return refuseWithoutApiKey(res);
   const sessionId = req.header("x-session-id");
   if (sessionId) {
@@ -117,6 +164,7 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
       return;
     }
     currentUsers.set(req, { id: user.id, role: user.role });
+    webSessionRequests.add(req);
   } else {
     warnApiKeyAlone();
     currentUsers.set(req, { id: FIRST_ADMIN_ID, role: "admin" });
@@ -131,6 +179,21 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
  */
 export function requireApiKeyOnly(req: Request, res: Response, next: NextFunction): void {
   if (!hasApiKey(req)) return refuseWithoutApiKey(res);
+  next();
+}
+
+export const WEB_SESSION_ONLY_ERROR = "Manage your sign-in from Settings › Profile in the web app.";
+
+/**
+ * Guards what manages a User's own sign-in, such as their API Tokens (ADR-0021, #68): only the
+ * User signed in to the web app, through the Web Session it forwards, may call it. An API Token,
+ * even a full one, is refused with 403, as is `API_KEY` alone. Mounted after requireApiKey.
+ */
+export function requireWebSession(req: Request, res: Response, next: NextFunction): void {
+  if (!webSessionRequests.has(req)) {
+    res.status(403).json({ error: WEB_SESSION_ONLY_ERROR });
+    return;
+  }
   next();
 }
 

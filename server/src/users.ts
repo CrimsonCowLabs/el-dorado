@@ -138,6 +138,23 @@ CREATE TABLE IF NOT EXISTS ${name} (
   name TEXT NOT NULL DEFAULT ''
 )`;
 
+// A User's API Tokens (ADR-0021, #68): only a SHA-256 of each token, which is shown once when it
+// is made. `scope` is 'read' (GET only) or 'full'; `expires_at` is null for a token that never
+// expires. Like passkeys, they go with their User (ON DELETE CASCADE, and UserStore.remove), and
+// UserStore.setDisabled ends them.
+const API_TOKENS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL CHECK (scope IN ('read','full')),
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS api_tokens_user ON api_tokens (user_id)`;
+
 const tableExists = (db: Database.Database, name: string) =>
   db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 
@@ -153,7 +170,8 @@ const tableSql = (db: Database.Database, table: string) =>
  * dates unchanged, its passkeys (and their WebAuthn user handle) and Web Sessions become that
  * User's, and `owner_account`, `owner_passkeys` and `owner_passkey_user` are dropped. Sessions or
  * passkeys with no Owner Account to belong to are dropped with them. Runs as one transaction with
- * foreign keys off, the way db.ts rebuilds a table, and is a no-op once done.
+ * foreign keys off, the way db.ts rebuilds a table, and is a no-op once done. Also makes the
+ * tables added since: API Tokens (#68).
  */
 export function migrateToUsers(db: Database.Database): void {
   const hasOwnerAccount = tableExists(db, "owner_account");
@@ -164,6 +182,7 @@ export function migrateToUsers(db: Database.Database): void {
   if (!hasOwnerAccount && !hasOldSessions && !hasOldPasskeys && !hasOldUserHandle) {
     db.exec(`${USERS_TABLE_SQL("users")}; ${WEB_SESSIONS_TABLE_SQL("web_sessions")}; ${PASSKEYS_TABLE_SQL("passkeys")};`);
     addMustChangePassword(db);
+    db.exec(API_TOKENS_TABLE_SQL);
     return;
   }
 
@@ -212,6 +231,7 @@ export function migrateToUsers(db: Database.Database): void {
       if (hasOwnerAccount) db.exec("DROP TABLE owner_account");
 
       addMustChangePassword(db);
+      db.exec(API_TOKENS_TABLE_SQL);
 
       const broken = db.pragma("foreign_key_check") as unknown[];
       if (broken.length > 0) throw new Error(`the Users migration broke ${broken.length} foreign key(s)`);

@@ -10,6 +10,8 @@ import { aiRouter } from "./routes/ai.js";
 import { imagesRouter } from "./routes/images.js";
 import { mountSettingsRoutes } from "./routes/settings.js";
 import { mountUserRoutes } from "./routes/users.js";
+import { mountApiTokenRoutes } from "./routes/apiTokens.js";
+import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
@@ -20,7 +22,7 @@ import { openUserStore } from "./userStore.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
 import { allStats } from "./providers/registry.js";
-import { requireApiKey, setSessionUserLookup } from "./auth.js";
+import { requireApiKey, setApiTokenLookup, setSessionUserLookup } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
 import { startCongressTradesSync, startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
@@ -59,6 +61,12 @@ const userStore = openUserStore(db);
 setSessionUserLookup((sessionId) => {
   const session = userStore.checkSession(sessionId);
   return session ? { id: session.user.id, role: session.user.role, mustChangePassword: session.mustChangePassword } : null;
+});
+// A script calls the API with a User's API Token (#68) instead, and acts as that User.
+const apiTokenStore = openApiTokenStore(db);
+setApiTokenLookup((token) => {
+  const check = apiTokenStore.check(token);
+  return check ? { id: check.userId, role: check.role, scope: check.scope, mustChangePassword: check.mustChangePassword } : null;
 });
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
@@ -192,6 +200,8 @@ mountUserRoutes(app, {
   deleteUsersRows: (userId) => deleteUsersRows(db, userId),
   afterUserDeleted: (userId) => afterUserDeleted(userId),
 });
+// Settings › Profile's API Tokens (#68): each User makes, lists and revokes their own, from the web app only.
+mountApiTokenRoutes(app, apiTokenStore);
 // Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
