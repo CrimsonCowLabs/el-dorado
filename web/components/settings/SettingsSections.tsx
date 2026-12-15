@@ -77,13 +77,11 @@ function DraftSection({ children }: { children: (form: DraftForm) => ReactNode }
         save.mutate(update, { onSuccess: () => setDraft({}) });
       }}
     >
-      <div className="p-3 overflow-auto flex-1">
-        <div className="max-w-[560px]">
-          {isLoading && <div className="dim">Loading settings…</div>}
-          {error && <div className="down">Couldn&apos;t load settings: {(error as Error).message}</div>}
-          {data && children({ settings: data.settings, draft, onChange, connectionTest })}
-        </div>
-      </div>
+      <SectionBody>
+        {isLoading && <div className="dim">Loading settings…</div>}
+        {error && <div className="down">Couldn&apos;t load settings: {(error as Error).message}</div>}
+        {data && children({ settings: data.settings, draft, onChange, connectionTest })}
+      </SectionBody>
       <SettingsFooter
         saveSucceeded={save.isSuccess}
         saveError={save.error}
@@ -142,12 +140,21 @@ export function AdvancedSection() {
  * straight away, so it has no draft and no footer. */
 export function ProfileSection() {
   return (
-    <div className="p-3 overflow-auto flex-1">
-      <div className="max-w-[560px] [&>section:first-child]:mt-0">
+    <SectionBody>
+      <div className="[&>section:first-child]:mt-0">
         <PasskeySettings />
         <PasswordSettings />
         <SessionSettings />
       </div>
+    </SectionBody>
+  );
+}
+
+/** A section's scrolling body, its content kept to a readable width. */
+function SectionBody({ children }: { children: ReactNode }) {
+  return (
+    <div className="p-3 overflow-auto flex-1">
+      <div className="max-w-[560px]">{children}</div>
     </div>
   );
 }

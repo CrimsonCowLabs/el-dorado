@@ -9,7 +9,7 @@ export type PaletteCommandId = "settings" | "tour" | "plugins" | `plugin:${strin
 export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string; href?: string };
 
 export const PALETTE_COMMANDS: PaletteCommand[] = [
-  { id: "settings", label: "Settings", hint: "The Settings page: LLM Provider, market data, sign-in", href: settingsHref() },
+  { id: "settings", label: "Settings", hint: "The Settings page: LLM Provider, market data, passkeys and password", href: settingsHref() },
   { id: "plugins", label: "Plugins", hint: "The Plugins page: switch, set up and check Plugins", href: pluginsPageHref() },
   { id: "tour", label: "Take the tour", hint: "A walk through the workspace" },
 ];

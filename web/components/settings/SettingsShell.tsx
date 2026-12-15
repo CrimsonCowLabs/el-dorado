@@ -64,16 +64,19 @@ export default function SettingsShell({ children }: { children: ReactNode }) {
           >
             {SETTINGS_SECTIONS.map((section) => {
               const isCurrent = section.id === current;
+              const href = settingsHref(section.id);
               return (
                 <Link
                   key={section.id}
-                  href={settingsHref(section.id)}
+                  href={href}
                   aria-current={isCurrent ? "page" : undefined}
                   className={`px-3 py-1.5 whitespace-nowrap ${
                     isCurrent ? "bg-[#1f1a10] text-[var(--amber)]" : "dim hover:text-[var(--amber)]"
                   }`}
                   onClick={(e) => {
-                    if (!isCurrent) guardLeaving(e);
+                    // Only a link to this very URL keeps the section mounted: /settings and
+                    // /settings/ai are separate routes, so going between them drops the draft too.
+                    if (href !== pathname.replace(/\/+$/, "")) guardLeaving(e);
                   }}
                 >
                   {section.label}

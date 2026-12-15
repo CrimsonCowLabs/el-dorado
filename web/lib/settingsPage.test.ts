@@ -40,7 +40,7 @@ describe("settingsSectionOf", () => {
 });
 
 describe("SETTINGS_SECTIONS", () => {
-  it("lists every section the Settings modal had, in the nav's order", () => {
+  it("lists a section for each part of the old modal, in the nav's order", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual(["AI", "Market data", "Advanced", "Profile", "Plugins"]);
   });
 });

@@ -91,6 +91,12 @@ describe("SettingsShell", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("asks before going from /settings to /settings/ai, a separate route that starts a new draft", () => {
+    renderAt("/settings", true);
+    expect(click(navLink("AI"))).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
+  });
+
   it("asks when the tab is closed or reloaded with unsaved edits, and not without", () => {
     const { unmount } = renderAt("/settings/ai", true);
     const event = new Event("beforeunload", { cancelable: true });
