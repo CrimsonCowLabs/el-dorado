@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getApiKey } from "@/lib/api-key";
 import { apiUrl } from "@/lib/env";
-import { isSignedIn, OWNER_ACCOUNT_API_PATH, SESSION_COOKIE } from "@/lib/webSession";
+import { isSignedIn, OWNER_ACCOUNT_API_PATH, SESSION_COOKIE, SESSION_HEADER } from "@/lib/webSession";
 
 // A route handler (rather than next.config.ts rewrites) because rewrites
 // can't attach a header to the proxied request — and the shared API key
@@ -31,13 +31,14 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
 
   // The gate (#17, ADR-0016): nothing is forwarded with the API key without a live Web Session.
   // When the session can't be checked, the call fails closed.
+  const sessionId = req.cookies.get(SESSION_COOKIE)?.value;
   let signedIn: boolean;
   try {
-    signedIn = await isSignedIn(req.cookies.get(SESSION_COOKIE)?.value);
+    signedIn = await isSignedIn(sessionId);
   } catch {
     return NextResponse.json({ error: "The API server isn't reachable." }, { status: 503 });
   }
-  if (!signedIn) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  if (!signedIn || !sessionId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
   const url = `${API_URL}/api/${path.join("/")}${req.nextUrl.search}`;
   const apiKey = getApiKey();
@@ -46,6 +47,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   const contentType = req.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   if (apiKey) headers.set("x-api-key", apiKey);
+  // Whose call this is (ADR-0021, #60): the API resolves the Web Session to its User itself, so it
+  // acts for whoever is signed in rather than taking the proxy's word for a user id.
+  headers.set(SESSION_HEADER, sessionId);
   // Relayed, not fabricated: only meaningful (and only trusted by the API)
   // when TRUST_PROXY=1 is set there — see server/src/index.ts.
   const forwardedFor = req.headers.get("x-forwarded-for");

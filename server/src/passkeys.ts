@@ -1,9 +1,10 @@
-// Passkeys for the Owner Account (#18, ADR-0016): the default way to sign in, with the password
-// as the fallback. A passkey alone is enough. Verification is @simplewebauthn/server's; this
+// Passkeys (#18, ADR-0016): the default way to sign in, with the password as the fallback. A
+// passkey alone is enough. Each belongs to a User (ADR-0021, #60), and signs in as them. Verification is @simplewebauthn/server's; this
 // module decides the relying party, keeps the public-key credentials in terminal.db, and keeps
 // each challenge it hands out until it is used once or expires.
 import Database from "better-sqlite3";
 import { randomBytes } from "node:crypto";
+import { migrateToUsers, type User } from "./users.js";
 import { isIP } from "node:net";
 import {
   generateAuthenticationOptions,
@@ -23,25 +24,6 @@ export const DEFAULT_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 /** At most this many unanswered challenges are kept; the oldest goes first. Asking for a sign-in
  * challenge needs no Web Session, so this bounds what repeated asking can hold in memory. */
 export const DEFAULT_MAX_PENDING_CHALLENGES = 200;
-
-// Only public-key credentials: a passkey's private key never leaves the owner's device. The
-// user handle is the one WebAuthn user id every passkey is registered under; with
-// excludeCredentials, a device that already holds one of them refuses to register a second.
-export const PASSKEY_TABLES_SQL = `
-CREATE TABLE IF NOT EXISTS owner_passkeys (
-  credential_id TEXT PRIMARY KEY,
-  public_key BLOB NOT NULL,
-  counter INTEGER NOT NULL,
-  transports TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  last_used_at TEXT,
-  name TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS owner_passkey_user (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  user_handle TEXT NOT NULL
-);
-`;
 
 export type RelyingParty =
   | { available: true; id: string; origin: string }
@@ -119,27 +101,32 @@ export function passkeyNameProblem(name: unknown): string | null {
 }
 
 export interface Passkeys {
+  /** `registered` is whether any User has a passkey: the sign-in page asks before it knows who. */
   status(): PasskeyStatus;
-  /** Options for navigator.credentials.create(), to register one more passkey for the owner. */
-  registrationOptions(username: string): Promise<PublicKeyCredentialCreationOptionsJSON>;
-  /** Verifies a registration response and keeps its public key. False when it is refused. */
-  register(response: unknown): Promise<boolean>;
+  /** Options for navigator.credentials.create(), to register one more passkey for the User. */
+  registrationOptions(user: Pick<User, "id" | "username">): Promise<PublicKeyCredentialCreationOptionsJSON>;
+  /** Verifies a registration response and keeps its public key as the User's. False when it is
+   * refused. */
+  register(userId: number, response: unknown): Promise<boolean>;
   /** Options for navigator.credentials.get(). Discoverable: no credential ids are listed. */
   signInOptions(): Promise<PublicKeyCredentialRequestOptionsJSON>;
-  /** True only for a fresh, correctly signed answer to a sign-in challenge from a registered
-   * passkey; its signature counter is then stored. */
-  verifySignIn(response: unknown): Promise<boolean>;
-  /** Options for navigator.credentials.get() when a signed-in owner confirms it is them (#19),
+  /** The id of the User whose passkey gave a fresh, correctly signed answer to a sign-in
+   * challenge, whose signature counter is then stored; null for any other answer. */
+  verifySignIn(response: unknown): Promise<number | null>;
+  /** Options for navigator.credentials.get() when a signed-in User confirms it is them (#19),
    * as before changing the password. Its challenge answers only verifyConfirmation. */
   confirmationOptions(): Promise<PublicKeyCredentialRequestOptionsJSON>;
-  /** Like verifySignIn, for a challenge from confirmationOptions: a fresh passkey sign-in. */
-  verifyConfirmation(response: unknown): Promise<boolean>;
-  /** Every registered passkey, oldest first. */
-  list(): PasskeySummary[];
-  /** Renames a passkey (see passkeyNameProblem); false when there is no such passkey. */
-  rename(id: string, name: string): boolean;
-  /** Removes a passkey, so it can no longer sign in; false when there is no such passkey. */
-  remove(id: string): boolean;
+  /** Like verifySignIn, for a challenge from confirmationOptions, and true only for one of this
+   * User's passkeys: a fresh passkey sign-in as them. */
+  verifyConfirmation(userId: number, response: unknown): Promise<boolean>;
+  /** Every passkey of the User's, oldest first. */
+  list(userId: number): PasskeySummary[];
+  /** Renames one of the User's passkeys (see passkeyNameProblem); false when they have no such
+   * passkey. */
+  rename(userId: number, id: string, name: string): boolean;
+  /** Removes one of the User's passkeys, so it can no longer sign in; false when they have no
+   * such passkey. */
+  remove(userId: number, id: string): boolean;
 }
 
 type ChallengeKind = "registration" | "sign-in" | "confirmation";
@@ -172,25 +159,25 @@ export function openPasskeys(
     maxPendingChallenges = DEFAULT_MAX_PENDING_CHALLENGES,
   }: { relyingParty: RelyingParty; now?: () => number; challengeTtlMs?: number; maxPendingChallenges?: number }
 ): Passkeys {
-  db.exec(PASSKEY_TABLES_SQL);
+  migrateToUsers(db);
   nameUnnamedPasskeys(db);
 
-  const countPasskeys = db.prepare("SELECT COUNT(*) AS n FROM owner_passkeys");
-  const listPasskeys = db.prepare("SELECT credential_id, transports FROM owner_passkeys");
-  const getPasskey = db.prepare("SELECT credential_id, public_key, counter, transports FROM owner_passkeys WHERE credential_id = ?");
+  const countPasskeys = db.prepare("SELECT COUNT(*) AS n FROM passkeys");
+  const listPasskeys = db.prepare("SELECT credential_id, transports FROM passkeys WHERE user_id = ?");
+  const getPasskey = db.prepare("SELECT credential_id, user_id, public_key, counter, transports FROM passkeys WHERE credential_id = ?");
   const insertPasskey = db.prepare(
-    "INSERT INTO owner_passkeys (credential_id, public_key, counter, transports, created_at, name) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO passkeys (credential_id, user_id, public_key, counter, transports, created_at, name) VALUES (?, ?, ?, ?, ?, ?, ?)"
   );
   const selectSummaries = db.prepare(
-    "SELECT credential_id AS id, name, created_at AS addedAt, last_used_at AS lastUsedAt FROM owner_passkeys ORDER BY created_at, rowid"
+    "SELECT credential_id AS id, name, created_at AS addedAt, last_used_at AS lastUsedAt FROM passkeys WHERE user_id = ? ORDER BY created_at, rowid"
   );
-  const updateName = db.prepare("UPDATE owner_passkeys SET name = ? WHERE credential_id = ?");
-  const deletePasskey = db.prepare("DELETE FROM owner_passkeys WHERE credential_id = ?");
-  const updateCounter = db.prepare("UPDATE owner_passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?");
-  const getUserHandle = db.prepare("SELECT user_handle FROM owner_passkey_user WHERE id = 1");
-  const insertUserHandle = db.prepare("INSERT OR IGNORE INTO owner_passkey_user (id, user_handle) VALUES (1, ?)");
+  const updateName = db.prepare("UPDATE passkeys SET name = ? WHERE credential_id = ? AND user_id = ?");
+  const deletePasskey = db.prepare("DELETE FROM passkeys WHERE credential_id = ? AND user_id = ?");
+  const updateCounter = db.prepare("UPDATE passkeys SET counter = ?, last_used_at = ? WHERE credential_id = ?");
+  const getUserHandle = db.prepare("SELECT passkey_user_handle AS handle FROM users WHERE id = ?");
+  const setUserHandle = db.prepare("UPDATE users SET passkey_user_handle = ? WHERE id = ? AND passkey_user_handle IS NULL");
 
-  type PasskeyRow = { credential_id: string; public_key: Buffer; counter: number; transports: string };
+  type PasskeyRow = { credential_id: string; user_id: number; public_key: Buffer; counter: number; transports: string };
   const challenges = challengeBook({ ttlMs: challengeTtlMs, max: maxPendingChallenges, now });
   const isoNow = () => new Date(now()).toISOString();
 
@@ -199,9 +186,12 @@ export function openPasskeys(
     return relyingParty;
   }
 
-  function userHandle(): string {
-    insertUserHandle.run(randomBytes(32).toString("base64url"));
-    return (getUserHandle.get() as { user_handle: string }).user_handle;
+  /** The WebAuthn user id the User's passkeys are registered under, made with their first. */
+  function userHandle(userId: number): string {
+    setUserHandle.run(randomBytes(32).toString("base64url"), userId);
+    const row = getUserHandle.get(userId) as { handle: string | null } | undefined;
+    if (!row?.handle) throw new Error("There is no such User.");
+    return row.handle;
   }
 
   return {
@@ -212,18 +202,18 @@ export function openPasskeys(
         : { available: false, origin: relyingParty.origin, reason: relyingParty.reason, registered };
     },
 
-    async registrationOptions(username) {
+    async registrationOptions(user) {
       const rp = relyingPartyOrThrow();
-      const existing = listPasskeys.all() as { credential_id: string; transports: string }[];
+      const existing = listPasskeys.all(user.id) as { credential_id: string; transports: string }[];
       const options = await generateRegistrationOptions({
         rpName: RP_NAME,
         rpID: rp.id,
-        userName: username,
-        userID: new Uint8Array(Buffer.from(userHandle(), "base64url")),
+        userName: user.username,
+        userID: new Uint8Array(Buffer.from(userHandle(user.id), "base64url")),
         timeout: challengeTtlMs,
         attestationType: "none",
         excludeCredentials: existing.map((p) => ({ id: p.credential_id, transports: JSON.parse(p.transports) })),
-        // A passkey alone signs in, so it must be discoverable and must verify the owner (a PIN,
+        // A passkey alone signs in, so it must be discoverable and must verify the User (a PIN,
         // fingerprint or face), not only show that someone touched the device.
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
       });
@@ -231,7 +221,7 @@ export function openPasskeys(
       return options;
     },
 
-    async register(response) {
+    async register(userId, response) {
       if (!relyingParty.available) return false;
       try {
         const verification = await verifyRegistrationResponse({
@@ -245,11 +235,12 @@ export function openPasskeys(
         const { credential } = verification.registrationInfo;
         insertPasskey.run(
           credential.id,
+          userId,
           Buffer.from(credential.publicKey),
           credential.counter,
           JSON.stringify(credential.transports ?? []),
           isoNow(),
-          nextDefaultName(db)
+          nextDefaultName(db, userId)
         );
         return true;
       } catch {
@@ -261,16 +252,16 @@ export function openPasskeys(
     signInOptions: () => authenticationOptions("sign-in"),
     verifySignIn: (response) => verifyAuthentication("sign-in", response),
     confirmationOptions: () => authenticationOptions("confirmation"),
-    verifyConfirmation: (response) => verifyAuthentication("confirmation", response),
+    verifyConfirmation: async (userId, response) => (await verifyAuthentication("confirmation", response, userId)) === userId,
 
-    list: () => selectSummaries.all() as PasskeySummary[],
+    list: (userId) => selectSummaries.all(userId) as PasskeySummary[],
 
-    rename(id, name) {
-      return updateName.run(name.trim(), id).changes > 0;
+    rename(userId, id, name) {
+      return updateName.run(name.trim(), id, userId).changes > 0;
     },
 
-    remove(id) {
-      return deletePasskey.run(id).changes > 0;
+    remove(userId, id) {
+      return deletePasskey.run(id, userId).changes > 0;
     },
   };
 
@@ -285,12 +276,14 @@ export function openPasskeys(
     return options;
   }
 
-  async function verifyAuthentication(kind: AuthenticationKind, response: unknown): Promise<boolean> {
-    if (!relyingParty.available) return false;
+  /** The passkey's User when the answer is good (and, given `userId`, the passkey is theirs). A
+   * passkey of another User's is refused before its challenge is taken. */
+  async function verifyAuthentication(kind: AuthenticationKind, response: unknown, userId?: number): Promise<number | null> {
+    if (!relyingParty.available) return null;
     const id = (response as { id?: unknown } | null)?.id;
-    if (typeof id !== "string") return false;
+    if (typeof id !== "string") return null;
     const row = getPasskey.get(id) as PasskeyRow | undefined;
-    if (!row) return false;
+    if (!row || (userId !== undefined && row.user_id !== userId)) return null;
     try {
       const verification = await verifyAuthenticationResponse({
         response: response as AuthenticationResponseJSON,
@@ -305,39 +298,36 @@ export function openPasskeys(
         },
         requireUserVerification: true,
       });
-      if (!verification.verified) return false;
+      if (!verification.verified) return null;
       updateCounter.run(verification.authenticationInfo.newCounter, isoNow(), row.credential_id);
-      return true;
+      return row.user_id;
     } catch {
       // Malformed, or refused by a check: the challenge, origin, RP ID, signature or counter.
-      return false;
+      return null;
     }
   }
 }
 
-/** "Passkey N", for the first N past the number of passkeys that none is already called. */
-function nextDefaultName(db: Database.Database): string {
-  const names = (db.prepare("SELECT name FROM owner_passkeys WHERE name <> ''").all() as { name: string }[]).map(
-    (r) => r.name
-  );
+/** "Passkey N", for the first N past the number of the User's passkeys that none of theirs is
+ * already called. */
+function nextDefaultName(db: Database.Database, userId: number): string {
+  const names = (
+    db.prepare("SELECT name FROM passkeys WHERE user_id = ? AND name <> ''").all(userId) as { name: string }[]
+  ).map((r) => r.name);
   const taken = new Set(names);
   let n = names.length + 1;
   while (taken.has(`Passkey ${n}`)) n++;
   return `Passkey ${n}`;
 }
 
-/** Passkeys registered before #19 had no name: the column is added, and each gets a default
- * name in the order they were added. */
+/** Passkeys registered before #19 had no name (migrateToUsers keeps it empty): each gets a
+ * default name in the order they were added. */
 function nameUnnamedPasskeys(db: Database.Database) {
-  const columns = db.prepare("PRAGMA table_info(owner_passkeys)").all() as { name: string }[];
-  if (!columns.some((c) => c.name === "name")) {
-    db.exec("ALTER TABLE owner_passkeys ADD COLUMN name TEXT NOT NULL DEFAULT ''");
-  }
-  const setName = db.prepare("UPDATE owner_passkeys SET name = ? WHERE credential_id = ?");
+  const setName = db.prepare("UPDATE passkeys SET name = ? WHERE credential_id = ?");
   db.transaction(() => {
     const unnamed = db
-      .prepare("SELECT credential_id FROM owner_passkeys WHERE name = '' ORDER BY created_at, rowid")
-      .all() as { credential_id: string }[];
-    for (const { credential_id } of unnamed) setName.run(nextDefaultName(db), credential_id);
+      .prepare("SELECT credential_id, user_id FROM passkeys WHERE name = '' ORDER BY created_at, rowid")
+      .all() as { credential_id: string; user_id: number }[];
+    for (const { credential_id, user_id } of unnamed) setName.run(nextDefaultName(db, user_id), credential_id);
   })();
 }

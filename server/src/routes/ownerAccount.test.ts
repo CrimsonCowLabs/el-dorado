@@ -125,7 +125,7 @@ describe("creating the Owner Account", () => {
       await signIn("aaron", "correct horse battery"),
       await checkSession(created.body.session.id),
     ];
-    const hash = (sqlite.prepare("SELECT password_hash FROM owner_account").get() as { password_hash: string })
+    const hash = (sqlite.prepare("SELECT password_hash FROM users").get() as { password_hash: string })
       .password_hash;
     for (const res of responses) {
       expect(res.text).not.toContain("correct horse battery");
@@ -144,7 +144,7 @@ describe("signing in", () => {
     const res = await signIn("aaron", "correct horse battery");
     expect(res.status).toBe(201);
     expect(res.body.session).toEqual({ id: expect.any(String), expiresAt: expect.any(String) });
-    expect((await checkSession(res.body.session.id)).body).toEqual({ expiresAt: res.body.session.expiresAt, username: "aaron" });
+    expect((await checkSession(res.body.session.id)).body).toEqual({ expiresAt: res.body.session.expiresAt, username: "aaron", role: "admin" });
   });
 
   it("refuses a wrong password and a wrong username with the same message", async () => {
@@ -182,7 +182,7 @@ describe("Web Sessions", () => {
     const { session } = (await createAccount()).body;
     const res = await checkSession(session.id);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ expiresAt: session.expiresAt, username: "aaron" });
+    expect(res.body).toEqual({ expiresAt: session.expiresAt, username: "aaron", role: "admin" });
   });
 
   it("signing out ends the session, so its id no longer works", async () => {
@@ -448,6 +448,52 @@ describe("passkeys (#18)", () => {
       expect((await checkSession(sessionId)).status).toBe(200);
       expect((await checkSession(laptop)).status).toBe(401);
       expect((await checkSession(phone)).status).toBe(401);
+    });
+
+    // Users (ADR-0021, #60): nothing makes a second User yet, so the test puts one in the table.
+    describe("for a second User", () => {
+      let beaSession: string;
+
+      beforeEach(async () => {
+        const hash = (sqlite.prepare("SELECT password_hash FROM users WHERE id = 1").get() as { password_hash: string }).password_hash;
+        sqlite
+          .prepare("INSERT INTO users (id, username, password_hash, created_at, password_changed_at) VALUES (2, 'bea', ?, 'now', 'now')")
+          .run(hash);
+        beaSession = (await signIn("bea", "correct horse battery")).body.session.id;
+      });
+
+      it("signs in as them, with a session of their own", async () => {
+        expect((await checkSession(beaSession)).body).toMatchObject({ username: "bea", role: "user" });
+      });
+
+      it("manages only their own passkeys and sessions", async () => {
+        const aarons = await registerPasskey();
+        expect((await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn(beaSession) })).body).toEqual({
+          passkeys: [],
+        });
+        expect((await rename(aarons.credentialId, "Mine now", signedIn(beaSession))).status).toBe(404);
+        expect((await remove(aarons.credentialId, signedIn(beaSession))).status).toBe(404);
+        const res = await call("DELETE", "/api/owner-account/sessions/others", { headers: signedIn(beaSession) });
+        expect(res.body).toEqual({ ended: 0 });
+        expect((await checkSession(sessionId)).status).toBe(200);
+      });
+
+      it("signs in as the User whose passkey answered", async () => {
+        const aarons = await registerPasskey();
+        const res = await passkeySignIn(aarons);
+        expect((await checkSession(res.body.session.id)).body).toMatchObject({ username: "aaron" });
+      });
+
+      it("changes only their own password, confirmed by their own password or passkey", async () => {
+        const aarons = await registerPasskey();
+        const passkey = aarons.signIn({ challenge: (await confirmationOptions(signedIn(beaSession))).body.challenge, origin, rpId });
+        expect((await changePassword({ passkey, newPassword: "bea's new password" }, signedIn(beaSession))).status).toBe(403);
+        const res = await changePassword({ currentPassword: "correct horse battery", newPassword: "bea's new password" }, signedIn(beaSession));
+        expect(res.status).toBe(204);
+        expect((await signIn("bea", "bea's new password")).status).toBe(201);
+        expect((await signIn("aaron", "correct horse battery")).status).toBe(201);
+        expect((await checkSession(sessionId)).status).toBe(200);
+      });
     });
   });
 });

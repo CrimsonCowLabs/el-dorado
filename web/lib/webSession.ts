@@ -9,6 +9,10 @@ import { apiUrl } from "./env";
 
 export const SESSION_COOKIE = "eldorado_session";
 
+/** The header that carries a Web Session's id to the API server: to the Owner Account API, and
+ * from the /api proxy to every other route, where it names the User the call is for (ADR-0021). */
+export const SESSION_HEADER = "x-session-id";
+
 /** The Owner Account API's path on the API server. The /api proxy never forwards to it. */
 export const OWNER_ACCOUNT_API_PATH = "owner-account";
 
@@ -41,7 +45,7 @@ export async function isSignedIn(sessionId: string | undefined): Promise<boolean
 export async function currentSession(sessionId: string | undefined): Promise<{ username: string } | null> {
   if (!sessionId) return null;
   const res = await fetch(ownerAccountUrl("/sessions/current"), {
-    headers: headers({ "x-session-id": sessionId }),
+    headers: headers({ [SESSION_HEADER]: sessionId }),
     cache: "no-store",
   });
   if (res.status === 401) return null;
@@ -119,7 +123,7 @@ async function callOwnerAccount(
 ): Promise<Response | { ok: false; status: number; error: string }> {
   const extra: Record<string, string> = {};
   if (body !== undefined) extra["content-type"] = "application/json";
-  if (sessionId) extra["x-session-id"] = sessionId;
+  if (sessionId) extra[SESSION_HEADER] = sessionId;
   try {
     return await fetch(ownerAccountUrl(path), {
       method,
@@ -136,7 +140,7 @@ async function callOwnerAccount(
 export async function endSession(sessionId: string): Promise<void> {
   await fetch(ownerAccountUrl("/sessions/current"), {
     method: "DELETE",
-    headers: headers({ "x-session-id": sessionId }),
+    headers: headers({ [SESSION_HEADER]: sessionId }),
     cache: "no-store",
   });
 }

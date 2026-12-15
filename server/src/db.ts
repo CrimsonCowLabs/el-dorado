@@ -6,6 +6,7 @@ import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
+import { addUserIdColumn, migrateToUsers } from "./users.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
 // compiled, dist/db.js sits two levels below /app instead of server/src, so
@@ -406,6 +407,27 @@ if (!pendingActionsSql.includes("'SET_CASH'")) {
 // An orders table from eodgooch/OpenTerminal#199 gains replaces (eodgooch/OpenTerminal#200).
 const orderColumns = new Set((db.prepare("PRAGMA table_info(orders)").all() as Array<{ name: string }>).map((c) => c.name));
 if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replaces TEXT");
+
+// Users (ADR-0021, #60): the Owner Account becomes the first User and an Admin, with its passkeys
+// and Web Sessions (users.ts), and every table of a User's personal data gains the `user_id` of
+// the User it belongs to, every existing row the first Admin's. Daily Valuation runs, congress
+// trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
+// which adds its own. Run after every rebuild above, which copies the columns it knows by name.
+migrateToUsers(db);
+for (const table of [
+  "portfolios",
+  "transactions",
+  "pending_actions",
+  "portfolio_links",
+  "orders",
+  "pending_orders",
+  "daily_valuations",
+  "daily_valuation_positions",
+  "memory_entries",
+  "audit_log",
+]) {
+  addUserIdColumn(db, table);
+}
 
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();
 if (!defaultPortfolio) {

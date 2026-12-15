@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { AS_OF_HEADER, STALE_HEADER, WINDOW_START_HEADER } from "@/lib/history";
-import { SESSION_COOKIE } from "@/lib/webSession";
+import { SESSION_COOKIE, SESSION_HEADER } from "@/lib/webSession";
 import { GET, POST } from "./route";
 
 // The proxy is how the browser reaches the API server, so any history
@@ -112,6 +112,15 @@ describe("API proxy gate", () => {
 
     expect(res.status).toBe(200);
     expect(forwardedCalls(fetchMock)[0][0]).toMatch(/\/api\/memory$/);
+  });
+
+  it("forwards the Web Session with the call, so the API acts for its User (ADR-0021)", async () => {
+    const fetchMock = upstreamReturning({});
+
+    await call(GET, ["memory"]);
+
+    const headers = new Headers(forwardedCalls(fetchMock)[0][1]?.headers);
+    expect(headers.get(SESSION_HEADER)).toBe(LIVE_SESSION);
   });
 
   it("never forwards a browser's call to the Owner Account API, even signed in", async () => {

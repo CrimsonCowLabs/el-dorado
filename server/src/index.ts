@@ -18,7 +18,7 @@ import { openOwnerAccountStore } from "./ownerAccount.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
 import { allStats } from "./providers/registry.js";
-import { requireApiKey } from "./auth.js";
+import { requireApiKey, setSessionUserLookup } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
 import { startCongressTradesSync, startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
@@ -49,6 +49,14 @@ import { closeOnShutdown } from "./shutdown.js";
 // route runs; env vars still win over them, and each read goes to the table, so a value
 // stored later applies to the next request.
 setSettingsStore(openSettingsStore(db));
+
+// Users (ADR-0021, #60): every route behind requireApiKey acts for a User, the one whose Web
+// Session the web proxy forwards as X-Session-Id (or, with API_KEY alone, the first Admin).
+const ownerAccountStore = openOwnerAccountStore(db);
+setSessionUserLookup((sessionId) => {
+  const user = ownerAccountStore.checkSession(sessionId)?.user;
+  return user ? { id: user.id, role: user.role } : null;
+});
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
 // Attached before any route runs so the first requests after boot can serve
@@ -135,7 +143,7 @@ app.use(express.json());
 // Passkeys (#18) are tied to the configured web origin: its host name is the relying party ID
 // and the origin itself the only one a passkey answer may come from.
 mountOwnerAccountRoutes(app, {
-  store: openOwnerAccountStore(db),
+  store: ownerAccountStore,
   throttle: createSignInThrottle(),
   passkeys: openPasskeys(db, { relyingParty: relyingPartyFor(webOrigin()) }),
 });

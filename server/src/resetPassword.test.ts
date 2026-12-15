@@ -22,20 +22,20 @@ function answers(...values: string[]) {
 describe("resetPassword", () => {
   it("sets the new password and ends every Web Session", async () => {
     await store.create("aaron", "forgotten password");
-    const session = store.createSession();
+    const session = store.createSession(1);
 
     const result = await resetPassword({ store, readPassword: answers("a new password", "a new password") });
 
     expect(result).toEqual({ ok: true, message: expect.stringContaining("aaron") });
-    expect(await store.verify("aaron", "a new password")).toBe(true);
-    expect(await store.verify("aaron", "forgotten password")).toBe(false);
+    expect(await store.verify("aaron", "a new password")).toMatchObject({ username: "aaron" });
+    expect(await store.verify("aaron", "forgotten password")).toBeNull();
     expect(store.checkSession(session.id)).toBeNull();
   });
 
   it("can change the username too", async () => {
     await store.create("aaron", "forgotten password");
     await resetPassword({ store, username: "gooch", readPassword: answers("a new password", "a new password") });
-    expect(await store.verify("gooch", "a new password")).toBe(true);
+    expect(await store.verify("gooch", "a new password")).toMatchObject({ username: "gooch" });
   });
 
   it("changes nothing when the two passwords differ or are too short", async () => {
@@ -44,7 +44,7 @@ describe("resetPassword", () => {
     const short = await resetPassword({ store, readPassword: answers("short", "short") });
     expect(mismatch.ok).toBe(false);
     expect(short.ok).toBe(false);
-    expect(await store.verify("aaron", "forgotten password")).toBe(true);
+    expect(await store.verify("aaron", "forgotten password")).toMatchObject({ username: "aaron" });
   });
 
   it("points to the Setup Wizard when there is no account yet", async () => {

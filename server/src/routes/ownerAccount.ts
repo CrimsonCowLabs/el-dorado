@@ -6,7 +6,7 @@
 //   GET    /api/owner-account                   -> { exists }
 //   POST   /api/owner-account                   { username, password } -> 201 { session } | 409 | 400
 //   POST   /api/owner-account/sessions          { username, password } -> 201 { session } | 401 | 429
-//   GET    /api/owner-account/sessions/current  (X-Session-Id) -> { expiresAt, username } | 401
+//   GET    /api/owner-account/sessions/current  (X-Session-Id) -> { expiresAt, username, role } | 401
 //   DELETE /api/owner-account/sessions/current  (X-Session-Id) -> 204
 //
 // Passkeys (#18), whose `options` are WebAuthn's, for @simplewebauthn/browser:
@@ -26,13 +26,19 @@
 // Each also answers 401 without a live session.
 //
 // `session` is { id, expiresAt }. Nothing here ever returns the password or its hash.
+//
+// Since ADR-0021 (#60) the account is a User: a sign-in opens a session of the User it signed in
+// as, and the Settings paths manage the session's own User's passkeys, password and sessions.
+// Creating the account makes the first User, an Admin. The web proxy forwards the session to
+// every other route as X-Session-Id, where requireApiKey (auth.ts) resolves it to its User.
 import { Router, type Express, type RequestHandler, type Response } from "express";
-import { requireApiKey } from "../auth.js";
+import { requireApiKeyOnly } from "../auth.js";
 import {
   OwnerAccountExistsError,
   credentialsProblem,
   passwordProblem,
   type OwnerAccountStore,
+  type SessionCheck,
 } from "../ownerAccount.js";
 import { PasskeysUnavailableError, passkeyNameProblem, type Passkeys } from "../passkeys.js";
 import type { SignInThrottle } from "../signInThrottle.js";
@@ -58,8 +64,8 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
       const { username, password } = req.body ?? {};
       const problem = credentialsProblem(username, password);
       if (problem) return res.status(400).json({ error: problem });
-      await store.create(username, password);
-      res.status(201).json({ session: store.createSession() });
+      const user = await store.create(username, password);
+      res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
       if (err instanceof OwnerAccountExistsError) return res.status(409).json({ error: err.message });
       next(err);
@@ -86,11 +92,10 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
     try {
       if (passwordGuessLimited(res)) return;
       const { username, password } = req.body ?? {};
-      if (typeof username !== "string" || typeof password !== "string" || !(await store.verify(username, password))) {
-        return res.status(401).json({ error: WRONG_CREDENTIALS });
-      }
+      const user = typeof username === "string" && typeof password === "string" ? await store.verify(username, password) : null;
+      if (!user) return res.status(401).json({ error: WRONG_CREDENTIALS });
       throttle.recordSuccess();
-      res.status(201).json({ session: store.createSession() });
+      res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
       next(err);
     }
@@ -110,28 +115,33 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
 
   router.post("/sessions/passkey", async (req, res, next) => {
     try {
-      if (!(await passkeys.verifySignIn(req.body?.response))) {
+      const userId = await passkeys.verifySignIn(req.body?.response);
+      if (userId === null) {
         return res.status(401).json({ error: "That passkey wasn't accepted. Try again, or use your password." });
       }
-      res.status(201).json({ session: store.createSession() });
+      res.status(201).json({ session: store.createSession(userId) });
     } catch (err) {
       next(err);
     }
   });
 
-  router.get("/passkeys", (_req, res) => {
+  router.get("/passkeys",(_req, res) => {
     res.json(passkeys.status());
   });
 
-  /** Registering a passkey needs a signed-in Web Session (X-Session-Id). */
+  /** Registering a passkey needs a signed-in Web Session (X-Session-Id), whose User it is for. */
   const requireSession: RequestHandler = (req, res, next) => {
-    if (!store.checkSession(req.header("x-session-id") ?? "")) return res.status(401).json({ error: "Not signed in." });
+    const session = store.checkSession(req.header("x-session-id") ?? "");
+    if (!session) return res.status(401).json({ error: "Not signed in." });
+    res.locals.session = session;
     next();
   };
+  /** The User of the session requireSession checked. */
+  const sessionUser = (res: Response) => (res.locals.session as SessionCheck).user;
 
   router.post("/passkeys/options", requireSession, async (_req, res, next) => {
     try {
-      res.json(await passkeys.registrationOptions(store.username() ?? ""));
+      res.json(await passkeys.registrationOptions(sessionUser(res)));
     } catch (err) {
       if (err instanceof PasskeysUnavailableError) return res.status(409).json({ error: err.message });
       next(err);
@@ -140,7 +150,7 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
 
   router.post("/passkeys", requireSession, async (req, res, next) => {
     try {
-      if (!(await passkeys.register(req.body?.response))) {
+      if (!(await passkeys.register(sessionUser(res).id, req.body?.response))) {
         return res.status(400).json({ error: "That passkey couldn't be registered. Try again." });
       }
       res.status(201).json({ registered: true });
@@ -150,21 +160,21 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   });
 
   // Managing the sign-in from Settings (#19). Removing a passkey needs only the session: the
-  // password always stays, so even the last passkey can go without locking the owner out.
+  // password always stays, so even the last passkey can go without locking the User out.
   router.get("/passkeys/registered", requireSession, (_req, res) => {
-    res.json({ passkeys: passkeys.list() });
+    res.json({ passkeys: passkeys.list(sessionUser(res).id) });
   });
 
   router.patch("/passkeys/:id", requireSession, (req, res) => {
     const name = req.body?.name;
     const problem = passkeyNameProblem(name);
     if (problem) return res.status(400).json({ error: problem });
-    if (!passkeys.rename(req.params.id, name)) return res.status(404).json({ error: "There is no such passkey." });
+    if (!passkeys.rename(sessionUser(res).id, req.params.id, name)) return res.status(404).json({ error: "There is no such passkey." });
     res.status(204).end();
   });
 
   router.delete("/passkeys/:id", requireSession, (req, res) => {
-    if (!passkeys.remove(req.params.id)) return res.status(404).json({ error: "There is no such passkey." });
+    if (!passkeys.remove(sessionUser(res).id, req.params.id)) return res.status(404).json({ error: "There is no such passkey." });
     res.status(204).end();
   });
 
@@ -184,22 +194,23 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   router.post("/password", requireSession, async (req, res, next) => {
     try {
       const { newPassword, currentPassword, passkey } = req.body ?? {};
+      const user = sessionUser(res);
       const problem = passwordProblem(newPassword);
       if (problem) return res.status(400).json({ error: problem });
       if (passkey !== undefined) {
-        if (!(await passkeys.verifyConfirmation(passkey))) {
+        if (!(await passkeys.verifyConfirmation(user.id, passkey))) {
           return res.status(403).json({ error: "That passkey wasn't accepted. Try again, or use your current password." });
         }
       } else if (typeof currentPassword === "string") {
         if (passwordGuessLimited(res)) return;
-        if (!(await store.verify(store.username() ?? "", currentPassword))) {
+        if ((await store.verify(user.username, currentPassword))?.id !== user.id) {
           return res.status(403).json({ error: "That isn't your current password." });
         }
         throttle.recordSuccess();
       } else {
         return res.status(403).json({ error: "Enter your current password, or confirm with a passkey." });
       }
-      await store.changePassword(newPassword, req.header("x-session-id") ?? "");
+      await store.changePassword(user.id, newPassword, req.header("x-session-id") ?? "");
       res.status(204).end();
     } catch (err) {
       next(err);
@@ -213,8 +224,8 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   router.get("/sessions/current", (req, res) => {
     const session = store.checkSession(req.header("x-session-id") ?? "");
     if (!session) return res.status(401).json({ error: "Not signed in." });
-    // The username is for the TopBar's user menu (#52); a live Web Session means the Owner Account exists.
-    res.json({ ...session, username: store.username() });
+    // The username is for the TopBar's user menu (#52), and the role for what an Admin alone sees.
+    res.json({ expiresAt: session.expiresAt, username: session.user.username, role: session.user.role });
   });
 
   router.delete("/sessions/current", (req, res) => {
@@ -226,7 +237,8 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   return router;
 }
 
-/** Mounts the Owner Account API at /api/owner-account behind the X-Api-Key check. */
+/** Mounts the Owner Account API at /api/owner-account behind the X-Api-Key check, acting for no
+ * User: here X-Session-Id is the session being checked or used. */
 export function mountOwnerAccountRoutes(app: Express, deps: OwnerAccountDeps): void {
-  app.use("/api/owner-account", requireApiKey, ownerAccountRouter(deps));
+  app.use("/api/owner-account", requireApiKeyOnly, ownerAccountRouter(deps));
 }

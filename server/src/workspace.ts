@@ -13,6 +13,7 @@
 // terminal.db from the one it synced with, whatever its version.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { addUserIdColumn } from "./users.js";
 
 export const WORKSPACE_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS workspace (
@@ -85,6 +86,9 @@ export function openWorkspaceStore(
   const columns = db.prepare("PRAGMA table_info(workspace)").all() as { name: string }[];
   if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
   db.prepare("UPDATE workspace SET identity = ? WHERE identity IS NULL").run(randomUUID());
+  // The Workspace is a User's (ADR-0021, #60): the one row is the first Admin's until #63 gives
+  // each User their own.
+  addUserIdColumn(db, "workspace");
 
   const select = db.prepare("SELECT data, version, updated_at, identity FROM workspace WHERE id = 1");
   const upsert = db.prepare(
