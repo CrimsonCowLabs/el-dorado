@@ -82,9 +82,9 @@ interface OllamaProviderConfig {
  * `ollama-cloud` falls back to the hosted default when OLLAMA_BASE_URL is unset, but a
  * self-hosted deployment pointing nowhere is a config error, not a reasonable default --
  * so `ollama` throws LlmConfigError instead of silently defaulting toward ollama.com. */
-function resolveBaseUrl(config: OllamaProviderConfig): string {
-  if (config.useAuth) return getSetting("OLLAMA_BASE_URL") || DEFAULT_BASE_URL;
-  const baseUrl = getSetting("OLLAMA_BASE_URL");
+function resolveBaseUrl(config: OllamaProviderConfig, userId: number): string {
+  if (config.useAuth) return getSetting("OLLAMA_BASE_URL", userId) || DEFAULT_BASE_URL;
+  const baseUrl = getSetting("OLLAMA_BASE_URL", userId);
   if (!baseUrl) {
     throw new LlmConfigError(
       `OLLAMA_BASE_URL is required when LLM_PROVIDER="${config.name}" (self-hosted Ollama has no hosted default). ` +
@@ -99,25 +99,27 @@ function resolveBaseUrl(config: OllamaProviderConfig): string {
 // No `thinking`/reasoning param is sent: no extended-thinking parity with the
 // anthropic provider for now. Shared by both ollama-cloud and ollama (self-hosted);
 // see OllamaProviderConfig above for what differs between them.
-function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
+function createOllamaProvider(config: OllamaProviderConfig, userId: number): LlmProvider {
   return {
     name: config.name,
 
     hasCredentials(): boolean {
-      return config.useAuth ? Boolean(getSetting("OLLAMA_API_KEY")) : Boolean(getSetting("OLLAMA_BASE_URL"));
+      return config.useAuth
+        ? Boolean(getSetting("OLLAMA_API_KEY", userId))
+        : Boolean(getSetting("OLLAMA_BASE_URL", userId));
     },
 
     missingCredentialHint(): string {
-      return config.useAuth ? "set OLLAMA_API_KEY on the server." : "set OLLAMA_BASE_URL on the server.";
+      return config.useAuth ? "set OLLAMA_API_KEY in Settings › AI." : "set OLLAMA_BASE_URL in Settings › AI.";
     },
 
     async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
-      const baseUrl = resolveBaseUrl(config);
+      const baseUrl = resolveBaseUrl(config, userId);
       const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(config.useAuth ? { Authorization: `Bearer ${getSetting("OLLAMA_API_KEY")}` } : {}),
+          ...(config.useAuth ? { Authorization: `Bearer ${getSetting("OLLAMA_API_KEY", userId)}` } : {}),
         },
         body: JSON.stringify({
           // OLLAMA_MODEL is checked ahead of the shared LLM_MODEL (eodgooch/OpenTerminal#85): when this provider
@@ -125,7 +127,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
           // groq), LLM_MODEL holds THAT provider's model id, not a valid Ollama model name,
           // so a dedicated Setting is needed here. Shared by both ollama-cloud and the
           // self-hosted ollama provider, same as every other Setting lookup in this function.
-          model: model || getSetting("OLLAMA_MODEL") || getSetting("LLM_MODEL") || DEFAULT_MODEL,
+          model: model || getSetting("OLLAMA_MODEL", userId) || getSetting("LLM_MODEL", userId) || DEFAULT_MODEL,
           messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toOllamaMessage)],
           stream: false,
           ...(tools && tools.length > 0 ? { tools: tools.map(toOllamaTool) } : {}),
@@ -167,7 +169,7 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
     // image-bearing turn's missing OLLAMA_VISION_MODEL falls back to the regular
     // LLM_MODEL rather than declining. Deliberately stops at LLM_MODEL (not
     // DEFAULT_MODEL) -- `{ model: undefined }` means "no override", which leaves the
-    // rest of chat()'s own `model || getSetting("LLM_MODEL") || DEFAULT_MODEL` chain as
+    // rest of chat()'s own `model || getSetting("LLM_MODEL", userId) || DEFAULT_MODEL` chain as
     // the single place that resolves the final default, so the two can't drift apart.
     // Identical for both ollama-cloud and the self-hosted `ollama` provider
     // (config.useAuth doesn't affect this policy).
@@ -175,15 +177,21 @@ function createOllamaProvider(config: OllamaProviderConfig): LlmProvider {
       // OLLAMA_MODEL slots in between OLLAMA_VISION_MODEL and LLM_MODEL (eodgooch/OpenTerminal#85), mirroring
       // the same reasoning as the chat() model chain above: LLM_MODEL may hold some other
       // active provider's model id when this provider is only serving as a fallback.
-      return { model: getSetting("OLLAMA_VISION_MODEL") || getSetting("OLLAMA_MODEL") || getSetting("LLM_MODEL") };
+      return {
+        model: getSetting("OLLAMA_VISION_MODEL", userId) || getSetting("OLLAMA_MODEL", userId) || getSetting("LLM_MODEL", userId),
+      };
     },
   };
 }
 
 /** Ollama's hosted service (ollama.com) -- api-key auth, defaults OLLAMA_BASE_URL
  * toward the hosted endpoint when unset. */
-export const ollamaProvider: LlmProvider = createOllamaProvider({ name: "ollama-cloud", useAuth: true });
+export function ollamaProviderFor(userId: number): LlmProvider {
+  return createOllamaProvider({ name: "ollama-cloud", useAuth: true }, userId);
+}
 
 /** A self-hosted Ollama server -- no auth header ever sent, and OLLAMA_BASE_URL is
  * required (no silent fallback to the hosted default). See eodgooch/OpenTerminal#77/ADR-0001. */
-export const ollamaSelfHostedProvider: LlmProvider = createOllamaProvider({ name: "ollama", useAuth: false });
+export function ollamaSelfHostedProviderFor(userId: number): LlmProvider {
+  return createOllamaProvider({ name: "ollama", useAuth: false }, userId);
+}

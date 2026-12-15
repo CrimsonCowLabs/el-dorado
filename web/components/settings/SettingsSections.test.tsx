@@ -5,11 +5,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import SettingsShell from "./SettingsShell";
-import { AdvancedSection, AiSection, BrokersSection } from "./SettingsSections";
+import { AiSection, BrokersSection } from "./SettingsSections";
 import { apiGet, apiPut } from "../../lib/api";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import type { SettingView } from "../../lib/settingsForm";
 import { webSessionQuery } from "../../lib/useWebSession";
+import type { AiAvailability } from "../../lib/aiAvailability";
 
 // A Settings page section with a draft (#51), in the page's frame against a stubbed API: the
 // draft-and-save footer works as the modal's did, and the nav asks before leaving unsaved edits.
@@ -26,15 +27,15 @@ const settings: SettingView[] = [
   { name: "OLLAMA_MODEL", tier: "advanced", source: "default", editable: true, secret: false, value: null },
 ];
 
-async function renderAdvanced() {
-  vi.mocked(usePathname).mockReturnValue("/settings/advanced");
+async function renderAiSection() {
+  vi.mocked(usePathname).mockReturnValue("/settings/ai");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  // Advanced is a Server section, shown to an Admin (#64).
+  // Settings › AI, whose advanced Settings (Ollama's model among them) are the User's own (#69).
   client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role: "admin" });
   render(
     <QueryClientProvider client={client}>
       <SettingsShell>
-        <AdvancedSection />
+        <AiSection />
       </SettingsShell>
     </QueryClientProvider>
   );
@@ -63,20 +64,20 @@ describe("a Settings page section with a draft", () => {
   });
 
   it("asks before another section once a field is edited, and not after Discard", async () => {
-    const field = await renderAdvanced();
+    const field = await renderAiSection();
     expect(button("Save").disabled).toBe(true);
-    fireEvent.click(navLink("AI"), { button: 0 });
+    fireEvent.click(navLink("Profile"), { button: 0 });
     expect(confirm).not.toHaveBeenCalled();
 
     fireEvent.change(field, { target: { value: "llama3" } });
     expect(button("Save").disabled).toBe(false);
-    expect(fireEvent.click(navLink("AI"), { button: 0 })).toBe(false);
+    expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(false);
     expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
 
     confirm.mockClear();
     fireEvent.click(button("Discard"));
     expect(field.value).toBe("");
-    expect(fireEvent.click(navLink("AI"), { button: 0 })).toBe(true);
+    expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -85,7 +86,7 @@ describe("a Settings page section with a draft", () => {
       s.name === "OLLAMA_MODEL" ? { ...s, source: "stored", value: "llama3" } : s
     );
     vi.mocked(apiPut).mockResolvedValue({ settings: saved });
-    const field = await renderAdvanced();
+    const field = await renderAiSection();
     fireEvent.change(field, { target: { value: "llama3" } });
     fireEvent.click(button("Save"));
     await screen.findByText("✓ Settings saved");
@@ -122,10 +123,28 @@ describe("the Personal sections of a User who isn't an Admin (#64)", () => {
     vi.clearAllMocks();
   });
 
-  it("tells them in Settings › AI that the server's LLM Provider is an Admin's to set up", () => {
+  it("lets them set up their own LLM Provider in Settings › AI, and says they have none yet (#69)", async () => {
+    const llmProvider: SettingView = { name: "LLM_PROVIDER", tier: "setup", source: "default", editable: true, secret: false, value: "anthropic" };
+    const none: AiAvailability = { available: false, source: null, sharedAi: false, ownIsServers: false };
+    vi.mocked(apiGet).mockImplementation((path: string) => {
+      if (path === "/api/settings") return Promise.resolve({ settings: [llmProvider, tradingSwitch] });
+      if (path === "/api/settings/ai") return Promise.resolve(none);
+      return new Promise(() => {});
+    });
     renderAs("/settings/ai", <AiSection />);
-    expect(screen.getByText(/which an Admin sets up/)).toBeTruthy();
-    expect(screen.queryByLabelText("LLM Provider", { exact: false })).toBeNull();
+    expect(await screen.findByLabelText("LLM Provider", { exact: false })).toBeTruthy();
+    expect(await screen.findByText(/Set up your own LLM Provider/)).toBeTruthy();
+  });
+
+  it("tells them in Settings › AI when they use the server's LLM Provider through Shared AI (#69)", async () => {
+    const shared: AiAvailability = { available: true, source: "shared", sharedAi: true, ownIsServers: false };
+    vi.mocked(apiGet).mockImplementation((path: string) => {
+      if (path === "/api/settings") return Promise.resolve({ settings: [tradingSwitch] });
+      if (path === "/api/settings/ai") return Promise.resolve(shared);
+      return new Promise(() => {});
+    });
+    renderAs("/settings/ai", <AiSection />);
+    expect(await screen.findByText(/uses the server's LLM Provider, which an Admin shares/)).toBeTruthy();
   });
 
   it("lets them switch their own Trading Switch in Settings › Brokers", async () => {

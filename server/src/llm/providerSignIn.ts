@@ -2,8 +2,8 @@
 // LLM Provider holds when the user signs in to an account instead of pasting an API key.
 // Today only `openai-codex` has one, from a ChatGPT device-code sign-in (see openaiCodexAuth.ts).
 //
-// It is kept in terminal.db's `settings` table (config.ts, `providerSignIn.<provider>`), one per
-// LLM Provider; saving replaces it. Like a secret it is write-only: nothing here hands a token to
+// It is kept among its User's values in terminal.db's `user_settings` table (config.ts,
+// `providerSignIn.<provider>`), one per User and LLM Provider (ADR-0021, #69); saving replaces it. Like a secret it is write-only: nothing here hands a token to
 // a route. What the browser may see is providerSignInStatus(): "signed in as <email> (<plan>)",
 // expired, or not signed in, read from the ID token's claims.
 //
@@ -43,8 +43,8 @@ export type ProviderSignInStatus =
   | { state: "not-signed-in" };
 
 /** The stored Provider Sign-in, or undefined when there is none (or it can't be read). */
-export function readProviderSignIn(provider: SignInLlmProvider): ProviderSignIn | undefined {
-  const raw = getStoredProviderSignIn(provider);
+export function readProviderSignIn(userId: number, provider: SignInLlmProvider): ProviderSignIn | undefined {
+  const raw = getStoredProviderSignIn(userId, provider);
   if (!raw) return undefined;
   try {
     const value = JSON.parse(raw) as Partial<ProviderSignIn>;
@@ -59,33 +59,33 @@ export function readProviderSignIn(provider: SignInLlmProvider): ProviderSignIn 
 
 /** Saves a new sign-in, replacing any earlier one (and clearing its expired mark). A refresh
  * (eodgooch/OpenTerminal#239) passes the original `at`, so signedInAt stays when the user signed in. */
-export function saveProviderSignIn(provider: SignInLlmProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
+export function saveProviderSignIn(userId: number, provider: SignInLlmProvider, tokens: ProviderSignInTokens, at: Date = new Date()): void {
   const value: ProviderSignIn = { ...tokens, signedInAt: at.toISOString() };
-  setStoredProviderSignIn(provider, JSON.stringify(value));
+  setStoredProviderSignIn(userId, provider, JSON.stringify(value));
 }
 
 /** Marks the sign-in expired: it stays stored, so Settings can say "Expired: sign in again". */
-export function markProviderSignInExpired(provider: SignInLlmProvider): void {
-  const current = readProviderSignIn(provider);
+export function markProviderSignInExpired(userId: number, provider: SignInLlmProvider): void {
+  const current = readProviderSignIn(userId, provider);
   if (!current) return;
-  setStoredProviderSignIn(provider, JSON.stringify({ ...current, expired: true }));
+  setStoredProviderSignIn(userId, provider, JSON.stringify({ ...current, expired: true }));
 }
 
 /** Signs out: deletes the sign-in from El Dorado. The session itself can only be ended from
  * the account's own side (no revocation endpoint is known). */
-export function deleteProviderSignIn(provider: SignInLlmProvider): void {
-  deleteStoredProviderSignIn(provider);
+export function deleteProviderSignIn(userId: number, provider: SignInLlmProvider): void {
+  deleteStoredProviderSignIn(userId, provider);
 }
 
 /** Whether the LLM Provider has a sign-in it can use: stored and not expired. */
-export function hasUsableProviderSignIn(provider: SignInLlmProvider): boolean {
-  const signIn = readProviderSignIn(provider);
+export function hasUsableProviderSignIn(userId: number, provider: SignInLlmProvider): boolean {
+  const signIn = readProviderSignIn(userId, provider);
   return signIn !== undefined && !signIn.expired;
 }
 
 /** What Settings shows: the account's email and plan from the ID token, and whether it expired. */
-export function providerSignInStatus(provider: SignInLlmProvider): ProviderSignInStatus {
-  const signIn = readProviderSignIn(provider);
+export function providerSignInStatus(userId: number, provider: SignInLlmProvider): ProviderSignInStatus {
+  const signIn = readProviderSignIn(userId, provider);
   if (!signIn) return { state: "not-signed-in" };
   const { email, plan } = idTokenClaims(signIn.idToken);
   return { state: signIn.expired ? "expired" : "signed-in", email: email ?? null, plan: plan ?? null };

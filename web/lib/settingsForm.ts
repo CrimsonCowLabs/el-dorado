@@ -98,7 +98,8 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
   GROQ_API_KEY: { label: "Groq API key", placeholder: "gsk_…" },
   LLM_MODEL: { label: "Model", hint: "Leave blank for the provider's default model." },
   FINNHUB_API_KEY: { label: "Finnhub API key", hint: "Optional. Adds Finnhub quotes and news." },
-  // Settings › Advanced (ADR-0010's second tier). Never shown by the Setup Wizard.
+  // ADR-0010's second tier, never shown by the Setup Wizard: the LLM Provider's under Settings ›
+  // AI's Advanced fields (#69), then the server's under Settings › Advanced.
   FALLBACK_LLM_PROVIDER: {
     label: "Fallback Provider",
     choices: FALLBACK_LLM_PROVIDER_CHOICES,
@@ -120,6 +121,14 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     label: "Anthropic base URL",
     placeholder: "https://api.anthropic.com",
     hint: "For a proxy or gateway in front of Anthropic's API. Blank uses Anthropic's own.",
+  },
+  SHARED_AI: {
+    label: "Shared AI",
+    choices: [
+      { id: "false", label: "Off: each User brings their own LLM Provider" },
+      { id: "true", label: "On: Users without one use the server's" },
+    ],
+    hint: "The server's LLM Provider is the first Admin's, set in their Settings › AI. When on, its usage counts against that key or plan.",
   },
   BARGO_API_KEY: {
     label: "Bargo API key",
@@ -150,16 +159,19 @@ export function licenseKeySetting(settings: SettingView[]): SettingView | undefi
   return settings.find((s) => s.name === LICENSE_KEY_SETTING);
 }
 
-/** Settings › Advanced's fields, in order: every Setting the server reports in the
- * `advanced` tier. Kept apart from settingsFieldsFor, which is all the Setup Wizard shows. */
-export const ADVANCED_FIELDS = [
+/** Settings › AI's advanced fields, in order (#69): the advanced-tier Settings of the User's own
+ * LLM Provider, shown under the AI assistant's. Never part of the Setup Wizard. */
+export const AI_ADVANCED_FIELDS = [
   "FALLBACK_LLM_PROVIDER",
   "OLLAMA_MODEL",
   "OLLAMA_VISION_MODEL",
   "GROQ_VISION_MODEL",
   "ANTHROPIC_BASE_URL",
-  "BARGO_API_KEY",
 ];
+
+/** Settings › Advanced's fields, in order: the server's advanced-tier Settings (Shared AI, #69,
+ * and the Bargo key). Kept apart from settingsFieldsFor, which is all the Setup Wizard shows. */
+export const ADVANCED_FIELDS = ["SHARED_AI", "BARGO_API_KEY"];
 
 /** Settings › Brokers' fields (#64): the User's own Trading Switch, which is in the advanced tier
  * but is personal (ADR-0021), so it isn't in Settings › Advanced, which holds the server's. */
@@ -169,15 +181,21 @@ export const BROKERS_FIELDS = ["TRADING_ENABLED"];
 export const USERS_FIELDS = ["SIGN_UP_MODE"];
 
 /** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go
- * last), less Settings › Brokers' and Settings › Users' own. */
+ * last), less Settings › AI's, Settings › Brokers' and Settings › Users' own. */
 export function advancedSettings(settings: SettingView[]): SettingView[] {
   const rank = (name: string) => {
     const i = ADVANCED_FIELDS.indexOf(name);
     return i === -1 ? ADVANCED_FIELDS.length : i;
   };
+  const elsewhere = [...AI_ADVANCED_FIELDS, ...BROKERS_FIELDS, ...USERS_FIELDS];
   return settings
-    .filter((s) => s.tier === "advanced" && !BROKERS_FIELDS.includes(s.name) && !USERS_FIELDS.includes(s.name))
+    .filter((s) => s.tier === "advanced" && !elsewhere.includes(s.name))
     .sort((a, b) => rank(a.name) - rank(b.name));
+}
+
+/** Settings › AI's advanced Settings the server reports, in AI_ADVANCED_FIELDS order (#69). */
+export function aiAdvancedSettings(settings: SettingView[]): SettingView[] {
+  return AI_ADVANCED_FIELDS.flatMap((name) => settings.filter((s) => s.name === name));
 }
 
 /** Settings › Brokers' Settings the server reports, in BROKERS_FIELDS order. */
@@ -227,7 +245,7 @@ export function editDraft(
 }
 
 /** The changes a save sends: only editable Settings shown for the chosen provider, or in
- * Settings › Advanced, Settings › Brokers or the License Key on the Plugins page (shown whichever
+ * Settings › AI's or Settings › Advanced's Advanced fields, Settings › Brokers or the License Key on the Plugins page (shown whichever
  * provider is chosen), whose draft differs from what's stored. An edit to a field the provider
  * hides isn't saved. */
 export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {
@@ -235,6 +253,7 @@ export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraf
   const shown = new Set([
     ...settingsFieldsFor(chosenProvider(settings, draft)),
     ...advancedSettings(settings).map((s) => s.name),
+    ...AI_ADVANCED_FIELDS,
     ...BROKERS_FIELDS,
     LICENSE_KEY_SETTING,
   ]);

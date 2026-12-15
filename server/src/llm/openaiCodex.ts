@@ -84,8 +84,8 @@ export class CodexNotSignedInError extends Error {
  * sign-in the refresh marked expired is not signed in, so the chat gets the 503 asking the user
  * to sign in again. A retryable refresh failure that leaves no working token throws
  * TokenRefreshFailedError, which is not an auth error. */
-async function credentialsForChat(): Promise<{ accessToken: string; accountId: string }> {
-  const signIn = await renewCodexSignIn();
+async function credentialsForChat(userId: number): Promise<{ accessToken: string; accountId: string }> {
+  const signIn = await renewCodexSignIn(userId);
   if (!signIn || signIn.expired) throw new CodexNotSignedInError();
   // The backend needs the account id. A sign-in without one can't chat, and signing in again
   // is the fix, so it counts as not signed in.
@@ -97,8 +97,8 @@ async function credentialsForChat(): Promise<{ accessToken: string; accountId: s
 /** The headers that authenticate a request to the Codex backend, from the same credentials
  * chat uses (renewed first when due). Test connection (eodgooch/OpenTerminal#242) sends them to list models.
  * Throws CodexNotSignedInError or TokenRefreshFailedError as credentialsForChat() does. */
-export async function codexAuthHeaders(): Promise<Record<string, string>> {
-  return authHeaders(await credentialsForChat());
+export async function codexAuthHeaders(userId: number): Promise<Record<string, string>> {
+  return authHeaders(await credentialsForChat(userId));
 }
 
 function authHeaders({ accessToken, accountId }: { accessToken: string; accountId: string }): Record<string, string> {
@@ -145,14 +145,14 @@ function toCodexInputItem(message: ChatMessage) {
 
 /** LLM_MODEL, but only while openai-codex is the Active Provider. As the Fallback Provider
  * (eodgooch/OpenTerminal#241), LLM_MODEL holds the Active Provider's model id, which the Codex backend doesn't know. */
-function configuredModel(): string | undefined {
-  return getSetting("LLM_PROVIDER") === "openai-codex" ? getSetting("LLM_MODEL") : undefined;
+function configuredModel(userId: number): string | undefined {
+  return getSetting("LLM_PROVIDER", userId) === "openai-codex" ? getSetting("LLM_MODEL", userId) : undefined;
 }
 
 /** The Responses API request body for one chat call. */
-function requestBody({ system, messages, context, tools, model }: LlmChatRequest) {
+function requestBody({ system, messages, context, tools, model }: LlmChatRequest, userId: number) {
   return {
-    model: model || configuredModel() || OPENAI_CODEX_DEFAULT_MODEL,
+    model: model || configuredModel(userId) || OPENAI_CODEX_DEFAULT_MODEL,
     instructions: system,
     input: withContext(messages, context).map(toCodexInputItem),
     ...(tools && tools.length > 0 ? { tools: tools.map(toCodexTool), tool_choice: "auto" } : {}),
@@ -328,41 +328,44 @@ async function httpError(res: Response, model: string): Promise<CodexError> {
   return new CodexError(`openai-codex ${res.status}: ${reason}`, res.status, code);
 }
 
-export const openaiCodexProvider: LlmProvider = {
-  name: "openai-codex",
+/** The `openai-codex` LLM Provider as `userId` has it set up, with their own Provider Sign-in (#69). */
+export function openaiCodexProviderFor(userId: number): LlmProvider {
+  return {
+    name: "openai-codex",
 
-  hasCredentials(): boolean {
-    return hasUsableProviderSignIn("openai-codex");
-  },
+    hasCredentials(): boolean {
+      return hasUsableProviderSignIn(userId, "openai-codex");
+    },
 
-  missingCredentialHint(): string {
-    return readProviderSignIn("openai-codex")?.expired
-      ? "the ChatGPT sign-in for OpenAI Codex has expired. Sign in again in Settings."
-      : "sign in with ChatGPT for OpenAI Codex in Settings.";
-  },
+    missingCredentialHint(): string {
+      return readProviderSignIn(userId, "openai-codex")?.expired
+        ? "the ChatGPT sign-in for OpenAI Codex has expired. Sign in again in Settings."
+        : "sign in with ChatGPT for OpenAI Codex in Settings.";
+    },
 
-  async chat(request: LlmChatRequest): Promise<LlmChatResponse> {
-    const credentials = await credentialsForChat();
-    const body = requestBody(request);
-    const res = await fetch(CODEX_RESPONSES_URL, {
-      method: "POST",
-      headers: requestHeaders(credentials),
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) throw await httpError(res, body.model);
-    return parseCodexStream(await res.text());
-  },
+    async chat(request: LlmChatRequest): Promise<LlmChatResponse> {
+      const credentials = await credentialsForChat(userId);
+      const body = requestBody(request, userId);
+      const res = await fetch(CODEX_RESPONSES_URL, {
+        method: "POST",
+        headers: requestHeaders(credentials),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) throw await httpError(res, body.model);
+      return parseCodexStream(await res.text());
+    },
 
-  isAuthError(err: unknown): boolean {
-    if (err instanceof CodexNotSignedInError) return true;
-    return err instanceof CodexError && (err.status === 401 || err.status === 403);
-  },
+    isAuthError(err: unknown): boolean {
+      if (err instanceof CodexNotSignedInError) return true;
+      return err instanceof CodexError && (err.status === 401 || err.status === 403);
+    },
 
-  // The ChatGPT plan's Codex limit (eodgooch/OpenTerminal#241) is a rate limit: llm/index.ts's chatWithFallback
-  // retries the request on FALLBACK_LLM_PROVIDER when one is set (see
-  // LlmProvider.isRateLimitError in types.ts).
-  isRateLimitError(err: unknown): boolean {
-    return err instanceof CodexError && err.status === 429 && err.code === USAGE_LIMIT_REACHED;
-  },
-};
+    // The ChatGPT plan's Codex limit (eodgooch/OpenTerminal#241) is a rate limit: llm/index.ts's chatWithFallback
+    // retries the request on FALLBACK_LLM_PROVIDER when one is set (see
+    // LlmProvider.isRateLimitError in types.ts).
+    isRateLimitError(err: unknown): boolean {
+      return err instanceof CodexError && err.status === 429 && err.code === USAGE_LIMIT_REACHED;
+    },
+  };
+}

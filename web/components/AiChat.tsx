@@ -6,7 +6,7 @@ import AiSetUpNotice from "./widgets/AiSetUpNotice";
 import { apiGet, type Quote } from "../lib/api";
 import type { PortfolioValue } from "../lib/accountBalances";
 import type { Portfolio } from "../lib/linkedPortfolio";
-import { statusQuery } from "../lib/status";
+import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import type { ImageAttachment } from "../lib/chatMessageParts";
 import { buildPositionsContext, type PositionSnapshot } from "../lib/positionsContext";
 import { buildPortfoliosContext } from "../lib/portfoliosContext";
@@ -142,8 +142,8 @@ export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment
 }
 
 export default function AiChat({ intro, placeholder }: { intro: ReactNode; placeholder: string }) {
-  // The TopBar's /api/status query, for the set-up link while no LLM Provider is configured.
-  const { data: status } = useQuery(statusQuery);
+  // Whether the User's AI can answer (#69), for the set-up link while it can't.
+  const { data: ai } = useQuery(aiAvailabilityQuery);
   const messages = useAiChat((s) => s.messages);
   const pending = useAiChat((s) => s.pending);
   const error = useAiChat((s) => s.error);
@@ -186,7 +186,7 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
       }}
     >
       <div ref={scrollRef} className="flex-1 overflow-auto p-2 space-y-2 min-h-0">
-        <AiSetUpNotice aiConfigured={status?.ai} />
+        <AiSetUpNotice aiConfigured={ai?.available} />
         {messages.length === 0 && <div className="dim">{intro}</div>}
         {messages.map((m, i) => (
           <div key={i} data-testid="ai-message">

@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import AdvancedSettings from "./AdvancedSettings";
 import type { SettingView } from "../../lib/settingsForm";
 
-// Settings › Advanced (ADR-0010's second tier, eodgooch/OpenTerminal#173), server-rendered to static markup like
+// Advanced Settings (ADR-0010's second tier, eodgooch/OpenTerminal#173): the server's in Settings › Advanced, and the
+// User's own LLM Provider's under Settings › AI (#69), server-rendered to static markup like
 // the other component tests here.
 
 const advanced = (name: string, value: string | null, source: SettingView["source"] = "default"): SettingView => ({
@@ -23,10 +24,12 @@ const settings: SettingView[] = [
   advanced("GROQ_VISION_MODEL", "qwen/qwen3.8-27b", "stored"),
   advanced("ANTHROPIC_BASE_URL", null),
   { name: "BARGO_API_KEY", tier: "advanced", source: "stored", editable: true, secret: true, set: true, last4: "Q7zX" },
+  advanced("SHARED_AI", "false"),
 ];
 
-const render = (draft = {}, list = settings) =>
-  renderToStaticMarkup(<AdvancedSettings settings={list} draft={draft} onChange={() => {}} />);
+const render = (draft = {}, list = settings, part: "server" | "ai" = "server") =>
+  renderToStaticMarkup(<AdvancedSettings part={part} settings={list} draft={draft} onChange={() => {}} />);
+const renderAi = (draft = {}) => render(draft, settings, "ai");
 
 /** The <input> or <select> for one Setting, found by its id. */
 function control(html: string, name: string): string {
@@ -42,16 +45,30 @@ describe("AdvancedSettings", () => {
     expect(html).toMatch(/<h3[^>]*>Advanced<\/h3>/);
   });
 
-  it("holds every Advanced Setting and no setup-tier one", () => {
+  it("holds the server's Advanced Settings in Settings › Advanced, and no setup-tier or LLM Provider one (#69)", () => {
     const html = render();
-    for (const name of ["FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL", "ANTHROPIC_BASE_URL", "BARGO_API_KEY"]) {
+    for (const name of ["SHARED_AI", "BARGO_API_KEY"]) expect(html).toContain(`id="setting-${name}"`);
+    for (const name of ["LLM_PROVIDER", "FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL", "ANTHROPIC_BASE_URL"]) {
+      expect(html).not.toContain(`id="setting-${name}"`);
+    }
+  });
+
+  it("holds the User's own LLM Provider's under Settings › AI, and none of the server's (#69)", () => {
+    const html = renderAi();
+    for (const name of ["FALLBACK_LLM_PROVIDER", "OLLAMA_MODEL", "OLLAMA_VISION_MODEL", "GROQ_VISION_MODEL", "ANTHROPIC_BASE_URL"]) {
       expect(html).toContain(`id="setting-${name}"`);
     }
-    expect(html).not.toContain('id="setting-LLM_PROVIDER"');
+    for (const name of ["LLM_PROVIDER", "SHARED_AI", "BARGO_API_KEY"]) expect(html).not.toContain(`id="setting-${name}"`);
+  });
+
+  it("offers Shared AI off or on", () => {
+    const select = render().match(/<select[^>]*id="setting-SHARED_AI"[\s\S]*?<\/select>/)?.[0] ?? "";
+    expect(select).toContain('value="false"');
+    expect(select).toContain('value="true"');
   });
 
   it("shows a value from env as set by environment, and won't edit it", () => {
-    const html = render();
+    const html = renderAi();
     expect(html).toContain("set by environment");
     expect(control(html, "OLLAMA_VISION_MODEL")).toContain("disabled");
     expect(control(html, "OLLAMA_VISION_MODEL")).toContain('value="llava-from-env"');
@@ -72,13 +89,13 @@ describe("AdvancedSettings", () => {
   });
 
   it("offers each LLM Provider as the Fallback Provider, or none, but not 'AI off'", () => {
-    const select = render().match(/<select[^>]*id="setting-FALLBACK_LLM_PROVIDER"[\s\S]*?<\/select>/)?.[0] ?? "";
+    const select = renderAi().match(/<select[^>]*id="setting-FALLBACK_LLM_PROVIDER"[\s\S]*?<\/select>/)?.[0] ?? "";
     for (const id of ["", "anthropic", "ollama-cloud", "ollama", "groq", "openai-codex"]) expect(select).toContain(`value="${id}"`);
     expect(select).not.toContain('value="none"');
   });
 
   it("shows the draft's Fallback Provider before it's saved", () => {
-    const select = render({ FALLBACK_LLM_PROVIDER: "groq" }).match(/<select[^>]*id="setting-FALLBACK_LLM_PROVIDER"[\s\S]*?<\/select>/)?.[0] ?? "";
+    const select = renderAi({ FALLBACK_LLM_PROVIDER: "groq" }).match(/<select[^>]*id="setting-FALLBACK_LLM_PROVIDER"[\s\S]*?<\/select>/)?.[0] ?? "";
     expect(select).toMatch(/<option value="groq" selected="">/);
   });
 

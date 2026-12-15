@@ -109,14 +109,14 @@ const defaultSleep = (ms: number, signal: AbortSignal) =>
     }
   });
 
-/** The device-code sign-in for `openai-codex`. There is one flow at a time; the default deps
- * call OpenAI for real and save to terminal.db. */
-export function createDeviceCodeSignIn(overrides: Partial<DeviceCodeSignInDeps> = {}): DeviceCodeSignIn {
+/** The User's device-code sign-in for `openai-codex` (each User signs in to their own, #69). There
+ * is one flow at a time; the default deps call OpenAI for real and save to terminal.db as theirs. */
+export function createDeviceCodeSignIn(userId: number, overrides: Partial<DeviceCodeSignInDeps> = {}): DeviceCodeSignIn {
   const deps: DeviceCodeSignInDeps = {
     fetch: (...args) => fetch(...args),
     now: Date.now,
     sleep: defaultSleep,
-    save: (tokens) => saveProviderSignIn("openai-codex", tokens),
+    save: (tokens) => saveProviderSignIn(userId, "openai-codex", tokens),
     ...overrides,
   };
   let state: State = { state: "idle" };
@@ -366,35 +366,35 @@ export class TokenRefreshFailedError extends Error {
 
 let renewalQueue: Promise<unknown> = Promise.resolve();
 
-/** The stored `openai-codex` sign-in, renewed first when its access token is due. Calls run one
+/** The User's stored `openai-codex` sign-in, renewed first when its access token is due. Calls run one
  * at a time and each re-reads the store, so a renewal another call just finished is used
  * rather than spending the rotated refresh token again. Resolves to undefined when there is no
  * sign-in, to an expired one when the server refused the refresh for good, and throws
  * TokenRefreshFailedError only when a retryable failure leaves no working token. */
-export function renewCodexSignIn(): Promise<ProviderSignIn | undefined> {
-  const run = renewalQueue.then(renewIfDue);
+export function renewCodexSignIn(userId: number): Promise<ProviderSignIn | undefined> {
+  const run = renewalQueue.then(() => renewIfDue(userId));
   renewalQueue = run.catch(() => undefined);
   return run;
 }
 
-async function renewIfDue(): Promise<ProviderSignIn | undefined> {
-  const signIn = readProviderSignIn("openai-codex");
+async function renewIfDue(userId: number): Promise<ProviderSignIn | undefined> {
+  const signIn = readProviderSignIn(userId, "openai-codex");
   if (!signIn || signIn.expired || !isRefreshDue(signIn, Date.now())) return signIn;
 
   const result = await requestTokenRefresh(signIn);
   // The user may have signed in again, or out, while the refresh ran: that wins.
-  const current = readProviderSignIn("openai-codex");
+  const current = readProviderSignIn(userId, "openai-codex");
   if (current?.refreshToken !== signIn.refreshToken) return current;
 
   switch (result.outcome) {
     case "refreshed": {
       const signedInAt = new Date(signIn.signedInAt);
-      saveProviderSignIn("openai-codex", result.tokens, Number.isNaN(signedInAt.getTime()) ? new Date() : signedInAt);
-      return readProviderSignIn("openai-codex");
+      saveProviderSignIn(userId, "openai-codex", result.tokens, Number.isNaN(signedInAt.getTime()) ? new Date() : signedInAt);
+      return readProviderSignIn(userId, "openai-codex");
     }
     case "rejected":
-      markProviderSignInExpired("openai-codex");
-      return readProviderSignIn("openai-codex");
+      markProviderSignInExpired(userId, "openai-codex");
+      return readProviderSignIn(userId, "openai-codex");
     case "failed": {
       // Inside the renewal margin the old token still works, and the next chat tries again.
       const expiresAt = jwtExpiresAt(signIn.accessToken);

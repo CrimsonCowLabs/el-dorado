@@ -1,11 +1,12 @@
-// GET /api/status, shared by the TopBar and the Tour so they read one cache entry with the
-// same fetcher and polling.
+// GET /api/status, which the TopBar polls for its feed health, with the same fetcher and polling
+// wherever it is read.
 import { apiGet } from "./api";
 
 export type Status = {
   ok: boolean;
   providers: Array<{ name: string; ok: number; failed: number; lastLatencyMs: number | null }>;
-  /** Whether an LLM Provider is configured. */
+  /** Whether the server's LLM Provider, the first Admin's, is configured. Whether the signed-in
+   * User's AI assistant can answer is aiAvailabilityQuery's (lib/aiAvailability.ts, #69). */
   ai: boolean;
 };
 

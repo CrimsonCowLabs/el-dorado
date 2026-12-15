@@ -14,7 +14,7 @@ import { mountApiTokenRoutes } from "./routes/apiTokens.js";
 import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
-import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
+import { eachUsersDeviceCodeSignIn, mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountAuthRoutes } from "./routes/auth.js";
 import { mountWorkspaceRoutes } from "./routes/workspace.js";
 import { openWorkspaceStore } from "./workspace.js";
@@ -25,6 +25,7 @@ import { allStats } from "./providers/registry.js";
 import { requireApiKey, setApiTokenLookup, setSessionUserLookup } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
 import { isAiAvailable } from "./llm/index.js";
+import { FIRST_ADMIN_ID } from "./users.js";
 import { startCongressTradesSync, startDailyUniverseScan, startManagementEvalScheduler } from "./scheduler.js";
 import { join } from "node:path";
 import { dataDir, db } from "./db.js";
@@ -191,6 +192,8 @@ app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // Settings (ADR-0010, eodgooch/OpenTerminal#171): read and update the UI-editable Settings, behind X-Api-Key.
 // Secrets are write-only; see routes/settings.ts.
 mountSettingsRoutes(app);
+// Each User's ChatGPT device-code sign-in for their own LLM Provider (#69), mounted below.
+const deviceCodeSignIns = eachUsersDeviceCodeSignIn();
 // Settings › Users (ADR-0021, #67): an Admin adds, disables, deletes, promotes and demotes Users,
 // and resets their passwords. A new User starts with a "Main" Portfolio; a deleted one's data goes
 // with them (usersData.ts).
@@ -198,7 +201,10 @@ mountUserRoutes(app, {
   store: userStore,
   startUsersData: (user) => startUsersData(db, user.id),
   deleteUsersRows: (userId) => deleteUsersRows(db, userId),
-  afterUserDeleted: (userId) => afterUserDeleted(userId),
+  afterUserDeleted: (userId) => {
+    afterUserDeleted(userId);
+    deviceCodeSignIns.forget(userId);
+  },
 });
 // Settings › Profile's API Tokens (#68): each User makes, lists and revokes their own, from the web app only.
 mountApiTokenRoutes(app, apiTokenStore);
@@ -206,8 +212,8 @@ mountApiTokenRoutes(app, apiTokenStore);
 // shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
 // Provider Sign-in (ADR-0014, eodgooch/OpenTerminal#237): sign in to openai-codex with a ChatGPT device code. The
-// tokens stay on the server; see routes/providerSignIn.ts.
-mountProviderSignInRoutes(app);
+// tokens stay on the server, each User's their own (#69); see routes/providerSignIn.ts.
+mountProviderSignInRoutes(app, deviceCodeSignIns.flowFor);
 // A chat-attached image persisted to disk under DATA_DIR/images (eodgooch/OpenTerminal#30), served back by
 // its content-addressed id. No dedicated rate limit (unlike /api/ai's stricter one) --
 // a single conversation turn touches at most MAX_LIVE_IMAGE_TURNS (imageHistoryCap.ts)
@@ -233,7 +239,8 @@ app.get("/api/status", (_req, res) => {
     ok: true,
     time: new Date().toISOString(),
     providers: allStats(),
-    ai: isAiAvailable(),
+    // The server's LLM Provider, the first Admin's (#69); a User's own is GET /api/settings/ai.
+    ai: isAiAvailable(FIRST_ADMIN_ID),
   });
 });
 

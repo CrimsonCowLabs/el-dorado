@@ -17,7 +17,7 @@ import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
 import { useConnectionTest, type ConnectionTest } from "../../lib/useConnectionTest";
-import { useIsAdmin } from "../../lib/useWebSession";
+import { aiAvailabilityQuery, aiSourceNote } from "../../lib/aiAvailability";
 import {
   buildSettingsUpdate,
   editDraft,
@@ -64,7 +64,7 @@ function DraftSection({
       queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", settings));
     },
     onSuccess: () => {
-      // The TopBar's AI indicator comes from /api/status.
+      // The TopBar's AI indicator, and whose LLM Provider answers (#69), are under ["status"].
       void queryClient.invalidateQueries({ queryKey: ["status"] });
     },
   });
@@ -110,30 +110,28 @@ function DraftSection({
   );
 }
 
-/** Settings › AI: the Active Provider, its key, base URL or ChatGPT sign-in, the model, and Test
- * connection. They are still the server's LLM Provider, so only an Admin changes them; anyone
- * else is told the server's AI is an Admin's to set up (ADR-0021, #64). */
+/** Settings › AI: the User's own LLM Provider (ADR-0021, #69): the Active Provider, its key, base
+ * URL or ChatGPT sign-in, the model, Test connection, and its advanced Settings (the Fallback
+ * Provider, Vision Models and the like). A line above says whose LLM Provider the AI assistant
+ * uses: theirs, the server's through Shared AI, or none yet. */
 export function AiSection() {
-  const admin = useIsAdmin();
-  if (admin === undefined) return <SectionBody>{null}</SectionBody>;
-  if (!admin) {
-    return (
-      <SectionBody>
-        <p className="dim">The AI assistant uses the server&apos;s LLM Provider, which an Admin sets up.</p>
-      </SectionBody>
-    );
-  }
+  const { data: ai } = useQuery(aiAvailabilityQuery);
+  const note = aiSourceNote(ai);
   return (
     <DraftSection>
       {({ settings, draft, onChange, connectionTest }) => (
-        <SettingsForm
-          part="ai"
-          settings={settings}
-          draft={draft}
-          onChange={onChange}
-          connectionTest={<TestConnection test={connectionTest} />}
-          providerSignIn={<ChatGptSignIn />}
-        />
+        <div className="flex flex-col gap-4">
+          {note && <p className="dim">{note}</p>}
+          <SettingsForm
+            part="ai"
+            settings={settings}
+            draft={draft}
+            onChange={onChange}
+            connectionTest={<TestConnection test={connectionTest} />}
+            providerSignIn={<ChatGptSignIn />}
+          />
+          <AdvancedSettings part="ai" settings={settings} draft={draft} onChange={onChange} />
+        </div>
       )}
     </DraftSection>
   );
@@ -166,7 +164,8 @@ export function BrokersSection() {
   );
 }
 
-/** Settings › Advanced (ADR-0010's second tier): the server's, less the Trading Switch (#64). */
+/** Settings › Advanced (ADR-0010's second tier): the server's, less the Trading Switch (#64) and the
+ * User's own LLM Provider's (#69); Shared AI is here. */
 export function AdvancedSection() {
   return (
     <DraftSection>

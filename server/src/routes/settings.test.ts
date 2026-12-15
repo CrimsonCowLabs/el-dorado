@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import { getSetting, openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { activeProvider } from "../llm/index.js";
 import { saveProviderSignIn } from "../llm/providerSignIn.js";
@@ -93,7 +94,7 @@ describe("who can read and change Settings", () => {
   it("answers 401 to a write with the wrong API key, and changes nothing", async () => {
     const res = await call("PUT", { LLM_PROVIDER: "groq" }, { "x-api-key": "nope" });
     expect(res.status).toBe(401);
-    expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("anthropic");
   });
 });
 
@@ -119,6 +120,7 @@ describe("GET /api/settings", () => {
         "ELDORADO_LICENSE_KEY",
         "TRADING_ENABLED",
         "SIGN_UP_MODE",
+        "SHARED_AI",
       ].sort()
     );
   });
@@ -213,9 +215,9 @@ describe("PUT /api/settings", () => {
   it("saves the Active Provider, its key and the model, applied on the next read with no restart", async () => {
     const res = await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_live_secret_WXYZ", LLM_MODEL: "llama-3.3-70b" });
     expect(res.status).toBe(200);
-    expect(getSetting("LLM_PROVIDER")).toBe("groq");
-    expect(getSetting("GROQ_API_KEY")).toBe("gsk_live_secret_WXYZ");
-    expect(getSetting("LLM_MODEL")).toBe("llama-3.3-70b");
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("groq");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_live_secret_WXYZ");
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBe("llama-3.3-70b");
     const settings = byName(res.body);
     expect(settings.GROQ_API_KEY).toMatchObject({ source: "stored", set: true, last4: "WXYZ" });
     expect(settings.LLM_MODEL).toMatchObject({ source: "stored", value: "llama-3.3-70b" });
@@ -224,7 +226,7 @@ describe("PUT /api/settings", () => {
   it("makes the next AI chat go to Groq with the saved key and model", async () => {
     await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_live_secret_WXYZ", LLM_MODEL: "llama-3.3-70b" });
 
-    const provider = activeProvider();
+    const provider = activeProvider(FIRST_ADMIN_ID);
     expect(provider.name).toBe("groq");
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -257,7 +259,7 @@ describe("PUT /api/settings", () => {
     await call("PUT", { GROQ_API_KEY: "gsk_live_secret_WXYZ", FINNHUB_API_KEY: "finnhub-raw-key-9876" });
     const res = await call("PUT", { GROQ_API_KEY: null, FINNHUB_API_KEY: "" });
     expect(res.status).toBe(200);
-    expect(getSetting("GROQ_API_KEY")).toBeUndefined();
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBeUndefined();
     expect(getSetting("FINNHUB_API_KEY")).toBeUndefined();
     expect(byName(res.body).GROQ_API_KEY).toMatchObject({ source: "default", set: false, last4: null });
   });
@@ -265,24 +267,24 @@ describe("PUT /api/settings", () => {
   it("leaves Settings it wasn't sent alone", async () => {
     await call("PUT", { GROQ_API_KEY: "gsk_live_secret_WXYZ" });
     await call("PUT", { LLM_MODEL: "m" });
-    expect(getSetting("GROQ_API_KEY")).toBe("gsk_live_secret_WXYZ");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_live_secret_WXYZ");
   });
 
   it("trims whitespace pasted around a value", async () => {
     await call("PUT", { GROQ_API_KEY: "  gsk_live_secret_WXYZ\n" });
-    expect(getSetting("GROQ_API_KEY")).toBe("gsk_live_secret_WXYZ");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_live_secret_WXYZ");
   });
 
   it("accepts 'none' as the Active Provider", async () => {
     expect((await call("PUT", { LLM_PROVIDER: "none" })).status).toBe(200);
-    expect(getSetting("LLM_PROVIDER")).toBe("none");
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("none");
   });
 
   it("refuses an unknown LLM Provider, and saves nothing from that request", async () => {
     const res = await call("PUT", { LLM_MODEL: "m", LLM_PROVIDER: "openai" });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/LLM_PROVIDER/);
-    expect(getSetting("LLM_MODEL")).toBeUndefined();
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("refuses a Setting set by environment, since a stored value would never take effect", async () => {
@@ -327,14 +329,14 @@ describe("PUT /api/settings", () => {
       ANTHROPIC_BASE_URL: "https://proxy.example.test",
     });
     expect(res.status).toBe(200);
-    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBe("groq");
-    expect(getSetting("OLLAMA_MODEL")).toBe("gpt-oss:20b");
-    expect(getSetting("OLLAMA_VISION_MODEL")).toBe("llama3.2-vision");
-    expect(getSetting("GROQ_VISION_MODEL")).toBe("qwen/qwen3.8-27b");
-    expect(getSetting("ANTHROPIC_BASE_URL")).toBe("https://proxy.example.test");
+    expect(getSetting("FALLBACK_LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("groq");
+    expect(getSetting("OLLAMA_MODEL", FIRST_ADMIN_ID)).toBe("gpt-oss:20b");
+    expect(getSetting("OLLAMA_VISION_MODEL", FIRST_ADMIN_ID)).toBe("llama3.2-vision");
+    expect(getSetting("GROQ_VISION_MODEL", FIRST_ADMIN_ID)).toBe("qwen/qwen3.8-27b");
+    expect(getSetting("ANTHROPIC_BASE_URL", FIRST_ADMIN_ID)).toBe("https://proxy.example.test");
     expect(byName(res.body).FALLBACK_LLM_PROVIDER).toMatchObject({ source: "stored", value: "groq" });
     expect((await call("PUT", { FALLBACK_LLM_PROVIDER: null })).status).toBe(200);
-    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBeUndefined();
+    expect(getSetting("FALLBACK_LLM_PROVIDER", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("refuses a Fallback Provider that isn't an LLM Provider, including 'none'", async () => {
@@ -343,14 +345,14 @@ describe("PUT /api/settings", () => {
       expect(res.status, value).toBe(400);
       expect(res.body.error).toMatch(/FALLBACK_LLM_PROVIDER/);
     }
-    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBeUndefined();
+    expect(getSetting("FALLBACK_LLM_PROVIDER", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("refuses an Advanced Setting set by environment", async () => {
     process.env.FALLBACK_LLM_PROVIDER = "ollama";
     const res = await call("PUT", { FALLBACK_LLM_PROVIDER: "groq" });
     expect(res.status).toBe(409);
-    expect(getSetting("FALLBACK_LLM_PROVIDER")).toBe("ollama");
+    expect(getSetting("FALLBACK_LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("ollama");
   });
 
   it("refuses a body that isn't an object of strings or nulls", async () => {
@@ -445,9 +447,9 @@ describe("POST /api/settings/test-connection", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://api.groq.com/openai/v1/models");
     expect(init.headers.Authorization).toBe(`Bearer ${SECRET}`);
-    expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
-    expect(getSetting("GROQ_API_KEY")).toBeUndefined();
-    expect(getSetting("LLM_MODEL")).toBeUndefined();
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("anthropic");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBeUndefined();
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("falls back to the saved key when none is sent, so the secret never has to reach the browser", async () => {
@@ -483,7 +485,7 @@ describe("POST /api/settings/test-connection", () => {
     const cleared = await testConnection({ LLM_PROVIDER: "ollama-cloud", OLLAMA_API_KEY: SECRET, OLLAMA_MODEL: "", LLM_MODEL: "m" });
     expect(cleared.body).toMatchObject({ ok: true, model: "m" });
     expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).model)).toEqual(["typed-model", "saved-model", "m"]);
-    expect(getSetting("OLLAMA_MODEL")).toBe("saved-model");
+    expect(getSetting("OLLAMA_MODEL", FIRST_ADMIN_ID)).toBe("saved-model");
   });
 
   it("tests an unsaved ANTHROPIC_BASE_URL", async () => {
@@ -526,12 +528,12 @@ describe("POST /api/settings/test-connection", () => {
     const notSignedIn = await testConnection({ LLM_PROVIDER: "openai-codex" });
     expect(notSignedIn.body).toMatchObject({ ok: false, reason: "not-signed-in" });
     expect(fetchMock).not.toHaveBeenCalled();
-    saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
     const res = await testConnection({ LLM_PROVIDER: "openai-codex", LLM_MODEL: "gpt-6-luna" });
     expect(res.body).toMatchObject({ ok: true, model: "gpt-6-luna" });
     expect(String(fetchMock.mock.calls[0][0])).toMatch(/^https:\/\/chatgpt\.com\/backend-api\/codex\/models\?client_version=/);
-    expect(getSetting("LLM_PROVIDER")).toBe("anthropic");
-    expect(getSetting("LLM_MODEL")).toBeUndefined();
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("anthropic");
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("refuses 'none' and unknown providers", async () => {

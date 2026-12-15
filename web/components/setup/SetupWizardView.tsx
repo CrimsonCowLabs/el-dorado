@@ -17,8 +17,8 @@ export type SetupWizardViewProps = {
   /** The chosen Active Provider (the draft's, else the saved one). */
   provider: string;
   aiSkipped: boolean;
-  /** Whether the User is an Admin (true unless said otherwise). Anyone else walks only the
-   * welcome and last pages, since every other step sets up the server (#64). */
+  /** Whether the User is an Admin (true unless said otherwise). Anyone else sets up their own LLM
+   * Provider (#69) but skips the server's market data step (#64). */
   admin?: boolean;
   /** The installed Plugins, for the last step's line about the Plugins command (eodgooch/OpenTerminal#255). Undefined
    * while they load (or if they can't), which shows no line, as none installed does. */
@@ -160,8 +160,8 @@ function StepBody(props: SetupWizardViewProps) {
         return (
           <>
             <StepTitle>Welcome to El Dorado</StepTitle>
-            <p>Your account is ready. The server&apos;s AI assistant and market data are set up by an Admin.</p>
-            <p className="dim">Your own settings, such as your passkeys and Trading Switch, are on the Settings page (its tab in the top bar).</p>
+            <p>Your account is ready. A quick step or two sets up your own AI assistant, and it&apos;s optional. Market data is set up by an Admin.</p>
+            <p className="dim">Your own settings, such as your LLM Provider, passkeys and Trading Switch, are on the Settings page (its tab in the top bar).</p>
           </>
         );
       }
@@ -209,8 +209,8 @@ function StepBody(props: SetupWizardViewProps) {
       );
     case "done": {
       const admin = props.admin !== false;
-      // A User who isn't an Admin sets up neither the AI nor Plugins (#64).
-      const aiOff = admin && (props.aiSkipped || props.provider === "none");
+      // Every User sets up their own AI (#69), but only an Admin switches Plugins (#64).
+      const aiOff = props.aiSkipped || props.provider === "none";
       const note = admin ? pluginsNote(props.plugins) : null;
       return (
         <>

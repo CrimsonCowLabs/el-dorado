@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { anthropicProvider } from "./anthropic.js";
+import { FIRST_ADMIN_ID } from "../users.js";
+import { anthropicProviderFor } from "./anthropic.js";
+
+// The first Admin's, whom the env vars below configure (#69).
+const anthropicProvider = anthropicProviderFor(FIRST_ADMIN_ID);
 
 function mockFetchOnce(status: number, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({

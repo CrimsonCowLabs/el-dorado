@@ -1,19 +1,22 @@
-import { getSetting } from "../config.js";
-import { anthropicProvider } from "./anthropic.js";
-import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
-import { groqProvider } from "./groq.js";
-import { openaiCodexProvider } from "./openaiCodex.js";
+import { getSetting, sharedAi } from "../config.js";
+import { FIRST_ADMIN_ID } from "../users.js";
+import { anthropicProviderFor } from "./anthropic.js";
+import { ollamaProviderFor, ollamaSelfHostedProviderFor } from "./ollama.js";
+import { groqProviderFor } from "./groq.js";
+import { openaiCodexProviderFor } from "./openaiCodex.js";
 import type { ChatMessage, LlmChatRequest, LlmChatResponse, LlmProvider, VisionModelResolution } from "./types.js";
 import { LlmConfigError, messageHasImage } from "./types.js";
 
 export * from "./types.js";
 
-const PROVIDERS: Record<string, LlmProvider> = {
-  anthropic: anthropicProvider,
-  "ollama-cloud": ollamaProvider,
-  ollama: ollamaSelfHostedProvider,
-  groq: groqProvider,
-  "openai-codex": openaiCodexProvider,
+/** Each LLM Provider, as a given User has it set up: their own keys, base URLs, models and
+ * Provider Sign-in (ADR-0021, #69). */
+const PROVIDERS: Record<string, (userId: number) => LlmProvider> = {
+  anthropic: anthropicProviderFor,
+  "ollama-cloud": ollamaProviderFor,
+  ollama: ollamaSelfHostedProviderFor,
+  groq: groqProviderFor,
+  "openai-codex": openaiCodexProviderFor,
 };
 
 /** The LLM_PROVIDER value that turns the AI assistant off ("skip AI for now", ADR-0010). */
@@ -26,9 +29,10 @@ export const LLM_PROVIDER_CHOICES: readonly string[] = [...Object.keys(PROVIDERS
  * FALLBACK_LLM_PROVIDER left unset, not "none". */
 export const FALLBACK_LLM_PROVIDER_CHOICES: readonly string[] = Object.keys(PROVIDERS);
 
-/** Resolves LLM_PROVIDER (default "anthropic") to its provider, or throws LlmConfigError. */
-export function activeProvider(): LlmProvider {
-  const key = getSetting("LLM_PROVIDER");
+/** Resolves `userId`'s LLM_PROVIDER (default "anthropic") to their LLM Provider, or throws
+ * LlmConfigError. */
+export function activeProvider(userId: number): LlmProvider {
+  const key = getSetting("LLM_PROVIDER", userId);
   if (key === NO_LLM_PROVIDER) {
     throw new LlmConfigError("no LLM Provider is chosen (LLM_PROVIDER is \"none\"). Choose one in Settings.");
   }
@@ -38,7 +42,34 @@ export function activeProvider(): LlmProvider {
       `Unrecognized LLM_PROVIDER "${key}". Expected one of: ${LLM_PROVIDER_CHOICES.map((c) => `"${c}"`).join(", ")}.`
     );
   }
-  return provider;
+  return provider(userId);
+}
+
+/** Whether `userId` has an LLM Provider of their own to chat with: chosen, known, and with its
+ * key, base URL or Provider Sign-in. */
+function hasOwnLlmProvider(userId: number): boolean {
+  try {
+    return activeProvider(userId).hasCredentials();
+  } catch {
+    return false;
+  }
+}
+
+/** Whose LLM Provider serves a User's AI assistant: `own` is theirs, `shared` the server's. */
+export type AiSource = { userId: number; source: "own" | "shared" };
+
+/**
+ * Whose LLM Provider serves `userId`'s AI assistant (ADR-0021, #69): their own when they have one
+ * set up; else, while an Admin has Shared AI on, the server's, which is the first Admin's; else
+ * none, and the AI widget asks them to set one up. Read on every chat, so a change applies from
+ * the next one.
+ */
+export function aiSourceFor(userId: number): AiSource | null {
+  if (hasOwnLlmProvider(userId)) return { userId, source: "own" };
+  if (userId !== FIRST_ADMIN_ID && sharedAi() && hasOwnLlmProvider(FIRST_ADMIN_ID)) {
+    return { userId: FIRST_ADMIN_ID, source: "shared" };
+  }
+  return null;
 }
 
 /**
@@ -65,10 +96,11 @@ export function resolveChatModel(provider: LlmProvider, messages: ChatMessage[])
  * is active (current behavior unchanged). Unlike activeProvider() above, an unset value is
  * fine (opt-in feature); an unrecognized value is still a config error, not a silent
  * no-fallback, for the same reason activeProvider() never silently substitutes a default
- * for a bad LLM_PROVIDER.
+ * for a bad LLM_PROVIDER. Like the Active Provider, it is `userId`'s own, with their credentials
+ * (#69).
  */
-export function fallbackProvider(): LlmProvider | undefined {
-  const key = getSetting("FALLBACK_LLM_PROVIDER");
+export function fallbackProvider(userId: number): LlmProvider | undefined {
+  const key = getSetting("FALLBACK_LLM_PROVIDER", userId);
   if (!key) return undefined;
   const provider = PROVIDERS[key];
   if (!provider) {
@@ -76,7 +108,7 @@ export function fallbackProvider(): LlmProvider | undefined {
       `Unrecognized FALLBACK_LLM_PROVIDER "${key}". Expected one of: ${FALLBACK_LLM_PROVIDER_CHOICES.join(", ")}.`
     );
   }
-  return provider;
+  return provider(userId);
 }
 
 /** Result of chatWithFallback below: which provider actually served the call, and whether
@@ -88,9 +120,11 @@ export type ChatWithFallbackResult = {
 };
 
 export type ChatWithFallbackOptions = {
+  /** The User whose LLM Provider `primary` is, so whose Fallback Provider to use (#69). */
+  userId: number;
   /** Explicit fallback provider, bypassing env resolution -- lets a caller resolve
    * FALLBACK_LLM_PROVIDER once per request and reuse that same instance on every
-   * subsequent call, and lets tests inject a stub. Defaults to fallbackProvider() when
+   * subsequent call, and lets tests inject a stub. Defaults to fallbackProvider(userId) when
    * omitted. */
   fallback?: LlmProvider;
   /**
@@ -140,14 +174,14 @@ export async function chatWithFallback(
   primary: LlmProvider,
   request: LlmChatRequest,
   buildFallbackRequest: (fallback: LlmProvider) => LlmChatRequest,
-  options: ChatWithFallbackOptions = {}
+  options: ChatWithFallbackOptions
 ): Promise<ChatWithFallbackResult> {
   try {
     const response = await primary.chat(request);
     return { response, provider: primary, usedFallback: false };
   } catch (err) {
     if (!primary.isRateLimitError?.(err)) throw err;
-    const fallback = options.fallback ?? fallbackProvider();
+    const fallback = options.fallback ?? fallbackProvider(options.userId);
     if (!fallback) throw err;
     options.onFallbackAttempt?.(fallback);
     const response = await fallback.chat(buildFallbackRequest(fallback));
@@ -155,11 +189,8 @@ export async function chatWithFallback(
   }
 }
 
-/** Whether the active provider is configured and ready to serve requests — used by /api/status. */
-export function isAiAvailable(): boolean {
-  try {
-    return activeProvider().hasCredentials();
-  } catch {
-    return false;
-  }
+/** Whether `userId`'s LLM Provider is configured and ready to serve requests. /api/status asks
+ * it of the server's, the first Admin's (#69). */
+export function isAiAvailable(userId: number): boolean {
+  return hasOwnLlmProvider(userId);
 }

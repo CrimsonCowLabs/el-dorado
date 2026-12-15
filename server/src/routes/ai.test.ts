@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import type { Request, Response } from "express";
 import Database from "better-sqlite3";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
@@ -927,7 +928,7 @@ describe("POST /api/ai/chat under openai-codex (eodgooch/OpenTerminal#238)", () 
   });
 
   const signIn = () =>
-    saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
 
   const sse = (...events: Array<Record<string, unknown>>) =>
     events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join("");

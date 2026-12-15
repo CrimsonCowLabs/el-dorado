@@ -32,23 +32,33 @@ export interface SettingDefinition {
   /** API keys and the License Key: write-only through the API (ADR-0010). */
   secret?: boolean;
   /** Each User's own (ADR-0021, #63): every User stores their own value, read and written by
-   * naming them. Its env var, when set, still wins for every User. */
+   * naming them. Its env var, when set, still wins for every User, unless `firstAdminEnv`. */
   perUser?: boolean;
+  /** For a per-User Setting: its env var is the first Admin's value only, as a per-user Plugin
+   * Setting's is (#65), so one person's credentials in the environment never become every
+   * User's. The LLM Provider's Settings are (#69). */
+  firstAdminEnv?: boolean;
 }
 
 /** Every UI-editable Setting, by name. The name is also its env var. */
 export const SETTINGS = {
-  LLM_PROVIDER: { tier: "setup", default: "anthropic" },
-  LLM_MODEL: { tier: "setup" },
-  ANTHROPIC_API_KEY: { tier: "setup", secret: true },
-  ANTHROPIC_BASE_URL: { tier: "advanced" },
-  OLLAMA_API_KEY: { tier: "setup", secret: true },
-  OLLAMA_BASE_URL: { tier: "setup" },
-  OLLAMA_MODEL: { tier: "advanced" },
-  OLLAMA_VISION_MODEL: { tier: "advanced" },
-  GROQ_API_KEY: { tier: "setup", secret: true },
-  GROQ_VISION_MODEL: { tier: "advanced" },
-  FALLBACK_LLM_PROVIDER: { tier: "advanced" },
+  // The LLM Provider (ADR-0021, #69): each User's own, read and written by naming them. Their env
+  // vars are the first Admin's, whose LLM Provider is the server's: the one Shared AI lends.
+  LLM_PROVIDER: { tier: "setup", default: "anthropic", perUser: true, firstAdminEnv: true },
+  LLM_MODEL: { tier: "setup", perUser: true, firstAdminEnv: true },
+  ANTHROPIC_API_KEY: { tier: "setup", secret: true, perUser: true, firstAdminEnv: true },
+  ANTHROPIC_BASE_URL: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  OLLAMA_API_KEY: { tier: "setup", secret: true, perUser: true, firstAdminEnv: true },
+  OLLAMA_BASE_URL: { tier: "setup", perUser: true, firstAdminEnv: true },
+  OLLAMA_MODEL: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  OLLAMA_VISION_MODEL: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  GROQ_API_KEY: { tier: "setup", secret: true, perUser: true, firstAdminEnv: true },
+  GROQ_VISION_MODEL: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  FALLBACK_LLM_PROVIDER: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  // Shared AI (ADR-0021, #69): "true" lets a User without an LLM Provider of their own use the
+  // server's, the first Admin's. Off by default, so no one spends the server's tokens unasked.
+  // Read through sharedAi().
+  SHARED_AI: { tier: "advanced", default: "false" },
   FINNHUB_API_KEY: { tier: "setup", secret: true },
   BARGO_API_KEY: { tier: "advanced", secret: true },
   ELDORADO_LICENSE_KEY: { tier: "plugins", secret: true },
@@ -159,7 +169,9 @@ const USERS_OWN_SETTINGS_MOVED = "migration.usersOwnSettings";
  * back to before #63 still finds them, with the Trading Switch as it was rather than back on.
  */
 export function moveUsersOwnSettings(db: Database.Database): void {
-  const names = [...MARKERS, ...perUserSettingNames()].map((name) => `'${name}'`).join(", ");
+  // The LLM Provider's Settings became each User's later, and moveLlmProviderToFirstAdmin copies them.
+  const perUser = perUserSettingNames().filter((name) => !llmProviderSettingNames().includes(name));
+  const names = [...MARKERS, ...perUser].map((name) => `'${name}'`).join(", ");
   const owned = `name IN (${names}) OR name GLOB 'plugin.*.${TRADE_GRANT_KEY}'`;
   db.transaction(() => {
     if (db.prepare("SELECT 1 FROM settings WHERE name = ?").get(USERS_OWN_SETTINGS_MOVED)) return;
@@ -169,6 +181,37 @@ export function moveUsersOwnSettings(db: Database.Database): void {
     ).run(FIRST_ADMIN_ID);
     db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run(USERS_OWN_SETTINGS_MOVED, new Date().toISOString());
   })();
+}
+
+/** Recorded in `settings` once moveLlmProviderToFirstAdmin has run, so it runs only once. */
+const LLM_PROVIDER_MOVED = "migration.usersOwnLlmProvider";
+
+/**
+ * Gives the first Admin, the upgraded Owner Account, a copy of the LLM Provider stored
+ * server-wide before each User had their own (#69): every LLM Provider Setting and Provider
+ * Sign-in. db.ts runs it at start-up, and it copies only once and never over a value they
+ * already have. As with moveUsersOwnSettings, the server-wide rows stay where they were, unread,
+ * for a server rolled back to before #69.
+ */
+export function moveLlmProviderToFirstAdmin(db: Database.Database): void {
+  const names = llmProviderSettingNames().map((name) => `'${name}'`).join(", ");
+  const owned = `name IN (${names}) OR name GLOB '${providerSignInName("*")}'`;
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM settings WHERE name = ?").get(LLM_PROVIDER_MOVED)) return;
+    db.prepare(
+      `INSERT OR IGNORE INTO user_settings (user_id, name, value, updated_at)
+       SELECT ?, name, value, updated_at FROM settings WHERE ${owned}`
+    ).run(FIRST_ADMIN_ID);
+    db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run(LLM_PROVIDER_MOVED, new Date().toISOString());
+  })();
+}
+
+/** The LLM Provider's Settings (#69): the per-User ones whose env var is the first Admin's. */
+function llmProviderSettingNames(): SettingName[] {
+  return (Object.keys(SETTINGS) as SettingName[]).filter((name) => {
+    const definition: SettingDefinition = SETTINGS[name];
+    return definition.firstAdminEnv === true;
+  });
 }
 
 let store: SettingsStore | null = null;
@@ -198,11 +241,12 @@ function ownerOf(name: SettingName, userId: number | undefined): number {
 /** Resolves one Setting (env > stored > default) and reports its Setting Source. A per-User
  * Setting's stored value is `userId`'s, and it can't be resolved without one. */
 export function resolveSetting(name: SettingName, userId?: number): ResolvedSetting {
+  const definition: SettingDefinition = SETTINGS[name];
+  const envApplies = !definition.firstAdminEnv || ownerOf(name, userId) === FIRST_ADMIN_ID;
   const env = process.env[name];
-  if (env) return { name, value: env, source: "env" };
+  if (env && envApplies) return { name, value: env, source: "env" };
   const stored = isPerUser(name) ? store?.getForUser(ownerOf(name, userId), name) : store?.get(name);
   if (stored) return { name, value: stored, source: "stored" };
-  const definition: SettingDefinition = SETTINGS[name];
   return { name, value: definition.default, source: "default" };
 }
 
@@ -224,6 +268,12 @@ export type SignUpMode = (typeof SIGN_UP_MODES)[number];
 export function signUpMode(): SignUpMode {
   const value = getSetting("SIGN_UP_MODE");
   return (SIGN_UP_MODES as readonly string[]).includes(value) ? (value as SignUpMode) : "closed";
+}
+
+/** Whether Shared AI is on (ADR-0021, #69): a User without an LLM Provider of their own may use
+ * the server's. Anything but a yes is off. */
+export function sharedAi(): boolean {
+  return parseFlag(getSetting("SHARED_AI")) === true;
 }
 
 /** Every UI-editable Setting, resolved as `userId` has it, with whether it is a secret and its tier. */
@@ -515,8 +565,9 @@ export function setMarker(userId: number, name: MarkerName, at: Date = new Date(
 
 // Provider Sign-ins (ADR-0014, eodgooch/OpenTerminal#237): the credentials an LLM Provider holds when the user signs
 // in to an account instead of pasting an API key (today only `openai-codex`). Each is stored as
-// one JSON value under `providerSignIn.<provider>` in the same `settings` table. Like a Marker,
-// it isn't a Setting: no env var overrides it (its tokens renew themselves, so a fixed env value
+// one JSON value under `providerSignIn.<provider>` among its User's values in `user_settings`:
+// like the rest of the LLM Provider, each User has their own (ADR-0021, #69). Like a Marker, it
+// isn't a Setting: no env var overrides it (its tokens renew themselves, so a fixed env value
 // would go stale), and the Settings API never lists or writes it. Its shape belongs to
 // llm/providerSignIn.ts, which is the only reader and writer.
 
@@ -525,21 +576,21 @@ export function providerSignInName(provider: string): string {
   return `providerSignIn.${provider}`;
 }
 
-/** The stored Provider Sign-in of an LLM Provider, as its raw JSON, or undefined. */
-export function getStoredProviderSignIn(provider: string): string | undefined {
-  return store?.get(providerSignInName(provider)) || undefined;
+/** The User's stored Provider Sign-in for an LLM Provider, as its raw JSON, or undefined. */
+export function getStoredProviderSignIn(userId: number, provider: string): string | undefined {
+  return store?.getForUser(userId, providerSignInName(provider)) || undefined;
 }
 
-/** Stores an LLM Provider's Provider Sign-in, replacing any it had. */
-export function setStoredProviderSignIn(provider: string, json: string): void {
+/** Stores the User's Provider Sign-in for an LLM Provider, replacing any they had. */
+export function setStoredProviderSignIn(userId: number, provider: string, json: string): void {
   const name = providerSignInName(provider);
   if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
-  store.set(name, json);
+  store.setForUser(userId, name, json);
 }
 
-/** Deletes an LLM Provider's Provider Sign-in. */
-export function deleteStoredProviderSignIn(provider: string): void {
+/** Deletes the User's Provider Sign-in for an LLM Provider. */
+export function deleteStoredProviderSignIn(userId: number, provider: string): void {
   const name = providerSignInName(provider);
   if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
-  store.delete(name);
+  store.deleteForUser(userId, name);
 }

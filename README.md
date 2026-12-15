@@ -172,17 +172,19 @@ There's no file to edit. The wizard starts by creating your account, the first A
 
 The AI chat assistant is powered by a pluggable **LLM Provider**: Anthropic Claude (the default), Ollama Cloud, a self-hosted Ollama server, Groq, or OpenAI Codex. Pick one in the Setup Wizard or in Settings, paste its key (or, for self-hosted Ollama, its base URL; for OpenAI Codex, sign in with ChatGPT), and use **Test connection** to check it before saving. The chat UI and behavior are identical whichever you pick. Without a configured provider, everything else still works; the AI widget just shows a friendly "unavailable" message instead of failing.
 
-You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Claude and OpenAI Codex see images with their regular model; Ollama and Groq may need a separate vision model, set under Settings › **Advanced** (see [Vision models](#vision-models) below).
+**Each User brings their own LLM Provider** ([ADR-0021](docs/adr/0021-el-dorado-has-users-and-admins-and-each-users-data-is-their-own.md)): their own key, base URL, model or ChatGPT sign-in, set in their own Settings › **AI**, where nobody else sees it. The first Admin's LLM Provider is the server's. An Admin can turn on **Shared AI** in Settings › **Advanced** to let Users without one of their own use the server's; it's off by default, so nobody spends the server's tokens or plan unasked. A User with neither sees the AI widget's set-up message. Upgrading keeps the LLM Provider you had: it becomes the first Admin's.
+
+You can paste or drag a screenshot into the AI Assistant's chat input and ask about it. Claude and OpenAI Codex see images with their regular model; Ollama and Groq may need a separate vision model, set under Settings › AI's **Advanced** fields (see [Vision models](#vision-models) below).
 
 #### OpenAI Codex (sign in with ChatGPT)
 
-The `openai-codex` LLM Provider uses a ChatGPT account instead of an API key ([ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)). Choose **OpenAI Codex (sign in with ChatGPT)** in the Setup Wizard or in Settings and press **Sign in with ChatGPT**: it shows a short code to enter at OpenAI's sign-in page, on any computer, and the panel updates by itself once you do. The sign-in is kept on the server and never reaches the browser. Signing out deletes it from El Dorado; you can also end the session from ChatGPT's Settings › Security.
+The `openai-codex` LLM Provider uses a ChatGPT account instead of an API key ([ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)). Choose **OpenAI Codex (sign in with ChatGPT)** in the Setup Wizard or in Settings and press **Sign in with ChatGPT**: it shows a short code to enter at OpenAI's sign-in page, on any computer, and the panel updates by itself once you do. The sign-in is kept on the server, as the signed-in User's own, and never reaches the browser. Signing out deletes it from El Dorado; you can also end the session from ChatGPT's Settings › Security.
 
 - **It uses your ChatGPT plan's Codex allowance**, not API billing. When the plan's Codex limit is reached, the chat says when it resets, or hands the request to the [Fallback Provider](#rate-limit-fallback) if one is set.
 - **It needs device code login enabled** for your ChatGPT account: turn it on in ChatGPT's Settings › Security, or, on a workspace account, ask your workspace admin to allow it.
 - **It relies on an unofficial OpenAI endpoint** (the Codex backend at `chatgpt.com/backend-api/codex`), which may change or stop working without notice.
 - **Test connection** lists the models your account can use and checks `LLM_MODEL` against them (blank means the default, `gpt-6.2-sol`). It reports when you aren't signed in, and an unknown model lists the ones it found.
-- **As the Fallback Provider**: OpenAI Codex can also be the Fallback Provider. Sign in while it's the Active Provider (the sign-in panel shows only then), then switch the Active Provider back and choose OpenAI Codex under Settings › Advanced. As a fallback it uses its own default model, since `LLM_MODEL` names the Active Provider's model.
+- **As the Fallback Provider**: OpenAI Codex can also be the Fallback Provider. Sign in while it's the Active Provider (the sign-in panel shows only then), then switch the Active Provider back and choose OpenAI Codex as the Fallback Provider under Settings › AI. As a fallback it uses its own default model, since `LLM_MODEL` names the Active Provider's model.
 
 ### Configuring with environment variables (advanced)
 
@@ -192,6 +194,8 @@ You don't need any environment variables: everything the Setup Wizard and Settin
 - **Where to set them.** `docker compose` reads a `.env` file next to `docker-compose.yml` (or your shell) and passes the variables listed in `docker-compose.yml`'s `environment:` blocks to the containers. `npm run dev` and `npm start` read a `.env` file at the repo root (copy [`.env.example`](.env.example) to start one); you can also export the variables in your shell, as in the examples below. A variable exported in the shell wins over the same one in `.env`, and an empty value (`KEY=`) counts as unset. `.env` is read once at startup, so restart after editing it. The api and the web app both see the same `.env`, so an `API_KEY` set there reaches both.
 
 #### LLM Provider
+
+These set the first Admin's LLM Provider, which is the server's; every other User sets up their own in Settings › AI, and the env vars never become theirs. Set `SHARED_AI=true` (or turn on Shared AI in Settings › Advanced) to let Users without one use the server's.
 
 ```bash
 # Anthropic (default — LLM_PROVIDER can be left unset)
@@ -256,7 +260,7 @@ Every variable in this table can also be set in the Settings modal (gear icon in
 
 #### Rate-limit fallback
 
-Set `FALLBACK_LLM_PROVIDER` (or the Fallback Provider under Settings › Advanced) to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it). OpenAI Codex can be the fallback too, using its own default model: sign in with ChatGPT while it's the Active Provider first (see [OpenAI Codex](#openai-codex-sign-in-with-chatgpt)), since that's the only place the sign-in panel shows.
+Set `FALLBACK_LLM_PROVIDER` (or the Fallback Provider under Settings › AI) to another `LLM_PROVIDER` key (e.g. `ollama`) to transparently retry a chat request against that provider when the active one returns HTTP 429 (rate limited) — the response shape to the client is unchanged either way, and the Audit Log records a `fallback` event when this fires. The fallback decision is made once per request: once triggered, every remaining round of that request's tool-calling loop (including vision-model resolution) keeps using the fallback provider, never reverting to the primary mid-request. If the fallback's own call also fails, that error is returned as-is — there's no second hop. This is strictly opt-in: leaving `FALLBACK_LLM_PROVIDER` unset disables it entirely, regardless of which provider is active. Since `LLM_MODEL` holds the *active* provider's model id, a self-hosted Ollama server acting only as a fallback usually needs its own `OLLAMA_MODEL` set too (see the table above and the example above it). OpenAI Codex can be the fallback too, using its own default model: sign in with ChatGPT while it's the Active Provider first (see [OpenAI Codex](#openai-codex-sign-in-with-chatgpt)), since that's the only place the sign-in panel shows.
 
 #### Vision models
 
@@ -264,7 +268,7 @@ Anthropic's Claude models see images natively under `LLM_MODEL`. Under `LLM_PROV
 
 #### Anthropic-compatible endpoint
 
-- `ANTHROPIC_BASE_URL` (also under Settings › Advanced) — point the `anthropic` provider at an Anthropic-compatible endpoint (a self-hosted gateway, an EU-hosted relay, etc.) instead of api.anthropic.com. Pair with `LLM_MODEL` above when that endpoint serves models under different ids.
+- `ANTHROPIC_BASE_URL` (also under Settings › AI) — point the `anthropic` provider at an Anthropic-compatible endpoint (a self-hosted gateway, an EU-hosted relay, etc.) instead of api.anthropic.com. Pair with `LLM_MODEL` above when that endpoint serves models under different ids.
 
 #### Env-only settings
 

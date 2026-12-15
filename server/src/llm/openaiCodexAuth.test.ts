@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import {
   CODEX_CLIENT_ID,
   createDeviceCodeSignIn,
@@ -46,7 +47,7 @@ function setup(route: Route) {
     },
     save: (tokens) => saved.push(tokens),
   };
-  const flow = createDeviceCodeSignIn(deps);
+  const flow = createDeviceCodeSignIn(FIRST_ADMIN_ID, deps);
   const calls = (suffix: string) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix));
   return { flow, saved, sleeps, calls };
 }

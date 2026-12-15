@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { groqProvider } from "./groq.js";
+import { FIRST_ADMIN_ID } from "../users.js";
+import { groqProviderFor } from "./groq.js";
+
+// The first Admin's, whom the env vars below configure (#69).
+const groqProvider = groqProviderFor(FIRST_ADMIN_ID);
 
 function mockFetchOnce(status: number, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { activeProvider, chatWithFallback, LlmConfigError, resolveChatModel } from "../llm/index.js";
+import { activeProvider, aiSourceFor, chatWithFallback, LlmConfigError, resolveChatModel } from "../llm/index.js";
 import type { ChatMessage, LlmChatResponse, LlmProvider, ToolDef } from "../llm/types.js";
 import { textOf, validateChatMessages } from "../llm/types.js";
 import { toAuditMessages } from "../llm/auditImages.js";
@@ -84,9 +84,12 @@ aiRouter.post("/chat", async (req, res) => {
     return res.status(400).json({ error: imageError });
   }
 
+  // Whose LLM Provider answers (ADR-0021, #69): the User's own, else the server's while Shared AI is
+  // on. With neither, their own unusable one is tried, so the error says what it lacks.
+  const llmUserId = aiSourceFor(userId)?.userId ?? userId;
   let provider: LlmProvider;
   try {
-    provider = activeProvider();
+    provider = activeProvider(llmUserId);
   } catch (err) {
     const detail = err instanceof LlmConfigError ? err.message : String(err);
     writeAuditLog({ userId, eventType: "error", summary: `chat unavailable: ${detail}`, detail: { error: detail, stage: "chat" } });
@@ -167,6 +170,7 @@ aiRouter.post("/chat", async (req, res) => {
         { ...base, model: resolveModelOverrideOrThrow(provider) },
         (fallback) => ({ ...base, model: resolveModelOverrideOrThrow(fallback) }),
         {
+          userId: llmUserId,
           // Flips currentProvider to the fallback the instant an attempt begins, not only
           // once it succeeds (code-review catch): buildFallbackRequest above can itself
           // throw (e.g. the fallback's own vision-model policy declines), and that failure

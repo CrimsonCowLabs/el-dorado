@@ -40,8 +40,8 @@ type Props = {
  * workspace, shown while the server's setup.completedAt marker is absent. That covers a
  * fresh DATA_DIR and an existing install upgrading to this version, once. Finishing it, or
  * skipping it at any step (Skip setup or Esc), sets the marker, so it doesn't come back
- * after a reload or in another browser. A User who isn't an Admin is only welcomed and shown
- * what they can do: every other step sets up the server (ADR-0021, #64).
+ * after a reload or in another browser. Every User sets up their own LLM Provider (ADR-0021, #69);
+ * a User who isn't an Admin skips the Finnhub step, which sets up the server (#64).
  */
 export default function SetupWizard({ onTakeTour }: Props) {
   const setup = useMarker(SETUP_MARKER);

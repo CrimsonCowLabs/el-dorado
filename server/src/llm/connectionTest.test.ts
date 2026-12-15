@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { testLlmConnection } from "./connectionTest.js";
 import { CODEX_CLIENT_VERSION, OPENAI_CODEX_DEFAULT_MODEL } from "./openaiCodex.js";
@@ -39,7 +40,7 @@ afterEach(() => {
 describe("anthropic", () => {
   it("looks up the model with the key, and reports success with the model it checked", async () => {
     const fetchMock = respond(200, { id: "claude-test", type: "model" });
-    const result = await testLlmConnection({ provider: "anthropic", apiKey: SECRET, model: "claude-test" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic", apiKey: SECRET, model: "claude-test" });
     expect(result).toEqual({ ok: true, model: "claude-test", message: expect.stringContaining("claude-test") });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://api.anthropic.com/v1/models/claude-test");
@@ -50,26 +51,26 @@ describe("anthropic", () => {
 
   it("checks the provider's default model when none is given", async () => {
     const fetchMock = respond(200, {});
-    const result = await testLlmConnection({ provider: "anthropic", apiKey: SECRET });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic", apiKey: SECRET });
     expect(result.ok).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/models\/claude-/);
   });
 
   it("uses a custom base URL", async () => {
     const fetchMock = respond(200, {});
-    await testLlmConnection({ provider: "anthropic", apiKey: SECRET, baseUrl: "https://proxy.example/", model: "m" });
+    await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic", apiKey: SECRET, baseUrl: "https://proxy.example/", model: "m" });
     expect(fetchMock.mock.calls[0][0]).toBe("https://proxy.example/v1/models/m");
   });
 
   it("calls a 401 a wrong key", async () => {
     respond(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
-    const result = await testLlmConnection({ provider: "anthropic", apiKey: SECRET, model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic", apiKey: SECRET, model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "bad-key" });
   });
 
   it("calls a 404 naming the model an unknown model", async () => {
     respond(404, { type: "error", error: { type: "not_found_error", message: "model: nope" } });
-    const result = await testLlmConnection({ provider: "anthropic", apiKey: SECRET, model: "nope" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic", apiKey: SECRET, model: "nope" });
     expect(result).toMatchObject({ ok: false, reason: "unknown-model" });
     expect(result.message).toContain("nope");
   });
@@ -77,6 +78,7 @@ describe("anthropic", () => {
   it("calls any other 404 a base URL that doesn't serve Anthropic's API, not an unknown model", async () => {
     respond(404, "<html>Not Found</html>");
     const result = await testLlmConnection({
+      userId: FIRST_ADMIN_ID,
       provider: "anthropic",
       apiKey: SECRET,
       baseUrl: "https://user:hunter2@proxy.example",
@@ -89,7 +91,7 @@ describe("anthropic", () => {
 
   it("says the key is missing without calling anything", async () => {
     const fetchMock = respond(200);
-    const result = await testLlmConnection({ provider: "anthropic" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "anthropic" });
     expect(result).toMatchObject({ ok: false, reason: "missing-key" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -98,7 +100,7 @@ describe("anthropic", () => {
 describe("groq", () => {
   it("lists models with the key, and finds a model whose id has a slash (the default)", async () => {
     const fetchMock = respond(200, { object: "list", data: [{ id: "llama-x" }, { id: "openai/gpt-oss-120b" }] });
-    const result = await testLlmConnection({ provider: "groq", apiKey: SECRET });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET });
     expect(result).toMatchObject({ ok: true, model: "openai/gpt-oss-120b" });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://api.groq.com/openai/v1/models");
@@ -107,9 +109,9 @@ describe("groq", () => {
 
   it("calls a 401 a wrong key and a model missing from the list an unknown model", async () => {
     respond(401, { error: { message: "Invalid API Key" } });
-    expect(await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" })).toMatchObject({ reason: "bad-key" });
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" })).toMatchObject({ reason: "bad-key" });
     respond(200, { data: [{ id: "llama-x" }] });
-    expect(await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" })).toMatchObject({
       reason: "unknown-model",
     });
   });
@@ -118,7 +120,7 @@ describe("groq", () => {
 describe("ollama-cloud", () => {
   it("sends a one-token chat with the key, since listing models doesn't check the key", async () => {
     const fetchMock = respond(200, { message: { role: "assistant", content: "h" }, done: true });
-    const result = await testLlmConnection({ provider: "ollama-cloud", apiKey: SECRET, model: "gpt-oss:20b" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama-cloud", apiKey: SECRET, model: "gpt-oss:20b" });
     expect(result).toMatchObject({ ok: true, model: "gpt-oss:20b" });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://ollama.com/api/chat");
@@ -131,6 +133,7 @@ describe("ollama-cloud", () => {
   it("prefers OLLAMA_MODEL over the given model, as chat does, and says so", async () => {
     const fetchMock = respond(200, { message: { content: "" } });
     const result = await testLlmConnection({
+      userId: FIRST_ADMIN_ID,
       provider: "ollama-cloud",
       apiKey: SECRET,
       model: "other",
@@ -143,17 +146,17 @@ describe("ollama-cloud", () => {
 
   it("calls a 404 that isn't about the model a wrong base URL", async () => {
     respond(404, "404 page not found");
-    const result = await testLlmConnection({ provider: "ollama-cloud", apiKey: SECRET, baseUrl: "https://x.example" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama-cloud", apiKey: SECRET, baseUrl: "https://x.example" });
     expect(result).toMatchObject({ ok: false, reason: "unreachable" });
   });
 
   it("calls a 401 a wrong key and a 404 an unknown model", async () => {
     respond(401, "unauthorized");
-    expect(await testLlmConnection({ provider: "ollama-cloud", apiKey: SECRET, model: "m" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama-cloud", apiKey: SECRET, model: "m" })).toMatchObject({
       reason: "bad-key",
     });
     respond(404, { error: "model 'm' not found" });
-    expect(await testLlmConnection({ provider: "ollama-cloud", apiKey: SECRET, model: "m" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama-cloud", apiKey: SECRET, model: "m" })).toMatchObject({
       reason: "unknown-model",
     });
   });
@@ -163,6 +166,7 @@ describe("self-hosted ollama", () => {
   it("lists the server's models with no auth, and finds the model", async () => {
     const fetchMock = respond(200, { models: [{ name: "llama3.2:latest", model: "llama3.2:latest" }] });
     const result = await testLlmConnection({
+      userId: FIRST_ADMIN_ID,
       provider: "ollama",
       baseUrl: "http://localhost:11434/",
       model: "llama3.2",
@@ -175,7 +179,7 @@ describe("self-hosted ollama", () => {
 
   it("calls a model the server doesn't have an unknown model, and names what it has", async () => {
     respond(200, { models: [{ name: "qwen3:8b" }] });
-    const result = await testLlmConnection({ provider: "ollama", baseUrl: "http://h:11434", model: "llama3.2" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", baseUrl: "http://h:11434", model: "llama3.2" });
     expect(result).toMatchObject({ ok: false, reason: "unknown-model" });
     expect(result.message).toContain("llama3.2");
     expect(result.message).toContain("qwen3:8b");
@@ -183,31 +187,31 @@ describe("self-hosted ollama", () => {
 
   it("calls a server that answers but isn't Ollama a wrong base URL, not a missing model", async () => {
     respond(200, "<html>a web page</html>");
-    expect(await testLlmConnection({ provider: "ollama", baseUrl: "http://h", model: "m" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", baseUrl: "http://h", model: "m" })).toMatchObject({
       reason: "unreachable",
     });
     respond(404, "Not Found");
-    expect(await testLlmConnection({ provider: "ollama", baseUrl: "http://h", model: "m" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", baseUrl: "http://h", model: "m" })).toMatchObject({
       reason: "unreachable",
     });
   });
 
   it("calls a server that doesn't answer unreachable", async () => {
     failToConnect();
-    const result = await testLlmConnection({ provider: "ollama", baseUrl: "http://nowhere:11434", model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", baseUrl: "http://nowhere:11434", model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "unreachable" });
     expect(result.message).toContain("http://nowhere:11434");
   });
 
   it("calls a base URL that isn't an http(s) URL unreachable, without calling anything", async () => {
     const fetchMock = respond(200);
-    const result = await testLlmConnection({ provider: "ollama", baseUrl: "localhost:11434", model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", baseUrl: "localhost:11434", model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "unreachable" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("says the base URL is missing", async () => {
-    const result = await testLlmConnection({ provider: "ollama", model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "ollama", model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "missing-base-url" });
   });
 });
@@ -215,23 +219,23 @@ describe("self-hosted ollama", () => {
 describe("every provider", () => {
   it.each(["anthropic", "ollama-cloud", "groq"])("%s: calls a network failure unreachable", async (provider) => {
     failToConnect();
-    const result = await testLlmConnection({ provider, apiKey: SECRET, model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider, apiKey: SECRET, model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "unreachable" });
   });
 
   it("gives a wrong key, an unreachable URL and an unknown model distinct messages", async () => {
     respond(401);
-    const badKey = await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" });
+    const badKey = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" });
     failToConnect();
-    const unreachable = await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" });
+    const unreachable = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" });
     respond(200, { data: [] });
-    const unknownModel = await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" });
+    const unknownModel = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" });
     expect(new Set([badKey.message, unreachable.message, unknownModel.message]).size).toBe(3);
   });
 
   it("reports any other HTTP status as a provider error with its status", async () => {
     respond(503, "overloaded");
-    const result = await testLlmConnection({ provider: "groq", apiKey: SECRET, model: "m" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "groq", apiKey: SECRET, model: "m" });
     expect(result).toMatchObject({ ok: false, reason: "provider-error" });
     expect(result.message).toContain("503");
   });
@@ -240,14 +244,14 @@ describe("every provider", () => {
     for (const status of [200, 401, 404, 500]) {
       respond(status, { error: { message: `bad key ${SECRET}` }, models: [] });
       for (const provider of ["anthropic", "ollama-cloud", "groq"]) {
-        const result = await testLlmConnection({ provider, apiKey: SECRET, model: "m" });
+        const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider, apiKey: SECRET, model: "m" });
         expect(JSON.stringify(result)).not.toContain(SECRET);
       }
     }
   });
 
   it("rejects a provider it doesn't know", async () => {
-    await expect(testLlmConnection({ provider: "none" })).rejects.toThrow(/none/);
+    await expect(testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "none" })).rejects.toThrow(/none/);
   });
 });
 
@@ -275,12 +279,12 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
   });
 
   const signIn = () =>
-    saveProviderSignIn("openai-codex", { accessToken: ACCESS_TOKEN, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: ACCESS_TOKEN, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
 
   it("lists the account's models with the sign-in's headers, and finds the default model", async () => {
     signIn();
     const fetchMock = respond(200, MODELS);
-    const result = await testLlmConnection({ provider: "openai-codex" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(result).toEqual({
       ok: true,
       model: OPENAI_CODEX_DEFAULT_MODEL,
@@ -297,7 +301,7 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
   it("checks LLM_MODEL against the list", async () => {
     signIn();
     respond(200, MODELS);
-    expect(await testLlmConnection({ provider: "openai-codex", model: "gpt-6-luna" })).toMatchObject({
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex", model: "gpt-6-luna" })).toMatchObject({
       ok: true,
       model: "gpt-6-luna",
     });
@@ -307,7 +311,7 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
     signIn();
     respond(200, MODELS);
     for (const model of ["gpt-nope", "gpt-reserve"]) {
-      const result = await testLlmConnection({ provider: "openai-codex", model });
+      const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex", model });
       expect(result).toMatchObject({ ok: false, reason: "unknown-model" });
       expect(result.message).toContain(`"${model}"`);
       expect(result.message.split("It has:")[1]).toBe(" gpt-6.2-sol, gpt-6-luna.");
@@ -316,7 +320,7 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
 
   it("says it isn't signed in without calling anything", async () => {
     const fetchMock = respond(200, MODELS);
-    const result = await testLlmConnection({ provider: "openai-codex" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
     expect(result.message).toMatch(/Sign in with ChatGPT/);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -324,9 +328,9 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
 
   it("says an expired sign-in needs signing in again", async () => {
     signIn();
-    markProviderSignInExpired("openai-codex");
+    markProviderSignInExpired(FIRST_ADMIN_ID, "openai-codex");
     const fetchMock = respond(200, MODELS);
-    const result = await testLlmConnection({ provider: "openai-codex" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
     expect(result.message).toMatch(/expired/);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -335,7 +339,7 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
   it("calls a 401 a rejected sign-in", async () => {
     signIn();
     respond(401, { detail: "Unauthorized" });
-    const result = await testLlmConnection({ provider: "openai-codex" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(result).toMatchObject({ ok: false, reason: "not-signed-in" });
     expect(result.message).toMatch(/rejected the ChatGPT sign-in/);
   });
@@ -343,22 +347,22 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
   it("reports another HTTP status, a network failure, or an answer that isn't the list readably", async () => {
     signIn();
     respond(400, { detail: "client_version is required" });
-    const badRequest = await testLlmConnection({ provider: "openai-codex" });
+    const badRequest = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(badRequest).toMatchObject({ ok: false, reason: "provider-error" });
     expect(badRequest.message).toContain("400");
     failToConnect();
-    expect(await testLlmConnection({ provider: "openai-codex" })).toMatchObject({ reason: "unreachable" });
+    expect(await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" })).toMatchObject({ reason: "unreachable" });
     respond(200, "<html>a web page</html>");
-    const notTheList = await testLlmConnection({ provider: "openai-codex" });
+    const notTheList = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(notTheList).toMatchObject({ ok: false, reason: "unreachable" });
     expect(notTheList.message).toMatch(/unofficial endpoint may have changed/);
   });
 
   it("renews an expired access token first, as chat does, and reports a failed renewal readably", async () => {
     const expiredJwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString("base64url")}.s`;
-    saveProviderSignIn("openai-codex", { accessToken: expiredJwt, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: expiredJwt, refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
     const fetchMock = respond(500, "auth down");
-    const result = await testLlmConnection({ provider: "openai-codex" });
+    const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
     expect(result).toMatchObject({ ok: false, reason: "provider-error" });
     expect(result.message).toMatch(/Couldn't renew the ChatGPT sign-in/);
     expect(result.message).not.toContain(expiredJwt);
@@ -369,7 +373,7 @@ describe("openai-codex (eodgooch/OpenTerminal#242)", () => {
     signIn();
     for (const status of [200, 400, 401, 404, 500]) {
       respond(status, { detail: `bad token ${ACCESS_TOKEN}`, models: [{ slug: ACCESS_TOKEN, visibility: "hide" }] });
-      const result = await testLlmConnection({ provider: "openai-codex" });
+      const result = await testLlmConnection({ userId: FIRST_ADMIN_ID, provider: "openai-codex" });
       expect(JSON.stringify(result)).not.toContain(ACCESS_TOKEN);
     }
   });

@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore, setStoredSetting } from "../config.js";
 import {
   activeProvider,
@@ -20,10 +21,13 @@ import {
 import {
   CODEX_RESPONSES_URL,
   OPENAI_CODEX_DEFAULT_MODEL,
-  openaiCodexProvider,
+  openaiCodexProviderFor,
   parseCodexStream,
   usageLimitResetsAt,
 } from "./openaiCodex.js";
+
+// The first Admin's, whose LLM Provider these tests set up (#69).
+const openaiCodexProvider = openaiCodexProviderFor(FIRST_ADMIN_ID);
 
 // The openai-codex LLM Provider (ADR-0014): chosen like any other, with a Provider Sign-in for
 // its credentials (eodgooch/OpenTerminal#237), chatting through the Codex backend's Responses API (eodgooch/OpenTerminal#238), and
@@ -40,7 +44,7 @@ beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(SETTINGS_TABLE_SQL);
   setSettingsStore(openSettingsStore(sqlite));
-  setStoredSetting("LLM_PROVIDER", "openai-codex");
+  setStoredSetting("LLM_PROVIDER", "openai-codex", FIRST_ADMIN_ID);
 });
 
 afterEach(() => {
@@ -51,28 +55,28 @@ afterEach(() => {
 });
 
 const signIn = () =>
-  saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
+  saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s", accountId: "acct" });
 
 describe("openai-codex LLM Provider", () => {
   it("is an LLM_PROVIDER choice", () => {
     expect(LLM_PROVIDER_CHOICES).toContain("openai-codex");
-    expect(activeProvider().name).toBe("openai-codex");
+    expect(activeProvider(FIRST_ADMIN_ID).name).toBe("openai-codex");
   });
 
   it("is a Fallback Provider choice (eodgooch/OpenTerminal#241)", () => {
     expect(FALLBACK_LLM_PROVIDER_CHOICES).toContain("openai-codex");
     process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
-    expect(fallbackProvider()).toBe(openaiCodexProvider);
+    expect(fallbackProvider(FIRST_ADMIN_ID)?.name).toBe("openai-codex");
   });
 
   it("has credentials only while signed in and not expired", () => {
-    expect(isAiAvailable()).toBe(false);
-    expect(activeProvider().missingCredentialHint()).toMatch(/sign in with ChatGPT/);
+    expect(isAiAvailable(FIRST_ADMIN_ID)).toBe(false);
+    expect(activeProvider(FIRST_ADMIN_ID).missingCredentialHint()).toMatch(/sign in with ChatGPT/);
     signIn();
-    expect(isAiAvailable()).toBe(true);
-    markProviderSignInExpired("openai-codex");
-    expect(isAiAvailable()).toBe(false);
-    expect(activeProvider().missingCredentialHint()).toMatch(/expired/);
+    expect(isAiAvailable(FIRST_ADMIN_ID)).toBe(true);
+    markProviderSignInExpired(FIRST_ADMIN_ID, "openai-codex");
+    expect(isAiAvailable(FIRST_ADMIN_ID)).toBe(false);
+    expect(activeProvider(FIRST_ADMIN_ID).missingCredentialHint()).toMatch(/expired/);
   });
 });
 
@@ -166,7 +170,7 @@ describe("openai-codex chat", () => {
   });
 
   it("uses LLM_MODEL unless the call names a model, and folds the terminal context in ahead of the messages", async () => {
-    setStoredSetting("LLM_MODEL", "gpt-6-luna");
+    setStoredSetting("LLM_MODEL", "gpt-6-luna", FIRST_ADMIN_ID);
     const fetchMock = mockFetch({ body: TEXT_STREAM }, { body: TEXT_STREAM });
     await openaiCodexProvider.chat({ ...hi, context: { symbol: "AAPL" } });
     await openaiCodexProvider.chat({ ...hi, model: "gpt-6-sol" });
@@ -181,7 +185,7 @@ describe("openai-codex chat", () => {
     const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "from-token" } })).toString(
       "base64url"
     );
-    saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: `h.${claims}.s` });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "a", refreshToken: "r", idToken: `h.${claims}.s` });
     const fetchMock = mockFetch({ body: TEXT_STREAM });
     await openaiCodexProvider.chat(hi);
     expect(fetchMock.mock.calls[0][1].headers["ChatGPT-Account-ID"]).toBe("from-token");
@@ -293,20 +297,20 @@ describe("openai-codex chat", () => {
 
     it("reports a sign-in gone by call time as an auth error, without calling the backend", async () => {
       const fetchMock = mockFetch();
-      deleteProviderSignIn("openai-codex");
+      deleteProviderSignIn(FIRST_ADMIN_ID, "openai-codex");
       expect(openaiCodexProvider.isAuthError(await failure())).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("reports a sign-in with no ChatGPT account id as an auth error, without calling the backend", async () => {
-      saveProviderSignIn("openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s" });
+      saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "a", refreshToken: "r", idToken: "h.e30.s" });
       const fetchMock = mockFetch();
       expect(openaiCodexProvider.isAuthError(await failure())).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("names LLM_MODEL when the model isn't in the account's catalog, and isn't an auth error", async () => {
-      setStoredSetting("LLM_MODEL", "no-such-model");
+      setStoredSetting("LLM_MODEL", "no-such-model", FIRST_ADMIN_ID);
       mockFetch({
         status: 400,
         body: JSON.stringify({
@@ -372,7 +376,7 @@ describe("openai-codex usage limit", () => {
       { status: 429, body: usageLimitBody({ resets_at: RESETS_AT }) },
       { body: GROQ_ANSWER, headers: { "content-type": "application/json" } }
     );
-    const result = await chatWithFallback(openaiCodexProvider, hi, () => hi);
+    const result = await chatWithFallback(openaiCodexProvider, hi, () => hi, { userId: FIRST_ADMIN_ID });
     expect(result.usedFallback).toBe(true);
     expect(result.provider.name).toBe("groq");
     expect(result.response.text).toBe("from groq");
@@ -382,7 +386,7 @@ describe("openai-codex usage limit", () => {
 
   it("without a Fallback Provider, fails naming the plan limit and when it resets", async () => {
     mockFetch({ status: 429, body: usageLimitBody({ resets_at: RESETS_AT }) });
-    const err = await rejection(chatWithFallback(openaiCodexProvider, hi, () => hi));
+    const err = await rejection(chatWithFallback(openaiCodexProvider, hi, () => hi, { userId: FIRST_ADMIN_ID }));
     expect(err.message).toBe(
       "openai-codex 429: your ChatGPT plan's Codex limit was reached. It resets at 2026-12-07 14:30 UTC."
     );
@@ -423,13 +427,13 @@ describe("openai-codex usage limit", () => {
   });
 
   it("can be the Fallback Provider, on its own default model rather than the Active Provider's", async () => {
-    setStoredSetting("LLM_PROVIDER", "groq");
-    setStoredSetting("LLM_MODEL", "openai/gpt-oss-120b");
+    setStoredSetting("LLM_PROVIDER", "groq", FIRST_ADMIN_ID);
+    setStoredSetting("LLM_MODEL", "openai/gpt-oss-120b", FIRST_ADMIN_ID);
     process.env.GROQ_API_KEY = "gsk_test";
     process.env.FALLBACK_LLM_PROVIDER = "openai-codex";
     const fetchMock = mockFetch({ status: 429, body: "rate limited" }, { body: TEXT_STREAM });
-    const result = await chatWithFallback(activeProvider(), hi, () => hi);
-    expect(result).toMatchObject({ usedFallback: true, provider: openaiCodexProvider, response: { text: "Hello" } });
+    const result = await chatWithFallback(activeProvider(FIRST_ADMIN_ID), hi, () => hi, { userId: FIRST_ADMIN_ID });
+    expect(result).toMatchObject({ usedFallback: true, provider: { name: "openai-codex" }, response: { text: "Hello" } });
     expect(fetchMock.mock.calls[1]?.[0]).toBe(CODEX_RESPONSES_URL);
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).model).toBe(OPENAI_CODEX_DEFAULT_MODEL);
   });
@@ -527,6 +531,7 @@ describe("openai-codex sign-in refresh", () => {
 
   const store = (access: string, extra: { earliestRefreshAt?: number } = {}) =>
     saveProviderSignIn(
+      FIRST_ADMIN_ID,
       "openai-codex",
       { accessToken: access, refreshToken: "refresh-old", idToken: ID_TOKEN, accountId: "acct", ...extra },
       SIGNED_IN_AT
@@ -558,7 +563,7 @@ describe("openai-codex sign-in refresh", () => {
 
   const bearer = (call: [RequestInfo | URL, RequestInit?]) =>
     (call[1]?.headers as Record<string, string>).Authorization;
-  const stored = () => readProviderSignIn("openai-codex");
+  const stored = () => readProviderSignIn(FIRST_ADMIN_ID, "openai-codex");
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -652,7 +657,7 @@ describe("openai-codex sign-in refresh", () => {
       expect(openaiCodexProvider.missingCredentialHint()).toMatch(/expired\. Sign in again/);
       expect(chatCalls()).toHaveLength(0);
       expect(stored()).toMatchObject({ refreshToken: "refresh-old", expired: true });
-      expect(providerSignInStatus("openai-codex")).toEqual({ state: "expired", email: "trader@example.com", plan: "plus" });
+      expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "expired", email: "trader@example.com", plan: "plus" });
       expect(openaiCodexProvider.hasCredentials()).toBe(false);
     });
   });
@@ -661,10 +666,10 @@ describe("openai-codex sign-in refresh", () => {
     store(OLD_ACCESS);
     route(() => json(400, { error: "invalid_grant" }));
     await openaiCodexProvider.chat(hi).catch(() => undefined);
-    expect(providerSignInStatus("openai-codex").state).toBe("expired");
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex").state).toBe("expired");
 
-    saveProviderSignIn("openai-codex", { accessToken: NEW_ACCESS, refreshToken: "r2", idToken: ID_TOKEN, accountId: "acct" });
-    expect(providerSignInStatus("openai-codex").state).toBe("signed-in");
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: NEW_ACCESS, refreshToken: "r2", idToken: ID_TOKEN, accountId: "acct" });
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex").state).toBe("signed-in");
     expect(openaiCodexProvider.hasCredentials()).toBe(true);
     expect((await openaiCodexProvider.chat(hi)).text).toBe("Hello");
   });
@@ -702,7 +707,7 @@ describe("openai-codex sign-in refresh", () => {
   it("keeps a sign-in made while the refresh ran rather than overwriting or expiring it", async () => {
     store(OLD_ACCESS);
     route(() => {
-      saveProviderSignIn("openai-codex", { accessToken: "brand-new", refreshToken: "refresh-brand-new", idToken: ID_TOKEN, accountId: "acct" });
+      saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", { accessToken: "brand-new", refreshToken: "refresh-brand-new", idToken: ID_TOKEN, accountId: "acct" });
       return json(400, { error: "invalid_grant" });
     });
     await openaiCodexProvider.chat(hi);

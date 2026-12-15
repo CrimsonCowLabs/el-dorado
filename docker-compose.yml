@@ -47,6 +47,10 @@ services:
       # Names another LLM_PROVIDER key to transparently retry a chat request against when
       # the active provider rate-limits (eodgooch/OpenTerminal#85) -- unset by default (no fallback at all).
       - FALLBACK_LLM_PROVIDER=${FALLBACK_LLM_PROVIDER:-}
+      # The LLM settings above are the first Admin's LLM Provider, the server's (ADR-0021, #69);
+      # every other User brings their own in Settings › AI. Shared AI ("true") lends the server's
+      # to Users without one; usually turned on under Settings › Advanced instead.
+      - SHARED_AI=${SHARED_AI:-}
       - API_KEY=${API_KEY:-}
       - API_HOST=0.0.0.0 # safe: still only published to 127.0.0.1 above
       - WEB_ORIGIN=${WEB_ORIGIN:-http://localhost:3000}

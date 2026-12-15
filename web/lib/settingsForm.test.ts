@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   advancedSettings,
+  aiAdvancedSettings,
   brokersSettings,
   buildSettingsUpdate,
   LICENSE_KEY_SETTING,
@@ -146,15 +147,35 @@ describe("advancedSettings", () => {
       advanced("OLLAMA_MODEL", null),
       { ...secret("BARGO_API_KEY", null, "default"), tier: "advanced" },
       advanced("FALLBACK_LLM_PROVIDER", null),
+      advanced("SHARED_AI", "false"),
     ];
-    expect(advancedSettings(settings).map((s) => s.name)).toEqual([
+    expect(advancedSettings(settings).map((s) => s.name)).toEqual(["SHARED_AI", "BARGO_API_KEY"]);
+  });
+
+  it("leaves the User's own LLM Provider's to Settings › AI, in its order (#69)", () => {
+    const settings: SettingView[] = [
+      advanced("ANTHROPIC_BASE_URL", null),
+      advanced("SHARED_AI", "false"),
+      advanced("GROQ_VISION_MODEL", null),
+      advanced("OLLAMA_VISION_MODEL", null),
+      advanced("OLLAMA_MODEL", null),
+      advanced("FALLBACK_LLM_PROVIDER", null),
+    ];
+    expect(aiAdvancedSettings(settings).map((s) => s.name)).toEqual([
       "FALLBACK_LLM_PROVIDER",
       "OLLAMA_MODEL",
       "OLLAMA_VISION_MODEL",
       "GROQ_VISION_MODEL",
       "ANTHROPIC_BASE_URL",
-      "BARGO_API_KEY",
     ]);
+    expect(advancedSettings(settings).map((s) => s.name)).toEqual(["SHARED_AI"]);
+  });
+
+  it("saves an edit to one of Settings › AI's advanced Settings (#69)", () => {
+    const settings: SettingView[] = [plain("LLM_PROVIDER", "anthropic"), advanced("ANTHROPIC_BASE_URL", null)];
+    expect(buildSettingsUpdate(settings, { ANTHROPIC_BASE_URL: "https://gw.example" })).toEqual({
+      ANTHROPIC_BASE_URL: "https://gw.example",
+    });
   });
 
   it("leaves out the Trading Switch, which is the User's own and in Settings › Brokers (#64)", () => {

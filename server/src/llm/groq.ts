@@ -59,86 +59,89 @@ function toGroqMessage(message: ChatMessage): { role: string; content: string | 
   return { role: message.role, content: message.content.map(toGroqContentPart) };
 }
 
-export const groqProvider: LlmProvider = {
-  name: "groq",
+/** The `groq` LLM Provider as `userId` has it set up: their own key, model and Vision Model (#69). */
+export function groqProviderFor(userId: number): LlmProvider {
+  return {
+    name: "groq",
 
-  hasCredentials(): boolean {
-    return Boolean(getSetting("GROQ_API_KEY"));
-  },
+    hasCredentials(): boolean {
+      return Boolean(getSetting("GROQ_API_KEY", userId));
+    },
 
-  missingCredentialHint(): string {
-    return "set GROQ_API_KEY on the server.";
-  },
+    missingCredentialHint(): string {
+      return "set GROQ_API_KEY in Settings › AI.";
+    },
 
-  async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${getSetting("GROQ_API_KEY")}`,
-      },
-      body: JSON.stringify({
-        model: model || getSetting("LLM_MODEL") || DEFAULT_MODEL,
-        messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toGroqMessage)],
-        stream: false,
-        ...(tools && tools.length > 0 ? { tools: tools.map(toGroqTool) } : {}),
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      throw new GroqHttpError(res.status, `groq ${res.status}${detail ? `: ${detail}` : ""}`);
-    }
-    const data = await res.json();
-    // Groq's response nests the message under choices[0], not top-level like Ollama's
-    // native API -- see groq.test.ts for the ground-truth response shape this is checked
-    // against. `reasoning` (when present alongside tool_calls) is ignored; only
-    // `content`/`tool_calls` are extracted.
-    const message = data?.choices?.[0]?.message;
-    const rawToolCalls = message?.tool_calls;
-    const toolCalls =
-      Array.isArray(rawToolCalls) && rawToolCalls.length > 0
-        ? rawToolCalls.map((c: any, i: number) => ({
-            id: String(c.id ?? `${c.function?.name ?? "tool"}-${i}`),
-            name: c.function?.name ?? "",
-            arguments: parseToolCallArguments(c.function?.arguments),
-          }))
-        : undefined;
-    // Guarded the same defensive way as ollama.ts's usage mapping: omit `usage` entirely
-    // rather than throw if either field is missing/non-numeric.
-    const usage =
-      typeof data?.usage?.prompt_tokens === "number" && typeof data?.usage?.completion_tokens === "number"
-        ? { inputTokens: data.usage.prompt_tokens, outputTokens: data.usage.completion_tokens }
-        : undefined;
-    return { text: message?.content ?? "", refused: false, toolCalls, usage };
-  },
+    async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
+      const res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getSetting("GROQ_API_KEY", userId)}`,
+        },
+        body: JSON.stringify({
+          model: model || getSetting("LLM_MODEL", userId) || DEFAULT_MODEL,
+          messages: [{ role: "system", content: system }, ...withContext(messages, context).map(toGroqMessage)],
+          stream: false,
+          ...(tools && tools.length > 0 ? { tools: tools.map(toGroqTool) } : {}),
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new GroqHttpError(res.status, `groq ${res.status}${detail ? `: ${detail}` : ""}`);
+      }
+      const data = await res.json();
+      // Groq's response nests the message under choices[0], not top-level like Ollama's
+      // native API -- see groq.test.ts for the ground-truth response shape this is checked
+      // against. `reasoning` (when present alongside tool_calls) is ignored; only
+      // `content`/`tool_calls` are extracted.
+      const message = data?.choices?.[0]?.message;
+      const rawToolCalls = message?.tool_calls;
+      const toolCalls =
+        Array.isArray(rawToolCalls) && rawToolCalls.length > 0
+          ? rawToolCalls.map((c: any, i: number) => ({
+              id: String(c.id ?? `${c.function?.name ?? "tool"}-${i}`),
+              name: c.function?.name ?? "",
+              arguments: parseToolCallArguments(c.function?.arguments),
+            }))
+          : undefined;
+      // Guarded the same defensive way as ollama.ts's usage mapping: omit `usage` entirely
+      // rather than throw if either field is missing/non-numeric.
+      const usage =
+        typeof data?.usage?.prompt_tokens === "number" && typeof data?.usage?.completion_tokens === "number"
+          ? { inputTokens: data.usage.prompt_tokens, outputTokens: data.usage.completion_tokens }
+          : undefined;
+      return { text: message?.content ?? "", refused: false, toolCalls, usage };
+    },
 
-  isAuthError(err: unknown): boolean {
-    return err instanceof GroqHttpError && (err.status === 401 || err.status === 403);
-  },
+    isAuthError(err: unknown): boolean {
+      return err instanceof GroqHttpError && (err.status === 401 || err.status === 403);
+    },
 
-  // Classifies a 429 from Groq's API as rate-limiting -- see LlmProvider.isRateLimitError
-  // in types.ts and llm/index.ts's chatWithFallback (eodgooch/OpenTerminal#85), which uses this to decide
-  // whether an in-flight chat request should retry against FALLBACK_LLM_PROVIDER instead
-  // of failing. Other providers (anthropic, ollama, ollama-cloud) don't implement this.
-  isRateLimitError(err: unknown): boolean {
-    return err instanceof GroqHttpError && err.status === 429;
-  },
+    // Classifies a 429 from Groq's API as rate-limiting -- see LlmProvider.isRateLimitError
+    // in types.ts and llm/index.ts's chatWithFallback (eodgooch/OpenTerminal#85), which uses this to decide
+    // whether an in-flight chat request should retry against FALLBACK_LLM_PROVIDER instead
+    // of failing. Other providers (anthropic, ollama, ollama-cloud) don't implement this.
+    isRateLimitError(err: unknown): boolean {
+      return err instanceof GroqHttpError && err.status === 429;
+    },
 
-  // Unlike the Ollama-family providers, Groq's regular text model (DEFAULT_MODEL,
-  // openai/gpt-oss-120b) is not vision-capable, so an unset GROQ_VISION_MODEL must decline
-  // outright rather than silently falling back to LLM_MODEL -- that's the entire point of
-  // the eodgooch/OpenTerminal#81/eodgooch/OpenTerminal#83 prefactor's per-provider vision-model policy seam. See resolveChatModel in
-  // index.ts and VisionModelResolution in types.ts.
-  resolveVisionModel(): VisionModelResolution {
-    const visionModel = getSetting("GROQ_VISION_MODEL");
-    if (visionModel) return { model: visionModel };
-    return {
-      unsupported: true,
-      reason:
-        "This image can't be processed: GROQ_VISION_MODEL is not set, and the configured " +
-        "text model isn't vision-capable. Set GROQ_VISION_MODEL on the server to a " +
-        "vision-capable Groq model to enable image attachments.",
-    };
-  },
-};
+    // Unlike the Ollama-family providers, Groq's regular text model (DEFAULT_MODEL,
+    // openai/gpt-oss-120b) is not vision-capable, so an unset GROQ_VISION_MODEL must decline
+    // outright rather than silently falling back to LLM_MODEL -- that's the entire point of
+    // the eodgooch/OpenTerminal#81/eodgooch/OpenTerminal#83 prefactor's per-provider vision-model policy seam. See resolveChatModel in
+    // index.ts and VisionModelResolution in types.ts.
+    resolveVisionModel(): VisionModelResolution {
+      const visionModel = getSetting("GROQ_VISION_MODEL", userId);
+      if (visionModel) return { model: visionModel };
+      return {
+        unsupported: true,
+        reason:
+          "This image can't be processed: GROQ_VISION_MODEL is not set, and the configured " +
+          "text model isn't vision-capable. Set the Groq Vision Model in Settings › AI to a " +
+          "vision-capable Groq model to enable image attachments.",
+      };
+    },
+  };
+}

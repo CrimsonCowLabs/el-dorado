@@ -24,13 +24,13 @@ export function shouldShowSetupWizard(completedAt: string | null | undefined): b
 }
 
 /** The steps, in order. The connection step is left out when there's no provider to
- * connect: AI was skipped, or "None (AI off)" was chosen. Every step between welcome and done
- * sets up the server (its LLM Provider and market data), so a User who isn't an Admin walks
- * none of them (ADR-0021, #64). */
+ * connect: AI was skipped, or "None (AI off)" was chosen. The LLM Provider steps set up the
+ * User's own (ADR-0021, #69), so every User walks them; the Finnhub step sets up the server's
+ * market data, so a User who isn't an Admin skips it (#64). */
 export function wizardSteps({ provider, aiSkipped, admin = true }: WizardPath): WizardStep[] {
-  if (!admin) return ["welcome", "done"];
   const connection: WizardStep[] = aiSkipped || provider === "none" ? [] : ["connection"];
-  return ["welcome", "provider", ...connection, "finnhub", "done"];
+  const marketData: WizardStep[] = admin ? ["finnhub"] : [];
+  return ["welcome", "provider", ...connection, ...marketData, "done"];
 }
 
 /** The step after `step` (the last one stays put). */

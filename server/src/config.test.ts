@@ -1,9 +1,13 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FIRST_ADMIN_ID } from "./users.js";
 import {
   clearStoredSetting,
   getMarker,
   getSetting,
+  getStoredProviderSignIn,
+  moveLlmProviderToFirstAdmin,
+  sharedAi,
   getTradeGrant,
   isMarkerName,
   listSettings,
@@ -44,45 +48,45 @@ afterEach(() => {
 
 describe("Setting resolution: env > stored > default", () => {
   it("uses the default, with source 'default', when nothing is set", () => {
-    expect(resolveSetting("LLM_PROVIDER")).toEqual({ name: "LLM_PROVIDER", value: "anthropic", source: "default" });
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toEqual({ name: "LLM_PROVIDER", value: "anthropic", source: "default" });
   });
 
   it("has no value, with source 'default', when nothing is set and there is no default", () => {
-    expect(resolveSetting("LLM_MODEL")).toEqual({ name: "LLM_MODEL", value: undefined, source: "default" });
-    expect(getSetting("LLM_MODEL")).toBeUndefined();
+    expect(resolveSetting("LLM_MODEL", FIRST_ADMIN_ID)).toEqual({ name: "LLM_MODEL", value: undefined, source: "default" });
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it("a stored value wins over the default", () => {
-    setStoredSetting("LLM_PROVIDER", "groq");
-    expect(resolveSetting("LLM_PROVIDER")).toEqual({ name: "LLM_PROVIDER", value: "groq", source: "stored" });
-    expect(getSetting("LLM_PROVIDER")).toBe("groq");
+    setStoredSetting("LLM_PROVIDER", "groq", FIRST_ADMIN_ID);
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toEqual({ name: "LLM_PROVIDER", value: "groq", source: "stored" });
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("groq");
   });
 
   it("an env value wins over a stored one", () => {
-    setStoredSetting("LLM_MODEL", "stored-model");
+    setStoredSetting("LLM_MODEL", "stored-model", FIRST_ADMIN_ID);
     process.env.LLM_MODEL = "env-model";
-    expect(resolveSetting("LLM_MODEL")).toEqual({ name: "LLM_MODEL", value: "env-model", source: "env" });
+    expect(resolveSetting("LLM_MODEL", FIRST_ADMIN_ID)).toEqual({ name: "LLM_MODEL", value: "env-model", source: "env" });
   });
 
   it("an empty env var counts as unset", () => {
     process.env.LLM_PROVIDER = "";
-    expect(resolveSetting("LLM_PROVIDER").source).toBe("default");
-    setStoredSetting("LLM_PROVIDER", "ollama");
-    expect(resolveSetting("LLM_PROVIDER")).toEqual({ name: "LLM_PROVIDER", value: "ollama", source: "stored" });
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID).source).toBe("default");
+    setStoredSetting("LLM_PROVIDER", "ollama", FIRST_ADMIN_ID);
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toEqual({ name: "LLM_PROVIDER", value: "ollama", source: "stored" });
   });
 
   it("is read on every call, so a value stored later applies at once", () => {
-    expect(getSetting("GROQ_API_KEY")).toBeUndefined();
-    setStoredSetting("GROQ_API_KEY", "gsk_1");
-    expect(getSetting("GROQ_API_KEY")).toBe("gsk_1");
-    setStoredSetting("GROQ_API_KEY", "gsk_2");
-    expect(getSetting("GROQ_API_KEY")).toBe("gsk_2");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBeUndefined();
+    setStoredSetting("GROQ_API_KEY", "gsk_1", FIRST_ADMIN_ID);
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_1");
+    setStoredSetting("GROQ_API_KEY", "gsk_2", FIRST_ADMIN_ID);
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_2");
   });
 
   it("clearing a stored value falls back to the default", () => {
-    setStoredSetting("LLM_PROVIDER", "groq");
-    clearStoredSetting("LLM_PROVIDER");
-    expect(resolveSetting("LLM_PROVIDER").source).toBe("default");
+    setStoredSetting("LLM_PROVIDER", "groq", FIRST_ADMIN_ID);
+    clearStoredSetting("LLM_PROVIDER", FIRST_ADMIN_ID);
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID).source).toBe("default");
   });
 
   it("storing an empty value clears it", () => {
@@ -92,9 +96,9 @@ describe("Setting resolution: env > stored > default", () => {
   });
 
   it("stored values persist in the store, not in the process", () => {
-    setStoredSetting("LLM_MODEL", "m1");
+    setStoredSetting("LLM_MODEL", "m1", FIRST_ADMIN_ID);
     setSettingsStore(openSettingsStore(sqlite));
-    expect(resolveSetting("LLM_MODEL")).toEqual({ name: "LLM_MODEL", value: "m1", source: "stored" });
+    expect(resolveSetting("LLM_MODEL", FIRST_ADMIN_ID)).toEqual({ name: "LLM_MODEL", value: "m1", source: "stored" });
   });
 });
 
@@ -102,20 +106,20 @@ describe("without a Settings store (env only)", () => {
   beforeEach(() => setSettingsStore(null));
 
   it("resolves env, then default", () => {
-    expect(resolveSetting("LLM_PROVIDER").value).toBe("anthropic");
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID).value).toBe("anthropic");
     process.env.LLM_PROVIDER = "groq";
-    expect(resolveSetting("LLM_PROVIDER")).toEqual({ name: "LLM_PROVIDER", value: "groq", source: "env" });
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toEqual({ name: "LLM_PROVIDER", value: "groq", source: "env" });
   });
 
   it("refuses to store a value", () => {
-    expect(() => setStoredSetting("LLM_MODEL", "x")).toThrow(/no Settings store/);
+    expect(() => setStoredSetting("LLM_MODEL", "x", FIRST_ADMIN_ID)).toThrow(/no Settings store/);
   });
 });
 
 describe("listSettings", () => {
   it("resolves every UI-editable Setting with its source, and marks secrets", () => {
     process.env.GROQ_API_KEY = "gsk";
-    setStoredSetting("LLM_MODEL", "m");
+    setStoredSetting("LLM_MODEL", "m", FIRST_ADMIN_ID);
     const all = listSettings(1);
     const byName = Object.fromEntries(all.map((s) => [s.name, s]));
     expect(byName.GROQ_API_KEY).toMatchObject({ value: "gsk", source: "env", secret: true });
@@ -191,6 +195,55 @@ describe("each User's own values", () => {
     expect(getSetting("TRADING_ENABLED", 2)).toBe("true");
   });
 
+  it("keep one User's LLM Provider from another's, and its env vars are only the first Admin's (#69)", () => {
+    setStoredSetting("LLM_PROVIDER", "groq", 2);
+    setStoredSetting("GROQ_API_KEY", "gsk_bea", 2);
+    expect(getSetting("LLM_PROVIDER", 2)).toBe("groq");
+    expect(getSetting("GROQ_API_KEY", 3)).toBeUndefined();
+    expect(resolveSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toMatchObject({ value: "anthropic", source: "default" });
+
+    process.env.ANTHROPIC_API_KEY = "sk-ant-server";
+    process.env.LLM_PROVIDER = "anthropic";
+    expect(resolveSetting("ANTHROPIC_API_KEY", FIRST_ADMIN_ID)).toMatchObject({ value: "sk-ant-server", source: "env" });
+    expect(resolveSetting("ANTHROPIC_API_KEY", 2)).toMatchObject({ value: undefined, source: "default" });
+    expect(resolveSetting("LLM_PROVIDER", 2)).toMatchObject({ value: "groq", source: "stored" });
+    expect(listSettings(3).find((s) => s.name === "LLM_PROVIDER")).toMatchObject({ value: "anthropic", source: "default" });
+    expect(() => getSetting("LLM_PROVIDER")).toThrow(/each User's own/);
+  });
+
+  it("has Shared AI off unless an Admin turns it on (#69)", () => {
+    expect(sharedAi()).toBe(false);
+    setStoredSetting("SHARED_AI", "true");
+    expect(sharedAi()).toBe(true);
+    setStoredSetting("SHARED_AI", "nonsense");
+    expect(sharedAi()).toBe(false);
+  });
+
+  it("moves the LLM Provider stored before #69, and its Provider Sign-in, to the first Admin, once", () => {
+    const insert = sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)");
+    insert.run("LLM_PROVIDER", "groq");
+    insert.run("GROQ_API_KEY", "gsk_owner");
+    insert.run("FALLBACK_LLM_PROVIDER", "ollama");
+    insert.run("providerSignIn.openai-codex", '{"accessToken":"a"}');
+    insert.run("FINNHUB_API_KEY", "server-key");
+    moveLlmProviderToFirstAdmin(sqlite);
+    expect(getSetting("LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("groq");
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBe("gsk_owner");
+    expect(getSetting("FALLBACK_LLM_PROVIDER", FIRST_ADMIN_ID)).toBe("ollama");
+    expect(getStoredProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBe('{"accessToken":"a"}');
+    expect(getSetting("GROQ_API_KEY", 2)).toBeUndefined();
+    expect(getSetting("FINNHUB_API_KEY")).toBe("server-key");
+    expect(
+      (sqlite.prepare("SELECT name FROM user_settings ORDER BY name").all() as { name: string }[]).map((r) => r.name)
+    ).toEqual(["FALLBACK_LLM_PROVIDER", "GROQ_API_KEY", "LLM_PROVIDER", "providerSignIn.openai-codex"]);
+
+    // Once only: a key the first Admin clears later isn't brought back, and the old rows stay for a rollback.
+    clearStoredSetting("GROQ_API_KEY", FIRST_ADMIN_ID);
+    moveLlmProviderToFirstAdmin(sqlite);
+    expect(getSetting("GROQ_API_KEY", FIRST_ADMIN_ID)).toBeUndefined();
+    expect(sqlite.prepare("SELECT value FROM settings WHERE name = 'GROQ_API_KEY'").get()).toEqual({ value: "gsk_owner" });
+  });
+
   it("can't read or write the Trading Switch without naming the User", () => {
     expect(() => getSetting("TRADING_ENABLED")).toThrow(/each User's own/);
     expect(() => setStoredSetting("TRADING_ENABLED", "false")).toThrow(/each User's own/);
@@ -221,7 +274,7 @@ describe("each User's own values", () => {
     expect(getSetting("TRADING_ENABLED", 1)).toBe("false");
     expect(getTradeGrant(1, "trade-bot")).toBe(true);
     expect(getMarker(2, "setup.completedAt")).toBeUndefined();
-    expect(getSetting("LLM_MODEL")).toBe("m");
+    expect(getSetting("LLM_MODEL", FIRST_ADMIN_ID)).toBeUndefined();
     expect(
       (sqlite.prepare("SELECT name FROM user_settings ORDER BY name").all() as { name: string }[]).map((r) => r.name)
     ).toEqual(["TRADING_ENABLED", "plugin.trade-bot.tradeGrant", "setup.completedAt", "tour.completedAt"]);

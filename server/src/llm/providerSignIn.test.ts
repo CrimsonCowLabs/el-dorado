@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import { listSettings, openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import {
   deleteProviderSignIn,
@@ -45,50 +46,51 @@ afterEach(() => {
 
 describe("Provider Sign-in store", () => {
   it("is not signed in until a sign-in is saved", () => {
-    expect(providerSignInStatus("openai-codex")).toEqual({ state: "not-signed-in" });
-    expect(hasUsableProviderSignIn("openai-codex")).toBe(false);
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "not-signed-in" });
+    expect(hasUsableProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBe(false);
   });
 
   it("shows who is signed in, and on which plan, from the ID token", () => {
-    saveProviderSignIn("openai-codex", tokens(1));
-    expect(providerSignInStatus("openai-codex")).toEqual({ state: "signed-in", email: "trader@example.com", plan: "plus" });
-    expect(hasUsableProviderSignIn("openai-codex")).toBe(true);
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(1));
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "signed-in", email: "trader@example.com", plan: "plus" });
+    expect(hasUsableProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBe(true);
   });
 
-  it("keeps the tokens in terminal.db, under a name that isn't a Setting", () => {
-    saveProviderSignIn("openai-codex", tokens(1));
-    const rows = sqlite.prepare("SELECT name FROM settings").all() as Array<{ name: string }>;
-    expect(rows.map((r) => r.name)).toEqual(["providerSignIn.openai-codex"]);
+  it("keeps the tokens in terminal.db as its User's, under a name that isn't a Setting (#69)", () => {
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(1));
+    const rows = sqlite.prepare("SELECT user_id AS userId, name FROM user_settings").all();
+    expect(rows).toEqual([{ userId: FIRST_ADMIN_ID, name: "providerSignIn.openai-codex" }]);
+    expect(readProviderSignIn(2, "openai-codex")).toBeUndefined();
     expect(JSON.stringify(listSettings(1))).not.toContain("access-1");
-    expect(readProviderSignIn("openai-codex")).toMatchObject(tokens(1));
+    expect(readProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toMatchObject(tokens(1));
   });
 
   it("is replaced by signing in again", () => {
-    saveProviderSignIn("openai-codex", tokens(1));
-    markProviderSignInExpired("openai-codex");
-    saveProviderSignIn("openai-codex", tokens(2));
-    expect(readProviderSignIn("openai-codex")).toMatchObject({ accessToken: "access-2", refreshToken: "refresh-2" });
-    expect(providerSignInStatus("openai-codex").state).toBe("signed-in");
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(1));
+    markProviderSignInExpired(FIRST_ADMIN_ID, "openai-codex");
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(2));
+    expect(readProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toMatchObject({ accessToken: "access-2", refreshToken: "refresh-2" });
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex").state).toBe("signed-in");
   });
 
   it("is kept but shown as expired once marked so", () => {
-    saveProviderSignIn("openai-codex", tokens(1));
-    markProviderSignInExpired("openai-codex");
-    expect(providerSignInStatus("openai-codex")).toEqual({ state: "expired", email: "trader@example.com", plan: "plus" });
-    expect(hasUsableProviderSignIn("openai-codex")).toBe(false);
-    expect(readProviderSignIn("openai-codex")).toBeDefined();
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(1));
+    markProviderSignInExpired(FIRST_ADMIN_ID, "openai-codex");
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "expired", email: "trader@example.com", plan: "plus" });
+    expect(hasUsableProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBe(false);
+    expect(readProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBeDefined();
   });
 
   it("is deleted by signing out", () => {
-    saveProviderSignIn("openai-codex", tokens(1));
-    deleteProviderSignIn("openai-codex");
-    expect(readProviderSignIn("openai-codex")).toBeUndefined();
-    expect(providerSignInStatus("openai-codex")).toEqual({ state: "not-signed-in" });
+    saveProviderSignIn(FIRST_ADMIN_ID, "openai-codex", tokens(1));
+    deleteProviderSignIn(FIRST_ADMIN_ID, "openai-codex");
+    expect(readProviderSignIn(FIRST_ADMIN_ID, "openai-codex")).toBeUndefined();
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "not-signed-in" });
   });
 
   it("treats an unreadable stored value as not signed in", () => {
     sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run("providerSignIn.openai-codex", "{not json");
-    expect(providerSignInStatus("openai-codex")).toEqual({ state: "not-signed-in" });
+    expect(providerSignInStatus(FIRST_ADMIN_ID, "openai-codex")).toEqual({ state: "not-signed-in" });
   });
 });
 

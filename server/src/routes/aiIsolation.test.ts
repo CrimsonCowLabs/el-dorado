@@ -48,6 +48,8 @@ beforeAll(async () => {
   process.env.API_KEY = API_KEY;
   delete process.env.LLM_PROVIDER;
   process.env.ANTHROPIC_API_KEY = "test-key";
+  // The env key is Ann's, the first Admin's; Bea chats with it through Shared AI (#69).
+  process.env.SHARED_AI = "true";
   ({ db } = await import("../db.js"));
   const auth = await import("../auth.js");
   const { brokerRegistry } = await import("../plugins/brokers.js");
@@ -131,6 +133,7 @@ afterAll(() => {
   delete process.env.DATA_DIR;
   delete process.env.API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.SHARED_AI;
 });
 
 async function as(session: string, method: string, path: string, body?: unknown) {

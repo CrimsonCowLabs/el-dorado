@@ -36,17 +36,18 @@ describe("wizardSteps", () => {
   });
 });
 
-describe("the Setup Wizard of a User who isn't an Admin (#64, ADR-0021)", () => {
+describe("the Setup Wizard of a User who isn't an Admin (#64, #69, ADR-0021)", () => {
   const user = { provider: "anthropic", aiSkipped: false, admin: false };
 
-  it("walks none of the steps that set up the server: no LLM Provider and no Finnhub", () => {
-    expect(wizardSteps(user)).toEqual(["welcome", "done"]);
-    expect(wizardSteps({ ...user, provider: "none" })).toEqual(["welcome", "done"]);
+  it("walks the steps that set up their own LLM Provider, but not the server's Finnhub one", () => {
+    expect(wizardSteps(user)).toEqual(["welcome", "provider", "connection", "done"]);
+    expect(wizardSteps({ ...user, provider: "none" })).toEqual(["welcome", "provider", "done"]);
+    expect(wizardSteps({ ...user, aiSkipped: true })).toEqual(["welcome", "provider", "done"]);
   });
 
-  it("goes straight from welcome to the last page and back", () => {
-    expect(nextStep("welcome", user)).toBe("done");
-    expect(previousStep("done", user)).toBe("welcome");
+  it("goes from the connection step straight to the last page and back", () => {
+    expect(nextStep("connection", user)).toBe("done");
+    expect(previousStep("done", user)).toBe("connection");
   });
 });
 

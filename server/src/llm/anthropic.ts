@@ -38,60 +38,63 @@ function toAnthropicMessage(message: ChatMessage): Anthropic.MessageParam {
   return { role: message.role, content: message.content.map(toAnthropicContentBlock) };
 }
 
-export const anthropicProvider: LlmProvider = {
-  name: "anthropic",
+/** The `anthropic` LLM Provider as `userId` has it set up: their own key, base URL and model (#69). */
+export function anthropicProviderFor(userId: number): LlmProvider {
+  return {
+    name: "anthropic",
 
-  hasCredentials(): boolean {
-    return Boolean(getSetting("ANTHROPIC_API_KEY"));
-  },
+    hasCredentials(): boolean {
+      return Boolean(getSetting("ANTHROPIC_API_KEY", userId));
+    },
 
-  missingCredentialHint(): string {
-    return "set ANTHROPIC_API_KEY on the server.";
-  },
+    missingCredentialHint(): string {
+      return "set ANTHROPIC_API_KEY in Settings › AI.";
+    },
 
-  async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
-    // A fresh client per call (rather than a module-level singleton) so it always
-    // picks up the current ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL Settings and global
-    // fetch. Both are passed explicitly so a stored value is used, not only an env var;
-    // undefined leaves the SDK on its own defaults. Trimmed, with whitespace-only as
-    // unset, because that is how the SDK itself reads these env vars.
-    const client = new Anthropic({
-      apiKey: getSetting("ANTHROPIC_API_KEY")?.trim() || undefined,
-      baseURL: getSetting("ANTHROPIC_BASE_URL")?.trim() || undefined,
-    });
-    const response = await client.messages.create({
-      model: model || getSetting("LLM_MODEL") || DEFAULT_MODEL,
-      max_tokens: 16000,
-      thinking: { type: "adaptive" },
-      system,
-      messages: withContext(messages, context).map(toAnthropicMessage),
-      ...(tools && tools.length > 0 ? { tools: tools.map(toAnthropicTool) } : {}),
-    });
-    // Present on both a normal response and a refusal -- used for the Audit Log Entry's
-    // call-metadata token usage (eodgooch/OpenTerminal#23). Guarded the same defensive way as
-    // ollama.ts's parseToolCallArguments: omit `usage` entirely rather than throw
-    // if the shape isn't what's expected.
-    const usage =
-      response.usage &&
-      typeof response.usage.input_tokens === "number" &&
-      typeof response.usage.output_tokens === "number"
-        ? { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
-        : undefined;
+    async chat({ system, messages, context, tools, model }: LlmChatRequest): Promise<LlmChatResponse> {
+      // A fresh client per call (rather than a module-level singleton) so it always
+      // picks up the current ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL Settings and global
+      // fetch. Both are passed explicitly so a stored value is used, not only an env var;
+      // undefined leaves the SDK on its own defaults. Trimmed, with whitespace-only as
+      // unset, because that is how the SDK itself reads these env vars.
+      const client = new Anthropic({
+        apiKey: getSetting("ANTHROPIC_API_KEY", userId)?.trim() || undefined,
+        baseURL: getSetting("ANTHROPIC_BASE_URL", userId)?.trim() || undefined,
+      });
+      const response = await client.messages.create({
+        model: model || getSetting("LLM_MODEL", userId) || DEFAULT_MODEL,
+        max_tokens: 16000,
+        thinking: { type: "adaptive" },
+        system,
+        messages: withContext(messages, context).map(toAnthropicMessage),
+        ...(tools && tools.length > 0 ? { tools: tools.map(toAnthropicTool) } : {}),
+      });
+      // Present on both a normal response and a refusal -- used for the Audit Log Entry's
+      // call-metadata token usage (eodgooch/OpenTerminal#23). Guarded the same defensive way as
+      // ollama.ts's parseToolCallArguments: omit `usage` entirely rather than throw
+      // if the shape isn't what's expected.
+      const usage =
+        response.usage &&
+        typeof response.usage.input_tokens === "number" &&
+        typeof response.usage.output_tokens === "number"
+          ? { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens }
+          : undefined;
 
-    if (response.stop_reason === "refusal") {
-      return { text: "The assistant declined to answer this request.", refused: true, usage };
-    }
-    const text = response.content
-      .filter((b) => b.type === "text")
-      .map((b) => ("text" in b ? b.text : ""))
-      .join("");
-    const toolCalls = response.content
-      .filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use")
-      .map((b) => ({ id: b.id, name: b.name, arguments: (b.input ?? {}) as Record<string, unknown> }));
-    return { text, refused: false, toolCalls: toolCalls.length > 0 ? toolCalls : undefined, usage };
-  },
+      if (response.stop_reason === "refusal") {
+        return { text: "The assistant declined to answer this request.", refused: true, usage };
+      }
+      const text = response.content
+        .filter((b) => b.type === "text")
+        .map((b) => ("text" in b ? b.text : ""))
+        .join("");
+      const toolCalls = response.content
+        .filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use")
+        .map((b) => ({ id: b.id, name: b.name, arguments: (b.input ?? {}) as Record<string, unknown> }));
+      return { text, refused: false, toolCalls: toolCalls.length > 0 ? toolCalls : undefined, usage };
+    },
 
-  isAuthError(err: unknown): boolean {
-    return err instanceof Anthropic.APIError && (err.status === 401 || err.status === 403);
-  },
-};
+    isAuthError(err: unknown): boolean {
+      return err instanceof Anthropic.APIError && (err.status === 401 || err.status === 403);
+    },
+  };
+}

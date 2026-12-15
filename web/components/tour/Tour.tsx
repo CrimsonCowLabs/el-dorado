@@ -6,7 +6,7 @@ import "driver.js/dist/driver.css";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { settingsHref } from "../../lib/settingsPage";
-import { statusQuery } from "../../lib/status";
+import { aiAvailabilityQuery } from "../../lib/aiAvailability";
 import { useDisabledPlugins } from "../../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../../lib/pluginTourSteps";
 import { TOUR_MARKER, tourCard, tourSelector, tourSteps, type TourStep } from "../../lib/tour";
@@ -57,13 +57,13 @@ export default function Tour() {
   const router = useRouter();
   const goToSettings = () => router.push(settingsHref("ai"));
   const { complete } = useMarker(TOUR_MARKER);
-  // The TopBar's /api/status query. Only a definite "ai: false" says AI is off, so a
+  // Whether the User's AI can answer (#69). Only a definite "available: false" says AI is off, so a
   // slow or failed status call never claims it.
-  const { data: status } = useQuery(statusQuery);
+  const { data: ai } = useQuery(aiAvailabilityQuery);
 
   // Read when each card renders, so the effect below doesn't restart the Tour when they change.
   const latest = useRef({ aiConfigured: true, complete, addWidget, goToSettings, setTourOpen });
-  latest.current = { aiConfigured: status?.ai !== false, complete, addWidget, goToSettings, setTourOpen };
+  latest.current = { aiConfigured: ai?.available !== false, complete, addWidget, goToSettings, setTourOpen };
 
   useEffect(() => {
     if (!open) return;

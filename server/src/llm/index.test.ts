@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FIRST_ADMIN_ID } from "../users.js";
 import { activeProvider, chatWithFallback, fallbackProvider, isAiAvailable, LlmConfigError, resolveChatModel } from "./index.js";
-import { anthropicProvider } from "./anthropic.js";
-import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
-import { groqProvider } from "./groq.js";
+import { anthropicProviderFor } from "./anthropic.js";
+import { ollamaProviderFor, ollamaSelfHostedProviderFor } from "./ollama.js";
+import { groqProviderFor } from "./groq.js";
 import type { ChatMessage, LlmChatRequest, LlmProvider } from "./types.js";
+
+// The first Admin's, whom the env vars below configure (#69).
+const anthropicProvider = anthropicProviderFor(FIRST_ADMIN_ID);
+const ollamaProvider = ollamaProviderFor(FIRST_ADMIN_ID);
+const ollamaSelfHostedProvider = ollamaSelfHostedProviderFor(FIRST_ADMIN_ID);
+const groqProvider = groqProviderFor(FIRST_ADMIN_ID);
 
 describe("activeProvider", () => {
   const ORIGINAL_ENV = { ...process.env };
@@ -14,39 +21,39 @@ describe("activeProvider", () => {
 
   it("defaults to anthropic when LLM_PROVIDER is unset", () => {
     delete process.env.LLM_PROVIDER;
-    expect(activeProvider()).toBe(anthropicProvider);
+    expect(activeProvider(FIRST_ADMIN_ID).name).toBe("anthropic");
   });
 
   it('resolves LLM_PROVIDER="ollama-cloud" to the hosted ollamaProvider', () => {
     process.env.LLM_PROVIDER = "ollama-cloud";
-    expect(activeProvider()).toBe(ollamaProvider);
+    expect(activeProvider(FIRST_ADMIN_ID).name).toBe("ollama-cloud");
   });
 
   it('resolves LLM_PROVIDER="ollama" to the self-hosted ollamaSelfHostedProvider', () => {
     process.env.LLM_PROVIDER = "ollama";
-    expect(activeProvider()).toBe(ollamaSelfHostedProvider);
+    expect(activeProvider(FIRST_ADMIN_ID).name).toBe("ollama");
   });
 
   it('resolves LLM_PROVIDER="groq" to the groqProvider', () => {
     process.env.LLM_PROVIDER = "groq";
-    expect(activeProvider()).toBe(groqProvider);
+    expect(activeProvider(FIRST_ADMIN_ID).name).toBe("groq");
   });
 
   it("throws LlmConfigError naming all four valid providers for an unrecognized key", () => {
     process.env.LLM_PROVIDER = "bogus";
-    expect(() => activeProvider()).toThrow(LlmConfigError);
-    expect(() => activeProvider()).toThrow(/"anthropic"/);
-    expect(() => activeProvider()).toThrow(/"ollama-cloud"/);
-    expect(() => activeProvider()).toThrow(/"ollama"/);
-    expect(() => activeProvider()).toThrow(/"groq"/);
-    expect(() => activeProvider()).toThrow(/"none"/);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(LlmConfigError);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/"anthropic"/);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/"ollama-cloud"/);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/"ollama"/);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/"groq"/);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/"none"/);
   });
 
   it('treats LLM_PROVIDER="none" as AI turned off: a config error pointing at Settings, and not available', () => {
     process.env.LLM_PROVIDER = "none";
-    expect(() => activeProvider()).toThrow(LlmConfigError);
-    expect(() => activeProvider()).toThrow(/Settings/);
-    expect(isAiAvailable()).toBe(false);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(LlmConfigError);
+    expect(() => activeProvider(FIRST_ADMIN_ID)).toThrow(/Settings/);
+    expect(isAiAvailable(FIRST_ADMIN_ID)).toBe(false);
   });
 });
 
@@ -172,18 +179,18 @@ describe("fallbackProvider (eodgooch/OpenTerminal#85)", () => {
 
   it("returns undefined when FALLBACK_LLM_PROVIDER is unset -- no fallback behavior by default", () => {
     delete process.env.FALLBACK_LLM_PROVIDER;
-    expect(fallbackProvider()).toBeUndefined();
+    expect(fallbackProvider(FIRST_ADMIN_ID)).toBeUndefined();
   });
 
   it('resolves FALLBACK_LLM_PROVIDER="ollama" to the self-hosted ollamaSelfHostedProvider', () => {
     process.env.FALLBACK_LLM_PROVIDER = "ollama";
-    expect(fallbackProvider()).toBe(ollamaSelfHostedProvider);
+    expect(fallbackProvider(FIRST_ADMIN_ID)?.name).toBe("ollama");
   });
 
   it("throws LlmConfigError for an unrecognized FALLBACK_LLM_PROVIDER value, rather than silently disabling fallback", () => {
     process.env.FALLBACK_LLM_PROVIDER = "bogus";
-    expect(() => fallbackProvider()).toThrow(LlmConfigError);
-    expect(() => fallbackProvider()).toThrow(/bogus/);
+    expect(() => fallbackProvider(FIRST_ADMIN_ID)).toThrow(LlmConfigError);
+    expect(() => fallbackProvider(FIRST_ADMIN_ID)).toThrow(/bogus/);
   });
 });
 
@@ -217,7 +224,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     const primary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
     const buildFallbackRequest = vi.fn();
 
-    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest);
+    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest, { userId: FIRST_ADMIN_ID });
 
     expect(result).toEqual({ response: { text: "ok", refused: false }, provider: primary, usedFallback: false });
     expect(buildFallbackRequest).not.toHaveBeenCalled();
@@ -235,7 +242,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     });
     const buildFallbackRequest = vi.fn().mockReturnValue(fallbackRequest);
 
-    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest, { fallback });
+    const result = await chatWithFallback(primary, baseRequest, buildFallbackRequest, { userId: FIRST_ADMIN_ID, fallback });
 
     expect(buildFallbackRequest).toHaveBeenCalledWith(fallback);
     expect(fallback.chat).toHaveBeenCalledWith(fallbackRequest);
@@ -260,10 +267,10 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
       })
     );
 
-    const result = await chatWithFallback(primary, baseRequest, () => baseRequest);
+    const result = await chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID });
 
     expect(result.usedFallback).toBe(true);
-    expect(result.provider).toBe(ollamaSelfHostedProvider);
+    expect(result.provider.name).toBe("ollama");
     expect(result.response).toEqual({ text: "fallback answer", refused: false });
     vi.unstubAllGlobals();
   });
@@ -277,7 +284,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     });
     const fallback = makeProvider("stub-fallback");
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { fallback })).rejects.toBe(otherErr);
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID, fallback })).rejects.toBe(otherErr);
     expect(fallback.chat).not.toHaveBeenCalled();
   });
 
@@ -289,7 +296,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
       isRateLimitError: () => true,
     });
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toBe(rateLimitErr);
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID })).rejects.toBe(rateLimitErr);
   });
 
   it("rethrows the original error when the primary has no isRateLimitError implementation at all", async () => {
@@ -297,7 +304,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     const err = new Error("429-shaped but unclassified");
     const primary = makeProvider("primary", { chat: vi.fn().mockRejectedValue(err) });
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toBe(err);
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID })).rejects.toBe(err);
   });
 
   it("surfaces the FALLBACK's own error, not the original rate-limit error, when the fallback's chat() call also fails -- one hop only", async () => {
@@ -310,14 +317,14 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     const fallbackErr = new Error("fallback also failed");
     const fallback = makeProvider("stub-fallback", { chat: vi.fn().mockRejectedValue(fallbackErr) });
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { fallback })).rejects.toBe(fallbackErr);
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID, fallback })).rejects.toBe(fallbackErr);
   });
 
   it("never evaluates FALLBACK_LLM_PROVIDER when the primary succeeds, even if it's invalid (code review: was a default-parameter value, evaluated unconditionally on every call)", async () => {
     process.env.FALLBACK_LLM_PROVIDER = "totally-bogus-provider-name";
     const primary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).resolves.toEqual({
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID })).resolves.toEqual({
       response: { text: "ok", refused: false },
       provider: primary,
       usedFallback: false,
@@ -332,7 +339,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
       isRateLimitError: () => true,
     });
 
-    await expect(chatWithFallback(primary, baseRequest, () => baseRequest)).rejects.toThrow(LlmConfigError);
+    await expect(chatWithFallback(primary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID })).rejects.toThrow(LlmConfigError);
   });
 
   it("calls onFallbackAttempt the instant a fallback attempt begins, before buildFallbackRequest runs, so the caller's attribution updates even if buildFallbackRequest itself throws", async () => {
@@ -349,7 +356,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
     const onFallbackAttempt = vi.fn();
 
     await expect(
-      chatWithFallback(primary, baseRequest, buildFallbackRequest, { fallback, onFallbackAttempt })
+      chatWithFallback(primary, baseRequest, buildFallbackRequest, { userId: FIRST_ADMIN_ID, fallback, onFallbackAttempt })
     ).rejects.toBe(buildFailure);
 
     expect(onFallbackAttempt).toHaveBeenCalledWith(fallback);
@@ -359,7 +366,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
   it("does not call onFallbackAttempt when the primary succeeds or when no fallback ends up being attempted", async () => {
     const onFallbackAttempt = vi.fn();
     const successfulPrimary = makeProvider("primary", { chat: vi.fn().mockResolvedValue({ text: "ok", refused: false }) });
-    await chatWithFallback(successfulPrimary, baseRequest, () => baseRequest, { onFallbackAttempt });
+    await chatWithFallback(successfulPrimary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID, onFallbackAttempt });
     expect(onFallbackAttempt).not.toHaveBeenCalled();
 
     const otherErr = new Error("boom");
@@ -368,7 +375,7 @@ describe("chatWithFallback (eodgooch/OpenTerminal#85)", () => {
       isRateLimitError: () => false,
     });
     await expect(
-      chatWithFallback(failingPrimary, baseRequest, () => baseRequest, { onFallbackAttempt })
+      chatWithFallback(failingPrimary, baseRequest, () => baseRequest, { userId: FIRST_ADMIN_ID, onFallbackAttempt })
     ).rejects.toBe(otherErr);
     expect(onFallbackAttempt).not.toHaveBeenCalled();
   });

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ollamaProvider, ollamaSelfHostedProvider } from "./ollama.js";
+import { FIRST_ADMIN_ID } from "../users.js";
+import { ollamaProviderFor, ollamaSelfHostedProviderFor } from "./ollama.js";
 import { LlmConfigError } from "./types.js";
+
+// The first Admin's, whom the env vars below configure (#69).
+const ollamaProvider = ollamaProviderFor(FIRST_ADMIN_ID);
+const ollamaSelfHostedProvider = ollamaSelfHostedProviderFor(FIRST_ADMIN_ID);
 
 function mockFetchOnce(status: number, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue({

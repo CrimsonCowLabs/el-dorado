@@ -12,6 +12,7 @@ import { marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
 import { hasNewTourSteps } from "../lib/tour";
+import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import { statusQuery } from "../lib/status";
 import { isAdminSession, webSessionQuery } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
@@ -50,6 +51,8 @@ export default function TopBar() {
   const current = appPageOf(pathname);
   const confirmLeave = useLeaveGuard();
   const { data: status } = useQuery(statusQuery);
+  // Whether the signed-in User's AI assistant can answer, on their own LLM Provider or a shared one (#69).
+  const { data: ai } = useQuery(aiAvailabilityQuery);
   const { data: session } = useQuery(webSessionQuery);
   // Same cadence as /api/status, so a rebuilt-and-restarted API shows up without a reload.
   const { data: apiBuild } = useQuery({
@@ -119,7 +122,7 @@ export default function TopBar() {
           ? healthy.map((p) => `${p.name} ${p.lastLatencyMs ?? "—"}ms`).join(" · ")
           : "connecting…"}
       </span>
-      <span className={`ml-auto lg:ml-0 ${status?.ai ? "up" : "dim"}`}>AI {status?.ai ? "●" : "○"}</span>
+      <span className={`ml-auto lg:ml-0 ${ai?.available ? "up" : "dim"}`}>AI {ai?.available ? "●" : "○"}</span>
       <span className={build.mismatch ? "down" : "dim hidden sm:inline"} title={build.title}>
         {build.mismatch ? "⚠ " : ""}
         {build.label}

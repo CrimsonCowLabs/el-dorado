@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
-import { moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
+import { moveLlmProviderToFirstAdmin, moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
 import { FIRST_ADMIN_ID, USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers, requireUserId } from "./users.js";
@@ -454,6 +454,9 @@ if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replac
 // shared `settings` table; each User now has their own in `user_settings` (#63), and the ones
 // there were are copied, once, to the first Admin.
 moveUsersOwnSettings(db);
+// So was the LLM Provider, its Settings and Provider Sign-ins; each User now has their own (#69),
+// and the ones there were are copied, once, to the first Admin.
+moveLlmProviderToFirstAdmin(db);
 
 // A portfolios table from before #61 has names unique across every User: it is rebuilt with them
 // unique per User, the way the transactions table is above, since every table under a Portfolio

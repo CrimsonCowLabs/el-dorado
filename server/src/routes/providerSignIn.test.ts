@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { createDeviceCodeSignIn } from "../llm/openaiCodexAuth.js";
+import { FIRST_ADMIN_ID } from "../users.js";
 
 // The Provider Sign-in API (ADR-0014, eodgooch/OpenTerminal#237) over real HTTP, with OpenAI's endpoints mocked.
 // auth.ts resolves the API key at import time (and db.ts opens DATA_DIR), so both are set
@@ -57,7 +58,7 @@ function openAi(opts: { pending: number; userCode?: number }) {
 function steppedFlow(fetchImpl: (input: RequestInfo | URL) => Promise<Response>) {
   let clock = 0;
   let wake: (() => void) | null = null;
-  const flow = createDeviceCodeSignIn({
+  const flow = createDeviceCodeSignIn(FIRST_ADMIN_ID, {
     fetch: fetchImpl as typeof fetch,
     now: () => clock,
     sleep: (ms, signal) =>
@@ -106,7 +107,7 @@ afterEach(() => {
 
 function appWith(flow: ReturnType<typeof createDeviceCodeSignIn>) {
   const app = express();
-  mountProviderSignInRoutes(app, flow);
+  mountProviderSignInRoutes(app, () => flow);
   return app;
 }
 
@@ -190,6 +191,6 @@ describe("Provider Sign-in API", () => {
 
     const out = await call(app, "DELETE");
     expect(out.body).toEqual({ signIn: { state: "not-signed-in" }, deviceCode: { state: "idle" } });
-    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM user_settings").get()).toEqual({ n: 0 });
   });
 });

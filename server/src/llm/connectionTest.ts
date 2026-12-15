@@ -33,6 +33,8 @@ import { readProviderSignIn } from "./providerSignIn.js";
 
 /** The values to test with, already resolved by the caller (see routes/settings.ts). */
 export interface ConnectionTestValues {
+  /** The User testing, whose Provider Sign-in a provider that signs in uses (#69). */
+  userId: number;
   /** An LLM Provider id: anthropic, ollama-cloud, ollama, groq or openai-codex. */
   provider: string;
   apiKey?: string;
@@ -70,7 +72,7 @@ type SignInHeaders = { headers: Record<string, string> } | { failure: Connection
 
 /** How Test connection uses a Provider Sign-in in place of a key. */
 interface SignInCheck {
-  headers(): Promise<SignInHeaders>;
+  headers(userId: number): Promise<SignInHeaders>;
   /** The message when the provider answers 401/403: the sign-in was rejected, not a key. */
   rejected: string;
 }
@@ -196,12 +198,12 @@ export const CONNECTION_CHECKS: Record<string, ProviderCheck> = {
 
 /** openai-codex's credentials, through the same path a chat takes (codexAuthHeaders), which
  * renews them first when due. A TokenRefreshFailedError's message holds no token or body. */
-async function codexSignInHeaders(): Promise<SignInHeaders> {
+async function codexSignInHeaders(userId: number): Promise<SignInHeaders> {
   try {
-    return { headers: await codexAuthHeaders() };
+    return { headers: await codexAuthHeaders(userId) };
   } catch (err) {
     if (err instanceof CodexNotSignedInError) {
-      const expired = readProviderSignIn("openai-codex")?.expired;
+      const expired = readProviderSignIn(userId, "openai-codex")?.expired;
       return {
         failure: fail(
           "not-signed-in",
@@ -239,7 +241,7 @@ export async function testLlmConnection(values: ConnectionTestValues): Promise<C
 
   let signInHeaders: Record<string, string> = {};
   if (check.signIn) {
-    const signIn = await check.signIn.headers();
+    const signIn = await check.signIn.headers(values.userId);
     if ("failure" in signIn) return signIn.failure;
     signInHeaders = signIn.headers;
   }

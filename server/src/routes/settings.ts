@@ -19,16 +19,20 @@
 // stored value. Every change is validated before any is saved, so a bad request saves nothing.
 // A Setting whose source is env can't be written, because a stored value would never apply.
 // The Trading Switch (TRADING_ENABLED) is each User's own (ADR-0021, #63): it is read and written
-// as the current User's, and its env var, when set, is every User's.
+// as the current User's, and its env var, when set, is every User's. So is the LLM Provider (#69),
+// whose env vars are the first Admin's alone: Test connection tests the User's own.
 //
 // Every other Setting is the server's, so only an Admin reads or writes it (ADR-0021, #64): a
-// User who isn't an Admin is served only their own (per-User) Settings, a PUT from them naming
-// one of the server's is refused with 403 and saves nothing, and so is a Test connection, which
-// tests the server's LLM Provider.
+// User who isn't an Admin is served only their own (per-User) Settings, and a PUT from them naming
+// one of the server's is refused with 403 and saves nothing.
+//
+//   GET /api/settings/ai  -> AiAvailability: whether the User's AI assistant can answer, and
+//        with whose LLM Provider (their own, or the server's through Shared AI, #69)
 import express, { Router, type Express, type Request } from "express";
-import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey } from "../auth.js";
+import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireApiKey } from "../auth.js";
 import {
   isPerUser,
+  sharedAi,
   isSettingName,
   listSettings,
   resolveSetting,
@@ -40,7 +44,8 @@ import {
   type SettingSource,
   type SettingTier,
 } from "../config.js";
-import { FALLBACK_LLM_PROVIDER_CHOICES, LLM_PROVIDER_CHOICES } from "../llm/index.js";
+import { aiSourceFor, type AiSource, FALLBACK_LLM_PROVIDER_CHOICES, LLM_PROVIDER_CHOICES } from "../llm/index.js";
+import { FIRST_ADMIN_ID } from "../users.js";
 import {
   CONNECTION_CHECKS,
   TESTABLE_PROVIDERS,
@@ -78,6 +83,7 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
   FALLBACK_LLM_PROVIDER: oneOf("FALLBACK_LLM_PROVIDER", FALLBACK_LLM_PROVIDER_CHOICES),
   TRADING_ENABLED: oneOf("TRADING_ENABLED", ["true", "false"]),
   SIGN_UP_MODE: oneOf("SIGN_UP_MODE", SIGN_UP_MODES),
+  SHARED_AI: oneOf("SHARED_AI", ["true", "false"]),
 };
 
 /** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its
@@ -146,6 +152,29 @@ settingsRouter.get("/", (req, res) => {
   res.json({ settings: listSettingViews(req) });
 });
 
+/** Whether a User's AI assistant can answer, and with whose LLM Provider (#69): `own`, `shared`
+ * (the server's, through Shared AI), or null for neither, when the AI widget asks them to set one
+ * up. For Settings › AI: `sharedAi` is whether Shared AI is on, and `ownIsServers` whether their
+ * own LLM Provider is the server's, as the first Admin's is. */
+export type AiAvailability = {
+  available: boolean;
+  source: AiSource["source"] | null;
+  sharedAi: boolean;
+  ownIsServers: boolean;
+};
+
+settingsRouter.get("/ai", (req, res) => {
+  const userId = currentUser(req).id;
+  const source = aiSourceFor(userId)?.source ?? null;
+  const body: AiAvailability = {
+    available: source !== null,
+    source,
+    sharedAi: sharedAi(),
+    ownIsServers: userId === FIRST_ADMIN_ID,
+  };
+  res.json(body);
+});
+
 settingsRouter.put("/", (req, res) => {
   const parsed = parseChanges(req);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
@@ -168,7 +197,10 @@ const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<string>([
  * last rule lets the browser test a saved key it can never read. A Setting set by
  * environment always uses the env value, since that is what would apply. Never echoes a value.
  */
-function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | { status: number; error: string } {
+function parseConnectionTest(
+  body: unknown,
+  userId: number
+): { values: ConnectionTestValues } | { status: number; error: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { status: 400, error: "Expected an object of Setting names to string values (or null)." };
   }
@@ -180,7 +212,7 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
     }
   }
   const valueOf = (name: SettingName): string | undefined => {
-    const resolved = resolveSetting(name);
+    const resolved = resolveSetting(name, userId);
     if (resolved.source === "env" || !(name in sent)) return resolved.value;
     return (sent[name] as string | null)?.trim() || undefined;
   };
@@ -194,6 +226,7 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
   const connection = CONNECTION_CHECKS[provider].settings;
   return {
     values: {
+      userId,
       provider,
       model: valueOf("LLM_MODEL"),
       apiKey: connection.apiKey && valueOf(connection.apiKey),
@@ -204,9 +237,10 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
 }
 
 // Test connection (ADR-0010, eodgooch/OpenTerminal#172): always 200 with { ok, ... } once the body is valid, since
-// a failed test is a warning the UI shows, not an error. Nothing is saved.
-settingsRouter.post("/test-connection", requireAdmin, async (req, res, next) => {
-  const parsed = parseConnectionTest(req.body);
+// a failed test is a warning the UI shows, not an error. Nothing is saved. Any User tests their own
+// LLM Provider (#69).
+settingsRouter.post("/test-connection", async (req, res, next) => {
+  const parsed = parseConnectionTest(req.body, currentUser(req).id);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
   try {
     res.json(await testLlmConnection(parsed.values));
