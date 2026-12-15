@@ -163,7 +163,7 @@ describe("PluginPane", () => {
     expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
   });
 
-  it("confirms a saved Plugin Setting the way the Settings modal does (eodgooch/OpenTerminal#244)", () => {
+  it("confirms a saved Plugin Setting the way the Settings page does (eodgooch/OpenTerminal#244)", () => {
     const html = render({ ...plugin("example", true), settings: [TOPIC] }, { saveSucceeded: true });
     expect(html).toContain("✓ Settings saved");
   });

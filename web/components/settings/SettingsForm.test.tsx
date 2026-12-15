@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import SettingsForm from "./SettingsForm";
 import type { SettingView } from "../../lib/settingsForm";
 
-// The Settings modal's fields (ADR-0010, eodgooch/OpenTerminal#171), server-rendered to static markup like the
+// The Settings page's fields (ADR-0010, eodgooch/OpenTerminal#171), server-rendered to static markup like the
 // other component tests here.
 
 const settings: SettingView[] = [
@@ -90,5 +90,16 @@ describe("SettingsForm", () => {
     const html = render({ LLM_PROVIDER: "none" });
     expect(html).toContain('id="setting-FINNHUB_API_KEY"');
     expect(html).not.toContain('id="setting-LLM_MODEL"');
+  });
+
+  it("shows only its AI part, or only its market data part, as the Settings page's sections (#51)", () => {
+    const ai = renderToStaticMarkup(<SettingsForm settings={settings} draft={{}} onChange={() => {}} part="ai" />);
+    expect(ai).toContain('id="setting-LLM_PROVIDER"');
+    expect(ai).not.toContain('id="setting-FINNHUB_API_KEY"');
+    const marketData = renderToStaticMarkup(
+      <SettingsForm settings={settings} draft={{}} onChange={() => {}} part="market-data" />
+    );
+    expect(marketData).toContain('id="setting-FINNHUB_API_KEY"');
+    expect(marketData).not.toContain('id="setting-LLM_PROVIDER"');
   });
 });

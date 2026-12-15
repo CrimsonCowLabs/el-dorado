@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode, Ref, KeyboardEvent } from "react";
 import SettingField from "../settings/SettingField";
+import { settingsHref } from "../../lib/settingsPage";
 import { pluginsNote, stepFields, wizardSteps, type InstalledPlugin, type WizardStep } from "../../lib/setupWizard";
 import { signsIn, type SettingsDraft, type SettingView } from "../../lib/settingsForm";
 
@@ -156,7 +158,7 @@ function StepBody(props: SetupWizardViewProps) {
           <StepTitle>Welcome to El Dorado</StepTitle>
           <p>A few quick steps set up the AI assistant and market data. Every step is optional.</p>
           <p className="dim">
-            You can change any of this later in Settings (⚙ in the top bar). A value already set by an environment
+            You can change any of this later on the Settings page (⚙ in the top bar). A value already set by an environment
             variable shows as “set by environment” and can only be changed there.
           </p>
         </>
@@ -210,9 +212,18 @@ function StepBody(props: SetupWizardViewProps) {
             </li>
             <li>
               <span className="amber">Ask the AI:</span>{" "}
-              {aiOff
-                ? "set up an LLM Provider in Settings whenever you're ready, then add the AI Assistant widget."
-                : "add the AI Assistant widget from the sidebar and ask about a symbol or your portfolio."}
+              {aiOff ? (
+                <>
+                  set up an LLM Provider in{" "}
+                  {/* Leaving for the Settings page finishes setup, as Finish does. */}
+                  <Link href={settingsHref("ai")} className="amber underline" onClick={props.onSkip}>
+                    Settings
+                  </Link>{" "}
+                  whenever you&apos;re ready, then add the AI Assistant widget.
+                </>
+              ) : (
+                "add the AI Assistant widget from the sidebar and ask about a symbol or your portfolio."
+              )}
             </li>
           </ul>
           {note && (

@@ -1,0 +1,153 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import AdvancedSettings from "./AdvancedSettings";
+import ChatGptSignIn from "./ChatGptSignIn";
+import PasskeySettings from "./PasskeySettings";
+import SettingsFooter from "./SettingsFooter";
+import SettingsForm from "./SettingsForm";
+import { useUnsavedEdits } from "./SettingsShell";
+import { PasswordSettings, SessionSettings } from "./SignInSettings";
+import TestConnection from "./TestConnection";
+import { apiGet, apiPut } from "../../lib/api";
+import { connectionSaveWarning } from "../../lib/connectionTest";
+import { useConnectionTest, type ConnectionTest } from "../../lib/useConnectionTest";
+import {
+  buildSettingsUpdate,
+  editDraft,
+  SETTINGS_QUERY_KEY,
+  type SettingsDraft,
+  type SettingsResponse,
+  type SettingView,
+} from "../../lib/settingsForm";
+
+type DraftForm = {
+  settings: SettingView[];
+  draft: SettingsDraft;
+  onChange: (name: string, value: string | null | undefined) => void;
+  connectionTest: ConnectionTest;
+};
+
+/**
+ * A Settings page section whose Settings save together (#51), as the Settings modal's body did
+ * (ADR-0010): it loads GET /api/settings, keeps unsaved edits in a draft, and saves only what
+ * changed with PUT /api/settings; the server applies it on the next request, so there's nothing
+ * to restart. SettingsFooter sits at the bottom of the page with Discard and Save, and confirms
+ * a save until the next edit (eodgooch/OpenTerminal#244). Each section has its own draft, which
+ * it reports to SettingsShell, so leaving the section with unsaved edits asks first.
+ */
+function DraftSection({ children }: { children: (form: DraftForm) => ReactNode }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<SettingsDraft>({});
+
+  const { data, error, isLoading } = useQuery({
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: () => apiGet<SettingsResponse>("/api/settings"),
+    staleTime: 0,
+  });
+
+  const save = useMutation({
+    mutationFn: async (settings: Record<string, string | null>) => {
+      queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", settings));
+    },
+    onSuccess: () => {
+      // The TopBar's AI indicator comes from /api/status.
+      void queryClient.invalidateQueries({ queryKey: ["status"] });
+    },
+  });
+
+  const connectionTest = useConnectionTest(data?.settings, draft);
+
+  const update = data ? buildSettingsUpdate(data.settings, draft) : {};
+  const dirty = Object.keys(update).length > 0;
+  useUnsavedEdits(dirty);
+  const onChange = (name: string, value: string | null | undefined) =>
+    setDraft((d) => (data ? editDraft(data.settings, d, name, value) : d));
+  // A failed test warns beside Save but never disables it: the provider may only be down for now.
+  const testWarning = connectionSaveWarning(connectionTest.result);
+
+  return (
+    <form
+      className="flex flex-col flex-1 overflow-hidden"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!dirty) return;
+        // Everything is saved, so the form shows what's stored again; a secret just saved shows as set.
+        save.mutate(update, { onSuccess: () => setDraft({}) });
+      }}
+    >
+      <div className="p-3 overflow-auto flex-1">
+        <div className="max-w-[560px]">
+          {isLoading && <div className="dim">Loading settings…</div>}
+          {error && <div className="down">Couldn&apos;t load settings: {(error as Error).message}</div>}
+          {data && children({ settings: data.settings, draft, onChange, connectionTest })}
+        </div>
+      </div>
+      <SettingsFooter
+        saveSucceeded={save.isSuccess}
+        saveError={save.error}
+        testWarning={testWarning}
+        dirty={dirty}
+        saving={save.isPending}
+        onDiscard={() => {
+          setDraft({});
+          save.reset();
+          connectionTest.reset();
+        }}
+      />
+    </form>
+  );
+}
+
+/** Settings › AI: the Active Provider, its key, base URL or ChatGPT sign-in, the model, and Test connection. */
+export function AiSection() {
+  return (
+    <DraftSection>
+      {({ settings, draft, onChange, connectionTest }) => (
+        <SettingsForm
+          part="ai"
+          settings={settings}
+          draft={draft}
+          onChange={onChange}
+          connectionTest={<TestConnection test={connectionTest} />}
+          providerSignIn={<ChatGptSignIn />}
+        />
+      )}
+    </DraftSection>
+  );
+}
+
+/** Settings › Market data: the Finnhub key. The order of Market Data Sources is on the Plugins page. */
+export function MarketDataSection() {
+  return (
+    <DraftSection>
+      {({ settings, draft, onChange }) => (
+        <SettingsForm part="market-data" settings={settings} draft={draft} onChange={onChange} />
+      )}
+    </DraftSection>
+  );
+}
+
+/** Settings › Advanced (ADR-0010's second tier). */
+export function AdvancedSection() {
+  return (
+    <DraftSection>
+      {({ settings, draft, onChange }) => <AdvancedSettings settings={settings} draft={draft} onChange={onChange} />}
+    </DraftSection>
+  );
+}
+
+/** Settings › Profile: the passkeys, the password and the other sessions (#18, #19). Each acts
+ * straight away, so it has no draft and no footer. */
+export function ProfileSection() {
+  return (
+    <div className="p-3 overflow-auto flex-1">
+      <div className="max-w-[560px] [&>section:first-child]:mt-0">
+        <PasskeySettings />
+        <PasswordSettings />
+        <SessionSettings />
+      </div>
+    </div>
+  );
+}

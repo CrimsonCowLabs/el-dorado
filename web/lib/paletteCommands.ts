@@ -2,13 +2,14 @@
 // action by id, or a page to go to by `href`; CommandPalette maps the id to what it does.
 
 import { pluginsPageHref } from "./pluginsPage";
+import { settingsHref } from "./settingsPage";
 
 export type PaletteCommandId = "settings" | "tour" | "plugins" | `plugin:${string}`;
 
 export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string; href?: string };
 
 export const PALETTE_COMMANDS: PaletteCommand[] = [
-  { id: "settings", label: "Settings", hint: "LLM Provider, model and market-data keys" },
+  { id: "settings", label: "Settings", hint: "The Settings page: LLM Provider, market data, sign-in", href: settingsHref() },
   { id: "plugins", label: "Plugins", hint: "The Plugins page: switch, set up and check Plugins", href: pluginsPageHref() },
   { id: "tour", label: "Take the tour", hint: "A walk through the workspace" },
 ];

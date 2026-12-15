@@ -13,7 +13,7 @@ type Props = {
   saveSucceeded: boolean;
   saveError: Error | null;
   onSave: () => void;
-  /** The status line's hint while nothing else shows; by default, the Settings modal's. */
+  /** The status line's hint while nothing else shows; by default, the Settings page's. */
   hint?: string;
 };
 

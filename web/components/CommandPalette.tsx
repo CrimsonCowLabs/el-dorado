@@ -15,7 +15,6 @@ export default function CommandPalette() {
   const setOpen = useTerminal((s) => s.setCommandOpen);
   const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
   const addToWatchlist = useTerminal((s) => s.addToWatchlist);
-  const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -61,7 +60,6 @@ export default function CommandPalette() {
 
   const run = (command: PaletteCommand) => {
     setOpen(false);
-    if (command.id === "settings") setSettingsOpen(true);
     if (command.id === "tour") setTourOpen(true);
     if (command.href) router.push(command.href);
   };

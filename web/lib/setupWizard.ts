@@ -1,6 +1,6 @@
 // The Setup Wizard's step logic (ADR-0010, "The Setup Wizard and how a first run is
 // detected", eodgooch/OpenTerminal#174), kept free of React. Its fields come from settingsFieldsFor, the same
-// list the Settings modal's main section shows, so the two can't drift apart; it never
+// list the Settings page's AI and Market data sections show, so the two can't drift apart; it never
 // shows an Advanced Setting. Its LLM Provider choices are Settings' own, OpenAI Codex included:
 // for a provider that signs in, the connection step shows the Settings sign-in panel where the
 // key field would be (eodgooch/OpenTerminal#242).

@@ -163,8 +163,13 @@ describe("SetupWizardView", () => {
     expect(buttons(wired)).toEqual(["Take the tour", "Back", "Not now"]);
   });
 
-  it("points to Settings for the AI when it was skipped", () => {
-    expect(render({ step: "done", aiSkipped: true })).toContain("set up an LLM Provider in Settings");
+  it("points to Settings for the AI when it was skipped, linking the Settings page's AI section (#51)", () => {
+    const html = render({ step: "done", aiSkipped: true });
+    expect(html).toMatch(/set up an LLM Provider in <a [^>]*href="\/settings\/ai"[^>]*>Settings<\/a>/);
+  });
+
+  it("names the Settings page on the welcome step", () => {
+    expect(render({ step: "welcome" })).toContain("on the Settings page (⚙ in the top bar)");
   });
 
   it("shows a save error, and a failed connection test as a warning that doesn't block Next", () => {

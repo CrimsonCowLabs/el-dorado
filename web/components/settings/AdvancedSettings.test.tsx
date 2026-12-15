@@ -36,11 +36,10 @@ function control(html: string, name: string): string {
 }
 
 describe("AdvancedSettings", () => {
-  it("is collapsed by default", () => {
-    const details = render().match(/<details[^>]*>/)?.[0];
-    expect(details).toBeDefined();
-    expect(details).not.toContain("open");
-    expect(render()).toMatch(/<summary[^>]*>[\s\S]*Advanced[\s\S]*<\/summary>/);
+  it("shows its fields open under an Advanced heading, as its own Settings section (#51)", () => {
+    const html = render();
+    expect(html).not.toContain("<details");
+    expect(html).toMatch(/<h3[^>]*>Advanced<\/h3>/);
   });
 
   it("holds every Advanced Setting and no setup-tier one", () => {

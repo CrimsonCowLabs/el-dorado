@@ -1,6 +1,7 @@
 // The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id]: which item a URL opens, what its list
 // shows, and what its switches send, kept free of React like pluginSettings.ts. The page
-// replaces Settings › Plugins in the Settings modal: the License Key, each Plugin's switch,
+// replaced Settings › Plugins in the old Settings modal, and is now the Settings page's Plugins
+// section (#51): the License Key, each Plugin's switch,
 // Trade Grant, Plugin Settings and Check, and the order of Market Data Sources.
 
 import type { PluginSettingView, PluginsUpdate, PluginView } from "./pluginSettings";

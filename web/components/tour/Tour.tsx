@@ -3,7 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { driver, type PopoverDOM } from "driver.js";
 import "driver.js/dist/driver.css";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { settingsHref } from "../../lib/settingsPage";
 import { statusQuery } from "../../lib/status";
 import { useDisabledPlugins } from "../../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../../lib/pluginTourSteps";
@@ -52,15 +54,16 @@ export default function Tour() {
   const open = useTerminal((s) => s.tourOpen);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const addWidget = useTerminal((s) => s.addWidget);
-  const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
+  const router = useRouter();
+  const goToSettings = () => router.push(settingsHref("ai"));
   const { complete } = useMarker(TOUR_MARKER);
   // The TopBar's /api/status query. Only a definite "ai: false" says AI is off, so a
   // slow or failed status call never claims it.
   const { data: status } = useQuery(statusQuery);
 
   // Read when each card renders, so the effect below doesn't restart the Tour when they change.
-  const latest = useRef({ aiConfigured: true, complete, addWidget, setSettingsOpen, setTourOpen });
-  latest.current = { aiConfigured: status?.ai !== false, complete, addWidget, setSettingsOpen, setTourOpen };
+  const latest = useRef({ aiConfigured: true, complete, addWidget, goToSettings, setTourOpen });
+  latest.current = { aiConfigured: status?.ai !== false, complete, addWidget, goToSettings, setTourOpen };
 
   useEffect(() => {
     if (!open) return;
@@ -108,7 +111,7 @@ export default function Tour() {
         popover.footerButtons.prepend(
           actionButton("Open Settings", () => {
             tour.destroy();
-            latest.current.setSettingsOpen(true);
+            latest.current.goToSettings();
           })
         );
       }

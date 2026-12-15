@@ -1,5 +1,5 @@
-// The Settings modal's form logic (ADR-0010, eodgooch/OpenTerminal#171), kept free of React so the modal, and
-// later the Setup Wizard (eodgooch/OpenTerminal#174), share one definition of which fields show and what a save
+// The Settings form logic (ADR-0010, eodgooch/OpenTerminal#171), kept free of React so the Settings page (#51)
+// and the Setup Wizard (eodgooch/OpenTerminal#174), share one definition of which fields show and what a save
 // sends. Mirrors the server's GET/PUT /api/settings (server/src/routes/settings.ts).
 
 export type SettingSource = "env" | "stored" | "default";
@@ -19,7 +19,7 @@ export type SettingView =
 
 export type SettingsResponse = { settings: SettingView[] };
 
-/** The react-query key GET /api/settings is cached under, shared by the Settings modal and
+/** The react-query key GET /api/settings is cached under, shared by the Settings page and
  * the Setup Wizard so a value saved in one shows in the other. */
 export const SETTINGS_QUERY_KEY = ["settings"];
 

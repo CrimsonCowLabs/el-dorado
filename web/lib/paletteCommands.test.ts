@@ -11,6 +11,10 @@ describe("matchPaletteCommands", () => {
     expect(matchPaletteCommands("  SETTINGS ").map((c) => c.id)).toEqual(["settings"]);
   });
 
+  it("opens the Settings page, not a modal (#51)", () => {
+    expect(matchPaletteCommands("settings")[0].href).toBe("/settings");
+  });
+
   it("finds Take the tour by typing the start of its name", () => {
     expect(matchPaletteCommands("take").map((c) => c.id)).toEqual(["tour"]);
     expect(matchPaletteCommands("Take the tour").map((c) => c.id)).toEqual(["tour"]);

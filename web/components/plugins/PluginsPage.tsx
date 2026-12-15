@@ -8,6 +8,7 @@ import PluginPane from "./PluginPane";
 import PluginsList from "./PluginsList";
 import SaveForm from "./SaveForm";
 import MarketDataSourceOrder from "../settings/MarketDataSourceOrder";
+import { useUnsavedEdits } from "../settings/SettingsShell";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
 import {
   buildMarketDataOrderUpdate,
@@ -51,7 +52,8 @@ import {
 const LIST_ITEM = "";
 
 /**
- * The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id]: a list of the License Key, the Market Data
+ * The Plugins page (eodgooch/OpenTerminal#252), the Settings page's Plugins section (#51) at
+ * /settings/plugins/[id], inside SettingsShell: a list of the License Key, the Market Data
  * Sources and each Plugin, and a detail pane for the one the URL names (the first Plugin when it
  * names none). A Plugin's switch, and its Trade Grant after a confirmation, apply at once with
  * PUT /api/settings/plugins. Its Plugin Settings, the License Key (PUT /api/settings) and the
@@ -154,34 +156,25 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the resets are stable; only the item matters.
   }, [currentId]);
 
-  // Closing the tab or reloading with unsaved edits asks first.
-  useEffect(() => {
-    if (!anyDirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [anyDirty]);
+  // Leaving the section (another Settings section, the Workspace, closing the tab) with unsaved
+  // edits in any item asks first; SettingsShell does the asking.
+  useUnsavedEdits(anyDirty);
 
-  /** Drops the unsaved edits of the item shown, or with `all`, of every item. */
-  const discardDrafts = (all: boolean) => {
-    if (all || item?.kind === "license-key") setLicenseKeyDraft(undefined);
-    if (all || item?.kind === "market-data") setMarketDataDraft({});
-    if (all) setPluginSettingsDraft({});
-    else if (item?.kind === "plugin") setPluginSettingsDraft((d) => ({ ...d, [item.plugin.id]: {} }));
+  /** Drops the unsaved edits of the item shown. */
+  const discardItemDrafts = () => {
+    if (item?.kind === "license-key") setLicenseKeyDraft(undefined);
+    if (item?.kind === "market-data") setMarketDataDraft({});
+    if (item?.kind === "plugin") setPluginSettingsDraft((d) => ({ ...d, [item.plugin.id]: {} }));
   };
-  /** A link to another item (or LIST_ITEM) asks first with unsaved edits in the item shown, and a
-   * link out of the page (`toItemId` undefined) with unsaved edits in any item; going on drops them. */
-  const guardLeaving = (e: MouseEvent<HTMLAnchorElement>, toItemId?: string) => {
-    if (toItemId !== undefined && toItemId === currentId) return;
-    const leavingPage = toItemId === undefined;
-    if (!confirmLeaving(leavingPage ? anyDirty : !!itemDirty, (q) => window.confirm(q))) {
+  /** A link to another item (or LIST_ITEM) asks first with unsaved edits in the item shown;
+   * going on drops them. */
+  const guardLeaving = (e: MouseEvent<HTMLAnchorElement>, toItemId: string) => {
+    if (toItemId === currentId) return;
+    if (!confirmLeaving(!!itemDirty, (q) => window.confirm(q))) {
       e.preventDefault();
       return;
     }
-    discardDrafts(leavingPage);
+    discardItemDrafts();
   };
 
   const onSwitch = (plugin: PluginView, on: boolean) => {
@@ -293,13 +286,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   // Narrow screens show the list at /settings/plugins and the detail at an item's URL.
   const narrowShowsDetail = itemId !== undefined;
   return (
-    <div className="flex flex-col h-screen text-[12px]">
-      <header className="panel-title !cursor-default">
-        <h1>PLUGINS</h1>
-        <Link href="/" className="dim hover:text-[var(--amber)] normal-case tracking-normal font-normal" onClick={(e) => guardLeaving(e)}>
-          ← Workspace
-        </Link>
-      </header>
+    <div className="flex flex-col flex-1 overflow-hidden">
       <div className="flex flex-1 overflow-hidden">
         <aside
           className={`${narrowShowsDetail ? "hidden" : "block"} w-full min-[720px]:block min-[720px]:w-64 shrink-0 overflow-auto border-r border-[var(--border)]`}

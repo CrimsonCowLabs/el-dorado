@@ -5,7 +5,6 @@ import TopBar from "./TopBar";
 import Sidebar from "./Sidebar";
 import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
-import SettingsModal from "./settings/SettingsModal";
 import SetupWizard from "./setup/SetupWizard";
 import Tour from "./tour/Tour";
 import { useTerminal } from "../store/terminal";
@@ -69,7 +68,6 @@ export default function Terminal() {
         </main>
       </div>
       <CommandPalette />
-      <SettingsModal />
       {/* First run (ADR-0010, eodgooch/OpenTerminal#174); its last page can start the Tour (eodgooch/OpenTerminal#175). */}
       <SetupWizard onTakeTour={() => setTourOpen(true)} />
       <Tour />

@@ -28,13 +28,10 @@ type TerminalState = {
   layout: LayoutItem[];
   watchlist: string[];
   commandOpen: boolean;
-  /** The Settings modal (ADR-0010). Not persisted, so a reload never reopens it. */
-  settingsOpen: boolean;
   /** The Tour (ADR-0010, eodgooch/OpenTerminal#175) is running. Not persisted, so a reload never restarts it. */
   tourOpen: boolean;
   setActiveSymbol: (s: string) => void;
   setCommandOpen: (open: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
   setTourOpen: (open: boolean) => void;
   addWidget: (type: WidgetType, symbol?: string) => void;
   removeWidget: (id: string) => void;
@@ -79,14 +76,12 @@ export const useTerminal = create<TerminalState>()(
     (set) => ({
       ...DEFAULT_WORKSPACE,
       commandOpen: false,
-      settingsOpen: false,
       tourOpen: false,
       setActiveSymbol: (s) => {
         const sym = normalizeSymbol(s);
         if (sym) set({ activeSymbol: sym });
       },
       setCommandOpen: (open) => set({ commandOpen: open }),
-      setSettingsOpen: (open) => set({ settingsOpen: open }),
       setTourOpen: (open) => set({ tourOpen: open }),
       addWidget: (type, symbol) =>
         set((st) => {

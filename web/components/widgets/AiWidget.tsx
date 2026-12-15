@@ -1,8 +1,10 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import AiSetUpNotice from "./AiSetUpNotice";
 import { apiGet, apiPost, type Quote } from "../../lib/api";
+import { statusQuery } from "../../lib/status";
 import { appendMessage, type ChatTranscriptMessage, type ToolCallTrace } from "../../lib/chatMessages";
 import { toApiMessages, type ImageAttachment } from "../../lib/chatMessageParts";
 import { buildPositionsContext, type PositionSnapshot } from "../../lib/positionsContext";
@@ -50,6 +52,8 @@ const MAX_RECENT_TRANSACTIONS = 20;
 export default function AiWidget() {
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const watchlist = useTerminal((s) => s.watchlist);
+  // The TopBar's /api/status query, for the set-up link while no LLM Provider is configured.
+  const { data: status } = useQuery(statusQuery);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
@@ -161,6 +165,7 @@ export default function AiWidget() {
       }}
     >
       <div ref={scrollRef} className="flex-1 overflow-auto p-2 space-y-2 min-h-0">
+        <AiSetUpNotice aiConfigured={status?.ai} />
         {messages.length === 0 && (
           <div className="dim">
             Ask about {activeSymbol}, the market, an indicator, or a headline. The current quote is shared as context.

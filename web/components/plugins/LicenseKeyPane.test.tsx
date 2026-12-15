@@ -67,7 +67,7 @@ describe("LicenseKeyPane", () => {
     expect(render(licenseKey("stored"), null, { dirty: true })).toContain("will be cleared when you save");
   });
 
-  it("has its own Save, which confirms the save the way the Settings modal does (eodgooch/OpenTerminal#244)", () => {
+  it("has its own Save, which confirms the save the way the Settings page does (eodgooch/OpenTerminal#244)", () => {
     expect(render(licenseKey("stored"), "new-key", { dirty: true })).toMatch(/<button type="submit"[^>]*>Save<\/button>/);
     expect(render(licenseKey("stored"), undefined, { saveSucceeded: true })).toContain("✓ Settings saved");
   });

@@ -51,7 +51,7 @@ const FOCUSABLE = "input:not([disabled]), select:not([disabled]), button:not([di
 
 /**
  * The wizard's state: the step, one draft of unsaved edits (the same SettingsDraft and
- * rules as the Settings modal), and the saves. Each Next saves what that step changed with
+ * rules as the Settings page), and the saves. Each Next saves what that step changed with
  * PUT /api/settings, so values entered before a later skip are kept; Skip setup drops only
  * the current step's unsaved edits. "Skip AI for now" saves nothing about AI.
  */

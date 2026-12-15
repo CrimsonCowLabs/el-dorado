@@ -2,12 +2,14 @@
 
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
+import { settingsHref } from "../lib/settingsPage";
 import { hasNewTourSteps } from "../lib/tour";
 import { statusQuery } from "../lib/status";
 import { useTerminal } from "../store/terminal";
@@ -32,7 +34,6 @@ function Clock({ tz, label }: { tz: string; label: string }) {
 
 export default function TopBar() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
-  const setSettingsOpen = useTerminal((s) => s.setSettingsOpen);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const { data: status } = useQuery(statusQuery);
@@ -81,16 +82,15 @@ export default function TopBar() {
         {build.mismatch ? "⚠ " : ""}
         {build.label}
       </span>
-      <button
-        type="button"
+      <Link
+        href={settingsHref()}
         className="dim hover:text-[var(--amber)]"
         title="Settings"
         aria-label="Settings"
         data-tour="settings"
-        onClick={() => setSettingsOpen(true)}
       >
         ⚙
-      </button>
+      </Link>
       <button
         type="button"
         className="dim hover:text-[var(--amber)] relative"

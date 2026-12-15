@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import SaveForm from "./SaveForm";
 
 // One item's own Save on the Plugins page (eodgooch/OpenTerminal#252), server-rendered to static markup like the
-// other component tests here. It confirms a save the way the Settings modal does (eodgooch/OpenTerminal#244).
+// other component tests here. It confirms a save the way the Settings page does (eodgooch/OpenTerminal#244).
 
 const render = (state: Partial<Parameters<typeof SaveForm>[0]> = {}) =>
   renderToStaticMarkup(
