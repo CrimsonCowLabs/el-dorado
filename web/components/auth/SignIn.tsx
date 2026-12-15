@@ -18,7 +18,8 @@ const INTRO = "Sign in to El Dorado.";
 /**
  * The sign-in page (#17, #18). With a passkey registered and a page that can use one, it leads
  * with "Sign in with passkey" and keeps the password one click away. Otherwise it shows the
- * password form straight away and says briefly why no passkey is offered.
+ * password form straight away and says briefly why no passkey is offered. It is also the landing
+ * page (ADR-0018, #53): a short branded welcome sits beside the form.
  */
 export default function SignIn() {
   // undefined while loading; null when the web app couldn't say.
@@ -76,6 +77,7 @@ export function SignInView({
         title={TITLE}
         intro={INTRO}
         submitLabel="Sign in"
+        aside={<SignInWelcome />}
         notice={choice.usable ? undefined : choice.reason}
         footer={
           choice.usable && (
@@ -88,7 +90,7 @@ export function SignInView({
     );
   }
   return (
-    <AuthPanel title={TITLE}>
+    <AuthPanel title={TITLE} aside={<SignInWelcome />}>
       <div className="dim">{INTRO}</div>
       <button type="button" className="term-btn amber" autoFocus disabled={busy} onClick={onPasskey}>
         {busy ? "Waiting for your passkey…" : "Sign in with passkey"}
@@ -105,10 +107,33 @@ export function SignInView({
   );
 }
 
-function SignInLoading() {
+/** While it asks whether a passkey can be offered. */
+export function SignInLoading() {
   return (
-    <AuthPanel title={TITLE}>
+    <AuthPanel title={TITLE} aside={<SignInWelcome />}>
       <div className="dim">…</div>
     </AuthPanel>
+  );
+}
+
+/**
+ * The welcome beside the sign-in form, which makes the sign-in page the landing page too
+ * (ADR-0018): there is no public page apart from it. Wide, it sits to the form's left; below
+ * about 800px wide, where the two wouldn't fit side by side, it isn't shown, so the form comes
+ * first. It follows the form in the markup too, for screen readers and the keyboard.
+ */
+function SignInWelcome() {
+  return (
+    <section
+      aria-label="Welcome"
+      className="hidden min-[800px]:flex order-first w-[320px] shrink-0 flex-col gap-3 text-[12px]"
+    >
+      <h1 className="amber font-bold tracking-widest text-[20px]">EL DORADO</h1>
+      <p>A terminal-style workspace for the rest of us, built entirely on free, public market data.</p>
+      <p className="dim">
+        Charts, quotes, news and your Portfolios in one Workspace, with an AI assistant beside them. Dark, dense and
+        keyboard-driven, and running on your own server.
+      </p>
+    </section>
   );
 }

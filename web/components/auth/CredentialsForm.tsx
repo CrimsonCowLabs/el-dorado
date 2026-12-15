@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { newAccountProblem, submitCredentials } from "../../lib/accountForm";
 import { safeNextPath } from "../../lib/pageGate";
+import AuthScreen from "./AuthScreen";
 
 /** Opens the page the user was going to before signing in (`?next=`), or the workspace. */
 export function goToNextPage() {
@@ -14,7 +15,8 @@ export function goToNextPage() {
  * Wizard's first step, which asks for the password twice. On success the server has set the
  * session cookie, so this loads the page the user was going to (or the workspace) in full, or
  * calls `onSignedIn` instead. On the sign-in page it is the fallback to a passkey (#18):
- * `notice` says why no passkey is offered, and `footer` holds the way back to one.
+ * `notice` says why no passkey is offered, `footer` holds the way back to one, and `aside` is
+ * the welcome beside the form (see AuthScreen).
  */
 export default function CredentialsForm({
   title,
@@ -23,6 +25,7 @@ export default function CredentialsForm({
   createAccount = false,
   notice,
   footer,
+  aside,
   onSignedIn,
 }: {
   title: string;
@@ -31,6 +34,7 @@ export default function CredentialsForm({
   createAccount?: boolean;
   notice?: ReactNode;
   footer?: ReactNode;
+  aside?: ReactNode;
   onSignedIn?: () => void;
 }) {
   const [username, setUsername] = useState("");
@@ -55,9 +59,9 @@ export default function CredentialsForm({
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-black">
+    <AuthScreen aside={aside}>
       <form
-        className="w-[380px] flex flex-col bg-[var(--panel)] border border-[var(--amber-dim)] text-[12px]"
+        className="w-full max-w-[380px] flex flex-col bg-[var(--panel)] border border-[var(--amber-dim)] text-[12px]"
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) void submit();
@@ -121,6 +125,6 @@ export default function CredentialsForm({
           </button>
         </div>
       </form>
-    </div>
+    </AuthScreen>
   );
 }
