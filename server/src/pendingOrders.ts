@@ -17,6 +17,7 @@
 import type { BrokerOrder, BrokerOrderPreview, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { db } from "./db.js";
+import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, isBrokerAvailable } from "./linkedPortfolios.js";
 import {
   checkOrder,
@@ -111,12 +112,20 @@ export function getPendingOrder(registry: BrokerRegistry, id: number): PendingOr
   return row ? toPendingOrder(registry, row) : null;
 }
 
-/** Pending Orders across every Portfolio, newest first: only those still pending unless `status` says otherwise. */
-export function listPendingOrders(registry: BrokerRegistry, status: PendingOrderStatus | "all" = "pending"): PendingOrder[] {
+/** Whether the Pending Order is one of the User's (ADR-0021, #61). */
+export function isUsersPendingOrder(userId: number, id: number | string): boolean {
+  return db.prepare("SELECT 1 FROM pending_orders WHERE id = ? AND user_id = ?").get(id, userId) !== undefined;
+}
+
+/**
+ * The User's Pending Orders across every one of their Portfolios (ADR-0021, #61), newest first:
+ * only those still pending unless `status` says otherwise.
+ */
+export function listPendingOrders(registry: BrokerRegistry, userId: number, status: PendingOrderStatus | "all" = "pending"): PendingOrder[] {
   const rows = (
     status === "all"
-      ? db.prepare(`${SELECT} ORDER BY po.id DESC`).all()
-      : db.prepare(`${SELECT} WHERE po.status = ? ORDER BY po.id DESC`).all(status)
+      ? db.prepare(`${SELECT} WHERE po.user_id = ? ORDER BY po.id DESC`).all(userId)
+      : db.prepare(`${SELECT} WHERE po.user_id = ? AND po.status = ? ORDER BY po.id DESC`).all(userId, status)
   ) as Row[];
   return rows.map((row) => toPendingOrder(registry, row));
 }
@@ -186,8 +195,8 @@ export function proposePendingOrder(
   if (!checked.ok) return checked;
   const note = typeof rationale === "string" && rationale.trim() ? rationale.trim() : null;
   const info = db
-    .prepare("INSERT INTO pending_orders (portfolio_id, request, rationale) VALUES (?, ?, ?)")
-    .run(target.id, JSON.stringify(checked.order), note);
+    .prepare(`INSERT INTO pending_orders (portfolio_id, user_id, request, rationale) VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?)`)
+    .run(target.id, target.id, JSON.stringify(checked.order), note);
   const po = getPendingOrder(registry, Number(info.lastInsertRowid)) as PendingOrder;
   audit("proposed", po, { order: po.order, rationale: note });
   return { ok: true, pendingOrder: po };

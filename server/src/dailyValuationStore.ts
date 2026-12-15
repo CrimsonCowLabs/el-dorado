@@ -4,6 +4,7 @@
 // Transaction edit leaves it as it was, and only a backfilled one (#57) may be replaced.
 // dailyValuationBackfill.ts makes the backfilled ones.
 import type Database from "better-sqlite3";
+import { USER_ID_COLUMN_DDL } from "./users.js";
 
 /**
  * The tables, made by db.ts on start-up (IF NOT EXISTS, so an older terminal.db gains them).
@@ -11,7 +12,8 @@ import type Database from "better-sqlite3";
  * `cash_approximate` and which is `incomplete` when Positions without a price were left out.
  * A Position row's `spread` names the Credit Spread it is a Leg of, the same for both Legs.
  * `daily_valuation_runs` is the job's record of each trading day it ran for, so a restart neither
- * runs it twice nor forgets the retries it has left.
+ * runs it twice nor forgets the retries it has left. A Daily Valuation and its Position rows have
+ * the `user_id` of the User whose Portfolio it is (ADR-0021); the runs are the server's.
  */
 export const DAILY_VALUATION_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS daily_valuations (
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS daily_valuations (
   cash_approximate INTEGER NOT NULL DEFAULT 0,
   incomplete INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
+  ${USER_ID_COLUMN_DDL},
   UNIQUE (portfolio_id, date)
 );
 CREATE INDEX IF NOT EXISTS daily_valuations_date_idx ON daily_valuations(date);
@@ -39,7 +42,8 @@ CREATE TABLE IF NOT EXISTS daily_valuation_positions (
   price REAL NOT NULL,
   value REAL NOT NULL,
   stale INTEGER NOT NULL DEFAULT 0,
-  spread TEXT
+  spread TEXT,
+  ${USER_ID_COLUMN_DDL}
 );
 CREATE INDEX IF NOT EXISTS daily_valuation_positions_valuation_idx ON daily_valuation_positions(valuation_id);
 CREATE TABLE IF NOT EXISTS daily_valuation_runs (
@@ -177,13 +181,13 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
   const selectOne = db.prepare(`SELECT ${VALUATION_COLUMNS} FROM daily_valuations WHERE portfolio_id = ? AND date = ?`);
   const deleteOne = db.prepare("DELETE FROM daily_valuations WHERE id = ?");
   const insertValuation = db.prepare(
-    `INSERT INTO daily_valuations (portfolio_id, date, value, cash, kind, cash_approximate, incomplete, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO daily_valuations (portfolio_id, user_id, date, value, cash, kind, cash_approximate, incomplete, created_at)
+     VALUES (?, (SELECT user_id FROM portfolios WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertPosition = db.prepare(
     `INSERT INTO daily_valuation_positions
-       (valuation_id, symbol, instrument_type, option_type, strike, expiration, quantity, price, value, stale, spread)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (valuation_id, user_id, symbol, instrument_type, option_type, strike, expiration, quantity, price, value, stale, spread)
+     VALUES (?, (SELECT user_id FROM daily_valuations WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const selectPositions = db.prepare(
     `SELECT symbol, instrument_type, option_type, strike, expiration, quantity, price, value, stale, spread
@@ -197,6 +201,7 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
     if (existing) deleteOne.run(existing.id);
     const id = insertValuation.run(
       v.portfolioId,
+      v.portfolioId,
       v.date,
       v.value,
       v.cash,
@@ -206,7 +211,7 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
       now().toISOString()
     ).lastInsertRowid;
     for (const p of v.positions) {
-      insertPosition.run(id, p.symbol, p.instrumentType, p.optionType, p.strike, p.expiration, p.quantity, p.price, p.value, p.stale ? 1 : 0, p.spread);
+      insertPosition.run(id, id, p.symbol, p.instrumentType, p.optionType, p.strike, p.expiration, p.quantity, p.price, p.value, p.stale ? 1 : 0, p.spread);
     }
     return true;
   });

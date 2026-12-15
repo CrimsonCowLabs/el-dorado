@@ -24,7 +24,7 @@ import {
   type PriceHistorySources,
 } from "../priceHistory.js";
 import { openPriceBarStore, type PriceBarStore } from "../priceBarStore.js";
-import { requireApiKey } from "../auth.js";
+import { actAs, requireApiKey } from "../auth.js";
 import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 import { allStats } from "../providers/registry.js";
 import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
@@ -1014,10 +1014,14 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue eodgooc
     const handler = layer.route.stack[1].handle as (req: Request, res: Response, next: () => void) => unknown;
     const req = { query: {} } as unknown as Request;
     const res = fakeRes();
+    // As requireApiKey (stack[0]) would for a call with the API key alone: the first Admin.
+    actAs()(req, res, () => {});
 
     await handler(req, res, () => {});
 
     expect(res.status).not.toHaveBeenCalled();
+    // Only the User's own Credit Spread Positions are skipped (ADR-0021, #61).
+    expect(heldCreditSpreadPairsMock).toHaveBeenCalledWith(1);
     const [candidates] = (res.json as any).mock.calls[0] as [Candidate[]];
     expect(candidates.length).toBeGreaterThan(0);
     // AAPL's provider error must not fail the whole scan, nor appear in results.

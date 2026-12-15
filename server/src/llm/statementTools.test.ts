@@ -23,6 +23,7 @@ beforeAll(async () => {
   const { pendingActionsRouter } = await import("../routes/pendingActions.js");
   const app = express();
   app.use(express.json());
+  app.use((await import("../auth.js")).actAs());
   app.use("/api/portfolios", pendingActionsRouter);
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));

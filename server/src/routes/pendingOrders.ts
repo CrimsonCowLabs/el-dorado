@@ -2,7 +2,7 @@
 // pendingOrders.ts, and every order check in the core's order path (orders.ts), which a
 // confirmed Pending Order goes through with itself as the cause.
 //
-//   GET  /api/pending-orders?status=pending|confirmed|rejected|all  -> Pending Orders, newest first (pending by default)
+//   GET  /api/pending-orders?status=pending|confirmed|rejected|all  -> the User's Pending Orders, newest first (pending by default)
 //   PUT  /api/pending-orders/:poId              { order }    -> the Pending Order with the user's edit
 //   POST /api/pending-orders/:poId/preview      { order? }   -> its Order Preview (saving an edit first)
 //   POST /api/pending-orders/:poId/confirm      { order?, acknowledgedWarnings? } -> re-previewed and placed: { environment, order, preview, pendingOrder }
@@ -14,9 +14,11 @@
 // with `acknowledgedWarnings`, exactly those warnings, ticked by the person confirming (#26);
 // refused for want of it, the answer carries the preview's `warnings`.
 import { Router, type Response } from "express";
+import { currentUser } from "../auth.js";
 import {
   confirmPendingOrder,
   editPendingOrder,
+  isUsersPendingOrder,
   listPendingOrders,
   previewPendingOrder,
   rejectPendingOrder,
@@ -43,12 +45,18 @@ const sendResult = (res: Response, result: PendingOrderResult) =>
 
 const notFound = (res: Response) => res.status(404).json({ error: "pending order not found" });
 
+// Only the current User's own Pending Orders (ADR-0021, #61): another User's is not found.
+pendingOrdersRouter.param("poId", (req, res, next, poId: string) => {
+  if (!isUsersPendingOrder(currentUser(req).id, poId)) return notFound(res);
+  next();
+});
+
 pendingOrdersRouter.get("/", (req, res) => {
   const status = req.query.status ?? "pending";
   if (typeof status !== "string" || !(STATUSES as readonly string[]).includes(status)) {
     return res.status(400).json({ error: `status must be one of ${STATUSES.join(", ")}` });
   }
-  res.json(listPendingOrders(brokerRegistry, status as (typeof STATUSES)[number]));
+  res.json(listPendingOrders(brokerRegistry, currentUser(req).id, status as (typeof STATUSES)[number]));
 });
 
 pendingOrdersRouter.put("/:poId", (req, res) => {

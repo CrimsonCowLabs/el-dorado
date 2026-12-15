@@ -155,16 +155,25 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   ${USER_ID_COLUMN_DDL}
 )`;
 
+// A Portfolio's name is unique among its User's Portfolios (ADR-0021, #61), so two Users can each
+// have a "Main". Shared by the CREATE TABLE below and the rebuild that makes a table from before
+// Users unique per User further down, so the two can't drift apart.
+const PORTFOLIOS_UNIQUE_DDL = "UNIQUE (user_id, name)";
+const portfoliosTableSql = (name: string, { ifNotExists = false } = {}) => `
+CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${PORTFOLIO_COLUMNS.map((c) => c.ddl).join(",\n  ")},
+  ${USER_ID_COLUMN_DDL},
+  ${PORTFOLIOS_UNIQUE_DDL}
+)`;
+
 // Created before the transactions table/migration below because
 // pending_action_id (added to transactions by the migration loop further
 // down) references this table by FK.
 db.exec(`
-CREATE TABLE IF NOT EXISTS portfolios (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  ${PORTFOLIO_COLUMNS.map((c) => c.ddl).join(",\n  ")}
-);
+${portfoliosTableSql("portfolios", { ifNotExists: true })};
 ${pendingActionsTableSql("pending_actions", { ifNotExists: true })};
 ${transactionsTableSql("transactions", { ifNotExists: true })};
 -- A Memory Entry (see CONTEXT.md): a distilled, AI-authored note the assistant
@@ -418,9 +427,10 @@ if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replac
 // and Web Sessions (users.ts), and every table of a User's personal data gains the `user_id` of
 // the User it belongs to, every existing row the first Admin's. Daily Valuation runs, congress
 // trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
-// which adds its own. transactions and pending_actions have it in their DDL above, so their
-// rebuilds keep it; the rest gain it here, after every rebuild above. A rebuild added later must
-// carry user_id across.
+// which adds its own. portfolios, transactions, pending_actions and the Daily Valuation tables have
+// it in their DDL above, so a fresh DB has it and their rebuilds keep it; an older DB's gain it
+// here, after every rebuild above but the portfolios one below. A rebuild added later must carry
+// user_id across.
 migrateToUsers(db);
 for (const table of [
   "portfolios",
@@ -435,6 +445,31 @@ for (const table of [
   "audit_log",
 ]) {
   addUserIdColumn(db, table);
+}
+
+// A portfolios table from before #61 has names unique across every User: it is rebuilt with them
+// unique per User, the way the transactions table is above, since every table under a Portfolio
+// points at it. A no-op on a fresh DB, whose CREATE TABLE already has it.
+const portfoliosSql = (
+  db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'portfolios'").get() as { sql: string }
+).sql;
+if (!portfoliosSql.includes(PORTFOLIOS_UNIQUE_DDL)) {
+  const columns = ["id", "name", "created_at", ...PORTFOLIO_COLUMNS.map((c) => c.name), "user_id"].join(", ");
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`
+        ${portfoliosTableSql("portfolios_unique_per_user")};
+        INSERT INTO portfolios_unique_per_user (${columns}) SELECT ${columns} FROM portfolios;
+        DROP TABLE portfolios;
+        ALTER TABLE portfolios_unique_per_user RENAME TO portfolios;
+      `);
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length > 0) throw new Error(`portfolios migration broke ${broken.length} foreign key(s)`);
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
 }
 
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();

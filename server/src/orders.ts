@@ -42,6 +42,7 @@ import {
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { getSetting, normalizeFlag } from "./config.js";
 import { db } from "./db.js";
+import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
 import { getPortfolioLink, isBrokerAvailable, withTimeout, type PortfolioLink } from "./linkedPortfolios.js";
 import { declaredSessions, canonicalSessions, type BrokerRegistry } from "./plugins/brokers.js";
 
@@ -417,10 +418,11 @@ export async function previewOrder(
   }
   const previewedAt = now();
   db.prepare(
-    `INSERT INTO orders (client_order_id, portfolio_id, broker_id, account_id, environment, request, cause, preview, previewed_at, replaces)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO orders (client_order_id, portfolio_id, user_id, broker_id, account_id, environment, request, cause, preview, previewed_at, replaces)
+     VALUES (?, ?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     clientOrderId,
+    portfolioId,
     portfolioId,
     link.brokerId,
     link.accountId,

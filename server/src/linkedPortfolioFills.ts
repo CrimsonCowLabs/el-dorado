@@ -16,6 +16,7 @@
 import type { Broker, BrokerFill, BrokerUnsubscribe } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { db } from "./db.js";
+import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, withTimeout } from "./linkedPortfolios.js";
 import { auditImportedFill } from "./orders.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
@@ -102,8 +103,8 @@ const spreadIdOf = (orderId: string) => `broker-order:${orderId}`;
 export function importFills(portfolioId: number, rawFills: readonly unknown[]): number {
   const usable = rawFills.map(toUsableFill).filter((f): f is UsableFill => f !== null);
   const insert = db.prepare(
-    `INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, broker_fill_id, broker_order_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'broker', ?, ?)
+    `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, broker_fill_id, broker_order_id)
+     VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'broker', ?, ?)
      ON CONFLICT (portfolio_id, broker_fill_id) WHERE broker_fill_id IS NOT NULL DO NOTHING`
   );
   const instrumentsInOrder = db.prepare(
@@ -117,6 +118,7 @@ export function importFills(portfolioId: number, rawFills: readonly unknown[]): 
     const orders = new Set<string>();
     for (const f of usable) {
       const { changes } = insert.run(
+        portfolioId,
         portfolioId,
         f.symbol,
         f.side,

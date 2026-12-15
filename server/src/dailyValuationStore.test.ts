@@ -9,7 +9,7 @@ let store: DailyValuationStore;
 beforeEach(() => {
   db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
-  db.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)");
+  db.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 1)");
   db.exec(DAILY_VALUATION_TABLES_SQL);
   db.prepare("INSERT INTO portfolios (name) VALUES ('Main'), ('Roth')").run();
   store = openDailyValuationStore(db, { now: () => new Date("2026-12-14T21:30:00Z") });
@@ -35,6 +35,15 @@ describe("dailyValuationStore", () => {
     expect(store.get(1, "2026-12-14")).toEqual(valuation());
     expect(store.get(2, "2026-12-14")).toBeNull();
     expect(store.valuedOn("2026-12-14")).toEqual(new Set([1]));
+  });
+
+  it("stores a Daily Valuation and its Position rows as the User's whose Portfolio it is (#61)", () => {
+    db.prepare("INSERT INTO portfolios (name, user_id) VALUES ('Bea''s', 2)").run();
+    store.save(valuation({ portfolioId: 3 }));
+    expect(db.prepare("SELECT user_id FROM daily_valuations WHERE portfolio_id = 3").all()).toEqual([{ user_id: 2 }]);
+    expect(
+      db.prepare("SELECT p.user_id FROM daily_valuation_positions p JOIN daily_valuations v ON v.id = p.valuation_id WHERE v.portfolio_id = 3").all()
+    ).toEqual([{ user_id: 2 }]);
   });
 
   it("never rewrites a live Daily Valuation", () => {

@@ -68,6 +68,7 @@ beforeAll(async () => {
 
   const app = express();
   app.use(express.json());
+  app.use((await import("./auth.js")).actAs());
   app.use("/api/portfolios", portfolioRouter);
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));

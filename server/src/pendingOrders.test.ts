@@ -101,7 +101,7 @@ beforeEach(async () => {
   config.clearStoredSetting("TRADING_ENABLED");
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
   db.prepare("DELETE FROM portfolios WHERE name LIKE 'Paper%'").run();
-  const result = await linked.linkAccount(registry, { brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: "Paper margin" });
+  const result = await linked.linkAccount(registry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: "Paper margin" });
   if (!result.ok) throw new Error(result.error);
   portfolioId = result.portfolio.id;
 });
@@ -125,7 +125,7 @@ describe("proposePendingOrder", () => {
       order: { legs: [{ symbol: "AAPL", side: "BUY", quantity: 10 }], type: "limit", limitPrice: 150 },
     });
     expect(previewCalls + placeCalls).toBe(0);
-    expect(pending.listPendingOrders(registry).map((p) => p.id)).toContain(po.id);
+    expect(pending.listPendingOrders(registry, 1).map((p) => p.id)).toContain(po.id);
   });
 
   it("finds the Linked Portfolio by name, too", async () => {
@@ -360,8 +360,8 @@ describe("rejectPendingOrder", () => {
     expect(pending.rejectPendingOrder(registry, po.id)).toMatchObject({ ok: true, pendingOrder: { status: "rejected" } });
     expect(previewCalls + placeCalls).toBe(0);
     expect(auditRows("event_type = 'pending_order' AND detail LIKE '%rejected%'")).toMatchObject([{ detail: { action: "rejected", pendingOrderId: po.id } }]);
-    expect(pending.listPendingOrders(registry).map((p) => p.id)).not.toContain(po.id);
-    expect(pending.listPendingOrders(registry, "all").map((p) => p.id)).toContain(po.id);
+    expect(pending.listPendingOrders(registry, 1).map((p) => p.id)).not.toContain(po.id);
+    expect(pending.listPendingOrders(registry, 1, "all").map((p) => p.id)).toContain(po.id);
   });
 
   it("can be rejected while its Broker is unavailable", async () => {

@@ -84,6 +84,7 @@ beforeAll(async () => {
 
   const app = express();
   app.use(express.json());
+  app.use((await import("../auth.js")).actAs());
   app.use(
     "/api/portfolios/valuations",
     valuationsRouter({

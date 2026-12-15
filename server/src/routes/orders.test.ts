@@ -26,12 +26,13 @@ beforeAll(async () => {
   const { linkAccount } = await import("../linkedPortfolios.js");
   const { ordersRouter } = await import("./orders.js");
   brokerRegistry.register({ pluginId: "paper-broker", enabled: () => true, broker: createPaperBroker({ now: () => IN_CORE }) });
-  const linked = await linkAccount(brokerRegistry, { brokerId: "paper-broker", accountId: "PAPER-MARGIN" });
+  const linked = await linkAccount(brokerRegistry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN" });
   if (!linked.ok) throw new Error(linked.error);
   portfolioId = linked.portfolio.id;
 
   const app = express();
   app.use(express.json());
+  app.use((await import("../auth.js")).actAs());
   app.use("/api/portfolios", ordersRouter);
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));

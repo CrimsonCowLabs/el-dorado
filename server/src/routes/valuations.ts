@@ -4,19 +4,21 @@
 //     -> { range, from, total, groups: [{ id, points }], portfolios: [{ id, points }] }
 //
 // Each series is a list of { date, value, backfilled } from the stored Daily Valuations: the
-// balance, each Account Type group (taxable, retirement, other) and each Portfolio. A day on which
-// a Portfolio was left without a Daily Valuation is missing from its series and from the sums it
-// counts in, so a chart draws straight across it. 400 for a range it doesn't know.
+// balance, each Account Type group (taxable, retirement, other) and each Portfolio, counting only
+// the User's own Portfolios (ADR-0021, #61). A day on which a Portfolio was left without a Daily
+// Valuation is missing from its series and from the sums it counts in, so a chart draws straight
+// across it. 400 for a range it doesn't know.
 //
 //   POST /api/portfolios/valuations/:id/rebuild
 //     -> { stored: [date], skipped: [{ date, problem }] }
 //
 // Rebuild history (#57): backfills a manual Portfolio's every trading day from its first
 // Transaction to yesterday, replacing backfilled Daily Valuations and never a live one (see
-// dailyValuationBackfill.ts). 404 for no such Portfolio, 409 for a Linked Portfolio or one already
-// rebuilding.
+// dailyValuationBackfill.ts). 404 for no such Portfolio of the User's, 409 for a Linked Portfolio
+// or one already rebuilding.
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { Router } from "express";
+import { currentUser } from "../auth.js";
 import type { rebuildHistory } from "../dailyValuationBackfill.js";
 import type { DailyValuationStore } from "../dailyValuationStore.js";
 import { isValuationRange, valuationHistory, VALUATION_RANGES } from "../valuationHistory.js";
@@ -28,8 +30,8 @@ export function valuationsRouter({
   now = () => new Date(),
 }: {
   store: DailyValuationStore;
-  /** Every Portfolio, with its Account Type. */
-  portfolios: () => Array<{ id: number; accountType: string }>;
+  /** The User's Portfolios, with their Account Types (ADR-0021, #61): only these are charted or rebuilt. */
+  portfolios: (userId: number) => Array<{ id: number; accountType: string }>;
   /** Rebuilds one Portfolio's history up to the day before `today`: rebuildHistory with its deps. */
   rebuild: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
   now?: () => Date;
@@ -39,14 +41,14 @@ export function valuationsRouter({
   router.get("/", (req, res) => {
     const range = req.query.range ?? "1Y";
     if (!isValuationRange(range)) return res.status(400).json({ error: `range is one of ${VALUATION_RANGES.join(", ")}` });
-    const list = portfolios();
+    const list = portfolios(currentUser(req).id);
     // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
     const points = store.list({ portfolioIds: list.map((p) => p.id) });
     res.json(valuationHistory(points, list, range, etClock(now()).date));
   });
   router.post("/:id/rebuild", async (req, res) => {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(404).json({ error: "no such Portfolio" });
+    if (!portfolios(currentUser(req).id).some((p) => p.id === id)) return res.status(404).json({ error: "no such Portfolio" });
     if (rebuilding.has(id)) return res.status(409).json({ error: "this Portfolio's history is already being rebuilt" });
     rebuilding.add(id);
     try {

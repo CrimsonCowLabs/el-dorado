@@ -23,7 +23,7 @@ import {
   type CreditSpreadCandidate,
 } from "../creditSpreadScanner.js";
 import { mapWithConcurrency } from "../concurrency.js";
-import { requireApiKey } from "../auth.js";
+import { currentUser, requireApiKey } from "../auth.js";
 import { heldCreditSpreadPairs } from "./portfolio.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
@@ -693,7 +693,7 @@ export async function scanUniverse(
 // rather than on the whole router, which stays keyless for every other route.
 marketRouter.get("/credit-spread-candidates", requireApiKey, async (req, res) => {
   try {
-    const heldPairs = heldCreditSpreadPairs();
+    const heldPairs = heldCreditSpreadPairs(currentUser(req).id);
     const candidates = await scanUniverse(universe.tickers, heldPairs);
     res.json(candidates);
   } catch (err) {

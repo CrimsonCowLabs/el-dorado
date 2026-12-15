@@ -14,9 +14,13 @@
 // (#26); refused for want of it, the answer also carries the preview's `warnings`.
 import { Router, type Request, type Response } from "express";
 import { brokerRegistry } from "../plugins/brokers.js";
+import { onlyOwnPortfolio } from "../portfolioOwnership.js";
 import { cancelOrder, listOpenOrders, placeOrder, previewOrder, replaceOrder, type OrderRefusal, type PreviewResult } from "../orders.js";
 
 export const ordersRouter = Router();
+
+// Only the current User's own Linked Portfolios take their orders (ADR-0021, #61).
+ordersRouter.param("id", onlyOwnPortfolio);
 
 const USER = { kind: "user" } as const;
 

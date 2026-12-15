@@ -251,6 +251,18 @@ describe("the Users migration (#60)", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = 1").get()).toEqual({ n: 1 });
   });
 
+  it("makes a Portfolio's name unique per User, not across every User (#61), keeping every row under it", () => {
+    expect(db.prepare("SELECT id, name, account_type, user_id FROM portfolios ORDER BY id").all()).toEqual([
+      { id: 1, name: "Main", account_type: "taxable", user_id: 1 },
+      { id: 2, name: "My Roth", account_type: "taxable", user_id: 1 },
+    ]);
+    expect(() => db.prepare("INSERT INTO portfolios (name, user_id) VALUES ('Main', 1)").run()).toThrow(/UNIQUE/);
+    const second = db.prepare("INSERT INTO portfolios (name, user_id) VALUES ('Main', 2)").run();
+    db.prepare("DELETE FROM portfolios WHERE id = ?").run(second.lastInsertRowid);
+    expect(db.prepare("SELECT portfolio_id FROM transactions").all()).toEqual([{ portfolio_id: 1 }]);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  });
+
   it("leaves the server's own tables without one", () => {
     const columns = (db.prepare("PRAGMA table_info(daily_valuation_runs)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).not.toContain("user_id");

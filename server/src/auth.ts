@@ -63,6 +63,17 @@ export function currentUser(req: Request): CurrentUser {
   return user;
 }
 
+/**
+ * For tests that mount a router without requireApiKey: every request acts for `user`, the first
+ * Admin unless another is given, as a call with `API_KEY` alone would.
+ */
+export function actAs(user: CurrentUser = { id: FIRST_ADMIN_ID, role: "admin" }) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    currentUsers.set(req, user);
+    next();
+  };
+}
+
 const API_KEY_ALONE_WARNING =
   "A call to the API with API_KEY and no Web Session acted as the first Admin. This is deprecated " +
   "(ADR-0021): a later release refuses such calls on routes that hold a User's data, and scripts " +

@@ -13,11 +13,13 @@ let db: (typeof import("../db.js"))["db"];
 let portfolioRouter: (typeof import("./portfolio.js"))["portfolioRouter"];
 let pendingActionsRouter: (typeof import("./pendingActions.js"))["pendingActionsRouter"];
 let portfolioId: number;
+let actAs: (typeof import("../auth.js"))["actAs"];
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "bloomber-pending-actions-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
+  ({ actAs } = await import("../auth.js"));
   ({ portfolioRouter } = await import("./portfolio.js"));
   ({ pendingActionsRouter } = await import("./pendingActions.js"));
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number };
@@ -41,7 +43,12 @@ function fakeRes(): Response {
 function getHandler(router: any, path: string, method: "get" | "post" | "delete" = "get") {
   const layer = router.stack.find((l: any) => l.route?.path === path && l.route?.methods?.[method]);
   if (!layer) throw new Error(`no route registered for ${method.toUpperCase()} ${path}`);
-  return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  // Each request acts for the first Admin, whose the seeded Portfolio is, as requireApiKey would make it.
+  return (req: Request, res: Response, next: () => void) => {
+    actAs()(req, res, () => {});
+    return handle(req, res, next);
+  };
 }
 
 async function addTransaction(body: Record<string, unknown>): Promise<number> {

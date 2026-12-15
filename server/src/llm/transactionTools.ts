@@ -10,6 +10,7 @@
 // give propose_transaction above an existing row's id to target for EDIT/DELETE,
 // and is deliberately left untouched by this tool).
 import { db } from "../db.js";
+import { PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
@@ -63,8 +64,10 @@ export function insertPendingAction(
   payload: unknown
 ): number {
   const info = db
-    .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, ?, ?, ?)")
-    .run(portfolioId, operation, transactionId, JSON.stringify(payload));
+    .prepare(
+      `INSERT INTO pending_actions (portfolio_id, user_id, operation, transaction_id, payload) VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?)`
+    )
+    .run(portfolioId, portfolioId, operation, transactionId, JSON.stringify(payload));
   const pendingActionId = Number(info.lastInsertRowid);
   writeAuditLog({
     eventType: "pending_action",

@@ -108,7 +108,7 @@ beforeEach(async () => {
   config.clearStoredSetting("TRADING_ENABLED");
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
   db.prepare("DELETE FROM portfolios WHERE name LIKE 'Paper%'").run();
-  const result = await linked.linkAccount(registry, { brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: `Paper ${Math.random()}` });
+  const result = await linked.linkAccount(registry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: `Paper ${Math.random()}` });
   if (!result.ok) throw new Error(result.error);
   portfolioId = result.portfolio.id;
 });

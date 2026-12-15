@@ -4,6 +4,7 @@ import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { isLinkedPortfolio, refuseIfLinked } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
+import { onlyOwnPortfolio, PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
 import { z } from "zod";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
@@ -11,6 +12,9 @@ import { z } from "zod";
 // portfolioRouter (see index.ts) but kept in its own file since it's a
 // separate resource with its own lifecycle (pending/confirmed/rejected).
 export const pendingActionsRouter = Router();
+
+// Only the current User's own Portfolios' Pending Actions (ADR-0021, #61).
+pendingActionsRouter.param("id", onlyOwnPortfolio);
 
 type PendingActionRow = {
   id: number;
@@ -120,9 +124,11 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   if (pa.operation === "ADD") {
     const info = db
       .prepare(
-        "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, pending_action_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?)"
+        `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, pending_action_id)
+         VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?)`
       )
       .run(
+        req.params.id,
         req.params.id,
         t.symbol,
         t.side,

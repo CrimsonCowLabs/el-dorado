@@ -174,12 +174,13 @@ export interface LinkableAccount {
   accountTypeSource: AccountTypeSource;
 }
 
-/** One Broker's accounts, each with the Linked Portfolio it is linked to, if any. */
+/** One Broker's accounts, each with the User's Linked Portfolio it is linked to, if any (ADR-0021, #61). */
 export function withLinkedPortfolios(
+  userId: number,
   brokerId: string,
   accounts: readonly LinkableAccount[]
 ): Array<LinkableAccount & { linkedPortfolioId: number | null }> {
-  const rows = db.prepare("SELECT account_id, portfolio_id FROM portfolio_links WHERE broker_id = ?").all(brokerId) as Array<{
+  const rows = db.prepare("SELECT account_id, portfolio_id FROM portfolio_links WHERE broker_id = ? AND user_id = ?").all(brokerId, userId) as Array<{
     account_id: string;
     portfolio_id: number;
   }>;
@@ -322,11 +323,18 @@ export type LinkAccountResult =
  * Account Type is `accountType`, as the user confirmed it in the link picker, or else the
  * account's own (the Broker's, or a guess from its name; ADR-0019, #54). An account links to
  * one Portfolio at most, so one login with several accounts gives one Linked Portfolio per
- * linked account.
+ * linked account. The Linked Portfolio is `userId`'s (ADR-0021, #61), and its name unique among
+ * theirs.
  */
 export async function linkAccount(
   registry: BrokerRegistry,
-  { brokerId, accountId, name, accountType }: { brokerId: string; accountId: string; name?: string; accountType?: AccountType }
+  {
+    userId,
+    brokerId,
+    accountId,
+    name,
+    accountType,
+  }: { userId: number; brokerId: string; accountId: string; name?: string; accountType?: AccountType }
 ): Promise<LinkAccountResult> {
   const broker = registry.get(brokerId);
   if (!broker) return { ok: false, status: 404, error: `no switched-on Broker "${brokerId}"` };
@@ -346,14 +354,16 @@ export async function linkAccount(
       .prepare("SELECT portfolio_id FROM portfolio_links WHERE broker_id = ? AND account_id = ?")
       .get(brokerId, account.id);
     if (taken) return { error: "that account is already linked to a Portfolio" };
-    if (db.prepare("SELECT 1 FROM portfolios WHERE name = ?").get(portfolioName)) return { error: "portfolio name already exists" };
+    if (db.prepare("SELECT 1 FROM portfolios WHERE name = ? AND user_id = ?").get(portfolioName, userId)) {
+      return { error: "portfolio name already exists" };
+    }
     const id = Number(
-      db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(portfolioName, portfolioType)
+      db.prepare("INSERT INTO portfolios (name, account_type, user_id) VALUES (?, ?, ?)").run(portfolioName, portfolioType, userId)
         .lastInsertRowid
     );
     db.prepare(
-      "INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, environment) VALUES (?, ?, ?, ?, ?)"
-    ).run(id, brokerId, account.id, account.name, account.environment);
+      "INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, environment, user_id) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run(id, brokerId, account.id, account.name, account.environment, userId);
     return { id };
   });
   const created = create();

@@ -37,7 +37,7 @@ beforeAll(async () => {
     },
   });
   brokerRegistry.register({ pluginId: "paper-broker", enabled: () => true, broker: watched });
-  const linked = await linkAccount(brokerRegistry, { brokerId: "paper-broker", accountId: "PAPER-IRA", name: "IRA" });
+  const linked = await linkAccount(brokerRegistry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-IRA", name: "IRA" });
   if (!linked.ok) throw new Error(linked.error);
   portfolioId = linked.portfolio.id;
 });

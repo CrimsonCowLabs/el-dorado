@@ -97,7 +97,7 @@ beforeEach(async () => {
   }
   ({ registry: brokers, loaded } = await load([tradeBot]));
   db.prepare("DELETE FROM portfolios").run();
-  const result = await linked.linkAccount(brokers, { brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: "Paper margin" });
+  const result = await linked.linkAccount(brokers, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: "Paper margin" });
   if (!result.ok) throw new Error(result.error);
   portfolioId = result.portfolio.id;
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;

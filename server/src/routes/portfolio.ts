@@ -12,6 +12,8 @@ import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, portfolioCash, setCashBalance } from "../cashBalance.js";
 import { fetchPrices, portfolioValue } from "../portfolioValues.js";
+import { currentUser } from "../auth.js";
+import { onlyOwnPortfolio, PORTFOLIO_USER_SQL, usersPortfolios } from "../portfolioOwnership.js";
 // Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
@@ -28,6 +30,9 @@ import {
 import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
 
 export const portfolioRouter = Router();
+
+// Every route under one Portfolio, /:id/..., is for one of the current User's own (ADR-0021, #61).
+portfolioRouter.param("id", onlyOwnPortfolio);
 
 // Each Portfolio with its `link` to a Broker account (ADR-0011, eodgooch/OpenTerminal#196), or null for a manual one.
 // A link says whether its Broker is available (eodgooch/OpenTerminal#198): while its Plugin is off, it isn't.
@@ -56,20 +61,20 @@ const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, ...p }: Po
     link,
   };
 };
-portfolioRouter.get("/", (_req, res) => {
+portfolioRouter.get("/", (req, res) => {
   const links = allPortfolioLinks();
-  const rows = db.prepare(`${PORTFOLIO_ROW_SQL} ORDER BY id`).all() as PortfolioRow[];
+  const rows = db.prepare(`${PORTFOLIO_ROW_SQL} WHERE user_id = ? ORDER BY id`).all(currentUser(req).id) as PortfolioRow[];
   res.json(rows.map((row) => viewPortfolio(row, links)));
 });
 
 /**
- * GET /values (ADR-0019, #55): every Portfolio's value, oldest first: its Positions' market value
+ * GET /values (ADR-0019, #55): each of the User's Portfolios' value, oldest first: its Positions' market value
  * plus its cash (see portfolioValues.ts), with when its cash was last set or synced. Linked
  * Portfolios are synced from their Brokers first, and keep their last sync when one can't be
  * reached. The Accounts page totals these into the balance and its Account Type groups.
  */
-portfolioRouter.get("/values", async (_req, res) => {
-  const ids = (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id);
+portfolioRouter.get("/values", async (req, res) => {
+  const ids = usersPortfolios(currentUser(req).id).map((p) => p.id);
   await Promise.all(ids.map((id) => syncLinkedPortfolio(brokerRegistry, id)));
   const portfolios = ids.map((id) => {
     const { cash, asOf } = portfolioCash(id) ?? { cash: 0, asOf: null };
@@ -96,7 +101,7 @@ portfolioRouter.post("/linked", async (req, res) => {
     })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
-  const result = await linkAccount(brokerRegistry, parsed.data);
+  const result = await linkAccount(brokerRegistry, { ...parsed.data, userId: currentUser(req).id });
   if (!result.ok) return res.status(result.status).json({ error: result.error });
   await catchUpFills(brokerRegistry, result.portfolio.id);
   res.status(201).json({ ...result.portfolio, link: linkOf(result.portfolio.id) });
@@ -124,13 +129,18 @@ portfolioRouter.delete("/:id/link", (req, res) => {
   res.status(204).end();
 });
 
-/** POST / makes a manual Portfolio, of the Account Type given (ADR-0019, #54) or else `taxable`. */
+/**
+ * POST / makes a manual Portfolio of the User's, of the Account Type given (ADR-0019, #54) or else
+ * `taxable`. 409 for a name one of the User's Portfolios already has.
+ */
 portfolioRouter.post("/", (req, res) => {
   const parsed = z.object({ name: z.string().min(1).max(64), accountType: accountTypeSchema.optional() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const { name, accountType = DEFAULT_ACCOUNT_TYPE } = parsed.data;
   try {
-    const info = db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(name, accountType);
+    const info = db
+      .prepare("INSERT INTO portfolios (name, account_type, user_id) VALUES (?, ?, ?)")
+      .run(name, accountType, currentUser(req).id);
     res.status(201).json({ id: info.lastInsertRowid, name, accountType, cashBalance: 0, cashUpdatedAt: null });
   } catch {
     res.status(409).json({ error: "portfolio name already exists" });
@@ -175,6 +185,12 @@ portfolioRouter.get("/:id/transactions", (req, res) => {
   );
 });
 
+// A hand-entered Transaction, its User its Portfolio's: the Portfolio's id is bound twice.
+const insertTransaction = db.prepare(
+  `INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id, user_id)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${PORTFOLIO_USER_SQL})`
+);
+
 portfolioRouter.post("/:id/transactions", (req, res) => {
   if (refuseIfLinked(res, req.params.id)) return;
   const parsed = txSchema.safeParse(req.body);
@@ -188,32 +204,25 @@ portfolioRouter.post("/:id/transactions", (req, res) => {
     // aggregated entry instead of surfacing it as an unrelated OPTION
     // position. Before eodgooch/OpenTerminal#52 this column was silently dropped on insert even
     // though txSchema already validated it.
-    const info = db
-      .prepare(
-        "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      )
-      .run(
-        req.params.id,
-        t.symbol,
-        t.side,
-        t.quantity,
-        t.price,
-        t.executed_at,
-        t.instrument_type,
-        t.option_type,
-        t.strike,
-        t.expiration,
-        t.spread_id
-      );
+    const info = insertTransaction.run(
+      req.params.id,
+      t.symbol,
+      t.side,
+      t.quantity,
+      t.price,
+      t.executed_at,
+      t.instrument_type,
+      t.option_type,
+      t.strike,
+      t.expiration,
+      t.spread_id,
+      req.params.id
+    );
     res.status(201).json({ id: info.lastInsertRowid, ...t });
   } catch {
     res.status(404).json({ error: "portfolio not found" });
   }
 });
-
-const insertTransaction = db.prepare(
-  "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-);
 
 /**
  * POST /:id/credit-spreads (issue eodgooch/OpenTerminal#51, ADR-0004): submits both Legs of a Credit
@@ -277,7 +286,8 @@ portfolioRouter.post("/:id/credit-spreads", (req, res) => {
         t.option_type,
         t.strike,
         t.expiration,
-        t.spread_id
+        t.spread_id,
+        req.params.id
       );
     const shortInfo = insertLeg(short);
     const longInfo = insertLeg(long);
@@ -833,12 +843,14 @@ portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) =>
  * each, filter to open CREDIT_SPREAD positions with a non-null expiration"
  * loop instead of re-deriving it a third time (heldCreditSpreadPairs was
  * already the second copy, ported from routes/market.ts's original inline
- * version -- see that function's own history).
+ * version -- see that function's own history). Every User's, or only
+ * `userId`'s (ADR-0021, #61).
  */
-export function allOpenCreditSpreadPositions(): Array<{ portfolioId: number; position: CreditSpreadPosition }> {
-  const portfolioIds = (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map(
-    (p) => p.id
-  );
+export function allOpenCreditSpreadPositions(userId?: number): Array<{ portfolioId: number; position: CreditSpreadPosition }> {
+  const portfolioIds =
+    userId === undefined
+      ? (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map((p) => p.id)
+      : usersPortfolios(userId).map((p) => p.id);
   const result: Array<{ portfolioId: number; position: CreditSpreadPosition }> = [];
   for (const id of portfolioIds) {
     for (const position of computePositions(id)) {
@@ -868,11 +880,12 @@ export function allOpenCreditSpreadPositions(): Array<{ portfolioId: number; pos
  * There is no single default-portfolio guarantee (db.ts only seeds one named
  * "Main" if none exist at all -- the app fully supports multiple
  * portfolios), so this reuses allOpenCreditSpreadPositions rather than
- * assuming one portfolio.
+ * assuming one portfolio. With `userId`, only that User's Portfolios count (ADR-0021, #61), for
+ * a scan run for them; without, every User's, for the server's one daily scan.
  */
-export function heldCreditSpreadPairs(): Set<string> {
+export function heldCreditSpreadPairs(userId?: number): Set<string> {
   const pairs = new Set<string>();
-  for (const { position } of allOpenCreditSpreadPositions()) {
+  for (const { position } of allOpenCreditSpreadPositions(userId)) {
     pairs.add(heldPairKey(position.symbol, position.expiration as string));
   }
   return pairs;

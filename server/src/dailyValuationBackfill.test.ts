@@ -53,7 +53,7 @@ let closesAskedFrom: string[];
 beforeEach(() => {
   db = new Database(":memory:");
   db.pragma("foreign_keys = ON");
-  db.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)");
+  db.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, user_id INTEGER NOT NULL DEFAULT 1)");
   db.exec(DAILY_VALUATION_TABLES_SQL);
   db.prepare("INSERT INTO portfolios (name) VALUES ('Main'), ('Linked'), ('Empty')").run();
   store = openDailyValuationStore(db);

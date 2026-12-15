@@ -39,6 +39,7 @@ import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.j
 import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { valuationsRouter } from "./routes/valuations.js";
+import { usersPortfolios } from "./portfolioOwnership.js";
 import { ordersRouter } from "./routes/orders.js";
 import { pendingOrdersRouter } from "./routes/pendingOrders.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
@@ -161,7 +162,7 @@ app.use(
   requireApiKey,
   valuationsRouter({
     store: openDailyValuationStore(db),
-    portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
+    portfolios: usersPortfolios,
     // Rebuild history (#57) on the Accounts page.
     rebuild: (id, today) => rebuildHistory(id, today, liveBackfillDeps()),
   })
