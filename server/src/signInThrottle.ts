@@ -1,5 +1,5 @@
-// Limits failed password sign-ins to the Owner Account (#17, ADR-0016). There is one account,
-// so the count is the account's, not a caller's: the web app's proxy is the API's only browser
+// Limits failed password sign-ins (#17, ADR-0016). It was made for the one Owner Account, and
+// /setup still makes only the first User, so the count is the server's, not a caller's: the web app's proxy is the API's only browser
 // caller, and an IP it relays can be forged unless TRUST_PROXY is set. An attacker can delay the
 // owner's password sign-in by up to one window, never lock it for longer. Kept in memory: a
 // restart of the API clears it.

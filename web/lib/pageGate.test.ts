@@ -6,34 +6,34 @@ import { pageGate, safeNextPath } from "./pageGate";
 
 describe("pageGate", () => {
   it("sends every page to the Setup Wizard before the account exists", () => {
-    expect(pageGate({ pathname: "/", ownerAccountExists: false, signedIn: false })).toEqual({ redirect: "/setup" });
-    expect(pageGate({ pathname: "/sign-in", ownerAccountExists: false, signedIn: false })).toEqual({ redirect: "/setup" });
-    expect(pageGate({ pathname: "/setup", ownerAccountExists: false, signedIn: false })).toBeNull();
+    expect(pageGate({ pathname: "/", usersExist: false, signedIn: false })).toEqual({ redirect: "/setup" });
+    expect(pageGate({ pathname: "/sign-in", usersExist: false, signedIn: false })).toEqual({ redirect: "/setup" });
+    expect(pageGate({ pathname: "/setup", usersExist: false, signedIn: false })).toBeNull();
   });
 
   it("sends every page to sign-in while signed out, remembering where it was going", () => {
-    expect(pageGate({ pathname: "/", ownerAccountExists: true, signedIn: false })).toEqual({ redirect: "/sign-in" });
-    expect(pageGate({ pathname: "/settings", ownerAccountExists: true, signedIn: false })).toEqual({
+    expect(pageGate({ pathname: "/", usersExist: true, signedIn: false })).toEqual({ redirect: "/sign-in" });
+    expect(pageGate({ pathname: "/settings", usersExist: true, signedIn: false })).toEqual({
       redirect: "/sign-in?next=%2Fsettings",
     });
-    expect(pageGate({ pathname: "/accounts", ownerAccountExists: true, signedIn: false })).toEqual({
+    expect(pageGate({ pathname: "/accounts", usersExist: true, signedIn: false })).toEqual({
       redirect: "/sign-in?next=%2Faccounts",
     });
-    expect(pageGate({ pathname: "/settings/plugins/x", ownerAccountExists: true, signedIn: false })).toEqual({
+    expect(pageGate({ pathname: "/settings/plugins/x", usersExist: true, signedIn: false })).toEqual({
       redirect: "/sign-in?next=%2Fsettings%2Fplugins%2Fx",
     });
-    expect(pageGate({ pathname: "/setup", ownerAccountExists: true, signedIn: false })).toEqual({ redirect: "/sign-in" });
-    expect(pageGate({ pathname: "/sign-in", ownerAccountExists: true, signedIn: false })).toBeNull();
+    expect(pageGate({ pathname: "/setup", usersExist: true, signedIn: false })).toEqual({ redirect: "/sign-in" });
+    expect(pageGate({ pathname: "/sign-in", usersExist: true, signedIn: false })).toBeNull();
   });
 
   it("lets a signed-in owner through, and away from the sign-in and setup pages", () => {
-    expect(pageGate({ pathname: "/", ownerAccountExists: true, signedIn: true })).toBeNull();
-    expect(pageGate({ pathname: "/accounts", ownerAccountExists: true, signedIn: true })).toBeNull();
-    expect(pageGate({ pathname: "/settings", ownerAccountExists: true, signedIn: true })).toBeNull();
-    expect(pageGate({ pathname: "/settings/ai", ownerAccountExists: true, signedIn: true })).toBeNull();
-    expect(pageGate({ pathname: "/settings/plugins", ownerAccountExists: true, signedIn: true })).toBeNull();
-    expect(pageGate({ pathname: "/sign-in", ownerAccountExists: true, signedIn: true })).toEqual({ redirect: "/" });
-    expect(pageGate({ pathname: "/setup", ownerAccountExists: true, signedIn: true })).toEqual({ redirect: "/" });
+    expect(pageGate({ pathname: "/", usersExist: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/accounts", usersExist: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/settings", usersExist: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/settings/ai", usersExist: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/settings/plugins", usersExist: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/sign-in", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
+    expect(pageGate({ pathname: "/setup", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
   });
 });
 

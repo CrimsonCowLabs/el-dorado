@@ -1,5 +1,6 @@
-// The Owner Account (#17, ADR-0016), now the Users who sign in (ADR-0021, #60; see users.ts for
-// the tables): a User's username and password, and the Web Sessions a sign-in opens, each
+// The Users who sign in to the web app (ADR-0021; ADR-0016 set the rules for the one Owner
+// Account they replaced, #17, and see users.ts for the tables): a User's username and password,
+// and the Web Sessions a sign-in opens, each
 // belonging to its User. Both live in terminal.db beside the User's other data. Only the first
 // User, an Admin, can be made so far, at /setup. The password is kept only as a salted scrypt
 // hash, and a session only as a SHA-256 of its id, so a copy of the database neither reveals the
@@ -12,10 +13,10 @@ import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } 
 import { FIRST_ADMIN_ID, migrateToUsers, type User, type UserRole } from "./users.js";
 
 /** Thrown by create() when a User already exists: the Setup Wizard makes only the first one. */
-export class OwnerAccountExistsError extends Error {
+export class FirstUserExistsError extends Error {
   constructor() {
     super("El Dorado already has its account. Sign in instead.");
-    this.name = "OwnerAccountExistsError";
+    this.name = "FirstUserExistsError";
   }
 }
 
@@ -31,14 +32,14 @@ export interface SessionCheck {
   user: User;
 }
 
-export interface OwnerAccountStore {
+export interface UserStore {
   /** Whether any User exists, so /setup is done. */
   exists(): boolean;
   /** The User, or undefined when there is no such User. Never the password. */
   user(id: number): User | undefined;
   /** The first Admin (ADR-0021), or undefined before /setup: whom reset-password resets. */
   firstAdmin(): User | undefined;
-  /** Creates the first User, an Admin. Throws OwnerAccountExistsError when one already exists. */
+  /** Creates the first User, an Admin. Throws FirstUserExistsError when one already exists. */
   create(username: string, password: string): Promise<User>;
   /** The User with this username (compared case-insensitively) and password, or null. */
   verify(username: string, password: string): Promise<User | null>;
@@ -133,14 +134,14 @@ function hashSessionId(id: string): string {
   return createHash("sha256").update(id).digest("hex");
 }
 
-export function openOwnerAccountStore(
+export function openUserStore(
   db: Database.Database,
   {
     now = Date.now,
     sessionTtlMs = DEFAULT_SESSION_TTL_MS,
     scryptCost = DEFAULT_SCRYPT_COST,
   }: { now?: () => number; sessionTtlMs?: number; scryptCost?: number } = {}
-): OwnerAccountStore {
+): UserStore {
   migrateToUsers(db);
 
   const USER_COLUMNS = "id, username, role";
@@ -183,14 +184,14 @@ export function openOwnerAccountStore(
     },
 
     async create(username, password) {
-      if (exists()) throw new OwnerAccountExistsError();
+      if (exists()) throw new FirstUserExistsError();
       const hash = await hashPassword(password, scryptCost);
       const at = isoNow();
       try {
         insertFirstUser.run(FIRST_ADMIN_ID, normalizeUsername(username), hash, at, at);
       } catch (err) {
         // Two creates racing past the check above: the fixed id lets only one in.
-        if (exists()) throw new OwnerAccountExistsError();
+        if (exists()) throw new FirstUserExistsError();
         throw err;
       }
       return user(FIRST_ADMIN_ID)!;

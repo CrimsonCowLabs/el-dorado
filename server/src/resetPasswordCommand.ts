@@ -4,7 +4,7 @@
 // a pipe), it takes the first line of stdin as the new password instead. See README › Signing in.
 import { createInterface } from "node:readline";
 import { db } from "./db.js";
-import { openOwnerAccountStore } from "./ownerAccount.js";
+import { openUserStore } from "./userStore.js";
 import { resetPassword } from "./resetPassword.js";
 
 function askHidden(prompt: string): Promise<string> {
@@ -41,7 +41,7 @@ const readPassword = (prompt: string) =>
   process.stdin.isTTY ? askHidden(prompt) : (piped ??= firstLineOfStdin());
 
 const result = await resetPassword({
-  store: openOwnerAccountStore(db),
+  store: openUserStore(db),
   username: usernameArg(process.argv.slice(2)),
   readPassword,
 });

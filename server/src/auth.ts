@@ -43,7 +43,7 @@ function refuseWithoutApiKey(res: Response): void {
  */
 export type CurrentUser = Pick<User, "id" | "role">;
 
-/** Looks up a Web Session's User: the Owner Account store's checkSession, set by index.ts. */
+/** Looks up a Web Session's User: the UserStore's checkSession, set by index.ts. */
 export type SessionUserLookup = (sessionId: string) => CurrentUser | null;
 
 let lookupSessionUser: SessionUserLookup | null = null;
@@ -116,7 +116,7 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
 }
 
 /**
- * Only the API key, acting for no User: for the Owner Account API (routes/ownerAccount.ts),
+ * Only the API key, acting for no User: for the auth API (routes/auth.ts),
  * which the web app calls before anyone is signed in and where X-Session-Id is the session
  * being checked, signed out or used, not who is asking.
  */

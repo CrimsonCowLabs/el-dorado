@@ -61,7 +61,7 @@ async function addTransaction(body: Record<string, unknown>): Promise<number> {
 
 function insertPendingAction(operation: "ADD" | "EDIT" | "DELETE", transactionId: number | null, payload: unknown): number {
   const info = db
-    .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, ?, ?, ?)")
+    .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, transaction_id, payload) VALUES (1, ?, ?, ?, ?)")
     .run(portfolioId, operation, transactionId, JSON.stringify(payload));
   return Number(info.lastInsertRowid);
 }

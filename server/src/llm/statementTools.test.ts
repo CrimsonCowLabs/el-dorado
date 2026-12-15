@@ -51,7 +51,7 @@ async function post(path: string, body: unknown): Promise<{ status: number; body
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-const portfolio = (name: string) => Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(name).lastInsertRowid);
+const portfolio = (name: string) => Number(db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, ?)").run(name).lastInsertRowid);
 const transactions = (id: number) => db.prepare("SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY id").all(id) as Array<Record<string, unknown>>;
 const pending = (id: number) =>
   (db.prepare("SELECT * FROM pending_actions WHERE portfolio_id = ? AND status = 'pending' ORDER BY id").all(id) as Array<{
@@ -98,10 +98,10 @@ describe("propose_statement_import", () => {
 
   it("leaves out a holding the Portfolio already has trade history for, or already has an opening one pending for", async () => {
     const ira = portfolio("IRA");
-    db.prepare("INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'AAPL', 'BUY', 5, 120, '2025-01-02T15:00:00Z')").run(ira);
+    db.prepare("INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'AAPL', 'BUY', 5, 120, '2025-01-02T15:00:00Z')").run(ira);
     // A different option on MSFT is not the same instrument.
     db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration) VALUES (?, 'MSFT', 'BUY', 1, 2, '2025-01-02T15:00:00Z', 'OPTION', 'CALL', 450, '2026-06-19')"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration) VALUES (1, ?, 'MSFT', 'BUY', 1, 2, '2025-01-02T15:00:00Z', 'OPTION', 'CALL', 450, '2026-06-19')"
     ).run(ira);
     const first = await runProposeStatementImportTool({ portfolio: ira, ...STATEMENT_IMPORT_ARGS, cash: undefined }, { userId: 1 });
     expect(first).toMatchObject({ ok: true, skipped: [{ instrument: "AAPL", reason: expect.stringMatching(/trade history/) }], cash: null });
@@ -117,7 +117,7 @@ describe("propose_statement_import", () => {
 
   it("refuses a Linked Portfolio and proposes nothing", async () => {
     const broker = portfolio("Broker");
-    db.prepare("INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name) VALUES (?, 'fake', 'M-1', 'Margin')").run(broker);
+    db.prepare("INSERT INTO portfolio_links (user_id, portfolio_id, broker_id, account_id, account_name) VALUES (1, ?, 'fake', 'M-1', 'Margin')").run(broker);
     const result = await runProposeStatementImportTool({ portfolio: "Broker", ...STATEMENT_IMPORT_ARGS }, { userId: 1 });
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/Linked Portfolio/) });
     expect(pending(broker)).toEqual([]);

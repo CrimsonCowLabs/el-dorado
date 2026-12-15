@@ -49,12 +49,12 @@ function getHandler(path: string, method: "get" | "delete" = "get") {
 
 describe("GET /", () => {
   it("lists Memory Entries newest first", async () => {
-    db.prepare("INSERT INTO memory_entries (content, symbol, category) VALUES (?, ?, ?)").run(
+    db.prepare("INSERT INTO memory_entries (user_id, content, symbol, category) VALUES (1, ?, ?, ?)").run(
       "older note",
       null,
       null
     );
-    db.prepare("INSERT INTO memory_entries (content, symbol, category) VALUES (?, ?, ?)").run(
+    db.prepare("INSERT INTO memory_entries (user_id, content, symbol, category) VALUES (1, ?, ?, ?)").run(
       "newer note",
       "AAPL",
       "preference"
@@ -74,7 +74,7 @@ describe("GET /", () => {
 
 describe("DELETE /:id", () => {
   it("deletes a Memory Entry and returns 204", async () => {
-    const info = db.prepare("INSERT INTO memory_entries (content) VALUES (?)").run("to delete");
+    const info = db.prepare("INSERT INTO memory_entries (user_id, content) VALUES (1, ?)").run("to delete");
 
     const handler = getHandler("/:id", "delete");
     const res = fakeRes();
@@ -98,19 +98,19 @@ describe("memory_entries CHECK constraint on category", () => {
     for (const category of ["preference", "watchlist", "research-note"]) {
       expect(() =>
         db
-          .prepare("INSERT INTO memory_entries (content, category) VALUES (?, ?)")
+          .prepare("INSERT INTO memory_entries (user_id, content, category) VALUES (1, ?, ?)")
           .run(`note for ${category}`, category)
       ).not.toThrow();
     }
   });
 
   it("accepts a null category and null symbol", () => {
-    expect(() => db.prepare("INSERT INTO memory_entries (content) VALUES (?)").run("uncategorized")).not.toThrow();
+    expect(() => db.prepare("INSERT INTO memory_entries (user_id, content) VALUES (1, ?)").run("uncategorized")).not.toThrow();
   });
 
   it("rejects an out-of-enum category", () => {
     expect(() =>
-      db.prepare("INSERT INTO memory_entries (content, category) VALUES (?, ?)").run("bad note", "not-a-category")
+      db.prepare("INSERT INTO memory_entries (user_id, content, category) VALUES (1, ?, ?)").run("bad note", "not-a-category")
     ).toThrow();
   });
 });

@@ -1,15 +1,15 @@
 // Users (ADR-0021, #60): the people who sign in to the web app, some of them Admins. The
-// `users` table replaces the Owner Account's `owner_account` (ADR-0016); passkeys and Web
+// `users` table replaced the Owner Account's `owner_account` (ADR-0016); passkeys and Web
 // Sessions belong to a User; and every table of personal data carries the `user_id` of the
 // User it belongs to.
 //
-// This module holds the schema and the upgrade from an Owner Account. The sign-in itself is
-// ownerAccount.ts and passkeys.ts, which call migrateToUsers() on the database they are given,
+// This module holds the schema and the upgrade from before Users. The sign-in itself is
+// userStore.ts and passkeys.ts, which call migrateToUsers() on the database they are given,
 // as db.ts does at start-up, so whichever runs first upgrades it and the rest find it done.
 //
-// Stage 1 of 3: `user_id` is filled with the first Admin by default (USER_ID_COLUMN), so code
-// that doesn't name a User yet writes rows that are the first Admin's. Stage 2 scopes every
-// query by it, and stage 3 drops the default.
+// `user_id` is required, with no default (#66): every row of personal data is written naming its
+// User. A table from before that gains it with the first Admin's id on every existing row
+// (addUserIdColumn) and is then rebuilt without the default (requireUserId).
 import type Database from "better-sqlite3";
 
 export type UserRole = "admin" | "user";
@@ -23,23 +23,68 @@ export interface User {
 
 /**
  * The first Admin's id: the upgraded Owner Account, or the first User made at /setup, which is
- * always given this id. Every owned table's `user_id` defaults to it, and a call with `API_KEY`
- * and no Web Session acts as it (auth.ts).
+ * always given this id. A call with `API_KEY` and no Web Session acts as it (auth.ts).
  */
 export const FIRST_ADMIN_ID = 1;
 
 /**
- * The `user_id` column of a table of personal data (ADR-0021). Not a foreign key yet: rows are
- * written before the first User exists (the "Main" Portfolio db.ts makes on a fresh database),
- * and ADD COLUMN can't add a REFERENCES column with a default while foreign keys are on.
+ * The `user_id` column of a table of personal data (ADR-0021): required, with no default (#66).
+ * Not a foreign key: a call with `API_KEY` alone acts as the first Admin, and so writes rows that
+ * are theirs, before /setup has made them (and db.ts makes the "Main" Portfolio for them on a
+ * fresh database).
  */
-export const USER_ID_COLUMN_DDL = `user_id INTEGER NOT NULL DEFAULT ${FIRST_ADMIN_ID}`;
+export const USER_ID_COLUMN_DDL = "user_id INTEGER NOT NULL";
+
+/** How addUserIdColumn adds the column to a table from before Users: ADD COLUMN can't add a NOT
+ * NULL column without a default, so it has one until requireUserId drops it. */
+const ADDED_USER_ID_COLUMN_DDL = `user_id INTEGER NOT NULL DEFAULT ${FIRST_ADMIN_ID}`;
 
 /** Adds `user_id` to a table of personal data that lacks it; every existing row becomes the
- * first Admin's. A no-op once it is there. */
+ * first Admin's. A no-op once it is there. requireUserId then drops the default it is added with. */
 export function addUserIdColumn(db: Database.Database, table: string): void {
-  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (!columns.some((c) => c.name === "user_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN ${USER_ID_COLUMN_DDL}`);
+  if (!columnsOf(db, table).has("user_id")) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ADDED_USER_ID_COLUMN_DDL}`);
+}
+
+/**
+ * Drops the default from a table's `user_id` (#66), which addUserIdColumn added it with (and
+ * which a table made between #60 and #66 was created with), so a row written without naming its
+ * User is refused. SQLite can't change a column's default in place, so the table is rebuilt the
+ * way db.ts rebuilds one: foreign keys off, a copy under a temporary name made from the table's
+ * own CREATE TABLE with only the default taken out, every row copied with its id, the old table
+ * dropped and the copy renamed, its indexes and triggers made again, all in one transaction, then
+ * the foreign keys checked and switched back on. A no-op on a table without the default.
+ */
+export function requireUserId(db: Database.Database, table: string): void {
+  const sql = tableSql(db, table);
+  if (!sql?.includes(ADDED_USER_ID_COLUMN_DDL)) return;
+  const temporary = `${table}_user_id_required`;
+  const createTemporary = sql
+    .replace(/^CREATE TABLE\s+(?:"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\]|\S+?)\s*\(/i, `CREATE TABLE ${temporary} (`)
+    .replace(ADDED_USER_ID_COLUMN_DDL, USER_ID_COLUMN_DDL);
+  if (!createTemporary.startsWith(`CREATE TABLE ${temporary} (`)) throw new Error(`can't read ${table}'s CREATE TABLE`);
+  // Its indexes and triggers go with the old table, so they are made again on the new one.
+  const companions = (
+    db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index','trigger') AND sql IS NOT NULL").all(table) as Array<{
+      sql: string;
+    }>
+  ).map((row) => row.sql);
+  const columns = [...columnsOf(db, table)].map((c) => `"${c}"`).join(", ");
+
+  const foreignKeys = db.pragma("foreign_keys", { simple: true }) as number;
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(createTemporary);
+      db.exec(`INSERT INTO ${temporary} (${columns}) SELECT ${columns} FROM ${table}`);
+      db.exec(`DROP TABLE ${table}`);
+      db.exec(`ALTER TABLE ${temporary} RENAME TO ${table}`);
+      for (const companion of companions) db.exec(companion);
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length > 0) throw new Error(`requiring ${table}.user_id broke ${broken.length} foreign key(s)`);
+    })();
+  } finally {
+    if (foreignKeys) db.pragma("foreign_keys = ON");
+  }
 }
 
 // Usernames are unique compared case-insensitively (ADR-0021). `disabled` is for an Admin
@@ -83,6 +128,9 @@ const tableExists = (db: Database.Database, name: string) =>
 
 const columnsOf = (db: Database.Database, table: string) =>
   new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+
+const tableSql = (db: Database.Database, table: string) =>
+  (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string } | undefined)?.sql;
 
 /**
  * Makes the Users tables, upgrading a database from before them (ADR-0021): the Owner Account

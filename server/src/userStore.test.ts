@@ -1,21 +1,21 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { OwnerAccountExistsError, openOwnerAccountStore, type OwnerAccountStore } from "./ownerAccount.js";
+import { FirstUserExistsError, openUserStore, type UserStore } from "./userStore.js";
 
-// The Owner Account (#17), now the Users (ADR-0021, #60): the username and password that sign in
+// The Users (ADR-0021, #60), who replaced the Owner Account (#17): the username and password that sign in
 // to the web app, and the Web Sessions a sign-in opens, each a User's. Low scrypt cost keeps
 // these tests fast; the format and the checks are the same at the real cost.
 
 let sqlite: Database.Database;
 let now: number;
-let store: OwnerAccountStore;
+let store: UserStore;
 
 const AARON = { id: 1, username: "aaron", role: "admin" };
 
 beforeEach(() => {
   sqlite = new Database(":memory:");
   now = Date.parse("2026-12-08T12:00:00Z");
-  store = openOwnerAccountStore(sqlite, { now: () => now, scryptCost: 1024, sessionTtlMs: 60_000 });
+  store = openUserStore(sqlite, { now: () => now, scryptCost: 1024, sessionTtlMs: 60_000 });
 });
 
 afterEach(() => sqlite.close());
@@ -27,7 +27,7 @@ function addUser(id: number, username: string) {
     .run(id, username);
 }
 
-describe("Owner Account", () => {
+describe("the UserStore", () => {
   it("doesn't exist on a fresh database", () => {
     expect(store.exists()).toBe(false);
     expect(store.firstAdmin()).toBeUndefined();
@@ -36,7 +36,7 @@ describe("Owner Account", () => {
   it("is created once, and a second account is refused", async () => {
     await store.create("aaron", "correct horse battery");
     expect(store.exists()).toBe(true);
-    await expect(store.create("mallory", "another password")).rejects.toBeInstanceOf(OwnerAccountExistsError);
+    await expect(store.create("mallory", "another password")).rejects.toBeInstanceOf(FirstUserExistsError);
     expect(await store.verify("mallory", "another password")).toBeNull();
   });
 
@@ -73,7 +73,7 @@ describe("Owner Account", () => {
 
     // A second database with the same password gets a different hash: the salt is random.
     const other = new Database(":memory:");
-    await openOwnerAccountStore(other, { scryptCost: 1024 }).create("aaron", "correct horse battery");
+    await openUserStore(other, { scryptCost: 1024 }).create("aaron", "correct horse battery");
     const otherHash = (other.prepare("SELECT password_hash FROM users").get() as { password_hash: string })
       .password_hash;
     other.close();
@@ -93,7 +93,7 @@ describe("Owner Account", () => {
     const existing = new Database(":memory:");
     existing.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY, name TEXT)");
     existing.prepare("INSERT INTO portfolios (name) VALUES ('Main')").run();
-    const upgraded = openOwnerAccountStore(existing);
+    const upgraded = openUserStore(existing);
     expect(upgraded.exists()).toBe(false);
     expect(existing.prepare("SELECT name FROM portfolios").all()).toEqual([{ name: "Main" }]);
     existing.close();

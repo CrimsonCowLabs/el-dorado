@@ -168,7 +168,7 @@ describe("Audit Log integration with other AI write paths", () => {
       instrument_type: "EQUITY",
     };
     const info = db
-      .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, 'ADD', NULL, ?)")
+      .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, transaction_id, payload) VALUES (1, ?, 'ADD', NULL, ?)")
       .run(portfolio.id, JSON.stringify(payload));
     const paId = Number(info.lastInsertRowid);
 
@@ -199,7 +199,7 @@ describe("Audit Log integration with other AI write paths", () => {
       instrument_type: "EQUITY",
     };
     const info = db
-      .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, 'ADD', NULL, ?)")
+      .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, transaction_id, payload) VALUES (1, ?, 'ADD', NULL, ?)")
       .run(portfolio.id, JSON.stringify(payload));
     const paId = Number(info.lastInsertRowid);
 

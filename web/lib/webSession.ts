@@ -1,5 +1,5 @@
-// Server-side only: the web app's half of the Owner Account (#17, ADR-0016). The API server
-// keeps the account and the Web Sessions (server/src/routes/ownerAccount.ts); this module calls
+// Server-side only: the web app's half of signing in (#17, ADR-0016, ADR-0021). The API server
+// keeps the Users and their Web Sessions (its auth API, server/src/routes/auth.ts); this module calls
 // it with the API key, and keeps a session's id in an HttpOnly cookie the browser can't read.
 // The page gate (middleware.ts), the /api proxy and the /auth routes all go through here.
 
@@ -10,15 +10,15 @@ import type { UserRole } from "./useWebSession";
 
 export const SESSION_COOKIE = "eldorado_session";
 
-/** The header that carries a Web Session's id to the API server: to the Owner Account API, and
+/** The header that carries a Web Session's id to the API server: to the auth API, and
  * from the /api proxy to every other route, where it names the User the call is for (ADR-0021). */
 export const SESSION_HEADER = "x-session-id";
 
-/** The Owner Account API's path on the API server. The /api proxy never forwards to it. */
-export const OWNER_ACCOUNT_API_PATH = "owner-account";
+/** The auth API's path on the API server. The /api proxy never forwards to it. */
+export const AUTH_API_PATH = "auth";
 
-function ownerAccountUrl(path = ""): string {
-  return `${apiUrl()}/api/${OWNER_ACCOUNT_API_PATH}${path}`;
+function authApiUrl(path = ""): string {
+  return `${apiUrl()}/api/${AUTH_API_PATH}${path}`;
 }
 
 function headers(extra: Record<string, string> = {}): Headers {
@@ -28,9 +28,9 @@ function headers(extra: Record<string, string> = {}): Headers {
   return h;
 }
 
-/** Whether the Owner Account exists. Throws when the API server can't answer. */
-export async function ownerAccountExists(): Promise<boolean> {
-  const res = await fetch(ownerAccountUrl(), { headers: headers(), cache: "no-store" });
+/** Whether any User exists, so /setup is done. Throws when the API server can't answer. */
+export async function usersExist(): Promise<boolean> {
+  const res = await fetch(authApiUrl(), { headers: headers(), cache: "no-store" });
   if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
   return ((await res.json()) as { exists: boolean }).exists;
 }
@@ -48,7 +48,7 @@ export async function currentSession(
   sessionId: string | undefined
 ): Promise<{ username: string; role: UserRole } | null> {
   if (!sessionId) return null;
-  const res = await fetch(ownerAccountUrl("/sessions/current"), {
+  const res = await fetch(authApiUrl("/sessions/current"), {
     headers: headers({ [SESSION_HEADER]: sessionId }),
     cache: "no-store",
   });
@@ -77,12 +77,12 @@ async function sessionResult(res: Response): Promise<SessionResult> {
 }
 
 async function postCredentials(path: string, username: unknown, password: unknown): Promise<SessionResult> {
-  const answer = await callOwnerAccount("POST", path, { body: { username, password } });
+  const answer = await callAuthApi("POST", path, { body: { username, password } });
   return answer instanceof Response ? sessionResult(answer) : answer;
 }
 
-/** Creates the Owner Account (the Setup Wizard's first step) and opens a Web Session. */
-export function createOwnerAccount(username: unknown, password: unknown): Promise<SessionResult> {
+/** Creates the first User, an Admin (the Setup Wizard's first step), and opens a Web Session. */
+export function createFirstUser(username: unknown, password: unknown): Promise<SessionResult> {
   return postCredentials("", username, password);
 }
 
@@ -93,22 +93,22 @@ export function signIn(username: unknown, password: unknown): Promise<SessionRes
 
 /** Signs in with a passkey's answer to a sign-in challenge (#18), opening a Web Session. */
 export async function signInWithPasskey(response: unknown): Promise<SessionResult> {
-  const answer = await callOwnerAccount("POST", "/sessions/passkey", { body: { response } });
+  const answer = await callAuthApi("POST", "/sessions/passkey", { body: { response } });
   return answer instanceof Response ? sessionResult(answer) : answer;
 }
 
 /**
- * Calls one of the Owner Account API's paths that answer with no session to set (the passkey
+ * Calls one of the auth API's paths that answer with no session to set (the passkey
  * paths of #18, the Settings paths of #19) and relays its answer as is: the WebAuthn options,
  * the status, the list, or the refusal with its Retry-After. `sessionId` goes along as
  * X-Session-Id for the paths that need a signed-in owner.
  */
-export async function relayOwnerAccountCall(
+export async function relayAuthCall(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, sessionId }: { body?: unknown; sessionId?: string } = {}
 ): Promise<NextResponse> {
-  const answer = await callOwnerAccount(method, path, { body, sessionId });
+  const answer = await callAuthApi(method, path, { body, sessionId });
   if (!(answer instanceof Response)) return NextResponse.json({ error: answer.error }, { status: answer.status });
   const headers: Record<string, string> = { "cache-control": "no-store" };
   const retryAfter = answer.headers.get("retry-after");
@@ -118,12 +118,12 @@ export async function relayOwnerAccountCall(
   return NextResponse.json(json, { status: answer.status, headers });
 }
 
-/** The Owner Account API's path for one passkey (#19); its id escaped, so it stays one segment. */
+/** The auth API's path for one passkey (#19); its id escaped, so it stays one segment. */
 export function passkeyPath(id: string): string {
   return `/passkeys/${encodeURIComponent(id)}`;
 }
 
-async function callOwnerAccount(
+async function callAuthApi(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
   { body, sessionId }: { body?: unknown; sessionId?: string }
@@ -132,7 +132,7 @@ async function callOwnerAccount(
   if (body !== undefined) extra["content-type"] = "application/json";
   if (sessionId) extra[SESSION_HEADER] = sessionId;
   try {
-    return await fetch(ownerAccountUrl(path), {
+    return await fetch(authApiUrl(path), {
       method,
       headers: headers(extra),
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -145,7 +145,7 @@ async function callOwnerAccount(
 
 /** Ends the Web Session, so its id no longer works anywhere. */
 export async function endSession(sessionId: string): Promise<void> {
-  await fetch(ownerAccountUrl("/sessions/current"), {
+  await fetch(authApiUrl("/sessions/current"), {
     method: "DELETE",
     headers: headers({ [SESSION_HEADER]: sessionId }),
     cache: "no-store",
@@ -190,7 +190,7 @@ export function respondWithSession(result: SessionResult, request: NextRequest, 
 /**
  * A 403 for a POST to an /auth route that a page on another site (or a sibling subdomain) sent,
  * else null. SameSite=Lax keeps the cookie off such a request, but without this another site
- * could still sign the owner out, or create the Owner Account on a fresh install, or sign the
+ * could still sign the owner out, or create the first User on a fresh install, or sign the
  * browser in to an account of its own choosing. Browsers send Sec-Fetch-Site on every request;
  * a client without it (curl, a script) is let through, as it could send anything anyway.
  */

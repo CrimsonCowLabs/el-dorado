@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getApiKey } from "@/lib/api-key";
 import { apiUrl } from "@/lib/env";
-import { isSignedIn, OWNER_ACCOUNT_API_PATH, SESSION_COOKIE, SESSION_HEADER } from "@/lib/webSession";
+import { isSignedIn, AUTH_API_PATH, SESSION_COOKIE, SESSION_HEADER } from "@/lib/webSession";
 
 // A route handler (rather than next.config.ts rewrites) because rewrites
 // can't attach a header to the proxied request — and the shared API key
@@ -20,12 +20,12 @@ function decodeSegment(segment: string): string {
 }
 
 async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
-  // The Owner Account API is the web app's own business (lib/webSession.ts, the /auth routes);
+  // The auth API is the web app's own business (lib/webSession.ts, the /auth routes);
   // a browser never reaches it through here, signed in or not.
   // Express matches paths case-insensitively, and a segment may hold an encoded "/", so the
   // check is on the whole path, decoded and lower-cased.
   const target = path.map(decodeSegment).join("/").toLowerCase();
-  if (target === OWNER_ACCOUNT_API_PATH || target.startsWith(`${OWNER_ACCOUNT_API_PATH}/`)) {
+  if (target === AUTH_API_PATH || target.startsWith(`${AUTH_API_PATH}/`)) {
     return NextResponse.json({ error: "Not found." }, { status: 404 });
   }
 

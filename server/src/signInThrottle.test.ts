@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createSignInThrottle } from "./signInThrottle.js";
 
-// Failed password sign-ins are limited for the one Owner Account (#17), whoever tries.
+// Failed password sign-ins are limited (#17), whoever tries.
 
 function throttleAt(start = 0) {
   let now = start;

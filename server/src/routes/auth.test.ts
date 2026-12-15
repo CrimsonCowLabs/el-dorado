@@ -5,12 +5,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { openOwnerAccountStore, type OwnerAccountStore } from "../ownerAccount.js";
+import { openUserStore, type UserStore } from "../userStore.js";
 import { openPasskeys, relyingPartyFor, type Passkeys } from "../passkeys.js";
 import { createSoftAuthenticator, type SoftAuthenticator } from "../passkeys.testSupport.js";
 import { createSignInThrottle } from "../signInThrottle.js";
 
-// The Owner Account HTTP API (#17), over real HTTP with the real requireApiKey. Only the web
+// The auth API (#17, ADR-0021), over real HTTP with the real requireApiKey. Only the web
 // app calls it: it holds the API key, keeps the session id in a cookie, and gates every page
 // and proxied /api call on it. auth.ts resolves the API key at import time (and db.ts opens
 // DATA_DIR), so both are set before the routes are dynamically imported.
@@ -18,18 +18,18 @@ import { createSignInThrottle } from "../signInThrottle.js";
 const API_KEY = "test-api-key";
 const ORIGINAL_ENV = { ...process.env };
 let tmpDir: string;
-let mountOwnerAccountRoutes: (typeof import("./ownerAccount.js"))["mountOwnerAccountRoutes"];
+let mountAuthRoutes: (typeof import("./auth.js"))["mountAuthRoutes"];
 let sqlite: Database.Database;
-let store: OwnerAccountStore;
+let store: UserStore;
 let passkeys: Passkeys;
 let app: express.Express;
 const RELYING_PARTY = { id: "eldorado.tail1234.ts.net", origin: "https://eldorado.tail1234.ts.net" };
 
 beforeAll(async () => {
-  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-owner-account-test-"));
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-auth-api-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
-  ({ mountOwnerAccountRoutes } = await import("./ownerAccount.js"));
+  ({ mountAuthRoutes } = await import("./auth.js"));
 });
 
 afterAll(() => {
@@ -39,11 +39,11 @@ afterAll(() => {
 
 beforeEach(() => {
   sqlite = new Database(":memory:");
-  store = openOwnerAccountStore(sqlite, { scryptCost: 1024 });
+  store = openUserStore(sqlite, { scryptCost: 1024 });
   passkeys = openPasskeys(sqlite, { relyingParty: relyingPartyFor(RELYING_PARTY.origin) });
   app = express();
   app.use(express.json());
-  mountOwnerAccountRoutes(app, { store, throttle: createSignInThrottle({ maxFailures: 3 }), passkeys });
+  mountAuthRoutes(app, { store, throttle: createSignInThrottle({ maxFailures: 3 }), passkeys });
 });
 
 afterEach(() => sqlite.close());
@@ -73,16 +73,16 @@ async function call(
 }
 
 const createAccount = (username = "aaron", password = "correct horse battery") =>
-  call("POST", "/api/owner-account", { body: { username, password } });
+  call("POST", "/api/auth", { body: { username, password } });
 const signIn = (username: string, password: string) =>
-  call("POST", "/api/owner-account/sessions", { body: { username, password } });
+  call("POST", "/api/auth/sessions", { body: { username, password } });
 const checkSession = (id: string) =>
-  call("GET", "/api/owner-account/sessions/current", { headers: { "x-session-id": id } });
+  call("GET", "/api/auth/sessions/current", { headers: { "x-session-id": id } });
 
-describe("who can call the Owner Account API", () => {
+describe("who can call the auth API", () => {
   it("answers 401 without the API key, and creates nothing", async () => {
-    expect((await call("GET", "/api/owner-account", { apiKey: false })).status).toBe(401);
-    const res = await call("POST", "/api/owner-account", {
+    expect((await call("GET", "/api/auth", { apiKey: false })).status).toBe(401);
+    const res = await call("POST", "/api/auth", {
       apiKey: false,
       body: { username: "aaron", password: "correct horse battery" },
     });
@@ -91,9 +91,9 @@ describe("who can call the Owner Account API", () => {
   });
 });
 
-describe("creating the Owner Account", () => {
+describe("creating the first User", () => {
   it("reports no account on a fresh install", async () => {
-    expect((await call("GET", "/api/owner-account")).body).toEqual({ exists: false });
+    expect((await call("GET", "/api/auth")).body).toEqual({ exists: false });
   });
 
   it("creates the account and opens a Web Session for it", async () => {
@@ -101,7 +101,7 @@ describe("creating the Owner Account", () => {
     expect(res.status).toBe(201);
     expect(res.body.session.id).toEqual(expect.any(String));
     expect((await checkSession(res.body.session.id)).status).toBe(200);
-    expect((await call("GET", "/api/owner-account")).body).toEqual({ exists: true });
+    expect((await call("GET", "/api/auth")).body).toEqual({ exists: true });
   });
 
   it("refuses a second account", async () => {
@@ -121,7 +121,7 @@ describe("creating the Owner Account", () => {
     const created = await createAccount();
     const responses = [
       created,
-      await call("GET", "/api/owner-account"),
+      await call("GET", "/api/auth"),
       await signIn("aaron", "correct horse battery"),
       await checkSession(created.body.session.id),
     ];
@@ -174,7 +174,7 @@ describe("signing in", () => {
 
 describe("Web Sessions", () => {
   it("refuses a missing or unknown session id", async () => {
-    expect((await call("GET", "/api/owner-account/sessions/current")).status).toBe(401);
+    expect((await call("GET", "/api/auth/sessions/current")).status).toBe(401);
     expect((await checkSession("nope")).status).toBe(401);
   });
 
@@ -187,7 +187,7 @@ describe("Web Sessions", () => {
 
   it("signing out ends the session, so its id no longer works", async () => {
     const { session } = (await createAccount()).body;
-    const res = await call("DELETE", "/api/owner-account/sessions/current", { headers: { "x-session-id": session.id } });
+    const res = await call("DELETE", "/api/auth/sessions/current", { headers: { "x-session-id": session.id } });
     expect(res.status).toBe(204);
     expect((await checkSession(session.id)).status).toBe(401);
   });
@@ -203,13 +203,13 @@ describe("passkeys (#18)", () => {
 
   const signedIn = (id = sessionId) => ({ "x-session-id": id });
   const registrationOptions = (headers: Record<string, string> = signedIn()) =>
-    call("POST", "/api/owner-account/passkeys/options", { body: {}, headers });
-  const signInOptions = () => call("POST", "/api/owner-account/sessions/passkey/options", { body: {} });
+    call("POST", "/api/auth/passkeys/options", { body: {}, headers });
+  const signInOptions = () => call("POST", "/api/auth/sessions/passkey/options", { body: {} });
 
   async function registerPasskey(authenticator = createSoftAuthenticator()) {
     const options = await registrationOptions();
     expect(options.status).toBe(200);
-    const res = await call("POST", "/api/owner-account/passkeys", {
+    const res = await call("POST", "/api/auth/passkeys", {
       body: { response: authenticator.register({ challenge: options.body.challenge, origin, rpId }) },
       headers: signedIn(),
     });
@@ -220,15 +220,15 @@ describe("passkeys (#18)", () => {
   async function passkeySignIn(authenticator: SoftAuthenticator, signedOrigin = origin) {
     const options = await signInOptions();
     expect(options.status).toBe(200);
-    return call("POST", "/api/owner-account/sessions/passkey", {
+    return call("POST", "/api/auth/sessions/passkey", {
       body: { response: authenticator.signIn({ challenge: options.body.challenge, origin: signedOrigin, rpId }) },
     });
   }
 
   it("reports whether passkeys can work at the web origin, and whether one is registered", async () => {
-    expect((await call("GET", "/api/owner-account/passkeys")).body).toEqual({ available: true, origin, registered: false });
+    expect((await call("GET", "/api/auth/passkeys")).body).toEqual({ available: true, origin, registered: false });
     await registerPasskey();
-    expect((await call("GET", "/api/owner-account/passkeys")).body).toEqual({ available: true, origin, registered: true });
+    expect((await call("GET", "/api/auth/passkeys")).body).toEqual({ available: true, origin, registered: true });
   });
 
   it("registers a passkey only for a signed-in session", async () => {
@@ -236,11 +236,11 @@ describe("passkeys (#18)", () => {
     expect((await registrationOptions(signedIn("nope"))).status).toBe(401);
     const options = await registrationOptions();
     const response = createSoftAuthenticator().register({ challenge: options.body.challenge, origin, rpId });
-    expect((await call("POST", "/api/owner-account/passkeys", { body: { response } })).status).toBe(401);
+    expect((await call("POST", "/api/auth/passkeys", { body: { response } })).status).toBe(401);
     expect(passkeys.status().registered).toBe(false);
   });
 
-  it("names the Owner Account in the registration options", async () => {
+  it("names the User in the registration options", async () => {
     const options = await registrationOptions();
     expect(options.body.user.name).toBe("aaron");
     expect(options.body.rp.id).toBe(rpId);
@@ -261,7 +261,7 @@ describe("passkeys (#18)", () => {
       origin: "https://evil.example",
       rpId,
     });
-    const res = await call("POST", "/api/owner-account/passkeys", { body: { response }, headers: signedIn() });
+    const res = await call("POST", "/api/auth/passkeys", { body: { response }, headers: signedIn() });
     expect(res.status).toBe(400);
     expect(passkeys.status().registered).toBe(false);
   });
@@ -276,8 +276,8 @@ describe("passkeys (#18)", () => {
     const authenticator = await registerPasskey();
     const options = await signInOptions();
     const response = authenticator.signIn({ challenge: options.body.challenge, origin, rpId });
-    expect((await call("POST", "/api/owner-account/sessions/passkey", { body: { response } })).status).toBe(201);
-    expect((await call("POST", "/api/owner-account/sessions/passkey", { body: { response } })).status).toBe(401);
+    expect((await call("POST", "/api/auth/sessions/passkey", { body: { response } })).status).toBe(201);
+    expect((await call("POST", "/api/auth/sessions/passkey", { body: { response } })).status).toBe(401);
   });
 
   it("isn't held back by the password sign-in limit", async () => {
@@ -288,14 +288,14 @@ describe("passkeys (#18)", () => {
   });
 
   it("lists the registered passkeys, with a name and when each was added and last used, to a signed-in session only", async () => {
-    expect((await call("GET", "/api/owner-account/passkeys/registered")).status).toBe(401);
-    expect((await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() })).body).toEqual({
+    expect((await call("GET", "/api/auth/passkeys/registered")).status).toBe(401);
+    expect((await call("GET", "/api/auth/passkeys/registered", { headers: signedIn() })).body).toEqual({
       passkeys: [],
     });
     const laptop = await registerPasskey();
     await registerPasskey();
     await passkeySignIn(laptop);
-    const { body } = await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() });
+    const { body } = await call("GET", "/api/auth/passkeys/registered", { headers: signedIn() });
     expect(body.passkeys).toEqual([
       { id: laptop.credentialId, name: "Passkey 1", addedAt: expect.any(String), lastUsedAt: expect.any(String) },
       { id: expect.any(String), name: "Passkey 2", addedAt: expect.any(String), lastUsedAt: null },
@@ -306,12 +306,12 @@ describe("passkeys (#18)", () => {
   it("answers 409 for options when the web origin can't use passkeys", async () => {
     app = express();
     app.use(express.json());
-    mountOwnerAccountRoutes(app, {
+    mountAuthRoutes(app, {
       store,
       throttle: createSignInThrottle(),
       passkeys: openPasskeys(sqlite, { relyingParty: relyingPartyFor("http://192.168.1.20:3000") }),
     });
-    const status = await call("GET", "/api/owner-account/passkeys");
+    const status = await call("GET", "/api/auth/passkeys");
     expect(status.body).toMatchObject({ available: false, registered: false });
     expect(status.body.reason).toMatch(/IP address/);
     expect((await signInOptions()).status).toBe(409);
@@ -320,19 +320,19 @@ describe("passkeys (#18)", () => {
 
   // Managing the sign-in from Settings (#19). Nested here for the passkey helpers above.
   describe("managing the sign-in (#19)", () => {
-    const passkeyPath = (id: string) => `/api/owner-account/passkeys/${encodeURIComponent(id)}`;
+    const passkeyPath = (id: string) => `/api/auth/passkeys/${encodeURIComponent(id)}`;
     const rename = (id: string, name: unknown, headers: Record<string, string> = signedIn()) =>
       call("PATCH", passkeyPath(id), { body: { name }, headers });
     const remove = (id: string, headers: Record<string, string> = signedIn()) => call("DELETE", passkeyPath(id), { headers });
     const listed = async () =>
-      (await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn() })).body.passkeys as {
+      (await call("GET", "/api/auth/passkeys/registered", { headers: signedIn() })).body.passkeys as {
         id: string;
         name: string;
       }[];
     const changePassword = (body: Record<string, unknown>, headers: Record<string, string> = signedIn()) =>
-      call("POST", "/api/owner-account/password", { body, headers });
+      call("POST", "/api/auth/password", { body, headers });
     const confirmationOptions = (headers: Record<string, string> = signedIn()) =>
-      call("POST", "/api/owner-account/password/options", { body: {}, headers });
+      call("POST", "/api/auth/password/options", { body: {}, headers });
 
     it("renames a passkey", async () => {
       const laptop = await registerPasskey();
@@ -441,8 +441,8 @@ describe("passkeys (#18)", () => {
     it("signs out every other session and keeps this one", async () => {
       const laptop = (await signIn("aaron", "correct horse battery")).body.session.id;
       const phone = (await signIn("aaron", "correct horse battery")).body.session.id;
-      expect((await call("DELETE", "/api/owner-account/sessions/others", { headers: {} })).status).toBe(401);
-      const res = await call("DELETE", "/api/owner-account/sessions/others", { headers: signedIn() });
+      expect((await call("DELETE", "/api/auth/sessions/others", { headers: {} })).status).toBe(401);
+      const res = await call("DELETE", "/api/auth/sessions/others", { headers: signedIn() });
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ ended: 2 });
       expect((await checkSession(sessionId)).status).toBe(200);
@@ -468,12 +468,12 @@ describe("passkeys (#18)", () => {
 
       it("manages only their own passkeys and sessions", async () => {
         const aarons = await registerPasskey();
-        expect((await call("GET", "/api/owner-account/passkeys/registered", { headers: signedIn(beaSession) })).body).toEqual({
+        expect((await call("GET", "/api/auth/passkeys/registered", { headers: signedIn(beaSession) })).body).toEqual({
           passkeys: [],
         });
         expect((await rename(aarons.credentialId, "Mine now", signedIn(beaSession))).status).toBe(404);
         expect((await remove(aarons.credentialId, signedIn(beaSession))).status).toBe(404);
-        const res = await call("DELETE", "/api/owner-account/sessions/others", { headers: signedIn(beaSession) });
+        const res = await call("DELETE", "/api/auth/sessions/others", { headers: signedIn(beaSession) });
         expect(res.body).toEqual({ ended: 0 });
         expect((await checkSession(sessionId)).status).toBe(200);
       });

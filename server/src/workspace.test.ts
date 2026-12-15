@@ -60,14 +60,11 @@ describe("the Workspace's identity", () => {
     expect(openWorkspaceStore(sqlite).get(1).identity).toBe(identity);
   });
 
-  it("lets a server rolled back to before #47 still save, and gives its row one on the next start", () => {
+  it("is given to a row saved without one on the next start", () => {
     openWorkspaceStore(sqlite);
-    // The upsert from before #47, which names no identity.
+    // A save that names no identity, as the upsert from before #47 did.
     sqlite
-      .prepare(
-        `INSERT INTO workspace (id, data, version, updated_at) VALUES (1, ?, 1, ?)
-         ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
-      )
+      .prepare("INSERT INTO workspace (id, user_id, data, version, updated_at) VALUES (1, 1, ?, 1, ?)")
       .run(JSON.stringify(workspace), "2026-12-14T12:00:00.000Z");
     expect(openWorkspaceStore(sqlite).get(1)).toMatchObject({ workspace, version: 1, identity: expect.any(String) });
   });
@@ -149,18 +146,39 @@ describe("each User's Workspace", () => {
     }
   });
 
-  it("lets a server rolled back to before #63 still read and save the first Admin's", () => {
+  it("refuses a save that names no User (#66), as a server from before #63 made", () => {
     store.put(1, workspace);
-    store.put(2, theirs);
-    // The read and the upsert of #60's server, which knew one Workspace, at id 1.
-    expect(sqlite.prepare("SELECT data, version FROM workspace WHERE id = 1").get()).toEqual({ data: JSON.stringify(workspace), version: 1 });
-    sqlite
-      .prepare(
-        `INSERT INTO workspace (id, data, version, updated_at, identity) VALUES (1, ?, 1, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
-      )
-      .run(JSON.stringify(theirs), "2026-12-14T13:00:00.000Z", "unused");
-    expect(store.get(1)).toMatchObject({ workspace: theirs, version: 2 });
-    expect(store.get(2)).toMatchObject({ workspace: theirs, version: 1 });
+    // #60's server knew one Workspace, at id 1, and its upsert left user_id to the default, which
+    // is gone: user_id is required.
+    expect(() =>
+      sqlite
+        .prepare(
+          `INSERT INTO workspace (id, data, version, updated_at, identity) VALUES (1, ?, 1, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
+        )
+        .run(JSON.stringify(theirs), "2026-12-14T13:00:00.000Z", "unused")
+    ).toThrow(/NOT NULL constraint failed: workspace.user_id/);
+    expect(store.get(1)).toMatchObject({ workspace, version: 1 });
+  });
+
+  it("drops the default from user_id on a table from #63 to #66, keeping every row (#66)", () => {
+    const old = new Database(":memory:");
+    try {
+      old.exec(
+        `CREATE TABLE workspace (id INTEGER PRIMARY KEY, data TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL,
+         identity TEXT, user_id INTEGER NOT NULL DEFAULT 1 CHECK (user_id = id))`
+      );
+      old.prepare("INSERT INTO workspace VALUES (2, ?, 4, '2026-12-01T00:00:00.000Z', 'theirs', 2)").run(JSON.stringify(theirs));
+      const upgraded = openWorkspaceStore(old);
+      expect(upgraded.get(2)).toEqual({ workspace: theirs, version: 4, updatedAt: "2026-12-01T00:00:00.000Z", identity: "theirs" });
+      expect(() => old.prepare("INSERT INTO workspace (id, data, version, updated_at) VALUES (1, '{}', 1, 'now')").run()).toThrow(
+        /NOT NULL constraint failed: workspace.user_id/
+      );
+      expect(() =>
+        old.prepare("INSERT INTO workspace (id, user_id, data, version, updated_at) VALUES (1, 2, '{}', 1, 'now')").run()
+      ).toThrow(/CHECK/);
+    } finally {
+      old.close();
+    }
   });
 });

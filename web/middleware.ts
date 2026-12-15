@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { pageGate } from "@/lib/pageGate";
-import { ownerAccountExists, isSignedIn, SESSION_COOKIE } from "@/lib/webSession";
+import { usersExist, isSignedIn, SESSION_COOKIE } from "@/lib/webSession";
 
-// The page gate (#17, ADR-0016): every page needs a live Web Session. Before the Owner Account
+// The page gate (#17, ADR-0016): every page needs a live Web Session. Before the first User
 // exists only the Setup Wizard's /setup is served; while signed out only /sign-in. It fails
 // closed: when the API server can't answer, no page is served.
 //
@@ -15,7 +15,7 @@ export async function middleware(request: NextRequest) {
     const gate = pageGate({
       pathname: request.nextUrl.pathname,
       // A live session means the account exists; only ask when signed out.
-      ownerAccountExists: signedIn || (await ownerAccountExists()),
+      usersExist: signedIn || (await usersExist()),
       signedIn,
     });
     return gate ? NextResponse.redirect(new URL(gate.redirect, request.url)) : NextResponse.next();

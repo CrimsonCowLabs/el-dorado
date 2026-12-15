@@ -1,4 +1,4 @@
-// Where a page request goes (#17, ADR-0016), decided from whether the Owner Account exists and
+// Where a page request goes (#17, ADR-0016), decided from whether any User exists and
 // whether the request has a live Web Session. middleware.ts applies it to every page; /api calls
 // are gated by the proxy itself (app/api/[...path]/route.ts), which answers 401 instead.
 
@@ -8,14 +8,14 @@ export const SETUP_PATH = "/setup";
 
 export function pageGate({
   pathname,
-  ownerAccountExists,
+  usersExist,
   signedIn,
 }: {
   pathname: string;
-  ownerAccountExists: boolean;
+  usersExist: boolean;
   signedIn: boolean;
 }): { redirect: string } | null {
-  if (!ownerAccountExists) return pathname === SETUP_PATH ? null : { redirect: SETUP_PATH };
+  if (!usersExist) return pathname === SETUP_PATH ? null : { redirect: SETUP_PATH };
   if (signedIn) return pathname === SIGN_IN_PATH || pathname === SETUP_PATH ? { redirect: "/" } : null;
   if (pathname === SIGN_IN_PATH) return null;
   if (pathname === "/" || pathname === SETUP_PATH) return { redirect: SIGN_IN_PATH };

@@ -14,7 +14,7 @@
 // version and identity.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { addUserIdColumn, USER_ID_COLUMN_DDL } from "./users.js";
+import { addUserIdColumn, requireUserId, USER_ID_COLUMN_DDL } from "./users.js";
 
 // One row per User. Its key, `id`, is the User's id, and `user_id` says so again, as on every
 // table of personal data: a server rolled back to before #63 still reads and saves the row whose
@@ -87,7 +87,8 @@ function workspaceOf(value: Workspace): Workspace {
 /**
  * Brings an older `workspace` table up to one row per User. Before #47 it had no identity
  * column, and before #63 its one row was fixed at id 1 (and, from #60, the first Admin's); that
- * table is rebuilt with its row kept as the first Admin's. A no-op on a fresh or upgraded one.
+ * table is rebuilt with its row kept as the first Admin's. Since #66 its user_id has no default.
+ * A no-op on a fresh or upgraded one.
  */
 function upgradeWorkspaceTable(db: Database.Database): void {
   db.exec(workspaceTableSql("workspace"));
@@ -95,17 +96,20 @@ function upgradeWorkspaceTable(db: Database.Database): void {
   if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
   addUserIdColumn(db, "workspace");
   const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace'").get() as { sql: string };
-  if (!sql.includes("CHECK (id = 1)")) return;
-  db.transaction(() => {
-    db.exec("DROP TABLE IF EXISTS workspace_before_users");
-    db.exec("ALTER TABLE workspace RENAME TO workspace_before_users");
-    db.exec(workspaceTableSql("workspace"));
-    db.exec(
-      `INSERT INTO workspace (id, data, version, updated_at, identity, user_id)
-       SELECT user_id, data, version, updated_at, identity, user_id FROM workspace_before_users`
-    );
-    db.exec("DROP TABLE workspace_before_users");
-  })();
+  if (sql.includes("CHECK (id = 1)")) {
+    db.transaction(() => {
+      db.exec("DROP TABLE IF EXISTS workspace_before_users");
+      db.exec("ALTER TABLE workspace RENAME TO workspace_before_users");
+      db.exec(workspaceTableSql("workspace"));
+      db.exec(
+        `INSERT INTO workspace (id, data, version, updated_at, identity, user_id)
+         SELECT user_id, data, version, updated_at, identity, user_id FROM workspace_before_users`
+      );
+      db.exec("DROP TABLE workspace_before_users");
+    })();
+  }
+  // A table from #63 on, but before #66, has user_id with a default, which is dropped.
+  requireUserId(db, "workspace");
 }
 
 export function openWorkspaceStore(

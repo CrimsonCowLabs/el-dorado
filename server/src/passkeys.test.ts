@@ -76,7 +76,7 @@ describe("passkeys", () => {
     addUser(AARON);
   });
 
-  /** A User, put straight in the table, as the Owner Account store would make one. */
+  /** A User, put straight in the table, as the UserStore would make one. */
   function addUser({ id, username }: { id: number; username: string }) {
     sqlite
       .prepare("INSERT INTO users (id, username, password_hash, created_at, password_changed_at) VALUES (?, ?, 'x', 'now', 'now')")

@@ -1,58 +1,60 @@
-// The Owner Account HTTP API (#17, ADR-0016), behind the X-Api-Key check like every other
+// The auth API (#17, ADR-0016, ADR-0021): how a User signs in, and manages their password,
+// passkeys and Web Sessions. Behind the X-Api-Key check like every other
 // non-public route. Its caller is the web app's server side, which keeps the session id in an
 // HttpOnly cookie and gates every page and proxied /api call on it; the web proxy never
 // forwards a browser's call here.
 //
-//   GET    /api/owner-account                   -> { exists }
-//   POST   /api/owner-account                   { username, password } -> 201 { session } | 409 | 400
-//   POST   /api/owner-account/sessions          { username, password } -> 201 { session } | 401 | 429
-//   GET    /api/owner-account/sessions/current  (X-Session-Id) -> { expiresAt, username, role } | 401
-//   DELETE /api/owner-account/sessions/current  (X-Session-Id) -> 204
+//   GET    /api/auth                   -> { exists }
+//   POST   /api/auth                   { username, password } -> 201 { session } | 409 | 400
+//   POST   /api/auth/sessions          { username, password } -> 201 { session } | 401 | 429
+//   GET    /api/auth/sessions/current  (X-Session-Id) -> { expiresAt, username, role } | 401
+//   DELETE /api/auth/sessions/current  (X-Session-Id) -> 204
 //
 // Passkeys (#18), whose `options` are WebAuthn's, for @simplewebauthn/browser:
-//   POST   /api/owner-account/sessions/passkey/options          -> options | 409 (no passkeys here)
-//   POST   /api/owner-account/sessions/passkey   { response }   -> 201 { session } | 401
-//   GET    /api/owner-account/passkeys                          -> { available, origin, reason?, registered }
-//   POST   /api/owner-account/passkeys/options   (X-Session-Id) -> options | 401 | 409
-//   POST   /api/owner-account/passkeys           (X-Session-Id) { response } -> 201 | 400 | 401
+//   POST   /api/auth/sessions/passkey/options          -> options | 409 (no passkeys here)
+//   POST   /api/auth/sessions/passkey   { response }   -> 201 { session } | 401
+//   GET    /api/auth/passkeys                          -> { available, origin, reason?, registered }
+//   POST   /api/auth/passkeys/options   (X-Session-Id) -> options | 401 | 409
+//   POST   /api/auth/passkeys           (X-Session-Id) { response } -> 201 | 400 | 401
 //
 // Managing the sign-in from Settings (#19), all for a signed-in session (X-Session-Id):
-//   GET    /api/owner-account/passkeys/registered  -> { passkeys: [{ id, name, addedAt, lastUsedAt }] }
-//   PATCH  /api/owner-account/passkeys/:id  { name } -> 204 | 400 | 404
-//   DELETE /api/owner-account/passkeys/:id          -> 204 | 404
-//   POST   /api/owner-account/password/options      -> options (to confirm with a passkey) | 409
-//   POST   /api/owner-account/password  { newPassword, currentPassword | passkey } -> 204 | 400 | 403 | 429
-//   DELETE /api/owner-account/sessions/others       -> { ended }
+//   GET    /api/auth/passkeys/registered  -> { passkeys: [{ id, name, addedAt, lastUsedAt }] }
+//   PATCH  /api/auth/passkeys/:id  { name } -> 204 | 400 | 404
+//   DELETE /api/auth/passkeys/:id          -> 204 | 404
+//   POST   /api/auth/password/options      -> options (to confirm with a passkey) | 409
+//   POST   /api/auth/password  { newPassword, currentPassword | passkey } -> 204 | 400 | 403 | 429
+//   DELETE /api/auth/sessions/others       -> { ended }
 // Each also answers 401 without a live session.
 //
 // `session` is { id, expiresAt }. Nothing here ever returns the password or its hash.
 //
-// Since ADR-0021 (#60) the account is a User: a sign-in opens a session of the User it signed in
-// as, and the Settings paths manage the session's own User's passkeys, password and sessions.
-// Creating the account makes the first User, an Admin. The web proxy forwards the session to
+// A sign-in opens a session of the User it signed in as (ADR-0021, #60), and the Settings paths
+// manage the session's own User's passkeys, password and sessions. POST / makes the first User,
+// an Admin, and only while there is none. It was the Owner Account API, at /api/owner-account,
+// until #66. The web proxy forwards the session to
 // every other route as X-Session-Id, where requireApiKey (auth.ts) resolves it to its User.
 import { Router, type Express, type RequestHandler, type Response } from "express";
 import { requireApiKeyOnly } from "../auth.js";
 import {
-  OwnerAccountExistsError,
+  FirstUserExistsError,
   credentialsProblem,
   passwordProblem,
-  type OwnerAccountStore,
+  type UserStore,
   type SessionCheck,
-} from "../ownerAccount.js";
+} from "../userStore.js";
 import { PasskeysUnavailableError, passkeyNameProblem, type Passkeys } from "../passkeys.js";
 import type { SignInThrottle } from "../signInThrottle.js";
 
 /** One message for a wrong username and a wrong password, so neither is confirmed. */
 const WRONG_CREDENTIALS = "Wrong username or password.";
 
-export interface OwnerAccountDeps {
-  store: OwnerAccountStore;
+export interface AuthDeps {
+  store: UserStore;
   throttle: SignInThrottle;
   passkeys: Passkeys;
 }
 
-function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
+function authRouter({ store, throttle, passkeys }: AuthDeps) {
   const router = Router();
 
   router.get("/", (_req, res) => {
@@ -67,7 +69,7 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
       const user = await store.create(username, password);
       res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
-      if (err instanceof OwnerAccountExistsError) return res.status(409).json({ error: err.message });
+      if (err instanceof FirstUserExistsError) return res.status(409).json({ error: err.message });
       next(err);
     }
   });
@@ -237,8 +239,8 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   return router;
 }
 
-/** Mounts the Owner Account API at /api/owner-account behind the X-Api-Key check, acting for no
+/** Mounts the auth API at /api/auth behind the X-Api-Key check, acting for no
  * User: here X-Session-Id is the session being checked or used. */
-export function mountOwnerAccountRoutes(app: Express, deps: OwnerAccountDeps): void {
-  app.use("/api/owner-account", requireApiKeyOnly, ownerAccountRouter(deps));
+export function mountAuthRoutes(app: Express, deps: AuthDeps): void {
+  app.use("/api/auth", requireApiKeyOnly, authRouter(deps));
 }

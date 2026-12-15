@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { hashPassword, openOwnerAccountStore } from "./ownerAccount.js";
+import { hashPassword, openUserStore } from "./userStore.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSoftAuthenticator } from "./passkeys.testSupport.js";
 import { openWorkspaceStore } from "./workspace.js";
@@ -215,13 +215,13 @@ describe("the Users migration (#60)", () => {
   });
 
   it("keeps the password, which still signs in", async () => {
-    const store = openOwnerAccountStore(db, { scryptCost: 1024 });
+    const store = openUserStore(db, { scryptCost: 1024 });
     expect(await store.verify("aaron", "correct horse battery")).toEqual({ id: 1, username: "aaron", role: "admin" });
     expect(store.firstAdmin()).toEqual({ id: 1, username: "aaron", role: "admin" });
   });
 
   it("keeps the Web Session, now the first Admin's", () => {
-    const store = openOwnerAccountStore(db);
+    const store = openUserStore(db);
     expect(store.checkSession(SESSION_ID)).toEqual({
       expiresAt: "2999-01-01T00:00:00.000Z",
       user: { id: 1, username: "aaron", role: "admin" },
@@ -254,6 +254,9 @@ describe("the Users migration (#60)", () => {
     ]) {
       const rows = db.prepare(`SELECT user_id FROM ${table}`).all() as { user_id: number }[];
       expect(rows.every((r) => r.user_id === 1), table).toBe(true);
+      // Required, with no default (#66).
+      const column = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).find((c) => c.name === "user_id");
+      expect(column, table).toMatchObject({ notnull: 1, dflt_value: null });
     }
     expect(db.prepare("SELECT COUNT(*) AS n FROM portfolios WHERE user_id = 1").get()).toEqual({ n: 2 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = 1").get()).toEqual({ n: 1 });
@@ -276,9 +279,10 @@ describe("the Users migration (#60)", () => {
     expect(columns).not.toContain("user_id");
   });
 
-  it("fills user_id with the first Admin for a row written without one", () => {
-    db.prepare("INSERT INTO memory_entries (content) VALUES ('Written by code that names no User yet')").run();
-    expect(db.prepare("SELECT user_id FROM memory_entries ORDER BY id DESC LIMIT 1").get()).toEqual({ user_id: 1 });
+  it("refuses a row written without naming its User (#66)", () => {
+    expect(() => db.prepare("INSERT INTO memory_entries (content) VALUES ('Written by code that names no User')").run()).toThrow(
+      /NOT NULL constraint failed: memory_entries.user_id/
+    );
   });
 
   it("gives the Workspace the first Admin's user_id and keeps it as it was", () => {
@@ -300,7 +304,7 @@ describe("the Users migration (#60)", () => {
   });
 
   it("is a no-op the second time", () => {
-    openOwnerAccountStore(db);
+    openUserStore(db);
     openPasskeys(db, { relyingParty: relyingPartyFor(RP.origin) });
     expect(db.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM web_sessions").get()).toEqual({ n: 1 });

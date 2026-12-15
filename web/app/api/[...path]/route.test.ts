@@ -10,11 +10,11 @@ import { GET, POST } from "./route";
 
 const LIVE_SESSION = "live-session-id";
 
-/** A stand-in API server: the Owner Account API knows one live Web Session, and every other
+/** A stand-in API server: the auth API knows one live Web Session, and every other
  * path answers with `headers`. */
 function upstreamReturning(headers: Record<string, string>) {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-    if (String(input).includes("/api/owner-account/sessions/current")) {
+    if (String(input).includes("/api/auth/sessions/current")) {
       const live = new Headers(init?.headers).get("x-session-id") === LIVE_SESSION;
       return new Response(live ? "{}" : '{"error":"Not signed in."}', { status: live ? 200 : 401 });
     }
@@ -26,7 +26,7 @@ function upstreamReturning(headers: Record<string, string>) {
 
 /** The calls that reached the API server, other than checking the session. */
 function forwardedCalls(fetchMock: ReturnType<typeof upstreamReturning>) {
-  return fetchMock.mock.calls.filter(([input]) => !String(input).includes("/api/owner-account/"));
+  return fetchMock.mock.calls.filter(([input]) => !String(input).includes("/api/auth/"));
 }
 
 function withSession(session: string | null): Headers {
@@ -123,10 +123,10 @@ describe("API proxy gate", () => {
     expect(headers.get(SESSION_HEADER)).toBe(LIVE_SESSION);
   });
 
-  it("never forwards a browser's call to the Owner Account API, even signed in", async () => {
+  it("never forwards a browser's call to the auth API, even signed in", async () => {
     const fetchMock = upstreamReturning({});
 
-    for (const path of [["owner-account", "sessions"], ["Owner-Account", "sessions"], ["owner-account/sessions"]]) {
+    for (const path of [["auth", "sessions"], ["Auth", "sessions"], ["auth/sessions"], ["AUTH"]]) {
       const res = await call(POST, path, { method: "POST" });
       expect(res.status).toBe(404);
     }

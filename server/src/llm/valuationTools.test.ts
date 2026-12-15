@@ -31,8 +31,8 @@ beforeAll(async () => {
   tools = await import("./valuationTools.js");
   const { openDailyValuationStore } = await import("../dailyValuationStore.js");
   db.prepare("DELETE FROM portfolios").run();
-  main = Number(db.prepare("INSERT INTO portfolios (name, account_type) VALUES ('Main', 'taxable')").run().lastInsertRowid);
-  roth = Number(db.prepare("INSERT INTO portfolios (name, account_type) VALUES ('My Roth', 'roth_ira')").run().lastInsertRowid);
+  main = Number(db.prepare("INSERT INTO portfolios (user_id, name, account_type) VALUES (1, 'Main', 'taxable')").run().lastInsertRowid);
+  roth = Number(db.prepare("INSERT INTO portfolios (user_id, name, account_type) VALUES (1, 'My Roth', 'roth_ira')").run().lastInsertRowid);
   const store = openDailyValuationStore(db);
   // Main runs all of 2026; the Roth starts in December, its first two days backfilled.
   store.save(valuation(main, "2025-12-31", 900));

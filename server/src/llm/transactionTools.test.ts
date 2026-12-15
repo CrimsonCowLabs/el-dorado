@@ -74,7 +74,7 @@ describe("runProposeTransactionTool", () => {
   it("EDIT: targets an existing transaction and snapshots the proposed new fields as payload", async () => {
     const info = db
       .prepare(
-        "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'MSFT', 'BUY', 5, 300, '2026-01-02T00:00:00Z')"
+        "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'MSFT', 'BUY', 5, 300, '2026-01-02T00:00:00Z')"
       )
       .run(portfolioId);
     const txId = Number(info.lastInsertRowid);
@@ -107,7 +107,7 @@ describe("runProposeTransactionTool", () => {
   it("DELETE: snapshots the current row's fields as payload without deleting it", async () => {
     const info = db
       .prepare(
-        "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'TSLA', 'BUY', 1, 200, '2026-01-04T00:00:00Z')"
+        "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'TSLA', 'BUY', 1, 200, '2026-01-04T00:00:00Z')"
       )
       .run(portfolioId);
     const txId = Number(info.lastInsertRowid);
@@ -152,8 +152,8 @@ describe("runGetTransactionHistoryTool", () => {
   it("returns every stored field, including option_type/strike/expiration/spread_id, for an option transaction", async () => {
     const info = db
       .prepare(
-        "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id) " +
-          "VALUES (?, 'NVDA', 'BUY', 2, 12.5, '2026-02-01T00:00:00Z', 'OPTION', 'PUT', 120, '2026-06-19', 'spread-abc')"
+        "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id) " +
+          "VALUES (1, ?, 'NVDA', 'BUY', 2, 12.5, '2026-02-01T00:00:00Z', 'OPTION', 'PUT', 120, '2026-06-19', 'spread-abc')"
       )
       .run(portfolioId);
     const txId = Number(info.lastInsertRowid);
@@ -178,10 +178,10 @@ describe("runGetTransactionHistoryTool", () => {
 
   it("filters to the given symbol, case-insensitively", async () => {
     db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'ADBE', 'BUY', 3, 400, '2026-02-02T00:00:00Z')"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'ADBE', 'BUY', 3, 400, '2026-02-02T00:00:00Z')"
     ).run(portfolioId);
     db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'ADBE', 'SELL', 1, 410, '2026-02-03T00:00:00Z')"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'ADBE', 'SELL', 1, 410, '2026-02-03T00:00:00Z')"
     ).run(portfolioId);
 
     const result = await runGetTransactionHistoryTool({ symbol: "adbe" }, { userId: 1 });

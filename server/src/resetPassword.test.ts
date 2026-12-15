@@ -1,16 +1,16 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { openOwnerAccountStore, type OwnerAccountStore } from "./ownerAccount.js";
+import { openUserStore, type UserStore } from "./userStore.js";
 import { resetPassword } from "./resetPassword.js";
 
 // The recovery command (#17): run on the server when the owner is locked out of the web app.
 
 let sqlite: Database.Database;
-let store: OwnerAccountStore;
+let store: UserStore;
 
 beforeEach(() => {
   sqlite = new Database(":memory:");
-  store = openOwnerAccountStore(sqlite, { scryptCost: 1024 });
+  store = openUserStore(sqlite, { scryptCost: 1024 });
 });
 
 afterEach(() => sqlite.close());

@@ -182,7 +182,7 @@ describe("a SET_CASH Pending Action", () => {
     const id = await linked();
     expect(await runProposeCashBalanceTool({ portfolio: "Broker", cash: 5 }, { userId: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/Linked Portfolio/) });
     // One proposed before the Portfolio was linked can't be confirmed either.
-    const pa = db.prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (?, 'SET_CASH', '{\"cash\":5}')").run(id);
+    const pa = db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, ?, 'SET_CASH', '{\"cash\":5}')").run(id);
     const res = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, { cash: 5 });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/its cash is what its Broker reports/);

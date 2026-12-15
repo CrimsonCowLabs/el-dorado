@@ -15,14 +15,14 @@ import { POST as signIn } from "./sign-in/route";
 import { POST as signOut } from "./sign-out/route";
 import { POST as signOutOthers } from "./sign-out-others/route";
 
-// The web app's sign-in routes (#17): they talk to the API server's Owner Account API with the
+// The web app's sign-in routes (#17): they talk to the API server's auth API with the
 // API key, and keep the Web Session's id in an HttpOnly cookie. They are outside the gate.
 
 const EXPIRES = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
 
-/** A stand-in API server answering each Owner Account path with a fixed answer. */
+/** A stand-in API server answering each auth API path with a fixed answer. */
 function apiAnswering(answers: Record<string, Answer>) {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(String(input)).pathname;
@@ -49,7 +49,7 @@ afterEach(() => {
 describe("POST /auth/sign-in", () => {
   it("sets an HttpOnly, SameSite=Lax session cookie for the right credentials", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions": { status: 201, body: { session: { id: "new-session", expiresAt: EXPIRES } } },
+      "POST /api/auth/sessions": { status: 201, body: { session: { id: "new-session", expiresAt: EXPIRES } } },
     });
 
     const res = await signIn(post("http://localhost:3000/auth/sign-in", { username: "aaron", password: "right" }));
@@ -66,7 +66,7 @@ describe("POST /auth/sign-in", () => {
 
   it("marks the cookie Secure when served over HTTPS", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions": { status: 201, body: { session: { id: "new-session", expiresAt: EXPIRES } } },
+      "POST /api/auth/sessions": { status: 201, body: { session: { id: "new-session", expiresAt: EXPIRES } } },
     });
 
     const direct = await signIn(post("https://eldorado.example/auth/sign-in", { username: "a", password: "b" }));
@@ -80,7 +80,7 @@ describe("POST /auth/sign-in", () => {
 
   it("relays the one generic refusal and sets no cookie", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions": { status: 401, body: { error: "Wrong username or password." } },
+      "POST /api/auth/sessions": { status: 401, body: { error: "Wrong username or password." } },
     });
 
     const res = await signIn(post("http://localhost:3000/auth/sign-in", { username: "aaron", password: "wrong" }));
@@ -92,7 +92,7 @@ describe("POST /auth/sign-in", () => {
 
   it("relays the rate limit with its Retry-After", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions": {
+      "POST /api/auth/sessions": {
         status: 429,
         body: { error: "Too many failed sign-ins." },
         headers: { "retry-after": "600" },
@@ -109,7 +109,7 @@ describe("POST /auth/sign-in", () => {
 describe("POST /auth/account", () => {
   it("creates the account and signs straight in", async () => {
     const fetchMock = apiAnswering({
-      "POST /api/owner-account": { status: 201, body: { session: { id: "first-session", expiresAt: EXPIRES } } },
+      "POST /api/auth": { status: 201, body: { session: { id: "first-session", expiresAt: EXPIRES } } },
     });
 
     const res = await createAccount(
@@ -126,7 +126,7 @@ describe("POST /auth/account", () => {
 
   it("refuses a request from another site, or a body that isn't JSON, before asking the API server", async () => {
     const fetchMock = apiAnswering({
-      "POST /api/owner-account": { status: 201, body: { session: { id: "first-session", expiresAt: EXPIRES } } },
+      "POST /api/auth": { status: 201, body: { session: { id: "first-session", expiresAt: EXPIRES } } },
     });
     const crossSite = post(
       "http://localhost:3000/auth/account",
@@ -144,8 +144,8 @@ describe("POST /auth/account", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a second Owner Account", async () => {
-    apiAnswering({ "POST /api/owner-account": { status: 409, body: { error: "The account already exists." } } });
+  it("refuses to make the first User twice", async () => {
+    apiAnswering({ "POST /api/auth": { status: 409, body: { error: "The account already exists." } } });
 
     const res = await createAccount(post("http://localhost:3000/auth/account", { username: "m", password: "12345678" }));
 
@@ -156,7 +156,7 @@ describe("POST /auth/account", () => {
 
 describe("POST /auth/sign-out", () => {
   it("ends the session on the API server, clears the cookie and goes to sign-in", async () => {
-    const fetchMock = apiAnswering({ "DELETE /api/owner-account/sessions/current": { status: 204 } });
+    const fetchMock = apiAnswering({ "DELETE /api/auth/sessions/current": { status: 204 } });
     const req = new NextRequest("http://localhost:3000/auth/sign-out", {
       method: "POST",
       headers: { cookie: `${SESSION_COOKIE}=old-session` },
@@ -187,7 +187,7 @@ describe("POST /auth/sign-out", () => {
 
 describe("GET /auth/session", () => {
   it("says whether the cookie's session is live", async () => {
-    apiAnswering({ "GET /api/owner-account/sessions/current": { status: 401, body: { error: "Not signed in." } } });
+    apiAnswering({ "GET /api/auth/sessions/current": { status: 401, body: { error: "Not signed in." } } });
     const req = new NextRequest("http://localhost:3000/auth/session", {
       headers: { cookie: `${SESSION_COOKIE}=ended` },
     });
@@ -199,7 +199,7 @@ describe("GET /auth/session", () => {
 
   it("names the signed-in username and role while the session is live (#52, #64)", async () => {
     apiAnswering({
-      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "aaron", role: "admin" } },
+      "GET /api/auth/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "aaron", role: "admin" } },
     });
     const req = new NextRequest("http://localhost:3000/auth/session", {
       headers: { cookie: `${SESSION_COOKIE}=live` },
@@ -212,7 +212,7 @@ describe("GET /auth/session", () => {
 
   it("takes a session whose role isn't admin for a User's, who isn't an Admin (#64)", async () => {
     apiAnswering({
-      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "bea" } },
+      "GET /api/auth/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "bea" } },
     });
     const req = new NextRequest("http://localhost:3000/auth/session", {
       headers: { cookie: `${SESSION_COOKIE}=live` },
@@ -225,7 +225,7 @@ describe("GET /auth/session", () => {
 describe("passkeys (#18)", () => {
   it("relays whether passkeys can work here and whether one is registered", async () => {
     const status = { available: true, origin: "https://eldorado.tail1234.ts.net", registered: true };
-    apiAnswering({ "GET /api/owner-account/passkeys": { status: 200, body: status } });
+    apiAnswering({ "GET /api/auth/passkeys": { status: 200, body: status } });
 
     const res = await passkeyStatus();
 
@@ -235,7 +235,7 @@ describe("passkeys (#18)", () => {
 
   it("signs in with a passkey, setting the same session cookie as a password", async () => {
     const fetchMock = apiAnswering({
-      "POST /api/owner-account/sessions/passkey": {
+      "POST /api/auth/sessions/passkey": {
         status: 201,
         body: { session: { id: "passkey-session", expiresAt: EXPIRES } },
       },
@@ -255,7 +255,7 @@ describe("passkeys (#18)", () => {
 
   it("sets no cookie when the passkey is refused", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions/passkey": { status: 401, body: { error: "That passkey wasn't accepted." } },
+      "POST /api/auth/sessions/passkey": { status: 401, body: { error: "That passkey wasn't accepted." } },
     });
 
     const res = await passkeySignIn(post("http://localhost:3000/auth/passkey-sign-in", { response: {} }));
@@ -266,7 +266,7 @@ describe("passkeys (#18)", () => {
 
   it("relays the sign-in options", async () => {
     apiAnswering({
-      "POST /api/owner-account/sessions/passkey/options": { status: 200, body: { challenge: "abc", rpId: "localhost" } },
+      "POST /api/auth/sessions/passkey/options": { status: 200, body: { challenge: "abc", rpId: "localhost" } },
     });
 
     const res = await passkeySignInOptions(post("http://localhost:3000/auth/passkey-sign-in/options", {}));
@@ -276,8 +276,8 @@ describe("passkeys (#18)", () => {
 
   it("registers a passkey with the cookie's session", async () => {
     const fetchMock = apiAnswering({
-      "POST /api/owner-account/passkeys/options": { status: 200, body: { challenge: "abc" } },
-      "POST /api/owner-account/passkeys": { status: 201, body: { registered: true } },
+      "POST /api/auth/passkeys/options": { status: 200, body: { challenge: "abc" } },
+      "POST /api/auth/passkeys": { status: 201, body: { registered: true } },
     });
     const cookie = { cookie: `${SESSION_COOKIE}=live-session` };
 
@@ -292,7 +292,7 @@ describe("passkeys (#18)", () => {
   });
 
   it("relays the API server's refusal to register without a session", async () => {
-    apiAnswering({ "POST /api/owner-account/passkeys/options": { status: 401, body: { error: "Not signed in." } } });
+    apiAnswering({ "POST /api/auth/passkeys/options": { status: 401, body: { error: "Not signed in." } } });
 
     const res = await passkeyRegistrationOptions(post("http://localhost:3000/auth/passkeys/options", {}));
 
@@ -324,7 +324,7 @@ describe("managing the sign-in from Settings (#19)", () => {
   it("lists the registered passkeys for the cookie's session", async () => {
     const passkeys = [{ id: "c1", name: "Laptop", addedAt: EXPIRES, lastUsedAt: null }];
     const fetchMock = apiAnswering({
-      "GET /api/owner-account/passkeys/registered": { status: 200, body: { passkeys } },
+      "GET /api/auth/passkeys/registered": { status: 200, body: { passkeys } },
     });
 
     const res = await registeredPasskeys(
@@ -337,8 +337,8 @@ describe("managing the sign-in from Settings (#19)", () => {
 
   it("renames and removes a passkey by its id, which is escaped into the API path", async () => {
     const fetchMock = apiAnswering({
-      "PATCH /api/owner-account/passkeys/a%2Fb": { status: 204 },
-      "DELETE /api/owner-account/passkeys/a%2Fb": { status: 204 },
+      "PATCH /api/auth/passkeys/a%2Fb": { status: 204 },
+      "DELETE /api/auth/passkeys/a%2Fb": { status: 204 },
     });
 
     const renamed = await renamePasskey(
@@ -362,8 +362,8 @@ describe("managing the sign-in from Settings (#19)", () => {
 
   it("changes the password with the current password or a passkey answer, and nothing else from the body", async () => {
     const fetchMock = apiAnswering({
-      "POST /api/owner-account/password": { status: 204 },
-      "POST /api/owner-account/password/options": { status: 200, body: { challenge: "abc" } },
+      "POST /api/auth/password": { status: 204 },
+      "POST /api/auth/password/options": { status: 200, body: { challenge: "abc" } },
     });
 
     const options = await passwordConfirmationOptions(post("http://localhost:3000/auth/password/options", {}, cookie));
@@ -386,7 +386,7 @@ describe("managing the sign-in from Settings (#19)", () => {
 
   it("relays a refused password change and its Retry-After", async () => {
     apiAnswering({
-      "POST /api/owner-account/password": {
+      "POST /api/auth/password": {
         status: 429,
         body: { error: "Too many failed sign-ins." },
         headers: { "retry-after": "600" },
@@ -402,7 +402,7 @@ describe("managing the sign-in from Settings (#19)", () => {
   });
 
   it("signs out every other session, keeping this browser's cookie", async () => {
-    const fetchMock = apiAnswering({ "DELETE /api/owner-account/sessions/others": { status: 200, body: { ended: 2 } } });
+    const fetchMock = apiAnswering({ "DELETE /api/auth/sessions/others": { status: 200, body: { ended: 2 } } });
 
     const res = await signOutOthers(post("http://localhost:3000/auth/sign-out-others", {}, cookie));
 

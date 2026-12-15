@@ -37,8 +37,8 @@ describe("the portfolios account_type migration (#54)", () => {
   });
 
   it("makes a new Portfolio taxable unless it is given a type, and takes any Account Type", () => {
-    db.prepare("INSERT INTO portfolios (name) VALUES ('New')").run();
-    db.prepare("INSERT INTO portfolios (name, account_type) VALUES ('HSA', 'hsa')").run();
+    db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, 'New')").run();
+    db.prepare("INSERT INTO portfolios (user_id, name, account_type) VALUES (1, 'HSA', 'hsa')").run();
     expect(db.prepare("SELECT account_type FROM portfolios WHERE name = 'New'").get()).toEqual({ account_type: "taxable" });
     expect(db.prepare("SELECT account_type FROM portfolios WHERE name = 'HSA'").get()).toEqual({ account_type: "hsa" });
   });

@@ -78,7 +78,7 @@ describe("shutdown of the main database", () => {
   });
 
   it("checkpoints terminal.db on SIGTERM so the main file alone holds every row", () => {
-    const insert = db.prepare("INSERT INTO portfolios (name) VALUES (?)");
+    const insert = db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, ?)");
     for (let i = 0; i < 50; i++) insert.run(`shutdown-test-${i}`);
     const expected = countPortfolios(db);
     const walFile = join(tmpDir, "terminal.db-wal");

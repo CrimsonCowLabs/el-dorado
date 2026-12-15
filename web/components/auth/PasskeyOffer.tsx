@@ -13,7 +13,7 @@ import AuthPanel from "./AuthPanel";
 const TITLE = "SETUP · ADD A PASSKEY";
 
 /**
- * Offered right after the Setup Wizard creates the Owner Account (#18): register a passkey on
+ * Offered right after the Setup Wizard creates the first User (#18): register a passkey on
  * this device, or skip it. Where a passkey can't work it says why and goes on with the password.
  * Either way `onDone` opens the workspace, where the rest of the wizard runs.
  */

@@ -33,7 +33,7 @@ beforeEach(() => {
   auth.setSessionUserLookup((sessionId) => (sessionId === "bea-session" ? { id: 2, role: "user" } : null));
   app = express();
   app.get("/owned", auth.requireApiKey, (req, res) => res.json(auth.currentUser(req)));
-  app.get("/owner-account", auth.requireApiKeyOnly, (_req, res) => res.json({ ok: true }));
+  app.get("/auth", auth.requireApiKeyOnly, (_req, res) => res.json({ ok: true }));
 });
 
 afterEach(() => {
@@ -87,8 +87,8 @@ describe("requireApiKey", () => {
 describe("requireApiKeyOnly", () => {
   it("needs only the API key, and logs no warning", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect((await call("/owner-account")).status).toBe(401);
-    expect((await call("/owner-account", { "x-api-key": API_KEY, "x-session-id": "ended-session" })).status).toBe(200);
+    expect((await call("/auth")).status).toBe(401);
+    expect((await call("/auth", { "x-api-key": API_KEY, "x-session-id": "ended-session" })).status).toBe(200);
     expect(warn).not.toHaveBeenCalled();
   });
 });

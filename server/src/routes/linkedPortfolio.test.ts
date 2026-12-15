@@ -265,7 +265,7 @@ describe("a Linked Portfolio's Positions and balances", () => {
     const id = await link();
     // A Transaction that would make a 5-share AAPL Position under average cost.
     db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'AAPL', 'BUY', 5, 10, '2026-01-01')"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'AAPL', 'BUY', 5, 10, '2026-01-01')"
     ).run(id);
     positions = [
       { symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300 },
@@ -358,7 +358,7 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
   it("refuses deleting one of its Transactions", async () => {
     const id = await link();
     const tx = db
-      .prepare("INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'AAPL', 'BUY', 1, 1, '2026-01-01')")
+      .prepare("INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (1, ?, 'AAPL', 'BUY', 1, 1, '2026-01-01')")
       .run(id);
     const res = await call("DELETE", `/api/portfolios/${id}/transactions/${tx.lastInsertRowid}`);
     expect(res.status).toBe(409);
@@ -375,7 +375,7 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
     const id = await link();
     for (const operation of ["ADD", "EDIT", "DELETE"]) {
       const pa = db
-        .prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (?, ?, ?)")
+        .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, ?, ?, ?)")
         .run(id, operation, JSON.stringify(aTransaction));
       const res = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, aTransaction);
       expect(res.status).toBe(409);
@@ -392,7 +392,7 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
     expect(result).toMatchObject({ ok: false });
     expect((result as { error: string }).error).toMatch(/Linked Portfolio/);
     expect(db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE portfolio_id = ?").get(id)).toEqual({ n: 0 });
-    db.prepare("INSERT INTO portfolios (name) VALUES ('Main')").run();
+    db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, 'Main')").run();
   });
 });
 
@@ -436,7 +436,7 @@ describe("a Linked Portfolio whose Broker's Plugin is off (eodgooch/OpenTerminal
     positions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 10, averagePrice: 300 }];
     const id = await link();
     db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id) VALUES (?, 'MSFT', 'BUY', 10, 300, '2026-01-01', 'broker', 'F-1')"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id) VALUES (1, ?, 'MSFT', 'BUY', 10, 300, '2026-01-01', 'broker', 'F-1')"
     ).run(id);
     brokerOn = false;
     await call("GET", `/api/portfolios/${id}/positions`);
@@ -463,8 +463,8 @@ function brokerFill(
   return Number(
     db
       .prepare(
-        `INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, broker_fill_id, broker_order_id, spread_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'broker', ?, ?, ?)`
+        `INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, broker_fill_id, broker_order_id, spread_id)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'broker', ?, ?, ?)`
       )
       .run(
         portfolioId,
@@ -525,7 +525,7 @@ describe("unlinking a Linked Portfolio (eodgooch/OpenTerminal#198)", () => {
     expect((await call("DELETE", `/api/portfolios/${id}/transactions/${other}`)).status).toBe(204);
     const edit = { ...aTransaction, quantity: 2, transaction_id: fill };
     const pa = db
-      .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, 'EDIT', ?, ?)")
+      .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, transaction_id, payload) VALUES (1, ?, 'EDIT', ?, ?)")
       .run(id, fill, JSON.stringify(edit));
     const confirmed = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, edit);
     expect(confirmed.status).toBe(200);

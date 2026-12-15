@@ -418,7 +418,7 @@ describe("the safety checks, before anything reaches the Broker", () => {
   });
 
   it("takes no order for a manual Portfolio", async () => {
-    const manual = Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(`Paper manual ${Math.random()}`).lastInsertRowid);
+    const manual = Number(db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, ?)").run(`Paper manual ${Math.random()}`).lastInsertRowid);
     const result = await orders.previewOrder(registry, { portfolioId: manual, order: buyAapl(), cause: user }, opts());
     expect(result).toMatchObject({ ok: false, status: 404, reason: "not_linked" });
   });
@@ -757,7 +757,7 @@ describe("listOpenOrders", () => {
   });
 
   it("takes no order list for a manual Portfolio", async () => {
-    const manual = Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(`Paper manual ${Math.random()}`).lastInsertRowid);
+    const manual = Number(db.prepare("INSERT INTO portfolios (user_id, name) VALUES (1, ?)").run(`Paper manual ${Math.random()}`).lastInsertRowid);
     expect(await orders.listOpenOrders(registry, manual, opts())).toMatchObject({ ok: false, status: 404, reason: "not_linked" });
   });
 });

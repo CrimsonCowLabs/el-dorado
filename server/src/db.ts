@@ -6,7 +6,7 @@ import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
-import { USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers } from "./users.js";
+import { FIRST_ADMIN_ID, USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers, requireUserId } from "./users.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
 // compiled, dist/db.js sits two levels below /app instead of server/src, so
@@ -59,8 +59,8 @@ const BROKER_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: "broker_order_id", ddl: "broker_order_id TEXT" },
 ];
 
-// The User the Transaction belongs to (ADR-0021, #60): added by the loop below to a table from
-// before it, ahead of the rebuild further down, which so carries it across.
+// The User the Transaction belongs to (ADR-0021, #60): added to a table from before it by
+// addUserIdColumn, ahead of every rebuild below, which so carries it across.
 const USER_ID_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "user_id", ddl: USER_ID_COLUMN_DDL }];
 
 const TRANSACTION_COLUMNS = [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS, ...BROKER_FILL_COLUMNS, ...USER_ID_COLUMNS];
@@ -107,7 +107,8 @@ const AUDIT_LOG_COLUMNS_DDL = `
   detail TEXT NOT NULL,
   model TEXT,
   input_tokens INTEGER,
-  output_tokens INTEGER
+  output_tokens INTEGER,
+  ${USER_ID_COLUMN_DDL}
 `;
 const AUDIT_LOG_TRIGGERS_DDL = `
 CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
@@ -185,7 +186,8 @@ CREATE TABLE IF NOT EXISTS memory_entries (
   content TEXT NOT NULL,
   symbol TEXT,
   category TEXT CHECK (category IS NULL OR category IN ('preference','watchlist','research-note')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${USER_ID_COLUMN_DDL}
 );
 -- An Audit Log Entry (see CONTEXT.md): an append-only record of one unit of AI
 -- activity -- a full chat transcript, a Tool Call, a Pending Action lifecycle
@@ -243,6 +245,7 @@ CREATE TABLE IF NOT EXISTS portfolio_links (
   balances TEXT,
   synced_at TEXT,
   ${PORTFOLIO_LINK_FILL_COLUMNS.map((c) => c.ddl).join(",\n  ")},
+  ${USER_ID_COLUMN_DDL},
   -- A Broker's account ids are unique across its environments (see BrokerAccount.id).
   UNIQUE (broker_id, account_id)
 );
@@ -267,7 +270,8 @@ CREATE TABLE IF NOT EXISTS orders (
   sent_at TEXT,
   broker_order_id TEXT,
   status TEXT,
-  replaces TEXT
+  replaces TEXT,
+  ${USER_ID_COLUMN_DDL}
 );
 CREATE INDEX IF NOT EXISTS orders_broker_order_idx ON orders(portfolio_id, broker_order_id);
 -- A Pending Order (ADR-0011, eodgooch/OpenTerminal#202): an order the AI assistant proposed for a Linked Portfolio,
@@ -287,7 +291,8 @@ CREATE TABLE IF NOT EXISTS pending_orders (
   broker_order_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT,
-  resolved_at TEXT
+  resolved_at TEXT,
+  ${USER_ID_COLUMN_DDL}
 );
 -- Stored Setting values (ADR-0010): one row per Setting saved from the UI. Env vars
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
@@ -297,6 +302,28 @@ ${SETTINGS_TABLE_SQL}
 -- Position, and the end-of-day job's record of the days it ran. See dailyValuationStore.ts.
 ${DAILY_VALUATION_TABLES_SQL}
 `);
+
+// Users (ADR-0021, #60): the Owner Account becomes the first User and an Admin, with its passkeys
+// and Web Sessions (users.ts), and every table of a User's personal data gains the `user_id` of
+// the User it belongs to, every existing row the first Admin's. Daily Valuation runs, congress
+// trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
+// which adds its own. Every owned table has it in its DDL above, so a fresh DB has it; an older
+// DB's gain it here, before every rebuild below, each of which carries it across. A rebuild added
+// later must carry user_id across too.
+const OWNED_TABLES = [
+  "portfolios",
+  "transactions",
+  "pending_actions",
+  "portfolio_links",
+  "orders",
+  "pending_orders",
+  "daily_valuations",
+  "daily_valuation_positions",
+  "memory_entries",
+  "audit_log",
+];
+migrateToUsers(db);
+for (const table of OWNED_TABLES) addUserIdColumn(db, table);
 
 // Migration for a pre-eodgooch/OpenTerminal#85 audit_log table: its event_type CHECK constraint predates the
 // "fallback" event type (see audit.ts), and SQLite has no ALTER TABLE for widening a CHECK
@@ -324,8 +351,8 @@ if (auditLogSql && !auditLogSql.includes(NEWEST_AUDIT_LOG_EVENT_TYPE)) {
     db.exec(`
       ALTER TABLE audit_log RENAME TO audit_log_pre_fallback_migration;
       CREATE TABLE audit_log (${AUDIT_LOG_COLUMNS_DDL});
-      INSERT INTO audit_log (id, created_at, event_type, summary, detail, model, input_tokens, output_tokens)
-        SELECT id, created_at, event_type, summary, detail, model, input_tokens, output_tokens
+      INSERT INTO audit_log (id, created_at, event_type, summary, detail, model, input_tokens, output_tokens, user_id)
+        SELECT id, created_at, event_type, summary, detail, model, input_tokens, output_tokens, user_id
         FROM audit_log_pre_fallback_migration;
       DROP TABLE audit_log_pre_fallback_migration;
       ${AUDIT_LOG_TRIGGERS_DDL}
@@ -400,8 +427,7 @@ const pendingActionsSql = (
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
 ).sql;
 if (!pendingActionsSql.includes("'SET_CASH'")) {
-  // A table this old has no user_id yet: every row takes the first Admin's by default.
-  const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at";
+  const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at, user_id";
   db.pragma("foreign_keys = OFF");
   try {
     db.transaction(() => {
@@ -423,29 +449,6 @@ if (!pendingActionsSql.includes("'SET_CASH'")) {
 const orderColumns = new Set((db.prepare("PRAGMA table_info(orders)").all() as Array<{ name: string }>).map((c) => c.name));
 if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replaces TEXT");
 
-// Users (ADR-0021, #60): the Owner Account becomes the first User and an Admin, with its passkeys
-// and Web Sessions (users.ts), and every table of a User's personal data gains the `user_id` of
-// the User it belongs to, every existing row the first Admin's. Daily Valuation runs, congress
-// trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
-// which adds its own. portfolios, transactions, pending_actions and the Daily Valuation tables have
-// it in their DDL above, so a fresh DB has it and their rebuilds keep it; an older DB's gain it
-// here, after every rebuild above but the portfolios one below. A rebuild added later must carry
-// user_id across.
-migrateToUsers(db);
-for (const table of [
-  "portfolios",
-  "transactions",
-  "pending_actions",
-  "portfolio_links",
-  "orders",
-  "pending_orders",
-  "daily_valuations",
-  "daily_valuation_positions",
-  "memory_entries",
-  "audit_log",
-]) {
-  addUserIdColumn(db, table);
-}
 // The Markers, the Trading Switch and the Trade Grants were the Owner Account's, kept in the
 // shared `settings` table; each User now has their own in `user_settings` (#63), and the ones
 // there were are copied, once, to the first Admin.
@@ -476,7 +479,14 @@ if (!portfoliosSql.includes(PORTFOLIOS_UNIQUE_DDL)) {
   }
 }
 
+// Every owned table's user_id is required, with no default (#66): a table from before that, whose
+// user_id was added with the first Admin's id as its default (above, or by a release from #60 on),
+// is rebuilt without it. Last, so each rebuild above has already run on it.
+for (const table of OWNED_TABLES) requireUserId(db, table);
+
+// A fresh database starts with one Portfolio, the first Admin's: the first User /setup makes,
+// or whoever calls the API with API_KEY alone before then.
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();
 if (!defaultPortfolio) {
-  db.prepare("INSERT INTO portfolios (name) VALUES (?)").run("Main");
+  db.prepare("INSERT INTO portfolios (name, user_id) VALUES (?, ?)").run("Main", FIRST_ADMIN_ID);
 }

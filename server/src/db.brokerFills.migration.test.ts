@@ -83,7 +83,7 @@ describe("transactions on a terminal.db from before Broker imports (eodgooch/Ope
 
   it("takes a Transaction from a Broker, once per Broker fill per Portfolio, and still refuses an unknown source", () => {
     const insert = db.prepare(
-      "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id) VALUES (2, 'MSFT', 'BUY', 1, 1, '2026-01-02', ?, ?)"
+      "INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id) VALUES (1, 2, 'MSFT', 'BUY', 1, 1, '2026-01-02', ?, ?)"
     );
     insert.run("broker", "F-1");
     expect(() => insert.run("broker", "F-1")).toThrow(/UNIQUE/);

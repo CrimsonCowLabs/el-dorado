@@ -1,5 +1,5 @@
 // What the Setup Wizard's account step (#17) checks before it asks the API server, which applies
-// the same rules (server/src/ownerAccount.ts, credentialsProblem) and has the last word.
+// the same rules (server/src/userStore.ts, credentialsProblem) and has the last word.
 
 export const MIN_PASSWORD_LENGTH = 8;
 

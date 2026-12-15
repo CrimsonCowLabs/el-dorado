@@ -83,15 +83,15 @@ describe("the Cash Balance migration (#55)", () => {
   });
 
   it("takes a SET_CASH Pending Action, after the last id, and still refuses an unknown operation", () => {
-    const info = db.prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (1, 'SET_CASH', '{\"cash\":5}')").run();
+    const info = db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, 1, 'SET_CASH', '{\"cash\":5}')").run();
     expect(Number(info.lastInsertRowid)).toBe(3);
-    expect(() => db.prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (1, 'MOVE', '{}')").run()).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (1, 1, 'MOVE', '{}')").run()).toThrow(/CHECK/);
   });
 
   it("still points transactions.pending_action_id at pending_actions", () => {
     expect(() =>
       db
-        .prepare("INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, pending_action_id) VALUES (1, 'X', 'BUY', 1, 1, 'now', 999)")
+        .prepare("INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at, pending_action_id) VALUES (1, 1, 'X', 'BUY', 1, 1, 'now', 999)")
         .run()
     ).toThrow(/FOREIGN KEY/);
   });

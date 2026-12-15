@@ -1,16 +1,16 @@
-// Resets the Owner Account's password (#17, ADR-0016) from a shell on the server, for an owner
+// Resets a User's password (#17, ADR-0016, ADR-0021) from a shell on the server, for a User
 // locked out of the web app. Running it proves access to the server, which already holds every
 // byte of the data the web sign-in protects. It ends every one of the account's Web Sessions. The
-// command itself is resetPasswordCommand.ts; see README › Signing in. Since ADR-0021 (#60) the
-// account is the first Admin, the one User there is until Users can be added.
-import { credentialsProblem, normalizeUsername, type OwnerAccountStore } from "./ownerAccount.js";
+// command itself is resetPasswordCommand.ts; see README › Signing in. It resets the first Admin,
+// the one User there is until Users can be added.
+import { credentialsProblem, normalizeUsername, type UserStore } from "./userStore.js";
 
 export async function resetPassword({
   store,
   username,
   readPassword,
 }: {
-  store: OwnerAccountStore;
+  store: UserStore;
   /** A new username, or undefined to keep the current one. */
   username?: string;
   readPassword: (prompt: string) => Promise<string>;

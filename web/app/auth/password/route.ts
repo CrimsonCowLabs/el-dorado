@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { refuseCrossSite, refuseNonJson, relayOwnerAccountCall, SESSION_COOKIE } from "@/lib/webSession";
+import { refuseCrossSite, refuseNonJson, relayAuthCall, SESSION_COOKIE } from "@/lib/webSession";
 
 // Changes the password from Settings (#19). The API server wants the Web Session and, in the
 // same request, proof: the current password, or a passkey's answer to a fresh confirmation
@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
     currentPassword?: unknown;
     passkey?: unknown;
   } | null;
-  return relayOwnerAccountCall("POST", "/password", {
+  return relayAuthCall("POST", "/password", {
     body: { newPassword: body?.newPassword, currentPassword: body?.currentPassword, passkey: body?.passkey },
     sessionId: request.cookies.get(SESSION_COOKIE)?.value,
   });
