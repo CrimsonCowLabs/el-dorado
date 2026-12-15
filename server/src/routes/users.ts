@@ -13,9 +13,10 @@
 // their Web Sessions and stops them signing in. Deleting one deletes all their data, and must name
 // them in `confirm`. The last Admin, and the first (see lastAdminProblem), can't be demoted,
 // disabled or deleted (409), and an Admin can't disable or delete themselves, so they can't
-// lock themselves out mid-request; they may step down while another Admin remains.
+// lock themselves out mid-request; they may step down while another Admin remains. An Admin's API
+// Token can't reset that Admin's own password (#68).
 import { Router, type Express } from "express";
-import { currentUser, requireAdmin, requireApiKey } from "../auth.js";
+import { currentUser, isApiTokenCall, requireAdmin, requireApiKey, WEB_SESSION_ONLY_ERROR } from "../auth.js";
 import { signUpMode } from "../config.js";
 import {
   AdminRequiredError,
@@ -96,6 +97,8 @@ function usersRouter({ store, startUsersData, deleteUsersRows, afterUserDeleted 
     try {
       const id = userIdParam(req.params.id);
       if (id === null) return res.status(404).json(NOT_FOUND);
+      // An Admin's own password is their sign-in, which an API Token never manages (#68).
+      if (id === currentUser(req).id && isApiTokenCall(req)) return res.status(403).json({ error: WEB_SESSION_ONLY_ERROR });
       const password = req.body?.password;
       const problem = passwordProblem(password);
       if (problem) return res.status(400).json({ error: problem });

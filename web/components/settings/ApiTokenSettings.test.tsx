@@ -65,7 +65,7 @@ describe("API Tokens in Settings › Profile", () => {
     expect(first.textContent).toContain("Never expires");
     expect(first.textContent).toContain("Never used");
     const second = screen.getByRole("listitem", { name: "old script" });
-    expect(second.textContent).toContain("Full access");
+    expect(second.textContent).toContain("Full");
     expect(second.textContent).toContain("Expired");
     expect(second.textContent).toContain("Last used");
   });

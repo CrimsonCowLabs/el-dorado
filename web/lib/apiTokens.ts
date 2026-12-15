@@ -62,5 +62,5 @@ export function isExpired(token: Pick<ApiToken, "expiresAt">, now: number = Date
 
 /** What a token's scope lets it do, in a few words. */
 export function scopeText(scope: ApiTokenScope): string {
-  return scope === "read" ? "Read-only" : "Full access";
+  return scope === "read" ? "Read-only" : "Full";
 }

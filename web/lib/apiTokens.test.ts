@@ -23,6 +23,6 @@ describe("apiTokens", () => {
 
   it("describes a scope", () => {
     expect(scopeText("read")).toBe("Read-only");
-    expect(scopeText("full")).toBe("Full access");
+    expect(scopeText("full")).toBe("Full");
   });
 });

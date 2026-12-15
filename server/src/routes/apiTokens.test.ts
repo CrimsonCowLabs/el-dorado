@@ -170,6 +170,11 @@ describe("API Tokens (#68)", () => {
     expect(
       (await call("POST", "/api/auth/password", { token: value, body: { currentPassword: BEA_PASSWORD, newPassword: "a new password" } })).status
     ).toBe(401);
+    // Nor can an Admin's full token reset that Admin's own password from Settings › Users.
+    const annsFull = await makeToken(ann, "full");
+    const reset = await call("POST", "/api/users/1/password", { token: annsFull.value, body: { password: "taken over!" } });
+    expect(reset.status).toBe(403);
+    expect((await call("GET", "/api/users", { session: ann })).status).toBe(200);
     // Nor does API_KEY alone, which names no signed-in User.
     expect((await call("GET", "/api/api-tokens")).status).toBe(403);
   });
@@ -177,6 +182,13 @@ describe("API Tokens (#68)", () => {
   it("refuses an unknown token", async () => {
     const refused = await call("GET", "/api/portfolios", { token: "eldo_not-a-token" });
     expect(refused.status).toBe(401);
+  });
+
+  it("leaves a Bearer header that isn't an API Token to API_KEY", async () => {
+    const res = await fetch(`${baseUrl}/api/portfolios`, { headers: { "X-Api-Key": API_KEY, Authorization: "Bearer some-proxy-token" } });
+    expect(res.status).toBe(200);
+    const without = await fetch(`${baseUrl}/api/portfolios`, { headers: { Authorization: "Bearer some-proxy-token" } });
+    expect(without.status).toBe(401);
   });
 
   it("refuses a revoked token, and revokes only the User's own", async () => {

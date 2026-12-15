@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { dataDir } from "./db.js";
-import type { ApiTokenScope } from "./apiTokens.js";
+import { API_TOKEN_PREFIX, type ApiTokenScope } from "./apiTokens.js";
 import { FIRST_ADMIN_ID, type User } from "./users.js";
 
 const keyFile = join(dataDir, ".api-key");
@@ -60,7 +60,7 @@ export function setSessionUserLookup(lookup: SessionUserLookup | null): void {
 }
 
 /** Looks up an API Token's User and scope (#68): the ApiTokenStore's check, set by index.ts. */
-export type ApiTokenLookup = (token: string) => (CurrentUser & { scope: ApiTokenScope; mustChangePassword?: boolean }) | null;
+export type ApiTokenLookup = (token: string) => (CurrentUser & { scope: ApiTokenScope; mustChangePassword: boolean }) | null;
 
 let lookupApiToken: ApiTokenLookup | null = null;
 
@@ -72,6 +72,13 @@ export function setApiTokenLookup(lookup: ApiTokenLookup | null): void {
 const currentUsers = new WeakMap<Request, CurrentUser>();
 /** The requests that act for a User through a Web Session the web proxy forwarded. */
 const webSessionRequests = new WeakSet<Request>();
+/** The requests that act for a User through one of their API Tokens. */
+const apiTokenRequests = new WeakSet<Request>();
+
+/** Whether the request acts for its User through an API Token (#68). Only for a route behind requireApiKey. */
+export function isApiTokenCall(req: Request): boolean {
+  return apiTokenRequests.has(req);
+}
 
 /** The User the request acts for. Only for a route behind requireApiKey, which sets it. */
 export function currentUser(req: Request): CurrentUser {
@@ -109,10 +116,12 @@ export function resetApiKeyAloneWarning(): void {
   warnedApiKeyAlone = false;
 }
 
-/** The API Token a script sends as `Authorization: Bearer <token>`, or null when it sends none. */
+/** The API Token a script sends as `Authorization: Bearer eldo_…`, or null when it sends none. A
+ * Bearer header holding anything else (say, from a proxy in front) is left alone, so a call with
+ * `API_KEY` beside it still works. */
 function bearerToken(req: Request): string | null {
   const match = /^Bearer\s+(\S+)\s*$/i.exec(req.header("authorization") ?? "");
-  return match ? match[1] : null;
+  return match && match[1].startsWith(API_TOKEN_PREFIX) ? match[1] : null;
 }
 
 /** What a read-only API Token may still do: read. */
@@ -149,6 +158,7 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
       return;
     }
     currentUsers.set(req, { id: user.id, role: user.role });
+    apiTokenRequests.add(req);
     return next();
   }
   if (!hasApiKey(req)) return refuseWithoutApiKey(res);
