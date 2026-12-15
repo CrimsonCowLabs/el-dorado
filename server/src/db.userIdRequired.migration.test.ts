@@ -214,7 +214,8 @@ beforeAll(async () => {
       VALUES (1, 1, 'AAPL', 'BUY', 1, 100, '2026-01-01', 'manual', NULL, 1), (2, 2, 'MSFT', 'BUY', 2, 300, '2026-01-02', 'ai', 1, 2);
     INSERT INTO transactions (id, portfolio_id, symbol, side, quantity, price, executed_at, source, broker_fill_id, user_id)
       VALUES (3, 3, 'NVDA', 'BUY', 1, 120, '2026-01-03', 'broker', 'F-1', 2);
-    INSERT INTO memory_entries (content, user_id) VALUES ('Ann likes index funds', 1), ('Bea likes options', 2);
+    INSERT INTO memory_entries (content, user_id) VALUES ('Ann likes index funds', 1), ('Bea likes options', 2), ('Deleted', 2);
+    DELETE FROM memory_entries WHERE id = 3;
     INSERT INTO audit_log (event_type, summary, detail, user_id) VALUES ('chat', 'ann', '{}', 1), ('chat', 'bea', '{}', 2);
     INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, user_id) VALUES (3, 'paper-broker', 'P-1', 'Paper', 2);
     INSERT INTO orders (client_order_id, portfolio_id, broker_id, account_id, environment, request, cause, preview, previewed_at, user_id)
@@ -328,6 +329,11 @@ describe("requiring user_id (#66), on a terminal.db from before it", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE portfolio_id = 3").get()).toEqual({ n: 0 });
     db.prepare("DELETE FROM portfolios WHERE id = 2").run();
     expect(db.prepare("SELECT valuation_id FROM daily_valuation_positions").all()).toEqual([{ valuation_id: 1 }]);
+  });
+
+  it("never hands out the id of a row deleted before the rebuild again", () => {
+    const { lastInsertRowid } = db.prepare("INSERT INTO memory_entries (user_id, content) VALUES (1, 'new')").run();
+    expect(Number(lastInsertRowid)).toBe(4);
   });
 
   it("doesn't make a \"Main\" Portfolio for a database that already has Portfolios", () => {

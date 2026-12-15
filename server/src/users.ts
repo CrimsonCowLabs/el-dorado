@@ -69,6 +69,11 @@ export function requireUserId(db: Database.Database, table: string): void {
     }>
   ).map((row) => row.sql);
   const columns = [...columnsOf(db, table)].map((c) => `"${c}"`).join(", ");
+  // DROP TABLE forgets an AUTOINCREMENT table's high-water mark, and the copy would set it to the
+  // highest id still there, so an id of a deleted row could be handed out again: it is put back.
+  const sequence = tableExists(db, "sqlite_sequence")
+    ? (db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(table) as { seq: number } | undefined)?.seq
+    : undefined;
 
   const foreignKeys = db.pragma("foreign_keys", { simple: true }) as number;
   db.pragma("foreign_keys = OFF");
@@ -79,6 +84,10 @@ export function requireUserId(db: Database.Database, table: string): void {
       db.exec(`DROP TABLE ${table}`);
       db.exec(`ALTER TABLE ${temporary} RENAME TO ${table}`);
       for (const companion of companions) db.exec(companion);
+      if (sequence !== undefined) {
+        db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
+        db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(table, sequence);
+      }
       const broken = db.pragma("foreign_key_check") as unknown[];
       if (broken.length > 0) throw new Error(`requiring ${table}.user_id broke ${broken.length} foreign key(s)`);
     })();

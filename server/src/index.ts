@@ -137,9 +137,10 @@ app.use(express.json());
 
 // The auth API (ADR-0016, #17, ADR-0021): each User's username, password and passkeys that sign
 // in to the web app, and their Web Sessions. Only the web app calls it, with the API key; a
-// direct API caller with API_KEY needs no session. Mounted ahead of the per-IP /api limit below: the web app checks a
-// session for every page and proxied call, all from its one address, so counting those checks
-// there would halve the owner's budget and let a password guesser drain it. Failed sign-ins
+// direct API caller with API_KEY needs no session. Mounted ahead of the per-IP /api limit
+// below: the web app checks a session for every page and proxied call, all from its one address,
+// so counting those checks there would halve the Users' budget and let a password guesser drain
+// it. Failed sign-ins
 // have their own per-account limit (signInThrottle.ts).
 // Passkeys (#18) are tied to the configured web origin: its host name is the relying party ID
 // and the origin itself the only one a passkey answer may come from.

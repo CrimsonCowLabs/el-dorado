@@ -32,7 +32,7 @@
 // manage the session's own User's passkeys, password and sessions. POST / makes the first User,
 // an Admin, and only while there is none. It was the Owner Account API, at /api/owner-account,
 // until #66. The web proxy forwards the session to
-// every other route as X-Session-Id, where requireApiKey (auth.ts) resolves it to its User.
+// every other route as X-Session-Id, where requireApiKey (../auth.ts) resolves it to its User.
 import { Router, type Express, type RequestHandler, type Response } from "express";
 import { requireApiKeyOnly } from "../auth.js";
 import {

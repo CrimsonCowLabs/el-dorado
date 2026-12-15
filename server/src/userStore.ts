@@ -1,7 +1,6 @@
 // The Users who sign in to the web app (ADR-0021; ADR-0016 set the rules for the one Owner
 // Account they replaced, #17, and see users.ts for the tables): a User's username and password,
-// and the Web Sessions a sign-in opens, each
-// belonging to its User. Both live in terminal.db beside the User's other data. Only the first
+// and the Web Sessions a sign-in opens, each belonging to its User. Both live in terminal.db beside the User's other data. Only the first
 // User, an Admin, can be made so far, at /setup. The password is kept only as a salted scrypt
 // hash, and a session only as a SHA-256 of its id, so a copy of the database neither reveals the
 // password nor signs anyone in.
@@ -15,7 +14,7 @@ import { FIRST_ADMIN_ID, migrateToUsers, type User, type UserRole } from "./user
 /** Thrown by create() when a User already exists: the Setup Wizard makes only the first one. */
 export class FirstUserExistsError extends Error {
   constructor() {
-    super("El Dorado already has its account. Sign in instead.");
+    super("El Dorado already has its first User. Sign in instead.");
     this.name = "FirstUserExistsError";
   }
 }
