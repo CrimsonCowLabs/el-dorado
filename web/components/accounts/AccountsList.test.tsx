@@ -28,6 +28,22 @@ const link = {
 let portfolios: unknown[];
 let values: unknown[];
 let pendingActions: Record<number, unknown[]>;
+// Valuation history (#56): the balance went from $3,000 to $3,300, with a gap on Dec 3.
+const point = (date: string, value: number, backfilled = false) => ({ date, value, backfilled });
+const history = {
+  range: "1Y",
+  from: "2025-12-14",
+  total: [point("2026-12-01", 3000), point("2026-12-02", 3100), point("2026-12-04", 3300)],
+  groups: [
+    { id: "taxable", points: [point("2026-12-01", 2000), point("2026-12-04", 2500)] },
+    { id: "retirement", points: [point("2026-12-01", 1000), point("2026-12-04", 800)] },
+    { id: "other", points: [] },
+  ],
+  portfolios: [
+    { id: 1, points: [point("2026-12-01", 2000), point("2026-12-04", 2500)] },
+    { id: 2, points: [point("2026-12-01", 1000), point("2026-12-04", 800)] },
+  ],
+};
 const manual = { link: null, cashBalance: 0, cashUpdatedAt: null };
 const value = (id: number, positionsValue: number, cash: number, cashAsOf: string | null = null) => ({
   id,
@@ -67,6 +83,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path === "/api/brokers") return [{ id: "paper-broker", name: "Paper broker", enabled: true }];
+      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, range: path.split("=")[1] };
       const pending = /^\/api\/portfolios\/(\d+)\/pending-actions$/.exec(path);
       if (pending) return pendingActions[Number(pending[1])] ?? [];
       return undefined;
@@ -123,6 +140,35 @@ describe("AccountsList", () => {
     // A manual one's says when it was set, or that it never was.
     expect(within(rowOf("Main")).getByTestId("account-cash").textContent).toMatch(/set /);
     expect(within(rowOf("Kids")).getByTestId("account-cash").textContent).toMatch(/never set/);
+  });
+
+  it("charts the balance over time, with its change in dollars and percent (#56)", async () => {
+    renderList();
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$300.00 (+10.00%)"));
+    expect(screen.getByTestId("valuation-chart-label").textContent).toBe("BALANCE");
+    expect(screen.getByTestId("valuation-chart-readout").textContent).toMatch(/^\$3,300\.00/);
+    // The gap on Dec 3 is drawn straight across: one unbroken line through the three days.
+    const lines = screen.getByTestId("valuation-chart").querySelectorAll("path");
+    expect(lines).toHaveLength(1);
+    expect(lines[0].getAttribute("d")?.match(/[ML]/g)).toEqual(["M", "L", "L"]);
+    expect(screen.getAllByTestId("account-sparkline")).toHaveLength(4);
+  });
+
+  it("charts a group or a Portfolio when it is chosen, and asks for another range (#56)", async () => {
+    renderList();
+    fireEvent.click(await screen.findByTestId("account-subtotal-retirement"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 (-20.00%)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chart Main's value" }));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 (+25.00%)");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chart My Roth's value" }));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-empty")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "YTD" }));
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/api/portfolios/valuations?range=YTD"));
   });
 
   it("sets a manual Portfolio's Cash Balance, a negative one included, and asks for the values again", async () => {

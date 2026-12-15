@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { chartGeometry, nearestPoint, rangeChange, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+
+const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
+
+describe("rangeChange", () => {
+  it("is the change from the first day to the last, in dollars and percent", () => {
+    expect(rangeChange([p("2026-12-01", 1000), p("2026-12-02", 900), p("2026-12-03", 1100)])).toEqual({ change: 100, percent: 10 });
+    expect(rangeChange([p("2026-12-01", -200), p("2026-12-02", -100)])).toEqual({ change: 100, percent: 50 });
+  });
+  it("has no percent from zero, and nothing with fewer than two days", () => {
+    expect(rangeChange([p("2026-12-01", 0), p("2026-12-02", 50)])).toEqual({ change: 50, percent: null });
+    expect(rangeChange([p("2026-12-01", 5)])).toBeNull();
+    expect(rangeChange([])).toBeNull();
+  });
+});
+
+describe("selectedSeries", () => {
+  const history: ValuationHistory = {
+    range: "1M",
+    from: "2026-11-14",
+    total: [p("2026-12-01", 3)],
+    groups: [{ id: "retirement", points: [p("2026-12-01", 2)] }],
+    portfolios: [{ id: 7, points: [p("2026-12-01", 1)] }],
+  };
+  it("picks the balance, a group or a Portfolio", () => {
+    expect(selectedSeries(history, { kind: "total" })[0].value).toBe(3);
+    expect(selectedSeries(history, { kind: "group", id: "retirement" })[0].value).toBe(2);
+    expect(selectedSeries(history, { kind: "portfolio", id: 7 })[0].value).toBe(1);
+    expect(selectedSeries(history, { kind: "portfolio", id: 8 })).toEqual([]);
+    expect(selectedSeries(undefined, { kind: "total" })).toEqual([]);
+  });
+});
+
+describe("chartGeometry", () => {
+  it("lays points out by date, so a missing day is drawn straight across", () => {
+    const g = chartGeometry([p("2026-12-01", 0), p("2026-12-02", 10), p("2026-12-05", 20)], 80, 20);
+    expect(g.points.map((q) => [q.x, q.y])).toEqual([
+      [0, 20],
+      [20, 10],
+      [80, 0],
+    ]);
+    expect(g.runs).toEqual([{ d: "M0.0,20.0 L20.0,10.0 L80.0,0.0", backfilled: false }]);
+  });
+
+  it("splits the line into live and backfilled runs", () => {
+    const g = chartGeometry([p("2026-12-01", 0, true), p("2026-12-02", 1, true), p("2026-12-03", 2), p("2026-12-04", 3)], 30, 10);
+    expect(g.runs.map((r) => r.backfilled)).toEqual([true, false]);
+  });
+
+  it("centres a single point or a flat series", () => {
+    expect(chartGeometry([p("2026-12-01", 5)], 100, 40).points[0]).toMatchObject({ x: 50, y: 20 });
+    expect(chartGeometry([], 100, 40)).toEqual({ points: [], runs: [], min: 0, max: 0 });
+  });
+
+  it("finds the point nearest a hover", () => {
+    const g = chartGeometry([p("2026-12-01", 0), p("2026-12-02", 10), p("2026-12-05", 20)], 80, 20);
+    expect(nearestPoint(g, 12)?.date).toBe("2026-12-02");
+    expect(nearestPoint(g, 70)?.date).toBe("2026-12-05");
+  });
+});

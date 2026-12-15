@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { accountTypeOf, guessAccountType, isAccountType } from "./accountTypes.js";
+import { accountTypeGroupOf, accountTypeOf, guessAccountType, isAccountType } from "./accountTypes.js";
+
+describe("accountTypeGroupOf (ADR-0019, #56)", () => {
+  it("totals each Account Type under Taxable, Retirement or Other", () => {
+    expect(accountTypeGroupOf("taxable")).toBe("taxable");
+    for (const t of ["traditional_ira", "roth_ira", "401k", "roth_401k"]) expect(accountTypeGroupOf(t)).toBe("retirement");
+    for (const t of ["hsa", "529", "other", "unknown"]) expect(accountTypeGroupOf(t)).toBe("other");
+  });
+});
 
 describe("guessAccountType (ADR-0019, #54)", () => {
   it.each([

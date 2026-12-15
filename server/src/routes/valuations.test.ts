@@ -1,0 +1,211 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import express from "express";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Broker, BrokerBalances, BrokerPosition } from "@crimsoncowlabs/el-dorado-plugin-api";
+
+// Daily Valuations end to end (ADR-0020, #56): the job's real reads of terminal.db's Portfolios,
+// Transactions, Cash Balances and Linked Portfolios, the stored rows living on after later
+// Transaction edits and going with their Portfolio, and GET /api/portfolios/valuations. The market
+// is faked: the job is handed its closes and option quotes.
+vi.mock("./market.js", () => ({
+  getQuotesBySymbol: vi.fn(async () => new Map()),
+  getOptionChain: vi.fn(async () => {
+    throw new Error("no chains in this test");
+  }),
+}));
+
+let tmpDir: string;
+let db: (typeof import("../db.js"))["db"];
+let deps: import("../dailyValuationJob.js").DailyValuationDeps;
+let runDailyValuation: (typeof import("../dailyValuationJob.js"))["runDailyValuation"];
+let baseUrl: string;
+let close: () => void;
+let today = "2026-12-14";
+
+let brokerPositions: BrokerPosition[] = [];
+let brokerBalances: BrokerBalances = { cash: 0 };
+let brokerDown = false;
+const refuse = async (): Promise<never> => {
+  throw new Error("no orders here");
+};
+const fakeBroker: Broker = {
+  name: "Fake broker",
+  limits: { maxLegs: 1, instrumentTypes: ["EQUITY"], orderTypes: ["market"], timeInForce: ["day"] },
+  accounts: async () => [{ id: "M-1", name: "Margin" }],
+  balances: async () => {
+    if (brokerDown) throw new Error("broker down");
+    return brokerBalances;
+  },
+  positions: async () => {
+    if (brokerDown) throw new Error("broker down");
+    return brokerPositions;
+  },
+  fills: async () => [],
+  orders: async () => [],
+  previewOrder: async () => ({ warnings: [] }),
+  placeOrder: refuse,
+  replaceOrder: refuse,
+  cancelOrder: refuse,
+};
+const closes = new Map([
+  ["AAPL", 200],
+  ["MSFT", 400],
+]);
+
+beforeAll(async () => {
+  tmpDir = mkdtempSync(join(tmpdir(), "eldorado-valuations-test-"));
+  process.env.DATA_DIR = tmpDir;
+  ({ db } = await import("../db.js"));
+  const { brokerRegistry } = await import("../plugins/brokers.js");
+  brokerRegistry.register({ pluginId: "fake", enabled: () => true, broker: fakeBroker });
+  const { openWorkspaceStore } = await import("../workspace.js");
+  const { liveDailyValuationDeps } = await import("../dailyValuationLive.js");
+  ({ runDailyValuation } = await import("../dailyValuationJob.js"));
+  const { openDailyValuationStore } = await import("../dailyValuationStore.js");
+  const { portfolioRouter } = await import("./portfolio.js");
+  const { valuationsRouter } = await import("./valuations.js");
+  deps = {
+    ...liveDailyValuationDeps(openWorkspaceStore(db)),
+    refreshDailyCloses: async (symbols) => new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, closes.get(s) as number])),
+    optionQuotes: async () => () => null,
+  };
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/api/portfolios/valuations",
+    valuationsRouter({
+      store: openDailyValuationStore(db),
+      portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
+      now: () => new Date(`${today}T22:00:00Z`),
+    })
+  );
+  app.use("/api/portfolios", portfolioRouter);
+  const server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+
+afterAll(() => {
+  close();
+  db.close();
+  rmSync(tmpDir, { recursive: true, force: true });
+  delete process.env.DATA_DIR;
+});
+
+beforeEach(() => {
+  brokerDown = false;
+  brokerPositions = [];
+  brokerBalances = { cash: 0 };
+  today = "2026-12-14";
+  db.prepare("DELETE FROM transactions").run();
+  db.prepare("DELETE FROM portfolios").run();
+  db.prepare("DELETE FROM daily_valuation_runs").run();
+});
+
+async function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+async function manual(name: string, accountType = "taxable"): Promise<number> {
+  const res = await call("POST", "/api/portfolios", { name, accountType });
+  expect(res.status).toBe(201);
+  return Number(res.body.id);
+}
+
+async function buy(id: number, symbol: string, quantity: number): Promise<number> {
+  const res = await call("POST", `/api/portfolios/${id}/transactions`, { symbol, side: "BUY", quantity, price: 100, executed_at: "2026-12-01T15:00:00Z" });
+  expect(res.status).toBe(201);
+  return Number(res.body.id);
+}
+
+const countRows = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+describe("Daily Valuations", () => {
+  it("values a manual Portfolio from its Transactions and Cash Balance, and serves it as history", async () => {
+    const main = await manual("Main");
+    const roth = await manual("Roth", "roth_ira");
+    await buy(main, "AAPL", 3);
+    await buy(roth, "MSFT", 1);
+    await call("PATCH", `/api/portfolios/${main}`, { cashBalance: 250 });
+
+    expect(await runDailyValuation("2026-12-11", deps)).toEqual({ valued: [main, roth], failed: [] });
+    closes.set("AAPL", 210);
+    await runDailyValuation("2026-12-14", deps);
+    closes.set("AAPL", 200);
+
+    const res = await call("GET", "/api/portfolios/valuations?range=1M");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      range: "1M",
+      from: "2026-11-14",
+      total: [
+        { date: "2026-12-11", value: 1250, backfilled: false },
+        { date: "2026-12-14", value: 1280, backfilled: false },
+      ],
+      groups: [
+        { id: "taxable", points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }] },
+        { id: "retirement", points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }] },
+        { id: "other", points: [] },
+      ],
+      portfolios: [
+        { id: main, points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }] },
+        { id: roth, points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }] },
+      ],
+    });
+  });
+
+  it("never rewrites a Daily Valuation when a Transaction is edited later", async () => {
+    const main = await manual("Main");
+    const tx = await buy(main, "AAPL", 3);
+    await runDailyValuation("2026-12-14", deps);
+    const before = deps.store.get(main, "2026-12-14");
+    expect(before?.value).toBe(600);
+
+    await call("DELETE", `/api/portfolios/${main}/transactions/${tx}`);
+    await buy(main, "MSFT", 10);
+    await runDailyValuation("2026-12-14", deps);
+    expect(deps.store.get(main, "2026-12-14")).toEqual(before);
+  });
+
+  it("deletes a Portfolio's Daily Valuations with it", async () => {
+    const main = await manual("Main");
+    const other = await manual("Other");
+    await buy(main, "AAPL", 1);
+    await runDailyValuation("2026-12-14", deps);
+    expect(countRows("daily_valuation_positions")).toBe(1);
+
+    expect((await call("DELETE", `/api/portfolios/${main}`)).status).toBe(204);
+    expect(deps.store.history().map((v) => v.portfolioId)).toEqual([other]);
+    expect(countRows("daily_valuation_positions")).toBe(0);
+  });
+
+  it("values a Linked Portfolio from what its Broker reports, and leaves it out while the Broker is down", async () => {
+    brokerPositions = [{ symbol: "MSFT", instrumentType: "EQUITY", quantity: 2, avgCost: 300 } as BrokerPosition];
+    brokerBalances = { cash: 75 };
+    const res = await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "M-1", name: "Broker" });
+    expect(res.status).toBe(201);
+    const id = Number(res.body.id);
+
+    brokerDown = true;
+    expect(await runDailyValuation("2026-12-11", deps)).toEqual({ valued: [], failed: [{ portfolioId: id, problem: "its Broker couldn't be reached" }] });
+    brokerDown = false;
+    await runDailyValuation("2026-12-14", deps);
+    expect(deps.store.history().map((v) => [v.date, v.value, v.cash])).toEqual([["2026-12-14", 875, 75]]);
+  });
+
+  it("refuses a range it doesn't know", async () => {
+    expect((await call("GET", "/api/portfolios/valuations?range=5Y")).status).toBe(400);
+    expect((await call("GET", "/api/portfolios/valuations")).body.range).toBe("1Y");
+  });
+});

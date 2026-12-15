@@ -1,0 +1,205 @@
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DAILY_VALUATION_TABLES_SQL, openDailyValuationStore, type DailyValuationStore } from "./dailyValuationStore.js";
+import type { SingleLegPosition } from "./routes/portfolio.js";
+
+// The end-of-day Daily Valuation job (ADR-0020, #56), with a fake clock and calendar, a real store
+// on a throwaway DB, and fake Portfolios, Broker and market.
+vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
+const { DAILY_VALUATION_MAX_ATTEMPTS, MARKET_CALENDAR, dailyValuationDue, runDailyValuation, tickDailyValuation } = await import("./dailyValuationJob.js");
+type DailyValuationDeps = import("./dailyValuationJob.js").DailyValuationDeps;
+type ValuationCalendar = import("./dailyValuationJob.js").ValuationCalendar;
+
+/** A fake calendar: `tradingDays` close at 16:00 ET, or 13:00 for `earlyCloses`; the clock is UTC read as ET. */
+function fakeCalendar({ tradingDays, earlyCloses = [] }: { tradingDays: string[]; earlyCloses?: string[] }): ValuationCalendar {
+  const clock = (now: Date) => ({ date: now.toISOString().slice(0, 10), minutes: now.getUTCHours() * 60 + now.getUTCMinutes() });
+  return {
+    etClock: clock,
+    coreHours: (now) => {
+      const { date } = clock(now);
+      if (!tradingDays.includes(date)) return null;
+      return { open: 570, close: earlyCloses.includes(date) ? 780 : 960 };
+    },
+  };
+}
+const at = (iso: string) => new Date(`${iso}:00Z`);
+const calendar = fakeCalendar({ tradingDays: ["2026-11-25", "2026-11-27", "2026-11-30"], earlyCloses: ["2026-11-27"] });
+
+describe("dailyValuationDue", () => {
+  const never = () => null;
+
+  it("is due at 16:30 on a trading day, not before", () => {
+    expect(dailyValuationDue(at("2026-11-25T16:29"), never, calendar)).toBeNull();
+    expect(dailyValuationDue(at("2026-11-25T16:30"), never, calendar)).toBe("2026-11-25");
+    expect(dailyValuationDue(at("2026-11-25T23:59"), never, calendar)).toBe("2026-11-25");
+  });
+
+  it("is due 30 minutes after an early close", () => {
+    expect(dailyValuationDue(at("2026-11-27T13:29"), never, calendar)).toBeNull();
+    expect(dailyValuationDue(at("2026-11-27T13:30"), never, calendar)).toBe("2026-11-27");
+  });
+
+  it("is never due on a day the market doesn't trade", () => {
+    expect(dailyValuationDue(at("2026-11-26T17:00"), never, calendar)).toBeNull(); // a holiday
+    expect(dailyValuationDue(at("2026-11-28T17:00"), never, calendar)).toBeNull(); // a Saturday
+  });
+
+  it("isn't due again once the day has run and finished", () => {
+    const run = { date: "2026-11-25", attempts: 1, lastAttemptAt: "2026-11-25T16:30:00.000Z", finishedAt: "2026-11-25T16:31:00.000Z" };
+    expect(dailyValuationDue(at("2026-11-25T18:00"), () => run, calendar)).toBeNull();
+  });
+
+  it("is due again 30 minutes after an unfinished try, while tries are left", () => {
+    const run = { date: "2026-11-25", attempts: 1, lastAttemptAt: "2026-11-25T16:30:00.000Z", finishedAt: null };
+    expect(dailyValuationDue(at("2026-11-25T16:59"), () => run, calendar)).toBeNull();
+    expect(dailyValuationDue(at("2026-11-25T17:00"), () => run, calendar)).toBe("2026-11-25");
+    const spent = { ...run, attempts: DAILY_VALUATION_MAX_ATTEMPTS };
+    expect(dailyValuationDue(at("2026-11-25T20:00"), () => spent, calendar)).toBeNull();
+  });
+
+  it("follows the real market calendar's hours, early closes included", () => {
+    // 2026-11-27, the day after Thanksgiving, closes at 13:00 ET (18:00 UTC); 2026-11-26 is a holiday.
+    expect(dailyValuationDue(new Date("2026-11-27T18:29:00Z"), never, MARKET_CALENDAR)).toBeNull();
+    expect(dailyValuationDue(new Date("2026-11-27T18:30:00Z"), never, MARKET_CALENDAR)).toBe("2026-11-27");
+    expect(dailyValuationDue(new Date("2026-11-26T22:00:00Z"), never, MARKET_CALENDAR)).toBeNull();
+    // A full day closes at 16:00 ET, 21:00 UTC in winter.
+    expect(dailyValuationDue(new Date("2026-12-14T21:29:00Z"), never, MARKET_CALENDAR)).toBeNull();
+    expect(dailyValuationDue(new Date("2026-12-14T21:30:00Z"), never, MARKET_CALENDAR)).toBe("2026-12-14");
+  });
+});
+
+const stock = (symbol: string, quantity: number): SingleLegPosition => ({
+  symbol,
+  instrumentType: "EQUITY",
+  optionType: null,
+  strike: null,
+  expiration: null,
+  quantity,
+  avgCost: 1,
+  realizedPnl: 0,
+  multiplier: 1,
+});
+
+let db: Database.Database;
+let store: DailyValuationStore;
+let brokerUp: boolean;
+let closes: Record<string, number>;
+let refreshed: string[][];
+let deps: DailyValuationDeps;
+
+afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  db = new Database(":memory:");
+  db.pragma("foreign_keys = ON");
+  db.exec("CREATE TABLE portfolios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)");
+  db.exec(DAILY_VALUATION_TABLES_SQL);
+  db.prepare("INSERT INTO portfolios (name) VALUES ('Main'), ('Linked')").run();
+  store = openDailyValuationStore(db);
+  brokerUp = true;
+  closes = { AAPL: 200, MSFT: 400 };
+  refreshed = [];
+  const holdings: Record<number, { positions: SingleLegPosition[]; cash: number }> = {
+    1: { positions: [stock("AAPL", 2)], cash: 100 },
+    2: { positions: [stock("MSFT", 1)], cash: 50 },
+  };
+  deps = {
+    store,
+    portfolioIds: () => [1, 2],
+    isLinked: (id) => id === 2,
+    syncLinked: async () => brokerUp,
+    holdings: (id) => holdings[id] ?? null,
+    watchlist: () => ["nvda", "AAPL"],
+    refreshDailyCloses: async (symbols) => {
+      refreshed.push(symbols);
+      return new Map(symbols.filter((s) => s in closes).map((s) => [s, closes[s]]));
+    },
+    optionQuotes: async () => () => null,
+  };
+});
+
+describe("runDailyValuation", () => {
+  it("refreshes daily Price Bars for every held and watched symbol, then stores a live Daily Valuation of every Portfolio", async () => {
+    const result = await runDailyValuation("2026-11-25", deps);
+    expect(refreshed).toEqual([["AAPL", "MSFT", "NVDA"]]);
+    expect(result).toEqual({ valued: [1, 2], failed: [] });
+    expect(store.history().map((v) => [v.portfolioId, v.value, v.cash, v.kind])).toEqual([
+      [1, 500, 100, "live"],
+      [2, 450, 50, "live"],
+    ]);
+    expect(store.get(1, "2026-11-25")?.positions).toEqual([
+      { symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 2, price: 200, value: 400, stale: false, spread: null },
+    ]);
+  });
+
+  it("leaves a Portfolio whose Broker can't be reached, or with a holding that has no price, without a row", async () => {
+    brokerUp = false;
+    delete closes.AAPL;
+    const result = await runDailyValuation("2026-11-25", deps);
+    expect(result).toEqual({
+      valued: [],
+      failed: [
+        { portfolioId: 2, problem: "its Broker couldn't be reached" },
+        { portfolioId: 1, problem: "no close for AAPL" },
+      ],
+    });
+    expect(store.history()).toEqual([]);
+  });
+
+  it("values only the Portfolios not yet valued that day", async () => {
+    brokerUp = false;
+    await runDailyValuation("2026-11-25", deps);
+    brokerUp = true;
+    const result = await runDailyValuation("2026-11-25", deps, { withWatchlist: false });
+    expect(result).toEqual({ valued: [2], failed: [] });
+    expect(refreshed[1]).toEqual(["MSFT"]);
+  });
+});
+
+describe("tickDailyValuation", () => {
+  const tick = (iso: string) => tickDailyValuation(deps, { now: at(iso), calendar });
+
+  it("runs once per trading day, across restarts", async () => {
+    expect(await tick("2026-11-25T16:00")).toBeNull();
+    expect(await tick("2026-11-25T16:30")).toMatchObject({ date: "2026-11-25", result: { valued: [1, 2] } });
+    expect(await tick("2026-11-25T16:31")).toBeNull();
+    // A restart is a new store on the same terminal.db: it knows the day ran.
+    deps.store = openDailyValuationStore(db);
+    expect(await tick("2026-11-25T21:00")).toBeNull();
+    expect(await tick("2026-11-26T17:00")).toBeNull();
+    expect(await tick("2026-11-27T13:30")).toMatchObject({ date: "2026-11-27" });
+    expect(store.history().map((v) => v.date)).toEqual(["2026-11-25", "2026-11-25", "2026-11-27", "2026-11-27"]);
+  });
+
+  it("retries a Portfolio it couldn't value that evening, then leaves the day without it", async () => {
+    brokerUp = false;
+    await tick("2026-11-25T16:30");
+    expect(await tick("2026-11-25T16:45")).toBeNull();
+    for (const time of ["17:00", "17:30", "18:00"]) {
+      expect(await tick(`2026-11-25T${time}`)).toMatchObject({ result: { valued: [], failed: [{ portfolioId: 2 }] } });
+    }
+    expect(store.run("2026-11-25")).toMatchObject({ attempts: DAILY_VALUATION_MAX_ATTEMPTS, finishedAt: expect.any(String) });
+    brokerUp = true;
+    expect(await tick("2026-11-25T19:00")).toBeNull();
+    expect(store.valuedOn("2026-11-25")).toEqual(new Set([1]));
+  });
+
+  it("stops retrying once every Portfolio is valued", async () => {
+    brokerUp = false;
+    await tick("2026-11-25T16:30");
+    brokerUp = true;
+    expect(await tick("2026-11-25T17:00")).toMatchObject({ result: { valued: [2], failed: [] } });
+    expect(store.run("2026-11-25")).toMatchObject({ attempts: 2, finishedAt: expect.any(String) });
+    expect(await tick("2026-11-25T17:30")).toBeNull();
+  });
+
+  it("never throws, and tries again later when a run fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    deps.refreshDailyCloses = async () => {
+      throw new Error("market down");
+    };
+    expect(await tick("2026-11-25T16:30")).toEqual({ date: "2026-11-25", result: null });
+    expect(store.run("2026-11-25")).toMatchObject({ attempts: 1, finishedAt: null });
+    expect(error).toHaveBeenCalled();
+  });
+});

@@ -34,6 +34,10 @@ import { mountPluginRoutes } from "./plugins/mount.js";
 import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
+import { startDailyValuations } from "./dailyValuationJob.js";
+import { liveDailyValuationDeps } from "./dailyValuationLive.js";
+import { openDailyValuationStore } from "./dailyValuationStore.js";
+import { valuationsRouter } from "./routes/valuations.js";
 import { ordersRouter } from "./routes/orders.js";
 import { pendingOrdersRouter } from "./routes/pendingOrders.js";
 import { buildInfo, versionHandler } from "./buildInfo.js";
@@ -116,7 +120,8 @@ app.use(
 // The Owner Account's Workspace (ADR-0017, #43): its widgets, layout, watchlist and active symbol,
 // kept here so every browser and address shows the same one. Mounted ahead of the blanket
 // express.json() below because it parses its own body with a 256 KB cap (routes/workspace.ts).
-mountWorkspaceRoutes(app, openWorkspaceStore(db));
+const workspaceStore = openWorkspaceStore(db);
+mountWorkspaceRoutes(app, workspaceStore);
 
 app.use(express.json());
 
@@ -141,6 +146,15 @@ mountOwnerAccountRoutes(app, {
 // this deployment's IP rate-limited or banned by Nasdaq/Yahoo/Stooq/SEC.
 app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
+// Valuation history from the stored Daily Valuations (ADR-0020, #56), for the Accounts page's chart.
+app.use(
+  "/api/portfolios/valuations",
+  requireApiKey,
+  valuationsRouter({
+    store: openDailyValuationStore(db),
+    portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
+  })
+);
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
 app.use("/api/portfolios", requireApiKey, ordersRouter);
@@ -227,3 +241,8 @@ startCongressTradesSync();
 // live fills from a Broker's update stream, or polls a Broker that has none. See
 // linkedPortfolioFills.ts.
 startFillImports(brokerRegistry);
+
+// ADR-0020, #56: each trading day at 16:30 ET (30 minutes after an early close), brings daily Price
+// Bars up to date for every held and watched symbol and stores a Daily Valuation of every
+// Portfolio, retrying one it couldn't value a few times that evening. See dailyValuationJob.ts.
+startDailyValuations(liveDailyValuationDeps(workspaceStore));

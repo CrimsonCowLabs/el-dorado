@@ -67,38 +67,58 @@ export function portfolioValue(
 const optionKey = (symbol: string, expiration: string | null) => `${symbol}|${expiration ?? ""}`;
 const contractKey = (optionType: string | null, strike: number) => `${optionType === "PUT" ? "PUT" : "CALL"}|${strike}`;
 
+/** One option contract's quote from its chain: bid, ask and last trade, each null when the chain has none. */
+export interface OptionQuote {
+  bid: number | null;
+  ask: number | null;
+  last: number | null;
+}
+
+/** Looks up one option contract's quote, or null when its chain has no row for it. */
+export type OptionQuotes = (symbol: string, expiration: string | null, optionType: string | null, strike: number) => OptionQuote | null;
+
 /**
- * The live prices of every Position in `positions`: one quote request for all the equities and
- * one option chain per symbol and expiration. A quote or chain that fails is left unpriced.
+ * The quotes of every option contract in `positions` (single options and Credit Spreads' Legs):
+ * one option chain per symbol and expiration. A chain that fails, or answers for another expiry
+ * than the one asked (Yahoo's front month), quotes nothing.
  */
-export async function fetchPrices(positions: readonly Position[]): Promise<Prices> {
-  const equities = [...new Set(positions.filter((p) => p.instrumentType !== "OPTION" && p.instrumentType !== "CREDIT_SPREAD").map((p) => p.symbol))];
+export async function fetchOptionQuotes(positions: readonly Position[]): Promise<OptionQuotes> {
   const chainKeys = new Map<string, { symbol: string; expiration: string | null }>();
   for (const p of positions) {
     if (p.instrumentType === "OPTION" || p.instrumentType === "CREDIT_SPREAD") chainKeys.set(optionKey(p.symbol, p.expiration), p);
   }
-  const [quotes, chains] = await Promise.all([
-    equities.length > 0 ? getQuotesBySymbol(equities).catch(() => new Map()) : Promise.resolve(new Map()),
-    Promise.all(
-      [...chainKeys].map(async ([key, { symbol, expiration }]) => {
-        try {
-          const chain = await getOptionChain(symbol, expiration ?? undefined);
-          const rows = new Map<string, number>();
-          // A source that answers another expiry than the one asked (Yahoo's front month) prices nothing.
-          if (expiration !== null && chain.selectedDate !== null && chain.selectedDate !== expiration) return [key, rows] as const;
-          for (const [type, list] of [["CALL", chain.calls], ["PUT", chain.puts]] as const) {
-            for (const r of list) if (r.strike !== null && r.lastPrice !== null) rows.set(contractKey(type, r.strike), r.lastPrice);
-          }
-          return [key, rows] as const;
-        } catch {
-          return [key, new Map<string, number>()] as const;
+  const chains = await Promise.all(
+    [...chainKeys].map(async ([key, { symbol, expiration }]) => {
+      const rows = new Map<string, OptionQuote>();
+      try {
+        const chain = await getOptionChain(symbol, expiration ?? undefined);
+        if (expiration !== null && chain.selectedDate !== null && chain.selectedDate !== expiration) return [key, rows] as const;
+        for (const [type, list] of [["CALL", chain.calls], ["PUT", chain.puts]] as const) {
+          for (const r of list) if (r.strike !== null) rows.set(contractKey(type, r.strike), { bid: r.bid, ask: r.ask, last: r.lastPrice });
         }
-      })
-    ),
-  ]);
+      } catch {
+        // Unquoted, like a chain with no rows.
+      }
+      return [key, rows] as const;
+    })
+  );
   const byChain = new Map(chains);
+  return (symbol, expiration, optionType, strike) => byChain.get(optionKey(symbol, expiration))?.get(contractKey(optionType, strike)) ?? null;
+}
+
+/**
+ * The live prices of every Position in `positions`: one quote request for all the equities and
+ * one option chain per symbol and expiration, priced at its last trade. A quote or chain that
+ * fails is left unpriced.
+ */
+export async function fetchPrices(positions: readonly Position[]): Promise<Prices> {
+  const equities = [...new Set(positions.filter((p) => p.instrumentType !== "OPTION" && p.instrumentType !== "CREDIT_SPREAD").map((p) => p.symbol))];
+  const [quotes, options] = await Promise.all([
+    equities.length > 0 ? getQuotesBySymbol(equities).catch(() => new Map()) : Promise.resolve(new Map()),
+    fetchOptionQuotes(positions),
+  ]);
   return {
     equity: (symbol) => quotes.get(symbol)?.price ?? null,
-    option: (symbol, expiration, optionType, strike) => byChain.get(optionKey(symbol, expiration))?.get(contractKey(optionType, strike)) ?? null,
+    option: (symbol, expiration, optionType, strike) => options(symbol, expiration, optionType, strike)?.last ?? null,
   };
 }

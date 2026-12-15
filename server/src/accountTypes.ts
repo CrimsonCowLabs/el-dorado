@@ -6,6 +6,20 @@ import { z } from "zod";
 
 export { ACCOUNT_TYPES, type AccountType };
 
+export type AccountTypeGroupId = "taxable" | "retirement" | "other";
+
+/** The groups Account Types total under (ADR-0019), in the Accounts page's order; the web app's lib/accountTypes.ts has the same. */
+export const ACCOUNT_TYPE_GROUPS: ReadonlyArray<{ id: AccountTypeGroupId; types: readonly AccountType[] }> = [
+  { id: "taxable", types: ["taxable"] },
+  { id: "retirement", types: ["traditional_ira", "roth_ira", "401k", "roth_401k"] },
+  { id: "other", types: ["hsa", "529", "other"] },
+];
+
+/** The group an Account Type totals under; a type this server doesn't know counts as Other. */
+export function accountTypeGroupOf(type: string): AccountTypeGroupId {
+  return ACCOUNT_TYPE_GROUPS.find((g) => (g.types as readonly string[]).includes(type))?.id ?? "other";
+}
+
 /** The Account Type a Portfolio has unless one is chosen, and every Portfolio from before #54. */
 export const DEFAULT_ACCOUNT_TYPE: AccountType = "taxable";
 

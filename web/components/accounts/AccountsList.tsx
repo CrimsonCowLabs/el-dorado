@@ -6,7 +6,9 @@ import { apiGet, apiPatch, apiPost, fmt } from "../../lib/api";
 import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
 import { accountBalances, parseCash, type PortfolioValue } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
+import { selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import AccountTypeSelect from "../AccountTypeSelect";
+import { Sparkline, ValuationChart } from "./ValuationChart";
 
 /** How long the Accounts page waits before asking for its Portfolios' values again. */
 const VALUES_REFRESH_MS = 60_000;
@@ -21,9 +23,21 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { da
  * changes in place, its value and its cash. A manual Portfolio's Cash Balance is set here, and an
  * AI-proposed one (a SET_CASH Pending Action) is confirmed or rejected here; a Linked Portfolio's
  * cash is its Broker's, with when it was synced. Below them, a form makes a new manual Portfolio.
+ * Above it all, the valuation history (ADR-0020, #56) charts the balance, a group or a Portfolio
+ * over the range chosen: the balance and each subtotal choose what it shows, and so does each
+ * Portfolio's sparkline.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
+  const [range, setRange] = useState<ValuationRange>("1Y");
+  const [selection, setSelection] = useState<ChartSelection>({ kind: "total" });
+  const historyQuery = useQuery({
+    queryKey: ["valuation-history", range],
+    queryFn: () => apiGet<ValuationHistory>(`/api/portfolios/valuations?range=${range}`),
+  });
+  const history = historyQuery.data;
+  const isSelected = (s: ChartSelection) => JSON.stringify(s) === JSON.stringify(selection);
+  const seriesOf = (id: number) => history?.portfolios.find((p) => p.id === id)?.points ?? [];
   const portfoliosQuery = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
   const valuesQuery = useQuery({
     queryKey: ["portfolio-values"],
@@ -33,6 +47,12 @@ export default function AccountsList() {
   const { data: brokers = [] } = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
   const portfolios = portfoliosQuery.data ?? [];
   const { total, groups } = accountBalances(portfolios, valuesQuery.data ?? []);
+  const chartLabel =
+    selection.kind === "total"
+      ? "Balance"
+      : selection.kind === "group"
+        ? (groups.find((g) => g.id === selection.id)?.label ?? "")
+        : (portfolios.find((p) => p.id === selection.id)?.name ?? "");
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["portfolios"] });
     qc.invalidateQueries({ queryKey: ["portfolio-values"] });
@@ -49,18 +69,41 @@ export default function AccountsList() {
   return (
     <div className="mt-3 flex flex-col gap-3" data-testid="accounts-list">
       {portfolios.length > 0 && (
+        <ValuationChart
+          label={chartLabel}
+          points={selectedSeries(history, selection)}
+          range={range}
+          onRange={setRange}
+          loading={historyQuery.isLoading}
+        />
+      )}
+      {historyQuery.error && <p className="down">{(historyQuery.error as Error).message}</p>}
+      {portfolios.length > 0 && (
         <div data-testid="account-balance">
-          <div className="text-[16px]">
+          <button
+            type="button"
+            className="text-[16px] text-left"
+            aria-pressed={isSelected({ kind: "total" })}
+            aria-label="Chart the balance"
+            onClick={() => setSelection({ kind: "total" })}
+          >
             <span className="dim">BALANCE </span>
             <span className="amber font-bold" data-testid="account-balance-total">
               {valuesQuery.data ? money(total) : "—"}
             </span>
-          </div>
+          </button>
           <div className="flex gap-3 dim">
             {groups.map((g) => (
-              <span key={g.id} data-testid={`account-subtotal-${g.id}`}>
+              <button
+                type="button"
+                key={g.id}
+                className={isSelected({ kind: "group", id: g.id }) ? "amber" : undefined}
+                aria-pressed={isSelected({ kind: "group", id: g.id })}
+                onClick={() => setSelection({ kind: "group", id: g.id })}
+                data-testid={`account-subtotal-${g.id}`}
+              >
                 {g.label.toUpperCase()} {valuesQuery.data ? money(g.subtotal) : "—"}
-              </span>
+              </button>
             ))}
           </div>
           {valuesQuery.error && <p className="down">{(valuesQuery.error as Error).message}</p>}
@@ -80,7 +123,15 @@ export default function AccountsList() {
                   <div className="flex gap-2 items-center flex-wrap">
                     <span className="font-bold">{p.name}</span>
                     {p.link && <span className="dim">LINKED · {describeLink(p.link, brokers)}</span>}
-                    <span className="ml-auto" data-testid="account-value">
+                    <span className="ml-auto">
+                      <Sparkline
+                        label={p.name}
+                        points={seriesOf(p.id)}
+                        selected={isSelected({ kind: "portfolio", id: p.id })}
+                        onSelect={() => setSelection({ kind: "portfolio", id: p.id })}
+                      />
+                    </span>
+                    <span data-testid="account-value">
                       {p.value ? money(p.value.value) : "—"}
                     </span>
                     <AccountTypeSelect

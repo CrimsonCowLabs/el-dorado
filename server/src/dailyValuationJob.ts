@@ -1,0 +1,157 @@
+// The end-of-day Daily Valuation job (ADR-0020, #56). Each trading day at 16:30 ET, or 30 minutes
+// after an early close, by the market calendar (ADR-0012), it brings daily Price Bars up to date
+// for every symbol held in a Portfolio or on the Workspace's watchlist, syncs each Linked Portfolio
+// from its Broker, and stores a live Daily Valuation of every Portfolio (dailyValuation.ts values
+// one). It runs once per trading day: the day's run is recorded in terminal.db before it starts,
+// so a restart after it ran doesn't run it again. A Portfolio that can't be valued (its Broker
+// unreachable, no price for a holding) is retried every RETRY_MINUTES that evening, up to
+// MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day.
+//
+// Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
+// are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
+import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { valuePortfolio } from "./dailyValuation.js";
+import type { DailyValuationStore, ValuationRun } from "./dailyValuationStore.js";
+import type { OptionQuotes } from "./portfolioValues.js";
+import type { Position } from "./routes/portfolio.js";
+
+/** How long after core's close the job runs: 16:30 ET on a full day, 13:30 on an early close. */
+export const DAILY_VALUATION_DELAY_MINUTES = 30;
+/** How many tries a trading day gets in all, the first included, before its unvalued Portfolios are left without a row. */
+export const DAILY_VALUATION_MAX_ATTEMPTS = 4;
+/** How long the job waits between tries at the Portfolios it couldn't value. */
+export const DAILY_VALUATION_RETRY_MINUTES = 30;
+
+/** The market calendar's answers the job needs; the real package's by default, a fake one in tests. */
+export interface ValuationCalendar {
+  coreHours(now: Date): { open: number; close: number } | null;
+  etClock(now: Date): { date: string; minutes: number };
+}
+export const MARKET_CALENDAR: ValuationCalendar = { coreHours, etClock };
+
+/**
+ * The trading day (YYYY-MM-DD, ET) the job should try now, or null. True on a trading day once
+ * DAILY_VALUATION_DELAY_MINUTES past core's close, when the day hasn't been tried yet, or when it
+ * has, isn't finished, has tries left and the last one was at least RETRY_MINUTES ago.
+ */
+export function dailyValuationDue(now: Date, runFor: (date: string) => ValuationRun | null, calendar: ValuationCalendar = MARKET_CALENDAR): string | null {
+  const core = calendar.coreHours(now);
+  if (core === null) return null;
+  const { date, minutes } = calendar.etClock(now);
+  if (minutes < core.close + DAILY_VALUATION_DELAY_MINUTES) return null;
+  const run = runFor(date);
+  if (run === null) return date;
+  if (run.finishedAt !== null || run.attempts >= DAILY_VALUATION_MAX_ATTEMPTS) return null;
+  return now.getTime() - new Date(run.lastAttemptAt).getTime() >= DAILY_VALUATION_RETRY_MINUTES * 60_000 ? date : null;
+}
+
+/** What the job reads and writes. */
+export interface DailyValuationDeps {
+  store: DailyValuationStore;
+  /** Every Portfolio's id. */
+  portfolioIds(): number[];
+  /** Whether the Portfolio is a Linked Portfolio. */
+  isLinked(portfolioId: number): boolean;
+  /** Syncs a Linked Portfolio from its Broker; false when the Broker couldn't be reached. */
+  syncLinked(portfolioId: number): Promise<boolean>;
+  /** A Portfolio's Positions (its Broker's last sync for a Linked one) and cash, or null when it's gone. */
+  holdings(portfolioId: number): { positions: Position[]; cash: number } | null;
+  /** The symbols on the Workspace's watchlist. */
+  watchlist(): string[];
+  /** Brings the daily Price Bars of `symbols` up to date, and answers each one's close on `date` that it has. */
+  refreshDailyCloses(symbols: string[], date: string): Promise<Map<string, number>>;
+  /** The quotes of the option contracts in `positions`. */
+  optionQuotes(positions: Position[]): Promise<OptionQuotes>;
+}
+
+export interface DailyValuationResult {
+  valued: number[];
+  failed: Array<{ portfolioId: number; problem: string }>;
+}
+
+/**
+ * Values every Portfolio not yet valued on `date` and stores each one that could be as a live
+ * Daily Valuation. First the daily Price Bars are brought up to date for the symbols those
+ * Portfolios hold (and, on `withWatchlist`, every watched one), and Linked Portfolios synced.
+ */
+export async function runDailyValuation(date: string, deps: DailyValuationDeps, { withWatchlist = true } = {}): Promise<DailyValuationResult> {
+  const valued = deps.store.valuedOn(date);
+  const ids = deps.portfolioIds().filter((id) => !valued.has(id));
+  const failed: DailyValuationResult["failed"] = [];
+
+  const synced = await Promise.all(ids.map(async (id) => (deps.isLinked(id) ? deps.syncLinked(id) : true)));
+  const toValue: Array<{ id: number; positions: Position[]; cash: number }> = [];
+  ids.forEach((id, i) => {
+    if (!synced[i]) return void failed.push({ portfolioId: id, problem: "its Broker couldn't be reached" });
+    const holdings = deps.holdings(id);
+    if (holdings) toValue.push({ id, ...holdings });
+  });
+
+  const positions = toValue.flatMap((p) => p.positions);
+  const held = positions.map((p) => p.symbol);
+  const symbols = [...new Set([...held, ...(withWatchlist ? deps.watchlist() : [])].map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  const [closes, quotes] = await Promise.all([deps.refreshDailyCloses(symbols, date), deps.optionQuotes(positions)]);
+
+  const done: number[] = [];
+  for (const p of toValue) {
+    const result = valuePortfolio(
+      date,
+      p,
+      {
+        close: (symbol) => closes.get(symbol.toUpperCase()) ?? null,
+        optionQuote: quotes,
+        lastMark: (symbol, expiration, optionType, strike) => deps.store.lastOptionPrice(p.id, { symbol, expiration, optionType, strike }, date),
+      }
+    );
+    if (!result.ok) {
+      failed.push({ portfolioId: p.id, problem: result.problem });
+      continue;
+    }
+    deps.store.save({ portfolioId: p.id, date, value: result.value, cash: result.cash, kind: "live", cashApproximate: false, incomplete: false, positions: result.positions });
+    done.push(p.id);
+  }
+  return { valued: done, failed };
+}
+
+/**
+ * One tick of the job: when a trading day is due (dailyValuationDue), records the try before
+ * starting, so a restart mid-run doesn't run it again at once, then values what's left. The day
+ * is finished when every Portfolio is valued or that was its last try. Never throws.
+ * Returns the day it tried, or null when nothing was due.
+ */
+export async function tickDailyValuation(
+  deps: DailyValuationDeps,
+  { now = new Date(), calendar = MARKET_CALENDAR }: { now?: Date; calendar?: ValuationCalendar } = {}
+): Promise<{ date: string; result: DailyValuationResult | null } | null> {
+  let date: string | null = null;
+  try {
+    date = dailyValuationDue(now, (d) => deps.store.run(d), calendar);
+    if (date === null) return null;
+    const run = deps.store.recordAttempt(date, now.toISOString());
+    const result = await runDailyValuation(date, deps, { withWatchlist: run.attempts === 1 });
+    for (const f of result.failed) console.warn(`[daily-valuation] ${date}: Portfolio ${f.portfolioId} not valued (try ${run.attempts}): ${f.problem}`);
+    if (result.failed.length === 0 || run.attempts >= DAILY_VALUATION_MAX_ATTEMPTS) deps.store.finishRun(date, new Date().toISOString());
+    return { date, result };
+  } catch (err) {
+    console.error("[daily-valuation] run failed", err);
+    return date === null ? null : { date, result: null };
+  }
+}
+
+/**
+ * Starts the job on the server's scheduler: a tick every `intervalMs` (default 60s, cheap when
+ * nothing is due), one at a time. `.unref()`'d like the other schedulers, so it never keeps the
+ * process alive on its own.
+ */
+export function startDailyValuations(deps: DailyValuationDeps, intervalMs = 60_000): NodeJS.Timeout {
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    void tickDailyValuation(deps).finally(() => {
+      running = false;
+    });
+  }, intervalMs);
+  timer.unref();
+  return timer;
+}

@@ -1,0 +1,85 @@
+// The Accounts page's valuation history (ADR-0020, #56), kept free of React: the series
+// GET /api/portfolios/valuations serves from the stored Daily Valuations, the change over a
+// range, and the geometry the chart and sparklines draw.
+
+export const VALUATION_RANGES = ["1M", "3M", "YTD", "1Y", "ALL"] as const;
+export type ValuationRange = (typeof VALUATION_RANGES)[number];
+
+/** One trading day of a series, and whether any Daily Valuation in it was backfilled. */
+export type HistoryPoint = { date: string; value: number; backfilled: boolean };
+
+/** What GET /api/portfolios/valuations?range= answers. */
+export type ValuationHistory = {
+  range: ValuationRange;
+  from: string | null;
+  total: HistoryPoint[];
+  groups: Array<{ id: string; points: HistoryPoint[] }>;
+  portfolios: Array<{ id: number; points: HistoryPoint[] }>;
+};
+
+/** What the chart shows: the balance, one Account Type group, or one Portfolio. */
+export type ChartSelection = { kind: "total" } | { kind: "group"; id: string } | { kind: "portfolio"; id: number };
+
+/** The selected series of `history`, empty when it has none. */
+export function selectedSeries(history: ValuationHistory | undefined, selection: ChartSelection): HistoryPoint[] {
+  if (!history) return [];
+  if (selection.kind === "total") return history.total;
+  if (selection.kind === "group") return history.groups.find((g) => g.id === selection.id)?.points ?? [];
+  return history.portfolios.find((p) => p.id === selection.id)?.points ?? [];
+}
+
+/**
+ * The change from a series' first day to its last, in dollars and percent of the first; percent
+ * is null when the first value is zero. Null with fewer than two days.
+ */
+export function rangeChange(points: readonly HistoryPoint[]): { change: number; percent: number | null } | null {
+  if (points.length < 2) return null;
+  const first = points[0].value;
+  const change = points[points.length - 1].value - first;
+  return { change, percent: first === 0 ? null : (change / Math.abs(first)) * 100 };
+}
+
+const dayMs = (date: string) => Date.parse(`${date}T00:00:00Z`);
+
+/** Where a series' points fall in a `width` × `height` box, and its line as SVG paths. */
+export type ChartGeometry = {
+  points: Array<HistoryPoint & { x: number; y: number }>;
+  /** Runs of the line: solid where both ends are live, dashed (backfilled) where either end was recomputed. */
+  runs: Array<{ d: string; backfilled: boolean }>;
+  min: number;
+  max: number;
+};
+
+/**
+ * Lays `points` out by date across `width` and by value up `height`, inset by `pad`. Days without
+ * a point (weekends, holidays, a Portfolio left without a Daily Valuation) take their room on the
+ * date axis and the line runs straight across them.
+ */
+export function chartGeometry(points: readonly HistoryPoint[], width: number, height: number, pad = 0): ChartGeometry {
+  if (points.length === 0) return { points: [], runs: [], min: 0, max: 0 };
+  const values = points.map((p) => p.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const t0 = dayMs(points[0].date);
+  const span = dayMs(points[points.length - 1].date) - t0;
+  const x = (date: string) => pad + (span === 0 ? (width - 2 * pad) / 2 : ((dayMs(date) - t0) / span) * (width - 2 * pad));
+  const y = (value: number) => (max === min ? height / 2 : pad + (1 - (value - min) / (max - min)) * (height - 2 * pad));
+  const laid = points.map((p) => ({ ...p, x: x(p.date), y: y(p.value) }));
+
+  const runs: ChartGeometry["runs"] = [];
+  const at = (p: { x: number; y: number }) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+  for (let i = 1; i < laid.length; i++) {
+    const backfilled = laid[i - 1].backfilled || laid[i].backfilled;
+    const last = runs[runs.length - 1];
+    if (last && last.backfilled === backfilled) last.d += ` L${at(laid[i])}`;
+    else runs.push({ d: `M${at(laid[i - 1])} L${at(laid[i])}`, backfilled });
+  }
+  return { points: laid, runs, min, max };
+}
+
+/** The point of `geometry` nearest to `x` across, for the hover readout. */
+export function nearestPoint(geometry: ChartGeometry, x: number): ChartGeometry["points"][number] | null {
+  let best: ChartGeometry["points"][number] | null = null;
+  for (const p of geometry.points) if (best === null || Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
+  return best;
+}

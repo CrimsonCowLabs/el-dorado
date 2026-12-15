@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { SETTINGS_TABLE_SQL } from "./config.js";
+import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
@@ -277,6 +278,9 @@ CREATE TABLE IF NOT EXISTS pending_orders (
 -- of the same name still win; see config.ts. IF NOT EXISTS, so an existing
 -- terminal.db gains the table on its next startup.
 ${SETTINGS_TABLE_SQL}
+-- Daily Valuations (ADR-0020, #56): each Portfolio's value on each trading day, with a row per
+-- Position, and the end-of-day job's record of the days it ran. See dailyValuationStore.ts.
+${DAILY_VALUATION_TABLES_SQL}
 `);
 
 // Migration for a pre-eodgooch/OpenTerminal#85 audit_log table: its event_type CHECK constraint predates the
