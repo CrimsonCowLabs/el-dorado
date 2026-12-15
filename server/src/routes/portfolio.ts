@@ -50,9 +50,9 @@ portfolioRouter.get("/", (_req, res) => {
  * POST /linked (ADR-0011, eodgooch/OpenTerminal#196): links one account at a registered Broker as a new Linked
  * Portfolio, named `name` or after the Broker and account, syncs its Positions and balances
  * from the Broker, and imports the last 365 days of its fills as Transactions (eodgooch/OpenTerminal#197). A failed
- * import still links: the server's fill importer tries again on its next round.
+ * import still links: the server's fill importer tries again on its next round. Its Account Type
+ * is the one the picker sends, as the user confirmed it (#54), or else the account's own.
  */
-// The picker sends the Account Type the user confirmed (#54); left out, the account's own is taken.
 portfolioRouter.post("/linked", async (req, res) => {
   const parsed = z
     .object({

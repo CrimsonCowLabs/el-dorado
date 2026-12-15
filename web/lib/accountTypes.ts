@@ -37,11 +37,6 @@ export function accountTypeGroupOf(type: string): AccountTypeGroupId {
   return ACCOUNT_TYPE_GROUPS.find((g) => (g.types as readonly string[]).includes(type))?.id ?? "other";
 }
 
-/** An Account Type's name, or the value itself for one this app doesn't know. */
-export function accountTypeLabel(type: string): string {
-  return ACCOUNT_TYPE_LABELS[type as AccountType] ?? type;
-}
-
 /**
  * Portfolios under their Account Type groups, in the groups' order (Taxable, Retirement, Other),
  * each group's Portfolios by Account Type in ACCOUNT_TYPES order, then as given. Every group is

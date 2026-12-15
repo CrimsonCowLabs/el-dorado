@@ -3,7 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
-import type { AccountType } from "../../lib/accountTypes";
+import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
 import AccountTypeSelect from "../AccountTypeSelect";
 import {
   linkableBrokers,
@@ -41,7 +41,7 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
   const unlinked = accounts.filter((a) => a.linkedPortfolioId === null);
   const account = accountId && unlinked.some((a) => a.id === accountId) ? accountId : unlinked[0]?.id ?? "";
   const picked = unlinked.find((a) => a.id === account);
-  const accountType = chosenType ?? picked?.accountType ?? "taxable";
+  const accountType = chosenType ?? picked?.accountType ?? DEFAULT_ACCOUNT_TYPE;
 
   const link = useMutation({
     mutationFn: () => apiPost<Portfolio>("/api/portfolios/linked", { brokerId: broker, accountId: account, accountType }),

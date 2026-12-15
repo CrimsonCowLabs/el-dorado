@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_TYPE_LABELS, ACCOUNT_TYPES, accountTypeGroupOf, accountTypeLabel, groupByAccountType } from "./accountTypes";
+import { ACCOUNT_TYPE_LABELS, ACCOUNT_TYPES, accountTypeGroupOf, groupByAccountType } from "./accountTypes";
 
 describe("Account Type groups (ADR-0019, #54)", () => {
   it("puts taxable under Taxable, the IRAs and 401(k)s under Retirement, and HSA, 529 and other under Other", () => {
@@ -8,10 +8,8 @@ describe("Account Type groups (ADR-0019, #54)", () => {
     for (const t of ["hsa", "529", "other"]) expect(accountTypeGroupOf(t)).toBe("other");
   });
 
-  it("counts a type it doesn't know as Other, and shows it as it comes", () => {
+  it("counts a type it doesn't know as Other", () => {
     expect(accountTypeGroupOf("sep_ira")).toBe("other");
-    expect(accountTypeLabel("sep_ira")).toBe("sep_ira");
-    expect(accountTypeLabel("401k")).toBe("401(k)");
   });
 
   it("names every Account Type", () => {

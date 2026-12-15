@@ -323,6 +323,7 @@ export async function linkAccount(
   const account = accounts.find((a) => a.id === accountId);
   if (!account) return { ok: false, status: 404, error: `the Broker has no account "${accountId}"` };
   const portfolioName = name ?? `${broker.name} ${account.name}`;
+  const portfolioType = accountType ?? account.accountType;
 
   const create = db.transaction(() => {
     const taken = db
@@ -331,7 +332,7 @@ export async function linkAccount(
     if (taken) return { error: "that account is already linked to a Portfolio" };
     if (db.prepare("SELECT 1 FROM portfolios WHERE name = ?").get(portfolioName)) return { error: "portfolio name already exists" };
     const id = Number(
-      db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(portfolioName, accountType ?? account.accountType)
+      db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(portfolioName, portfolioType)
         .lastInsertRowid
     );
     db.prepare(
@@ -345,6 +346,6 @@ export async function linkAccount(
   await syncLinkedPortfolio(registry, created.id);
   return {
     ok: true,
-    portfolio: { id: created.id, name: portfolioName, accountType: accountType ?? account.accountType, link: getPortfolioLink(created.id) as PortfolioLink },
+    portfolio: { id: created.id, name: portfolioName, accountType: portfolioType, link: getPortfolioLink(created.id) as PortfolioLink },
   };
 }

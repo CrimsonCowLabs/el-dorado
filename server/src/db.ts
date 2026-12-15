@@ -116,7 +116,8 @@ END;
 
 // A Portfolio's columns added after it was first made, each added to an older DB by the
 // migration further down: its Account Type (ADR-0019, #54), `taxable` unless chosen, so every
-// Portfolio from before it is `taxable`.
+// Portfolio from before it is `taxable`. Its CHECK is fixed once the column exists: a type added
+// to ACCOUNT_TYPES later needs the table rebuilt, as the transactions source CHECK was below.
 const PORTFOLIO_COLUMNS = [
   {
     name: "account_type",
