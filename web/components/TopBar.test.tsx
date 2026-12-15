@@ -79,6 +79,27 @@ describe("TopBar", () => {
     expect(screen.queryByText("⏻")).toBeNull();
   });
 
+  it("never wraps, and keeps the symbol search wide enough to read", () => {
+    renderAt("/");
+    expect(screen.getByRole("banner").className).toContain("whitespace-nowrap");
+    const search = screen.getByRole("button", { name: /search symbol/ });
+    expect(search.className).toContain("xl:min-w-[220px]");
+    expect(search.className).not.toContain("min-w-0");
+  });
+
+  it("shows the Market Session abbreviated from 1280px, in full from 1920px and in its tooltip", () => {
+    renderAt("/");
+    const full = screen.getByTitle(/^NYSE ARCA /);
+    expect(full.className).toContain("hidden xl:inline");
+    expect(full.textContent).toMatch(/● (CORE|OVERNIGHT|EARLY|LATE|CLOSED) · OPT (OPEN|CLOSED)/);
+  });
+
+  it("has the feeds lamp in place of the inline feed list", () => {
+    renderAt("/");
+    expect(screen.getByRole("button", { name: "Feeds: connecting…" })).toBeTruthy();
+    expect(screen.queryByText(/^feeds:/)).toBeNull();
+  });
+
   it("asks before a tab leaves a page with unsaved edits, and stays when the answer is no", () => {
     const guard = vi.fn(() => false);
     renderAt("/settings/ai", guard);

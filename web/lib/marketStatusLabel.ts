@@ -24,3 +24,15 @@ export function marketStatusLabel(session: MarketSession): { text: string; class
   const equity = equitySessionLabel(session.equity);
   return { text: `${equity.text} · OPTIONS ${session.optionsOpen ? "OPEN" : "CLOSED"}`, className: equity.className };
 }
+
+/**
+ * The top bar's market status where it is short of room (a laptop-width window): the same two
+ * parts, abbreviated, e.g. "OVERNIGHT · OPT CLOSED" for marketStatusLabel's
+ * "NYSE ARCA OVERNIGHT · OPTIONS CLOSED", which stays its tooltip. Coloured as equitySessionLabel.
+ */
+export function compactMarketStatusLabel(session: MarketSession): { text: string; className: string } {
+  return {
+    text: `${session.equity.toUpperCase()} · OPT ${session.optionsOpen ? "OPEN" : "CLOSED"}`,
+    className: SESSION_CLASS[session.equity],
+  };
+}

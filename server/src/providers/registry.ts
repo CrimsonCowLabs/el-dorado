@@ -6,6 +6,8 @@ export type ProviderStats = {
   avgLatencyMs: number | null;
   lastError: string | null;
   lastSuccess: string | null;
+  /** When its last call failed, so a provider that answered once but fails now shows as failing. */
+  lastFailure: string | null;
 };
 
 const stats = new Map<string, ProviderStats>();
@@ -13,7 +15,7 @@ const stats = new Map<string, ProviderStats>();
 function getStats(name: string): ProviderStats {
   let s = stats.get(name);
   if (!s) {
-    s = { name, ok: 0, failed: 0, lastLatencyMs: null, avgLatencyMs: null, lastError: null, lastSuccess: null };
+    s = { name, ok: 0, failed: 0, lastLatencyMs: null, avgLatencyMs: null, lastError: null, lastSuccess: null, lastFailure: null };
     stats.set(name, s);
   }
   return s;
@@ -34,6 +36,7 @@ export async function tracked<T>(provider: string, fn: () => Promise<T>): Promis
   } catch (err) {
     s.failed++;
     s.lastError = err instanceof Error ? err.message : String(err);
+    s.lastFailure = new Date().toISOString();
     throw err;
   }
 }
