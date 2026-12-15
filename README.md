@@ -364,24 +364,41 @@ Both images use the same `terminal-data` volume, so your data and settings carry
 
 Passkeys need HTTPS (or `localhost`) and a domain name, not an IP address, so opening El Dorado at `http://100.x.y.z:3000` from another device means signing in with the password. If the machine running El Dorado is on a [Tailscale](https://tailscale.com) tailnet, `tailscale serve` gives it an HTTPS address with a real certificate that only your tailnet can reach, and the ports can stay published on `127.0.0.1`:
 
-1. In the Tailscale admin console, under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**.
-2. On the machine running El Dorado, serve the web app over HTTPS:
+1. Open El Dorado once at the address you use now, in the browser that has your layout, and sign in. That copies your workspace to the server ([Updating](#updating)). The HTTPS address is a new origin with an empty browser cache, so if the server has no workspace yet, it shows the default layout there.
+2. In the Tailscale admin console, under **DNS**, turn on **MagicDNS** and **HTTPS Certificates**.
+3. On the machine running El Dorado, serve the web app over HTTPS:
 
    ```bash
    tailscale serve --bg 3000
    ```
 
    It prints the address, `https://<machine>.<tailnet>.ts.net`. `tailscale serve status` shows it again, and `tailscale serve --https=443 off` stops it.
-3. Set `WEB_ORIGIN` to that address in the `.env` next to `docker-compose.yml`, and restart the api so it takes effect:
+4. Set `WEB_ORIGIN` to that address in the `.env` next to `docker-compose.yml`, and restart the api so it takes effect:
 
    ```bash
    echo 'WEB_ORIGIN=https://<machine>.<tailnet>.ts.net' >> .env
    docker compose up -d
    ```
 
-4. Open `https://<machine>.<tailnet>.ts.net`, sign in, and register a passkey (Settings › Passkeys), once on each device you use.
+5. Open `https://<machine>.<tailnet>.ts.net`, sign in, and register a passkey (Settings › Passkeys), once on each device you use.
 
 The api derives the passkeys' relying party from `WEB_ORIGIN`: its host name is the relying party ID, and a passkey answer from any other origin is refused. So a passkey registered at the tailnet address works only there, not at `http://localhost:3000`, and changing `WEB_ORIGIN` to another host name means registering your passkeys again (the password keeps working). `tailscale serve` tells the web app the request came over HTTPS (`X-Forwarded-Proto: https`), so the session cookie is marked `Secure`.
+
+`tailscale serve --bg` keeps its configuration in Tailscale's own state, so it comes back after a reboot. Keep the published ports on `127.0.0.1` and point `tailscale serve` at `127.0.0.1` too. Publishing them on the machine's Tailscale IP (`100.x.y.z:3000:3000`) breaks at boot: Docker can start the containers before Tailscale has brought that address up, and then they fail with `cannot assign requested address` and stay down.
+
+#### More than one app on the same machine
+
+The machine has one tailnet name, so each app it serves over HTTPS needs its own port or path at that name. Give each app its own HTTPS port: it works with any app, while a path (`--set-path=/otherapp`) works only for apps built to run under a path prefix, and El Dorado isn't one of them. If port 443 already serves another app, serve El Dorado on another port and include that port in `WEB_ORIGIN`:
+
+```bash
+sudo tailscale serve --bg --https=3443 http://127.0.0.1:3000
+echo 'WEB_ORIGIN=https://<machine>.<tailnet>.ts.net:3443' >> .env
+docker compose up -d
+```
+
+To add the next app, publish it on `127.0.0.1:<port>` and serve it on a free HTTPS port with `sudo tailscale serve --bg --https=<https-port> http://127.0.0.1:<port>`. `tailscale serve status` lists what each port serves, `sudo tailscale serve --https=<https-port> off` removes one, and `sudo tailscale serve reset` removes them all. Without `sudo tailscale set --operator=$USER` once, changing the configuration needs `sudo`.
+
+The relying party ID is the host name alone, so a passkey registered at `https://<machine>.<tailnet>.ts.net:3443` still works if El Dorado later moves to another port at the same name, once `WEB_ORIGIN` names the new port.
 
 ### Updating
 
