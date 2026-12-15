@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   fetchPasskeyStatus,
   passkeyChoice,
@@ -13,15 +13,17 @@ import { SIGN_UP_PATH } from "../../lib/pageGate";
 import { fetchSignUpStatus, offersSignUp } from "../../lib/signUp";
 import AuthPanel from "./AuthPanel";
 import CredentialsForm, { goToNextPage } from "./CredentialsForm";
+import FlapText from "./FlapText";
+import SessionBoard from "./SessionBoard";
 
 const TITLE = "SIGN IN";
-const INTRO = "Sign in to El Dorado.";
 
 /**
  * The sign-in page (#17, #18). With a passkey registered and a page that can use one, it leads
  * with "Sign in with passkey" and keeps the password one click away. Otherwise it shows the
  * password form straight away and says briefly why no passkey is offered. It is also the landing
- * page (ADR-0018, #53): a short branded welcome sits beside the form. While Sign-up mode is Open
+ * page (ADR-0018, #53): the wordmark, one line of welcome and the session board sit beside the
+ * form, in the split-flap board look (#73, #74). While Sign-up mode is Open
  * (ADR-0021, #71) and there is room for another User, it offers Create account, which opens /sign-up.
  */
 export default function SignIn() {
@@ -80,44 +82,64 @@ export function SignInView({
   onPasskey?: () => void;
   onUsePassword?: (usePassword: boolean) => void;
 }) {
+  // The button is disabled while the passkey prompt is open, which drops its focus: give it
+  // back with the refusal, so Enter tries again.
+  const passkeyButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (error) passkeyButton.current?.focus();
+  }, [error]);
+
   if (!choice.usable || usePassword) {
     return (
       <CredentialsForm
         title={TITLE}
-        intro={INTRO}
         submitLabel="Sign in"
         aside={<SignInWelcome />}
         notice={choice.usable ? undefined : choice.reason}
         footer={
           (choice.usable || canSignUp) && (
-            <div className="flex flex-col items-start gap-1">
+            <>
               {choice.usable && (
-                <button type="button" className="dim underline" onClick={() => onUsePassword?.(false)}>
+                <button type="button" className="so-link" onClick={() => onUsePassword?.(false)}>
                   Use a passkey instead
                 </button>
               )}
               {canSignUp && <CreateAccountLink />}
-            </div>
+            </>
           )
         }
       />
     );
   }
   return (
-    <AuthPanel title={TITLE} aside={<SignInWelcome />}>
-      <div className="dim">{INTRO}</div>
-      <button type="button" className="term-btn amber" autoFocus disabled={busy} onClick={onPasskey}>
+    <AuthPanel
+      title={TITLE}
+      aside={<SignInWelcome />}
+      footer={
+        <>
+          <button type="button" className="so-link" onClick={() => onUsePassword?.(true)}>
+            Use password instead
+          </button>
+          {canSignUp && <CreateAccountLink />}
+        </>
+      }
+    >
+      <button
+        ref={passkeyButton}
+        type="button"
+        className="so-btn so-btn-primary so-btn-wide"
+        autoFocus
+        disabled={busy}
+        aria-busy={busy || undefined}
+        onClick={onPasskey}
+      >
         {busy ? "Waiting for your passkey…" : "Sign in with passkey"}
       </button>
       {error && (
-        <div className="down" role="alert">
+        <p className="so-error" role="alert">
           {error}
-        </div>
+        </p>
       )}
-      <button type="button" className="dim underline self-start" onClick={() => onUsePassword?.(true)}>
-        Use password instead
-      </button>
-      {canSignUp && <CreateAccountLink />}
     </AuthPanel>
   );
 }
@@ -125,7 +147,7 @@ export function SignInView({
 /** Opens the sign-up page, while Sign-up mode is Open (#71). */
 function CreateAccountLink() {
   return (
-    <a className="dim underline self-start" href={SIGN_UP_PATH}>
+    <a className="so-link so-link-muted" href={SIGN_UP_PATH}>
       No account? Create account
     </a>
   );
@@ -135,29 +157,27 @@ function CreateAccountLink() {
 export function SignInLoading() {
   return (
     <AuthPanel title={TITLE} aside={<SignInWelcome />}>
-      <div className="dim">…</div>
+      <p className="so-intro" role="status">
+        Checking for a passkey…
+      </p>
     </AuthPanel>
   );
 }
 
 /**
- * The welcome beside the sign-in form, which makes the sign-in page the landing page too
- * (ADR-0018): there is no public page apart from it. Wide, it sits to the form's left; below
- * about 800px wide, where the two wouldn't fit side by side, it isn't shown, so the form comes
- * first. It follows the form in the markup too, for screen readers and the keyboard.
+ * The wordmark, one line of welcome and the session board (#74), which make the sign-in page the
+ * landing page too (ADR-0018): there is no public page apart from it. Wide, they sit to the form's
+ * left; below about 800px they sit above it, the board down to the current session's row. They
+ * follow the form in the markup, so the form comes first for screen readers and the keyboard.
  */
 function SignInWelcome() {
   return (
-    <section
-      aria-label="Welcome"
-      className="hidden min-[800px]:flex order-first w-[320px] shrink-0 flex-col gap-3 text-[12px]"
-    >
-      <h1 className="amber font-bold tracking-widest text-[20px]">EL DORADO</h1>
-      <p>A terminal-style workspace for the rest of us, built entirely on free, public market data.</p>
-      <p className="dim">
-        Charts, quotes, news and your Portfolios in one Workspace, with an AI assistant beside them. Dark, dense and
-        keyboard-driven, and running on your own server.
+    <section aria-label="Welcome" className="so-welcome">
+      <p className="so-wordmark">
+        <FlapText text="El Dorado" />
       </p>
+      <p className="so-welcome-line">A terminal for the rest of us, on free, public market data.</p>
+      <SessionBoard />
     </section>
   );
 }

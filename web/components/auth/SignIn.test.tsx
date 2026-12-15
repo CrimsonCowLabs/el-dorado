@@ -46,7 +46,23 @@ describe("SignInView", () => {
     }
   });
 
-  // ADR-0018 (#53): the sign-in page doubles as the landing page.
+  // #74: a refusal shows in place in the panel, under the button, never as a toast.
+  it("shows a refused passkey in place in the panel, as an alert", () => {
+    const html = renderToStaticMarkup(
+      <SignInView choice={{ usable: true }} usePassword={false} error="That passkey wasn't accepted." />
+    );
+    expect(html).toMatch(/<p class="so-error" role="alert">That passkey wasn(&#x27;|')t accepted\.<\/p>/);
+    expect(html.indexOf("Sign in with passkey")).toBeLessThan(html.indexOf("so-error"));
+  });
+
+  it("says it is waiting while the passkey prompt is open, and can't be pressed twice", () => {
+    const html = renderToStaticMarkup(<SignInView choice={{ usable: true }} usePassword={false} busy />);
+    expect(html).toContain("Waiting for your passkey…");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Waiting for your passkey…/);
+  });
+
+  // ADR-0018 (#53): the sign-in page doubles as the landing page. #74: the wordmark, one line of
+  // welcome and the session board, in the split-flap board look.
   describe("the welcome beside the form", () => {
     const states = {
       passkey: <SignInView choice={{ usable: true }} usePassword={false} />,
@@ -56,19 +72,31 @@ describe("SignInView", () => {
     };
 
     for (const [name, view] of Object.entries(states)) {
-      it(`shows the branded welcome with the ${name} form`, () => {
+      it(`shows the wordmark, one line of welcome and the session board with the ${name} form`, () => {
         const html = renderToStaticMarkup(view);
-        expect(html).toContain("EL DORADO");
+        expect(html).toContain('<p class="so-wordmark">');
+        expect(html).toContain("El Dorado");
+        expect(html.match(/<p class="so-welcome-line">/g)).toHaveLength(1);
         expect(html).toContain("free, public market data");
+        expect(html).toContain('<section class="so-board" aria-label="Market Sessions"');
+        expect(html.match(/<th scope="row">/g)).toHaveLength(4);
       });
 
-      it(`puts the ${name} form first and hides the welcome on narrow screens`, () => {
+      it(`puts the ${name} form first in the markup, with the welcome shown at every width`, () => {
         const html = renderToStaticMarkup(view);
-        expect(html.indexOf("SIGN IN")).toBeLessThan(html.indexOf("EL DORADO"));
+        expect(html.indexOf("SIGN IN")).toBeLessThan(html.indexOf('aria-label="Welcome"'));
         const welcomeClasses = html.match(/<section aria-label="Welcome" class="([^"]*)"/)?.[1].split(" ");
-        expect(welcomeClasses).toContain("hidden");
-        expect(welcomeClasses).toContain("min-[800px]:flex");
+        expect(welcomeClasses).toEqual(["so-welcome"]);
+        // The server's render states no session: the browser reads its own clock once mounted.
+        expect(html).toContain('aria-busy="true"');
+        expect(html).not.toMatch(/OPEN|NEXT|CLOSED/);
       });
     }
+  });
+
+  // #74: the signed-out look is scoped to the signed-out screen, so no signed-in page changes.
+  it("draws inside the .signed-out scope", () => {
+    const html = renderToStaticMarkup(<SignInView choice={{ usable: true }} usePassword={false} />);
+    expect(html.startsWith('<div class="signed-out">')).toBe(true);
   });
 });

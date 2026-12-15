@@ -1,0 +1,563 @@
+/*
+ * The signed-out pages' look (#73, #74): a split-flap departure board in a brushed-steel frame.
+ * Everything here is scoped under .signed-out, the root AuthScreen draws, and this file is
+ * imported only by AuthScreen, so the Workspace, Accounts and Settings keep globals.css's look.
+ *
+ * Faces, both SIL Open Font License 1.1, self-hosted from Google Fonts: Barlow Condensed
+ * (Jeremy Tribby) for the board, the wordmark and headings; Public Sans (USWDS) for the form.
+ */
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-500-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-500-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/barlow-condensed-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/public-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Public Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/public-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ---- Tokens ------------------------------------------------------------------------------ */
+
+.signed-out {
+  /* Faces */
+  --so-face-board: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --so-face-form: "Public Sans", system-ui, sans-serif;
+
+  /* The concourse wall the board hangs on */
+  --so-ground: #121417;
+  /* Brushed steel: the frame round the board and the panel */
+  --so-steel-hi: #c4c9cf;
+  --so-steel: #9da3ab;
+  --so-steel-lo: #6b7179;
+  --so-steel-edge: #3a3e44;
+  --so-steel-grain: repeating-linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.07) 0 1px,
+    rgb(0 0 0 / 0.05) 1px 2px,
+    transparent 2px 3px
+  );
+  --so-steel-fill: var(--so-steel-grain), linear-gradient(180deg, var(--so-steel-hi), var(--so-steel) 55%, var(--so-steel-lo));
+  /* Matte flap faces and the hinge across each one */
+  --so-flap: #17181a;
+  --so-flap-top: #1d1f21;
+  --so-flap-hinge: #000000;
+  --so-flap-text: #f1eee6;
+  /* The panel's face and the wells its inputs sit in */
+  --so-face: #17191c;
+  --so-well: #0c0d0f;
+  --so-rule: #2c3035;
+  /* Text on the ground and on faces */
+  --so-text: #ebe8e0;
+  --so-text-muted: #a4a9b0;
+  /* Lamps: amber marks now and attention, dim red marks closed and refused */
+  --so-amber: #ffb020;
+  --so-amber-ink: #17130a;
+  --so-amber-dim: #6e5216;
+  --so-amber-glass: #8f6d1c;
+  --so-red: #f0706a;
+  --so-red-lamp: #b0453e;
+  --so-red-wash: rgb(176 69 62 / 0.14);
+
+  /* The shell itself: its own scroller, since globals.css hides the body's overflow */
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  background: var(--so-ground);
+  color: var(--so-text);
+  font-family: var(--so-face-form);
+  font-size: 15px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--so-amber);
+  color-scheme: dark;
+  scrollbar-color: var(--so-steel-lo) var(--so-ground);
+}
+.signed-out ::selection {
+  background: var(--so-amber);
+  color: var(--so-amber-ink);
+}
+.signed-out :focus-visible {
+  outline: 2px solid var(--so-amber);
+  outline-offset: 2px;
+}
+
+/* ---- The screen: the form, and beside it (wide) or above it (narrow) the aside ------------ */
+
+.so-screen {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 420px);
+  justify-content: center;
+  align-content: center;
+  gap: 28px;
+  padding: 24px 16px 40px;
+}
+.so-screen > .so-aside {
+  order: -1;
+  min-width: 0;
+}
+@media (min-width: 800px) {
+  .so-screen--with-aside {
+    grid-template-columns: minmax(0, 560px) minmax(0, 400px);
+    align-items: center;
+    gap: 56px;
+    padding: 48px 32px;
+  }
+}
+
+/* ---- The panel: a steel frame round a matte face -------------------------------------------- */
+
+.so-panel {
+  width: 100%;
+  padding: 5px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.so-panel-face {
+  background: var(--so-face);
+  border: 1px solid #000;
+}
+.so-panel-title {
+  margin: 0;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--so-rule);
+  font-family: var(--so-face-board);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--so-flap-text);
+}
+.so-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+.so-panel-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--so-rule);
+}
+
+/* ---- Text in the panel ---------------------------------------------------------------------- */
+
+.so-intro,
+.signed-out .dim {
+  margin: 0;
+  color: var(--so-text-muted);
+}
+/* Why no passkey is offered, or another fact the panel states */
+.so-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--so-rule);
+  background: var(--so-well);
+  color: var(--so-text-muted);
+  font-size: 14px;
+}
+/* A refusal, in place in the panel: dim red lamp, red text */
+.so-error,
+.signed-out .down {
+  color: var(--so-red);
+}
+.so-error {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--so-red-lamp);
+  background: var(--so-red-wash);
+  font-size: 14px;
+}
+.so-error::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--so-red-lamp);
+  box-shadow: inset 0 0 0 1px var(--so-red);
+  transform: translateY(-1px);
+}
+.signed-out .amber {
+  color: var(--so-amber);
+}
+
+/* ---- Fields ---------------------------------------------------------------------------------- */
+
+.so-field,
+.signed-out label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--so-face-board);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.signed-out input {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--so-steel-lo);
+  border-radius: 0;
+  background: var(--so-well);
+  color: var(--so-text);
+  font-family: var(--so-face-form);
+  font-size: 16px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.signed-out input:hover {
+  border-color: var(--so-steel);
+}
+.signed-out input:focus {
+  border-color: var(--so-amber);
+}
+.signed-out input:focus-visible {
+  outline-offset: 1px;
+}
+
+/* ---- Buttons and links: standard controls in the board's voice ---------------------------- */
+
+.so-btn,
+.signed-out .term-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 1px solid var(--so-steel-lo);
+  border-radius: 0;
+  background: var(--so-face);
+  color: var(--so-text);
+  font-family: var(--so-face-board);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.so-btn:hover,
+.signed-out .term-btn:hover {
+  border-color: var(--so-steel-hi);
+  color: var(--so-text);
+}
+/* The one primary action: an amber lamp face */
+.so-btn-primary,
+.signed-out .term-btn.amber {
+  border-color: var(--so-amber);
+  background: var(--so-amber);
+  color: var(--so-amber-ink);
+}
+.so-btn-primary:hover,
+.signed-out .term-btn.amber:hover {
+  border-color: #ffc552;
+  background: #ffc552;
+  color: var(--so-amber-ink);
+}
+.so-btn:disabled,
+.signed-out .term-btn:disabled {
+  cursor: progress;
+}
+.so-btn-primary:disabled,
+.signed-out .term-btn.amber:disabled {
+  border-color: var(--so-amber-dim);
+  background: var(--so-amber-dim);
+  color: var(--so-flap-text);
+}
+.so-btn-wide {
+  width: 100%;
+}
+.so-link,
+.signed-out .underline {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--so-text);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-decoration-color: var(--so-steel-lo);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.so-link:hover,
+.signed-out .underline:hover {
+  color: var(--so-amber);
+  text-decoration-color: var(--so-amber);
+}
+.so-link-muted {
+  color: var(--so-text-muted);
+}
+
+/* ---- Split-flap text: a strip of flap cells, each split by its hinge ------------------------ */
+
+.so-flap {
+  position: relative;
+  display: inline-flex;
+  gap: 2px;
+  font-family: var(--so-face-board);
+  font-weight: 600;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--so-flap-text);
+}
+.so-flap-cell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.78em;
+  height: 1.38em;
+  /* Upper flap, the hinge gap, lower flap: drawn behind the letter so small text stays crisp */
+  background: linear-gradient(
+    180deg,
+    var(--so-flap-top) 0 calc(50% - 1px),
+    var(--so-flap-hinge) calc(50% - 1px) calc(50% + 1px),
+    var(--so-flap) calc(50% + 1px) 100%
+  );
+  border-radius: 2px;
+}
+
+/* ---- The wordmark and welcome ---------------------------------------------------------------- */
+
+.so-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.so-wordmark {
+  margin: 0;
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 6px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.so-wordmark .so-flap {
+  padding: 6px;
+  gap: 3px;
+  background: #050607;
+  font-size: 30px;
+  font-weight: 700;
+}
+.so-welcome-line {
+  margin: 0;
+  color: var(--so-text-muted);
+}
+@media (min-width: 800px) {
+  .so-welcome {
+    gap: 18px;
+  }
+  .so-wordmark .so-flap {
+    font-size: 46px;
+  }
+  .so-welcome-line {
+    font-size: 17px;
+  }
+}
+
+/* ---- The session board: a semantic table in a steel frame ---------------------------------- */
+
+.so-board {
+  padding: 6px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.so-board-face {
+  padding: 4px 12px 10px;
+  background: #050607;
+}
+.so-board table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.so-board caption {
+  padding: 8px 0 6px;
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.so-board thead th {
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--so-rule);
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.so-board tbody th,
+.so-board tbody td {
+  padding: 7px 0;
+  border-bottom: 1px solid #15171a;
+  text-align: left;
+  font-weight: inherit;
+  vertical-align: middle;
+}
+.so-board tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.so-board thead th + th,
+.so-board tbody td {
+  padding-left: 14px;
+}
+.so-board .so-flap {
+  font-size: 18px;
+}
+.so-board-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.so-board [data-status="OPEN"] .so-flap {
+  color: var(--so-amber);
+}
+.so-board [data-status="CLOSED"] .so-board-status .so-flap {
+  color: var(--so-red);
+}
+/* Rows not open read as dimmed flaps, still at readable contrast */
+.so-board tr:not([data-status="OPEN"]) th .so-flap,
+.so-board tr:not([data-status="OPEN"]) td:not(:last-child) .so-flap {
+  color: var(--so-text-muted);
+}
+
+/* A lamp: lit amber on the open row, unlit amber glass on the next, dim red where closed */
+.so-lamp {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--so-red-lamp);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 2px 2px rgb(255 255 255 / 0.12);
+}
+.so-lamp[data-lamp="next"] {
+  background: var(--so-amber-glass);
+}
+.so-lamp[data-lamp="lit"] {
+  background: radial-gradient(circle at 40% 35%, #fff4d6 0 18%, var(--so-amber) 45%, #c77d00 100%);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35), 0 0 6px 1px rgb(255 176 32 / 0.55);
+}
+
+.so-board-next {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--so-rule);
+  font-size: 14px;
+  color: var(--so-text);
+}
+
+/* Below about 800px the board shrinks to one row: the current session */
+@media (max-width: 799.98px) {
+  .so-board thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .so-board tbody tr:not([data-focus]) {
+    display: none;
+  }
+  .so-board-face {
+    padding: 2px 10px 6px;
+  }
+  .so-board .so-flap {
+    gap: 1px;
+    font-size: 13px;
+  }
+  .so-board .so-flap-cell {
+    width: 0.7em;
+  }
+  .so-board thead th + th,
+  .so-board tbody td {
+    padding-left: 8px;
+  }
+  .so-board tbody tr > * {
+    border-bottom: 0;
+  }
+  .so-board-status {
+    gap: 6px;
+  }
+  .so-lamp {
+    width: 10px;
+    height: 10px;
+  }
+}
+/* The narrowest phones keep the session and its status; the hours give way */
+@media (max-width: 379.98px) {
+  .so-board .so-board-hours {
+    display: none;
+  }
+}

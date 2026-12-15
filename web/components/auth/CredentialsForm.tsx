@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { newAccountProblem, submitCredentials } from "../../lib/accountForm";
 import { safeNextPath } from "../../lib/pageGate";
-import AuthScreen from "./AuthScreen";
+import AuthPanel from "./AuthPanel";
 
 /** Opens the page the user was going to before signing in (`?next=`), or the workspace. */
 export function goToNextPage() {
@@ -17,7 +17,8 @@ export function goToNextPage() {
  * calls `onSignedIn` instead. With `signUp` it is the sign-up page's (ADR-0021, #70): it asks for the
  * password twice too, and signs up at /auth/sign-up, with the invite when there is one. On the sign-in page it is the fallback to a passkey (#18):
  * `notice` says why no passkey is offered, `footer` holds the way back to one, and `aside` is
- * the welcome beside the form (see AuthScreen).
+ * the wordmark and session board beside the form (see AuthScreen). It is drawn on AuthPanel, the
+ * signed-out pages' panel (#74), errors in place under the fields.
  */
 export default function CredentialsForm({
   title,
@@ -31,7 +32,7 @@ export default function CredentialsForm({
   onSignedIn,
 }: {
   title: string;
-  intro: ReactNode;
+  intro?: ReactNode;
   submitLabel: string;
   createAccount?: boolean;
   /** Signing up as Sign-up mode allows: with Invite, `invite` is the link's token. */
@@ -67,72 +68,64 @@ export default function CredentialsForm({
   }
 
   return (
-    <AuthScreen aside={aside}>
-      <form
-        className="w-full max-w-[380px] flex flex-col bg-[var(--panel)] border border-[var(--amber-dim)] text-[12px]"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy) void submit();
-        }}
-      >
-        <div className="panel-title">
-          <span>{title}</span>
-        </div>
-        <div className="p-4 flex flex-col gap-3">
-          <div className="dim">{intro}</div>
-          {notice && (
-            <div className="dim" role="status">
-              {notice}
-            </div>
-          )}
-          <label className="flex flex-col gap-1">
-            Username
-            <input
-              name="username"
-              autoComplete="username"
-              autoFocus
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            Password
-            <input
-              name="password"
-              type="password"
-              autoComplete={newAccount ? "new-password" : "current-password"}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          {newAccount && (
-            <label className="flex flex-col gap-1">
-              Repeat the password
-              <input
-                name="confirm"
-                type="password"
-                autoComplete="new-password"
-                required
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-              />
-            </label>
-          )}
-          {error && (
-            <div className="down" role="alert">
-              {error}
-            </div>
-          )}
-        </div>
-        <div className="flex justify-end items-center gap-2 px-3 py-2 border-t border-[var(--border)]">
-          {footer && <div className="mr-auto">{footer}</div>}
-          <button type="submit" className="term-btn amber" disabled={busy}>
-            {busy ? "…" : submitLabel}
-          </button>
-        </div>
-      </form>
-    </AuthScreen>
+    <AuthPanel
+      title={title}
+      aside={aside}
+      footer={footer}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) void submit();
+      }}
+    >
+      {intro && <p className="so-intro">{intro}</p>}
+      {notice && (
+        <p className="so-note" role="status">
+          {notice}
+        </p>
+      )}
+      <label className="so-field">
+        Username
+        <input
+          name="username"
+          autoComplete="username"
+          autoFocus
+          required
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+      </label>
+      <label className="so-field">
+        Password
+        <input
+          name="password"
+          type="password"
+          autoComplete={newAccount ? "new-password" : "current-password"}
+          required
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      {newAccount && (
+        <label className="so-field">
+          Repeat the password
+          <input
+            name="confirm"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </label>
+      )}
+      {error && (
+        <p className="so-error" role="alert">
+          {error}
+        </p>
+      )}
+      <button type="submit" className="so-btn so-btn-primary so-btn-wide" disabled={busy}>
+        {busy ? "…" : submitLabel}
+      </button>
+    </AuthPanel>
   );
 }

@@ -1,15 +1,20 @@
 import type { ReactNode } from "react";
+import "./signedOut.css";
 
 /**
- * The full screen the sign-in and setup pages' panel sits on, centred on black. `aside` goes
- * beside the panel: the sign-in page's welcome (ADR-0018, #53). It follows the panel in the
- * markup, so the form comes first; where it shows, and at which widths, is up to the aside.
+ * The signed-out pages' screen (#73, #74): the sign-in, sign-up, setup and choose-password
+ * pages' panel sits on it, in the split-flap board look. Its `.signed-out` root scopes that look's
+ * tokens and faces (signedOut.css), so no signed-in page changes. `aside` goes beside the panel
+ * on wide screens and above it below about 800px: the sign-in page's wordmark and session board.
+ * It follows the panel in the markup, so the form comes first for screen readers and the keyboard.
  */
 export default function AuthScreen({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
   return (
-    <div className="min-h-screen flex items-center justify-center gap-12 p-4 bg-black">
-      {children}
-      {aside}
+    <div className="signed-out">
+      <main className={aside ? "so-screen so-screen--with-aside" : "so-screen"}>
+        {children}
+        {aside && <div className="so-aside">{aside}</div>}
+      </main>
     </div>
   );
 }
