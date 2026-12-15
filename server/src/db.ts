@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
-import { SETTINGS_TABLE_SQL } from "./config.js";
+import { moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
 import { USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers } from "./users.js";
@@ -446,6 +446,10 @@ for (const table of [
 ]) {
   addUserIdColumn(db, table);
 }
+// The Markers, the Trading Switch and the Trade Grants were the Owner Account's, kept in the
+// shared `settings` table; each User now has their own in `user_settings` (#63), and the ones
+// there were become the first Admin's.
+moveUsersOwnSettings(db);
 
 // A portfolios table from before #61 has names unique across every User: it is rebuilt with them
 // unique per User, the way the transactions table is above, since every table under a Portfolio

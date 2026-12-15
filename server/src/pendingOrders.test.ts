@@ -98,7 +98,7 @@ beforeEach(async () => {
   placeCalls = 0;
   lostAnswers = 0;
   now = new Date("2026-12-01T15:00:00.000Z");
-  config.clearStoredSetting("TRADING_ENABLED");
+  config.clearStoredSetting("TRADING_ENABLED", 1);
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
   db.prepare("DELETE FROM portfolios WHERE name LIKE 'Paper%'").run();
   const result = await linked.linkAccount(registry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: "Paper margin" });
@@ -226,7 +226,7 @@ describe("confirmPendingOrder", () => {
 
   it("is blocked by the Trading Switch, staying pending", async () => {
     const po = await propose();
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     expect(await pending.confirmPendingOrder(registry, po.id, {}, opts())).toMatchObject({ ok: false, reason: "trading_off" });
     expect(placeCalls).toBe(0);
     expect(pending.getPendingOrder(registry, po.id)).toMatchObject({ status: "pending", clientOrderId: null });

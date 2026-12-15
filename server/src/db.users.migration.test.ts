@@ -152,6 +152,7 @@ beforeAll(async () => {
       updated_at TEXT NOT NULL,
       identity TEXT
     );
+    CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
   `);
   seed
     .prepare("INSERT INTO owner_account VALUES (1, 'aaron', ?, '2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z')")
@@ -173,6 +174,13 @@ beforeAll(async () => {
     INSERT INTO daily_valuation_positions (valuation_id, symbol, instrument_type, quantity, price, value) VALUES (1, 'AAPL', 'EQUITY', 1, 100, 100);
     INSERT INTO daily_valuation_runs VALUES ('2026-12-01', 1, 'now', 'now');
     INSERT INTO workspace VALUES (1, '{"activeSymbol":"AAPL","widgets":[],"layout":[],"watchlist":[]}', 3, 'now', 'an-identity');
+    INSERT INTO settings (name, value, updated_at) VALUES
+      ('setup.completedAt', '2026-11-01T00:00:00.000Z', 'then'),
+      ('tour.completedAt', '2026-11-02T00:00:00.000Z', 'then'),
+      ('TRADING_ENABLED', 'false', 'then'),
+      ('plugin.trade-bot.tradeGrant', 'true', 'then'),
+      ('plugin.trade-bot.enabled', 'true', 'then'),
+      ('FINNHUB_API_KEY', 'a-key', 'then');
   `);
   seed.close();
 
@@ -275,8 +283,18 @@ describe("the Users migration (#60)", () => {
 
   it("gives the Workspace the first Admin's user_id and keeps it as it was", () => {
     const workspace = openWorkspaceStore(db);
-    expect(workspace.get()).toMatchObject({ version: 3, identity: "an-identity", workspace: { activeSymbol: "AAPL" } });
+    expect(workspace.get(1)).toMatchObject({ version: 3, identity: "an-identity", workspace: { activeSymbol: "AAPL" } });
     expect(db.prepare("SELECT user_id FROM workspace").all()).toEqual([{ user_id: 1 }]);
+  });
+
+  it("makes the Markers, the Trading Switch and the Trade Grants the first Admin's, and leaves the server's Settings shared (#63)", () => {
+    expect(db.prepare("SELECT user_id, name, value, updated_at FROM user_settings ORDER BY name").all()).toEqual([
+      { user_id: 1, name: "TRADING_ENABLED", value: "false", updated_at: "then" },
+      { user_id: 1, name: "plugin.trade-bot.tradeGrant", value: "true", updated_at: "then" },
+      { user_id: 1, name: "setup.completedAt", value: "2026-11-01T00:00:00.000Z", updated_at: "then" },
+      { user_id: 1, name: "tour.completedAt", value: "2026-11-02T00:00:00.000Z", updated_at: "then" },
+    ]);
+    expect(db.prepare("SELECT name FROM settings ORDER BY name").all()).toEqual([{ name: "FINNHUB_API_KEY" }, { name: "plugin.trade-bot.enabled" }]);
   });
 
   it("is a no-op the second time", () => {

@@ -1,7 +1,7 @@
-// The Workspace (ADR-0017, #43): the Owner Account's widgets, grid layout, watchlist and active
-// symbol. There is one, not one per browser or device, kept in terminal.db as a single row of its
-// own table (its key is fixed at 1), so it survives a new browser, a cleared browser or another
-// address. The browser's localStorage only caches it.
+// The Workspace (ADR-0017, #43): a User's widgets, grid layout, watchlist and active symbol.
+// Each User has one (ADR-0021, #63), not one per browser or device, kept in terminal.db as a row
+// of its own table, so it survives a new browser, a cleared browser or another address. The
+// browser's localStorage only caches it. No User reads or saves another's.
 //
 // It is neither a Setting nor a Marker: no env var overrides it, and it changes freely. The
 // server checks only its basic shape; what a widget or layout item holds is the web app's
@@ -10,18 +10,23 @@
 // Its version counts up from 1 in whichever terminal.db the server has, so the row also carries
 // an identity, a random value made once when the row is first created (#47). A browser remembers
 // the identity with the version it last matched, and so tells a replaced, restored or fresh
-// terminal.db from the one it synced with, whatever its version.
+// terminal.db from the one it synced with, whatever its version. Each User's row has its own
+// version and identity.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
-import { addUserIdColumn } from "./users.js";
+import { addUserIdColumn, USER_ID_COLUMN_DDL } from "./users.js";
 
-export const WORKSPACE_TABLE_SQL = `
-CREATE TABLE IF NOT EXISTS workspace (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
+// One row per User. Its key, `id`, is the User's id, and `user_id` says so again, as on every
+// table of personal data: a server rolled back to before #63 still reads and saves the row whose
+// id is 1, the first Admin's, which was the one Workspace it knew.
+const workspaceTableSql = (name: string) => `
+CREATE TABLE IF NOT EXISTS ${name} (
+  id INTEGER PRIMARY KEY,
   data TEXT NOT NULL,
   version INTEGER NOT NULL,
   updated_at TEXT NOT NULL,
-  identity TEXT
+  identity TEXT,
+  ${USER_ID_COLUMN_DDL} CHECK (user_id = id)
 );
 `;
 
@@ -35,8 +40,8 @@ export interface Workspace {
   watchlist: string[];
 }
 
-/** The stored Workspace, or `workspace: null` at version 0 before anything was saved. Its
- * `identity` is this terminal.db's, made with its first save (null until then); a version means
+/** A User's stored Workspace, or `workspace: null` at version 0 before they saved one. Its
+ * `identity` is made with its first save in this terminal.db (null until then); a version means
  * something only together with it. */
 export interface StoredWorkspace {
   workspace: Workspace | null;
@@ -46,9 +51,13 @@ export interface StoredWorkspace {
 }
 
 export interface WorkspaceStore {
-  get(): StoredWorkspace;
-  /** Replaces the Workspace and bumps its version. The latest save wins. */
-  put(workspace: Workspace): StoredWorkspace;
+  /** The User's Workspace. */
+  get(userId: number): StoredWorkspace;
+  /** Replaces the User's Workspace and bumps its version. The latest save wins. */
+  put(userId: number, workspace: Workspace): StoredWorkspace;
+  /** Every symbol on any User's watchlist, each once, for the server's own work (the Daily
+   * Valuation job's Price Bars), never shown to a User. */
+  watchlistSymbols(): string[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -75,30 +84,52 @@ function workspaceOf(value: Workspace): Workspace {
   return { activeSymbol, widgets, layout, watchlist };
 }
 
+/**
+ * Brings an older `workspace` table up to one row per User. Before #47 it had no identity
+ * column, and before #63 its one row was fixed at id 1 (and, from #60, the first Admin's); that
+ * table is rebuilt with its row kept as the first Admin's. A no-op on a fresh or upgraded one.
+ */
+function upgradeWorkspaceTable(db: Database.Database): void {
+  db.exec(workspaceTableSql("workspace"));
+  const columns = db.prepare("PRAGMA table_info(workspace)").all() as { name: string }[];
+  if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
+  addUserIdColumn(db, "workspace");
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspace'").get() as { sql: string };
+  if (!sql.includes("CHECK (id = 1)")) return;
+  db.transaction(() => {
+    db.exec("DROP TABLE IF EXISTS workspace_before_users");
+    db.exec("ALTER TABLE workspace RENAME TO workspace_before_users");
+    db.exec(workspaceTableSql("workspace"));
+    db.exec(
+      `INSERT INTO workspace (id, data, version, updated_at, identity, user_id)
+       SELECT user_id, data, version, updated_at, identity, user_id FROM workspace_before_users`
+    );
+    db.exec("DROP TABLE workspace_before_users");
+  })();
+}
+
 export function openWorkspaceStore(
   db: Database.Database,
   { now = Date.now }: { now?: () => number } = {}
 ): WorkspaceStore {
-  db.exec(WORKSPACE_TABLE_SQL);
-  // A table from before #47 has no identity column, and its row (if any) gets one here, once. The
-  // column may be null, in a new table too: a server rolled back to before #47 still saves a row
-  // without one, and that row gets one when this server starts again.
-  const columns = db.prepare("PRAGMA table_info(workspace)").all() as { name: string }[];
-  if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
-  db.prepare("UPDATE workspace SET identity = ? WHERE identity IS NULL").run(randomUUID());
-  // The Workspace is a User's (ADR-0021, #60): the one row is the first Admin's until #63 gives
-  // each User their own.
-  addUserIdColumn(db, "workspace");
+  upgradeWorkspaceTable(db);
+  // A row saved before #47 has no identity and gets one here, once, each its own. The column may
+  // be null, in a new table too: a server rolled back to before #47 still saves a row without
+  // one, and that row gets one when this server starts again.
+  const unnamed = db.prepare("SELECT id FROM workspace WHERE identity IS NULL").all() as { id: number }[];
+  const name = db.prepare("UPDATE workspace SET identity = ? WHERE id = ?");
+  for (const { id } of unnamed) name.run(randomUUID(), id);
 
-  const select = db.prepare("SELECT data, version, updated_at, identity FROM workspace WHERE id = 1");
+  const select = db.prepare("SELECT data, version, updated_at, identity FROM workspace WHERE user_id = ?");
   const upsert = db.prepare(
-    `INSERT INTO workspace (id, data, version, updated_at, identity) VALUES (1, ?, 1, ?, ?)
+    `INSERT INTO workspace (id, user_id, data, version, updated_at, identity) VALUES (?, ?, ?, 1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
   );
+  const everyWatchlist = db.prepare("SELECT data FROM workspace ORDER BY id");
 
   type Row = { data: string; version: number; updated_at: string; identity: string };
-  const get = (): StoredWorkspace => {
-    const row = select.get() as Row | undefined;
+  const get = (userId: number): StoredWorkspace => {
+    const row = select.get(userId) as Row | undefined;
     if (!row) return { workspace: null, version: 0, updatedAt: null, identity: null };
     return {
       workspace: JSON.parse(row.data) as Workspace,
@@ -110,10 +141,14 @@ export function openWorkspaceStore(
 
   return {
     get,
-    put(workspace) {
-      // The identity is made only when this save creates the row; a later save keeps the row's.
-      upsert.run(JSON.stringify(workspaceOf(workspace)), new Date(now()).toISOString(), randomUUID());
-      return get();
+    put(userId, workspace) {
+      // The identity is made only when this save creates the User's row; a later save keeps it.
+      upsert.run(userId, userId, JSON.stringify(workspaceOf(workspace)), new Date(now()).toISOString(), randomUUID());
+      return get(userId);
+    },
+    watchlistSymbols() {
+      const symbols = (everyWatchlist.all() as { data: string }[]).flatMap((row) => (JSON.parse(row.data) as Workspace).watchlist);
+      return [...new Set(symbols)];
     },
   };
 }

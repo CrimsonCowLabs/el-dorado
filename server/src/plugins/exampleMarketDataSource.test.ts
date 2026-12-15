@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { setPluginEnabled, setSettingsStore } from "../config.js";
+import { setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { cacheDeletePrefix } from "../cache.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import * as nasdaqModule from "../providers/nasdaq.js";
@@ -41,7 +41,7 @@ beforeAll(async () => {
 
 let nasdaq: MockInstance<typeof nasdaqModule.quote>;
 beforeEach(() => {
-  setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+  setSettingsStore(memorySettingsStore(values));
   cacheDeletePrefix("quote:");
   // No real network: Nasdaq answers every symbol, and every other upstream fails.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));

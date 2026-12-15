@@ -1,6 +1,6 @@
 // The real reads and writes behind the Daily Valuation job (ADR-0020, #56; dailyValuationJob.ts):
-// terminal.db's Portfolios and Daily Valuations, the Brokers, the Workspace's watchlist, the shared
-// Price Bar store (through the price-history service, so there's no second copy of stock prices)
+// terminal.db's Portfolios and Daily Valuations, the Brokers, every User's Workspace watchlist, the
+// shared Price Bar store (through the price-history service, so there's no second copy of stock prices)
 // and option chains. Kept apart from the job so its tests never open a database or the market.
 // The same for backfilling (dailyValuationBackfill.ts, #57).
 import { portfolioCash } from "./cashBalance.js";
@@ -56,7 +56,7 @@ export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuatio
       const cash = portfolioCash(id);
       return cash && { positions: computePositions(id), cash: cash.cash };
     },
-    watchlist: () => workspace.get().workspace?.watchlist ?? [],
+    watchlist: () => workspace.watchlistSymbols(),
     refreshDailyCloses,
     optionQuotes: fetchOptionQuotes,
   };

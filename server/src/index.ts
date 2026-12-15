@@ -127,7 +127,7 @@ app.use(
   aiRouter
 );
 
-// The Owner Account's Workspace (ADR-0017, #43): its widgets, layout, watchlist and active symbol,
+// Each User's Workspace (ADR-0017, #43, #63): their widgets, layout, watchlist and active symbol,
 // kept here so every browser and address shows the same one. Mounted ahead of the blanket
 // express.json() below because it parses its own body with a 256 KB cap (routes/workspace.ts).
 const workspaceStore = openWorkspaceStore(db);
@@ -181,7 +181,7 @@ app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // Secrets are write-only; see routes/settings.ts.
 mountSettingsRoutes(app);
 // Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
-// shows. Kept on the server so a new browser doesn't start onboarding again.
+// shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
 // Provider Sign-in (ADR-0014, eodgooch/OpenTerminal#237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server; see routes/providerSignIn.ts.

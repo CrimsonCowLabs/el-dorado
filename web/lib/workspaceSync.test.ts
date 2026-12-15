@@ -5,6 +5,7 @@ import {
   RETRY_MAX_MS,
   SAVE_DELAY_MS,
   OLD_SYNCED_VERSION_KEY,
+  OWNER_KEY,
   startWorkspaceSync,
   SYNCED_KEY,
   type SaveAnswer,
@@ -81,6 +82,7 @@ function fakeServer(
     version: stored.version + 1,
     updatedAt: new Date().toISOString(),
     identity: stored.identity ?? "db-made-by-first-save",
+    ...(stored.user === undefined ? {} : { user: stored.user }),
   });
   const saves: { workspace: Workspace; keepalive: boolean }[] = [];
   /** Saves refused for naming another database's identity. */
@@ -117,12 +119,14 @@ function fakeServer(
       answerGet();
       await vi.advanceTimersByTimeAsync(0);
     },
-    /** Refuses a save naming another database's identity than the stored one, as PUT does. */
+    /** Refuses a save naming another database's identity than the stored one, or another User than
+     * the stored Workspace's, as PUT does. */
     saveWorkspace: async (
       workspace: Workspace,
-      { keepalive, identity = null }: { keepalive: boolean; identity?: string | null }
+      { keepalive, identity = null, user = null }: { keepalive: boolean; identity?: string | null; user?: number | null }
     ): Promise<SaveAnswer> => {
-      if (identity !== null && stored.identity !== null && identity !== stored.identity) {
+      const otherUser = user !== null && stored.user !== undefined && user !== stored.user;
+      if (otherUser || (identity !== null && stored.identity !== null && identity !== stored.identity)) {
         refused.push(workspace);
         return "other-database";
       }
@@ -563,7 +567,7 @@ describe("saving the Workspace", () => {
     store.edit({ activeSymbol: "XOM" });
     hide();
     expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
-    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB });
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB, user: null });
     // When the page stays (only hidden), both answer and nothing is sent again.
     answers.forEach((answer) => answer());
     await vi.advanceTimersByTimeAsync(5000);
@@ -809,5 +813,91 @@ describe("refreshing when the tab comes back into focus", () => {
     expect(server.gets.at(-1)).toBe("unchanged");
     expect(server.stored).toMatchObject({ workspace: { ...MINE, activeSymbol: "AMD" }, version: 5 });
     warn.mockRestore();
+  });
+});
+
+// #63: each User has their own Workspace, and more than one may sign in to the same browser. Ann
+// (User 1) synced this browser; Bea (User 2) signs in to it next.
+describe("another User signing in to this browser", () => {
+  const ANN = 1;
+  const BEA = 2;
+  const annsCopy = () => {
+    remember(4);
+    memory.set(OWNER_KEY, String(ANN));
+    return fakeStore(MINE);
+  };
+
+  it("shows the defaults, not Ann's copy, when Bea has no Workspace, and never seeds hers with it", async () => {
+    const store = annsCopy();
+    const server = fakeServer({ workspace: null, version: 0, updatedAt: null, user: BEA });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(DEFAULTS);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(memory.get(BEFORE_SYNC_KEY)).toBeUndefined();
+    expect(memory.get(OWNER_KEY)).toBe(String(BEA));
+    expect(remembered()).toBeNull();
+  });
+
+  it("takes Bea's own Workspace in place of Ann's, without setting Ann's aside", async () => {
+    const store = annsCopy();
+    const server = fakeServer({ workspace: OTHER, version: 1, updatedAt: null, identity: "beas-identity", user: BEA });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(memory.get(BEFORE_SYNC_KEY)).toBeUndefined();
+    expect(remembered()).toEqual({ identity: "beas-identity", version: 1 });
+    // Bea's edits are then saved as hers.
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.stored).toMatchObject({ workspace: { ...OTHER, activeSymbol: "AMD" }, version: 2, user: BEA });
+  });
+
+  it("drops an edit made to Ann's copy before the server answered for Bea", async () => {
+    const store = annsCopy();
+    const server = fakeServer({ workspace: null, version: 0, updatedAt: null, user: BEA });
+    start(store, server);
+    store.edit({ activeSymbol: "AMD" });
+    await server.answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.state).toEqual(DEFAULTS);
+    expect(server.saves).toEqual([]);
+  });
+
+  it("treats a copy synced before Users had their own Workspaces as the first Admin's", async () => {
+    remember(4);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: null, version: 0, updatedAt: null, user: BEA });
+    start(store, server);
+    await server.answer();
+    expect(store.state).toEqual(DEFAULTS);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+  });
+
+  it("still seeds Ann's empty Workspace from her own copy, as a fresh terminal.db's", async () => {
+    const store = annsCopy();
+    const server = fakeServer({ workspace: null, version: 0, updatedAt: null, user: ANN });
+    start(store, server);
+    await server.answer();
+    expect(server.saves).toEqual([{ workspace: MINE, keepalive: false }]);
+    expect(server.stored.user).toBe(ANN);
+  });
+
+  it("doesn't save Ann's edit as Bea's when Bea signs in from another tab while it waits, and takes Bea's", async () => {
+    const store = annsCopy();
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null, user: ANN });
+    start(store, server);
+    await server.answer();
+    store.edit({ activeSymbol: "AMD" });
+    server.replaceDatabase({ workspace: OTHER, version: 1, updatedAt: null, identity: DB, user: BEA });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    expect(server.refused).toEqual([{ ...MINE, activeSymbol: "AMD" }]);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(server.stored).toMatchObject({ workspace: OTHER, version: 1, user: BEA });
   });
 });

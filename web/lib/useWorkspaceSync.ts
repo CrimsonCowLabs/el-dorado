@@ -19,13 +19,13 @@ import {
 /** Browsers refuse a keepalive request whose body is over 64 KB; a larger save goes as usual. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
-/** PUT /api/workspace, naming the terminal.db the copy was made from; the server answers 409 when
- * that isn't its own (#47). */
+/** PUT /api/workspace, naming the terminal.db the copy was made from and the User whose copy it
+ * is; the server answers 409 when either isn't its own (#47, #63). */
 async function saveWorkspace(
   workspace: Workspace,
-  { keepalive, identity }: { keepalive: boolean; identity: string | null }
+  { keepalive, identity, user }: { keepalive: boolean; identity: string | null; user: number | null }
 ): Promise<SaveAnswer> {
-  const body = JSON.stringify(identity === null ? { workspace } : { workspace, identity });
+  const body = JSON.stringify({ workspace, ...(identity === null ? {} : { identity }), ...(user === null ? {} : { user }) });
   const res = await fetch(WORKSPACE_PATH, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

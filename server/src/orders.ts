@@ -4,8 +4,9 @@
 // third, each passing its own cause. Order safety lives here, not in each Broker:
 //
 //   0. a Plugin's call (cause `plugin`) passes its `admit` check: the Plugin is switched on and
-//      holds a Trade Grant, read fresh on every call; a Plugin's call without one is refused;
-//   1. the Trading Switch (the TRADING_ENABLED Setting) is on;
+//      holds a Trade Grant from the User whose Portfolio it is, read fresh on every call; a
+//      Plugin's call without one is refused;
+//   1. the Trading Switch (the TRADING_ENABLED Setting) is on: that of the User whose Portfolio it is;
 //   2. the order targets a Linked Portfolio whose Broker is available (isBrokerAvailable);
 //   3. the order is well formed and within the Broker's declared limits;
 //   4. previewOrder gets the Broker's Order Preview and gives the order its Client Order ID;
@@ -123,17 +124,18 @@ export type OrderOptions = {
   sendAttempts?: number;
   /**
    * Step 0 (eodgooch/OpenTerminal#203): asked first on every call whose cause is a Plugin, before the Trading Switch.
-   * A Plugin's call without one is refused, so no path lets a Plugin trade unchecked.
+   * A Plugin's call without one is refused, so no path lets a Plugin trade unchecked. It is
+   * asked about the User whose Portfolio the call is on (#63): their Trade Grant is what counts.
    */
-  admit?: () => AdmitRefusal | null;
+  admit?: (userId: number) => AdmitRefusal | null;
 };
 
 export const TRADING_OFF_MESSAGE =
   "The Trading Switch is off, so no order can be previewed or placed. Switch it on in Settings › Advanced.";
 
-/** Whether the Trading Switch is on. Anything but a clear yes counts as off. */
-export function tradingEnabled(): boolean {
-  return normalizeFlag(getSetting("TRADING_ENABLED")) === "true";
+/** Whether the User's Trading Switch is on (ADR-0021, #63). Anything but a clear yes counts as off. */
+export function tradingEnabled(userId: number): boolean {
+  return normalizeFlag(getSetting("TRADING_ENABLED", userId)) === "true";
 }
 
 const refuse = (status: OrderRefusal["status"], reason: OrderRefusalReason, error: string): OrderRefusal => ({ ok: false, status, reason, error });
@@ -334,26 +336,30 @@ function reach(registry: BrokerRegistry, portfolioId: number) {
 }
 
 /** An `admit` check's answer as a refusal, or null when it lets the call in. */
-function askAdmit(admit: NonNullable<OrderOptions["admit"]>): OrderRefusal | null {
-  const refusal = admit();
+function askAdmit(admit: NonNullable<OrderOptions["admit"]>, portfolioId: number): OrderRefusal | null {
+  const refusal = admit(portfolioUser(portfolioId));
   return refusal ? refuse(403, refusal.reason, refusal.error) : null;
 }
 
 /** Step 0: whether a Plugin's call is let in (eodgooch/OpenTerminal#203). Every other cause passes. */
-function admitted(cause: OrderCause, admit: OrderOptions["admit"]): OrderRefusal | null {
+function admitted(cause: OrderCause, admit: OrderOptions["admit"], portfolioId: number): OrderRefusal | null {
   if (cause.kind !== "plugin") return null;
   if (!admit) return refuse(403, "no_trade_grant", "a Plugin trades only through its trading API, with a Trade Grant");
-  return askAdmit(admit);
+  return askAdmit(admit, portfolioId);
 }
 
-/** Steps 0 and 1, asked before an order action and again before each retried send. */
-function mayTrade(cause: OrderCause, admit: OrderOptions["admit"]): OrderRefusal | null {
-  return admitted(cause, admit) ?? (tradingEnabled() ? null : refuse(403, "trading_off", TRADING_OFF_MESSAGE));
+/** Steps 0 and 1, asked before an order action and again before each retried send. The Trading
+ * Switch is that of the User whose Portfolio it is (#63), whoever asks. */
+function mayTrade(cause: OrderCause, admit: OrderOptions["admit"], portfolioId: number): OrderRefusal | null {
+  return (
+    admitted(cause, admit, portfolioId) ??
+    (tradingEnabled(portfolioUser(portfolioId)) ? null : refuse(403, "trading_off", TRADING_OFF_MESSAGE))
+  );
 }
 
 /** Steps 0 to 2, shared by every order action: a Plugin's grant, the Trading Switch, then the link and its Broker. */
 function reachToTrade(registry: BrokerRegistry, portfolioId: number, cause: OrderCause, admit: OrderOptions["admit"]) {
-  const stopped = mayTrade(cause, admit);
+  const stopped = mayTrade(cause, admit, portfolioId);
   if (stopped) return { refusal: stopped, link: null };
   return reach(registry, portfolioId);
 }
@@ -578,7 +584,7 @@ async function send(
   let lastError: unknown;
   for (let i = 0; i < sendAttempts; i++) {
     if (i > 0) {
-      const stopped = mayTrade(cause, admit);
+      const stopped = mayTrade(cause, admit, portfolioId);
       if (stopped) return refused(stopped);
     }
     try {
@@ -669,7 +675,7 @@ export async function listOpenOrders(
   portfolioId: number,
   { sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, admit }: OrderOptions = {}
 ): Promise<OpenOrdersResult> {
-  const notAdmitted = admit ? askAdmit(admit) : null;
+  const notAdmitted = admit ? askAdmit(admit, portfolioId) : null;
   if (notAdmitted) return notAdmitted;
   const reached = reach(registry, portfolioId);
   if (reached.refusal) return reached.refusal;

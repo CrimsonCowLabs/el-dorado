@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { FIRST_ADMIN_ID } from "./users.js";
 
 // The config module (ADR-0010, "Settings live in `terminal.db`, and env vars win").
 //
@@ -30,6 +31,9 @@ export interface SettingDefinition {
   default?: string;
   /** API keys and the License Key: write-only through the API (ADR-0010). */
   secret?: boolean;
+  /** Each User's own (ADR-0021, #63): every User stores their own value, read and written by
+   * naming them. Its env var, when set, still wins for every User. */
+  perUser?: boolean;
 }
 
 /** Every UI-editable Setting, by name. The name is also its env var. */
@@ -49,8 +53,9 @@ export const SETTINGS = {
   BARGO_API_KEY: { tier: "advanced", secret: true },
   ELDORADO_LICENSE_KEY: { tier: "plugins", secret: true },
   // The Trading Switch (ADR-0011, eodgooch/OpenTerminal#199): "false" blocks every order from every source. Read on
-  // every order through tradingEnabled() in orders.ts.
-  TRADING_ENABLED: { tier: "advanced", default: "true" },
+  // every order through tradingEnabled() in orders.ts. Each User has their own (ADR-0021, #63),
+  // which governs the orders on their Portfolios; the env var, when set, is every User's.
+  TRADING_ENABLED: { tier: "advanced", default: "true", perUser: true },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type SettingName = keyof typeof SETTINGS;
@@ -68,18 +73,33 @@ export interface SettingsStore {
   get(name: string): string | undefined;
   set(name: string, value: string): void;
   delete(name: string): void;
+  /** The same for one User's own values (ADR-0021, #63): their Markers, Trade Grants and
+   * Trading Switch, which no other User sees. */
+  getForUser(userId: number, name: string): string | undefined;
+  setForUser(userId: number, name: string, value: string): void;
+  deleteForUser(userId: number, name: string): void;
+  /** Every User who has a value stored under `name`, with it, by User id. */
+  usersWith(name: string): Array<{ userId: number; value: string }>;
 }
 
-/** The `settings` table, created by db.ts with the rest of terminal.db's schema. */
+/** The `settings` table, created by db.ts with the rest of terminal.db's schema, and beside it
+ * `user_settings`, where each User's own values are kept under their id (ADR-0021, #63). */
 export const SETTINGS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, name)
+);
 `;
 
-/** A SettingsStore over the `settings` table of an open terminal.db. */
+/** A SettingsStore over the `settings` and `user_settings` tables of an open terminal.db. */
 export function openSettingsStore(db: Database.Database): SettingsStore {
   const getStmt = db.prepare("SELECT value FROM settings WHERE name = ?");
   const setStmt = db.prepare(
@@ -87,11 +107,58 @@ export function openSettingsStore(db: Database.Database): SettingsStore {
       "ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
   );
   const deleteStmt = db.prepare("DELETE FROM settings WHERE name = ?");
+  const getUserStmt = db.prepare("SELECT value FROM user_settings WHERE user_id = ? AND name = ?");
+  const setUserStmt = db.prepare(
+    "INSERT INTO user_settings (user_id, name, value) VALUES (?, ?, ?) " +
+      "ON CONFLICT(user_id, name) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
+  );
+  const deleteUserStmt = db.prepare("DELETE FROM user_settings WHERE user_id = ? AND name = ?");
+  const usersWithStmt = db.prepare("SELECT user_id AS userId, value FROM user_settings WHERE name = ? ORDER BY user_id");
   return {
     get: (name) => (getStmt.get(name) as { value: string } | undefined)?.value,
     set: (name, value) => void setStmt.run(name, value),
     delete: (name) => void deleteStmt.run(name),
+    getForUser: (userId, name) => (getUserStmt.get(userId, name) as { value: string } | undefined)?.value,
+    setForUser: (userId, name, value) => void setUserStmt.run(userId, name, value),
+    deleteForUser: (userId, name) => void deleteUserStmt.run(userId, name),
+    usersWith: (name) => usersWithStmt.all(name) as Array<{ userId: number; value: string }>,
   };
+}
+
+/** A SettingsStore over `values`, for tests that need no terminal.db: a server-wide value is kept
+ * under its name, and a User's own under `<userId>:<name>`. */
+export function memorySettingsStore(values: Map<string, string> = new Map()): SettingsStore {
+  const own = (userId: number, name: string) => `${userId}:${name}`;
+  return {
+    get: (name) => values.get(name),
+    set: (name, value) => void values.set(name, value),
+    delete: (name) => void values.delete(name),
+    getForUser: (userId, name) => values.get(own(userId, name)),
+    setForUser: (userId, name, value) => void values.set(own(userId, name), value),
+    deleteForUser: (userId, name) => void values.delete(own(userId, name)),
+    usersWith: (name) =>
+      [...values]
+        .filter(([key]) => key.endsWith(`:${name}`) && /^\d+$/.test(key.slice(0, key.length - name.length - 1)))
+        .map(([key, value]) => ({ userId: Number(key.slice(0, key.length - name.length - 1)), value }))
+        .sort((a, b) => a.userId - b.userId),
+  };
+}
+
+/**
+ * Moves what was stored server-wide before each User had their own (#63) to the first Admin, the
+ * upgraded Owner Account it belonged to: the Markers, the Trading Switch and every Trade Grant.
+ * db.ts runs it at start-up; a no-op once they have moved, and on a database that never had any.
+ */
+export function moveUsersOwnSettings(db: Database.Database): void {
+  const names = [...MARKERS, ...perUserSettingNames()].map((name) => `'${name}'`).join(", ");
+  const owned = `name IN (${names}) OR name GLOB 'plugin.*.${TRADE_GRANT_KEY}'`;
+  db.transaction(() => {
+    db.prepare(
+      `INSERT OR IGNORE INTO user_settings (user_id, name, value, updated_at)
+       SELECT ?, name, value, updated_at FROM settings WHERE ${owned}`
+    ).run(FIRST_ADMIN_ID);
+    db.prepare(`DELETE FROM settings WHERE ${owned}`).run();
+  })();
 }
 
 let store: SettingsStore | null = null;
@@ -102,11 +169,28 @@ export function setSettingsStore(next: SettingsStore | null): void {
   store = next;
 }
 
-/** Resolves one Setting (env > stored > default) and reports its Setting Source. */
-export function resolveSetting(name: SettingName): ResolvedSetting {
+/** Whether a Setting is each User's own, so it is read and written by naming the User. */
+export function isPerUser(name: SettingName): boolean {
+  const definition: SettingDefinition = SETTINGS[name];
+  return definition.perUser === true;
+}
+
+function perUserSettingNames(): SettingName[] {
+  return (Object.keys(SETTINGS) as SettingName[]).filter(isPerUser);
+}
+
+/** The User a per-User Setting is read or written for. Naming none is a mistake in the caller. */
+function ownerOf(name: SettingName, userId: number | undefined): number {
+  if (userId === undefined) throw new Error(`${name} is each User's own: name the User whose it is.`);
+  return userId;
+}
+
+/** Resolves one Setting (env > stored > default) and reports its Setting Source. A per-User
+ * Setting's stored value is `userId`'s, and it can't be resolved without one. */
+export function resolveSetting(name: SettingName, userId?: number): ResolvedSetting {
   const env = process.env[name];
   if (env) return { name, value: env, source: "env" };
-  const stored = store?.get(name);
+  const stored = isPerUser(name) ? store?.getForUser(ownerOf(name, userId), name) : store?.get(name);
   if (stored) return { name, value: stored, source: "stored" };
   const definition: SettingDefinition = SETTINGS[name];
   return { name, value: definition.default, source: "default" };
@@ -118,15 +202,15 @@ export type SettingValue<N extends SettingName> = (typeof SETTINGS)[N] extends {
   : string | undefined;
 
 /** The resolved value of one Setting, or undefined when it has none. */
-export function getSetting<N extends SettingName>(name: N): SettingValue<N> {
-  return resolveSetting(name).value as SettingValue<N>;
+export function getSetting<N extends SettingName>(name: N, userId?: number): SettingValue<N> {
+  return resolveSetting(name, userId).value as SettingValue<N>;
 }
 
-/** Every UI-editable Setting, resolved, with whether it is a secret and its tier. */
-export function listSettings(): Array<ResolvedSetting & { secret: boolean; tier: SettingTier }> {
+/** Every UI-editable Setting, resolved as `userId` has it, with whether it is a secret and its tier. */
+export function listSettings(userId: number): Array<ResolvedSetting & { secret: boolean; tier: SettingTier }> {
   return (Object.keys(SETTINGS) as SettingName[]).map((name) => {
     const definition: SettingDefinition = SETTINGS[name];
-    return { ...resolveSetting(name), secret: definition.secret ?? false, tier: definition.tier };
+    return { ...resolveSetting(name, userId), secret: definition.secret ?? false, tier: definition.tier };
   });
 }
 
@@ -135,16 +219,19 @@ export function isSettingName(name: string): name is SettingName {
   return Object.prototype.hasOwnProperty.call(SETTINGS, name);
 }
 
-/** Saves a stored value. An empty value clears it. It takes effect on the next read,
- * unless an env var of the same name is set, which always wins. */
-export function setStoredSetting(name: SettingName, value: string): void {
-  if (value === "") return clearStoredSetting(name);
-  requireStore(name).set(name, value);
+/** Saves a stored value, `userId`'s own for a per-User Setting. An empty value clears it. It
+ * takes effect on the next read, unless an env var of the same name is set, which always wins. */
+export function setStoredSetting(name: SettingName, value: string, userId?: number): void {
+  if (value === "") return clearStoredSetting(name, userId);
+  if (isPerUser(name)) requireStore(name).setForUser(ownerOf(name, userId), name, value);
+  else requireStore(name).set(name, value);
 }
 
-/** Removes a stored value, so the Setting falls back to env or its default. */
-export function clearStoredSetting(name: SettingName): void {
-  requireStore(name).delete(name);
+/** Removes a stored value (`userId`'s, for a per-User Setting), so the Setting falls back to env
+ * or its default. */
+export function clearStoredSetting(name: SettingName, userId?: number): void {
+  if (isPerUser(name)) requireStore(name).deleteForUser(ownerOf(name, userId), name);
+  else requireStore(name).delete(name);
 }
 
 function requireStore(name: SettingName): SettingsStore {
@@ -280,28 +367,37 @@ export function setMarketDataSourceOrder(kind: string, ids: readonly string[] | 
   else store.set(name, JSON.stringify(ids));
 }
 
-// Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): whether the user lets a Plugin that declared it trades place,
-// replace and cancel orders through the core, stored as `plugin.<id>.tradeGrant` ("true" or
-// "false") in the same `settings` table. Off unless stored as on: there is deliberately no env
-// var and no default from the plugins config, so only the user, on the Plugins page, grants
-// one. The capital G keeps it apart from a Plugin's own Settings, whose keys are lower-case.
-// Read on every call and never cached, so a revoked grant stops the Plugin's very next call.
+// Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): whether a User lets a Plugin that declared it trades place,
+// replace and cancel orders through the core on their own Portfolios, stored as
+// `plugin.<id>.tradeGrant` ("true" or "false") among that User's values in `user_settings`
+// (ADR-0021, #63): each User gives or revokes their own, and one User's grant lets the Plugin
+// trade only that User's Portfolios. Off unless stored as on: there is deliberately no env var
+// and no default from the plugins config, so only the User, on the Plugins page, grants one. The
+// capital G keeps it apart from a Plugin's own Settings, whose keys are lower-case. Read on every
+// call and never cached, so a revoked grant stops the Plugin's very next call.
+
+const TRADE_GRANT_KEY = "tradeGrant";
 
 /** Where a Plugin's Trade Grant is stored: `plugin.<id>.tradeGrant`. */
 export function tradeGrantName(pluginId: string): string {
-  return pluginSettingName(pluginId, "tradeGrant");
+  return pluginSettingName(pluginId, TRADE_GRANT_KEY);
 }
 
-/** Whether the user has given a Plugin a Trade Grant. Anything but a stored yes is no. */
-export function getTradeGrant(pluginId: string): boolean {
-  return parseFlag(store?.get(tradeGrantName(pluginId))) === true;
+/** Whether the User has given a Plugin a Trade Grant. Anything but a stored yes is no. */
+export function getTradeGrant(userId: number, pluginId: string): boolean {
+  return parseFlag(store?.getForUser(userId, tradeGrantName(pluginId))) === true;
 }
 
-/** Grants or revokes a Plugin's Trade Grant. It applies to the Plugin's next call. */
-export function setTradeGrant(pluginId: string, granted: boolean): void {
+/** Gives or revokes the User's Trade Grant to a Plugin. It applies to the Plugin's next call. */
+export function setTradeGrant(userId: number, pluginId: string, granted: boolean): void {
   const name = tradeGrantName(pluginId);
   if (!store) throw new Error(`Can't change ${name}: no Settings store is attached.`);
-  store.set(name, String(granted));
+  store.setForUser(userId, name, String(granted));
+}
+
+/** The Users who have given a Plugin a Trade Grant, by id, lowest first. */
+export function usersGrantingTrade(pluginId: string): number[] {
+  return (store?.usersWith(tradeGrantName(pluginId)) ?? []).filter((u) => parseFlag(u.value) === true).map((u) => u.userId);
 }
 
 /** A yes/no value as "true" or "false", or undefined for anything else. */
@@ -317,6 +413,8 @@ export function normalizeFlag(value: string): string | undefined {
 // and their dotted names can't collide with a Setting's (env-var-style) name. They live on
 // the server, not in localStorage, so a new browser doesn't start onboarding again.
 // `tour.completedAt` records that the Tour was finished or dismissed (eodgooch/OpenTerminal#175).
+// Each User has their own (ADR-0021, #63), kept among their values in `user_settings`, so each
+// User gets their own Setup Wizard and Tour.
 
 /** Every Marker, by name. */
 export const MARKERS = ["setup.completedAt", "tour.completedAt"] as const;
@@ -328,16 +426,16 @@ export function isMarkerName(name: string): name is MarkerName {
   return (MARKERS as readonly string[]).includes(name);
 }
 
-/** When a Marker was set (an ISO 8601 time), or undefined if it never was. */
-export function getMarker(name: MarkerName): string | undefined {
-  return store?.get(name) || undefined;
+/** When the User's Marker was set (an ISO 8601 time), or undefined if it never was. */
+export function getMarker(userId: number, name: MarkerName): string | undefined {
+  return store?.getForUser(userId, name) || undefined;
 }
 
-/** Sets a Marker to `at` (now by default) and returns the stored ISO 8601 time. */
-export function setMarker(name: MarkerName, at: Date = new Date()): string {
+/** Sets the User's Marker to `at` (now by default) and returns the stored ISO 8601 time. */
+export function setMarker(userId: number, name: MarkerName, at: Date = new Date()): string {
   if (!store) throw new Error(`Can't set ${name}: no Settings store is attached.`);
   const value = at.toISOString();
-  store.set(name, value);
+  store.setForUser(userId, name, value);
   return value;
 }
 

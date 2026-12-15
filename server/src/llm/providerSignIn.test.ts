@@ -59,7 +59,7 @@ describe("Provider Sign-in store", () => {
     saveProviderSignIn("openai-codex", tokens(1));
     const rows = sqlite.prepare("SELECT name FROM settings").all() as Array<{ name: string }>;
     expect(rows.map((r) => r.name)).toEqual(["providerSignIn.openai-codex"]);
-    expect(JSON.stringify(listSettings())).not.toContain("access-1");
+    expect(JSON.stringify(listSettings(1))).not.toContain("access-1");
     expect(readProviderSignIn("openai-codex")).toMatchObject(tokens(1));
   });
 

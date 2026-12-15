@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { pluginSettingName, setPluginEnabled, setSettingsStore } from "../config.js";
+import { pluginSettingName, setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { loadServerPlugins } from "./loader.js";
@@ -239,7 +239,7 @@ describe("a switched-off plugin", () => {
 
   function memoryStore() {
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
   }
 
   it("answers 404 on its route and isn't offered to the AI, and switches back on, all without reloading", async () => {
@@ -301,7 +301,7 @@ describe("Plugin Settings", () => {
     for (const name of touchedEnv.splice(0)) delete process.env[name];
   });
   function memoryStore() {
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
   }
 
   /** A plugin that declares `settings` and hands back its api, so a test can call getSetting later. */
@@ -606,7 +606,7 @@ describe("a reported connection status (Plugin API 2.2.0, #33)", () => {
   beforeEach(() => {
     resetPluginConnections();
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
   });
   afterEach(() => setSettingsStore(null));
 
@@ -754,7 +754,7 @@ describe("a Market Data Source", () => {
 
   it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
     const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes, priceBars: async () => [] }) }) } });
     await load(["a"]);
     setPluginEnabled("a", false);
@@ -876,7 +876,7 @@ describe("a Broker", () => {
 
   it("isn't reachable while its plugin is switched off, and is again once it's on, with no reload", async () => {
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
     const { brokers, load } = setup({ paper: { pkg: manifest("paper"), entry: async () => ({ default: registering(broker()) }) } });
     await load(["paper"]);
     setPluginEnabled("paper", false);

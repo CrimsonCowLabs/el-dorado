@@ -29,10 +29,17 @@
 //   An edit made from another database's copy is set aside and replaced too, rather than saved:
 //   a save names the identity it was made from, and the server refuses it for another, as when
 //   a save that failed is tried again after the swap.
+// - Another User (ADR-0021, #63): each User has their own Workspace, and more than one may sign
+//   in to the same browser, whose localStorage copy is then the last one's. The server names the
+//   User it answers for, and the browser remembers whose copy it has (OWNER_KEY). When the
+//   server's User isn't that one, the copy is another User's: the page takes the server's copy,
+//   or the defaults when the User has none, and never seeds, saves or sets aside the other's. A
+//   save names the User whose copy it is, and the server refuses it for another, as when another
+//   User signed in from another tab while it waited.
 
 import type { LayoutItem, WidgetInstance } from "../store/terminal";
 
-/** The Owner Account's Workspace: what the server keeps and every browser shows. */
+/** A User's Workspace: what the server keeps and every browser they sign in to shows. */
 export type Workspace = {
   activeSymbol: string;
   widgets: WidgetInstance[];
@@ -41,13 +48,15 @@ export type Workspace = {
 };
 
 /** GET and PUT /api/workspace's answer: no Workspace at version 0 until one is saved. `identity`
- * is the server's terminal.db's, made with its first save (null until then); a version means
- * something only together with it (#47). */
+ * is made with the User's first save in the server's terminal.db (null until then); a version
+ * means something only together with it (#47). `user` is the id of the User it is (#63); a server
+ * from before then names none. */
 export type ServerWorkspace = {
   workspace: Workspace | null;
   version: number;
   updatedAt: string | null;
   identity: string | null;
+  user?: number;
 };
 
 /** A version of one terminal.db's Workspace: what a browser remembers it last matched. */
@@ -62,7 +71,8 @@ type Remembered = { identity: string | null; version: number };
 export type WorkspaceAnswer = ServerWorkspace | "unchanged";
 
 /** A PUT's answer: the saved Workspace, or "other-database" when the save named the identity of
- * another terminal.db than the server's (409), and nothing was saved. */
+ * another terminal.db than the server's, or another User than the one signed in (409), and nothing
+ * was saved. */
 export type SaveAnswer = ServerWorkspace | "other-database";
 
 export const WORKSPACE_PATH = "/api/workspace";
@@ -78,6 +88,13 @@ export const SYNCED_KEY = "eldorado-workspace-synced";
 /** Where a browser that synced before #47 remembers only a version. Read once, as a version of no
  * known database, and removed when the browser next matches one. */
 export const OLD_SYNCED_VERSION_KEY = "eldorado-workspace-synced-version";
+
+/** The id of the User whose Workspace this browser's copy is (#63). A browser that synced before
+ * then has none, and its copy is the first Admin's, the one Workspace there was. */
+export const OWNER_KEY = "eldorado-workspace-user";
+
+/** The first Admin's id: the User every Workspace synced before #63 belonged to. */
+const FIRST_ADMIN_ID = 1;
 
 /** How long after the last edit a change is saved. */
 export const SAVE_DELAY_MS = 1000;
@@ -101,9 +118,12 @@ export interface WorkspaceSyncDeps {
    * of the same terminal.db. */
   fetchWorkspace(known: SyncedVersion | null): Promise<WorkspaceAnswer>;
   /** `keepalive` is set when the page is going away, so the save outlives it. `identity` is the
-   * database the page's copy was last matched with, if it knows one, and the server refuses the
-   * save when that is another than its own. */
-  saveWorkspace(workspace: Workspace, options: { keepalive: boolean; identity: string | null }): Promise<SaveAnswer>;
+   * database the page's copy was last matched with, if it knows one, and `user` the User whose
+   * copy it is, if it knows that; the server refuses the save when either is another than its own. */
+  saveWorkspace(
+    workspace: Workspace,
+    options: { keepalive: boolean; identity: string | null; user: number | null }
+  ): Promise<SaveAnswer>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Calls `onHidden` when the page is hidden or closed; returns the unsubscribe. */
   onPageHidden(onHidden: () => void): () => void;
@@ -124,21 +144,27 @@ export interface WorkspaceSync {
 export type ServerCopyDecision = "keep" | "upload" | "take";
 
 /** The loading rules, as one decision. `synced` is the server version the local copy last
- * matched, with its terminal.db's identity, or null if it never did; `unsaved` is an edit not yet
- * saved. */
+ * matched, with its terminal.db's identity, or null if it never did; `owner` is the User whose
+ * copy it is, or null if that isn't known; `unsaved` is an edit not yet saved. "take" with a server
+ * that has no Workspace takes the defaults. */
 export function decideOnServerCopy({
   server,
   local,
   defaults,
   synced,
+  owner = null,
   unsaved,
 }: {
   server: WorkspaceAnswer;
   local: Workspace;
   defaults: Workspace;
   synced: Remembered | null;
+  owner?: number | null;
   unsaved: boolean;
 }): ServerCopyDecision {
+  // Another User's copy (#63), edited or not, is never theirs to keep or save: the page shows the
+  // signed-in User's own.
+  if (server !== "unchanged" && fromOtherUser(owner, server)) return sameWorkspace(local, server.workspace ?? defaults) ? "keep" : "take";
   // An edit wins, but for one made from another database's copy: saving it would replace this
   // database's Workspace with a layout built on that one.
   if (unsaved) return server !== "unchanged" && server.workspace && fromOtherDatabase(synced, server) ? "take" : "upload";
@@ -160,6 +186,20 @@ function sameDatabase(synced: Remembered | null, server: ServerWorkspace): synce
  * version from before #47 names no database, so it isn't known to be of another. */
 function fromOtherDatabase(synced: Remembered | null, server: ServerWorkspace): boolean {
   return synced !== null && synced.identity !== null && synced.identity !== server.identity;
+}
+
+/** Whether the local copy is known to be another User's than the one the server answered for. */
+function fromOtherUser(owner: number | null, server: ServerWorkspace): boolean {
+  return owner !== null && typeof server.user === "number" && server.user !== owner;
+}
+
+/** The User whose Workspace this browser's copy is, from localStorage: the one it names, or the
+ * first Admin for a browser that synced before #63, or null if it never synced. */
+function readOwner(storage: Pick<Storage, "getItem">, synced: Remembered | null): number | null {
+  const raw = storage.getItem(OWNER_KEY);
+  const user = raw === null ? NaN : Number(raw);
+  if (Number.isInteger(user) && user > 0) return user;
+  return synced === null ? null : FIRST_ADMIN_ID;
 }
 
 /** What this browser remembers it last matched, from localStorage: a SyncedVersion, or a version
@@ -240,6 +280,13 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     storage.setItem(SYNCED_KEY, JSON.stringify(synced));
     storage.removeItem(OLD_SYNCED_VERSION_KEY);
   };
+  /** The User whose Workspace this page's copy is (#63), read once and kept like `synced`. */
+  let owner = readOwner(storage, synced);
+  const setOwner = (user: number | undefined) => {
+    if (user === undefined) return;
+    owner = user;
+    storage.setItem(OWNER_KEY, String(user));
+  };
 
   const save = (keepalive: boolean) => {
     clearTimeout(timer);
@@ -258,10 +305,10 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     const workspace = workspaceOf(deps.readLocal());
     const key = workspaceKey(workspace);
     deps
-      .saveWorkspace(workspace, { keepalive, identity: synced?.identity ?? null })
+      .saveWorkspace(workspace, { keepalive, identity: synced?.identity ?? null, user: owner })
       .then((saved) => {
-        // The server's terminal.db isn't the one this copy was made from: the edit stays unsaved
-        // and the server's copy is fetched, which replaces it and sets it aside.
+        // The server's terminal.db isn't the one this copy was made from, or its User isn't this
+        // copy's: the edit stays unsaved and the server's copy is fetched, which replaces it.
         if (saved === "other-database") {
           if (!stopped) void pull();
           return;
@@ -335,9 +382,27 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       local,
       defaults: deps.defaults,
       synced,
+      owner,
       unsaved,
     });
     const copy = server === "unchanged" ? null : server;
+    const otherUser = copy !== null && fromOtherUser(owner, copy);
+    if (copy) setOwner(copy.user);
+    const dropUnsaved = () => {
+      unsaved = false;
+      clearTimeout(timer);
+      timer = undefined;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    };
+    if (otherUser) {
+      // Another User's copy (#63): none of it, edited or not, is saved as this User's, and what
+      // this browser remembers matching is of the other's Workspace, so it is forgotten.
+      dropUnsaved();
+      synced = null;
+      storage.removeItem(SYNCED_KEY);
+      storage.removeItem(OLD_SYNCED_VERSION_KEY);
+    }
     if (decision === "keep") {
       if (copy?.workspace) setSynced(copy);
     } else if (decision === "upload") {
@@ -345,23 +410,21 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       // waiting debounced save sends it; otherwise it goes now (after any save on its way).
       unsaved = true;
       if (timer === undefined) save(false);
-    } else if (copy?.workspace) {
+    } else if (copy) {
+      // Only another User's copy is replaced by the defaults, when this User has no Workspace.
+      const next = copy.workspace ?? deps.defaults;
       // The copy is set aside once, but again when it was synced with another terminal.db: a
       // database swap is when a layout is most likely lost, and the older copy is of the swap
-      // before. A browser that never synced keeps the first.
+      // before. A browser that never synced keeps the first. Another User's is never kept.
       const otherDatabase = synced !== null && !sameDatabase(synced, copy);
-      if (!sameWorkspace(local, deps.defaults) && (otherDatabase || storage.getItem(BEFORE_SYNC_KEY) === null)) {
+      if (!otherUser && !sameWorkspace(local, deps.defaults) && (otherDatabase || storage.getItem(BEFORE_SYNC_KEY) === null)) {
         storage.setItem(BEFORE_SYNC_KEY, JSON.stringify(local));
       }
       // An edit made from another database's copy, set aside above, is not saved.
-      unsaved = false;
-      clearTimeout(timer);
-      timer = undefined;
-      clearTimeout(retryTimer);
-      retryTimer = undefined;
-      seen = workspaceKey(copy.workspace);
+      dropUnsaved();
+      seen = workspaceKey(next);
       setSynced(copy);
-      deps.applyServerCopy(copy.workspace);
+      deps.applyServerCopy(next);
     }
   };
 

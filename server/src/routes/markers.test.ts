@@ -71,7 +71,7 @@ describe("who can read and set Markers", () => {
   it("answers 401 without the API key, and sets nothing", async () => {
     expect((await call("GET", "/api/markers", undefined, {})).status).toBe(401);
     expect((await call("PUT", "/api/markers/setup.completedAt", undefined, {})).status).toBe(401);
-    expect(getMarker("setup.completedAt")).toBeUndefined();
+    expect(getMarker(1, "setup.completedAt")).toBeUndefined();
   });
 });
 
@@ -90,7 +90,7 @@ describe("PUT /api/markers/:name", () => {
     expect(res.status).toBe(200);
     const at = res.body.markers["setup.completedAt"];
     expect(Date.parse(at)).toBeGreaterThanOrEqual(before - 1000);
-    expect(getMarker("setup.completedAt")).toBe(at);
+    expect(getMarker(1, "setup.completedAt")).toBe(at);
     expect((await call("GET", "/api/markers")).body.markers["setup.completedAt"]).toBe(at);
   });
 
@@ -106,7 +106,7 @@ describe("PUT /api/markers/:name", () => {
     expect(res.status).toBe(200);
     expect(res.body.markers["tour.completedAt"]).toEqual(expect.any(String));
     expect(res.body.markers["setup.completedAt"]).toBeNull();
-    expect(getMarker("tour.completedAt")).toBe(res.body.markers["tour.completedAt"]);
+    expect(getMarker(1, "tour.completedAt")).toBe(res.body.markers["tour.completedAt"]);
   });
 
   it("answers 404 for a name that isn't a Marker, such as a Setting", async () => {
@@ -122,6 +122,6 @@ describe("Markers and the Settings API", () => {
     expect(settings.body.settings.map((s: { name: string }) => s.name)).not.toContain("setup.completedAt");
     const put = await call("PUT", "/api/settings", { "setup.completedAt": "" });
     expect(put.status).toBe(400);
-    expect(getMarker("setup.completedAt")).toBeDefined();
+    expect(getMarker(1, "setup.completedAt")).toBeDefined();
   });
 });

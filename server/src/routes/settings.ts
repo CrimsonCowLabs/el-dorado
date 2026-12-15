@@ -18,8 +18,10 @@
 // source, never the value. A PUT replaces only the Settings it names; "" or null clears a
 // stored value. Every change is validated before any is saved, so a bad request saves nothing.
 // A Setting whose source is env can't be written, because a stored value would never apply.
+// The Trading Switch (TRADING_ENABLED) is each User's own (ADR-0021, #63): it is read and written
+// as the current User's, and its env var, when set, is every User's.
 import express, { Router, type Express } from "express";
-import { requireApiKey } from "../auth.js";
+import { currentUser, requireApiKey } from "../auth.js";
 import {
   isSettingName,
   listSettings,
@@ -82,8 +84,9 @@ function isServed(name: SettingName): boolean {
   return SERVED_TIERS.includes(definition.tier);
 }
 
-function listSettingViews(): SettingView[] {
-  return listSettings()
+/** Every served Setting as `userId` has it: a per-User one (the Trading Switch) is their own. */
+function listSettingViews(userId: number): SettingView[] {
+  return listSettings(userId)
     .filter((s) => SERVED_TIERS.includes(s.tier))
     .map(({ name, tier, source, value, secret }) => {
       const base = { name, tier, source, editable: source !== "env" };
@@ -95,7 +98,7 @@ function listSettingViews(): SettingView[] {
 type Change = { name: SettingName; value: string };
 
 /** Validates a PUT body into the changes to save, or an HTTP error. Never echoes a value. */
-function parseChanges(body: unknown): { changes: Change[] } | { status: number; error: string } {
+function parseChanges(body: unknown, userId: number): { changes: Change[] } | { status: number; error: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { status: 400, error: "Expected an object of Setting names to string values (or null to clear)." };
   }
@@ -107,7 +110,7 @@ function parseChanges(body: unknown): { changes: Change[] } | { status: number; 
     if (raw !== null && typeof raw !== "string") {
       return { status: 400, error: `${name} must be a string, or null to clear it.` };
     }
-    if (resolveSetting(name).source === "env") {
+    if (resolveSetting(name, userId).source === "env") {
       return { status: 409, error: `${name} is set by environment, so it can't be changed here.` };
     }
     const value = (raw ?? "").trim();
@@ -120,15 +123,16 @@ function parseChanges(body: unknown): { changes: Change[] } | { status: number; 
 
 const settingsRouter = Router();
 
-settingsRouter.get("/", (_req, res) => {
-  res.json({ settings: listSettingViews() });
+settingsRouter.get("/", (req, res) => {
+  res.json({ settings: listSettingViews(currentUser(req).id) });
 });
 
 settingsRouter.put("/", (req, res) => {
-  const parsed = parseChanges(req.body);
+  const userId = currentUser(req).id;
+  const parsed = parseChanges(req.body, userId);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-  for (const { name, value } of parsed.changes) setStoredSetting(name, value);
-  res.json({ settings: listSettingViews() });
+  for (const { name, value } of parsed.changes) setStoredSetting(name, value, userId);
+  res.json({ settings: listSettingViews(userId) });
 });
 
 /** The Settings a Test connection body may name: the provider, the model, and each LLM

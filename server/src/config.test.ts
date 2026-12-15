@@ -4,8 +4,11 @@ import {
   clearStoredSetting,
   getMarker,
   getSetting,
+  getTradeGrant,
   isMarkerName,
   listSettings,
+  memorySettingsStore,
+  moveUsersOwnSettings,
   openSettingsStore,
   pluginSettingEnvVar,
   pluginSettingName,
@@ -17,6 +20,8 @@ import {
   SETTINGS,
   setMarker,
   setStoredSetting,
+  setTradeGrant,
+  usersGrantingTrade,
 } from "./config.js";
 
 // Each test gets a fresh in-memory terminal.db-shaped store, and starts with every
@@ -111,7 +116,7 @@ describe("listSettings", () => {
   it("resolves every UI-editable Setting with its source, and marks secrets", () => {
     process.env.GROQ_API_KEY = "gsk";
     setStoredSetting("LLM_MODEL", "m");
-    const all = listSettings();
+    const all = listSettings(1);
     const byName = Object.fromEntries(all.map((s) => [s.name, s]));
     expect(byName.GROQ_API_KEY).toMatchObject({ value: "gsk", source: "env", secret: true });
     expect(byName.LLM_MODEL).toMatchObject({ value: "m", source: "stored", secret: false });
@@ -129,27 +134,27 @@ describe("listSettings", () => {
 
 describe("Markers", () => {
   it("are absent until set, then hold when they were set", () => {
-    expect(getMarker("setup.completedAt")).toBeUndefined();
-    const at = setMarker("setup.completedAt", new Date("2026-01-02T03:04:05.000Z"));
+    expect(getMarker(1, "setup.completedAt")).toBeUndefined();
+    const at = setMarker(1, "setup.completedAt", new Date("2026-01-02T03:04:05.000Z"));
     expect(at).toBe("2026-01-02T03:04:05.000Z");
-    expect(getMarker("setup.completedAt")).toBe("2026-01-02T03:04:05.000Z");
+    expect(getMarker(1, "setup.completedAt")).toBe("2026-01-02T03:04:05.000Z");
   });
 
   it("persist in the store, so they survive the process", () => {
-    setMarker("setup.completedAt");
+    setMarker(1, "setup.completedAt");
     setSettingsStore(openSettingsStore(sqlite));
-    expect(getMarker("setup.completedAt")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(getMarker(1, "setup.completedAt")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it("are never Settings, so the UI can't list or edit them", () => {
-    setMarker("setup.completedAt");
-    expect(listSettings().map((s) => s.name)).not.toContain("setup.completedAt");
+    setMarker(1, "setup.completedAt");
+    expect(listSettings(1).map((s) => s.name)).not.toContain("setup.completedAt");
     expect(Object.keys(SETTINGS)).not.toContain("setup.completedAt");
   });
 
   it("aren't read from env", () => {
     process.env["setup.completedAt"] = "2020-01-01T00:00:00.000Z";
-    expect(getMarker("setup.completedAt")).toBeUndefined();
+    expect(getMarker(1, "setup.completedAt")).toBeUndefined();
   });
 
   it("know their own names", () => {
@@ -160,8 +165,77 @@ describe("Markers", () => {
 
   it("can't be set without a store", () => {
     setSettingsStore(null);
-    expect(getMarker("setup.completedAt")).toBeUndefined();
-    expect(() => setMarker("setup.completedAt")).toThrow(/no Settings store/);
+    expect(getMarker(1, "setup.completedAt")).toBeUndefined();
+    expect(() => setMarker(1, "setup.completedAt")).toThrow(/no Settings store/);
+  });
+});
+
+// ADR-0021, #63: the Markers, the Trading Switch and the Trade Grants are each User's own.
+describe("each User's own values", () => {
+  it("keeps one User's Markers from another's", () => {
+    setMarker(1, "tour.completedAt", new Date("2026-01-02T03:04:05.000Z"));
+    expect(getMarker(2, "tour.completedAt")).toBeUndefined();
+    setMarker(2, "tour.completedAt", new Date("2026-02-02T03:04:05.000Z"));
+    expect(getMarker(1, "tour.completedAt")).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("keeps one User's Trading Switch from another's, but its env var is every User's", () => {
+    setStoredSetting("TRADING_ENABLED", "false", 2);
+    expect(getSetting("TRADING_ENABLED", 2)).toBe("false");
+    expect(resolveSetting("TRADING_ENABLED", 1)).toMatchObject({ value: "true", source: "default" });
+    expect(listSettings(2).find((s) => s.name === "TRADING_ENABLED")).toMatchObject({ value: "false", source: "stored" });
+    process.env.TRADING_ENABLED = "false";
+    expect(resolveSetting("TRADING_ENABLED", 1)).toMatchObject({ value: "false", source: "env" });
+    clearStoredSetting("TRADING_ENABLED", 2);
+    delete process.env.TRADING_ENABLED;
+    expect(getSetting("TRADING_ENABLED", 2)).toBe("true");
+  });
+
+  it("can't read or write the Trading Switch without naming the User", () => {
+    expect(() => getSetting("TRADING_ENABLED")).toThrow(/each User's own/);
+    expect(() => setStoredSetting("TRADING_ENABLED", "false")).toThrow(/each User's own/);
+  });
+
+  it("keeps one User's Trade Grant from another's, and knows who has given one", () => {
+    setTradeGrant(2, "trade-bot", true);
+    setTradeGrant(3, "trade-bot", false);
+    expect(getTradeGrant(2, "trade-bot")).toBe(true);
+    expect(getTradeGrant(1, "trade-bot")).toBe(false);
+    expect(usersGrantingTrade("trade-bot")).toEqual([2]);
+    expect(usersGrantingTrade("other-bot")).toEqual([]);
+  });
+
+  it("are moved from the shared settings to the first Admin's on upgrade, and nothing else is", () => {
+    const insert = sqlite.prepare("INSERT INTO settings (name, value) VALUES (?, ?)");
+    insert.run("setup.completedAt", "2026-01-01T00:00:00.000Z");
+    insert.run("tour.completedAt", "2026-01-02T00:00:00.000Z");
+    insert.run("TRADING_ENABLED", "false");
+    insert.run("plugin.trade-bot.tradeGrant", "true");
+    insert.run("plugin.trade-bot.enabled", "true");
+    insert.run("plugin.trade-bot.tradegrant", "lower-case: a Plugin's own Setting");
+    insert.run("LLM_MODEL", "m");
+    moveUsersOwnSettings(sqlite);
+    moveUsersOwnSettings(sqlite);
+    expect(getMarker(1, "setup.completedAt")).toBe("2026-01-01T00:00:00.000Z");
+    expect(getMarker(1, "tour.completedAt")).toBe("2026-01-02T00:00:00.000Z");
+    expect(getSetting("TRADING_ENABLED", 1)).toBe("false");
+    expect(getTradeGrant(1, "trade-bot")).toBe(true);
+    expect(getMarker(2, "setup.completedAt")).toBeUndefined();
+    expect(sqlite.prepare("SELECT name FROM settings ORDER BY name").all()).toEqual([
+      { name: "LLM_MODEL" },
+      { name: "plugin.trade-bot.enabled" },
+      { name: "plugin.trade-bot.tradegrant" },
+    ]);
+  });
+
+  it("are the same in the in-memory store tests use", () => {
+    setSettingsStore(memorySettingsStore());
+    setTradeGrant(4, "trade-bot", true);
+    setTradeGrant(12, "trade-bot", true);
+    setTradeGrant(5, "other-bot", true);
+    setMarker(4, "tour.completedAt");
+    expect(usersGrantingTrade("trade-bot")).toEqual([4, 12]);
+    expect(getMarker(5, "tour.completedAt")).toBeUndefined();
   });
 });
 

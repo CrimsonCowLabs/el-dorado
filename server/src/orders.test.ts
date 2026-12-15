@@ -105,7 +105,7 @@ beforeEach(async () => {
   placeCalls = 0;
   previewRefusal = null;
   now = new Date("2026-12-01T15:00:00.000Z");
-  config.clearStoredSetting("TRADING_ENABLED");
+  config.clearStoredSetting("TRADING_ENABLED", 1);
   auditFrom = (db.prepare("SELECT IFNULL(MAX(id), 0) AS id FROM audit_log").get() as { id: number }).id;
   db.prepare("DELETE FROM portfolios WHERE name LIKE 'Paper%'").run();
   const result = await linked.linkAccount(registry, { userId: 1, brokerId: "paper-broker", accountId: "PAPER-MARGIN", name: `Paper ${Math.random()}` });
@@ -339,7 +339,7 @@ describe("sending an order again", () => {
     const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     if (!preview.ok) throw new Error(preview.error);
     const placing = orders.placeOrder(registry, { portfolioId, clientOrderId: preview.clientOrderId, order: buyAapl(), cause: user }, opts());
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     expect(await placing).toMatchObject({ ok: false, reason: "trading_off" });
     expect(placeCalls).toBe(1);
   });
@@ -385,14 +385,14 @@ describe("the safety checks, before anything reaches the Broker", () => {
   });
 
   it("checks a Plugin's Trade Grant before the Trading Switch", async () => {
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     const admit = () => ({ reason: "plugin_off" as const, error: "off" });
     const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: { kind: "plugin", pluginId: "bot" } }, { ...opts(), admit });
     expect(preview).toMatchObject({ ok: false, reason: "plugin_off" });
   });
 
   it("records what was asked for when an order is refused before it could be checked", async () => {
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     expect(auditRows("order_preview")).toMatchObject([{ detail: { outcome: "refused", requested: { legs: [{ symbol: "AAPL" }] } } }]);
   });
@@ -400,7 +400,7 @@ describe("the safety checks, before anything reaches the Broker", () => {
   it("blocks every order while the Trading Switch is off, with a clear message", async () => {
     const preview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     if (!preview.ok) throw new Error(preview.error);
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     const blockedPlace = await orders.placeOrder(registry, { portfolioId, clientOrderId: preview.clientOrderId, order: buyAapl(), cause: user }, opts());
     const blockedPreview = await orders.previewOrder(registry, { portfolioId, order: buyAapl(), cause: user }, opts());
     for (const blocked of [blockedPlace, blockedPreview]) {
@@ -746,7 +746,7 @@ describe("listOpenOrders", () => {
 
   it("is a read, so it works with the Trading Switch off", async () => {
     await workingStop();
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     const result = await orders.listOpenOrders(registry, portfolioId, opts());
     expect(result.ok && result.orders).toHaveLength(1);
   });
@@ -845,7 +845,7 @@ describe("replaceOrder", () => {
   it("is blocked by the Trading Switch, and the refusal is audited", async () => {
     const working = await workingStop();
     const preview = await previewReplacement(working.id);
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     expect(await replace(working.id, preview.clientOrderId)).toMatchObject({ ok: false, status: 403, reason: "trading_off" });
     expect(auditRows("order_replace")).toMatchObject([{ detail: { outcome: "refused", reason: "trading_off", replaces: working.id } }]);
     expect((await paper.orders("PAPER-MARGIN")).map((o) => o.id)).toEqual([working.id]);
@@ -865,7 +865,7 @@ describe("cancelOrder", () => {
 
   it("is blocked by the Trading Switch, and the refusal is audited", async () => {
     const working = await workingStop();
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     const blocked = await orders.cancelOrder(registry, { portfolioId, brokerOrderId: working.id, cause: user }, opts());
     expect(blocked).toMatchObject({ ok: false, status: 403, reason: "trading_off" });
     expect(await paper.orders("PAPER-MARGIN")).toHaveLength(1);

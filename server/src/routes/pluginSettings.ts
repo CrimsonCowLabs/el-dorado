@@ -33,9 +33,10 @@
 // error never repeats a value.
 //
 // A Plugin whose server entry declared that it trades (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#203) is
-// listed with its `tradeGrant`, off until the user grants it, and saved beside `enabled` but
-// apart from it: switching a Plugin on never grants it, and the Trading Switch still overrides
-// it. Each grant or revoke that changes it is a `trade_grant` Audit Log Entry. A Plugin that
+// listed with the current User's `tradeGrant` (each User gives their own, #63), off until they
+// grant it, and saved beside `enabled` but apart from it: switching a Plugin on never grants it,
+// and the Trading Switch still overrides it. Each grant or revoke that changes it is a
+// `trade_grant` Audit Log Entry, in the granting User's Audit Log. A Plugin that
 // doesn't trade has no `tradeGrant`, and a PUT that sends it one is refused.
 //
 // A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
@@ -58,7 +59,7 @@
 // `enabled` in the same object. As with PUT /api/settings, every change is checked before any
 // is saved, and one set by environment can't be written. A change applies to the next
 // request; the web app picks it up on its next page load.
-import express, { Router, type Express } from "express";
+import express, { Router, type Express, type Request } from "express";
 import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
 import { currentUser, requireApiKey } from "../auth.js";
@@ -183,7 +184,8 @@ function settingView(
   }
 }
 
-function view(plugin: LoadedPlugin): PluginView {
+/** A Plugin as `userId` sees it: its Trade Grant is theirs (#63). */
+function view(plugin: LoadedPlugin, userId: number): PluginView {
   const { enabled, source } = resolvePluginEnabled(plugin.id, plugin.enabledByDefault);
   const resolved = new Map(plugin.settings.map((s) => [s.key, resolveDeclaredPluginSetting(plugin.id, s)]));
   const valueOf = (key: string) => resolved.get(key)?.value;
@@ -198,7 +200,7 @@ function view(plugin: LoadedPlugin): PluginView {
     settings: plugin.settings.map((s) => settingView(s, resolved.get(s.key)!, valueOf)),
     needsSetup: enabled && missingRequiredPluginSettings(plugin.settings, valueOf).length > 0,
     ...(plugin.statusProbe ? { status: hostedApiStatus(plugin.id) } : {}),
-    ...(plugin.trades ? { tradeGrant: getTradeGrant(plugin.id) } : {}),
+    ...(plugin.trades ? { tradeGrant: getTradeGrant(userId, plugin.id) } : {}),
     ...(plugin.connectionCheck ? { connection: pluginConnectionStatus(plugin.id) } : {}),
     ...(plugin.setupSteps ? { setupSteps: setupStepViews(plugin, valueOf) } : {}),
   };
@@ -249,7 +251,7 @@ function parseChanges(
       if (field === "enabled") {
         if (raw === undefined) continue;
         if (typeof raw !== "boolean") return { status: 400, error: `${id}.enabled must be true or false.` };
-        if (!view(plugin).editable) {
+        if (resolvePluginEnabled(plugin.id, plugin.enabledByDefault).source === "env") {
           return { status: 409, error: `${id} is switched on or off by environment, so it can't be changed here.` };
         }
         changes.push({ id, enabled: raw });
@@ -335,10 +337,10 @@ function parseOrders(
   return { orders };
 }
 
-/** Grants or revokes a Plugin's Trade Grant, auditing it when that changes it. */
+/** Gives or revokes the User's Trade Grant to a Plugin, auditing it when that changes it. */
 function saveTradeGrant(userId: number, pluginId: string, granted: boolean): void {
-  if (getTradeGrant(pluginId) === granted) return;
-  setTradeGrant(pluginId, granted);
+  if (getTradeGrant(userId, pluginId) === granted) return;
+  setTradeGrant(userId, pluginId, granted);
   writeAuditLog({
     userId,
     eventType: "trade_grant",
@@ -349,7 +351,7 @@ function saveTradeGrant(userId: number, pluginId: string, granted: boolean): voi
 
 function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: MarketDataSourceRegistry): Router {
   const router = Router();
-  const list = () => ({ plugins: plugins.map(view) });
+  const list = (req: Request) => ({ plugins: plugins.map((plugin) => view(plugin, currentUser(req).id)) });
   const kinds = () => ({ kinds: marketDataKindViews(plugins, registry) });
   router.get("/market-data-sources", (_req, res) => {
     res.json(kinds());
@@ -360,8 +362,8 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     for (const [kind, ids] of parsed.orders) setMarketDataSourceOrder(kind, ids);
     res.json(kinds());
   });
-  router.get("/", (_req, res) => {
-    res.json(list());
+  router.get("/", (req, res) => {
+    res.json(list(req));
   });
   router.put("/", (req, res) => {
     const parsed = parseChanges(plugins, req.body);
@@ -371,7 +373,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
       else if ("tradeGrant" in change) saveTradeGrant(currentUser(req).id, change.id, change.tradeGrant);
       else setStoredPluginSetting(change.id, change.key, change.value);
     }
-    res.json(list());
+    res.json(list(req));
   });
   router.post("/:id/check", async (req, res) => {
     const plugin = plugins.find((p) => p.id === req.params.id);
@@ -383,7 +385,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
       statusProbe ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
       connectionCheck ? runConnectionCheck(plugin.id, connectionCheck) : undefined,
     ]);
-    res.json(list());
+    res.json(list(req));
   });
   return router;
 }

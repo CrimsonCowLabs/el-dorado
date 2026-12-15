@@ -102,11 +102,19 @@ export function viewLink(registry: BrokerRegistry, link: PortfolioLink): Portfol
   return { ...link, brokerAvailable: registry.get(link.brokerId) !== undefined };
 }
 
-/** Every Linked Portfolio, by id, with its name and its link as the API lists it, oldest first. */
-export function listLinkedPortfolios(registry: BrokerRegistry): Array<{ id: number; name: string; link: PortfolioLinkView }> {
+/** The given Users' Linked Portfolios, by id, with each one's name and its link as the API lists
+ * it, oldest first. No one else's (#63). */
+export function listLinkedPortfolios(
+  registry: BrokerRegistry,
+  userIds: readonly number[]
+): Array<{ id: number; name: string; link: PortfolioLinkView }> {
+  if (userIds.length === 0) return [];
   const rows = db
-    .prepare("SELECT p.id, p.name, l.* FROM portfolios p JOIN portfolio_links l ON l.portfolio_id = p.id ORDER BY p.id")
-    .all() as Array<LinkRow & { id: number; name: string }>;
+    .prepare(
+      `SELECT p.id, p.name, l.* FROM portfolios p JOIN portfolio_links l ON l.portfolio_id = p.id
+       WHERE p.user_id IN (${userIds.map(() => "?").join(", ")}) ORDER BY p.id`
+    )
+    .all(...userIds) as Array<LinkRow & { id: number; name: string }>;
   return rows.map((row) => ({ id: row.id, name: row.name, link: viewLink(registry, toLink(row)) }));
 }
 

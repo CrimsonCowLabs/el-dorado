@@ -5,6 +5,10 @@
 // the Plugin must have finished loading, be switched on and hold a Trade Grant, each read fresh,
 // so a grant revoked on the Plugins page (or the Plugin switched off) stops its very next call.
 //
+// A Plugin is the server's, but a Trade Grant is a User's (ADR-0021, #63): a call on a Portfolio
+// is let in only with a grant from the User whose Portfolio it is, and the Plugin sees only the
+// Linked Portfolios of the Users who have given it one.
+//
 // orders.ts (and with it terminal.db) is imported only when a call is made, so loading plugins
 // never opens the database by itself.
 import type {
@@ -15,7 +19,7 @@ import type {
   PluginTradingPreviewResult,
   PluginTradingRefusal,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { getTradeGrant } from "../config.js";
+import { getTradeGrant, usersGrantingTrade } from "../config.js";
 import type { AdmitRefusal, OrderCause, OrderRefusal } from "../orders.js";
 import type { BrokerRegistry } from "./brokers.js";
 
@@ -28,15 +32,22 @@ export interface TradingPluginState {
   enabled: () => boolean;
 }
 
-/** Whether the Plugin may trade right now, or why not. */
-export function admitPlugin(state: TradingPluginState): AdmitRefusal | null {
+/** Whether the Plugin is loaded and switched on, so it may trade for whoever has given it a grant. */
+function pluginReady(state: TradingPluginState): AdmitRefusal | null {
   const { pluginId } = state;
   if (!state.loaded()) return { reason: "no_trade_grant", error: `the Plugin "${pluginId}" didn't load, so it can't trade` };
   if (!state.enabled()) return { reason: "plugin_off", error: `the Plugin "${pluginId}" is switched off, so it can't trade` };
-  if (!getTradeGrant(pluginId)) {
-    return { reason: "no_trade_grant", error: `the Plugin "${pluginId}" has no Trade Grant: the user grants one on the Plugins page` };
-  }
   return null;
+}
+
+const noGrant = (pluginId: string): AdmitRefusal => ({
+  reason: "no_trade_grant",
+  error: `the Plugin "${pluginId}" has no Trade Grant: the user grants one on the Plugins page`,
+});
+
+/** Whether the Plugin may trade on one of `userId`'s Portfolios right now, or why not. */
+export function admitPlugin(state: TradingPluginState, userId: number): AdmitRefusal | null {
+  return pluginReady(state) ?? (getTradeGrant(userId, state.pluginId) ? null : noGrant(state.pluginId));
 }
 
 /** A core order result as a Plugin sees it: a refusal without its HTTP status. */
@@ -47,14 +58,16 @@ function forPlugin<T extends { ok: true }>(result: T | OrderRefusal): T | Plugin
 /** The trading API for one Plugin, reaching Brokers only through `brokers` and the core order path. */
 export function createPluginTradingApi(state: TradingPluginState, brokers: BrokerRegistry): PluginTradingApi {
   const cause: OrderCause = { kind: "plugin", pluginId: state.pluginId };
-  const options = { admit: () => admitPlugin(state) };
+  const options = { admit: (userId: number) => admitPlugin(state, userId) };
   const orders = () => import("../orders.js");
   return {
     async linkedPortfolios() {
-      const refusal = admitPlugin(state);
+      const refusal = pluginReady(state);
       if (refusal) return { ok: false, ...refusal };
+      const granting = usersGrantingTrade(state.pluginId);
+      if (granting.length === 0) return { ok: false, ...noGrant(state.pluginId) };
       const { listLinkedPortfolios } = await import("../linkedPortfolios.js");
-      const portfolios: PluginLinkedPortfolio[] = listLinkedPortfolios(brokers).map(({ id, name, link }) => ({
+      const portfolios: PluginLinkedPortfolio[] = listLinkedPortfolios(brokers, granting).map(({ id, name, link }) => ({
         id,
         name,
         brokerId: link.brokerId,

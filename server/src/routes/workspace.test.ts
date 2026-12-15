@@ -81,7 +81,7 @@ describe("who can read and save the Workspace", () => {
   it("answers 401 without the API key, and saves nothing", async () => {
     expect((await call("GET", "/api/workspace", undefined, {})).status).toBe(401);
     expect((await call("PUT", "/api/workspace", { workspace }, {})).status).toBe(401);
-    expect(store.get().workspace).toBeNull();
+    expect(store.get(1).workspace).toBeNull();
   });
 });
 
@@ -89,14 +89,14 @@ describe("GET /api/workspace", () => {
   it("answers no Workspace at version 0 before any browser saved one", async () => {
     const res = await call("GET", "/api/workspace");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null });
+    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null, user: 1 });
   });
 
   it("answers the saved Workspace with its version", async () => {
     await call("PUT", "/api/workspace", { workspace });
     const res = await call("GET", "/api/workspace");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String), identity: expect.any(String) });
+    expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String), identity: expect.any(String), user: 1 });
   });
 
   it("answers the Workspace's identity with its version, the same after every save", async () => {
@@ -134,7 +134,7 @@ describe("GET /api/workspace", () => {
   it("answers in full to ?known=0 before any save, when there is no identity yet", async () => {
     const res = await call("GET", "/api/workspace?known=0&identity=");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null });
+    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null, user: 1 });
   });
 
   it("answers 401 to ?known= without the API key, saying nothing about the version", async () => {
@@ -167,13 +167,13 @@ describe("PUT /api/workspace", () => {
     const res = await call("PUT", "/api/workspace", body);
     expect(res.status).toBe(400);
     expect(res.body.error).toEqual(expect.any(String));
-    expect(store.get()).toMatchObject({ workspace, version: 1 });
+    expect(store.get(1)).toMatchObject({ workspace, version: 1 });
   });
 
   it("refuses a body that isn't JSON with 400", async () => {
     const res = await call("PUT", "/api/workspace", "{not json");
     expect(res.status).toBe(400);
-    expect(store.get().workspace).toBeNull();
+    expect(store.get(1).workspace).toBeNull();
   });
 
   // #47: a save made from another terminal.db's Workspace, say one retried across a swap of
@@ -183,7 +183,7 @@ describe("PUT /api/workspace", () => {
     const res = await call("PUT", "/api/workspace", { workspace: { ...workspace, watchlist: ["TSLA"] }, identity: "another-identity" });
     expect(res.status).toBe(409);
     expect(res.body.error).toEqual(expect.any(String));
-    expect(store.get()).toMatchObject({ workspace, version: 1, identity });
+    expect(store.get(1)).toMatchObject({ workspace, version: 1, identity });
   });
 
   it.each([
@@ -195,6 +195,15 @@ describe("PUT /api/workspace", () => {
     const res = await call("PUT", "/api/workspace", { workspace: next, identity: named(identity) });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ workspace: next, version: 2, identity });
+  });
+
+  // #63: a browser another User signed in to while a save waited must not save it as theirs.
+  it("refuses with 409 a save that names another User, even when nothing is stored yet", async () => {
+    const res = await call("PUT", "/api/workspace", { workspace, user: 2 });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/another User/);
+    expect(store.get(1).workspace).toBeNull();
+    expect((await call("PUT", "/api/workspace", { workspace, user: 1 })).body).toMatchObject({ workspace, version: 1, user: 1 });
   });
 
   it("takes a save naming another database's identity when nothing is stored yet: it seeds this one", async () => {
@@ -209,7 +218,7 @@ describe("PUT /api/workspace", () => {
     expect(JSON.stringify({ workspace: big }).length).toBeGreaterThan(150 * 1024);
     const res = await call("PUT", "/api/workspace", { workspace: big });
     expect(res.status).toBe(200);
-    expect(store.get().workspace?.watchlist).toHaveLength(20_000);
+    expect(store.get(1).workspace?.watchlist).toHaveLength(20_000);
   });
 
   it("refuses a Workspace over the 256 KB cap with 413, and keeps the stored one", async () => {
@@ -219,6 +228,6 @@ describe("PUT /api/workspace", () => {
     const res = await call("PUT", "/api/workspace", { workspace: huge });
     expect(res.status).toBe(413);
     expect(res.body.error).toEqual(expect.any(String));
-    expect(store.get()).toMatchObject({ workspace, version: 1 });
+    expect(store.get(1)).toMatchObject({ workspace, version: 1 });
   });
 });

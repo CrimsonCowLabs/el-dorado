@@ -736,10 +736,10 @@ export type PluginOrderDraft = Omit<BrokerOrderRequest, "clientOrderId">;
 
 /**
  * Why the core refused a Plugin's trading call, or why it failed (Plugin API 1.2.0):
- * - `no_trade_grant`: the user hasn't given the plugin a Trade Grant (or revoked it), or the
- *   plugin hasn't finished loading;
+ * - `no_trade_grant`: the User whose Portfolio it is hasn't given the plugin a Trade Grant (or
+ *   revoked it), no User has (for `linkedPortfolios`), or the plugin hasn't finished loading;
  * - `plugin_off`: the plugin is switched off;
- * - `trading_off`: the Trading Switch is off;
+ * - `trading_off`: the Trading Switch of the User whose Portfolio it is is off;
  * - `not_linked`: the Portfolio isn't a Linked Portfolio;
  * - `broker_unavailable`: the Linked Portfolio's Broker can't be reached (its plugin is off);
  * - `invalid` / `outside_limits`: the order isn't well formed, or the Broker can't carry it;
@@ -824,10 +824,13 @@ export type PluginOpenOrdersResult =
  * Preview and its Client Order ID, a retried send), and every order event is an Audit Log Entry
  * naming the plugin's id as its cause. Every call is checked first against whether the plugin
  * is switched on and holds a Trade Grant, read fresh each time, so a grant revoked on the
- * Plugins page takes effect on the very next call. A refusal resolves; it never throws.
+ * Plugins page takes effect on the very next call. A Trade Grant and the Trading Switch are each
+ * User's own (#63): a call on a Portfolio is let in only with a grant from the User whose
+ * Portfolio it is, under that User's Trading Switch. A refusal resolves; it never throws.
  */
 export interface PluginTradingApi {
-  /** The Linked Portfolios there are to trade against. */
+  /** The Linked Portfolios there are to trade against: those of every User who has given the
+   * plugin a Trade Grant (#63). */
   linkedPortfolios(): Promise<{ ok: true; portfolios: PluginLinkedPortfolio[] } | PluginTradingRefusal>;
   /** A Linked Portfolio's working orders as its Broker reports them, each with who placed it through the core. */
   openOrders(portfolioId: number): Promise<PluginOpenOrdersResult>;

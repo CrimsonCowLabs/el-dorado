@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { setPluginEnabled, setSettingsStore } from "../config.js";
+import { setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
@@ -50,7 +50,7 @@ describe("the paper-broker plugin", () => {
 
   it("starts switched off when its config entry says so, as in the batteries-included image", async () => {
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
     const { brokers } = await load(false);
     expect(brokers.list()).toMatchObject([{ id: "paper-broker", enabled: false }]);
     expect(brokers.get("paper-broker")).toBeUndefined();
@@ -63,7 +63,7 @@ describe("the paper-broker plugin", () => {
   it("reports the connection POSTed to it, which the next Check overwrites", async () => {
     resetPluginConnections();
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
     const log = vi.fn<(line: string) => void>();
     const { loaded, router } = await load(true, log);
     const app = express();

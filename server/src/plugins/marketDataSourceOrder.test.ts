@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MarketDataSource } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { setMarketDataSourceOrder, setPluginEnabled, setSettingsStore } from "../config.js";
+import { setMarketDataSourceOrder, setPluginEnabled, memorySettingsStore, setSettingsStore } from "../config.js";
 import { createMarketDataSourceRegistry, optionChainFromSources } from "./marketDataSources.js";
 
 // The order of Market Data Sources set on the Plugins page (ADR-0011, eodgooch/OpenTerminal#195): a stored Setting
@@ -14,7 +14,7 @@ let values: Map<string, string>;
 
 beforeEach(() => {
   values = new Map();
-  setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+  setSettingsStore(memorySettingsStore(values));
 });
 
 afterEach(() => setSettingsStore(null));

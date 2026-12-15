@@ -94,6 +94,7 @@ afterAll(() => {
 beforeEach(async () => {
   for (const name of ["plugin.trade-bot.enabled", "plugin.trade-bot.tradeGrant", "plugin.paper-broker.enabled", "TRADING_ENABLED"]) {
     db.prepare("DELETE FROM settings WHERE name = ?").run(name);
+    db.prepare("DELETE FROM user_settings WHERE name = ?").run(name);
   }
   ({ registry: brokers, loaded } = await load([tradeBot]));
   db.prepare("DELETE FROM portfolios").run();
@@ -109,7 +110,7 @@ describe("a Plugin that declares it trades", () => {
       ["paper-broker", false],
       ["trade-bot", true],
     ]);
-    expect(config.getTradeGrant("trade-bot")).toBe(false);
+    expect(config.getTradeGrant(1, "trade-bot")).toBe(false);
   });
 
   it("is refused every call without a Trade Grant, and a refused preview is audited with its id as the cause", async () => {
@@ -130,7 +131,7 @@ describe("a Plugin that declares it trades", () => {
   });
 
   it("with a Trade Grant, previews, places, lists, replaces and cancels against paper-broker, each audited as the Plugin's", async () => {
-    config.setTradeGrant("trade-bot", true);
+    config.setTradeGrant(1, "trade-bot", true);
     const portfolios = await trading.linkedPortfolios();
     expect(portfolios).toEqual({
       ok: true,
@@ -177,11 +178,11 @@ describe("a Plugin that declares it trades", () => {
   });
 
   it("is refused on the very next call once its grant is revoked", async () => {
-    config.setTradeGrant("trade-bot", true);
+    config.setTradeGrant(1, "trade-bot", true);
     const order = buyAapl();
     const preview = await trading.previewOrder({ portfolioId, order });
     if (!preview.ok) throw new Error(preview.error);
-    config.setTradeGrant("trade-bot", false);
+    config.setTradeGrant(1, "trade-bot", false);
     expect(await trading.placeOrder({ portfolioId, clientOrderId: preview.clientOrderId, order })).toMatchObject({
       ok: false,
       reason: "no_trade_grant",
@@ -190,7 +191,7 @@ describe("a Plugin that declares it trades", () => {
   });
 
   it("can't send an order someone else previewed, even with a grant", async () => {
-    config.setTradeGrant("trade-bot", true);
+    config.setTradeGrant(1, "trade-bot", true);
     const orders = await import("../orders.js");
     const order = buyAapl();
     const users = await orders.previewOrder(brokers, { portfolioId, order, cause: { kind: "user" } });
@@ -199,7 +200,7 @@ describe("a Plugin that declares it trades", () => {
   });
 
   it("never sends an order whose Order Preview has warnings, nor replaces one with it (#26)", async () => {
-    config.setTradeGrant("trade-bot", true);
+    config.setTradeGrant(1, "trade-bot", true);
     // 1,000 AAPL at a $500 stop needs $500,000, more than the account's $50,000 of buying power.
     const order = buyAapl({ legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] });
     const preview = await trading.previewOrder({ portfolioId, order });
@@ -228,15 +229,15 @@ describe("a Plugin that declares it trades", () => {
   });
 
   it("is refused while switched off, even with a grant", async () => {
-    config.setTradeGrant("trade-bot", true);
+    config.setTradeGrant(1, "trade-bot", true);
     config.setPluginEnabled("trade-bot", false);
     expect(await trading.previewOrder({ portfolioId, order: buyAapl() })).toMatchObject({ ok: false, reason: "plugin_off" });
     expect(await trading.linkedPortfolios()).toMatchObject({ ok: false, reason: "plugin_off" });
   });
 
   it("is still stopped by the Trading Switch", async () => {
-    config.setTradeGrant("trade-bot", true);
-    config.setStoredSetting("TRADING_ENABLED", "false");
+    config.setTradeGrant(1, "trade-bot", true);
+    config.setStoredSetting("TRADING_ENABLED", "false", 1);
     expect(await trading.previewOrder({ portfolioId, order: buyAapl() })).toMatchObject({ ok: false, reason: "trading_off" });
   });
 
@@ -252,7 +253,7 @@ describe("a Plugin that declares it trades", () => {
     };
     await load([broken], (l) => lines.push(l));
     expect(lines).toEqual([expect.stringContaining("boom")]);
-    config.setTradeGrant("broken-bot", true);
+    config.setTradeGrant(1, "broken-bot", true);
     expect(await api!.linkedPortfolios()).toMatchObject({ ok: false, reason: "no_trade_grant" });
   });
 

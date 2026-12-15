@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { setSettingsStore } from "../config.js";
+import { memorySettingsStore, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
@@ -23,7 +23,7 @@ describe("the tastytrade plugin", () => {
 
   it("loads switched off, with its Order Environment and secret Settings, a quote, Price Bar and option chain source, a Broker and a connection check", async () => {
     const values = new Map<string, string>();
-    setSettingsStore({ get: (n) => values.get(n), set: (n, v) => void values.set(n, v), delete: (n) => void values.delete(n) });
+    setSettingsStore(memorySettingsStore(values));
     const marketDataSources = createMarketDataSourceRegistry();
     const brokers = createBrokerRegistry();
     const { loaded } = await loadServerPlugins({
