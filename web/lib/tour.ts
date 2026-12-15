@@ -88,7 +88,7 @@ const AFTER_EXTRA: TourStep[] = [
     target: "topbar",
     title: "The top bar",
     body:
-      "⚙ opens Settings. ? takes this tour again at any time. The build version at the right tells you which version of El Dorado is running.",
+      "The tabs at the left go between the Workspace, the Accounts page and Settings. The menu under your username at the right holds Plugins, this Tour (take it again at any time), the Command Palette and Sign out; on a narrow screen it holds the tabs too. The build version beside it tells you which version of El Dorado is running.",
   },
 ];
 
@@ -139,7 +139,7 @@ export function pluginTourSteps(
 }
 
 /**
- * Whether the TopBar's ? shows the "new tour steps" dot: some Plugin step the Tour would run
+ * Whether the user menu (in the TopBar) shows the "new tour steps" dot: some Plugin step the Tour would run
  * now hasn't been in a Tour the user took. Enabling a Plugin never starts the Tour itself.
  */
 export function hasNewTourSteps(stepIds: readonly string[], seen: readonly string[]): boolean {

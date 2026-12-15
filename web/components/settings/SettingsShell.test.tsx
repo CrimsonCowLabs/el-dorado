@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { usePathname } from "next/navigation";
 import SettingsShell, { useUnsavedEdits } from "./SettingsShell";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 
-// The Settings page's frame (#51, ADR-0018): a left nav with a link per section, the current one
-// marked, and leaving a section or the page with unsaved edits asks first.
+// The Settings page's frame (#51, ADR-0018): the TopBar (#52), a left nav with a link per
+// section, the current one marked, and leaving a section or the page with unsaved edits asks first.
 
-vi.mock("next/navigation", () => ({ usePathname: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 
 function Section({ unsaved }: { unsaved: boolean }) {
   useUnsavedEdits(unsaved);
@@ -17,10 +18,13 @@ function Section({ unsaved }: { unsaved: boolean }) {
 
 function renderAt(pathname: string, unsaved = false) {
   vi.mocked(usePathname).mockReturnValue(pathname);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <SettingsShell>
-      <Section unsaved={unsaved} />
-    </SettingsShell>
+    <QueryClientProvider client={client}>
+      <SettingsShell>
+        <Section unsaved={unsaved} />
+      </SettingsShell>
+    </QueryClientProvider>
   );
 }
 
@@ -33,20 +37,22 @@ describe("SettingsShell", () => {
   beforeEach(() => {
     confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
+    // The TopBar's queries (status, version, the signed-in username) never answer here.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
   });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
   });
 
-  it("links every section at its own URL, and the Workspace", () => {
+  it("links every section at its own URL, under the TopBar (#52) and its Workspace tab", () => {
     renderAt("/settings/ai");
     expect(navLink("AI").getAttribute("href")).toBe("/settings/ai");
     expect(navLink("Market data").getAttribute("href")).toBe("/settings/market-data");
     expect(navLink("Advanced").getAttribute("href")).toBe("/settings/advanced");
     expect(navLink("Profile").getAttribute("href")).toBe("/settings/profile");
     expect(navLink("Plugins").getAttribute("href")).toBe("/settings/plugins");
-    expect(navLink("← Workspace").getAttribute("href")).toBe("/");
+    expect(navLink("Workspace").getAttribute("href")).toBe("/");
     expect(screen.getByText("section body")).toBeTruthy();
   });
 
@@ -62,7 +68,7 @@ describe("SettingsShell", () => {
   it("moves between sections without asking when nothing is unsaved", () => {
     renderAt("/settings/ai");
     expect(click(navLink("Advanced"))).toBe(true);
-    expect(click(navLink("← Workspace"))).toBe(true);
+    expect(click(navLink("Workspace"))).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -79,9 +85,9 @@ describe("SettingsShell", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
   });
 
-  it("asks before leaving the page for the Workspace with unsaved edits", () => {
+  it("asks before the TopBar's Workspace tab leaves the page with unsaved edits (#52)", () => {
     renderAt("/settings/advanced", true);
-    expect(click(navLink("← Workspace"))).toBe(false);
+    expect(click(navLink("Workspace"))).toBe(false);
     expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
   });
 

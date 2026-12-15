@@ -12,7 +12,7 @@ import type { SettingView } from "../../lib/settingsForm";
 // A Settings page section with a draft (#51), in the page's frame against a stubbed API: the
 // draft-and-save footer works as the modal's did, and the nav asks before leaving unsaved edits.
 
-vi.mock("next/navigation", () => ({ usePathname: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   apiGet: vi.fn(),
@@ -45,7 +45,12 @@ describe("a Settings page section with a draft", () => {
   beforeEach(() => {
     confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
-    vi.mocked(apiGet).mockResolvedValue({ settings });
+    // The TopBar's signed-in username (#52) never answers here.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    // Only the section's settings answer; the TopBar's status and version (#52) never do.
+    vi.mocked(apiGet).mockImplementation((path: string) =>
+      path === "/api/settings" ? Promise.resolve({ settings }) : new Promise(() => {})
+    );
   });
   afterEach(() => {
     cleanup();

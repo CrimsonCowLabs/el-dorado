@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { confirmLeaving } from "../../lib/pluginsPage";
 import { settingsHref, settingsSectionOf, SETTINGS_SECTIONS } from "../../lib/settingsPage";
+import { LeaveGuardContext } from "../leaveGuard";
+import PageFrame from "../PageFrame";
 
 const UnsavedEditsContext = createContext<(unsaved: boolean) => void>(() => {});
 
@@ -18,12 +20,13 @@ export function useUnsavedEdits(unsaved: boolean) {
 }
 
 /**
- * The Settings page's frame (#51, ADR-0018), around every section: a header with a link back
- * to the Workspace, and a left nav with a link per section, the one shown marked. Below about
- * 720px wide the nav sits above the section as a row. A section reports its unsaved edits with
- * useUnsavedEdits; while it has some, a link to another section or out of the page asks first
- * (as the Plugins page does between its items), and so does closing or reloading the tab.
- * Going on drops the edits, since the section they belong to unmounts.
+ * The Settings page's frame (#51, ADR-0018), around every section: the TopBar (#52), and a left
+ * nav with a link per section, the one shown marked. Below about 720px wide the nav sits above
+ * the section as a row. A section reports its unsaved edits with useUnsavedEdits; while it has
+ * some, a link to another section or out of the page (the TopBar's tabs and user menu, and the
+ * Command Palette, included) asks first, as the Plugins page does between its items, and so
+ * does closing or reloading the tab. Going on drops the edits, since the section they belong
+ * to unmounts.
  */
 export default function SettingsShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -40,53 +43,47 @@ export default function SettingsShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [unsaved]);
 
+  const confirmLeave = useCallback(() => confirmLeaving(unsaved, (q) => window.confirm(q)), [unsaved]);
   const guardLeaving = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!confirmLeaving(unsaved, (q) => window.confirm(q))) e.preventDefault();
+    if (!confirmLeave()) e.preventDefault();
   };
 
   return (
     <UnsavedEditsContext.Provider value={setUnsaved}>
-      <div className="flex flex-col h-screen text-[12px]">
-        <header className="panel-title !cursor-default">
-          <h1>SETTINGS</h1>
-          <Link
-            href="/"
-            className="dim hover:text-[var(--amber)] normal-case tracking-normal font-normal"
-            onClick={guardLeaving}
-          >
-            ← Workspace
-          </Link>
-        </header>
-        <div className="flex flex-col min-[720px]:flex-row flex-1 overflow-hidden">
-          <nav
-            aria-label="Settings sections"
-            className="shrink-0 flex min-[720px]:flex-col overflow-auto border-b min-[720px]:border-b-0 min-[720px]:border-r border-[var(--border)] min-[720px]:w-44"
-          >
-            {SETTINGS_SECTIONS.map((section) => {
-              const isCurrent = section.id === current;
-              const href = settingsHref(section.id);
-              return (
-                <Link
-                  key={section.id}
-                  href={href}
-                  aria-current={isCurrent ? "page" : undefined}
-                  className={`px-3 py-1.5 whitespace-nowrap ${
-                    isCurrent ? "bg-[#1f1a10] text-[var(--amber)]" : "dim hover:text-[var(--amber)]"
-                  }`}
-                  onClick={(e) => {
-                    // Only a link to this very URL keeps the section mounted: /settings and
-                    // /settings/ai are separate routes, so going between them drops the draft too.
-                    if (href !== pathname.replace(/\/+$/, "")) guardLeaving(e);
-                  }}
-                >
-                  {section.label}
-                </Link>
-              );
-            })}
-          </nav>
-          <div className="flex flex-col flex-1 overflow-hidden">{children}</div>
-        </div>
-      </div>
+      <LeaveGuardContext.Provider value={confirmLeave}>
+        <PageFrame>
+          <h1 className="sr-only">Settings</h1>
+          <div className="flex flex-col min-[720px]:flex-row flex-1 min-h-0 overflow-hidden text-[12px]">
+            <nav
+              aria-label="Settings sections"
+              className="shrink-0 flex min-[720px]:flex-col overflow-auto border-b min-[720px]:border-b-0 min-[720px]:border-r border-[var(--border)] min-[720px]:w-44"
+            >
+              {SETTINGS_SECTIONS.map((section) => {
+                const isCurrent = section.id === current;
+                const href = settingsHref(section.id);
+                return (
+                  <Link
+                    key={section.id}
+                    href={href}
+                    aria-current={isCurrent ? "page" : undefined}
+                    className={`px-3 py-1.5 whitespace-nowrap ${
+                      isCurrent ? "bg-[#1f1a10] text-[var(--amber)]" : "dim hover:text-[var(--amber)]"
+                    }`}
+                    onClick={(e) => {
+                      // Only a link to this very URL keeps the section mounted: /settings and
+                      // /settings/ai are separate routes, so going between them drops the draft too.
+                      if (href !== pathname.replace(/\/+$/, "")) guardLeaving(e);
+                    }}
+                  >
+                    {section.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="flex flex-col flex-1 overflow-hidden">{children}</div>
+          </div>
+        </PageFrame>
+      </LeaveGuardContext.Provider>
     </UnsavedEditsContext.Provider>
   );
 }

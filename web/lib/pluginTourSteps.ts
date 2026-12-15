@@ -1,7 +1,7 @@
 "use client";
 
 // Plugins' Tour steps (Plugin API 1.1.0, ADR-0010, eodgooch/OpenTerminal#178): the steps the plugin loader hands
-// on, and which of them the user has already seen in a Tour, for the TopBar ?'s "new tour
+// on, and which of them the user has already seen in a Tour, for the user menu's "new tour
 // steps" dot.
 //
 // What has been seen is kept in localStorage, not as a server-side Marker. Markers are

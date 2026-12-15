@@ -196,6 +196,19 @@ describe("GET /auth/session", () => {
 
     expect(await res.json()).toEqual({ signedIn: false });
   });
+
+  it("names the signed-in username while the session is live (#52)", async () => {
+    apiAnswering({
+      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "aaron" } },
+    });
+    const req = new NextRequest("http://localhost:3000/auth/session", {
+      headers: { cookie: `${SESSION_COOKIE}=live` },
+    });
+
+    const res = await sessionStatus(req);
+
+    expect(await res.json()).toEqual({ signedIn: true, username: "aaron" });
+  });
 });
 
 describe("passkeys (#18)", () => {

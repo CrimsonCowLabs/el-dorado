@@ -1,12 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../lib/api";
+import { WORKSPACE_PATH } from "../lib/appPages";
 import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../lib/pluginSettings";
 import { useTerminal } from "../store/terminal";
+import { useLeaveGuard } from "./leaveGuard";
 
 type SearchResult = { symbol: string; name: string; exchange: string; type: string };
 
@@ -20,6 +22,8 @@ export default function CommandPalette() {
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const pathname = usePathname();
+  const confirmLeave = useLeaveGuard();
 
   const { data: results = [] } = useQuery({
     queryKey: ["search", query],
@@ -52,16 +56,27 @@ export default function CommandPalette() {
 
   if (!open) return null;
 
+  // Opened from a page other than the Workspace (#52), a symbol and the Tour both go to the
+  // Workspace, whose chart and widgets they are for; leaving a page with unsaved edits asks first.
+  const here = pathname.replace(/\/+$/, "") || WORKSPACE_PATH;
+  const goTo = (href: string | undefined): boolean => {
+    if (!href || href === here) return true;
+    if (!confirmLeave()) return false;
+    router.push(href);
+    return true;
+  };
+
   const pick = (r: SearchResult, watch = false) => {
+    if (!goTo(WORKSPACE_PATH)) return;
     setActiveSymbol(r.symbol);
     if (watch) addToWatchlist(r.symbol);
     setOpen(false);
   };
 
   const run = (command: PaletteCommand) => {
+    if (!goTo(command.id === "tour" ? WORKSPACE_PATH : command.href)) return;
     setOpen(false);
     if (command.id === "tour") setTourOpen(true);
-    if (command.href) router.push(command.href);
   };
 
   const pickSelected = (watch: boolean) => {

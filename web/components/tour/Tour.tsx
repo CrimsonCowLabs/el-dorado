@@ -43,7 +43,7 @@ function actionButton(label: string, onClick: (button: HTMLButtonElement) => voi
 
 /**
  * The Tour (ADR-0010, eodgooch/OpenTerminal#175): a driver.js walkthrough of the workspace, run while the
- * store's tourOpen is set (the wizard's "Take the tour", the TopBar's ?, or the palette's
+ * store's tourOpen is set (the wizard's "Take the tour", the user menu's Tour, or the palette's
  * "Take the tour"). Steps come from lib/tour.ts. Finishing or dismissing it sets the
  * tour.completedAt marker.
  *
@@ -95,7 +95,7 @@ export default function Tour() {
         cancelWait?.();
         if (tornDown) return;
         latest.current.complete();
-        // Clears the TopBar ?'s "new tour steps" dot for the Plugin steps this Tour ran.
+        // Clears the user menu's "new tour steps" dot for the Plugin steps this Tour ran.
         useSeenTourSteps.getState().markSeen(pluginSteps.map((s) => s.id));
         latest.current.setTourOpen(false);
       },

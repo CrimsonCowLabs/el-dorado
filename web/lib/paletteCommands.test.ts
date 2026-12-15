@@ -15,6 +15,12 @@ describe("matchPaletteCommands", () => {
     expect(matchPaletteCommands("settings")[0].href).toBe("/settings");
   });
 
+  it("goes to each page under the TopBar's tabs: Workspace, Accounts and Settings (#52)", () => {
+    expect(matchPaletteCommands("work").map((c) => [c.id, c.href])).toEqual([["workspace", "/"]]);
+    expect(matchPaletteCommands("Acc").map((c) => [c.id, c.href])).toEqual([["accounts", "/accounts"]]);
+    expect(matchPaletteCommands("settings").map((c) => [c.id, c.href])).toEqual([["settings", "/settings"]]);
+  });
+
   it("finds Take the tour by typing the start of its name", () => {
     expect(matchPaletteCommands("take").map((c) => c.id)).toEqual(["tour"]);
     expect(matchPaletteCommands("Take the tour").map((c) => c.id)).toEqual(["tour"]);

@@ -16,6 +16,9 @@ describe("pageGate", () => {
     expect(pageGate({ pathname: "/settings", ownerAccountExists: true, signedIn: false })).toEqual({
       redirect: "/sign-in?next=%2Fsettings",
     });
+    expect(pageGate({ pathname: "/accounts", ownerAccountExists: true, signedIn: false })).toEqual({
+      redirect: "/sign-in?next=%2Faccounts",
+    });
     expect(pageGate({ pathname: "/settings/plugins/x", ownerAccountExists: true, signedIn: false })).toEqual({
       redirect: "/sign-in?next=%2Fsettings%2Fplugins%2Fx",
     });
@@ -25,6 +28,7 @@ describe("pageGate", () => {
 
   it("lets a signed-in owner through, and away from the sign-in and setup pages", () => {
     expect(pageGate({ pathname: "/", ownerAccountExists: true, signedIn: true })).toBeNull();
+    expect(pageGate({ pathname: "/accounts", ownerAccountExists: true, signedIn: true })).toBeNull();
     expect(pageGate({ pathname: "/settings", ownerAccountExists: true, signedIn: true })).toBeNull();
     expect(pageGate({ pathname: "/settings/ai", ownerAccountExists: true, signedIn: true })).toBeNull();
     expect(pageGate({ pathname: "/settings/plugins", ownerAccountExists: true, signedIn: true })).toBeNull();
@@ -35,6 +39,7 @@ describe("pageGate", () => {
 
 describe("safeNextPath", () => {
   it("keeps a path on this site", () => {
+    expect(safeNextPath("/accounts")).toBe("/accounts");
     expect(safeNextPath("/settings")).toBe("/settings");
     expect(safeNextPath("/settings/plugins")).toBe("/settings/plugins");
   });

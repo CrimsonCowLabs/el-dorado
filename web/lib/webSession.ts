@@ -33,14 +33,21 @@ export async function ownerAccountExists(): Promise<boolean> {
 /** Whether the session id (from the cookie) is a live Web Session. Throws when the API
  * server can't answer, so a caller fails closed rather than letting the request through. */
 export async function isSignedIn(sessionId: string | undefined): Promise<boolean> {
-  if (!sessionId) return false;
+  return (await currentSession(sessionId)) !== null;
+}
+
+/** The live Web Session's username (for the TopBar's user menu, #52), or null when the session
+ * id isn't a live one. Throws when the API server can't answer. */
+export async function currentSession(sessionId: string | undefined): Promise<{ username: string } | null> {
+  if (!sessionId) return null;
   const res = await fetch(ownerAccountUrl("/sessions/current"), {
     headers: headers({ "x-session-id": sessionId }),
     cache: "no-store",
   });
-  if (res.status === 401) return false;
+  if (res.status === 401) return null;
   if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
-  return true;
+  const body = (await res.json().catch(() => ({}))) as { username?: unknown };
+  return { username: typeof body.username === "string" ? body.username : "" };
 }
 
 export type SessionResult =

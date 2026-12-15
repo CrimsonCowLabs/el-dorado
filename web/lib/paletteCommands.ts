@@ -1,14 +1,18 @@
 // Commands the Command Palette offers alongside symbol search. Each one names a store
 // action by id, or a page to go to by `href`; CommandPalette maps the id to what it does.
 
+import { ACCOUNTS_PATH, WORKSPACE_PATH } from "./appPages";
 import { pluginsPageHref } from "./pluginsPage";
 import { settingsHref } from "./settingsPage";
 
-export type PaletteCommandId = "settings" | "tour" | "plugins" | `plugin:${string}`;
+export type PaletteCommandId = "workspace" | "accounts" | "settings" | "tour" | "plugins" | `plugin:${string}`;
 
 export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string; href?: string };
 
 export const PALETTE_COMMANDS: PaletteCommand[] = [
+  // A command per page under the TopBar's tabs (ADR-0018, #52).
+  { id: "workspace", label: "Workspace", hint: "The Workspace: your widgets, chart and watchlist", href: WORKSPACE_PATH },
+  { id: "accounts", label: "Accounts", hint: "The Accounts page: what your Portfolios are worth", href: ACCOUNTS_PATH },
   { id: "settings", label: "Settings", hint: "The Settings page: LLM Provider, market data, passkeys and password", href: settingsHref() },
   { id: "plugins", label: "Plugins", hint: "The Plugins page: switch, set up and check Plugins", href: pluginsPageHref() },
   { id: "tour", label: "Take the tour", hint: "A walk through the workspace" },

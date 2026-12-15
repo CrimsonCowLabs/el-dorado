@@ -19,6 +19,14 @@ describe("tourSteps", () => {
     expect(ids.slice(-3)).toEqual(["ai", "plugin-x", "topbar"]);
   });
 
+  it("describes the TopBar's tabs and user menu on its step, not the ⚙ and ? it replaced (#52)", () => {
+    const topbar = tourSteps().find((s) => s.id === "topbar");
+    expect(topbar?.body).toContain("Workspace, the Accounts page and Settings");
+    expect(topbar?.body).toContain("menu under your username");
+    expect(topbar?.body).toContain("Sign out");
+    expect(topbar?.body).not.toContain("⚙");
+  });
+
   it("names the Settings and Plugins commands on the Command Palette step (eodgooch/OpenTerminal#255)", () => {
     const palette = tourSteps().find((s) => s.id === "command-palette");
     expect(palette?.body).toContain("Type a command such as Settings or Plugins to run it.");

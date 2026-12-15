@@ -158,7 +158,7 @@ function StepBody(props: SetupWizardViewProps) {
           <StepTitle>Welcome to El Dorado</StepTitle>
           <p>A few quick steps set up the AI assistant and market data. Every step is optional.</p>
           <p className="dim">
-            You can change any of this later on the Settings page (⚙ in the top bar). A value already set by an environment
+            You can change any of this later on the Settings page (its tab in the top bar). A value already set by an environment
             variable shows as “set by environment” and can only be changed there.
           </p>
         </>

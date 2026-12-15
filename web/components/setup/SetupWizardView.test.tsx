@@ -169,7 +169,7 @@ describe("SetupWizardView", () => {
   });
 
   it("names the Settings page on the welcome step", () => {
-    expect(render({ step: "welcome" })).toContain("on the Settings page (⚙ in the top bar)");
+    expect(render({ step: "welcome" })).toContain("on the Settings page (its tab in the top bar)");
   });
 
   it("shows a save error, and a failed connection test as a warning that doesn't block Next", () => {

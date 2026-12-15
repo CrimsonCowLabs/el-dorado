@@ -6,7 +6,7 @@
 //   GET    /api/owner-account                   -> { exists }
 //   POST   /api/owner-account                   { username, password } -> 201 { session } | 409 | 400
 //   POST   /api/owner-account/sessions          { username, password } -> 201 { session } | 401 | 429
-//   GET    /api/owner-account/sessions/current  (X-Session-Id) -> { expiresAt } | 401
+//   GET    /api/owner-account/sessions/current  (X-Session-Id) -> { expiresAt, username } | 401
 //   DELETE /api/owner-account/sessions/current  (X-Session-Id) -> 204
 //
 // Passkeys (#18), whose `options` are WebAuthn's, for @simplewebauthn/browser:
@@ -213,7 +213,8 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   router.get("/sessions/current", (req, res) => {
     const session = store.checkSession(req.header("x-session-id") ?? "");
     if (!session) return res.status(401).json({ error: "Not signed in." });
-    res.json(session);
+    // The username is for the TopBar's user menu (#52); a live session means the account exists.
+    res.json({ ...session, username: store.username() });
   });
 
   router.delete("/sessions/current", (req, res) => {
