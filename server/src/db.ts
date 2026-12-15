@@ -118,12 +118,35 @@ END;
 // migration further down: its Account Type (ADR-0019, #54), `taxable` unless chosen, so every
 // Portfolio from before it is `taxable`. Its CHECK is fixed once the column exists: a type added
 // to ACCOUNT_TYPES later needs the table rebuilt, as the transactions source CHECK was below.
+// Then a manual Portfolio's Cash Balance (ADR-0019, #55): dollars, negative allowed, 0 until set,
+// and when it was last set, NULL until it is. A Linked Portfolio's cash is its Broker's instead.
 const PORTFOLIO_COLUMNS = [
   {
     name: "account_type",
     ddl: `account_type TEXT NOT NULL DEFAULT '${DEFAULT_ACCOUNT_TYPE}' CHECK (account_type IN (${ACCOUNT_TYPES.map((t) => `'${t}'`).join(",")}))`,
   },
+  { name: "cash_balance", ddl: "cash_balance REAL NOT NULL DEFAULT 0" },
+  { name: "cash_updated_at", ddl: "cash_updated_at TEXT" },
 ];
+
+// A Pending Action's operations: a Transaction's ADD, EDIT or DELETE (ADR-0002), or SET_CASH, a
+// proposed Cash Balance (ADR-0019, #55). Shared by the CREATE TABLE below and the rebuild that
+// widens the CHECK for SET_CASH further down, so the two can't drift apart.
+const pendingActionsTableSql = (name: string, { ifNotExists = false } = {}) => `
+CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
+  -- ON DELETE SET NULL (not the default NO ACTION): confirming a DELETE Pending
+  -- Action actually deletes the target transactions row, and this table's own
+  -- row must survive that (Pending Actions never auto-expire or get deleted) —
+  -- the payload JSON snapshot below is what keeps it self-contained afterwards.
+  transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD and SET_CASH
+  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, or SET_CASH's { cash }
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+)`;
 
 // Created before the transactions table/migration below because
 // pending_action_id (added to transactions by the migration loop further
@@ -135,20 +158,7 @@ CREATE TABLE IF NOT EXISTS portfolios (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   ${PORTFOLIO_COLUMNS.map((c) => c.ddl).join(",\n  ")}
 );
-CREATE TABLE IF NOT EXISTS pending_actions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
-  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE')),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
-  -- ON DELETE SET NULL (not the default NO ACTION): confirming a DELETE Pending
-  -- Action actually deletes the target transactions row, and this table's own
-  -- row must survive that (Pending Actions never auto-expire or get deleted) —
-  -- the payload JSON snapshot above is what keeps it self-contained afterwards.
-  transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD
-  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  resolved_at TEXT
-);
+${pendingActionsTableSql("pending_actions", { ifNotExists: true })};
 ${transactionsTableSql("transactions", { ifNotExists: true })};
 -- A Memory Entry (see CONTEXT.md): a distilled, AI-authored note the assistant
 -- saves on its own via the write_memory tool, with no propose/confirm gate.
@@ -357,10 +367,36 @@ for (const col of PORTFOLIO_LINK_FILL_COLUMNS) {
   if (!existingLinkColumns.has(col.name)) db.exec(`ALTER TABLE portfolio_links ADD COLUMN ${col.ddl}`);
 }
 
-// A portfolios table from before #54 gains account_type, `taxable` for every existing row.
+// A portfolios table from before #54 gains account_type, `taxable` for every existing row, and one
+// from before #55 its Cash Balance, 0 and never set.
 const portfolioColumns = new Set((db.prepare("PRAGMA table_info(portfolios)").all() as Array<{ name: string }>).map((c) => c.name));
 for (const col of PORTFOLIO_COLUMNS) {
   if (!portfolioColumns.has(col.name)) db.exec(`ALTER TABLE portfolios ADD COLUMN ${col.ddl}`);
+}
+
+// Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55), rebuilt the
+// way the transactions table is above, since transactions.pending_action_id points at it. A
+// no-op on a fresh DB, whose CREATE TABLE already has SET_CASH.
+const pendingActionsSql = (
+  db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
+).sql;
+if (!pendingActionsSql.includes("'SET_CASH'")) {
+  const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at";
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`
+        ${pendingActionsTableSql("pending_actions_with_set_cash")};
+        INSERT INTO pending_actions_with_set_cash (${columns}) SELECT ${columns} FROM pending_actions;
+        DROP TABLE pending_actions;
+        ALTER TABLE pending_actions_with_set_cash RENAME TO pending_actions;
+      `);
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length > 0) throw new Error(`pending_actions migration broke ${broken.length} foreign key(s)`);
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
 }
 
 // An orders table from eodgooch/OpenTerminal#199 gains replaces (eodgooch/OpenTerminal#200).

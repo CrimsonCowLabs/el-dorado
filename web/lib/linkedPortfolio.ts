@@ -24,8 +24,19 @@ export type PortfolioLink = {
   brokerAvailable: boolean;
 };
 
-/** A Portfolio, with its Account Type (ADR-0019, #54) and its `link` when it is a Linked Portfolio. */
-export type Portfolio = { id: number; name: string; accountType: AccountType; link: PortfolioLink | null };
+/**
+ * A Portfolio, with its Account Type (ADR-0019, #54), its `link` when it is a Linked Portfolio,
+ * and a manual one's Cash Balance and when it was last set (#55): null for a Linked Portfolio,
+ * whose cash is its Broker's.
+ */
+export type Portfolio = {
+  id: number;
+  name: string;
+  accountType: AccountType;
+  link: PortfolioLink | null;
+  cashBalance: number | null;
+  cashUpdatedAt: string | null;
+};
 
 /** A Broker a Plugin registered. */
 export type BrokerSummary = { id: string; name: string; enabled: boolean };

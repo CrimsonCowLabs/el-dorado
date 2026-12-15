@@ -9,7 +9,7 @@ type Portfolio = { id: number; name: string };
 type PendingAction = {
   id: number;
   portfolio_id: number;
-  operation: "ADD" | "EDIT" | "DELETE";
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
   status: "pending" | "confirmed" | "rejected";
   transaction_id: number | null;
   payload: string;
@@ -56,6 +56,53 @@ function formFromPayload(p: TxPayload): Form {
     strike: p.strike !== null ? String(p.strike) : "",
     expiration: p.expiration ?? "",
   };
+}
+
+/**
+ * A SET_CASH Pending Action (ADR-0019, #55): an AI-proposed Cash Balance, confirmed as it stands
+ * or as changed here, or rejected. Nothing changes until it is confirmed.
+ */
+function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
+  const qc = useQueryClient();
+  const [cash, setCash] = useState(() => String((JSON.parse(pa.payload) as { cash: number }).cash));
+  const amount = Number(cash);
+  const valid = cash.trim() !== "" && Number.isFinite(amount);
+  function invalidateAll() {
+    qc.invalidateQueries({ queryKey: ["pending-actions", pid] });
+    qc.invalidateQueries({ queryKey: ["portfolios"] });
+    qc.invalidateQueries({ queryKey: ["portfolio-values"] });
+  }
+  const confirm = useMutation({
+    mutationFn: () => apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/confirm`, { cash: amount }),
+    onSuccess: invalidateAll,
+  });
+  const reject = useMutation({
+    mutationFn: () => apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/reject`, {}),
+    onSuccess: invalidateAll,
+  });
+  const busy = confirm.isPending || reject.isPending;
+  return (
+    <div className="border-b border-[var(--border)] p-2 space-y-1">
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="amber font-bold">SET CASH</span>
+        <span className="dim">proposed {new Date(pa.created_at).toLocaleString()}</span>
+      </div>
+      <div className="flex gap-1 items-center">
+        <span className="dim">Cash Balance $</span>
+        <input className="w-28" aria-label="Proposed Cash Balance" value={cash} onChange={(e) => setCash(e.target.value)} />
+      </div>
+      <div className="flex gap-2 items-center">
+        <button className="term-btn" disabled={busy || !valid} onClick={() => confirm.mutate()}>
+          CONFIRM
+        </button>
+        <button className="term-btn hover:text-[var(--down)]" disabled={busy} onClick={() => reject.mutate()}>
+          REJECT
+        </button>
+        {confirm.error && <span className="down text-[11px]">{(confirm.error as Error).message}</span>}
+        {reject.error && <span className="down text-[11px]">{(reject.error as Error).message}</span>}
+      </div>
+    </div>
+  );
 }
 
 function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number }) {
@@ -212,9 +259,9 @@ export default function PendingActionsWidget() {
 
   return (
     <div>
-      {pendingActions.map((pa) => (
-        <PendingActionCard key={pa.id} pa={pa} pid={pid} />
-      ))}
+      {pendingActions.map((pa) =>
+        pa.operation === "SET_CASH" ? <CashProposalCard key={pa.id} pa={pa} pid={pid} /> : <PendingActionCard key={pa.id} pa={pa} pid={pid} />
+      )}
     </div>
   );
 }

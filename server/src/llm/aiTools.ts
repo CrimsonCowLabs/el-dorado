@@ -9,6 +9,8 @@ import {
   runProposeTransactionTool,
   GET_TRANSACTION_HISTORY_TOOL,
   runGetTransactionHistoryTool,
+  PROPOSE_CASH_BALANCE_TOOL,
+  runProposeCashBalanceTool,
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
@@ -26,3 +28,5 @@ aiToolRegistry.register({ def: PROPOSE_TRANSACTION_TOOL, run: runProposeTransact
 aiToolRegistry.register({ def: GET_TRANSACTION_HISTORY_TOOL, run: runGetTransactionHistoryTool });
 // The AI proposes an order only as a Pending Order (ADR-0011, eodgooch/OpenTerminal#202); it never sends one.
 aiToolRegistry.register({ def: PROPOSE_ORDER_TOOL, run: runProposeOrderTool });
+// And a Cash Balance only as a SET_CASH Pending Action (ADR-0019, #55).
+aiToolRegistry.register({ def: PROPOSE_CASH_BALANCE_TOOL, run: runProposeCashBalanceTool });

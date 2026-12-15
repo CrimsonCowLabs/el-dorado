@@ -26,6 +26,16 @@ const link = {
   brokerAvailable: true,
 };
 let portfolios: unknown[];
+let values: unknown[];
+let pendingActions: Record<number, unknown[]>;
+const manual = { link: null, cashBalance: 0, cashUpdatedAt: null };
+const value = (id: number, positionsValue: number, cash: number, cashAsOf: string | null = null) => ({
+  id,
+  positionsValue,
+  cash,
+  cashAsOf,
+  value: positionsValue + cash,
+});
 
 function renderList() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -44,14 +54,23 @@ const namesIn = (groupId: string) =>
 describe("AccountsList", () => {
   beforeEach(() => {
     portfolios = [
-      { id: 1, name: "Main", accountType: "taxable", link: null },
-      { id: 2, name: "Paper IRA", accountType: "traditional_ira", link },
-      { id: 3, name: "My Roth", accountType: "roth_ira", link: null },
-      { id: 4, name: "Kids", accountType: "529", link: null },
+      { id: 1, name: "Main", accountType: "taxable", ...manual, cashBalance: 500, cashUpdatedAt: "2026-12-01T15:00:00.000Z" },
+      { id: 2, name: "Paper IRA", accountType: "traditional_ira", link, cashBalance: null, cashUpdatedAt: null },
+      { id: 3, name: "My Roth", accountType: "roth_ira", ...manual },
+      { id: 4, name: "Kids", accountType: "529", ...manual },
     ];
-    vi.mocked(apiGet).mockImplementation(async (path: string) =>
-      path === "/api/portfolios" ? portfolios : path === "/api/brokers" ? [{ id: "paper-broker", name: "Paper broker", enabled: true }] : undefined
-    );
+    // Main holds $2,000 of Positions and $500 cash; the Linked IRA $710 and $1,000 its Broker reports;
+    // the Roth is only a margin debit; Kids is empty.
+    values = [value(1, 2000, 500, "2026-12-01T15:00:00.000Z"), value(2, 710, 1000, "2026-12-14T15:00:00.000Z"), value(3, 0, -250), value(4, 0, 0)];
+    pendingActions = {};
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return values;
+      if (path === "/api/brokers") return [{ id: "paper-broker", name: "Paper broker", enabled: true }];
+      const pending = /^\/api\/portfolios\/(\d+)\/pending-actions$/.exec(path);
+      if (pending) return pendingActions[Number(pending[1])] ?? [];
+      return undefined;
+    });
     vi.mocked(apiPatch).mockImplementation(async () => ({}));
     vi.mocked(apiPost).mockImplementation(async () => ({}));
   });
@@ -74,7 +93,8 @@ describe("AccountsList", () => {
   });
 
   it("leaves out a group with no Portfolios", async () => {
-    portfolios = [{ id: 1, name: "Main", accountType: "taxable", link: null }];
+    portfolios = [{ id: 1, name: "Main", accountType: "taxable", ...manual }];
+    values = [value(1, 0, 0)];
     renderList();
     await screen.findByTestId("account-group-taxable");
     expect(screen.queryByTestId("account-group-retirement")).toBeNull();
@@ -86,6 +106,52 @@ describe("AccountsList", () => {
     fireEvent.change(await screen.findByLabelText("Paper IRA's Account Type"), { target: { value: "roth_ira" } });
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/2", { accountType: "roth_ira" }));
     await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p === "/api/portfolios").length).toBeGreaterThan(1));
+  });
+
+  it("shows the balance, each group's subtotal, and each Portfolio's value (#55)", async () => {
+    renderList();
+    await waitFor(() => expect(screen.getByTestId("account-balance-total").textContent).toBe("$3,960.00"));
+    expect(screen.getByTestId("account-subtotal-taxable").textContent).toBe("TAXABLE $2,500.00");
+    expect(screen.getByTestId("account-subtotal-retirement").textContent).toBe("RETIREMENT $1,460.00");
+    expect(screen.getByTestId("account-subtotal-other").textContent).toBe("OTHER $0.00");
+    const rowOf = (name: string) => screen.getAllByTestId("account-row").find((r) => r.querySelector(".font-bold")?.textContent === name)!;
+    expect(within(rowOf("My Roth")).getByTestId("account-value").textContent).toBe("-$250.00");
+    expect(within(rowOf("Kids")).getByTestId("account-value").textContent).toBe("$0.00");
+    // A Linked Portfolio's cash is its Broker's, with when it was synced, and can't be set here.
+    expect(within(rowOf("Paper IRA")).getByTestId("account-cash").textContent).toMatch(/^cash \$1,000\.00 · synced /);
+    expect(screen.queryByLabelText("Paper IRA's Cash Balance")).toBeNull();
+    // A manual one's says when it was set, or that it never was.
+    expect(within(rowOf("Main")).getByTestId("account-cash").textContent).toMatch(/set /);
+    expect(within(rowOf("Kids")).getByTestId("account-cash").textContent).toMatch(/never set/);
+  });
+
+  it("sets a manual Portfolio's Cash Balance, a negative one included, and asks for the values again", async () => {
+    renderList();
+    const input = await screen.findByLabelText("My Roth's Cash Balance");
+    fireEvent.change(input, { target: { value: "-1,250.50" } });
+    fireEvent.click(within(input.closest("form")!).getByRole("button", { name: "SET" }));
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/3", { cashBalance: -1250.5 }));
+    await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p === "/api/portfolios/values").length).toBeGreaterThan(1));
+  });
+
+  it("confirms an AI-proposed Cash Balance, as changed, or rejects it", async () => {
+    pendingActions = {
+      3: [
+        { id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" },
+        { id: 8, operation: "ADD", payload: "{}", created_at: "x" },
+      ],
+      4: [{ id: 9, operation: "SET_CASH", payload: '{"cash":10}', created_at: "x" }],
+    };
+    renderList();
+    const proposed = await screen.findByLabelText("My Roth's proposed Cash Balance");
+    expect((proposed as HTMLInputElement).value).toBe("12000");
+    expect(screen.getAllByTestId("cash-proposal")).toHaveLength(2);
+    fireEvent.change(proposed, { target: { value: "11500" } });
+    fireEvent.click(within(proposed.closest("[data-testid=cash-proposal]") as HTMLElement).getByRole("button", { name: "CONFIRM" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/7/confirm", { cash: 11500 }));
+    const kids = (await screen.findByLabelText("Kids's proposed Cash Balance")).closest("[data-testid=cash-proposal]") as HTMLElement;
+    fireEvent.click(within(kids).getByRole("button", { name: "REJECT" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/4/pending-actions/9/reject", {}));
   });
 
   it("makes a new Portfolio of the type chosen, taxable unless another is", async () => {

@@ -10,9 +10,12 @@ import { getOptionChain } from "./market.js";
 import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
+import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, portfolioCash, setCashBalance } from "../cashBalance.js";
+import { fetchPrices, portfolioValue } from "../portfolioValues.js";
 // Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
+  isLinkedPortfolio,
   linkAccount,
   refuseIfLinked,
   linkedBalances,
@@ -32,18 +35,48 @@ const linkOf = (portfolioId: number, links = allPortfolioLinks()) => {
   const link = links.get(portfolioId);
   return link ? viewLink(brokerRegistry, link) : null;
 };
-// A Portfolio as the API lists it: with its Account Type (ADR-0019, #54) and its link.
-type PortfolioRow = { id: number; name: string; created_at: string; account_type: AccountType };
-const PORTFOLIO_ROW_SQL = "SELECT id, name, created_at, account_type FROM portfolios";
-const viewPortfolio = ({ account_type, ...p }: PortfolioRow, links = allPortfolioLinks()) => ({
-  ...p,
-  accountType: account_type,
-  link: linkOf(p.id, links),
-});
+// A Portfolio as the API lists it: with its Account Type (ADR-0019, #54), its link, and a manual
+// one's Cash Balance and when it was last set (#55); null for a Linked one, whose cash its Broker reports.
+type PortfolioRow = {
+  id: number;
+  name: string;
+  created_at: string;
+  account_type: AccountType;
+  cash_balance: number;
+  cash_updated_at: string | null;
+};
+const PORTFOLIO_ROW_SQL = "SELECT id, name, created_at, account_type, cash_balance, cash_updated_at FROM portfolios";
+const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, ...p }: PortfolioRow, links = allPortfolioLinks()) => {
+  const link = linkOf(p.id, links);
+  return {
+    ...p,
+    accountType: account_type,
+    cashBalance: link ? null : cash_balance,
+    cashUpdatedAt: link ? null : cash_updated_at,
+    link,
+  };
+};
 portfolioRouter.get("/", (_req, res) => {
   const links = allPortfolioLinks();
   const rows = db.prepare(`${PORTFOLIO_ROW_SQL} ORDER BY id`).all() as PortfolioRow[];
   res.json(rows.map((row) => viewPortfolio(row, links)));
+});
+
+/**
+ * GET /values (ADR-0019, #55): every Portfolio's value, oldest first: its Positions' market value
+ * plus its cash (see portfolioValues.ts), with when its cash was last set or synced. Linked
+ * Portfolios are synced from their Brokers first, and keep their last sync when one can't be
+ * reached. The Accounts page totals these into the balance and its Account Type groups.
+ */
+portfolioRouter.get("/values", async (_req, res) => {
+  const ids = (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id);
+  await Promise.all(ids.map((id) => syncLinkedPortfolio(brokerRegistry, id)));
+  const portfolios = ids.map((id) => {
+    const { cash, asOf } = portfolioCash(id) ?? { cash: 0, asOf: null };
+    return { id, positions: computePositions(id), cash, cashAsOf: asOf };
+  });
+  const prices = await fetchPrices(portfolios.flatMap((p) => p.positions));
+  res.json(portfolios.map((p) => portfolioValue(p, prices)));
 });
 
 /**
@@ -98,7 +131,7 @@ portfolioRouter.post("/", (req, res) => {
   const { name, accountType = DEFAULT_ACCOUNT_TYPE } = parsed.data;
   try {
     const info = db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(name, accountType);
-    res.status(201).json({ id: info.lastInsertRowid, name, accountType });
+    res.status(201).json({ id: info.lastInsertRowid, name, accountType, cashBalance: 0, cashUpdatedAt: null });
   } catch {
     res.status(409).json({ error: "portfolio name already exists" });
   }
@@ -106,16 +139,25 @@ portfolioRouter.post("/", (req, res) => {
 
 /**
  * PATCH /:id changes a Portfolio's Account Type (ADR-0019, #54), a Linked Portfolio's included:
- * the type is the user's to say, whatever its Broker reported. Answers the Portfolio as GET /
- * lists it; 404 for a Portfolio that doesn't exist.
+ * the type is the user's to say, whatever its Broker reported. It also sets a manual Portfolio's
+ * Cash Balance (#55), as of now; a Linked Portfolio's is refused with 409, since its cash is its
+ * Broker's. Answers the Portfolio as GET / lists it; 404 for a Portfolio that doesn't exist.
  */
 portfolioRouter.patch("/:id", (req, res) => {
-  const parsed = z.object({ accountType: accountTypeSchema }).strict().safeParse(req.body);
+  const parsed = z
+    .object({ accountType: accountTypeSchema.optional(), cashBalance: cashBalanceSchema.optional() })
+    .strict()
+    .refine((b) => b.accountType !== undefined || b.cashBalance !== undefined, "give accountType or cashBalance")
+    .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const id = Number(req.params.id);
-  if (db.prepare("UPDATE portfolios SET account_type = ? WHERE id = ?").run(parsed.data.accountType, id).changes === 0) {
-    return res.status(404).json({ error: "no such Portfolio" });
-  }
+  const { accountType, cashBalance } = parsed.data;
+  if (!db.prepare("SELECT 1 FROM portfolios WHERE id = ?").get(id)) return res.status(404).json({ error: "no such Portfolio" });
+  if (cashBalance !== undefined && isLinkedPortfolio(id)) return res.status(409).json({ error: LINKED_PORTFOLIO_CASH });
+  db.transaction(() => {
+    if (accountType !== undefined) db.prepare("UPDATE portfolios SET account_type = ? WHERE id = ?").run(accountType, id);
+    if (cashBalance !== undefined) setCashBalance(id, cashBalance);
+  })();
   res.json(viewPortfolio(db.prepare(`${PORTFOLIO_ROW_SQL} WHERE id = ?`).get(id) as PortfolioRow));
 });
 

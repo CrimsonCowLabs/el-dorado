@@ -13,6 +13,7 @@ import { db } from "../db.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
+import { cashBalanceSchema, LINKED_PORTFOLIO_CASH } from "../cashBalance.js";
 import type { ToolDef } from "./types.js";
 
 export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
@@ -55,7 +56,12 @@ export type ProposeTransactionResult =
 type TransactionRow = Record<string, unknown>;
 
 /** Inserts the pending_actions row — the single DB-mutating "propose" step every operation funnels through. */
-function insertPendingAction(portfolioId: number, operation: "ADD" | "EDIT" | "DELETE", transactionId: number | null, payload: unknown): number {
+function insertPendingAction(
+  portfolioId: number,
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH",
+  transactionId: number | null,
+  payload: unknown
+): number {
   const info = db
     .prepare("INSERT INTO pending_actions (portfolio_id, operation, transaction_id, payload) VALUES (?, ?, ?, ?)")
     .run(portfolioId, operation, transactionId, JSON.stringify(payload));
@@ -115,6 +121,45 @@ export async function runProposeTransactionTool(args: Record<string, unknown>): 
   if (!parsed.success) return { ok: false, error: parsed.error.message };
   const pendingActionId = insertPendingAction(portfolio.id, "ADD", null, parsed.data);
   return { ok: true, pendingActionId, operation };
+}
+
+export const PROPOSE_CASH_BALANCE_TOOL: ToolDef = {
+  name: "propose_cash_balance",
+  description:
+    "Propose setting a manual Portfolio's Cash Balance: its uninvested cash in dollars (negative for a margin " +
+    "debit), for instance as read from a statement. This does NOT change it directly — it creates a SET_CASH " +
+    "Pending Action that the user must confirm (or reject) on the Accounts page first. A Linked Portfolio's cash " +
+    "comes from its Broker, so it is refused.",
+  parameters: {
+    type: "object",
+    properties: {
+      portfolio: { type: "string", description: "The manual Portfolio's name or id." },
+      cash: { type: "number", description: "The Cash Balance in dollars." },
+    },
+    required: ["portfolio", "cash"],
+  },
+};
+
+export type ProposeCashBalanceResult = { ok: true; pendingActionId: number; portfolio: string; cash: number } | { ok: false; error: string };
+
+/**
+ * Executes the propose_cash_balance tool call (ADR-0019, #55): a SET_CASH Pending Action for the
+ * manual Portfolio named by id or name (case ignored), whose payload is `{ cash }`.
+ */
+export async function runProposeCashBalanceTool(args: Record<string, unknown>): Promise<ProposeCashBalanceResult> {
+  const parsed = cashBalanceSchema.safeParse(args.cash);
+  if (!parsed.success) return { ok: false, error: "cash (a number of dollars) is required" };
+  const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
+  const choices = `Portfolios: ${all.map((p) => `"${p.name}" (id ${p.id})`).join(", ")}`;
+  const named = typeof args.portfolio === "number" ? String(args.portfolio) : typeof args.portfolio === "string" ? args.portfolio.trim() : "";
+  const found =
+    all.find((p) => /^\d+$/.test(named) && p.id === Number(named)) ??
+    all.find((p) => p.name === named) ??
+    all.find((p) => p.name.toLowerCase() === named.toLowerCase());
+  if (!found) return { ok: false, error: `no Portfolio ${JSON.stringify(args.portfolio ?? null)}. ${choices}.` };
+  if (isLinkedPortfolio(found.id)) return { ok: false, error: LINKED_PORTFOLIO_CASH };
+  const pendingActionId = insertPendingAction(found.id, "SET_CASH", null, { cash: parsed.data });
+  return { ok: true, pendingActionId, portfolio: found.name, cash: parsed.data };
 }
 
 // Caps how many Transaction rows are folded back into the model's context per call,

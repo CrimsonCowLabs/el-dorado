@@ -3,6 +3,8 @@ import { db } from "../db.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { refuseIfLinked } from "../linkedPortfolios.js";
+import { cashBalanceSchema, setCashBalance } from "../cashBalance.js";
+import { z } from "zod";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
 // review. This router is mounted on the same "/api/portfolios" prefix as
@@ -13,7 +15,7 @@ export const pendingActionsRouter = Router();
 type PendingActionRow = {
   id: number;
   portfolio_id: number;
-  operation: "ADD" | "EDIT" | "DELETE";
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
   status: "pending" | "confirmed" | "rejected";
   transaction_id: number | null;
   payload: string;
@@ -74,6 +76,24 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, eodgooch/OpenTerminal#196). Left
   // pending, like a gone target below, so the user can still reject it.
   if (refuseIfLinked(res, req.params.id)) return;
+
+  // SET_CASH (ADR-0019, #55) sets the manual Portfolio's Cash Balance to the `cash` confirmed,
+  // which the user may have changed from the one proposed. A Linked one was refused above.
+  if (pa.operation === "SET_CASH") {
+    const parsed = z.object({ cash: cashBalanceSchema }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+    const { cash } = parsed.data;
+    db.transaction(() => {
+      setCashBalance(req.params.id, cash);
+      resolvePendingAction(pa.id, "confirmed");
+    })();
+    writeAuditLog({
+      eventType: "pending_action",
+      summary: `confirmed SET_CASH (pending action #${pa.id})`,
+      detail: { action: "confirmed", operation: pa.operation, pendingActionId: pa.id, before: JSON.parse(pa.payload), after: { cash } },
+    });
+    return res.status(200).json({ cash });
+  }
 
   if (pa.operation === "DELETE") {
     const info = db.prepare("DELETE FROM transactions WHERE id = ? AND portfolio_id = ?").run(pa.transaction_id, req.params.id);

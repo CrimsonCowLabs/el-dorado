@@ -3,8 +3,9 @@ import AccountsList from "../../components/accounts/AccountsList";
 
 /**
  * The Accounts page (ADR-0018, #52), behind the sign-in gate like every page: the user's
- * Portfolios under their Account Type groups, each type editable (ADR-0019, #54). The balance,
- * valuation history and the AI panel come with the rest of ADR-0019 and ADR-0020.
+ * balance and each Account Type group's subtotal, then their Portfolios under those groups, each
+ * type editable (ADR-0019, #54), each with its value and cash, a manual one's Cash Balance set
+ * here (#55). The valuation history and the AI panel come with ADR-0020 and the rest of ADR-0018.
  */
 export default function AccountsPage() {
   return (

@@ -125,7 +125,9 @@ describe("acknowledgementOf (#26)", () => {
 describe("the ticket's other rules", () => {
   it("targets only Linked Portfolios", () => {
     const link = { brokerId: "paper-broker", accountId: "A", accountName: "A", environment: "sandbox" as const, linkedAt: "x", fillsFrom: null, fillsThrough: null, brokerAvailable: true };
-    expect(orderablePortfolios([{ id: 1, name: "Main", accountType: "taxable", link: null }, { id: 2, name: "Paper", accountType: "taxable", link }]).map((p) => p.id)).toEqual([2]);
+    const main = { id: 1, name: "Main", accountType: "taxable" as const, link: null, cashBalance: 0, cashUpdatedAt: null };
+    const paper = { id: 2, name: "Paper", accountType: "taxable" as const, link, cashBalance: null, cashUpdatedAt: null };
+    expect(orderablePortfolios([main, paper]).map((p) => p.id)).toEqual([2]);
   });
 
   it("names the Order Environment plainly", () => {
