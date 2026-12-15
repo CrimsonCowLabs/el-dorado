@@ -187,8 +187,8 @@ portfolioRouter.get("/:id/transactions", (req, res) => {
 
 // A hand-entered Transaction, its User its Portfolio's: the Portfolio's id is bound twice.
 const insertTransaction = db.prepare(
-  `INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id, user_id)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${PORTFOLIO_USER_SQL})`
+  `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id)
+   VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 );
 
 portfolioRouter.post("/:id/transactions", (req, res) => {
@@ -206,6 +206,7 @@ portfolioRouter.post("/:id/transactions", (req, res) => {
     // though txSchema already validated it.
     const info = insertTransaction.run(
       req.params.id,
+      req.params.id,
       t.symbol,
       t.side,
       t.quantity,
@@ -215,8 +216,7 @@ portfolioRouter.post("/:id/transactions", (req, res) => {
       t.option_type,
       t.strike,
       t.expiration,
-      t.spread_id,
-      req.params.id
+      t.spread_id
     );
     res.status(201).json({ id: info.lastInsertRowid, ...t });
   } catch {
@@ -277,6 +277,7 @@ portfolioRouter.post("/:id/credit-spreads", (req, res) => {
     const insertLeg = (t: typeof short) =>
       insertTransaction.run(
         req.params.id,
+        req.params.id,
         t.symbol,
         t.side,
         t.quantity,
@@ -286,8 +287,7 @@ portfolioRouter.post("/:id/credit-spreads", (req, res) => {
         t.option_type,
         t.strike,
         t.expiration,
-        t.spread_id,
-        req.params.id
+        t.spread_id
       );
     const shortInfo = insertLeg(short);
     const longInfo = insertLeg(long);
@@ -835,6 +835,9 @@ portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) =>
   }
 });
 
+/** Names every User's Portfolios, for a server-wide sweep, where a User's id would name only theirs. */
+export const EVERY_USER = "every User";
+
 /**
  * Every currently-open Credit Spread Position across *every* portfolio,
  * paired with the portfolio id it belongs to. Extracted out of
@@ -843,14 +846,16 @@ portfolioRouter.get("/:id/positions/evaluate-credit-spread", async (req, res) =>
  * each, filter to open CREDIT_SPREAD positions with a non-null expiration"
  * loop instead of re-deriving it a third time (heldCreditSpreadPairs was
  * already the second copy, ported from routes/market.ts's original inline
- * version -- see that function's own history). Every User's, or only
- * `userId`'s (ADR-0021, #61).
+ * version -- see that function's own history). `whose` says whose Portfolios
+ * (ADR-0021, #61): one User's id, or EVERY_USER for the server's own sweeps.
  */
-export function allOpenCreditSpreadPositions(userId?: number): Array<{ portfolioId: number; position: CreditSpreadPosition }> {
+export function allOpenCreditSpreadPositions(
+  whose: number | typeof EVERY_USER
+): Array<{ portfolioId: number; position: CreditSpreadPosition }> {
   const portfolioIds =
-    userId === undefined
+    whose === EVERY_USER
       ? (db.prepare("SELECT id FROM portfolios").all() as Array<{ id: number }>).map((p) => p.id)
-      : usersPortfolios(userId).map((p) => p.id);
+      : usersPortfolios(whose).map((p) => p.id);
   const result: Array<{ portfolioId: number; position: CreditSpreadPosition }> = [];
   for (const id of portfolioIds) {
     for (const position of computePositions(id)) {
@@ -880,12 +885,12 @@ export function allOpenCreditSpreadPositions(userId?: number): Array<{ portfolio
  * There is no single default-portfolio guarantee (db.ts only seeds one named
  * "Main" if none exist at all -- the app fully supports multiple
  * portfolios), so this reuses allOpenCreditSpreadPositions rather than
- * assuming one portfolio. With `userId`, only that User's Portfolios count (ADR-0021, #61), for
- * a scan run for them; without, every User's, for the server's one daily scan.
+ * assuming one portfolio. `whose` says whose Portfolios count (ADR-0021, #61): a User's id for a
+ * scan run for them, or EVERY_USER for the server's one daily scan.
  */
-export function heldCreditSpreadPairs(userId?: number): Set<string> {
+export function heldCreditSpreadPairs(whose: number | typeof EVERY_USER): Set<string> {
   const pairs = new Set<string>();
-  for (const { position } of allOpenCreditSpreadPositions(userId)) {
+  for (const { position } of allOpenCreditSpreadPositions(whose)) {
     pairs.add(heldPairKey(position.symbol, position.expiration as string));
   }
   return pairs;

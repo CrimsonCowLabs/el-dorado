@@ -22,6 +22,7 @@ let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let portfolioRouter: (typeof import("./portfolio.js"))["portfolioRouter"];
 let heldCreditSpreadPairs: (typeof import("./portfolio.js"))["heldCreditSpreadPairs"];
+let EVERY_USER: (typeof import("./portfolio.js"))["EVERY_USER"];
 let portfolioId: number;
 let actAs: (typeof import("../auth.js"))["actAs"];
 
@@ -30,7 +31,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ actAs } = await import("../auth.js"));
-  ({ portfolioRouter, heldCreditSpreadPairs } = await import("./portfolio.js"));
+  ({ portfolioRouter, heldCreditSpreadPairs, EVERY_USER } = await import("./portfolio.js"));
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number };
   portfolioId = portfolio.id;
 });
@@ -736,7 +737,7 @@ describe("heldCreditSpreadPairs (issue eodgooch/OpenTerminal#90: skip-set for th
       () => {}
     );
 
-    const pairs = heldCreditSpreadPairs();
+    const pairs = heldCreditSpreadPairs(EVERY_USER);
 
     expect(pairs.has("HELDA:2026-11-20")).toBe(true);
     expect(pairs.has("HELDB:2026-12-18")).toBe(true);
@@ -763,7 +764,7 @@ describe("heldCreditSpreadPairs (issue eodgooch/OpenTerminal#90: skip-set for th
       () => {}
     );
 
-    const pairs = heldCreditSpreadPairs();
+    const pairs = heldCreditSpreadPairs(EVERY_USER);
 
     expect(pairs.has("NOTASPREAD:2026-10-16")).toBe(false);
   });
@@ -824,7 +825,7 @@ describe("heldCreditSpreadPairs (issue eodgooch/OpenTerminal#90: skip-set for th
       () => {}
     );
 
-    const pairs = heldCreditSpreadPairs();
+    const pairs = heldCreditSpreadPairs(EVERY_USER);
 
     expect(pairs.has("CLOSEDSPREAD:2026-11-20")).toBe(false);
   });

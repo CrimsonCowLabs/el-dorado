@@ -1,6 +1,6 @@
 import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { getOptionChain, scanUniverse } from "./routes/market.js";
-import { allOpenCreditSpreadPositions, heldCreditSpreadPairs } from "./routes/portfolio.js";
+import { allOpenCreditSpreadPositions, EVERY_USER, heldCreditSpreadPairs } from "./routes/portfolio.js";
 import {
   readLatestUniverseScan,
   writeUniverseScanFailure,
@@ -69,7 +69,7 @@ export function shouldRunDailyScan(now: Date, lastRunDateKey: string | null): bo
  */
 export async function runDailyUniverseScan(): Promise<void> {
   try {
-    const heldPairs = heldCreditSpreadPairs();
+    const heldPairs = heldCreditSpreadPairs(EVERY_USER);
     const candidates = await scanUniverse(universe.tickers, heldPairs);
     writeUniverseScanSuccess(candidates);
   } catch (err) {
@@ -199,7 +199,7 @@ export function shouldRunAfterCloseManagementEval(now: Date, lastRunDateKey: str
 export async function runManagementEvaluationSweep(): Promise<void> {
   let openPositions: ReturnType<typeof allOpenCreditSpreadPositions>;
   try {
-    openPositions = allOpenCreditSpreadPositions();
+    openPositions = allOpenCreditSpreadPositions(EVERY_USER);
   } catch (err) {
     console.error("[scheduler] management eval sweep failed to enumerate open positions", err);
     return;

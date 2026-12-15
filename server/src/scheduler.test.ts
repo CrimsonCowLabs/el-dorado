@@ -49,6 +49,7 @@ vi.mock("./routes/market.js", async (importOriginal) => {
 // (see routes/market.test.ts's identical reasoning for mocking this same
 // function) -- mocked out so this file's tests never touch a db.
 vi.mock("./routes/portfolio.js", () => ({
+  EVERY_USER: "every User",
   heldCreditSpreadPairs: heldCreditSpreadPairsMock,
   allOpenCreditSpreadPositions: allOpenCreditSpreadPositionsMock,
 }));
