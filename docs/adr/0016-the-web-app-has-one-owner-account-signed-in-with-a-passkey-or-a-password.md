@@ -4,6 +4,8 @@ status: accepted
 
 # The web app has one Owner Account, signed in with a passkey or a password
 
+> **Partly superseded by [ADR-0021](0021-el-dorado-has-users-and-admins-and-each-users-data-is-their-own.md).** El Dorado now has more than one account: Users, some of them Admins. Everything here about passwords, passkeys, Web Sessions, the gate, the sign-in limit and recovery applies to each User. The ⏻ button is now **Sign out** in the TopBar's user menu (ADR-0018).
+
 Until now the network was El Dorado's only boundary. The web app's `/api` proxy adds the API key to every request, so the key never reaches the browser, but the web app had no access check of its own. Anyone who could open the web port could read the Portfolio, the Audit Log and the Memory Entries, change Settings, and act through Pending Actions and trading. ADR-0010 said as much ("whoever can open the web UI is treated as its owner") and leaned on binding to `127.0.0.1` and on `API_KEY` and `WEB_ORIGIN`. That stops being enough once the app is reached over Tailscale, a LAN or a reverse proxy, which is how a home server is usually run, and now that a Broker can place real orders (ADR-0011).
 
 ## Decision

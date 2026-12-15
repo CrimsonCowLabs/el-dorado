@@ -4,6 +4,8 @@ status: accepted
 
 # The Workspace is kept on the server, and localStorage only caches it
 
+> **Amended by [ADR-0021](0021-el-dorado-has-users-and-admins-and-each-users-data-is-their-own.md).** There is one Workspace per User, not one per server; every rule here applies to each User's Workspace.
+
 The Owner Account's widgets, grid layout, watchlist and active symbol have lived only in the browser's localStorage, in a zustand persist store (`eldorado-workspace`, `web/store/terminal.ts`). ADR-0010 kept it there ("The workspace layout stays in localStorage as it is today"), and `web/lib/pluginTourSteps.ts` gave the same reasoning for the Tour's seen-steps hint. But localStorage belongs to one exact address, host and port. Since ADR-0016 the app is reached at more than one address as a matter of course: `localhost`, a Tailscale IP, a MagicDNS name, a `tailscale serve` HTTPS name. Opening El Dorado at another address, in a new browser or after clearing site data shows the default workspace, and it looks as if the owner's layout was lost. For a single-owner app that already keeps its Markers on the server for the same reason, that is the wrong place for it.
 
 ## Decision

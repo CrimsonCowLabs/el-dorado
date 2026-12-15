@@ -1,0 +1,48 @@
+---
+status: accepted
+---
+
+# Each trading day ends with a stored Daily Valuation of every Portfolio
+
+El Dorado shows what a Portfolio is worth now and nothing about what it was worth before. Positions are folded from Transactions on every read, a Linked Portfolio is whatever its Broker reports at the moment (ADR-0011), and a Cash Balance (ADR-0019) is one number with no past. The owner wants to track their Portfolios and the stocks in them over time.
+
+Some of that history could be recomputed: a manual Portfolio's past stock Positions follow from its Transactions, and daily Price Bars (ADR-0009) give their closes. But a Linked Portfolio's past exists only at its Broker, a Cash Balance's past exists nowhere, and no daily option prices are stored. Only a record made at the time covers every Portfolio the same way.
+
+## Decision
+
+**After every trading day's close, the server stores a Daily Valuation of every Portfolio.**
+
+### What is stored
+
+For each Portfolio and trading day, one row: the date, its total value, its cash, and whether the row was **live** (taken at the close) or **backfilled** (recomputed later). With it, one row per Position held: the instrument, quantity, closing price, value, and a **stale** flag when the price wasn't from that day. They live in `terminal.db`, as user data (ADR-0009), and are kept forever; deleting a Portfolio deletes its Daily Valuations. A Daily Valuation records what was true that day: editing an older Transaction later doesn't rewrite it (Rebuild history, below, does on request).
+
+### When and how
+
+- **The job runs on trading days at 16:30 ET**, or 30 minutes after an early close, by the market calendar (ADR-0012), on the existing server scheduler. It runs once per trading day; a restart after it ran doesn't run it again.
+- **First it brings daily Price Bars up to date** for every symbol held in any Portfolio or on any Workspace's watchlist, in the shared Price Bar store. Daily stock history is then the Price Bar store's, which charts read too; there is no second copy of stock prices.
+- **Then each Portfolio is valued**: a Linked Portfolio is synced from its Broker first and valued from what it reports; a manual Portfolio from its Positions and Cash Balance. A stock is valued at that day's daily close. **An option is valued at its mid** (halfway between bid and ask) at the time of the job; with no quote, at the last known mark, flagged stale. A Credit Spread is valued as its two Legs.
+- A Portfolio that can't be valued (its Broker unreachable, no price for a holding) is retried a few times during the evening and is otherwise left without a row for that day, never given a made-up one.
+
+### Missed days and earlier history
+
+- **Missed days are filled at start-up for manual Portfolios.** When the server was down at the close, it recomputes each missed trading day from Transactions and daily Price Bars and stores it as backfilled. A backfilled day's cash is the current Cash Balance, flagged approximate, and options without a stored price are left out and flagged. A Linked Portfolio can't be backfilled: its history has a gap, and charts draw the line straight across it.
+- **Rebuild history** is a one-time action per manual Portfolio, on the Accounts page, that backfills every trading day from its first Transaction, with the same rules. It replaces earlier backfilled rows and never a live one.
+
+### Where it shows
+
+- **The Accounts page** charts value over time for the balance, each Account Type group and each Portfolio, over 1M · 3M · YTD · 1Y · All, with the change in dollars and percent over the range, and a sparkline on each Portfolio's row. Backfilled stretches are drawn so they read as approximate.
+- **The AI** gets a read-only tool for a user's valuation history, so "how did my Roth do this year?" has an answer. It writes nothing.
+- A single Position's history chart is later work; the rows for it are stored from the first day.
+
+## Considered options
+
+- **Recompute history on demand.** Rejected for the reasons above: it can't cover Linked Portfolios, cash or options.
+- **Value Portfolios only, without Position rows.** Rejected: the Position rows are what a later Position chart and the AI's "what drove the change?" need, and they cost little.
+- **Never backfill.** Rejected: a server that is off one evening would leave holes in every manual Portfolio that the data could fill.
+- **Store options' own daily bars.** Deferred: the job's mid is enough to value them, and an options price history is its own feature.
+
+## Consequences
+
+- New tables in `terminal.db` for Daily Valuations and their Position rows, a scheduled job, an API to read history, and an AI tool.
+- Daily Price Bars are fetched for held and watched symbols every trading day, which is a little more market-data traffic.
+- CONTEXT.md gains **Daily Valuation**.
