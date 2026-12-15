@@ -20,7 +20,7 @@ import { useTerminal } from "../store/terminal";
 // MAX_IMAGE_BYTES (server/src/llm/types.ts) -- kept here too so a bad attachment is
 // rejected at paste/drop time with an immediate, specific message instead of a round
 // trip to the server just to find out the same thing.
-const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+export const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 function toDataUrl(image: ImageAttachment): string {

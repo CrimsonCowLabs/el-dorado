@@ -62,7 +62,15 @@ export const PROPOSE_STATEMENT_IMPORT_TOOL: ToolDef = {
 const statementDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "statement_date must be YYYY-MM-DD")
-  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "statement_date is not a real date");
+  .refine((d) => {
+    // An out-of-range day such as 02-30 rolls over to another date rather than failing to parse.
+    const at = new Date(`${d}T00:00:00Z`);
+    return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(d);
+  }, "statement_date is not a real date");
+
+/** A zod failure as one line, each issue led by the field it is about. */
+const describeIssues = (error: z.ZodError, whole: string) =>
+  error.issues.map((i) => `${i.path.join(".") || whole}: ${i.message}`).join("; ");
 
 const holdingSchema = z.object({
   symbol: z.string(),
@@ -98,7 +106,7 @@ export function openingTransaction(holding: Holding, statementDate: string): { o
     strike: holding.strike,
     expiration: holding.expiration,
   });
-  if (!parsed.success) return { ok: false, error: parsed.error.issues.map((i) => `${i.path.join(".") || "holding"}: ${i.message}`).join("; ") };
+  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error, "holding") };
   return { ok: true, tx: parsed.data };
 }
 
@@ -113,19 +121,20 @@ const sameInstrument = (a: InstrumentKey, b: InstrumentKey) =>
 const describeInstrument = (t: InstrumentKey) =>
   t.instrument_type === "OPTION" ? `${t.symbol} ${t.expiration} ${t.strike} ${t.option_type}` : t.symbol;
 
-export type StatementImportResult =
-  | {
-      ok: true;
-      portfolio: string;
-      statementDate: string;
-      /** The opening Transactions proposed, one Pending Action each. */
-      proposed: Array<{ pendingActionId: number; instrument: string; side: "BUY" | "SELL"; quantity: number; price: number }>;
-      /** Holdings left out, and why: trade history already in the Portfolio, or an opening one already proposed. */
-      skipped: Array<{ instrument: string; reason: string }>;
-      /** The SET_CASH Pending Action for the statement's cash, when it gave one. */
-      cash: { pendingActionId: number; cash: number } | null;
-    }
-  | { ok: false; error: string };
+/** What an imported statement proposed for its Portfolio. */
+export type StatementImportProposal = {
+  ok: true;
+  portfolio: string;
+  statementDate: string;
+  /** The opening Transactions proposed, one Pending Action each. */
+  proposed: Array<{ pendingActionId: number; instrument: string; side: "BUY" | "SELL"; quantity: number; price: number }>;
+  /** Holdings left out, and why: trade history already in the Portfolio, or an opening one already proposed. */
+  skipped: Array<{ instrument: string; reason: string }>;
+  /** The SET_CASH Pending Action for the statement's cash, when it gave one. */
+  cash: { pendingActionId: number; cash: number } | null;
+};
+
+export type StatementImportResult = StatementImportProposal | { ok: false; error: string };
 
 /**
  * Executes the propose_statement_import tool call (#59). Checks every holding first, so a statement
@@ -153,7 +162,7 @@ export async function runProposeStatementImportTool(args: Record<string, unknown
   args.holdings.forEach((raw, i) => {
     const holding = holdingSchema.safeParse(raw);
     const opening = holding.success ? openingTransaction(holding.data, statementDate) : null;
-    if (!holding.success) errors.push(`holding ${i + 1}: ${holding.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")}`);
+    if (!holding.success) errors.push(`holding ${i + 1}: ${describeIssues(holding.error, "holding")}`);
     else if (opening && !opening.ok) errors.push(`holding ${i + 1} (${holding.data.symbol}): ${opening.error}`);
     else if (opening?.ok) openings.push(opening.tx);
   });
@@ -169,9 +178,9 @@ export async function runProposeStatementImportTool(args: Record<string, unknown
     }>
   ).map((r) => JSON.parse(r.payload) as InstrumentKey);
 
-  const proposed: Extract<StatementImportResult, { ok: true }>["proposed"] = [];
-  const skipped: Extract<StatementImportResult, { ok: true }>["skipped"] = [];
-  let cashProposal: Extract<StatementImportResult, { ok: true }>["cash"] = null;
+  const proposed: StatementImportProposal["proposed"] = [];
+  const skipped: StatementImportProposal["skipped"] = [];
+  let cashProposal: StatementImportProposal["cash"] = null;
   db.transaction(() => {
     for (const tx of openings) {
       const instrument = describeInstrument(tx);

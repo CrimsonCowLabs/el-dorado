@@ -166,7 +166,6 @@ export default function AccountsList() {
                     {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
                     <CashProposals portfolio={p} onConfirmed={refresh} />
                   </div>
-                  {/* A Linked Portfolio's too, so one proposed before it was linked can be rejected. */}
                   <TransactionProposals portfolio={p} />
                 </li>
               ))}
@@ -256,7 +255,7 @@ function TransactionProposals({ portfolio }: { portfolio: Portfolio }) {
   return (
     <div className="mt-1 border border-[var(--border)]" data-testid="transaction-proposals">
       <div className="amber px-2 pt-1">
-        AI proposes {proposals.length} Transaction{proposals.length === 1 ? "" : "s"}
+        AI proposes {proposals.length} Transaction change{proposals.length === 1 ? "" : "s"}
       </div>
       {proposals.map((pa) => (
         <PendingActionCard key={pa.id} pa={pa} pid={portfolio.id} />

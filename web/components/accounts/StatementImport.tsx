@@ -7,7 +7,7 @@ import type { ImageAttachment } from "../../lib/chatMessageParts";
 import type { Portfolio } from "../../lib/linkedPortfolio";
 import { importablePortfolios, statementImportTurn } from "../../lib/statementImport";
 import { useAiChat } from "../../store/aiChat";
-import { readChatImage, useSendChatTurn } from "../AiChat";
+import { readChatImage, SUPPORTED_IMAGE_TYPES, useSendChatTurn } from "../AiChat";
 
 /**
  * Importing a statement (ADR-0019, #59), above the Accounts page's AI chat: the user picks a manual
@@ -29,6 +29,7 @@ export default function StatementImport() {
   const ready = portfolio !== undefined && (text.trim() !== "" || image !== null) && !pending;
 
   const chooseFile = async (file: File | undefined) => {
+    setImageError(null);
     if (!file) return setImage(null);
     const read = await readChatImage(file);
     setImage(read.ok ? read.image : null);
@@ -72,7 +73,7 @@ export default function StatementImport() {
               key={fileKey}
               type="file"
               aria-label="Statement screenshot"
-              accept="image/png,image/jpeg,image/gif,image/webp"
+              accept={[...SUPPORTED_IMAGE_TYPES].join(",")}
               onChange={(e) => void chooseFile(e.target.files?.[0])}
             />
           </label>

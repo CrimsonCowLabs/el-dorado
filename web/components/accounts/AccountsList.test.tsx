@@ -241,7 +241,7 @@ describe("AccountsList", () => {
     renderList();
     const proposals = await screen.findByTestId("transaction-proposals");
     expect(proposals.closest("[data-testid=account-row]")?.textContent).toContain("My Roth");
-    expect(within(proposals).getByText("AI proposes 2 Transactions")).toBeTruthy();
+    expect(within(proposals).getByText("AI proposes 2 Transaction changes")).toBeTruthy();
     expect(screen.getAllByTestId("transaction-proposals")).toHaveLength(1);
     expect(screen.getAllByTestId("cash-proposal")).toHaveLength(1);
 
