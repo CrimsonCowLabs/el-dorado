@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_PAGES, appPageOf, nextMenuIndex } from "./appPages";
+import { APP_PAGES, appPageOf, isHere, normalizePath } from "./appPages";
 
 describe("the TopBar's tabs (#52, ADR-0018)", () => {
   it("are Workspace, Accounts and Settings, in that order, each at its route", () => {
@@ -26,22 +26,16 @@ describe("the TopBar's tabs (#52, ADR-0018)", () => {
   });
 });
 
-describe("nextMenuIndex, the user menu's arrow keys", () => {
-  it("moves down and up, wrapping at either end", () => {
-    expect(nextMenuIndex("ArrowDown", 0, 4)).toBe(1);
-    expect(nextMenuIndex("ArrowDown", 3, 4)).toBe(0);
-    expect(nextMenuIndex("ArrowUp", 0, 4)).toBe(3);
-    expect(nextMenuIndex("ArrowUp", 2, 4)).toBe(1);
+describe("isHere, whether a link stays on the URL shown", () => {
+  it("ignores trailing slashes, keeping / itself", () => {
+    expect(normalizePath("/")).toBe("/");
+    expect(normalizePath("/settings/")).toBe("/settings");
+    expect(isHere("/", "/")).toBe(true);
+    expect(isHere("/settings", "/settings/")).toBe(true);
   });
 
-  it("goes to the first or last item on Home and End, and from nowhere on an arrow", () => {
-    expect(nextMenuIndex("Home", 2, 4)).toBe(0);
-    expect(nextMenuIndex("End", 0, 4)).toBe(3);
-    expect(nextMenuIndex("ArrowDown", -1, 4)).toBe(0);
-    expect(nextMenuIndex("ArrowUp", -1, 4)).toBe(3);
-  });
-
-  it("ignores other keys", () => {
-    expect(nextMenuIndex("a", 1, 4)).toBeNull();
+  it("tells /settings and /settings/ai apart, separate routes", () => {
+    expect(isHere("/settings", "/settings/ai")).toBe(false);
+    expect(isHere("/", "/accounts")).toBe(false);
   });
 });

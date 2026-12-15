@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
-import { APP_PAGES, appPageOf } from "../lib/appPages";
+import { APP_PAGES, appPageOf, isHere } from "../lib/appPages";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
@@ -101,7 +101,7 @@ export default function TopBar() {
               }
               onClick={(e) => {
                 // A section of the Settings page with unsaved edits asks before going (#51).
-                if (page.href !== pathname.replace(/\/+$/, "") && !confirmLeave()) e.preventDefault();
+                if (!isHere(page.href, pathname) && !confirmLeave()) e.preventDefault();
               }}
             >
               {page.label}

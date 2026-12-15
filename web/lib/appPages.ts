@@ -17,33 +17,25 @@ export const APP_PAGES: AppPage[] = [
   { id: "settings", label: "Settings", href: settingsHref() },
 ];
 
+/** A path without its trailing slashes, "/" staying "/". */
+export function normalizePath(pathname: string): string {
+  return pathname.replace(/\/+$/, "") || WORKSPACE_PATH;
+}
+
+/** Whether a link to `href` stays on the URL shown, so leaving it needn't ask. */
+export function isHere(href: string, pathname: string): boolean {
+  return normalizePath(href) === normalizePath(pathname);
+}
+
 function within(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
 }
 
 /** The page a path belongs to, its tab marked; undefined for any other path (sign-in, setup). */
 export function appPageOf(pathname: string): AppPageId | undefined {
-  const path = pathname.replace(/\/+$/, "") || WORKSPACE_PATH;
+  const path = normalizePath(pathname);
   if (path === WORKSPACE_PATH) return "workspace";
   if (within(path, ACCOUNTS_PATH)) return "accounts";
   if (within(path, SETTINGS_PATH)) return "settings";
   return undefined;
-}
-
-/** Where focus goes in a menu of `count` items, from `current` (-1 for none), on a key; null
- * for a key the menu doesn't use. The arrows wrap at either end. */
-export function nextMenuIndex(key: string, current: number, count: number): number | null {
-  if (count === 0) return null;
-  switch (key) {
-    case "ArrowDown":
-      return current < 0 ? 0 : (current + 1) % count;
-    case "ArrowUp":
-      return current < 0 ? count - 1 : (current - 1 + count) % count;
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    default:
-      return null;
-  }
 }

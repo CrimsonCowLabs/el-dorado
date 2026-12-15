@@ -213,7 +213,7 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
   router.get("/sessions/current", (req, res) => {
     const session = store.checkSession(req.header("x-session-id") ?? "");
     if (!session) return res.status(401).json({ error: "Not signed in." });
-    // The username is for the TopBar's user menu (#52); a live session means the account exists.
+    // The username is for the TopBar's user menu (#52); a live Web Session means the Owner Account exists.
     res.json({ ...session, username: store.username() });
   });
 

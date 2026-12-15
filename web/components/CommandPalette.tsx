@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiGet } from "../lib/api";
-import { WORKSPACE_PATH } from "../lib/appPages";
+import { isHere, WORKSPACE_PATH } from "../lib/appPages";
 import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../lib/pluginSettings";
 import { useTerminal } from "../store/terminal";
@@ -58,9 +58,8 @@ export default function CommandPalette() {
 
   // Opened from a page other than the Workspace (#52), a symbol and the Tour both go to the
   // Workspace, whose chart and widgets they are for; leaving a page with unsaved edits asks first.
-  const here = pathname.replace(/\/+$/, "") || WORKSPACE_PATH;
   const goTo = (href: string | undefined): boolean => {
-    if (!href || href === here) return true;
+    if (!href || isHere(href, pathname)) return true;
     if (!confirmLeave()) return false;
     router.push(href);
     return true;

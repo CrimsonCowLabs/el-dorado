@@ -24,7 +24,10 @@ function stubWidth(narrow: boolean) {
   );
 }
 
-function renderAt(pathname: string, { guard = () => true, newTourSteps = false } = {}) {
+function renderAt(
+  pathname: string,
+  { guard = () => true, newTourSteps = false }: { guard?: () => boolean; newTourSteps?: boolean } = {}
+) {
   vi.mocked(usePathname).mockReturnValue(pathname);
   return render(
     <LeaveGuardContext.Provider value={guard}>

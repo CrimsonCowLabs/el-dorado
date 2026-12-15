@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { APP_PAGES, appPageOf, nextMenuIndex, WORKSPACE_PATH } from "../lib/appPages";
+import { APP_PAGES, appPageOf, isHere, WORKSPACE_PATH } from "../lib/appPages";
+import { nextMenuIndex } from "../lib/menuKeys";
 import { pluginsPageHref } from "../lib/pluginsPage";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
@@ -77,7 +78,9 @@ export default function UserMenu({ username, newTourSteps = false }: { username?
 
   const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
+      // Esc closes only the menu, never something behind it.
       e.preventDefault();
+      e.stopPropagation();
       close(true);
       return;
     }
@@ -94,7 +97,7 @@ export default function UserMenu({ username, newTourSteps = false }: { username?
 
   /** A link in the menu: closes it, and asks first when it leaves a page with unsaved edits. */
   const onLinkClick = (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (href !== pathname.replace(/\/+$/, "") && !confirmLeave()) {
+    if (!isHere(href, pathname) && !confirmLeave()) {
       e.preventDefault();
       return;
     }
