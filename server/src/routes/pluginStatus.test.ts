@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import type { ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 // The example plugin's own fake hosted API. Its /status route answers 200 to DEMO_HOSTED_TOKEN,
@@ -39,6 +40,8 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-status-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
+  // As the first Admin, through a Web Session as the web proxy sends one: API_KEY alone names no User (#72).
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
   process.env.PROVIDER_FETCH_TIMEOUT_MS = "300";
   stub = (await startHostedApiStub()) as StatusStub;
   process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL = stub.baseUrl;
@@ -112,7 +115,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   try {
     const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
       method,
-      headers: { "x-api-key": API_KEY, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { ...firstAdminHeaders(API_KEY), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();

@@ -18,7 +18,7 @@ function getHandler(path: string) {
   const layer = (aiRouter as any).stack.find((l: any) => l.route?.path === path);
   if (!layer) throw new Error(`no route registered for ${path}`);
   const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
-  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  // As the first Admin.
   return (req: Request, res: Response, next: () => void) => {
     actAs()(req, res, () => {});
     return handle(req, res, next);

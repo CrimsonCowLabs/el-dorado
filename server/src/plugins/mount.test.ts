@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 
 // auth.ts resolves the API key at import time (and db.ts, which it imports, opens DATA_DIR),
 // so set both before dynamically importing mount.js, like the other route tests do.
@@ -16,6 +17,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = "test-api-key";
   ({ mountPluginRoutes } = await import("./mount.js"));
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
 });
 
 afterAll(() => {
@@ -61,11 +63,19 @@ describe("mountPluginRoutes", () => {
     expect((await request(app, "/api/plugins/example/ping", { "x-api-key": "nope" })).status).toBe(401);
   });
 
-  it("serves the plugin route under /api/plugins/<id> with the right API key", async () => {
+  it("serves the plugin route under /api/plugins/<id> with the right API key and a User", async () => {
+    const app = express();
+    mountPluginRoutes(app, pluginRouter());
+    const res = await request(app, "/api/plugins/example/ping", firstAdminHeaders("test-api-key"));
+    expect(res).toEqual({ status: 200, body: JSON.stringify({ pong: true }) });
+  });
+
+  it("refuses the API key alone, as a plugin route runs as a User (#72)", async () => {
     const app = express();
     mountPluginRoutes(app, pluginRouter());
     const res = await request(app, "/api/plugins/example/ping", { "x-api-key": "test-api-key" });
-    expect(res).toEqual({ status: 200, body: JSON.stringify({ pong: true }) });
+    expect(res.status).toBe(401);
+    expect(res.body).toMatch(/API Token/);
   });
 
   // No plugin routers means nothing is mounted, so /api/plugins/* stays the plain 404 it is today.

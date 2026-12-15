@@ -40,7 +40,7 @@ function getHandler(path: string, method: "get" | "delete" = "get") {
   );
   if (!layer) throw new Error(`no route registered for ${method.toUpperCase()} ${path}`);
   const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
-  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  // As the first Admin.
   return (req: Request, res: Response, next: () => void) => {
     actAs()(req, res, () => {});
     return handle(req, res, next);

@@ -130,16 +130,15 @@ export interface UserStore {
 
 /**
  * Why `userId` can't be demoted, disabled or deleted, or null when it can (ADR-0021, #67). The last
- * Admin can't be, or the server would have no one to run it. Nor can the first Admin: a call with
- * `API_KEY` alone acts as them (auth.ts), and the server's own uses of a per-user Plugin Setting,
- * the market data every User shares, read theirs (plugins/loader.ts), so they must always be there
- * and an Admin.
+ * Admin can't be, or the server would have no one to run it. Nor can the first Admin: the server's
+ * own uses of a per-user Plugin Setting, the market data every User shares, read theirs
+ * (plugins/loader.ts), so they must always be there and an Admin.
  */
 export function lastAdminProblem(admins: number[], userId: number): string | null {
   if (!admins.includes(userId)) return null;
   if (admins.length === 1) return "The last Admin can't be demoted, disabled or deleted. Make another User an Admin first.";
   if (userId === FIRST_ADMIN_ID) {
-    return "The first Admin can't be demoted, disabled or deleted: the server acts as them for the API key and its shared market data.";
+    return "The first Admin can't be demoted, disabled or deleted: the server's shared market data acts as them.";
   }
   return null;
 }

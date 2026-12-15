@@ -60,7 +60,8 @@ import { closeOnShutdown } from "./shutdown.js";
 setSettingsStore(openSettingsStore(db));
 
 // Users (ADR-0021, #60): every route behind requireApiKey acts for a User, the one whose Web
-// Session the web proxy forwards as X-Session-Id (or, with API_KEY alone, the first Admin).
+// Session the web proxy forwards as X-Session-Id. API_KEY alone names no User, so those routes
+// refuse it (#72); shared ones (market data, /api/status, /api/version) aren't behind requireApiKey.
 const userStore = openUserStore(db);
 setSessionUserLookup((sessionId) => {
   const session = userStore.checkSession(sessionId);

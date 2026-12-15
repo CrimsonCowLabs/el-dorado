@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { createDeviceCodeSignIn } from "../llm/openaiCodexAuth.js";
 import { FIRST_ADMIN_ID } from "../users.js";
@@ -84,6 +85,8 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-provider-sign-in-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
+  // As the first Admin, through a Web Session as the web proxy sends one: API_KEY alone names no User (#72).
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
   ({ mountProviderSignInRoutes } = await import("./providerSignIn.js"));
   const { db } = await import("../db.js");
   auditLogCount = () => (db.prepare("SELECT COUNT(*) AS n FROM audit_log").get() as { n: number }).n;
@@ -117,7 +120,7 @@ async function call(app: express.Express, method: string, path = PATH, apiKey: s
   try {
     const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
       method,
-      headers: apiKey ? { "x-api-key": apiKey } : {},
+      headers: apiKey ? firstAdminHeaders(apiKey) : {},
     });
     const text = await res.text();
     for (const secret of SECRETS) expect(text).not.toContain(secret);

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import { getMarker, openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 
 // The Markers HTTP API (ADR-0010, eodgooch/OpenTerminal#174), exercised over real HTTP with the real
@@ -23,6 +24,8 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-markers-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
+  // As the first Admin, through a Web Session as the web proxy sends one: API_KEY alone names no User (#72).
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
   ({ mountMarkerRoutes } = await import("./markers.js"));
   ({ mountSettingsRoutes } = await import("./settings.js"));
 });
@@ -50,7 +53,7 @@ async function call(
   method: string,
   path: string,
   body?: unknown,
-  headers: Record<string, string> = { "x-api-key": API_KEY }
+  headers: Record<string, string> = firstAdminHeaders(API_KEY)
 ) {
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));

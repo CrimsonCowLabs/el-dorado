@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 // The example plugin's own fake hosted API: it accepts only DEMO_HOSTED_TOKEN as the bearer
 // token and answers 401 to anything else, so which key the proxy sent shows in the answer.
@@ -34,6 +35,8 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-license-key-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
+  // As the first Admin, through a Web Session as the web proxy sends one: API_KEY alone names no User (#72).
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
   stub = (await startHostedApiStub()) as typeof stub;
   process.env.EXAMPLE_PLUGIN_HOSTED_BASE_URL = stub.baseUrl;
 
@@ -92,7 +95,7 @@ async function call(path: string, method = "GET", body?: unknown) {
   try {
     const res = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
       method,
-      headers: { "x-api-key": API_KEY, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { ...firstAdminHeaders(API_KEY), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();

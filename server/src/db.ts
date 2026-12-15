@@ -488,8 +488,7 @@ if (!portfoliosSql.includes(PORTFOLIOS_UNIQUE_DDL)) {
 // is rebuilt without it. Last, so each rebuild above has already run on it.
 for (const table of OWNED_TABLES) requireUserId(db, table);
 
-// A fresh database starts with one Portfolio, the first Admin's: the first User /setup makes,
-// or whoever calls the API with API_KEY alone before then.
+// A fresh database starts with one Portfolio, the first Admin's: the first User /setup makes.
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();
 if (!defaultPortfolio) {
   db.prepare("INSERT INTO portfolios (name, user_id) VALUES (?, ?)").run("Main", FIRST_ADMIN_ID);

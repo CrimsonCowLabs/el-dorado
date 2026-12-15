@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { definePluginSetting } from "../plugins/settings.js";
@@ -31,6 +32,8 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-settings-test-"));
   process.env.DATA_DIR = tmpDir;
   process.env.API_KEY = API_KEY;
+  // As the first Admin, through a Web Session as the web proxy sends one: API_KEY alone names no User (#72).
+  (await import("../auth.js")).setSessionUserLookup(firstAdminSession);
   ({ mountPluginSettingsRoutes } = await import("./pluginSettings.js"));
   ({ mountPluginRoutes } = await import("../plugins/mount.js"));
   ({ loadServerPlugins } = await import("../plugins/loader.js"));
@@ -62,7 +65,7 @@ afterEach(() => {
 // Kept before any test stubs global fetch, so calls to the app under test still go out.
 const realFetch = globalThis.fetch;
 
-async function call(path: string, method = "GET", body?: unknown, headers: Record<string, string> = { "x-api-key": API_KEY }) {
+async function call(path: string, method = "GET", body?: unknown, headers: Record<string, string> = firstAdminHeaders(API_KEY)) {
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   try {

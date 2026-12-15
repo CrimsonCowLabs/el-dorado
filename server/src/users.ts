@@ -29,9 +29,8 @@ export const FIRST_ADMIN_ID = 1;
 
 /**
  * The `user_id` column of a table of personal data (ADR-0021): required, with no default (#66).
- * Not a foreign key: a call with `API_KEY` alone acts as the first Admin, and so writes rows that
- * are theirs, before /setup has made them (and db.ts makes the "Main" Portfolio for them on a
- * fresh database).
+ * Not a foreign key: db.ts makes the first Admin's "Main" Portfolio on a fresh database, before
+ * /setup has made them.
  */
 export const USER_ID_COLUMN_DDL = "user_id INTEGER NOT NULL";
 

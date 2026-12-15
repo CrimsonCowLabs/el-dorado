@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // the Web Session the web proxy forwards), and a script calls the API with one, no API_KEY, and
 // acts as its User: a read-only one can only read, and a full one can't manage its User's sign-in.
 // Revoked, expired and disabled Users' tokens are refused, and a deleted User's go with them.
+// API_KEY alone names no User, so it reaches no one's data, only what is shared (#72).
 
 const API_KEY = "api-tokens-test-key";
 const ANN_PASSWORD = "ann's own password";
@@ -37,6 +38,7 @@ beforeAll(async () => {
   const { mountUserRoutes } = await import("./users.js");
   const { mountApiTokenRoutes } = await import("./apiTokens.js");
   const { portfolioRouter } = await import("./portfolio.js");
+  const { marketRouter } = await import("./market.js");
   const { openSettingsStore, setSettingsStore } = await import("../config.js");
   const usersData = await import("../usersData.js");
   const { openWorkspaceStore } = await import("../workspace.js");
@@ -62,6 +64,8 @@ beforeAll(async () => {
     passkeys: openPasskeys(db, { relyingParty: relyingPartyFor("http://localhost:3000") }),
   });
   app.use("/api/portfolios", auth.requireApiKey, portfolioRouter);
+  // Shared market data, keyless as index.ts mounts it, beside its one owned route (#72).
+  app.use("/api", marketRouter);
   mountUserRoutes(app, {
     store,
     startUsersData: (user) => usersData.startUsersData(db, user.id),
@@ -175,8 +179,19 @@ describe("API Tokens (#68)", () => {
     const reset = await call("POST", "/api/users/1/password", { token: annsFull.value, body: { password: "taken over!" } });
     expect(reset.status).toBe(403);
     expect((await call("GET", "/api/users", { session: ann })).status).toBe(200);
-    // Nor does API_KEY alone, which names no signed-in User.
-    expect((await call("GET", "/api/api-tokens")).status).toBe(403);
+    // Nor does API_KEY alone, which names no User at all (#72).
+    expect((await call("GET", "/api/api-tokens")).status).toBe(401);
+  });
+
+  it("refuses API_KEY alone on a User's data, naming API Tokens, and still serves it shared market data (#72)", async () => {
+    const { API_KEY_ALONE_ERROR } = await import("../auth.js");
+    for (const path of ["/api/portfolios", "/api/credit-spread-candidates", "/api/users"]) {
+      expect(await call("GET", path), path).toEqual({ status: 401, body: { error: API_KEY_ALONE_ERROR } });
+    }
+    expect(API_KEY_ALONE_ERROR).toMatch(/API Tokens/);
+    expect((await call("GET", "/api/credit-spread-candidates/latest")).status).toBe(200);
+    // The web proxy, which sends API_KEY with the signed-in User's Web Session, is unaffected.
+    expect((await call("GET", "/api/portfolios", { session: ann })).status).toBe(200);
   });
 
   it("refuses an unknown token", async () => {
@@ -184,8 +199,10 @@ describe("API Tokens (#68)", () => {
     expect(refused.status).toBe(401);
   });
 
-  it("leaves a Bearer header that isn't an API Token to API_KEY", async () => {
-    const res = await fetch(`${baseUrl}/api/portfolios`, { headers: { "X-Api-Key": API_KEY, Authorization: "Bearer some-proxy-token" } });
+  it("leaves a Bearer header that isn't an API Token to API_KEY and the Web Session", async () => {
+    const res = await fetch(`${baseUrl}/api/portfolios`, {
+      headers: { "X-Api-Key": API_KEY, "X-Session-Id": ann, Authorization: "Bearer some-proxy-token" },
+    });
     expect(res.status).toBe(200);
     const without = await fetch(`${baseUrl}/api/portfolios`, { headers: { Authorization: "Bearer some-proxy-token" } });
     expect(without.status).toBe(401);

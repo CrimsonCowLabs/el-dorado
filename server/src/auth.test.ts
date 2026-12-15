@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// requireApiKey and the current User (ADR-0021, #60): a route behind the API key acts for the
-// User of the Web Session the web proxy forwards, or, with API_KEY alone, for the first Admin,
-// which logs a deprecation warning. auth.ts resolves the API key at import time (and db.ts opens
-// DATA_DIR), so both are set before it is dynamically imported.
+// requireApiKey and the current User (ADR-0021, #60, #72): a route behind the API key acts for the
+// User of the Web Session the web proxy forwards. API_KEY alone names no User, so it is refused
+// there and points the caller to API Tokens. auth.ts resolves the API key at import time (and
+// db.ts opens DATA_DIR), so both are set before it is dynamically imported.
 
 const API_KEY = "test-api-key";
 const ORIGINAL_ENV = { ...process.env };
@@ -29,7 +29,6 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  auth.resetApiKeyAloneWarning();
   auth.setSessionUserLookup((sessionId) => (sessionId === "bea-session" ? { id: 2, role: "user" } : null));
   app = express();
   app.get("/owned", auth.requireApiKey, (req, res) => res.json(auth.currentUser(req)));
@@ -75,12 +74,14 @@ describe("requireApiKey", () => {
     expect((await call("/owned", { "x-api-key": API_KEY, "x-session-id": "bea-session" })).status).toBe(401);
   });
 
-  it("acts for the first Admin with API_KEY alone, and logs a deprecation warning once", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await call("/owned", { "x-api-key": API_KEY })).toEqual({ status: 200, body: { id: 1, role: "admin" } });
-    expect(await call("/owned", { "x-api-key": API_KEY })).toEqual({ status: 200, body: { id: 1, role: "admin" } });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toMatch(/API_KEY.*deprecated/s);
+  it("refuses API_KEY alone with 401, naming API Tokens, rather than acting for the first Admin", async () => {
+    const res = await call("/owned", { "x-api-key": API_KEY });
+    expect(res).toEqual({ status: 401, body: { error: auth.API_KEY_ALONE_ERROR } });
+    expect(auth.API_KEY_ALONE_ERROR).toMatch(/API Token/);
+  });
+
+  it("refuses API_KEY beside an empty X-Session-Id as API_KEY alone", async () => {
+    expect((await call("/owned", { "x-api-key": API_KEY, "x-session-id": "" })).status).toBe(401);
   });
 });
 

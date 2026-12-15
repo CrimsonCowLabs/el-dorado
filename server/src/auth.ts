@@ -39,8 +39,8 @@ function refuseWithoutApiKey(res: Response): void {
 }
 
 /**
- * The User a call to the API acts for (ADR-0021, #60): the Web Session's User when the web
- * proxy forwards one as X-Session-Id, else, for a call with `API_KEY` alone, the first Admin.
+ * The User a call to the API acts for (ADR-0021, #60, #68): the Web Session's User the web proxy
+ * forwards as X-Session-Id, or an API Token's User.
  */
 export type CurrentUser = Pick<User, "id" | "role">;
 
@@ -89,7 +89,7 @@ export function currentUser(req: Request): CurrentUser {
 
 /**
  * For tests that mount a router without requireApiKey: every request acts for `user`, the first
- * Admin unless another is given, as a call with `API_KEY` alone would.
+ * Admin unless another is given.
  */
 export function actAs(user: CurrentUser = { id: FIRST_ADMIN_ID, role: "admin" }) {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -98,23 +98,11 @@ export function actAs(user: CurrentUser = { id: FIRST_ADMIN_ID, role: "admin" })
   };
 }
 
-const API_KEY_ALONE_WARNING =
-  "A call to the API with API_KEY and no Web Session acted as the first Admin. This is deprecated " +
-  "(ADR-0021): a later release refuses such calls on routes that hold a User's data, and scripts " +
-  "will call those with a User's API Token instead.";
-let warnedApiKeyAlone = false;
-
-/** Logs the deprecation of `API_KEY` alone, once per process so a script can't flood the log. */
-function warnApiKeyAlone(): void {
-  if (warnedApiKeyAlone) return;
-  warnedApiKeyAlone = true;
-  console.warn(API_KEY_ALONE_WARNING);
-}
-
-/** For tests: lets the deprecation warning be logged again. */
-export function resetApiKeyAloneWarning(): void {
-  warnedApiKeyAlone = false;
-}
+/** What a call with `API_KEY` and no User is told, with 401, by every route that acts for a User
+ * (ADR-0021, #72): `API_KEY` names no one, so a script reaches a User's data with their API Token. */
+export const API_KEY_ALONE_ERROR =
+  "API_KEY alone no longer reaches a User's data. Call with one of your API Tokens instead " +
+  "(Authorization: Bearer eldo_…), made in Settings › Profile › API Tokens.";
 
 /** The API Token a script sends as `Authorization: Bearer eldo_…`, or null when it sends none. A
  * Bearer header holding anything else (say, from a proxy in front) is left alone, so a call with
@@ -135,9 +123,11 @@ export const READ_ONLY_TOKEN_ERROR = "This API Token is read-only: it can't chan
  * - An API Token (#68), sent as `Authorization: Bearer <token>` and needing no `API_KEY`, acts as its
  *   User. An unknown, revoked or expired one, or a disabled User's, is refused with 401; a
  *   read-only one may only read (GET), and is refused anything else with 403.
- * - Otherwise the call needs the API key. The web proxy's X-Session-Id names a live Web Session,
- *   whose User it is (an ended or expired one is refused with 401), and with `API_KEY` alone it
- *   acts as the first Admin and logs a deprecation warning (ADR-0021).
+ * - Otherwise the call needs the API key and the web proxy's X-Session-Id, naming a live Web
+ *   Session, whose User it is (an ended or expired one is refused with 401). `API_KEY` alone names
+ *   no User, so it is refused with 401 and told to use an API Token (ADR-0021, #72): every route
+ *   behind requireApiKey holds or acts on a User's data. Shared ones (market data, /api/status,
+ *   /api/version) aren't behind it, and still answer a call with `API_KEY` or none.
  *
  * Either way a User who must still replace a temporary password (#67) is refused with 403.
  */
@@ -163,22 +153,21 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
   }
   if (!hasApiKey(req)) return refuseWithoutApiKey(res);
   const sessionId = req.header("x-session-id");
-  if (sessionId) {
-    const user = lookupSessionUser?.(sessionId) ?? null;
-    if (!user) {
-      res.status(401).json({ error: "Not signed in." });
-      return;
-    }
-    if (user.mustChangePassword) {
-      res.status(403).json({ error: MUST_CHANGE_PASSWORD_ERROR, mustChangePassword: true });
-      return;
-    }
-    currentUsers.set(req, { id: user.id, role: user.role });
-    webSessionRequests.add(req);
-  } else {
-    warnApiKeyAlone();
-    currentUsers.set(req, { id: FIRST_ADMIN_ID, role: "admin" });
+  if (!sessionId) {
+    res.status(401).json({ error: API_KEY_ALONE_ERROR });
+    return;
   }
+  const user = lookupSessionUser?.(sessionId) ?? null;
+  if (!user) {
+    res.status(401).json({ error: "Not signed in." });
+    return;
+  }
+  if (user.mustChangePassword) {
+    res.status(403).json({ error: MUST_CHANGE_PASSWORD_ERROR, mustChangePassword: true });
+    return;
+  }
+  currentUsers.set(req, { id: user.id, role: user.role });
+  webSessionRequests.add(req);
   next();
 }
 

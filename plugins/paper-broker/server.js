@@ -16,8 +16,9 @@
 // It also registers a connection check (Plugin API 1.2.0, eodgooch/OpenTerminal#204), which always connects since
 // there is nothing to reach, and a router whose POST /api/plugins/paper-broker/connection hands
 // its JSON body, as it is, to reportConnectionStatus (Plugin API 2.2.0, #33). That lets the
-// Plugins page's reported connection be tried with no broker credentials, for instance:
-//   curl -X POST -H 'content-type: application/json' -H "x-api-key: $API_KEY" \
+// Plugins page's reported connection be tried with no broker credentials, for instance with a
+// Full API Token (API_KEY alone reaches no Plugin route, #72):
+//   curl -X POST -H 'content-type: application/json' -H "Authorization: Bearer $TOKEN" \
 //     -d '{"ok":false,"message":"Simulated lost connection."}' \
 //     http://localhost:4000/api/plugins/paper-broker/connection
 // The body isn't checked here, so a malformed one shows the core ignoring it.
