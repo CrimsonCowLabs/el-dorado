@@ -4,6 +4,8 @@ status: accepted
 
 # First-run setup stores Settings in SQLite with env vars on top, and one account-wide License Key is set in the UI
 
+> **Amended by [ADR-0018](0018-the-web-app-has-workspace-accounts-and-settings-pages-under-a-sticky-topbar.md) and [ADR-0021](0021-el-dorado-has-users-and-admins-and-each-users-data-is-their-own.md).** The Settings modal is now the Settings page. Server-wide Settings can be changed only by an Admin; each User changes their own Personal settings (their LLM Provider, Brokers and Profile).
+
 > **Partly superseded by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** The suite is no longer an entitlement covering every Plugin: a bundle covers only the Plugins that exist when it is bought. ADR-0015 also says who mints the key (our Licensing Service, not Polar) and renames `OPENTERMINAL_LICENSE_KEY` to `ELDORADO_LICENSE_KEY`. Everything else here stands.
 
 > **Renamed by [ADR-0015](0015-el-dorado-sells-one-time-plugin-licenses-through-a-self-run-rust-licensing-service.md).** This ADR predates the rebrand to El Dorado; its old product, env var, config, package and manifest names are kept as historical text.
