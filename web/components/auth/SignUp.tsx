@@ -30,24 +30,24 @@ export default function SignUp() {
   return <SignUpView page={page} onSignedUp={() => setSignedUp(true)} />;
 }
 
-/** What the sign-up page shows: the form, why there is none, or a wait while it asks. */
+/** What the sign-up page shows: the form, why there is none, or a wait while it asks, each in
+ * place in the signed-out panel, in the split-flap board look (#73, #76). */
 export function SignUpView({ page, onSignedUp }: { page: SignUpPage | undefined; onSignedUp?: () => void }) {
   if (page === undefined) {
     return (
       <AuthPanel title={TITLE}>
-        <div className="dim">…</div>
+        <p className="so-intro" role="status">
+          Checking whether you can sign up…
+        </p>
       </AuthPanel>
     );
   }
   if (page.kind === "refused") {
     return (
-      <AuthPanel title={TITLE}>
-        <div className="down" role="alert">
+      <AuthPanel title={TITLE} footer={<SignInInstead />}>
+        <p className="so-error" role="alert">
           {page.message}
-        </div>
-        <a className="dim underline self-start" href={SIGN_IN_PATH}>
-          Sign in instead
-        </a>
+        </p>
       </AuthPanel>
     );
   }
@@ -62,11 +62,16 @@ export function SignUpView({ page, onSignedUp }: { page: SignUpPage | undefined;
       submitLabel="Create account"
       signUp={page.invite === undefined ? {} : { invite: page.invite }}
       onSignedIn={onSignedUp}
-      footer={
-        <a className="dim underline" href={SIGN_IN_PATH}>
-          Sign in instead
-        </a>
-      }
+      footer={<SignInInstead />}
     />
+  );
+}
+
+/** The way back to the sign-in page, in the panel's footer. */
+function SignInInstead() {
+  return (
+    <a className="so-link" href={SIGN_IN_PATH}>
+      Sign in instead
+    </a>
   );
 }
