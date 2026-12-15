@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountBalances, type PortfolioValue } from "./accountBalances";
+import { accountBalances, parseCash, type PortfolioValue } from "./accountBalances";
 
 // The balance and Account Type subtotals on the Accounts page (ADR-0019, #55).
 const value = (id: number, positionsValue: number, cash: number): PortfolioValue => ({
@@ -16,6 +16,16 @@ const portfolios = [
   { id: 3, name: "Roth", accountType: "roth_ira" },
   { id: 4, name: "Empty HSA", accountType: "hsa" },
 ];
+
+describe("parseCash", () => {
+  it("reads dollars with or without a sign, commas and spaces, and refuses anything else", () => {
+    expect(parseCash("-1,250.50")).toBe(-1250.5);
+    expect(parseCash(" $12,000 ")).toBe(12000);
+    expect(parseCash("0")).toBe(0);
+    expect(parseCash("")).toBeNull();
+    expect(parseCash("lots")).toBeNull();
+  });
+});
 
 describe("accountBalances", () => {
   it("totals every Portfolio's Positions and cash, a Linked one's and an empty one's included", () => {

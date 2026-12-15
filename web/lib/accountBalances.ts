@@ -4,6 +4,12 @@
 
 import { groupByAccountType, type AccountTypeGroup } from "./accountTypes";
 
+/** A Cash Balance typed in ("-1,250.50", "$12,000"), or null when it isn't a number of dollars. */
+export function parseCash(text: string): number | null {
+  const n = Number(text.replace(/[$,\s]/g, ""));
+  return text.trim() !== "" && Number.isFinite(n) ? n : null;
+}
+
 /** One Portfolio's value, as GET /api/portfolios/values lists it. */
 export type PortfolioValue = {
   id: number;

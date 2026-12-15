@@ -152,10 +152,12 @@ export async function runProposeCashBalanceTool(args: Record<string, unknown>): 
   const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
   const choices = `Portfolios: ${all.map((p) => `"${p.name}" (id ${p.id})`).join(", ")}`;
   const named = typeof args.portfolio === "number" ? String(args.portfolio) : typeof args.portfolio === "string" ? args.portfolio.trim() : "";
-  const found =
-    all.find((p) => /^\d+$/.test(named) && p.id === Number(named)) ??
-    all.find((p) => p.name === named) ??
-    all.find((p) => p.name.toLowerCase() === named.toLowerCase());
+  const byId = /^\d+$/.test(named) ? all.filter((p) => p.id === Number(named)) : [];
+  const exact = all.filter((p) => p.name === named);
+  // Names are unique as stored; ignoring case could still match two, which is no explicit target.
+  const matches = byId.length ? byId : exact.length ? exact : all.filter((p) => p.name.toLowerCase() === named.toLowerCase());
+  if (matches.length > 1) return { ok: false, error: `${JSON.stringify(named)} names more than one Portfolio: give its exact name or id. ${choices}.` };
+  const [found] = matches;
   if (!found) return { ok: false, error: `no Portfolio ${JSON.stringify(args.portfolio ?? null)}. ${choices}.` };
   if (isLinkedPortfolio(found.id)) return { ok: false, error: LINKED_PORTFOLIO_CASH };
   const pendingActionId = insertPendingAction(found.id, "SET_CASH", null, { cash: parsed.data });

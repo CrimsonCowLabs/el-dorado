@@ -138,6 +138,7 @@ export function unlinkPortfolio(portfolioId: number | string): boolean {
     if (!row) return false;
     const balances = row.balances ? (JSON.parse(row.balances) as Omit<LinkedBalances, "syncedAt">) : null;
     if (balances) {
+      // cashBalance.ts's setCashBalance, written out here since that module imports this one.
       db.prepare("UPDATE portfolios SET cash_balance = ?, cash_updated_at = ? WHERE id = ?").run(
         balances.cash,
         row.synced_at ?? new Date().toISOString(),

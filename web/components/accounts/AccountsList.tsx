@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPatch, apiPost, fmt } from "../../lib/api";
 import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
-import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
+import { accountBalances, parseCash, type PortfolioValue } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
 import AccountTypeSelect from "../AccountTypeSelect";
 
@@ -12,7 +12,7 @@ import AccountTypeSelect from "../AccountTypeSelect";
 const VALUES_REFRESH_MS = 60_000;
 
 const money = (n: number) => `${n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /**
  * The Accounts page's list of the user's Portfolios (ADR-0018, ADR-0019, #54, #55): first the
@@ -94,14 +94,13 @@ export default function AccountsList() {
                     {p.link ? (
                       <span>
                         cash {p.value ? money(p.value.cash) : "—"}
-                        {p.value?.cashAsOf ? ` · synced ${when(p.value.cashAsOf)}` : " · not synced yet"}
+                        {p.value?.cashAsOf ? ` · synced ${formatWhen(p.value.cashAsOf)}` : " · not synced yet"}
                       </span>
                     ) : (
-                      <>
-                        <CashBalanceEditor key={`${p.id}-${p.cashUpdatedAt}`} portfolio={p} onSaved={refresh} />
-                        <CashProposals portfolio={p} onConfirmed={refresh} />
-                      </>
+                      <CashBalanceEditor key={`${p.id}-${p.cashUpdatedAt}`} portfolio={p} onSaved={refresh} />
                     )}
+                    {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
+                    <CashProposals portfolio={p} onConfirmed={refresh} />
                   </div>
                 </li>
               ))}
@@ -113,12 +112,6 @@ export default function AccountsList() {
       <NewPortfolioForm onCreated={refresh} />
     </div>
   );
-}
-
-/** A dollar amount typed in, or null when it isn't one. */
-function parseCash(text: string): number | null {
-  const n = Number(text.replace(/[$,\s]/g, ""));
-  return text.trim() !== "" && Number.isFinite(n) ? n : null;
 }
 
 /** Sets a manual Portfolio's Cash Balance (#55), negative allowed, and says when it was last set. */
@@ -145,10 +138,10 @@ function CashBalanceEditor({ portfolio, onSaved }: { portfolio: Portfolio; onSav
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <button className="term-btn" type="submit" disabled={cash === null || cash === portfolio.cashBalance || save.isPending}>
+      <button className="term-btn" type="submit" disabled={cash === null || save.isPending}>
         SET
       </button>
-      <span>{portfolio.cashUpdatedAt ? `set ${when(portfolio.cashUpdatedAt)}` : "never set"}</span>
+      <span>{portfolio.cashUpdatedAt ? `set ${formatWhen(portfolio.cashUpdatedAt)}` : "never set"}</span>
       {save.error && <span className="down">{(save.error as Error).message}</span>}
     </form>
   );

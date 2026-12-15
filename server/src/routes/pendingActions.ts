@@ -2,8 +2,8 @@ import { Router, type Response } from "express";
 import { db } from "../db.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
-import { refuseIfLinked } from "../linkedPortfolios.js";
-import { cashBalanceSchema, setCashBalance } from "../cashBalance.js";
+import { isLinkedPortfolio, refuseIfLinked } from "../linkedPortfolios.js";
+import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
 import { z } from "zod";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
@@ -75,11 +75,10 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   if (!pa) return res.status(404).json({ error: "pending action not found" });
   // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, eodgooch/OpenTerminal#196). Left
   // pending, like a gone target below, so the user can still reject it.
-  if (refuseIfLinked(res, req.params.id)) return;
-
   // SET_CASH (ADR-0019, #55) sets the manual Portfolio's Cash Balance to the `cash` confirmed,
-  // which the user may have changed from the one proposed. A Linked one was refused above.
+  // which the user may have changed from the one proposed. A Linked one's cash is its Broker's.
   if (pa.operation === "SET_CASH") {
+    if (isLinkedPortfolio(req.params.id)) return res.status(409).json({ error: LINKED_PORTFOLIO_CASH });
     const parsed = z.object({ cash: cashBalanceSchema }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
     const { cash } = parsed.data;
@@ -94,6 +93,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
     });
     return res.status(200).json({ cash });
   }
+  if (refuseIfLinked(res, req.params.id)) return;
 
   if (pa.operation === "DELETE") {
     const info = db.prepare("DELETE FROM transactions WHERE id = ? AND portfolio_id = ?").run(pa.transaction_id, req.params.id);

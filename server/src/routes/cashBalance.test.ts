@@ -184,6 +184,7 @@ describe("a SET_CASH Pending Action", () => {
     const pa = db.prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (?, 'SET_CASH', '{\"cash\":5}')").run(id);
     const res = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, { cash: 5 });
     expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/its cash is what its Broker reports/);
     expect((db.prepare("SELECT status FROM pending_actions WHERE id = ?").get(pa.lastInsertRowid) as { status: string }).status).toBe("pending");
   });
 
@@ -191,6 +192,13 @@ describe("a SET_CASH Pending Action", () => {
     await manual("Only");
     expect(await runProposeCashBalanceTool({ portfolio: "Nope", cash: 5 })).toMatchObject({ ok: false, error: expect.stringMatching(/"Only"/) });
     expect(await runProposeCashBalanceTool({ portfolio: "Only", cash: "lots" })).toMatchObject({ ok: false });
+  });
+
+  it("refuses a name that, case ignored, names two Portfolios, but takes either's exact name", async () => {
+    await manual("Roth");
+    await manual("ROTH");
+    expect(await runProposeCashBalanceTool({ portfolio: "roth", cash: 5 })).toMatchObject({ ok: false, error: expect.stringMatching(/more than one/) });
+    expect(await runProposeCashBalanceTool({ portfolio: "ROTH", cash: 5 })).toMatchObject({ ok: true, portfolio: "ROTH" });
   });
 });
 

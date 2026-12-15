@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
+import { parseCash } from "../../lib/accountBalances";
 
 type Portfolio = { id: number; name: string };
 
@@ -65,8 +66,8 @@ function formFromPayload(p: TxPayload): Form {
 function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
   const qc = useQueryClient();
   const [cash, setCash] = useState(() => String((JSON.parse(pa.payload) as { cash: number }).cash));
-  const amount = Number(cash);
-  const valid = cash.trim() !== "" && Number.isFinite(amount);
+  const amount = parseCash(cash);
+  const valid = amount !== null;
   function invalidateAll() {
     qc.invalidateQueries({ queryKey: ["pending-actions", pid] });
     qc.invalidateQueries({ queryKey: ["portfolios"] });
