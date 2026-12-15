@@ -162,6 +162,11 @@ describe("advancedSettings", () => {
     expect(advancedSettings(settings).map((s) => s.name)).toEqual(["BARGO_API_KEY"]);
     expect(brokersSettings(settings).map((s) => s.name)).toEqual(["TRADING_ENABLED"]);
   });
+
+  it("leaves out Sign-up mode, which Settings › Users shows (#67)", () => {
+    const settings: SettingView[] = [advanced("BARGO_API_KEY", null), advanced("SIGN_UP_MODE", "closed")];
+    expect(advancedSettings(settings).map((s) => s.name)).toEqual(["BARGO_API_KEY"]);
+  });
 });
 
 describe("brokersSettings (#64)", () => {

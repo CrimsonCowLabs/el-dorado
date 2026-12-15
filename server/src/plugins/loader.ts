@@ -70,7 +70,7 @@ import { createHostedApiClient } from "./hostedApiClient.js";
 import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
-import { recordConnectionReport } from "./connectionChecks.js";
+import { forgetUsersConnections, recordConnectionReport } from "./connectionChecks.js";
 import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 
@@ -143,6 +143,31 @@ interface Staged {
   trades: boolean;
   connectionCheck?: PluginConnectionCheck;
   setupSteps?: SetupStep[];
+  userRemoved: Array<(userId: number) => void>;
+}
+
+/** What every loaded plugin asked to be told when a User is deleted (Plugin API 2.7.0, #67). */
+const userRemovedListeners: Array<{ pluginId: string; listener: (userId: number) => void }> = [];
+
+/**
+ * Tells every loaded plugin that asked (`onUserRemoved`, Plugin API 2.7.0, #67) that a User was
+ * deleted, so it can close what it kept for them (a Broker session, its timers), and forgets every
+ * plugin's connection answer for them. A listener that throws is logged and skipped.
+ */
+export function notifyPluginsUserRemoved(userId: number, log: (line: string) => void = console.error): void {
+  forgetUsersConnections(userId);
+  for (const { pluginId, listener } of userRemovedListeners) {
+    try {
+      listener(userId);
+    } catch (err) {
+      log(`[plugins] Plugin "${pluginId}" failed while a User was removed: ${oneLine(err)}`);
+    }
+  }
+}
+
+/** Forgets every plugin's onUserRemoved listener (tests). */
+export function resetUserRemovedListeners(): void {
+  userRemovedListeners.length = 0;
 }
 
 /**
@@ -161,7 +186,7 @@ async function runEntry(
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
-  const staged: Staged = { tools: [], router: null, settings: [], trades: false };
+  const staged: Staged = { tools: [], router: null, settings: [], trades: false, userRemoved: [] };
   let loading = true;
   const logged = new Set<string>();
   const logOnce = (why: string): void => {
@@ -260,6 +285,12 @@ async function runEntry(
       if (!loading) throw new Error("registerSetupSteps must be called while the plugin loads, before its entry returns");
       if (staged.setupSteps) throw new Error("a plugin can register its setup steps only once");
       staged.setupSteps = defineSetupSteps(steps);
+    },
+    // Plugin API 2.7.0 (#67): declared while the entry runs; called once a User is deleted.
+    onUserRemoved(listener: (userId: number) => void) {
+      if (!loading) throw new Error("onUserRemoved must be called while the plugin loads, before its entry returns");
+      if (typeof listener !== "function") throw new Error("onUserRemoved needs a function (userId) => void");
+      staged.userRemoved.push(listener);
     },
   };
   try {
@@ -378,6 +409,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
         mounted = true;
       }
       plugin.trades = staged.trades;
+      for (const listener of staged.userRemoved) userRemovedListeners.push({ pluginId: plugin.id, listener });
       for (const { key } of staged.settings.filter((s) => s.perUser)) movePluginSettingToFirstAdmin(plugin.id, key);
       loaded.push(plugin);
       landed = true;

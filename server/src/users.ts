@@ -96,9 +96,14 @@ export function requireUserId(db: Database.Database, table: string): void {
   }
 }
 
-// Usernames are unique compared case-insensitively (ADR-0021). `disabled` is for an Admin
-// disabling a User, which isn't built yet: nothing sets it. `passkey_user_handle` is the WebAuthn
-// user id every one of the User's passkeys is registered under, made with the first.
+// Usernames are unique compared case-insensitively (ADR-0021). An Admin disables a User from
+// Settings › Users (#67), who then can't sign in. `must_change_password` is set by an Admin who
+// gives a User a temporary password, when adding them or resetting theirs (#67), and cleared when
+// the User sets their own. `passkey_user_handle` is the WebAuthn user id every one of the User's
+// passkeys is registered under, made with the first. It is added to a users table from before #67
+// by migrateToUsers.
+const MUST_CHANGE_PASSWORD_DDL = "must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0,1))";
+
 const USERS_TABLE_SQL = (name: string) => `
 CREATE TABLE IF NOT EXISTS ${name} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,7 +113,8 @@ CREATE TABLE IF NOT EXISTS ${name} (
   disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
   created_at TEXT NOT NULL,
   password_changed_at TEXT NOT NULL,
-  passkey_user_handle TEXT UNIQUE
+  passkey_user_handle TEXT UNIQUE,
+  ${MUST_CHANGE_PASSWORD_DDL}
 )`;
 
 const WEB_SESSIONS_TABLE_SQL = (name: string) => `
@@ -157,6 +163,7 @@ export function migrateToUsers(db: Database.Database): void {
 
   if (!hasOwnerAccount && !hasOldSessions && !hasOldPasskeys && !hasOldUserHandle) {
     db.exec(`${USERS_TABLE_SQL("users")}; ${WEB_SESSIONS_TABLE_SQL("web_sessions")}; ${PASSKEYS_TABLE_SQL("passkeys")};`);
+    addMustChangePassword(db);
     return;
   }
 
@@ -204,10 +211,17 @@ export function migrateToUsers(db: Database.Database): void {
       if (hasOldUserHandle) db.exec("DROP TABLE owner_passkey_user");
       if (hasOwnerAccount) db.exec("DROP TABLE owner_account");
 
+      addMustChangePassword(db);
+
       const broken = db.pragma("foreign_key_check") as unknown[];
       if (broken.length > 0) throw new Error(`the Users migration broke ${broken.length} foreign key(s)`);
     })();
   } finally {
     if (foreignKeys) db.pragma("foreign_keys = ON");
   }
+}
+
+/** A users table from before #67 gains `must_change_password`, off for every User. */
+function addMustChangePassword(db: Database.Database): void {
+  if (!columnsOf(db, "users").has("must_change_password")) db.exec(`ALTER TABLE users ADD COLUMN ${MUST_CHANGE_PASSWORD_DDL}`);
 }

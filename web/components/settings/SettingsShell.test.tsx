@@ -65,14 +65,14 @@ describe("SettingsShell", () => {
     const group = (name: string) => screen.getByRole("group", { name });
     const links = (name: string) => [...group(name).querySelectorAll("a")].map((a) => a.textContent);
     expect(links("Personal")).toEqual(["AI", "Profile", "Brokers"]);
-    expect(links("Server")).toEqual(["Market data", "Plugins", "Advanced"]);
+    expect(links("Server")).toEqual(["Market data", "Plugins", "Users", "Advanced"]);
   });
 
   it("never shows the Server group to a User who isn't an Admin (#64)", () => {
     renderAt("/settings/ai", false, "user");
     expect(screen.getByRole("group", { name: "Personal" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Server" })).toBeNull();
-    for (const name of ["Market data", "Plugins", "Advanced"]) expect(screen.queryByRole("link", { name })).toBeNull();
+    for (const name of ["Market data", "Plugins", "Users", "Advanced"]) expect(screen.queryByRole("link", { name })).toBeNull();
     expect(screen.getByText("section body")).toBeTruthy();
   });
 

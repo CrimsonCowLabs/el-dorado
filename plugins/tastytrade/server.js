@@ -40,6 +40,9 @@
 // server's, shared by every User: it comes from the first Admin's production credentials
 // (`getSetting(key, { server: true })`), in a session of its own. On a core before 2.6.0 there are
 // no Users, and one session serves everything, as before.
+//
+// When an Admin deletes a User (Plugin API 2.7.0, #67), their session is closed (its account
+// streamers and its Order Environment timer) and forgotten.
 import { createAccountStreamer } from "./accountStreamer.js";
 import { TASTYTRADE_LIMITS, createTastytradeBroker } from "./broker.js";
 import { createPriceBarSource } from "./candles.js";
@@ -61,6 +64,7 @@ import { BASE_URLS, createTastytradeApi } from "./tastytradeApi.js";
  *   production: import("./tastytradeApi.js").TastytradeApi;
  *   check: () => Promise<import("@crimsoncowlabs/el-dorado-plugin-api").PluginConnectionCheckResult>;
  *   broker: import("@crimsoncowlabs/el-dorado-plugin-api").Broker | null;
+ *   close: () => void;
  * }} Session
  */
 
@@ -294,7 +298,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
       // The server's session serves market data only, and has no Broker.
       if (who === "server") {
         log(environmentsLine(null, production));
-        return { production, check, broker: null };
+        return { production, check, broker: null, close: () => {} };
       }
 
       // Which hosts the plugin talks to, logged at start (or a User's first use) and again when
@@ -315,19 +319,27 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
         return environment;
       };
       orderEnvironment();
-      setInterval(orderEnvironment, ORDER_ENVIRONMENT_POLL_MS).unref?.();
+      const environmentPoll = setInterval(orderEnvironment, ORDER_ENVIRONMENT_POLL_MS);
+      environmentPoll.unref?.();
 
-      const broker = createTastytradeBroker({
-        apis,
-        streamers: {
-          production: createAccountStreamer({ environment: "production", api: production, WebSocket, log }),
-          sandbox: createAccountStreamer({ environment: "sandbox", api: sandbox, WebSocket, log }),
-        },
-        orderEnvironment,
-        log,
-      });
-      return { production, check, broker };
+      const streamers = {
+        production: createAccountStreamer({ environment: "production", api: production, WebSocket, log }),
+        sandbox: createAccountStreamer({ environment: "sandbox", api: sandbox, WebSocket, log }),
+      };
+      const broker = createTastytradeBroker({ apis, streamers, orderEnvironment, log });
+      const close = () => {
+        clearInterval(environmentPoll);
+        streamers.production.close();
+        streamers.sandbox.close();
+      };
+      return { production, check, broker, close };
     }
+
+    // A deleted User's session is closed and forgotten (Plugin API 2.7.0, #67).
+    api.onUserRemoved?.((userId) => {
+      sessions.get(userId)?.close();
+      sessions.delete(userId);
+    });
 
     // On an older core, the one session starts at once, logging its hosts as before.
     if (!perUser) sessionOf(undefined);

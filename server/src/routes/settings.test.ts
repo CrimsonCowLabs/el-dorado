@@ -118,6 +118,7 @@ describe("GET /api/settings", () => {
         "OLLAMA_VISION_MODEL",
         "ELDORADO_LICENSE_KEY",
         "TRADING_ENABLED",
+        "SIGN_UP_MODE",
       ].sort()
     );
   });
@@ -125,6 +126,12 @@ describe("GET /api/settings", () => {
   it("reports the Trading Switch as an Advanced Setting that is on by default, and takes only true or false", async () => {
     expect(byName((await call("GET")).body).TRADING_ENABLED).toMatchObject({ tier: "advanced", source: "default", value: "true" });
     expect((await call("PUT", { TRADING_ENABLED: "maybe" })).status).toBe(400);
+  });
+
+  it("reports Sign-up mode, Closed by default, and takes no other mode yet (#67)", async () => {
+    expect(byName((await call("GET")).body).SIGN_UP_MODE).toMatchObject({ tier: "advanced", source: "default", value: "closed" });
+    expect((await call("PUT", { SIGN_UP_MODE: "open" })).status).toBe(400);
+    expect((await call("PUT", { SIGN_UP_MODE: "closed" })).status).toBe(200);
   });
 
   it("reports each Advanced Setting's tier, and one set by environment as not editable", async () => {

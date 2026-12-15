@@ -10,7 +10,7 @@ import { PLUGINS_PAGE_PATH } from "./pluginsPage";
 
 export const SETTINGS_PATH = "/settings";
 
-export type SettingsSectionId = "ai" | "profile" | "brokers" | "market-data" | "plugins" | "advanced";
+export type SettingsSectionId = "ai" | "profile" | "brokers" | "market-data" | "plugins" | "users" | "advanced";
 
 export type SettingsGroupId = "personal" | "server";
 
@@ -27,6 +27,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "brokers", label: "Brokers", group: "personal" },
   { id: "market-data", label: "Market data", group: "server" },
   { id: "plugins", label: "Plugins", group: "server" },
+  // Settings › Users (ADR-0021, #67): an Admin manages the server's Users.
+  { id: "users", label: "Users", group: "server" },
   { id: "advanced", label: "Advanced", group: "server" },
 ];
 

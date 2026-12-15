@@ -47,6 +47,7 @@ describe("SETTINGS_SECTIONS", () => {
       "personal:Brokers",
       "server:Market data",
       "server:Plugins",
+      "server:Users",
       "server:Advanced",
     ]);
   });
@@ -59,7 +60,7 @@ describe("settingsNav (#64, ADR-0021)", () => {
   it("gives an Admin both groups", () => {
     expect(shown(true)).toEqual([
       ["Personal", ["AI", "Profile", "Brokers"]],
-      ["Server", ["Market data", "Plugins", "Advanced"]],
+      ["Server", ["Market data", "Plugins", "Users", "Advanced"]],
     ]);
   });
 
@@ -71,6 +72,6 @@ describe("settingsNav (#64, ADR-0021)", () => {
 
 describe("isServerSection", () => {
   it("is true for the Server group's sections alone", () => {
-    expect(SETTINGS_SECTIONS.filter((s) => isServerSection(s.id)).map((s) => s.id)).toEqual(["market-data", "plugins", "advanced"]);
+    expect(SETTINGS_SECTIONS.filter((s) => isServerSection(s.id)).map((s) => s.id)).toEqual(["market-data", "plugins", "users", "advanced"]);
   });
 });

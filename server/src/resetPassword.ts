@@ -1,9 +1,10 @@
 // Resets a User's password (#17, ADR-0016, ADR-0021) from a shell on the server, for a User
 // locked out of the web app. Running it proves access to the server, which already holds every
-// byte of the data the web sign-in protects. It ends every one of the account's Web Sessions. The
-// command itself is resetPasswordCommand.ts; see README › Signing in. It resets the first Admin,
-// the one User there is until Users can be added.
-import { credentialsProblem, normalizeUsername, type UserStore } from "./userStore.js";
+// byte of the data the web sign-in protects. It ends every one of that User's Web Sessions and
+// leaves their passkeys alone. The command itself is resetPasswordCommand.ts; see README ›
+// Signing in. `--username <name>` names the User (#67), compared case-insensitively; without it,
+// it resets the first Admin, the one User there was before Users could be added.
+import { normalizeUsername, passwordProblem, type UserStore } from "./userStore.js";
 
 export async function resetPassword({
   store,
@@ -11,22 +12,23 @@ export async function resetPassword({
   readPassword,
 }: {
   store: UserStore;
-  /** A new username, or undefined to keep the current one. */
+  /** Whose password to reset, or undefined for the first Admin. */
   username?: string;
   readPassword: (prompt: string) => Promise<string>;
 }): Promise<{ ok: boolean; message: string }> {
-  const admin = store.firstAdmin();
-  if (admin === undefined) {
+  if (!store.exists()) {
     return { ok: false, message: "There is no account yet. Open the web app to create it in the Setup Wizard." };
   }
-  const password = await readPassword("New password: ");
+  const user = username === undefined ? store.firstAdmin() : store.byUsername(normalizeUsername(username));
+  if (user === undefined) return { ok: false, message: `There is no User named ${normalizeUsername(username ?? "")}. Nothing was changed.` };
+  const password = await readPassword(`New password for ${user.username}: `);
   const confirm = await readPassword("Repeat the new password: ");
   if (password !== confirm) return { ok: false, message: "The passwords don't match. Nothing was changed." };
-  const problem = credentialsProblem(username ?? admin.username, password);
+  const problem = passwordProblem(password);
   if (problem) return { ok: false, message: `${problem} Nothing was changed.` };
-  await store.setPassword(admin.id, password, username);
+  await store.setPassword(user.id, password);
   return {
     ok: true,
-    message: `The password for ${normalizeUsername(username ?? admin.username)} was reset, and every web session was signed out.`,
+    message: `The password for ${user.username} was reset, and every web session of theirs was signed out.`,
   };
 }

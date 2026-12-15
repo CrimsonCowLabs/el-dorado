@@ -65,18 +65,19 @@ describe("UserMenu", () => {
     expect(menu()).toBeNull();
   });
 
-  it("holds no Plugins for a User who isn't an Admin (#64)", () => {
+  it("holds no Plugins or Users for a User who isn't an Admin (#64, #67)", () => {
     renderAt("/", { admin: false });
     fireEvent.click(menuButton());
     expect(itemNames()).toEqual(["Tour", "Command Palette ⌘K", "Sign out"]);
   });
 
-  it("opens on click with Plugins, Tour, Command Palette and Sign out, focusing the first", () => {
+  it("opens on click with Plugins, Users, Tour, Command Palette and Sign out, focusing the first", () => {
     renderAt("/");
     fireEvent.click(menuButton());
     expect(menuButton().getAttribute("aria-expanded")).toBe("true");
-    expect(itemNames()).toEqual(["Plugins", "Tour", "Command Palette ⌘K", "Sign out"]);
+    expect(itemNames()).toEqual(["Plugins", "Users", "Tour", "Command Palette ⌘K", "Sign out"]);
     expect(item("Plugins").getAttribute("href")).toBe("/settings/plugins");
+    expect(item("Users").getAttribute("href")).toBe("/settings/users");
     expect(document.activeElement).toBe(item("Plugins"));
   });
 
@@ -85,7 +86,7 @@ describe("UserMenu", () => {
     fireEvent.keyDown(menuButton(), { key: "ArrowDown" });
     expect(document.activeElement).toBe(item("Plugins"));
     fireEvent.keyDown(menu()!, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(item("Tour"));
+    expect(document.activeElement).toBe(item("Users"));
     fireEvent.keyDown(menu()!, { key: "End" });
     expect(document.activeElement).toBe(item("Sign out"));
     fireEvent.keyDown(menu()!, { key: "ArrowDown" });
@@ -175,7 +176,7 @@ describe("UserMenu", () => {
     renderAt("/accounts");
     await act(async () => {});
     fireEvent.click(menuButton());
-    expect(itemNames()).toEqual(["Workspace", "Accounts", "Settings", "Plugins", "Tour", "Command Palette ⌘K", "Sign out"]);
+    expect(itemNames()).toEqual(["Workspace", "Accounts", "Settings", "Plugins", "Users", "Tour", "Command Palette ⌘K", "Sign out"]);
     expect(item("Accounts").getAttribute("aria-current")).toBe("page");
     expect(item("Workspace").getAttribute("href")).toBe("/");
     expect(item("Settings").getAttribute("href")).toBe("/settings");

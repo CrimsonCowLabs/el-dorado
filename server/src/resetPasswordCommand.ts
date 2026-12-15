@@ -1,7 +1,8 @@
-// The password-reset command (#17): `npm run reset-password [-- --username <name>]` in the
-// server workspace, or in Docker `docker compose exec api npm run reset-password`. It asks for
-// the new password twice without echoing it. With stdin not a terminal (`docker compose exec -T`,
-// a pipe), it takes the first line of stdin as the new password instead. See README › Signing in.
+// The password-reset command (#17): `npm run reset-password [-- --username <name>]` in the server
+// workspace, or in Docker `docker compose exec api npm run reset-password`. It resets the named
+// User's password (#67), or the first Admin's with no name. It asks for the new password twice
+// without echoing it. With stdin not a terminal (`docker compose exec -T`, a pipe), it takes the
+// first line of stdin as the new password instead. See README › Signing in.
 import { createInterface } from "node:readline";
 import { db } from "./db.js";
 import { openUserStore } from "./userStore.js";

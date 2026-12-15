@@ -9,6 +9,8 @@ import { auditLogRouter } from "./routes/auditLog.js";
 import { aiRouter } from "./routes/ai.js";
 import { imagesRouter } from "./routes/images.js";
 import { mountSettingsRoutes } from "./routes/settings.js";
+import { mountUserRoutes } from "./routes/users.js";
+import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountAuthRoutes } from "./routes/auth.js";
@@ -55,8 +57,8 @@ setSettingsStore(openSettingsStore(db));
 // Session the web proxy forwards as X-Session-Id (or, with API_KEY alone, the first Admin).
 const userStore = openUserStore(db);
 setSessionUserLookup((sessionId) => {
-  const user = userStore.checkSession(sessionId)?.user;
-  return user ? { id: user.id, role: user.role } : null;
+  const session = userStore.checkSession(sessionId);
+  return session ? { id: session.user.id, role: session.user.role, mustChangePassword: session.mustChangePassword } : null;
 });
 
 // Market-data cache survives restarts (data/cache.db; safe to delete).
@@ -181,6 +183,15 @@ app.use("/api/audit-log", requireApiKey, auditLogRouter);
 // Settings (ADR-0010, eodgooch/OpenTerminal#171): read and update the UI-editable Settings, behind X-Api-Key.
 // Secrets are write-only; see routes/settings.ts.
 mountSettingsRoutes(app);
+// Settings › Users (ADR-0021, #67): an Admin adds, disables, deletes, promotes and demotes Users,
+// and resets their passwords. A new User starts with a "Main" Portfolio; a deleted one's data goes
+// with them (usersData.ts).
+mountUserRoutes(app, {
+  store: userStore,
+  startUsersData: (user) => startUsersData(db, user.id),
+  deleteUsersRows: (userId) => deleteUsersRows(db, userId),
+  afterUserDeleted,
+});
 // Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);

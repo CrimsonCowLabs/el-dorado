@@ -1,22 +1,25 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { pageGate } from "@/lib/pageGate";
-import { usersExist, isSignedIn, SESSION_COOKIE } from "@/lib/webSession";
+import { currentSession, usersExist, SESSION_COOKIE } from "@/lib/webSession";
 
 // The page gate (#17, ADR-0016): every page needs a live Web Session. Before the first User
 // exists only the Setup Wizard's /setup is served; while signed out only /sign-in. It fails
-// closed: when the API server can't answer, no page is served.
+// closed: when the API server can't answer, no page is served. A User signed in with a temporary
+// password (#67) is served only the page where they choose their own.
 //
 // Not matched, so not gated here: /api (the proxy gates itself, answering 401 rather than
 // redirecting), /auth (sign-in, account creation and sign-out themselves) and Next's static
 // assets under /_next.
 export async function middleware(request: NextRequest) {
   try {
-    const signedIn = await isSignedIn(request.cookies.get(SESSION_COOKIE)?.value);
+    const session = await currentSession(request.cookies.get(SESSION_COOKIE)?.value);
+    const signedIn = session !== null;
     const gate = pageGate({
       pathname: request.nextUrl.pathname,
       // A live session means the account exists; only ask when signed out.
       usersExist: signedIn || (await usersExist()),
       signedIn,
+      mustChangePassword: session?.mustChangePassword ?? false,
     });
     return gate ? NextResponse.redirect(new URL(gate.redirect, request.url)) : NextResponse.next();
   } catch {

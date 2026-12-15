@@ -8,7 +8,7 @@ import { pluginSettingName, setPluginEnabled, memorySettingsStore, setSettingsSt
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { actAsUser } from "./actingUser.js";
-import { loadServerPlugins } from "./loader.js";
+import { loadServerPlugins, notifyPluginsUserRemoved, resetUserRemovedListeners } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
@@ -120,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.6.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.7.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -1154,5 +1154,55 @@ describe("setup steps (Plugin API 2.4.0, #42)", () => {
     let given: Parameters<ServerPluginEntry>[0] | undefined;
     await loadOne((api) => void (given = api));
     expect(() => given!.registerSetupSteps([{ text: "Late." }])).toThrow(/while the plugin loads/);
+  });
+});
+
+// Plugin API 2.7.0 (#67): a plugin asks to be told when an Admin deletes a User, so it can close
+// what it kept for them; the core also forgets every plugin's connection answer for them.
+describe("onUserRemoved", () => {
+  afterEach(() => {
+    resetUserRemovedListeners();
+    resetPluginConnections();
+  });
+
+  it("tells each plugin that asked, skipping one that throws, and forgets the User's connection answers", async () => {
+    const told: string[] = [];
+    const { load, log } = setup({
+      a: { pkg: manifest("a"), entry: async () => ({ default: ((api) => api.onUserRemoved((id) => told.push(`a:${id}`))) as ServerPluginEntry }) },
+      b: {
+        pkg: manifest("b"),
+        entry: async () => ({
+          default: ((api) =>
+            api.onUserRemoved(() => {
+              throw new Error("boom");
+            })) as ServerPluginEntry,
+        }),
+      },
+      c: { pkg: manifest("c"), entry: async () => ({ default: ((api) => api.onUserRemoved((id) => told.push(`c:${id}`))) as ServerPluginEntry }) },
+    });
+    await load(["a", "b", "c"]);
+    await runConnectionCheck("a", async () => ({ ok: true }), { userId: 2 });
+    await runConnectionCheck("a", async () => ({ ok: true }), { userId: 3 });
+
+    const logged: string[] = [];
+    notifyPluginsUserRemoved(2, (line) => logged.push(line));
+
+    expect(told).toEqual(["a:2", "c:2"]);
+    expect(logged).toEqual(['[plugins] Plugin "b" failed while a User was removed: boom']);
+    expect(pluginConnectionStatus("a", 2)).toEqual({ state: "not-checked" });
+    expect(pluginConnectionStatus("a", 3).state).toBe("ok");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("must be called while the plugin loads", async () => {
+    let later: (() => void) | undefined;
+    const { load } = setup({
+      late: {
+        pkg: manifest("late"),
+        entry: async () => ({ default: ((api) => void (later = () => api.onUserRemoved(() => {}))) as ServerPluginEntry }),
+      },
+    });
+    await load(["late"]);
+    expect(later).toThrow(/while the plugin loads/);
   });
 });

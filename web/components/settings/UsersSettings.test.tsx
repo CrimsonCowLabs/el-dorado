@@ -1,0 +1,128 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import UsersSettings from "./UsersSettings";
+import type { UserAccount } from "../../lib/users";
+
+// Settings › Users (ADR-0021, #67): an Admin sees every User and adds, promotes, disables, resets
+// and deletes them through /api/users. The API server is faked here: it answers as the real one
+// does, including its refusals, whose messages the page shows.
+
+const ann: UserAccount = { id: 1, username: "Ann", role: "admin", disabled: false, mustChangePassword: false, createdAt: "2026-12-01T00:00:00Z" };
+const bea: UserAccount = { id: 2, username: "Bea", role: "user", disabled: false, mustChangePassword: true, createdAt: "2026-12-02T00:00:00Z" };
+
+let users: UserAccount[];
+let calls: Array<{ method: string; url: string; body?: unknown }>;
+
+const json = (status: number, body: unknown) =>
+  new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+beforeEach(() => {
+  users = [ann, bea];
+  calls = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, url, body });
+      if (url === "/auth/session") return json(200, { signedIn: true, username: "ann", role: "admin" });
+      if (url === "/api/users" && method === "GET") return json(200, { users, signUpMode: "closed" });
+      if (url === "/api/users" && method === "POST") {
+        const added = { ...bea, id: 3, username: body.username, role: body.role };
+        users = [...users, added];
+        return json(201, { user: added });
+      }
+      if (url === "/api/users/1" && method === "PATCH") return json(409, { error: "The last Admin can't be demoted, disabled or deleted." });
+      if (url === "/api/users/2" && method === "PATCH") {
+        users = users.map((u) => (u.id === 2 ? { ...u, ...body } : u));
+        return json(200, { user: users[1] });
+      }
+      if (url === "/api/users/2/password") return new Response(null, { status: 204 });
+      if (url.startsWith("/api/users/2?confirm=")) {
+        users = users.filter((u) => u.id !== 2);
+        return new Response(null, { status: 204 });
+      }
+      return json(404, { error: "no" });
+    })
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <UsersSettings />
+    </QueryClientProvider>
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const row = async (name: string) => within(await screen.findByRole("listitem", { name }));
+
+describe("UsersSettings", () => {
+  it("lists every User with their role and status, marks the signed-in one, and says Sign-up is Closed", async () => {
+    const annRow = await row("Ann");
+    expect(annRow.getByText("(you)")).toBeTruthy();
+    expect(annRow.getByText(/Admin/, { selector: ".dim" })).toBeTruthy();
+    // An Admin can't disable or delete themselves.
+    expect(annRow.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(annRow.queryByRole("button", { name: "Delete" })).toBeNull();
+    const beaRow = await row("Bea");
+    expect(beaRow.getByText("· User · Temporary password")).toBeTruthy();
+    expect(screen.getByText(/^Closed:/)).toBeTruthy();
+  });
+
+  it("adds a User with a temporary password, as an Admin when ticked", async () => {
+    await row("Ann");
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: " Cy " } });
+    fireEvent.change(screen.getByLabelText("Temporary password"), { target: { value: "short" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add User" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/at least 8/);
+
+    fireEvent.change(screen.getByLabelText("Temporary password"), { target: { value: "a temporary one" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Add User" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Added Cy/);
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ username: "Cy", password: "a temporary one", role: "admin" });
+    await row("Cy");
+  });
+
+  it("shows the API server's refusal, such as demoting the last Admin", async () => {
+    fireEvent.click((await row("Ann")).getByRole("button", { name: "Remove Admin" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/last Admin/);
+  });
+
+  it("promotes and disables a User", async () => {
+    fireEvent.click((await row("Bea")).getByRole("button", { name: "Make Admin" }));
+    await waitFor(async () => expect((await row("Bea")).getByRole("button", { name: "Remove Admin" })).toBeTruthy());
+    fireEvent.click((await row("Bea")).getByRole("button", { name: "Disable" }));
+    await waitFor(async () => expect((await row("Bea")).getByRole("button", { name: "Enable" })).toBeTruthy());
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ role: "admin" }, { disabled: true }]);
+  });
+
+  it("resets a User's password to a temporary one", async () => {
+    const beaRow = await row("Bea");
+    fireEvent.click(beaRow.getByRole("button", { name: "Reset password" }));
+    fireEvent.change(beaRow.getByLabelText(/New temporary password for Bea/), { target: { value: "another temporary" } });
+    fireEvent.click(beaRow.getByRole("button", { name: "Set temporary password" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/new temporary password/);
+    expect(calls.find((c) => c.url === "/api/users/2/password")?.body).toEqual({ password: "another temporary" });
+  });
+
+  it("deletes a User only once their username is typed", async () => {
+    const beaRow = await row("Bea");
+    fireEvent.click(beaRow.getByRole("button", { name: "Delete" }));
+    const confirm = beaRow.getByRole("button", { name: "Delete Bea" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(beaRow.getByLabelText(/Type Bea to delete them/), { target: { value: "bea" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(beaRow.getByLabelText(/Type Bea to delete them/), { target: { value: "Bea" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect((await screen.findByRole("status")).textContent).toMatch(/Bea and all their data were deleted/);
+    expect(calls.some((c) => c.method === "DELETE" && c.url === "/api/users/2?confirm=Bea")).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("listitem", { name: "Bea" })).toBeNull());
+  });
+});

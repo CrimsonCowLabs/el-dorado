@@ -85,6 +85,11 @@
 // server's) and has no `actingUserId`, so a plugin feature-detects it with
 // `api.actingUserId?.()`.
 //
+// Plugin API 2.7.0 adds `onUserRemoved` (ADR-0021, #67): an Admin can now delete a User, and a
+// plugin that keeps something for each User (a Broker session, its timers and sockets) is told
+// their id, so it can close and forget it. Additive: an older core has no such method, so a
+// plugin feature-detects it with `api.onUserRemoved?.(listener)`.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -95,7 +100,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.6.0";
+export declare const PLUGIN_API_VERSION: "2.7.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -999,6 +1004,13 @@ export interface ServerPluginApi {
    * `api.registerSetupSteps?.(steps)` to still load there.
    */
   registerSetupSteps(steps: readonly PluginSetupStep[]): void;
+  /**
+   * Asks to be told when an Admin deletes a User (Plugin API 2.7.0, ADR-0021, #67), with their id,
+   * once their data and per-user Settings are gone: close and forget whatever the plugin keeps for
+   * them (a session, its timers and sockets). Call it while the entry runs. A core older than 2.7.0
+   * has no such method: call it as `api.onUserRemoved?.(listener)`.
+   */
+  onUserRemoved(listener: (userId: number) => void): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

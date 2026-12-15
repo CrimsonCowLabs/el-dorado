@@ -43,8 +43,12 @@ function refuseWithoutApiKey(res: Response): void {
  */
 export type CurrentUser = Pick<User, "id" | "role">;
 
-/** Looks up a Web Session's User: the UserStore's checkSession, set by index.ts. */
-export type SessionUserLookup = (sessionId: string) => CurrentUser | null;
+/** Looks up a Web Session's User: the UserStore's checkSession, set by index.ts. `mustChangePassword`
+ * says they signed in with a temporary password an Admin gave them (#67). */
+export type SessionUserLookup = (sessionId: string) => (CurrentUser & { mustChangePassword?: boolean }) | null;
+
+/** What a User who must still choose their own password (#67) is told, with 403, by every route. */
+export const MUST_CHANGE_PASSWORD_ERROR = "Choose your own password first: you signed in with a temporary one.";
 
 let lookupSessionUser: SessionUserLookup | null = null;
 
@@ -95,7 +99,8 @@ export function resetApiKeyAloneWarning(): void {
 /**
  * Guards every route that isn't public: the call needs the API key, and then acts for a User
  * (currentUser): the web proxy's X-Session-Id names a live Web Session, whose User it is (an
- * ended or expired one is refused with 401), and with `API_KEY` alone it acts as the first
+ * ended or expired one is refused with 401, and one whose User must still replace a temporary
+ * password with 403, #67), and with `API_KEY` alone it acts as the first
  * Admin and logs a deprecation warning (ADR-0021).
  */
 export function requireApiKey(req: Request, res: Response, next: NextFunction): void {
@@ -107,7 +112,11 @@ export function requireApiKey(req: Request, res: Response, next: NextFunction): 
       res.status(401).json({ error: "Not signed in." });
       return;
     }
-    currentUsers.set(req, user);
+    if (user.mustChangePassword) {
+      res.status(403).json({ error: MUST_CHANGE_PASSWORD_ERROR, mustChangePassword: true });
+      return;
+    }
+    currentUsers.set(req, { id: user.id, role: user.role });
   } else {
     warnApiKeyAlone();
     currentUsers.set(req, { id: FIRST_ADMIN_ID, role: "admin" });

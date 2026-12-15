@@ -6,13 +6,13 @@
 //
 //   GET    /api/auth                   -> { exists }
 //   POST   /api/auth                   { username, password } -> 201 { session } | 409 | 400
-//   POST   /api/auth/sessions          { username, password } -> 201 { session } | 401 | 429
-//   GET    /api/auth/sessions/current  (X-Session-Id) -> { expiresAt, username, role } | 401
+//   POST   /api/auth/sessions          { username, password } -> 201 { session } | 401 | 403 | 429
+//   GET    /api/auth/sessions/current  (X-Session-Id) -> { expiresAt, username, role, mustChangePassword } | 401
 //   DELETE /api/auth/sessions/current  (X-Session-Id) -> 204
 //
 // Passkeys (#18), whose `options` are WebAuthn's, for @simplewebauthn/browser:
 //   POST   /api/auth/sessions/passkey/options          -> options | 409 (no passkeys here)
-//   POST   /api/auth/sessions/passkey   { response }   -> 201 { session } | 401
+//   POST   /api/auth/sessions/passkey   { response }   -> 201 { session } | 401 | 403
 //   GET    /api/auth/passkeys                          -> { available, origin, reason?, registered }
 //   POST   /api/auth/passkeys/options   (X-Session-Id) -> options | 401 | 409
 //   POST   /api/auth/passkeys           (X-Session-Id) { response } -> 201 | 400 | 401
@@ -27,6 +27,11 @@
 // Each also answers 401 without a live session.
 //
 // `session` is { id, expiresAt }. Nothing here ever returns the password or its hash.
+//
+// A User an Admin disabled (#67) is refused a sign-in with 403, once the password or passkey is
+// right. One an Admin gave a temporary password signs in with it, and is then refused everywhere
+// else (requireApiKey) until they choose their own with POST /password, giving the temporary one
+// as the current password.
 //
 // A sign-in opens a session of the User it signed in as (ADR-0021, #60), and the Settings paths
 // manage the session's own User's passkeys, password and sessions. POST / makes the first User,
@@ -47,6 +52,8 @@ import type { SignInThrottle } from "../signInThrottle.js";
 
 /** One message for a wrong username and a wrong password, so neither is confirmed. */
 const WRONG_CREDENTIALS = "Wrong username or password.";
+/** Told only to someone who proved they are the User, with their password or a passkey. */
+const DISABLED = "This account has been disabled. Ask an Admin to enable it.";
 
 export interface AuthDeps {
   store: UserStore;
@@ -97,6 +104,7 @@ function authRouter({ store, throttle, passkeys }: AuthDeps) {
       const user = typeof username === "string" && typeof password === "string" ? await store.verify(username, password) : null;
       if (!user) return res.status(401).json({ error: WRONG_CREDENTIALS });
       throttle.recordSuccess();
+      if (store.isDisabled(user.id)) return res.status(403).json({ error: DISABLED });
       res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
       next(err);
@@ -121,6 +129,7 @@ function authRouter({ store, throttle, passkeys }: AuthDeps) {
       if (userId === null) {
         return res.status(401).json({ error: "That passkey wasn't accepted. Try again, or use your password." });
       }
+      if (store.isDisabled(userId)) return res.status(403).json({ error: DISABLED });
       res.status(201).json({ session: store.createSession(userId) });
     } catch (err) {
       next(err);
@@ -226,8 +235,14 @@ function authRouter({ store, throttle, passkeys }: AuthDeps) {
   router.get("/sessions/current", (req, res) => {
     const session = store.checkSession(req.header("x-session-id") ?? "");
     if (!session) return res.status(401).json({ error: "Not signed in." });
-    // The username is for the TopBar's user menu (#52), and the role for what an Admin alone sees.
-    res.json({ expiresAt: session.expiresAt, username: session.user.username, role: session.user.role });
+    // The username is for the TopBar's user menu (#52), the role for what an Admin alone sees, and
+    // mustChangePassword for the page gate, which sends such a User to choose their password (#67).
+    res.json({
+      expiresAt: session.expiresAt,
+      username: session.user.username,
+      role: session.user.role,
+      mustChangePassword: session.mustChangePassword,
+    });
   });
 
   router.delete("/sessions/current", (req, res) => {

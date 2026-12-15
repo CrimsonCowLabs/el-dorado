@@ -194,7 +194,8 @@ CREATE TABLE IF NOT EXISTS memory_entries (
 -- event, or a Memory Entry write -- plus call metadata and failures. No row
 -- here is ever updated or deleted, including by the user (eodgooch/OpenTerminal#23); the two
 -- triggers below enforce that at the DB layer, not just by omitting UPDATE/
--- DELETE routes. The detail column is a JSON blob whose shape varies per
+-- DELETE routes. The one exception: an Admin deleting a User deletes their
+-- entries with them (#67, usersData.ts). The detail column is a JSON blob whose shape varies per
 -- event_type, documented at each write site (see server/src/audit.ts).
 CREATE TABLE IF NOT EXISTS audit_log (${AUDIT_LOG_COLUMNS_DDL});
 ${AUDIT_LOG_TRIGGERS_DDL}
@@ -309,8 +310,8 @@ ${DAILY_VALUATION_TABLES_SQL}
 // trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
 // which adds its own. Every owned table has it in its DDL above, so a fresh DB has it; an older
 // DB's gain it here, before every rebuild below, each of which carries it across. A rebuild added
-// later must carry user_id across too.
-const OWNED_TABLES = [
+// later must carry user_id across too. Deleting a User deletes their rows from each (usersData.ts).
+export const OWNED_TABLES = [
   "portfolios",
   "transactions",
   "pending_actions",

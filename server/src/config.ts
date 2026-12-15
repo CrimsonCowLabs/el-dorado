@@ -56,6 +56,9 @@ export const SETTINGS = {
   // and "false" blocks every order on their Portfolios, from every source. Read on every order
   // through tradingEnabled() in orders.ts. The env var, when set, is every User's.
   TRADING_ENABLED: { tier: "advanced", default: "true", perUser: true },
+  // Sign-up mode (ADR-0021, #67): who can get an account. Only "closed" so far, where an Admin adds
+  // every User from Settings › Users; Invite and Open come later. Read through signUpMode().
+  SIGN_UP_MODE: { tier: "advanced", default: "closed" },
 } as const satisfies Record<string, SettingDefinition>;
 
 export type SettingName = keyof typeof SETTINGS;
@@ -211,6 +214,16 @@ export type SettingValue<N extends SettingName> = (typeof SETTINGS)[N] extends {
 /** The resolved value of one Setting, or undefined when it has none. */
 export function getSetting<N extends SettingName>(name: N, userId?: number): SettingValue<N> {
   return resolveSetting(name, userId).value as SettingValue<N>;
+}
+
+/** The Sign-up modes this server offers (ADR-0021): only Closed so far (#67). */
+export const SIGN_UP_MODES = ["closed"] as const;
+export type SignUpMode = (typeof SIGN_UP_MODES)[number];
+
+/** Who can get an account (ADR-0021). A value this server doesn't offer, as from env, is Closed. */
+export function signUpMode(): SignUpMode {
+  const value = getSetting("SIGN_UP_MODE");
+  return (SIGN_UP_MODES as readonly string[]).includes(value) ? (value as SignUpMode) : "closed";
 }
 
 /** Every UI-editable Setting, resolved as `userId` has it, with whether it is a secret and its tier. */

@@ -225,6 +225,7 @@ describe("the Users migration (#60)", () => {
     expect(store.checkSession(SESSION_ID)).toEqual({
       expiresAt: "2999-01-01T00:00:00.000Z",
       user: { id: 1, username: "aaron", role: "admin" },
+      mustChangePassword: false,
     });
   });
 

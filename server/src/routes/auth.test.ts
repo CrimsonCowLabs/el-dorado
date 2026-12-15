@@ -144,7 +144,12 @@ describe("signing in", () => {
     const res = await signIn("aaron", "correct horse battery");
     expect(res.status).toBe(201);
     expect(res.body.session).toEqual({ id: expect.any(String), expiresAt: expect.any(String) });
-    expect((await checkSession(res.body.session.id)).body).toEqual({ expiresAt: res.body.session.expiresAt, username: "aaron", role: "admin" });
+    expect((await checkSession(res.body.session.id)).body).toEqual({
+      expiresAt: res.body.session.expiresAt,
+      username: "aaron",
+      role: "admin",
+      mustChangePassword: false,
+    });
   });
 
   it("refuses a wrong password and a wrong username with the same message", async () => {
@@ -182,7 +187,7 @@ describe("Web Sessions", () => {
     const { session } = (await createAccount()).body;
     const res = await checkSession(session.id);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ expiresAt: session.expiresAt, username: "aaron", role: "admin" });
+    expect(res.body).toEqual({ expiresAt: session.expiresAt, username: "aaron", role: "admin", mustChangePassword: false });
   });
 
   it("signing out ends the session, so its id no longer works", async () => {

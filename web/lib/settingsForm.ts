@@ -165,15 +165,18 @@ export const ADVANCED_FIELDS = [
  * but is personal (ADR-0021), so it isn't in Settings › Advanced, which holds the server's. */
 export const BROKERS_FIELDS = ["TRADING_ENABLED"];
 
+/** Settings › Users' (#67): Sign-up mode, which that page shows rather than Settings › Advanced. */
+export const USERS_FIELDS = ["SIGN_UP_MODE"];
+
 /** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go
- * last), less Settings › Brokers' own. */
+ * last), less Settings › Brokers' and Settings › Users' own. */
 export function advancedSettings(settings: SettingView[]): SettingView[] {
   const rank = (name: string) => {
     const i = ADVANCED_FIELDS.indexOf(name);
     return i === -1 ? ADVANCED_FIELDS.length : i;
   };
   return settings
-    .filter((s) => s.tier === "advanced" && !BROKERS_FIELDS.includes(s.name))
+    .filter((s) => s.tier === "advanced" && !BROKERS_FIELDS.includes(s.name) && !USERS_FIELDS.includes(s.name))
     .sort((a, b) => rank(a.name) - rank(b.name));
 }
 

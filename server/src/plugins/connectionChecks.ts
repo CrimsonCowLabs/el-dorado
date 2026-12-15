@@ -43,6 +43,14 @@ export function resetPluginConnections(): void {
   reportsMade.clear();
 }
 
+/** Forgets every plugin's answer for a User who was deleted (#67). */
+export function forgetUsersConnections(userId: number): void {
+  const suffix = ` ${userId}`;
+  for (const map of [lastAnswers, reportsMade]) {
+    for (const key of [...map.keys()]) if (key.endsWith(suffix)) map.delete(key);
+  }
+}
+
 /** A check's answer or a report as the Plugins page shows it, or null when it is malformed:
  * `ok` not a boolean, a message that isn't a string, or `failed` with no message. */
 function toConnectionStatus(answer: unknown, checkedAt: string): PluginConnectionStatus | null {

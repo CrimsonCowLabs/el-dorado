@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as Rea
 import { APP_PAGES, appPageOf, isHere, WORKSPACE_PATH } from "../lib/appPages";
 import { nextMenuIndex } from "../lib/menuKeys";
 import { pluginsPageHref } from "../lib/pluginsPage";
+import { settingsHref } from "../lib/settingsPage";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
 
@@ -31,7 +32,7 @@ const ITEM =
 
 /**
  * The TopBar's user menu (#52, ADR-0018): a dropdown under the signed-in username holding
- * Plugins (for an Admin, #64), Tour, Command Palette (⌘K) and Sign out, which replaced the ⏻ button. Below about
+ * Plugins and Users (for an Admin, #64, #67), Tour, Command Palette (⌘K) and Sign out, which replaced the ⏻ button. Below about
  * 720px wide it also holds the page tabs. It opens on click, or with the arrow keys from its
  * button, which moves focus to the first (or last) item; the arrows, Home and End move between
  * items, and Esc, Tab or a click outside close it.
@@ -42,7 +43,7 @@ export default function UserMenu({
   newTourSteps = false,
 }: {
   username?: string;
-  /** Whether the User is an Admin, who alone sees Plugins (ADR-0021, #64). */
+  /** Whether the User is an Admin, who alone sees Plugins and Users (ADR-0021, #64, #67). */
   admin?: boolean;
   newTourSteps?: boolean;
 }) {
@@ -186,6 +187,17 @@ export default function UserMenu({
               onClick={onLinkClick(pluginsPageHref())}
             >
               Plugins
+            </Link>
+          )}
+          {admin && (
+            <Link
+              href={settingsHref("users")}
+              role="menuitem"
+              tabIndex={-1}
+              className={ITEM}
+              onClick={onLinkClick(settingsHref("users"))}
+            >
+              Users
             </Link>
           )}
           <button type="button" role="menuitem" tabIndex={-1} className={`${ITEM} relative`} onClick={takeTour}>

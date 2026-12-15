@@ -34,6 +34,19 @@ describe("pageGate", () => {
     expect(pageGate({ pathname: "/settings/plugins", usersExist: true, signedIn: true })).toBeNull();
     expect(pageGate({ pathname: "/sign-in", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
     expect(pageGate({ pathname: "/setup", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
+    expect(pageGate({ pathname: "/change-password", usersExist: true, signedIn: true })).toEqual({ redirect: "/" });
+  });
+
+  it("serves a User signed in with a temporary password only the page where they choose their own (#67)", () => {
+    const gate = (pathname: string) => pageGate({ pathname, usersExist: true, signedIn: true, mustChangePassword: true });
+    expect(gate("/change-password")).toBeNull();
+    for (const pathname of ["/", "/accounts", "/settings", "/settings/users", "/sign-in", "/setup"]) {
+      expect(gate(pathname)).toEqual({ redirect: "/change-password" });
+    }
+    // Signed out, the page is the sign-in page's like any other.
+    expect(pageGate({ pathname: "/change-password", usersExist: true, signedIn: false })).toEqual({
+      redirect: "/sign-in?next=%2Fchange-password",
+    });
   });
 });
 

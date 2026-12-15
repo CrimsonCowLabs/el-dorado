@@ -626,6 +626,30 @@ describe("each User's own tastytrade (Plugin API 2.6.0, #65)", () => {
     expect(registered.settings.every((s) => s.perUser === true)).toBe(true);
   });
 
+  it("closes and forgets a User's session when they are deleted (Plugin API 2.7.0, #67)", async () => {
+    const fetch = brokerage();
+    const { api, registered, as } = usersApi();
+    /** @type {((userId: number) => void) | undefined} */
+    let userRemoved;
+    api.onUserRemoved = (listener) => (userRemoved = listener);
+    createTastytradePlugin({ fetch, WebSocket: fakeWebSocketClass().WebSocket, log: () => {} })(api);
+    as(2);
+    await registered.broker.accounts();
+    const timers = vi.getTimerCount();
+
+    as(undefined);
+    userRemoved?.(2);
+    userRemoved?.(3); // A User with no session: nothing to close.
+    // Bea's Order Environment timer is gone with her session.
+    expect(vi.getTimerCount()).toBe(timers - 1);
+
+    // The closed session isn't reused: a call for that id again starts a fresh one.
+    as(2);
+    await registered.broker.accounts();
+    const minted = fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).map((c) => c.body.client_secret);
+    expect(minted).toEqual(["bea-secret", "bea-secret"]);
+  });
+
   it("lists each User only the accounts their own credentials reach", async () => {
     const fetch = brokerage();
     const { api, registered, as } = usersApi();

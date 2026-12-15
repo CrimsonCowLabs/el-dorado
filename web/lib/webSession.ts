@@ -41,12 +41,13 @@ export async function isSignedIn(sessionId: string | undefined): Promise<boolean
   return (await currentSession(sessionId)) !== null;
 }
 
-/** The live Web Session's username (for the TopBar's user menu, #52) and its User's role (for
- * what only an Admin sees, #64), or null when the session id isn't a live one. A role the API
- * doesn't give as "admin" is "user". Throws when the API server can't answer. */
+/** The live Web Session's username (for the TopBar's user menu, #52), its User's role (for
+ * what only an Admin sees, #64) and whether they must still replace a temporary password (#67),
+ * or null when the session id isn't a live one. A role the API doesn't give as "admin" is "user".
+ * Throws when the API server can't answer. */
 export async function currentSession(
   sessionId: string | undefined
-): Promise<{ username: string; role: UserRole } | null> {
+): Promise<{ username: string; role: UserRole; mustChangePassword: boolean } | null> {
   if (!sessionId) return null;
   const res = await fetch(authApiUrl("/sessions/current"), {
     headers: headers({ [SESSION_HEADER]: sessionId }),
@@ -54,10 +55,11 @@ export async function currentSession(
   });
   if (res.status === 401) return null;
   if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
-  const body = (await res.json().catch(() => ({}))) as { username?: unknown; role?: unknown };
+  const body = (await res.json().catch(() => ({}))) as { username?: unknown; role?: unknown; mustChangePassword?: unknown };
   return {
     username: typeof body.username === "string" ? body.username : "",
     role: body.role === "admin" ? "admin" : "user",
+    mustChangePassword: body.mustChangePassword === true,
   };
 }
 

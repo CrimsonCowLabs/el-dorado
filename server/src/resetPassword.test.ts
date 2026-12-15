@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openUserStore, type UserStore } from "./userStore.js";
 import { resetPassword } from "./resetPassword.js";
 
-// The recovery command (#17): run on the server when the owner is locked out of the web app.
+// The recovery command (#17): run on the server when a User is locked out of the web app.
 
 let sqlite: Database.Database;
 let store: UserStore;
@@ -32,10 +32,28 @@ describe("resetPassword", () => {
     expect(store.checkSession(session.id)).toBeNull();
   });
 
-  it("can change the username too", async () => {
-    await store.create("aaron", "forgotten password");
-    await resetPassword({ store, username: "gooch", readPassword: answers("a new password", "a new password") });
-    expect(await store.verify("gooch", "a new password")).toMatchObject({ username: "gooch" });
+  it("resets the User --username names (#67), case-insensitively, ending only their sessions", async () => {
+    await store.create("aaron", "the admin's password");
+    const bea = await store.add("Bea", "temporary password", "user");
+    const beas = store.createSession(bea.id);
+    const aarons = store.createSession(1);
+
+    const result = await resetPassword({ store, username: " bea ", readPassword: answers("a new password", "a new password") });
+
+    expect(result).toEqual({ ok: true, message: expect.stringContaining("Bea") });
+    expect(await store.verify("bea", "a new password")).toEqual(bea);
+    expect(await store.verify("aaron", "the admin's password")).toMatchObject({ id: 1 });
+    expect(store.checkSession(beas.id)).toBeNull();
+    expect(store.checkSession(aarons.id)).not.toBeNull();
+    // The password is the one typed on the server, not a temporary one.
+    expect(store.list()[1].mustChangePassword).toBe(false);
+  });
+
+  it("changes nothing for a username no User has", async () => {
+    await store.create("aaron", "the admin's password");
+    const result = await resetPassword({ store, username: "nobody", readPassword: answers("a new password", "a new password") });
+    expect(result).toEqual({ ok: false, message: expect.stringContaining("no User named nobody") });
+    expect(await store.verify("aaron", "the admin's password")).toMatchObject({ id: 1 });
   });
 
   it("changes nothing when the two passwords differ or are too short", async () => {

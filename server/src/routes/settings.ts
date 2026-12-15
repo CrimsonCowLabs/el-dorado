@@ -33,6 +33,7 @@ import {
   listSettings,
   resolveSetting,
   SETTINGS,
+  SIGN_UP_MODES,
   setStoredSetting,
   type SettingDefinition,
   type SettingName,
@@ -76,6 +77,7 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
   LLM_PROVIDER: oneOf("LLM_PROVIDER", LLM_PROVIDER_CHOICES),
   FALLBACK_LLM_PROVIDER: oneOf("FALLBACK_LLM_PROVIDER", FALLBACK_LLM_PROVIDER_CHOICES),
   TRADING_ENABLED: oneOf("TRADING_ENABLED", ["true", "false"]),
+  SIGN_UP_MODE: oneOf("SIGN_UP_MODE", SIGN_UP_MODES),
 };
 
 /** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its

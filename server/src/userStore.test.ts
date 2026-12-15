@@ -1,6 +1,14 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FirstUserExistsError, openUserStore, type UserStore } from "./userStore.js";
+import {
+  AdminRequiredError,
+  FirstUserExistsError,
+  NoSuchUserError,
+  UsernameTakenError,
+  lastAdminProblem,
+  openUserStore,
+  type UserStore,
+} from "./userStore.js";
 
 // The Users (ADR-0021, #60), who replaced the Owner Account (#17): the username and password that sign in
 // to the web app, and the Web Sessions a sign-in opens, each a User's. Low scrypt cost keeps
@@ -110,7 +118,7 @@ describe("Web Sessions", () => {
     const b = store.createSession(1);
     expect(a.id).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(a.id).not.toBe(b.id);
-    expect(store.checkSession(a.id)).toEqual({ expiresAt: new Date(now + 60_000).toISOString(), user: AARON });
+    expect(store.checkSession(a.id)).toEqual({ expiresAt: new Date(now + 60_000).toISOString(), user: AARON, mustChangePassword: false });
 
     now += 60_000;
     expect(store.checkSession(a.id)).toBeNull();
@@ -192,5 +200,175 @@ describe("Web Sessions belong to a User (ADR-0021)", () => {
     sqlite.prepare("DELETE FROM users WHERE id = 2").run();
     expect(store.checkSession(beas.id)).toBeNull();
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM web_sessions WHERE user_id = 2").get()).toEqual({ n: 0 });
+  });
+});
+
+// Settings › Users (#67): an Admin adds, disables, deletes, promotes and demotes Users, and resets
+// their passwords; the Admins the server needs are never taken away.
+describe("managing Users", () => {
+  beforeEach(async () => {
+    await store.create("aaron", "correct horse battery");
+  });
+
+  it("adds a User with a temporary password they must change, listed oldest first", async () => {
+    const bea = await store.add(" bea ", "temporary password", "user");
+    expect(bea).toEqual({ id: 2, username: "bea", role: "user" });
+    expect(store.list()).toEqual([
+      { ...AARON, disabled: false, mustChangePassword: false, createdAt: new Date(now).toISOString() },
+      { ...bea, disabled: false, mustChangePassword: true, createdAt: new Date(now).toISOString() },
+    ]);
+    expect(await store.verify("bea", "temporary password")).toEqual(bea);
+    const session = store.createSession(bea.id);
+    expect(store.checkSession(session.id)?.mustChangePassword).toBe(true);
+
+    await store.changePassword(bea.id, "bea's own password", session.id);
+    expect(store.checkSession(session.id)?.mustChangePassword).toBe(false);
+    expect(store.list()[1].mustChangePassword).toBe(false);
+  });
+
+  it("refuses a username another User has, compared case-insensitively, and adds nothing", async () => {
+    await expect(store.add("AARON", "another password", "user")).rejects.toBeInstanceOf(UsernameTakenError);
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it("runs what a new User starts with in the same transaction, and adds no one when it fails", async () => {
+    const seen: number[] = [];
+    await store.add("bea", "temporary password", "user", (user) => seen.push(user.id));
+    expect(seen).toEqual([2]);
+    await expect(
+      store.add("cy", "temporary password", "user", () => {
+        throw new Error("no room");
+      })
+    ).rejects.toThrow("no room");
+    expect(store.byUsername("cy")).toBeUndefined();
+  });
+
+  it("finds a User by username, case-insensitively", async () => {
+    await store.add("Bea", "temporary password", "user");
+    expect(store.byUsername(" bea")).toEqual({ id: 2, username: "Bea", role: "user" });
+    expect(store.byUsername("nobody")).toBeUndefined();
+  });
+
+  it("disables a User, ending their sessions and refusing any left, and enables them again", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    const session = store.createSession(bea.id);
+    store.setDisabled(bea.id, true);
+    expect(store.isDisabled(bea.id)).toBe(true);
+    expect(store.checkSession(session.id)).toBeNull();
+    // A session made anyway (a sign-in racing the disable) still doesn't check out.
+    expect(store.checkSession(store.createSession(bea.id).id)).toBeNull();
+    store.setDisabled(bea.id, false);
+    expect(store.isDisabled(bea.id)).toBe(false);
+    expect(store.checkSession(store.createSession(bea.id).id)).not.toBeNull();
+  });
+
+  it("gives a User a temporary password, ending their sessions", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    await store.changePassword(bea.id, "bea's own password", store.createSession(bea.id).id);
+    const session = store.createSession(bea.id);
+    await store.setTemporaryPassword(bea.id, "another temporary one");
+    expect(store.checkSession(session.id)).toBeNull();
+    expect(await store.verify("bea", "bea's own password")).toBeNull();
+    expect(await store.verify("bea", "another temporary one")).toEqual(bea);
+    expect(store.list()[1].mustChangePassword).toBe(true);
+    await expect(store.setTemporaryPassword(9, "another temporary one")).rejects.toBeInstanceOf(NoSuchUserError);
+  });
+
+  it("promotes and demotes", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    store.setRole(bea.id, "admin");
+    expect(store.user(bea.id)?.role).toBe("admin");
+    store.setRole(bea.id, "user");
+    expect(store.user(bea.id)?.role).toBe("user");
+    expect(() => store.setRole(9, "admin")).toThrow(NoSuchUserError);
+  });
+
+  it("never demotes, disables or deletes the last Admin", async () => {
+    expect(() => store.setRole(1, "user")).toThrow(AdminRequiredError);
+    expect(() => store.setDisabled(1, true)).toThrow(AdminRequiredError);
+    expect(() => store.remove(1)).toThrow(AdminRequiredError);
+    expect(store.list()[0]).toMatchObject({ role: "admin", disabled: false });
+  });
+
+  it("counts only enabled Admins", async () => {
+    const bea = await store.add("bea", "temporary password", "admin");
+    store.setDisabled(bea.id, true);
+    // Bea, disabled, doesn't count, so Aaron is the last Admin.
+    expect(() => store.setRole(1, "user")).toThrow(/last Admin/);
+  });
+
+  it("never takes away the first Admin, even with other Admins", async () => {
+    const bea = await store.add("bea", "temporary password", "admin");
+    expect(() => store.setRole(1, "user")).toThrow(/first Admin/);
+    expect(() => store.setDisabled(1, true)).toThrow(/first Admin/);
+    expect(() => store.remove(1)).toThrow(/first Admin/);
+    // Another Admin may step down while the first remains.
+    store.setRole(bea.id, "user");
+    expect(store.user(bea.id)?.role).toBe("user");
+  });
+
+  it("deletes a User with their passkeys and sessions, running what deletes the rest in the same transaction", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    const session = store.createSession(bea.id);
+    sqlite
+      .prepare("INSERT INTO passkeys (credential_id, user_id, public_key, counter, transports, created_at) VALUES ('c', ?, x'00', 0, '[]', 'now')")
+      .run(bea.id);
+    const deleted: number[] = [];
+    store.remove(bea.id, (id) => deleted.push(id));
+    expect(deleted).toEqual([bea.id]);
+    expect(store.user(bea.id)).toBeUndefined();
+    expect(store.checkSession(session.id)).toBeNull();
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM passkeys").get()).toEqual({ n: 0 });
+    expect(() => store.remove(bea.id)).toThrow(NoSuchUserError);
+  });
+
+  it("keeps the User when deleting the rest of their data fails", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    expect(() =>
+      store.remove(bea.id, () => {
+        throw new Error("disk full");
+      })
+    ).toThrow("disk full");
+    expect(store.user(bea.id)).toEqual(bea);
+  });
+
+  it("never reuses a deleted User's id", async () => {
+    const bea = await store.add("bea", "temporary password", "user");
+    store.remove(bea.id);
+    expect((await store.add("cy", "temporary password", "user")).id).toBe(bea.id + 1);
+  });
+});
+
+describe("a users table from before #67", () => {
+  it("gains must_change_password, off for every User", () => {
+    const old = new Database(":memory:");
+    old.exec(`
+      CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user')),
+        disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
+        created_at TEXT NOT NULL,
+        password_changed_at TEXT NOT NULL,
+        passkey_user_handle TEXT UNIQUE
+      );
+      INSERT INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (1, 'aaron', 'x', 'admin', 'then', 'then');
+    `);
+    const upgraded = openUserStore(old, { scryptCost: 1024 });
+    expect(upgraded.list()).toEqual([{ ...AARON, disabled: false, mustChangePassword: false, createdAt: "then" }]);
+    openUserStore(old, { scryptCost: 1024 });
+    old.close();
+  });
+});
+
+describe("lastAdminProblem", () => {
+  it("lets a User who isn't an enabled Admin go", () => {
+    expect(lastAdminProblem([1], 2)).toBeNull();
+  });
+  it("keeps the last Admin and the first", () => {
+    expect(lastAdminProblem([2], 2)).toMatch(/last Admin/);
+    expect(lastAdminProblem([1, 2], 1)).toMatch(/first Admin/);
+    expect(lastAdminProblem([1, 2], 2)).toBeNull();
   });
 });

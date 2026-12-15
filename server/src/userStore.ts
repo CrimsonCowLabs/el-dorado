@@ -1,9 +1,10 @@
 // The Users who sign in to the web app (ADR-0021; ADR-0016 set the rules for the one Owner
 // Account they replaced, #17, and see users.ts for the tables): a User's username and password,
-// and the Web Sessions a sign-in opens, each belonging to its User. Both live in terminal.db beside the User's other data. Only the first
-// User, an Admin, can be made so far, at /setup. The password is kept only as a salted scrypt
-// hash, and a session only as a SHA-256 of its id, so a copy of the database neither reveals the
-// password nor signs anyone in.
+// and the Web Sessions a sign-in opens, each belonging to its User. Both live in terminal.db beside
+// the User's other data. The first User, an Admin, is made at /setup; an Admin adds, disables,
+// deletes, promotes and demotes the rest from Settings › Users (#67), and the server's Admins never
+// run out (lastAdminProblem). The password is kept only as a salted scrypt hash, and a session only
+// as a SHA-256 of its id, so a copy of the database neither reveals the password nor signs anyone in.
 //
 // A passkey (#18) is a second way to verify a User; it opens a session with the same
 // createSession(), so nothing here assumes the password was what signed in.
@@ -19,6 +20,39 @@ export class FirstUserExistsError extends Error {
   }
 }
 
+/** Thrown by add() when another User has the username, compared case-insensitively. */
+export class UsernameTakenError extends Error {
+  constructor() {
+    super("Another User has that username.");
+    this.name = "UsernameTakenError";
+  }
+}
+
+/** Thrown when a change would leave the server without an Admin it needs (lastAdminProblem). */
+export class AdminRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AdminRequiredError";
+  }
+}
+
+/** Thrown when the User to change doesn't exist. */
+export class NoSuchUserError extends Error {
+  constructor() {
+    super("There is no such User.");
+    this.name = "NoSuchUserError";
+  }
+}
+
+/** A User as Settings › Users lists one (#67): never the password or its hash. */
+export interface UserAccount extends User {
+  /** An Admin disabled them: they can't sign in, and their Web Sessions ended. */
+  disabled: boolean;
+  /** They were given a temporary password, and must choose their own at their next sign-in. */
+  mustChangePassword: boolean;
+  createdAt: string;
+}
+
 export interface WebSession {
   /** The opaque random id the session cookie holds. Only returned when the session opens. */
   id: string;
@@ -29,6 +63,9 @@ export interface WebSession {
 export interface SessionCheck {
   expiresAt: string;
   user: User;
+  /** The User signed in with a temporary password an Admin gave them (#67), and must choose their
+   * own before doing anything else. */
+  mustChangePassword: boolean;
 }
 
 export interface UserStore {
@@ -36,15 +73,39 @@ export interface UserStore {
   exists(): boolean;
   /** The User, or undefined when there is no such User. Never the password. */
   user(id: number): User | undefined;
-  /** The first Admin (ADR-0021), or undefined before /setup: whom reset-password resets. */
+  /** The first Admin (ADR-0021), or undefined before /setup: whom reset-password resets by default. */
   firstAdmin(): User | undefined;
+  /** The User with this username, compared case-insensitively, or undefined. */
+  byUsername(username: string): User | undefined;
   /** Creates the first User, an Admin. Throws FirstUserExistsError when one already exists. */
   create(username: string, password: string): Promise<User>;
+  /** Every User, oldest first, for Settings › Users (#67). */
+  list(): UserAccount[];
+  /** Whether an Admin disabled the User (#67), so they can't sign in. */
+  isDisabled(userId: number): boolean;
+  /**
+   * An Admin adds a User (#67) with a temporary password they must change at their first sign-in.
+   * `alsoDo` runs in the same transaction, with the new User, to give them what every User starts
+   * with. Throws UsernameTakenError when another User has the username.
+   */
+  add(username: string, password: string, role: UserRole, alsoDo?: (user: User) => void): Promise<User>;
+  /** Makes the User an Admin or not. Throws NoSuchUserError, or AdminRequiredError (lastAdminProblem). */
+  setRole(userId: number, role: UserRole): void;
+  /** Disables the User, ending every one of their Web Sessions, or enables them again. Throws as setRole. */
+  setDisabled(userId: number, disabled: boolean): void;
+  /** An Admin's reset (#67): gives the User a temporary password they must change at their next
+   * sign-in, and ends every one of their Web Sessions. Their passkeys are left alone. */
+  setTemporaryPassword(userId: number, password: string): Promise<void>;
+  /**
+   * Deletes the User, with their passkeys and Web Sessions; `alsoDo` runs in the same transaction,
+   * to delete the rest of their data. Throws as setRole.
+   */
+  remove(userId: number, alsoDo?: (userId: number) => void): void;
   /** The User with this username (compared case-insensitively) and password, or null. */
   verify(username: string, password: string): Promise<User | null>;
-  /** Replaces the User's password (and username, when given) and ends every one of their Web
-   * Sessions. */
-  setPassword(userId: number, password: string, username?: string): Promise<void>;
+  /** Replaces the User's password and ends every one of their Web Sessions: `reset-password` on
+   * the server. It isn't a temporary password. */
+  setPassword(userId: number, password: string): Promise<void>;
   /** A User's own password change from Settings (#19): replaces the password and ends every
    * one of their Web Sessions except `currentSessionId`, which stays signed in. The caller
    * checks who asked. */
@@ -55,6 +116,22 @@ export interface UserStore {
   endSession(id: string): void;
   /** Ends every other Web Session of this session's User (#19); how many were ended. */
   endOtherSessions(currentSessionId: string): number;
+}
+
+/**
+ * Why `userId` can't be demoted, disabled or deleted, or null when it can (ADR-0021, #67). The last
+ * Admin can't be, or the server would have no one to run it. Nor can the first Admin: a call with
+ * `API_KEY` alone acts as them (auth.ts), and the server's own uses of a per-user Plugin Setting,
+ * the market data every User shares, read theirs (plugins/loader.ts), so they must always be there
+ * and an Admin.
+ */
+export function lastAdminProblem(admins: number[], userId: number): string | null {
+  if (!admins.includes(userId)) return null;
+  if (admins.length === 1) return "The last Admin can't be demoted, disabled or deleted. Make another User an Admin first.";
+  if (userId === FIRST_ADMIN_ID) {
+    return "The first Admin can't be demoted, disabled or deleted: the server acts as them for the API key and its shared market data.";
+  }
+  return null;
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -151,18 +228,54 @@ export function openUserStore(
   const insertFirstUser = db.prepare(
     "INSERT INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (?, ?, ?, 'admin', ?, ?)"
   );
-  const updatePassword = db.prepare("UPDATE users SET username = ?, password_hash = ?, password_changed_at = ? WHERE id = ?");
+  const updatePassword = db.prepare(
+    "UPDATE users SET username = ?, password_hash = ?, password_changed_at = ?, must_change_password = 0 WHERE id = ?"
+  );
+  const ACCOUNT_COLUMNS = `${USER_COLUMNS}, disabled, must_change_password, created_at`;
+  const listAccounts = db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM users ORDER BY id`);
+  const getDisabled = db.prepare("SELECT disabled FROM users WHERE id = ?");
+  const enabledAdmins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND disabled = 0 ORDER BY id");
+  const insertUser = db.prepare(
+    "INSERT INTO users (username, password_hash, role, created_at, password_changed_at, must_change_password) VALUES (?, ?, ?, ?, ?, 1)"
+  );
+  const updateRole = db.prepare("UPDATE users SET role = ? WHERE id = ?");
+  const updateDisabled = db.prepare("UPDATE users SET disabled = ? WHERE id = ?");
+  const updateTemporaryPassword = db.prepare(
+    "UPDATE users SET password_hash = ?, password_changed_at = ?, must_change_password = 1 WHERE id = ?"
+  );
+  const deleteUser = db.prepare("DELETE FROM users WHERE id = ?");
   const insertSession = db.prepare("INSERT INTO web_sessions (id_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)");
+  // A disabled User's sessions were ended when they were disabled; the join refuses any left anyway.
   const getSession = db.prepare(
-    "SELECT s.expires_at, u.id, u.username, u.role FROM web_sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?"
+    `SELECT s.expires_at, u.id, u.username, u.role, u.must_change_password
+     FROM web_sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND u.disabled = 0`
   );
   const deleteSession = db.prepare("DELETE FROM web_sessions WHERE id_hash = ?");
   const deleteUserSessions = db.prepare("DELETE FROM web_sessions WHERE user_id = ?");
   const deleteUserSessionsBut = db.prepare("DELETE FROM web_sessions WHERE user_id = ? AND id_hash <> ?");
   const deleteExpired = db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?");
+  const deletePasskeys = db.prepare("DELETE FROM passkeys WHERE user_id = ?");
 
   type UserRow = { id: number; username: string; role: UserRole };
+  type AccountRow = UserRow & { disabled: number; must_change_password: number; created_at: string };
   const toUser = (row: UserRow): User => ({ id: row.id, username: row.username, role: row.role });
+  const toAccount = (row: AccountRow): UserAccount => ({
+    ...toUser(row),
+    disabled: row.disabled === 1,
+    mustChangePassword: row.must_change_password === 1,
+    createdAt: row.created_at,
+  });
+  /** Refuses, inside the caller's transaction, to take `userId` out of the Admins the server needs. */
+  const assertNotNeededAdmin = (userId: number) => {
+    if (!user(userId)) throw new NoSuchUserError();
+    const problem = lastAdminProblem(
+      (enabledAdmins.all() as Array<{ id: number }>).map((row) => row.id),
+      userId
+    );
+    if (problem) throw new AdminRequiredError(problem);
+  };
+  const isUniqueViolation = (err: unknown) =>
+    err instanceof Error && (err as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE";
   const user = (id: number) => {
     const row = getUser.get(id) as UserRow | undefined;
     return row && toUser(row);
@@ -196,6 +309,68 @@ export function openUserStore(
       return user(FIRST_ADMIN_ID)!;
     },
 
+    list() {
+      return (listAccounts.all() as AccountRow[]).map(toAccount);
+    },
+
+    isDisabled(userId) {
+      return (getDisabled.get(userId) as { disabled: number } | undefined)?.disabled === 1;
+    },
+
+    async add(username, password, role, alsoDo) {
+      const hash = await hashPassword(password, scryptCost);
+      const at = isoNow();
+      try {
+        return db.transaction(() => {
+          const id = Number(insertUser.run(normalizeUsername(username), hash, role, at, at).lastInsertRowid);
+          const added = user(id)!;
+          alsoDo?.(added);
+          return added;
+        })();
+      } catch (err) {
+        if (isUniqueViolation(err)) throw new UsernameTakenError();
+        throw err;
+      }
+    },
+
+    setRole(userId, role) {
+      db.transaction(() => {
+        if (role !== "admin") assertNotNeededAdmin(userId);
+        else if (!user(userId)) throw new NoSuchUserError();
+        updateRole.run(role, userId);
+      })();
+    },
+
+    setDisabled(userId, disabled) {
+      db.transaction(() => {
+        if (disabled) assertNotNeededAdmin(userId);
+        else if (!user(userId)) throw new NoSuchUserError();
+        updateDisabled.run(disabled ? 1 : 0, userId);
+        if (disabled) deleteUserSessions.run(userId);
+      })();
+    },
+
+    async setTemporaryPassword(userId, password) {
+      if (!user(userId)) throw new NoSuchUserError();
+      const hash = await hashPassword(password, scryptCost);
+      db.transaction(() => {
+        if (updateTemporaryPassword.run(hash, isoNow(), userId).changes === 0) throw new NoSuchUserError();
+        deleteUserSessions.run(userId);
+      })();
+    },
+
+    remove(userId, alsoDo) {
+      db.transaction(() => {
+        assertNotNeededAdmin(userId);
+        alsoDo?.(userId);
+        // Their passkeys and Web Sessions go with them (ON DELETE CASCADE); deleted here too, so
+        // they go even on a connection with foreign keys off.
+        deleteUserSessions.run(userId);
+        deletePasskeys.run(userId);
+        deleteUser.run(userId);
+      })();
+    },
+
     async verify(username, password) {
       const row = getByUsername.get(normalizeUsername(username)) as
         | (UserRow & { password_hash: string })
@@ -208,12 +383,17 @@ export function openUserStore(
       return (await verifyPassword(password, row.password_hash)) ? toUser(row) : null;
     },
 
-    async setPassword(userId, password, username) {
+    byUsername(username) {
+      const row = getByUsername.get(normalizeUsername(username)) as UserRow | undefined;
+      return row && toUser(row);
+    },
+
+    async setPassword(userId, password) {
       const current = user(userId);
-      if (!current) throw new Error("There is no such User.");
+      if (!current) throw new NoSuchUserError();
       const hash = await hashPassword(password, scryptCost);
       db.transaction(() => {
-        updatePassword.run(username === undefined ? current.username : normalizeUsername(username), hash, isoNow(), userId);
+        updatePassword.run(current.username, hash, isoNow(), userId);
         deleteUserSessions.run(userId);
       })();
     },
@@ -243,13 +423,13 @@ export function openUserStore(
 
     checkSession(id) {
       if (!id) return null;
-      const row = getSession.get(hashSessionId(id)) as (UserRow & { expires_at: string }) | undefined;
+      const row = getSession.get(hashSessionId(id)) as (UserRow & { expires_at: string; must_change_password: number }) | undefined;
       if (!row) return null;
       if (Date.parse(row.expires_at) <= now()) {
         deleteSession.run(hashSessionId(id));
         return null;
       }
-      return { expiresAt: row.expires_at, user: toUser(row) };
+      return { expiresAt: row.expires_at, user: toUser(row), mustChangePassword: row.must_change_password === 1 };
     },
 
     endSession(id) {
