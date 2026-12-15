@@ -53,11 +53,16 @@ export interface WindowLimit {
 
 export function windowLimit({ windowMs, max, now = Date.now }: { windowMs: number; max: number; now?: () => number }): WindowLimit {
   const hits = new Map<string, { count: number; resetAt: number }>();
+  let nextSweep = 0;
   return {
     take(key) {
       const at = now();
-      // Swept as it goes, so a key seen once (a forged address under TRUST_PROXY=1) doesn't stay.
-      for (const [k, entry] of hits) if (at >= entry.resetAt) hits.delete(k);
+      // Swept as it goes, a few times a window, so a key seen once (a forged address under
+      // TRUST_PROXY=1) doesn't stay, without walking every key on every call.
+      if (at >= nextSweep) {
+        for (const [k, entry] of hits) if (at >= entry.resetAt) hits.delete(k);
+        nextSweep = at + windowMs / 12;
+      }
       const entry = hits.get(key);
       if (!entry) {
         hits.set(key, { count: 1, resetAt: at + windowMs });

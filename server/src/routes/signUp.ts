@@ -47,10 +47,14 @@ export const SIGN_UP_FULL = "This server has as many Users as its Admins allow, 
 /** Told to someone signing up after their address's attempts this hour. */
 export const SIGN_UP_TOO_OFTEN = "Too many accounts were tried from here recently. Try again later.";
 
-class SignUpClosedError extends Error {
-  constructor() {
-    super(SIGN_UP_CLOSED);
-    this.name = "SignUpClosedError";
+/** Told to someone whose sign-up an Admin's change of Sign-up mode overtook. */
+export const SIGN_UP_CHANGED = "Sign-up changed on this server while your account was being made. Reload and try again.";
+
+/** Sign-up mode changed while a password was hashed: to Closed, or between Invite and Open. */
+class SignUpChangedError extends Error {
+  constructor(readonly closed: boolean) {
+    super(closed ? SIGN_UP_CLOSED : SIGN_UP_CHANGED);
+    this.name = "SignUpChangedError";
   }
 }
 
@@ -70,10 +74,11 @@ function signUpRouter({
   openLimit = windowLimit({ windowMs: 60 * 60 * 1000, max: OPEN_SIGN_UPS_PER_HOUR }),
 }: SignUpDeps) {
   const router = Router();
-  /** Whether there are already `extra` more Users than the maximum allows (0: it is reached). */
-  const beyondMax = (extra: number) => {
+  /** Whether the maximum number of Users is reached, or, `counting` a User just added in this
+   * transaction, whether that User went beyond it. */
+  const full = ({ counting }: { counting: boolean } = { counting: false }) => {
     const max = maxUsers();
-    return max !== null && store.count() >= max + extra;
+    return max !== null && store.count() > max - (counting ? 0 : 1);
   };
 
   router.get("/", (req, res) => {
@@ -84,7 +89,7 @@ function signUpRouter({
     res.json({
       signUpMode: mode,
       ...(invite === undefined ? {} : { invite: mode === "invite" ? invites.status(invite) : "unknown" }),
-      ...(mode === "open" ? { full: beyondMax(0) } : {}),
+      ...(mode === "open" ? { full: full() } : {}),
     });
   });
 
@@ -100,7 +105,7 @@ function signUpRouter({
       const problem = credentialsProblem(username, password);
       if (problem) return res.status(400).json({ error: problem });
       if (mode === "open") {
-        if (beyondMax(0)) return res.status(403).json({ error: SIGN_UP_FULL });
+        if (full()) return res.status(403).json({ error: SIGN_UP_FULL });
         const retryAfter = openLimit.take(req.ip ?? "unknown");
         if (retryAfter !== null) {
           res.setHeader("Retry-After", String(retryAfter));
@@ -110,14 +115,15 @@ function signUpRouter({
       const user = await store.signUp(username, password, (added) => {
         // Checked again in the transaction: an Admin may have changed Sign-up while the password
         // was hashed, and another sign-up may have taken the last place.
-        if (signUpMode() !== mode) throw new SignUpClosedError();
+        const modeNow = signUpMode();
+        if (modeNow !== mode) throw new SignUpChangedError(modeNow === "closed");
         if (mode === "invite") invites.use(invite, added.id);
-        else if (beyondMax(1)) throw new SignUpFullError();
+        else if (full({ counting: true })) throw new SignUpFullError();
         startUsersData(added);
       });
       res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
-      if (err instanceof SignUpClosedError) return res.status(403).json({ error: SIGN_UP_CLOSED });
+      if (err instanceof SignUpChangedError) return res.status(err.closed ? 403 : 409).json({ error: err.message });
       if (err instanceof SignUpFullError) return res.status(403).json({ error: SIGN_UP_FULL });
       if (err instanceof UsernameTakenError) return res.status(409).json({ error: err.message });
       if (err instanceof InviteUnusableError) return res.status(410).json({ error: err.message });

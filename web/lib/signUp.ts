@@ -1,6 +1,6 @@
 // The sign-up page (ADR-0021), in the browser: what it shows, from what the API server says about
-// Sign-up mode and, for an invite link (#70), the invite, or with Open (#71) whether there is room. The API server checks it all again when
-// the form is sent, and has the last word.
+// Sign-up mode and, for an invite link (#70), the invite, or with Open (#71) whether there is
+// room. The API server checks it all again when the form is sent, and has the last word.
 
 import type { SignUpMode } from "./users";
 

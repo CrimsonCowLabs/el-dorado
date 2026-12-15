@@ -1,6 +1,7 @@
 // Settings › Users (ADR-0021, #67): an Admin manages the server's Users. With Sign-up mode Closed,
 // this is the only way a second User gets an account; with Invite (#70) an Admin's invite links,
-// made at /api/users/invites (invites.ts), let people sign up too (signUp.ts).
+// made at /api/users/invites (invites.ts), let people sign up too (signUp.ts), and with Open (#71)
+// anyone can, up to the maximum number of Users this route reports.
 //
 //   GET    /api/users                  -> { users: [UserAccount], signUpMode, maxUsers: { value, editable } }
 //   POST   /api/users  { username, password, role? }   -> 201 { user } | 400 | 409

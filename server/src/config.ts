@@ -278,7 +278,12 @@ export function signUpMode(): SignUpMode {
  * whole number above 0, as from env, is no maximum. */
 export function maxUsers(): number | null {
   const value = getSetting("MAX_USERS");
-  return value !== undefined && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null;
+  return value !== undefined && isMaxUsersValue(value) ? Number(value) : null;
+}
+
+/** Whether a MAX_USERS value is one maxUsers() reads: a whole number from 1 to 999,999,999. */
+export function isMaxUsersValue(value: string): boolean {
+  return /^[1-9]\d{0,8}$/.test(value);
 }
 
 /** Whether Shared AI is on (ADR-0021, #69): a User without an LLM Provider of their own may use

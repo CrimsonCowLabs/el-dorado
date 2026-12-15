@@ -218,6 +218,17 @@ describe("Sign-up mode Open (#71)", () => {
     for (const name of ["lee", "max", "ned", "oli"]) expect((await signUp(name)).status).toBe(201);
   });
 
+  it("lets only one of two sign-ups racing for the last place in", async () => {
+    nextHour();
+    const count = ((await call("GET", "/api/users", { session: ann })).body.users as unknown[]).length;
+    expect((await setSetting({ MAX_USERS: String(count + 1) })).status).toBe(200);
+    // Both pass the first check and hash their passwords at once; the check in the transaction decides.
+    const raced = await Promise.all([signUp("rae"), signUp("sid")]);
+    expect(raced.map((r) => r.status).sort()).toEqual([201, 403]);
+    expect(((await call("GET", "/api/users", { session: ann })).body.users as unknown[]).length).toBe(count + 1);
+    expect((await setSetting({ MAX_USERS: "" })).status).toBe(200);
+  });
+
   it("still lets an Admin add Users beyond the maximum", async () => {
     const count = ((await call("GET", "/api/users", { session: ann })).body.users as unknown[]).length;
     expect((await setSetting({ MAX_USERS: String(count) })).status).toBe(200);

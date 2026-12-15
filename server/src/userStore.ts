@@ -93,9 +93,9 @@ export interface UserStore {
   add(username: string, password: string, role: UserRole, alsoDo?: (user: User) => void): Promise<User>;
   /**
    * Someone gets an account of their own, with the username and password they chose (Sign-up mode,
-   * ADR-0021: Invite, #70, and Open, #71): a User who isn't an Admin and has no temporary password. `alsoDo` runs
-   * in the same transaction, as add's does, and whatever it throws undoes the sign-up, as when the
-   * invite it uses turns out to be spent. Throws UsernameTakenError when another User has the username.
+   * ADR-0021: Invite, #70, and Open, #71): a User who isn't an Admin and has no temporary password.
+   * `alsoDo` runs in the same transaction, as add's does, and whatever it throws undoes the
+   * sign-up, as when the invite it uses turns out to be spent. Throws UsernameTakenError when another User has the username.
    */
   signUp(username: string, password: string, alsoDo?: (user: User) => void): Promise<User>;
   /** Makes the User an Admin or not. Throws NoSuchUserError, or AdminRequiredError (lastAdminProblem). */
