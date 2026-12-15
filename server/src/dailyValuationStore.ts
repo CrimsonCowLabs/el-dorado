@@ -106,7 +106,7 @@ export interface DailyValuationStore {
   /** One Portfolio's Daily Valuation on `date`, with its Positions, or null. */
   get(portfolioId: number, date: string): DailyValuation | null;
   /** Every Daily Valuation from `from` to `to` (inclusive, either open when null), by date then Portfolio. */
-  history(range?: { from?: string | null; to?: string | null; portfolioIds?: readonly number[] }): ValuationPoint[];
+  list(range?: { from?: string | null; to?: string | null; portfolioIds?: readonly number[] }): ValuationPoint[];
   /** The price of one option contract in the Portfolio's latest Daily Valuation before `date`, or null. */
   lastOptionPrice(
     portfolioId: number,
@@ -219,7 +219,7 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
       if (!row) return null;
       return { ...point(row), positions: (selectPositions.all(row.id) as PositionRow[]).map(position) };
     },
-    history({ from = null, to = null, portfolioIds } = {}) {
+    list({ from = null, to = null, portfolioIds } = {}) {
       const where: string[] = [];
       const params: Array<string | number> = [];
       if (from !== null) {

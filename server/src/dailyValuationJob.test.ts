@@ -123,7 +123,7 @@ describe("runDailyValuation", () => {
     const result = await runDailyValuation("2026-11-25", deps);
     expect(refreshed).toEqual([["AAPL", "MSFT", "NVDA"]]);
     expect(result).toEqual({ valued: [1, 2], failed: [] });
-    expect(store.history().map((v) => [v.portfolioId, v.value, v.cash, v.kind])).toEqual([
+    expect(store.list().map((v) => [v.portfolioId, v.value, v.cash, v.kind])).toEqual([
       [1, 500, 100, "live"],
       [2, 450, 50, "live"],
     ]);
@@ -143,16 +143,16 @@ describe("runDailyValuation", () => {
         { portfolioId: 1, problem: "no close for AAPL" },
       ],
     });
-    expect(store.history()).toEqual([]);
+    expect(store.list()).toEqual([]);
   });
 
-  it("values only the Portfolios not yet valued that day", async () => {
+  it("values only the Portfolios not yet valued that day, refreshing the watchlist again", async () => {
     brokerUp = false;
     await runDailyValuation("2026-11-25", deps);
     brokerUp = true;
-    const result = await runDailyValuation("2026-11-25", deps, { withWatchlist: false });
+    const result = await runDailyValuation("2026-11-25", deps);
     expect(result).toEqual({ valued: [2], failed: [] });
-    expect(refreshed[1]).toEqual(["MSFT"]);
+    expect(refreshed[1]).toEqual(["MSFT", "NVDA", "AAPL"]);
   });
 });
 
@@ -168,7 +168,7 @@ describe("tickDailyValuation", () => {
     expect(await tick("2026-11-25T21:00")).toBeNull();
     expect(await tick("2026-11-26T17:00")).toBeNull();
     expect(await tick("2026-11-27T13:30")).toMatchObject({ date: "2026-11-27" });
-    expect(store.history().map((v) => v.date)).toEqual(["2026-11-25", "2026-11-25", "2026-11-27", "2026-11-27"]);
+    expect(store.list().map((v) => v.date)).toEqual(["2026-11-25", "2026-11-25", "2026-11-27", "2026-11-27"]);
   });
 
   it("retries a Portfolio it couldn't value that evening, then leaves the day without it", async () => {

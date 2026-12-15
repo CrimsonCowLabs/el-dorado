@@ -55,7 +55,7 @@ describe("dailyValuationStore", () => {
     store.save(valuation());
     store.save(valuation({ portfolioId: 2 }));
     db.prepare("DELETE FROM portfolios WHERE id = 1").run();
-    expect(store.history().map((p) => p.portfolioId)).toEqual([2]);
+    expect(store.list().map((p) => p.portfolioId)).toEqual([2]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM daily_valuation_positions").get()).toEqual({ n: 1 });
   });
 
@@ -64,7 +64,7 @@ describe("dailyValuationStore", () => {
     store.save(valuation({ date: "2026-12-11", portfolioId: 2 }));
     store.save(valuation({ date: "2026-12-11" }));
     store.save(valuation({ date: "2026-12-14" }));
-    const keys = (r: Parameters<DailyValuationStore["history"]>[0]) => store.history(r).map((p) => `${p.date}#${p.portfolioId}`);
+    const keys = (r: Parameters<DailyValuationStore["list"]>[0]) => store.list(r).map((p) => `${p.date}#${p.portfolioId}`);
     expect(keys({})).toEqual(["2026-12-10#1", "2026-12-11#1", "2026-12-11#2", "2026-12-14#1"]);
     expect(keys({ from: "2026-12-11", to: "2026-12-11" })).toEqual(["2026-12-11#1", "2026-12-11#2"]);
     expect(keys({ portfolioIds: [2] })).toEqual(["2026-12-11#2"]);

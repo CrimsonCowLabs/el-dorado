@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartGeometry, nearestPoint, rangeChange, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+import { chartGeometry, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
 
 const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
 
@@ -29,6 +29,15 @@ describe("selectedSeries", () => {
     expect(selectedSeries(history, { kind: "portfolio", id: 7 })[0].value).toBe(1);
     expect(selectedSeries(history, { kind: "portfolio", id: 8 })).toEqual([]);
     expect(selectedSeries(undefined, { kind: "total" })).toEqual([]);
+  });
+});
+
+describe("sameSelection", () => {
+  it("matches the same series only", () => {
+    expect(sameSelection({ kind: "total" }, { kind: "total" })).toBe(true);
+    expect(sameSelection({ kind: "group", id: "other" }, { kind: "group", id: "other" })).toBe(true);
+    expect(sameSelection({ kind: "group", id: "other" }, { kind: "group", id: "taxable" })).toBe(false);
+    expect(sameSelection({ kind: "portfolio", id: 1 }, { kind: "total" })).toBe(false);
   });
 });
 

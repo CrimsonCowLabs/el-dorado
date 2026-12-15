@@ -45,6 +45,15 @@ describe("combinedSeries", () => {
     expect(combinedSeries(points, new Set([1, 2])).map((p) => p.date)).toEqual(["2026-12-10", "2026-12-14"]);
   });
 
+  it("stops counting a Portfolio after its last Daily Valuation", () => {
+    const points = [point(1, "2026-12-10", 100), point(2, "2026-12-10", 50), point(1, "2026-12-11", 100), point(1, "2026-12-14", 110)];
+    expect(combinedSeries(points, new Set([1, 2])).map((p) => [p.date, p.value])).toEqual([
+      ["2026-12-10", 150],
+      ["2026-12-11", 100],
+      ["2026-12-14", 110],
+    ]);
+  });
+
   it("marks a day backfilled when any of its Daily Valuations is", () => {
     const points = [point(1, "2026-12-10", 100, "backfilled"), point(2, "2026-12-10", 50)];
     expect(combinedSeries(points, new Set([1, 2]))[0].backfilled).toBe(true);

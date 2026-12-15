@@ -20,6 +20,12 @@ export type ValuationHistory = {
 /** What the chart shows: the balance, one Account Type group, or one Portfolio. */
 export type ChartSelection = { kind: "total" } | { kind: "group"; id: string } | { kind: "portfolio"; id: number };
 
+/** Whether two selections chart the same series. */
+export function sameSelection(a: ChartSelection, b: ChartSelection): boolean {
+  if (a.kind === "total" || b.kind === "total") return a.kind === b.kind;
+  return a.kind === b.kind && a.id === b.id;
+}
+
 /** The selected series of `history`, empty when it has none. */
 export function selectedSeries(history: ValuationHistory | undefined, selection: ChartSelection): HistoryPoint[] {
   if (!history) return [];

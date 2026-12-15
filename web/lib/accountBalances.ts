@@ -3,6 +3,10 @@
 // GET /api/portfolios/values works it out), and each Account Type group has its subtotal.
 
 import { groupByAccountType, type AccountTypeGroup } from "./accountTypes";
+import { fmt } from "./api";
+
+/** Dollars as the Accounts page shows them: "$1,250.00", "-$250.00". */
+export const money = (n: number) => `${n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
 
 /** A Cash Balance typed in ("-1,250.50", "$12,000"), or null when it isn't a number of dollars. */
 export function parseCash(text: string): number | null {

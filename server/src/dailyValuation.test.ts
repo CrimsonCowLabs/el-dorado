@@ -110,12 +110,10 @@ describe("valuePortfolio", () => {
     expect(at(prices())).toEqual({ ok: false, problem: "no price for MSFT 2027-01-15 400 PUT" });
   });
 
-  it("values an expired option at its intrinsic value from the underlying's close", () => {
+  it("values an option still held past its expiration like any unquoted one, at its last known mark", () => {
     const expired = { ...put, expiration: "2026-12-11" };
-    const r = valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices({ closes: { MSFT: 390 } }));
-    expect(r.ok && r.positions[0]).toMatchObject({ price: 10, value: 2000, stale: false });
-    const otm = valuePortfolio(DAY, { positions: [{ ...expired, optionType: "CALL" }], cash: 0 }, prices({ closes: { MSFT: 390 } }));
-    expect(otm.ok && otm.value).toBe(0);
+    const r = valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices({ closes: { MSFT: 390 }, marks: { "MSFT 400": 9.5 } }));
+    expect(r.ok && r.positions[0]).toMatchObject({ price: 9.5, value: 1900, stale: true });
   });
 
   it("values a Credit Spread as its two Legs, the sold one short", () => {

@@ -28,7 +28,7 @@ export function valuationsRouter({
     if (!isValuationRange(range)) return res.status(400).json({ error: `range is one of ${VALUATION_RANGES.join(", ")}` });
     const list = portfolios();
     // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
-    const points = store.history({ portfolioIds: list.map((p) => p.id) });
+    const points = store.list({ portfolioIds: list.map((p) => p.id) });
     res.json(valuationHistory(points, list, range, etClock(now()).date));
   });
   return router;

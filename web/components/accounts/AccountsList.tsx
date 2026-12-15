@@ -2,18 +2,17 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiGet, apiPatch, apiPost, fmt } from "../../lib/api";
+import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
-import { accountBalances, parseCash, type PortfolioValue } from "../../lib/accountBalances";
+import { accountBalances, money, parseCash, type PortfolioValue } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
-import { selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import { sameSelection, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import AccountTypeSelect from "../AccountTypeSelect";
 import { Sparkline, ValuationChart } from "./ValuationChart";
 
 /** How long the Accounts page waits before asking for its Portfolios' values again. */
 const VALUES_REFRESH_MS = 60_000;
 
-const money = (n: number) => `${n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
 const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /**
@@ -31,13 +30,13 @@ export default function AccountsList() {
   const qc = useQueryClient();
   const [range, setRange] = useState<ValuationRange>("1Y");
   const [selection, setSelection] = useState<ChartSelection>({ kind: "total" });
-  const historyQuery = useQuery({
+  const valuationHistoryQuery = useQuery({
     queryKey: ["valuation-history", range],
     queryFn: () => apiGet<ValuationHistory>(`/api/portfolios/valuations?range=${range}`),
   });
-  const history = historyQuery.data;
-  const isSelected = (s: ChartSelection) => JSON.stringify(s) === JSON.stringify(selection);
-  const seriesOf = (id: number) => history?.portfolios.find((p) => p.id === id)?.points ?? [];
+  const valuationHistory = valuationHistoryQuery.data;
+  const isSelected = (s: ChartSelection) => sameSelection(s, selection);
+  const seriesOf = (id: number) => valuationHistory?.portfolios.find((p) => p.id === id)?.points ?? [];
   const portfoliosQuery = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
   const valuesQuery = useQuery({
     queryKey: ["portfolio-values"],
@@ -56,6 +55,8 @@ export default function AccountsList() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["portfolios"] });
     qc.invalidateQueries({ queryKey: ["portfolio-values"] });
+    // A changed Account Type moves a Portfolio's history to another group.
+    qc.invalidateQueries({ queryKey: ["valuation-history"] });
   };
 
   const changeType = useMutation({
@@ -71,13 +72,13 @@ export default function AccountsList() {
       {portfolios.length > 0 && (
         <ValuationChart
           label={chartLabel}
-          points={selectedSeries(history, selection)}
+          points={selectedSeries(valuationHistory, selection)}
           range={range}
           onRange={setRange}
-          loading={historyQuery.isLoading}
+          loading={valuationHistoryQuery.isLoading}
         />
       )}
-      {historyQuery.error && <p className="down">{(historyQuery.error as Error).message}</p>}
+      {valuationHistoryQuery.error && <p className="down">{(valuationHistoryQuery.error as Error).message}</p>}
       {portfolios.length > 0 && (
         <div data-testid="account-balance">
           <button

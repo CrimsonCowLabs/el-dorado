@@ -39,10 +39,6 @@ function optionPrice(
   prices: ClosingPrices
 ): Priced | null {
   const { symbol, expiration, optionType, strike } = contract;
-  if (expiration !== null && expiration < date) {
-    const underlying = prices.close(symbol);
-    if (underlying !== null) return { price: Math.max(0, optionType === "PUT" ? strike - underlying : underlying - strike), stale: false };
-  }
   const quote = prices.optionQuote(symbol, expiration, optionType, strike);
   const mid = optionMid(quote);
   if (mid !== null) return { price: mid, stale: false };

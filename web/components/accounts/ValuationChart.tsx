@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { fmt } from "../../lib/api";
+import { money } from "../../lib/accountBalances";
 import {
   chartGeometry,
   nearestPoint,
@@ -11,7 +12,6 @@ import {
   type ValuationRange,
 } from "../../lib/valuationHistory";
 
-const money = (n: number) => `${n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
 const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
 

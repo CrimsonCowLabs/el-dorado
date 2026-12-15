@@ -145,8 +145,8 @@ mountOwnerAccountRoutes(app, {
 // hundreds of outbound calls per request — see getQuotes) fast enough to get
 // this deployment's IP rate-limited or banned by Nasdaq/Yahoo/Stooq/SEC.
 app.use("/api", rateLimit({ windowMs: 60_000, max: 240 }), marketRouter);
-// Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
-// Valuation history from the stored Daily Valuations (ADR-0020, #56), for the Accounts page's chart.
+// Valuation history from the stored Daily Valuations (ADR-0020, #56), for the Accounts page's
+// chart, behind the API key like the rest of /api/portfolios below.
 app.use(
   "/api/portfolios/valuations",
   requireApiKey,
@@ -155,6 +155,7 @@ app.use(
     portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
   })
 );
+// Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
 app.use("/api/portfolios", requireApiKey, portfolioRouter);
 app.use("/api/portfolios", requireApiKey, pendingActionsRouter);
 app.use("/api/portfolios", requireApiKey, ordersRouter);

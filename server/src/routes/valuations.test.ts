@@ -186,7 +186,7 @@ describe("Daily Valuations", () => {
     expect(countRows("daily_valuation_positions")).toBe(1);
 
     expect((await call("DELETE", `/api/portfolios/${main}`)).status).toBe(204);
-    expect(deps.store.history().map((v) => v.portfolioId)).toEqual([other]);
+    expect(deps.store.list().map((v) => v.portfolioId)).toEqual([other]);
     expect(countRows("daily_valuation_positions")).toBe(0);
   });
 
@@ -201,7 +201,7 @@ describe("Daily Valuations", () => {
     expect(await runDailyValuation("2026-12-11", deps)).toEqual({ valued: [], failed: [{ portfolioId: id, problem: "its Broker couldn't be reached" }] });
     brokerDown = false;
     await runDailyValuation("2026-12-14", deps);
-    expect(deps.store.history().map((v) => [v.date, v.value, v.cash])).toEqual([["2026-12-14", 875, 75]]);
+    expect(deps.store.list().map((v) => [v.date, v.value, v.cash])).toEqual([["2026-12-14", 875, 75]]);
   });
 
   it("refuses a range it doesn't know", async () => {

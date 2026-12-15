@@ -16,8 +16,6 @@ import type { WorkspaceStore } from "./workspace.js";
 
 /** How many symbols' daily Price Bars are fetched at once. */
 const REFRESH_CONCURRENCY = 4;
-/** How far before the day the refresh reads, so a series the store doesn't have yet is fetched whole. */
-const REFRESH_LOOKBACK_SECONDS = 7 * 86_400;
 
 /** A daily Price Bar's time for an ET date: UTC midnight of it, as the store keys daily bars. */
 export const dailyBarTime = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
@@ -31,8 +29,11 @@ export async function refreshDailyCloses(symbols: string[], date: string): Promi
   const time = dailyBarTime(date);
   const found = await mapWithConcurrency(symbols, REFRESH_CONCURRENCY, async (symbol) => {
     try {
-      const bars = await priceHistory.getDailyHistory(symbol, time - REFRESH_LOOKBACK_SECONDS);
-      const bar = bars.find((b) => b.time === time);
+      // The 1Y window is the stored daily series, refreshed unless fresh. A refresh that failed
+      // serves the stored bars as stale, whose bar for the day may be one still forming earlier.
+      const { candles, stale } = await priceHistory.getHistoryWithFreshness(symbol, "1Y");
+      if (stale) throw new Error("its refresh failed");
+      const bar = candles.find((b) => b.time === time);
       return bar ? ([symbol, bar.close] as const) : null;
     } catch (err) {
       console.warn(`[daily-valuation] daily Price Bars for ${symbol} failed:`, err instanceof Error ? err.message : err);

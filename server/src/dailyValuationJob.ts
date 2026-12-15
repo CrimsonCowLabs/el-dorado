@@ -72,9 +72,10 @@ export interface DailyValuationResult {
 /**
  * Values every Portfolio not yet valued on `date` and stores each one that could be as a live
  * Daily Valuation. First the daily Price Bars are brought up to date for the symbols those
- * Portfolios hold (and, on `withWatchlist`, every watched one), and Linked Portfolios synced.
+ * Portfolios hold and every watched one (on every try, so one a failed try missed is caught up),
+ * and Linked Portfolios synced.
  */
-export async function runDailyValuation(date: string, deps: DailyValuationDeps, { withWatchlist = true } = {}): Promise<DailyValuationResult> {
+export async function runDailyValuation(date: string, deps: DailyValuationDeps): Promise<DailyValuationResult> {
   const valued = deps.store.valuedOn(date);
   const ids = deps.portfolioIds().filter((id) => !valued.has(id));
   const failed: DailyValuationResult["failed"] = [];
@@ -89,7 +90,7 @@ export async function runDailyValuation(date: string, deps: DailyValuationDeps, 
 
   const positions = toValue.flatMap((p) => p.positions);
   const held = positions.map((p) => p.symbol);
-  const symbols = [...new Set([...held, ...(withWatchlist ? deps.watchlist() : [])].map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  const symbols = [...new Set([...held, ...deps.watchlist()].map((s) => s.trim().toUpperCase()).filter(Boolean))];
   const [closes, quotes] = await Promise.all([deps.refreshDailyCloses(symbols, date), deps.optionQuotes(positions)]);
 
   const done: number[] = [];
@@ -128,7 +129,7 @@ export async function tickDailyValuation(
     date = dailyValuationDue(now, (d) => deps.store.run(d), calendar);
     if (date === null) return null;
     const run = deps.store.recordAttempt(date, now.toISOString());
-    const result = await runDailyValuation(date, deps, { withWatchlist: run.attempts === 1 });
+    const result = await runDailyValuation(date, deps);
     for (const f of result.failed) console.warn(`[daily-valuation] ${date}: Portfolio ${f.portfolioId} not valued (try ${run.attempts}): ${f.problem}`);
     if (result.failed.length === 0 || run.attempts >= DAILY_VALUATION_MAX_ATTEMPTS) deps.store.finishRun(date, new Date().toISOString());
     return { date, result };

@@ -43,24 +43,31 @@ export interface HistoryPoint {
 
 /**
  * The summed series of the `members` Portfolios over `points` (every Daily Valuation, oldest first).
- * A Portfolio counts from its first Daily Valuation on. A day on which a Portfolio that counts has
- * no Daily Valuation (a Linked Portfolio whose Broker was unreachable, say) is left out rather than
- * summed short, so the chart draws straight across it.
+ * A Portfolio counts from its first Daily Valuation to its last. A day inside that span on which it
+ * has none (a Linked Portfolio whose Broker was unreachable, say) is left out rather than summed
+ * short, so the chart draws straight across it. Past its last one (its Broker gone for good, or
+ * today's not yet taken) it no longer counts, so one Portfolio can't empty the balance's series.
  */
 export function combinedSeries(points: readonly ValuationPoint[], members: ReadonlySet<number>): HistoryPoint[] {
   const byDate = new Map<string, ValuationPoint[]>();
+  const span = new Map<number, { first: string; last: string }>();
   for (const p of points) {
     if (!members.has(p.portfolioId)) continue;
     const day = byDate.get(p.date);
     if (day) day.push(p);
     else byDate.set(p.date, [p]);
+    const s = span.get(p.portfolioId);
+    if (!s) span.set(p.portfolioId, { first: p.date, last: p.date });
+    else {
+      if (p.date < s.first) s.first = p.date;
+      if (p.date > s.last) s.last = p.date;
+    }
   }
-  const counted = new Set<number>();
   const series: HistoryPoint[] = [];
   for (const date of [...byDate.keys()].sort()) {
     const day = byDate.get(date) as ValuationPoint[];
-    for (const p of day) counted.add(p.portfolioId);
-    if (day.length < counted.size) continue;
+    const counted = [...span.values()].filter((s) => s.first <= date && date <= s.last).length;
+    if (day.length < counted) continue;
     series.push({ date, value: day.reduce((sum, p) => sum + p.value, 0), backfilled: day.some((p) => p.kind === "backfilled") });
   }
   return series;
