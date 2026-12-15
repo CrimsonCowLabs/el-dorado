@@ -1014,7 +1014,7 @@ describe("GET /credit-spread-candidates (bulk universe scan route, issue eodgooc
     const handler = layer.route.stack[1].handle as (req: Request, res: Response, next: () => void) => unknown;
     const req = { query: {} } as unknown as Request;
     const res = fakeRes();
-    // As requireApiKey (stack[0]) would for a call with the API key alone: the first Admin.
+    // As requireApiKey (stack[0]) would for the first Admin's Web Session or API Token.
     actAs()(req, res, () => {});
 
     await handler(req, res, () => {});

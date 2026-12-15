@@ -59,7 +59,7 @@ The API has always been reached with `API_KEY`, which named no one. Now a call t
 
 - **The web proxy** keeps sending `API_KEY` and adds the User of the Web Session. The browser still never sees either.
 - **A User makes API Tokens** in Settings › Profile for their own scripts: each has a name, is shown once and stored only as a hash, is **read-only** or **full**, can expire (never, 30, 90 or 365 days), lists when it was last used and can be revoked. A full token can do what the User can in the web app except manage their own sign-in (password, passkeys, tokens). Disabling or deleting the User ends their tokens.
-- **`API_KEY` alone, for one release, acts as the first Admin** and logs a deprecation warning, so existing scripts keep working through the upgrade. In the release after, a call with `API_KEY` and no User is refused on owned routes and keeps working only on shared ones (market data, health).
+- **`API_KEY` alone, for one release, acts as the first Admin** (ended in #72) and logs a deprecation warning, so existing scripts keep working through the upgrade. In the release after, a call with `API_KEY` and no User is refused on owned routes and keeps working only on shared ones (market data, health).
 
 ## Considered options
 

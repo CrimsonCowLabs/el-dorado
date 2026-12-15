@@ -211,7 +211,7 @@ describe("promoting, demoting and the Admins the server needs", () => {
   it("promotes a User to Admin, who can then manage Users, and lets them step down", async () => {
     expect((await call("PATCH", `/api/users/${beaId}`, { session: ann, body: { role: "admin" } })).body.user.role).toBe("admin");
     expect((await call("GET", "/api/users", { session: bea })).status).toBe(200);
-    // Even with another Admin, the first Admin stays one: the API key and shared market data act as them.
+    // Even with another Admin, the first Admin stays one: the shared market data acts as them.
     expect((await call("PATCH", "/api/users/1", { session: bea, body: { role: "user" } })).body.error).toMatch(/first Admin/);
     expect((await call("DELETE", "/api/users/1?confirm=Ann", { session: bea })).status).toBe(409);
     expect((await call("PATCH", `/api/users/${beaId}`, { session: bea, body: { role: "user" } })).status).toBe(200);
