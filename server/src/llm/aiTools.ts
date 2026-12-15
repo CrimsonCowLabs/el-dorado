@@ -14,6 +14,7 @@ import {
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
+import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuationTools.js";
 
 export const aiToolRegistry = createAiToolRegistry();
 
@@ -30,3 +31,5 @@ aiToolRegistry.register({ def: GET_TRANSACTION_HISTORY_TOOL, run: runGetTransact
 aiToolRegistry.register({ def: PROPOSE_ORDER_TOOL, run: runProposeOrderTool });
 // And a Cash Balance only as a SET_CASH Pending Action (ADR-0019, #55).
 aiToolRegistry.register({ def: PROPOSE_CASH_BALANCE_TOOL, run: runProposeCashBalanceTool });
+// Valuation history from Daily Valuations is read-only (ADR-0020, #58).
+aiToolRegistry.register({ def: GET_VALUATION_HISTORY_TOOL, run: runGetValuationHistoryTool });
