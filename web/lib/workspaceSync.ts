@@ -21,11 +21,14 @@
 //   edit is saved over a newer copy rather than replaced by it.
 // - Another terminal.db (#47): a version counts only in the database that made it, so the browser
 //   remembers it with that database's identity (SYNCED_KEY). When the server's identity isn't the
-//   remembered one (another volume, a restored backup, a fresh DATA_DIR, or a browser that synced
+//   remembered one (another volume, a fresh DATA_DIR, or a browser that synced
 //   before identities, which remembers only a version), the browser treats itself as never
 //   synced: it takes the server's copy, or seeds an empty server by the usual rule, and never
 //   uploads because its own version is higher. The copy it replaces is set aside under
 //   BEFORE_SYNC_KEY even over an older one, since a database swap is when a layout is lost.
+//   An edit made from another database's copy is set aside and replaced too, rather than saved:
+//   a save names the identity it was made from, and the server refuses it for another, as when
+//   a save that failed is tried again after the swap.
 
 import type { LayoutItem, WidgetInstance } from "../store/terminal";
 
@@ -57,6 +60,10 @@ type Remembered = { identity: string | null; version: number };
 /** A GET's answer: the server's Workspace, or "unchanged" when it is still the version the page
  * said it had (`?known=`), so nothing is downloaded. */
 export type WorkspaceAnswer = ServerWorkspace | "unchanged";
+
+/** A PUT's answer: the saved Workspace, or "other-database" when the save named the identity of
+ * another terminal.db than the server's (409), and nothing was saved. */
+export type SaveAnswer = ServerWorkspace | "other-database";
 
 export const WORKSPACE_PATH = "/api/workspace";
 
@@ -93,8 +100,10 @@ export interface WorkspaceSyncDeps {
    * "unchanged" instead of the Workspace when its Workspace is still that one: the same version
    * of the same terminal.db. */
   fetchWorkspace(known: SyncedVersion | null): Promise<WorkspaceAnswer>;
-  /** `keepalive` is set when the page is going away, so the save outlives it. */
-  saveWorkspace(workspace: Workspace, options: { keepalive: boolean }): Promise<ServerWorkspace>;
+  /** `keepalive` is set when the page is going away, so the save outlives it. `identity` is the
+   * database the page's copy was last matched with, if it knows one, and the server refuses the
+   * save when that is another than its own. */
+  saveWorkspace(workspace: Workspace, options: { keepalive: boolean; identity: string | null }): Promise<SaveAnswer>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Calls `onHidden` when the page is hidden or closed; returns the unsubscribe. */
   onPageHidden(onHidden: () => void): () => void;
@@ -130,7 +139,9 @@ export function decideOnServerCopy({
   synced: Remembered | null;
   unsaved: boolean;
 }): ServerCopyDecision {
-  if (unsaved) return "upload";
+  // An edit wins, but for one made from another database's copy: saving it would replace this
+  // database's Workspace with a layout built on that one.
+  if (unsaved) return server !== "unchanged" && server.workspace && fromOtherDatabase(synced, server) ? "take" : "upload";
   if (server === "unchanged") return "keep";
   if (!server.workspace) return sameWorkspace(local, defaults) ? "keep" : "upload";
   if (sameWorkspace(server.workspace, local)) return "keep";
@@ -143,6 +154,12 @@ export function decideOnServerCopy({
  * no identity, is of none. */
 function sameDatabase(synced: Remembered | null, server: ServerWorkspace): synced is SyncedVersion {
   return synced !== null && synced.identity !== null && synced.identity === server.identity;
+}
+
+/** Whether the remembered version is known to be of another terminal.db than the server's. A
+ * version from before #47 names no database, so it isn't known to be of another. */
+function fromOtherDatabase(synced: Remembered | null, server: ServerWorkspace): boolean {
+  return synced !== null && synced.identity !== null && synced.identity !== server.identity;
 }
 
 /** What this browser remembers it last matched, from localStorage: a SyncedVersion, or a version
@@ -241,8 +258,14 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
     const workspace = workspaceOf(deps.readLocal());
     const key = workspaceKey(workspace);
     deps
-      .saveWorkspace(workspace, { keepalive })
+      .saveWorkspace(workspace, { keepalive, identity: synced?.identity ?? null })
       .then((saved) => {
+        // The server's terminal.db isn't the one this copy was made from: the edit stays unsaved
+        // and the server's copy is fetched, which replaces it and sets it aside.
+        if (saved === "other-database") {
+          if (!stopped) void pull();
+          return;
+        }
         // The latest save's version is the newest, even if an earlier one answers after it.
         if (sent > answered) {
           answered = sent;
@@ -330,6 +353,12 @@ export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {
       if (!sameWorkspace(local, deps.defaults) && (otherDatabase || storage.getItem(BEFORE_SYNC_KEY) === null)) {
         storage.setItem(BEFORE_SYNC_KEY, JSON.stringify(local));
       }
+      // An edit made from another database's copy, set aside above, is not saved.
+      unsaved = false;
+      clearTimeout(timer);
+      timer = undefined;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
       seen = workspaceKey(copy.workspace);
       setSynced(copy);
       deps.applyServerCopy(copy.workspace);

@@ -176,6 +176,34 @@ describe("PUT /api/workspace", () => {
     expect(store.get().workspace).toBeNull();
   });
 
+  // #47: a save made from another terminal.db's Workspace, say one retried across a swap of
+  // DATA_DIR, would replace this database's with a layout built on the other.
+  it("refuses with 409 a save that names another database's identity, and keeps the stored Workspace", async () => {
+    const { identity } = (await call("PUT", "/api/workspace", { workspace })).body;
+    const res = await call("PUT", "/api/workspace", { workspace: { ...workspace, watchlist: ["TSLA"] }, identity: "another-identity" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toEqual(expect.any(String));
+    expect(store.get()).toMatchObject({ workspace, version: 1, identity });
+  });
+
+  it.each([
+    ["names this database's identity", (identity: string) => identity],
+    ["names none, as a browser that never synced", () => undefined],
+  ])("takes a save that %s", async (_, named) => {
+    const { identity } = (await call("PUT", "/api/workspace", { workspace })).body;
+    const next = { ...workspace, watchlist: ["TSLA"] };
+    const res = await call("PUT", "/api/workspace", { workspace: next, identity: named(identity) });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ workspace: next, version: 2, identity });
+  });
+
+  it("takes a save naming another database's identity when nothing is stored yet: it seeds this one", async () => {
+    const res = await call("PUT", "/api/workspace", { workspace, identity: "another-identity" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ workspace, version: 1, identity: expect.any(String) });
+    expect(res.body.identity).not.toBe("another-identity");
+  });
+
   it("takes a Workspace larger than the API's usual 100 KB body", async () => {
     const big = { ...workspace, watchlist: Array.from({ length: 20_000 }, (_, n) => `S${n}`) };
     expect(JSON.stringify({ workspace: big }).length).toBeGreaterThan(150 * 1024);

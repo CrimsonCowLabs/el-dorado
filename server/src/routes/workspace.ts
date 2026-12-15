@@ -7,7 +7,9 @@
 //                                       -> 204, nothing, when that is still the stored version
 //                                          of this terminal.db's Workspace (#44: a tab coming
 //                                          back into focus asks this way; #47: the identity)
-//   PUT /api/workspace  { workspace }   -> the same body, after storing it
+//   PUT /api/workspace  { workspace, identity? }
+//                                       -> the same body, after storing it; 409 when `identity`
+//                                          names another terminal.db than this one's (#47)
 //
 // `identity` is made with the first save and never changes after (#47), so a browser can tell a
 // replaced or fresh terminal.db from the one whose version it remembers.
@@ -38,6 +40,14 @@ function workspaceRouter(store: WorkspaceStore) {
     const workspace: unknown = req.body?.workspace;
     const problem = workspaceProblem(workspace);
     if (problem) return res.status(400).json({ error: problem });
+    // A save names the identity of the database it was made from (#47). Another one's would
+    // replace this Workspace with a layout built on that one, so it is refused; the browser then
+    // takes this one. One naming none, or any save to an empty database, is taken.
+    const named: unknown = req.body.identity;
+    const { identity } = store.get();
+    if (typeof named === "string" && identity !== null && named !== identity) {
+      return res.status(409).json({ error: "This save is of another database's Workspace." });
+    }
     res.json(store.put(workspace as Workspace));
   });
 

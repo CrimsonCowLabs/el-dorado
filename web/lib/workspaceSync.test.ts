@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BEFORE_SYNC_KEY,
+  RETRY_FIRST_MS,
   RETRY_MAX_MS,
   SAVE_DELAY_MS,
   OLD_SYNCED_VERSION_KEY,
   startWorkspaceSync,
   SYNCED_KEY,
+  type SaveAnswer,
   type ServerWorkspace,
   type SyncedVersion,
   type Workspace,
@@ -81,11 +83,14 @@ function fakeServer(
     identity: stored.identity ?? "db-made-by-first-save",
   });
   const saves: { workspace: Workspace; keepalive: boolean }[] = [];
+  /** Saves refused for naming another database's identity. */
+  const refused: Workspace[] = [];
   /** Every GET's answer: the Workspace downloaded, or "unchanged" when the page had its version. */
   const gets: WorkspaceAnswer[] = [];
   let answerGet: () => void = () => {};
   return {
     saves,
+    refused,
     gets,
     get stored() {
       return stored;
@@ -112,7 +117,15 @@ function fakeServer(
       answerGet();
       await vi.advanceTimersByTimeAsync(0);
     },
-    saveWorkspace: async (workspace: Workspace, { keepalive }: { keepalive: boolean }) => {
+    /** Refuses a save naming another database's identity than the stored one, as PUT does. */
+    saveWorkspace: async (
+      workspace: Workspace,
+      { keepalive, identity = null }: { keepalive: boolean; identity?: string | null }
+    ): Promise<SaveAnswer> => {
+      if (identity !== null && stored.identity !== null && identity !== stored.identity) {
+        refused.push(workspace);
+        return "other-database";
+      }
       saves.push({ workspace, keepalive });
       stored = bump(workspace);
       return stored;
@@ -286,7 +299,7 @@ describe("taking the server's Workspace", () => {
   });
 });
 
-// #47: switching to another data volume, restoring a backup or starting a fresh DATA_DIR puts
+// #47: switching to another data volume or starting a fresh DATA_DIR puts
 // another terminal.db behind the server, whose versions count from its own start. A browser that
 // remembers a version of another database's Workspace treats itself as never synced.
 describe("a terminal.db replaced behind the server", () => {
@@ -369,6 +382,46 @@ describe("a terminal.db replaced behind the server", () => {
     await server.answer();
     expect(store.state).toEqual(OTHER);
     expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(OLDER);
+  });
+
+  it("takes the new database's copy over an edit made before it answered, and sets the edit aside", async () => {
+    remember(9);
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: OTHER, version: 3, updatedAt: null, identity: "db-2" });
+    start(store, server);
+    store.edit({ activeSymbol: "AMD" });
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual({ ...MINE, activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.saves).toEqual([]);
+    expect(server.refused).toEqual([]);
+  });
+
+  it("never saves an edit retried across the swap over the new database's copy, and takes that copy", async () => {
+    // The edit's save fails while the API restarts onto another DATA_DIR; its retry is refused.
+    const store = fakeStore(MINE);
+    const server = fakeServer({ workspace: MINE, version: 4, updatedAt: null });
+    start(store, server);
+    await server.answer();
+    const realSave = server.saveWorkspace;
+    server.saveWorkspace = vi.fn().mockRejectedValueOnce(new Error("fetch failed")).mockImplementation(realSave);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.edit({ activeSymbol: "AMD" });
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+    server.replaceDatabase({ workspace: OTHER, version: 2, updatedAt: null, identity: "db-2" });
+
+    await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS);
+    expect(server.refused).toEqual([{ ...MINE, activeSymbol: "AMD" }]);
+    await server.answer();
+    expect(store.state).toEqual(OTHER);
+    expect(server.stored).toMatchObject({ workspace: OTHER, version: 2, identity: "db-2" });
+    expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual({ ...MINE, activeSymbol: "AMD" });
+    expect(remembered()).toEqual({ identity: "db-2", version: 2 });
+    // Nothing is left to save, or to try again.
+    await vi.advanceTimersByTimeAsync(RETRY_MAX_MS * 2);
+    expect(server.saves).toEqual([]);
+    expect(server.refused).toHaveLength(1);
   });
 });
 
@@ -480,7 +533,7 @@ describe("saving the Workspace", () => {
     const realSave = server.saveWorkspace;
     server.saveWorkspace = vi.fn(
       (ws: Workspace, o: { keepalive: boolean }) =>
-        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+        new Promise<SaveAnswer>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
     );
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
@@ -503,14 +556,14 @@ describe("saving the Workspace", () => {
     const answers: (() => void)[] = [];
     server.saveWorkspace = vi.fn(
       (ws: Workspace, o: { keepalive: boolean }) =>
-        new Promise<ServerWorkspace>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
+        new Promise<SaveAnswer>((resolve) => answers.push(() => void realSave(ws, o).then(resolve)))
     );
     store.edit({ activeSymbol: "AMD" });
     await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
     store.edit({ activeSymbol: "XOM" });
     hide();
     expect(server.saveWorkspace).toHaveBeenCalledTimes(2);
-    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true });
+    expect(server.saveWorkspace).toHaveBeenLastCalledWith({ ...MINE, activeSymbol: "XOM" }, { keepalive: true, identity: DB });
     // When the page stays (only hidden), both answer and nothing is sent again.
     answers.forEach((answer) => answer());
     await vi.advanceTimersByTimeAsync(5000);

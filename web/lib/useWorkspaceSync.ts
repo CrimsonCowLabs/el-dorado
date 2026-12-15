@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import {
   startWorkspaceSync,
   WORKSPACE_PATH,
-  type ServerWorkspace,
+  type SaveAnswer,
   type SyncedVersion,
   type Workspace,
   type WorkspaceAnswer,
@@ -19,14 +19,20 @@ import {
 /** Browsers refuse a keepalive request whose body is over 64 KB; a larger save goes as usual. */
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
-async function saveWorkspace(workspace: Workspace, { keepalive }: { keepalive: boolean }): Promise<ServerWorkspace> {
-  const body = JSON.stringify({ workspace });
+/** PUT /api/workspace, naming the terminal.db the copy was made from; the server answers 409 when
+ * that isn't its own (#47). */
+async function saveWorkspace(
+  workspace: Workspace,
+  { keepalive, identity }: { keepalive: boolean; identity: string | null }
+): Promise<SaveAnswer> {
+  const body = JSON.stringify(identity === null ? { workspace } : { workspace, identity });
   const res = await fetch(WORKSPACE_PATH, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body,
     keepalive: keepalive && new TextEncoder().encode(body).length <= KEEPALIVE_MAX_BYTES,
   });
+  if (res.status === 409) return "other-database";
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data);
