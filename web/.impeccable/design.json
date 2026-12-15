@@ -1,0 +1,653 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-15T19:26:37+00:00",
+  "title": "Design System: El Dorado",
+  "extensions": {
+    "scope": {
+      "root": ".signed-out",
+      "stylesheet": "web/components/auth/signedOut.css",
+      "cssVarPrefix": "--so-",
+      "classPrefix": "so-",
+      "covers": [
+        "/sign-in",
+        "/sign-up",
+        "/setup (first step)",
+        "passkey offer",
+        "/change-password"
+      ],
+      "notCovered": "The Workspace, Accounts and Settings still use web/app/globals.css (older monospace terminal look); not part of this system."
+    },
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Concourse Ground",
+        "canonical": "#121417",
+        "cssVar": "--so-ground",
+        "tonalRamp": [
+          "oklch(15% 0.004 258)",
+          "oklch(26% 0.006 258)",
+          "oklch(38% 0.005 258)",
+          "oklch(49% 0.004 258)",
+          "oklch(61% 0.003 258)",
+          "oklch(72% 0.003 258)",
+          "oklch(84% 0.002 258)",
+          "oklch(95% 0.001 258)"
+        ]
+      },
+      "steel-hi": {
+        "role": "neutral",
+        "displayName": "Steel High",
+        "canonical": "#c4c9cf",
+        "cssVar": "--so-steel-hi",
+        "tonalRamp": [
+          "oklch(15% 0.002 253)",
+          "oklch(26% 0.003 253)",
+          "oklch(38% 0.005 253)",
+          "oklch(49% 0.006 253)",
+          "oklch(61% 0.007 253)",
+          "oklch(72% 0.009 253)",
+          "oklch(84% 0.010 253)",
+          "oklch(95% 0.005 253)"
+        ]
+      },
+      "steel": {
+        "role": "neutral",
+        "displayName": "Brushed Steel",
+        "canonical": "#9da3ab",
+        "cssVar": "--so-steel",
+        "tonalRamp": [
+          "oklch(15% 0.003 256)",
+          "oklch(26% 0.006 256)",
+          "oklch(38% 0.008 256)",
+          "oklch(49% 0.010 256)",
+          "oklch(61% 0.012 256)",
+          "oklch(72% 0.013 256)",
+          "oklch(84% 0.012 256)",
+          "oklch(95% 0.006 256)"
+        ]
+      },
+      "steel-lo": {
+        "role": "neutral",
+        "displayName": "Steel Low",
+        "canonical": "#6b7179",
+        "cssVar": "--so-steel-lo",
+        "tonalRamp": [
+          "oklch(15% 0.005 256)",
+          "oklch(26% 0.010 256)",
+          "oklch(38% 0.012 256)",
+          "oklch(49% 0.014 256)",
+          "oklch(61% 0.013 256)",
+          "oklch(72% 0.011 256)",
+          "oklch(84% 0.010 256)",
+          "oklch(95% 0.005 256)"
+        ]
+      },
+      "steel-edge": {
+        "role": "neutral",
+        "displayName": "Steel Edge",
+        "canonical": "#3a3e44",
+        "cssVar": "--so-steel-edge",
+        "tonalRamp": [
+          "oklch(15% 0.005 258)",
+          "oklch(26% 0.010 258)",
+          "oklch(38% 0.011 258)",
+          "oklch(49% 0.010 258)",
+          "oklch(61% 0.008 258)",
+          "oklch(72% 0.007 258)",
+          "oklch(84% 0.005 258)",
+          "oklch(95% 0.002 258)"
+        ]
+      },
+      "flap": {
+        "role": "neutral",
+        "displayName": "Flap",
+        "canonical": "#17181a",
+        "cssVar": "--so-flap",
+        "tonalRamp": [
+          "oklch(15% 0.002 264)",
+          "oklch(26% 0.004 264)",
+          "oklch(38% 0.003 264)",
+          "oklch(49% 0.003 264)",
+          "oklch(61% 0.002 264)",
+          "oklch(72% 0.002 264)",
+          "oklch(84% 0.001 264)",
+          "oklch(95% 0.001 264)"
+        ]
+      },
+      "flap-top": {
+        "role": "neutral",
+        "displayName": "Flap Top",
+        "canonical": "#1d1f21",
+        "cssVar": "--so-flap-top",
+        "tonalRamp": [
+          "oklch(15% 0.003 248)",
+          "oklch(26% 0.005 248)",
+          "oklch(38% 0.004 248)",
+          "oklch(49% 0.003 248)",
+          "oklch(61% 0.003 248)",
+          "oklch(72% 0.002 248)",
+          "oklch(84% 0.001 248)",
+          "oklch(95% 0.001 248)"
+        ]
+      },
+      "flap-hinge": {
+        "role": "neutral",
+        "displayName": "Hinge",
+        "canonical": "#000000",
+        "cssVar": "--so-flap-hinge",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(26% 0.000 0)",
+          "oklch(38% 0.000 0)",
+          "oklch(49% 0.000 0)",
+          "oklch(61% 0.000 0)",
+          "oklch(72% 0.000 0)",
+          "oklch(84% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "flap-text": {
+        "role": "neutral",
+        "displayName": "Flap Text",
+        "canonical": "#f1eee6",
+        "cssVar": "--so-flap-text",
+        "tonalRamp": [
+          "oklch(15% 0.002 90)",
+          "oklch(26% 0.003 90)",
+          "oklch(38% 0.004 90)",
+          "oklch(49% 0.005 90)",
+          "oklch(61% 0.007 90)",
+          "oklch(72% 0.008 90)",
+          "oklch(84% 0.010 90)",
+          "oklch(95% 0.007 90)"
+        ]
+      },
+      "face": {
+        "role": "neutral",
+        "displayName": "Panel Face",
+        "canonical": "#17191c",
+        "cssVar": "--so-face",
+        "tonalRamp": [
+          "oklch(15% 0.004 258)",
+          "oklch(26% 0.006 258)",
+          "oklch(38% 0.005 258)",
+          "oklch(49% 0.004 258)",
+          "oklch(61% 0.004 258)",
+          "oklch(72% 0.003 258)",
+          "oklch(84% 0.002 258)",
+          "oklch(95% 0.001 258)"
+        ]
+      },
+      "well": {
+        "role": "neutral",
+        "displayName": "Well",
+        "canonical": "#0c0d0f",
+        "cssVar": "--so-well",
+        "tonalRamp": [
+          "oklch(15% 0.003 264)",
+          "oklch(26% 0.004 264)",
+          "oklch(38% 0.003 264)",
+          "oklch(49% 0.003 264)",
+          "oklch(61% 0.002 264)",
+          "oklch(72% 0.002 264)",
+          "oklch(84% 0.001 264)",
+          "oklch(95% 0.001 264)"
+        ]
+      },
+      "board-well": {
+        "role": "neutral",
+        "displayName": "Board Well",
+        "canonical": "#050607",
+        "cssVar": "--so-board-well",
+        "tonalRamp": [
+          "oklch(15% 0.002 245)",
+          "oklch(26% 0.003 245)",
+          "oklch(38% 0.003 245)",
+          "oklch(49% 0.002 245)",
+          "oklch(61% 0.002 245)",
+          "oklch(72% 0.001 245)",
+          "oklch(84% 0.001 245)",
+          "oklch(95% 0.001 245)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#2c3035",
+        "cssVar": "--so-rule",
+        "tonalRamp": [
+          "oklch(15% 0.005 254)",
+          "oklch(26% 0.010 254)",
+          "oklch(38% 0.010 254)",
+          "oklch(49% 0.008 254)",
+          "oklch(61% 0.007 254)",
+          "oklch(72% 0.005 254)",
+          "oklch(84% 0.004 254)",
+          "oklch(95% 0.002 254)"
+        ]
+      },
+      "row-rule": {
+        "role": "neutral",
+        "displayName": "Row Rule",
+        "canonical": "#15171a",
+        "cssVar": "--so-row-rule",
+        "tonalRamp": [
+          "oklch(15% 0.004 258)",
+          "oklch(26% 0.006 258)",
+          "oklch(38% 0.005 258)",
+          "oklch(49% 0.004 258)",
+          "oklch(61% 0.004 258)",
+          "oklch(72% 0.003 258)",
+          "oklch(84% 0.002 258)",
+          "oklch(95% 0.001 258)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#ebe8e0",
+        "cssVar": "--so-text",
+        "tonalRamp": [
+          "oklch(15% 0.002 90)",
+          "oklch(26% 0.003 90)",
+          "oklch(38% 0.004 90)",
+          "oklch(49% 0.005 90)",
+          "oklch(61% 0.007 90)",
+          "oklch(72% 0.008 90)",
+          "oklch(84% 0.010 90)",
+          "oklch(95% 0.007 90)"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Text Muted",
+        "canonical": "#a4a9b0",
+        "cssVar": "--so-text-muted",
+        "tonalRamp": [
+          "oklch(15% 0.002 257)",
+          "oklch(26% 0.005 257)",
+          "oklch(38% 0.007 257)",
+          "oklch(49% 0.008 257)",
+          "oklch(61% 0.010 257)",
+          "oklch(72% 0.011 257)",
+          "oklch(84% 0.010 257)",
+          "oklch(95% 0.005 257)"
+        ]
+      },
+      "amber": {
+        "role": "primary",
+        "displayName": "Lamp Amber",
+        "canonical": "#ffb020",
+        "cssVar": "--so-amber",
+        "tonalRamp": [
+          "oklch(15% 0.025 75)",
+          "oklch(26% 0.058 75)",
+          "oklch(38% 0.081 75)",
+          "oklch(49% 0.103 75)",
+          "oklch(61% 0.125 75)",
+          "oklch(72% 0.147 75)",
+          "oklch(84% 0.161 75)",
+          "oklch(95% 0.083 75)"
+        ]
+      },
+      "amber-hover": {
+        "role": "primary",
+        "displayName": "Amber Hover",
+        "canonical": "#ffc552",
+        "cssVar": "--so-amber-hover",
+        "tonalRamp": [
+          "oklch(15% 0.022 82)",
+          "oklch(26% 0.044 82)",
+          "oklch(38% 0.064 82)",
+          "oklch(49% 0.083 82)",
+          "oklch(61% 0.102 82)",
+          "oklch(72% 0.122 82)",
+          "oklch(84% 0.141 82)",
+          "oklch(95% 0.077 82)"
+        ]
+      },
+      "amber-ink": {
+        "role": "primary",
+        "displayName": "Amber Ink",
+        "canonical": "#17130a",
+        "cssVar": "--so-amber-ink",
+        "tonalRamp": [
+          "oklch(15% 0.010 87)",
+          "oklch(26% 0.017 87)",
+          "oklch(38% 0.014 87)",
+          "oklch(49% 0.012 87)",
+          "oklch(61% 0.009 87)",
+          "oklch(72% 0.007 87)",
+          "oklch(84% 0.005 87)",
+          "oklch(95% 0.003 87)"
+        ]
+      },
+      "amber-dim": {
+        "role": "primary",
+        "displayName": "Amber Dim",
+        "canonical": "#6e5216",
+        "cssVar": "--so-amber-dim",
+        "tonalRamp": [
+          "oklch(15% 0.032 82)",
+          "oklch(26% 0.064 82)",
+          "oklch(38% 0.076 82)",
+          "oklch(49% 0.080 82)",
+          "oklch(61% 0.069 82)",
+          "oklch(72% 0.057 82)",
+          "oklch(84% 0.046 82)",
+          "oklch(95% 0.021 82)"
+        ]
+      },
+      "amber-glass": {
+        "role": "primary",
+        "displayName": "Amber Glass",
+        "canonical": "#8f6d1c",
+        "cssVar": "--so-amber-glass",
+        "tonalRamp": [
+          "oklch(15% 0.032 84)",
+          "oklch(26% 0.068 84)",
+          "oklch(38% 0.082 84)",
+          "oklch(49% 0.096 84)",
+          "oklch(61% 0.097 84)",
+          "oklch(72% 0.083 84)",
+          "oklch(84% 0.069 84)",
+          "oklch(95% 0.033 84)"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Refusal Red",
+        "canonical": "#f0706a",
+        "cssVar": "--so-red",
+        "tonalRamp": [
+          "oklch(15% 0.034 25)",
+          "oklch(26% 0.078 25)",
+          "oklch(38% 0.100 25)",
+          "oklch(49% 0.121 25)",
+          "oklch(61% 0.142 25)",
+          "oklch(72% 0.155 25)",
+          "oklch(84% 0.133 25)",
+          "oklch(95% 0.067 25)"
+        ]
+      },
+      "red-lamp": {
+        "role": "secondary",
+        "displayName": "Red Lamp",
+        "canonical": "#b0453e",
+        "cssVar": "--so-red-lamp",
+        "tonalRamp": [
+          "oklch(15% 0.047 27)",
+          "oklch(26% 0.097 27)",
+          "oklch(38% 0.116 27)",
+          "oklch(49% 0.135 27)",
+          "oklch(61% 0.129 27)",
+          "oklch(72% 0.110 27)",
+          "oklch(84% 0.091 27)",
+          "oklch(95% 0.043 27)"
+        ]
+      },
+      "red-wash": {
+        "role": "secondary",
+        "displayName": "Red Wash",
+        "canonical": "rgb(176 69 62 / 0.14)",
+        "cssVar": "--so-red-wash",
+        "tonalRamp": [
+          "oklch(15% 0.047 27)",
+          "oklch(26% 0.097 27)",
+          "oklch(38% 0.116 27)",
+          "oklch(49% 0.135 27)",
+          "oklch(61% 0.129 27)",
+          "oklch(72% 0.110 27)",
+          "oklch(84% 0.091 27)",
+          "oklch(95% 0.043 27)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The EL DORADO wordmark only, in flap cells; 30px below 800px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The panel title, the page's h1."
+      },
+      "board": {
+        "displayName": "Board",
+        "purpose": "Session names, ET hours and statuses in flap cells on the session board; 13px below 800px."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Every button label, caps."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels, caps."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "The session board's caption."
+      },
+      "column-head": {
+        "displayName": "Column Head",
+        "purpose": "The session board's column headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Intro lines and panel prose; the welcome line steps up to 17px at 800px and up."
+      },
+      "body-small": {
+        "displayName": "Body Small",
+        "purpose": "Notes, errors, links and the board's next-open line."
+      },
+      "input": {
+        "displayName": "Input",
+        "purpose": "Typed text; 16px so phones never zoom on focus."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Only a command to type, never prose."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lamp-unlit",
+        "value": "inset 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 2px 2px rgb(255 255 255 / 0.12)",
+        "purpose": "Glass bezel on CLOSED and NEXT lamps."
+      },
+      {
+        "name": "lamp-lit",
+        "value": "inset 0 0 0 1px rgb(0 0 0 / 0.35), 0 0 6px 1px rgb(255 176 32 / 0.55)",
+        "purpose": "The open session's lamp; the only outer glow in the system."
+      },
+      {
+        "name": "error-dot",
+        "value": "inset 0 0 0 1px #f0706a",
+        "purpose": "Rim of the 9px red lamp dot leading an error."
+      }
+    ],
+    "surfaces": [
+      {
+        "name": "steel-grain",
+        "value": "repeating-linear-gradient(180deg, rgb(255 255 255 / 0.07) 0 1px, rgb(0 0 0 / 0.05) 1px 2px, transparent 2px 3px)",
+        "purpose": "Fine horizontal grain over brushed steel."
+      },
+      {
+        "name": "steel-fill",
+        "value": "var(--so-steel-grain), linear-gradient(180deg, #c4c9cf, #9da3ab 55%, #6b7179)",
+        "purpose": "The frame round the panel (5px), wordmark and board (6px)."
+      },
+      {
+        "name": "flap-cell-face",
+        "value": "linear-gradient(180deg, #1d1f21 0 calc(50% - 1px), #000000 calc(50% - 1px) calc(50% + 1px), #17181a calc(50% + 1px) 100%)",
+        "purpose": "Upper flap, 2px hinge, lower flap, drawn behind the character."
+      },
+      {
+        "name": "lamp-lit-face",
+        "value": "radial-gradient(circle at 40% 35%, #fff4d6 0 18%, #ffb020 45%, #c77d00 100%)",
+        "purpose": "The lit lamp's glass."
+      }
+    ],
+    "motion": [
+      {
+        "name": "flap-flip-duration",
+        "value": "300ms",
+        "purpose": "One cell's flip (--so-flip-ms, FLIP_MS in FlapText.tsx)."
+      },
+      {
+        "name": "flap-flip-stagger",
+        "value": "55ms",
+        "purpose": "Delay between neighbouring cells starting (FLIP_STAGGER_MS)."
+      },
+      {
+        "name": "flap-flip-ease",
+        "value": "cubic-bezier(0.32, 0, 0.24, 1)",
+        "purpose": "The flip's easing."
+      },
+      {
+        "name": "flap-flip-keyframes",
+        "value": "rotateX 90deg (opacity 0) -> opacity 1 at 20% -> -14deg at 65% -> 5deg at 85% -> 0deg, perspective(8em), fill-mode backwards",
+        "purpose": "A cell turns on its hinge into place; transform and opacity only."
+      },
+      {
+        "name": "flap-reduced-motion",
+        "value": "none",
+        "purpose": "With prefers-reduced-motion: reduce no cell animates; text swaps in one step. Board changes are announced once in a polite live region."
+      },
+      {
+        "name": "board-refresh",
+        "value": "15000ms",
+        "purpose": "The session board re-reads the market calendar in the browser; no API call."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide",
+        "value": "800px",
+        "purpose": "Two-column sign-in, 46px wordmark, full four-row board."
+      },
+      {
+        "name": "smallest",
+        "value": "380px",
+        "purpose": "Below it the board's hours column hides."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one amber action per panel, full width; brightens on hover, dims while busy.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Sign in with passkey</button> <button class=\"ds-btn ds-btn-primary\" disabled>Waiting for your passkey…</button>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 18px;border:1px solid var(--so-steel-lo);border-radius:0;background:var(--so-face);color:var(--so-text);font-family:var(--so-face-board);font-size:17px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;cursor:pointer;}.ds-btn:hover{border-color:var(--so-steel-hi);}.ds-btn:focus-visible{outline:2px solid var(--so-amber);outline-offset:2px;}.ds-btn-primary{border-color:var(--so-amber);background:var(--so-amber);color:var(--so-amber-ink);}.ds-btn-primary:hover{border-color:var(--so-amber-hover);background:var(--so-amber-hover);color:var(--so-amber-ink);}.ds-btn-primary:disabled{border-color:var(--so-amber-dim);background:var(--so-amber-dim);color:var(--so-flap-text);cursor:progress;}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Any other button action in a panel: steel border on the panel face.",
+      "html": "<button class=\"ds-btn\">Not now</button>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 18px;border:1px solid var(--so-steel-lo);border-radius:0;background:var(--so-face);color:var(--so-text);font-family:var(--so-face-board);font-size:17px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;cursor:pointer;}.ds-btn:hover{border-color:var(--so-steel-hi);}.ds-btn:focus-visible{outline:2px solid var(--so-amber);outline-offset:2px;}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A condensed caps label over a 42px well; amber border and ring on focus.",
+      "html": "<label class=\"ds-field\">Username<input class=\"ds-input\" value=\"bea\"></label>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-field{display:flex;flex-direction:column;gap:6px;font-family:var(--so-face-board);font-size:14px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:var(--so-text-muted);}.ds-input{height:42px;padding:0 12px;border:1px solid var(--so-steel-lo);border-radius:0;background:var(--so-well);color:var(--so-text);font-family:var(--so-face-form);font-size:16px;letter-spacing:normal;text-transform:none;caret-color:var(--so-amber);}.ds-input:hover{border-color:var(--so-steel);}.ds-input:focus{border-color:var(--so-amber);}.ds-input:focus-visible{outline:2px solid var(--so-amber);outline-offset:1px;}"
+    },
+    {
+      "name": "Link",
+      "kind": "nav",
+      "refersTo": "link",
+      "description": "Footer links to another form; underline in steel, amber on hover.",
+      "html": "<a class=\"ds-link\" href=\"#\">Use password instead</a> <a class=\"ds-link ds-link-muted\" href=\"#\">No account? Create account</a>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-link{padding:2px 0;color:var(--so-text);font-family:var(--so-face-form);font-size:14px;text-decoration:underline;text-decoration-color:var(--so-steel-lo);text-underline-offset:4px;}.ds-link-muted{color:var(--so-text-muted);}.ds-link:hover{color:var(--so-amber);text-decoration-color:var(--so-amber);}.ds-link:focus-visible{outline:2px solid var(--so-amber);outline-offset:2px;}"
+    },
+    {
+      "name": "Error",
+      "kind": "custom",
+      "refersTo": "error",
+      "description": "A refusal in place in the panel, led by a dim red lamp; never a toast.",
+      "html": "<p class=\"ds-error\" role=\"alert\">The passwords don't match.</p>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-error{display:flex;gap:10px;align-items:baseline;margin:0;padding:10px 12px;border:1px solid var(--so-red-lamp);background:var(--so-red-wash);color:var(--so-red);font-family:var(--so-face-form);font-size:14px;line-height:1.45;}.ds-error::before{content:\"\";flex:none;width:9px;height:9px;border-radius:50%;background:var(--so-red-lamp);box-shadow:inset 0 0 0 1px var(--so-red);transform:translateY(-1px);}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel-face",
+      "description": "The signed-out pages' one container: steel frame, matte face, title under a rule, footer under a rule.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-panel-face\"><h1 class=\"ds-panel-title\">Sign in</h1><div class=\"ds-panel-body\"><p class=\"ds-note\">No passkey can be used in this browser.</p></div><div class=\"ds-panel-foot\"><a class=\"ds-foot-link\" href=\"#\">Sign in instead</a></div></div></section>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-panel{max-width:400px;padding:5px;background:var(--so-steel-fill);border:1px solid var(--so-steel-edge);}.ds-panel-face{background:var(--so-face);border:1px solid #000;color:var(--so-text);font-family:var(--so-face-form);font-size:15px;line-height:1.45;}.ds-panel-title{margin:0;padding:14px 20px 12px;border-bottom:1px solid var(--so-rule);font-family:var(--so-face-board);font-size:22px;font-weight:600;line-height:1.1;letter-spacing:0.06em;text-transform:uppercase;color:var(--so-flap-text);}.ds-panel-body{display:flex;flex-direction:column;gap:16px;padding:20px;}.ds-note{margin:0;padding:10px 12px;border:1px solid var(--so-rule);background:var(--so-well);color:var(--so-text-muted);font-size:14px;}.ds-panel-foot{padding:14px 20px 16px;border-top:1px solid var(--so-rule);}.ds-foot-link{color:var(--so-text);font-size:14px;text-decoration-color:var(--so-steel-lo);text-underline-offset:4px;}.ds-foot-link:hover{color:var(--so-amber);}.ds-foot-link:focus-visible{outline:2px solid var(--so-amber);outline-offset:2px;}"
+    },
+    {
+      "name": "Wordmark",
+      "kind": "custom",
+      "refersTo": "flap-cell",
+      "description": "EL DORADO in hinged flap cells inside a steel frame; on every signed-out page.",
+      "html": "<p class=\"ds-wordmark\"><span class=\"ds-flap\"><span class=\"ds-cell\">E</span><span class=\"ds-cell\">L</span><span class=\"ds-cell\"></span><span class=\"ds-cell\">D</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">R</span><span class=\"ds-cell\">A</span><span class=\"ds-cell\">D</span><span class=\"ds-cell\">O</span></span></p>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-wordmark{margin:0;display:inline-flex;padding:6px;background:var(--so-steel-fill);border:1px solid var(--so-steel-edge);}.ds-flap{display:inline-flex;gap:3px;padding:6px;background:var(--so-board-well);font-family:var(--so-face-board);font-size:46px;font-weight:700;line-height:1;text-transform:uppercase;color:var(--so-flap-text);}.ds-cell{display:inline-flex;align-items:center;justify-content:center;width:0.78em;height:1.38em;border-radius:2px;background:linear-gradient(180deg,var(--so-flap-top) 0 calc(50% - 1px),var(--so-flap-hinge) calc(50% - 1px) calc(50% + 1px),var(--so-flap) calc(50% + 1px) 100%);}@media (prefers-reduced-motion:no-preference){.ds-cell{animation:ds-flip 300ms cubic-bezier(0.32,0,0.24,1) backwards;}.ds-cell:nth-child(2){animation-delay:55ms}.ds-cell:nth-child(4){animation-delay:110ms}.ds-cell:nth-child(5){animation-delay:165ms}.ds-cell:nth-child(6){animation-delay:220ms}.ds-cell:nth-child(7){animation-delay:275ms}.ds-cell:nth-child(8){animation-delay:330ms}.ds-cell:nth-child(9){animation-delay:385ms}}@keyframes ds-flip{0%{transform:perspective(8em) rotateX(90deg);opacity:0}20%{opacity:1}65%{transform:perspective(8em) rotateX(-14deg)}85%{transform:perspective(8em) rotateX(5deg)}100%{transform:perspective(8em) rotateX(0);opacity:1}}"
+    },
+    {
+      "name": "Session Board",
+      "kind": "custom",
+      "refersTo": "lamp",
+      "description": "The calendar's Market Sessions as a semantic table in flap cells, with OPEN / NEXT / CLOSED lamps.",
+      "html": "<section class=\"ds-board\"><div class=\"ds-board-face\"><table><caption>Market Sessions · Tue Dec 15 · ET</caption><thead><tr><th>Session</th><th>Hours (ET)</th><th>Status</th></tr></thead><tbody><tr><th><span class=\"ds-flap\"><span class=\"ds-cell\">O</span><span class=\"ds-cell\">V</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">R</span><span class=\"ds-cell\">N</span><span class=\"ds-cell\">I</span><span class=\"ds-cell\">G</span><span class=\"ds-cell\">H</span><span class=\"ds-cell\">T</span></span></th><td><span class=\"ds-flap\"><span class=\"ds-cell\">2</span><span class=\"ds-cell\">1</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">–</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">4</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span></span></td><td><span class=\"ds-st\"><span class=\"ds-lamp\"></span><span class=\"ds-red\"><span class=\"ds-flap\"><span class=\"ds-cell\">C</span><span class=\"ds-cell\">L</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">S</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">D</span></span></span></span></td></tr><tr><th><span class=\"ds-flap\"><span class=\"ds-cell\">E</span><span class=\"ds-cell\">A</span><span class=\"ds-cell\">R</span><span class=\"ds-cell\">L</span><span class=\"ds-cell\">Y</span></span></th><td><span class=\"ds-flap\"><span class=\"ds-cell\">0</span><span class=\"ds-cell\">4</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">–</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">9</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">3</span><span class=\"ds-cell\">0</span></span></td><td><span class=\"ds-st\"><span class=\"ds-lamp\"></span><span class=\"ds-red\"><span class=\"ds-flap\"><span class=\"ds-cell\">C</span><span class=\"ds-cell\">L</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">S</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">D</span></span></span></span></td></tr><tr class=\"ds-open\"><th><span class=\"ds-flap\"><span class=\"ds-cell\">C</span><span class=\"ds-cell\">O</span><span class=\"ds-cell\">R</span><span class=\"ds-cell\">E</span></span></th><td><span class=\"ds-flap\"><span class=\"ds-cell\">0</span><span class=\"ds-cell\">9</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">3</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">–</span><span class=\"ds-cell\">1</span><span class=\"ds-cell\">6</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span></span></td><td><span class=\"ds-st\"><span class=\"ds-lamp ds-lit\"></span><span><span class=\"ds-flap\"><span class=\"ds-cell\">O</span><span class=\"ds-cell\">P</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">N</span><span class=\"ds-cell\"></span><span class=\"ds-cell\"></span></span></span></span></td></tr><tr><th><span class=\"ds-flap\"><span class=\"ds-cell\">L</span><span class=\"ds-cell\">A</span><span class=\"ds-cell\">T</span><span class=\"ds-cell\">E</span></span></th><td><span class=\"ds-flap\"><span class=\"ds-cell\">1</span><span class=\"ds-cell\">6</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">–</span><span class=\"ds-cell\">2</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">:</span><span class=\"ds-cell\">0</span><span class=\"ds-cell\">0</span></span></td><td><span class=\"ds-st\"><span class=\"ds-lamp ds-next\"></span><span class=\"ds-next-t\"><span class=\"ds-flap\"><span class=\"ds-cell\">N</span><span class=\"ds-cell\">E</span><span class=\"ds-cell\">X</span><span class=\"ds-cell\">T</span><span class=\"ds-cell\"></span><span class=\"ds-cell\"></span></span></span></span></td></tr></tbody></table></div></section>",
+      "css": ":host{--so-amber-hover:#ffc552;--so-board-well:#050607;--so-row-rule:#15171a;--so-ground:#121417;--so-steel-hi:#c4c9cf;--so-steel:#9da3ab;--so-steel-lo:#6b7179;--so-steel-edge:#3a3e44;--so-flap:#17181a;--so-flap-top:#1d1f21;--so-flap-hinge:#000;--so-flap-text:#f1eee6;--so-face:#17191c;--so-well:#0c0d0f;--so-rule:#2c3035;--so-text:#ebe8e0;--so-text-muted:#a4a9b0;--so-amber:#ffb020;--so-amber-ink:#17130a;--so-amber-dim:#6e5216;--so-amber-glass:#8f6d1c;--so-red:#f0706a;--so-red-lamp:#b0453e;--so-red-wash:rgb(176 69 62 / 0.14);--so-face-board:\"Barlow Condensed\",\"Arial Narrow\",sans-serif;--so-face-form:\"Public Sans\",system-ui,sans-serif;--so-steel-fill:repeating-linear-gradient(180deg,rgb(255 255 255 / 0.07) 0 1px,rgb(0 0 0 / 0.05) 1px 2px,transparent 2px 3px),linear-gradient(180deg,#c4c9cf,#9da3ab 55%,#6b7179);}.ds-board{max-width:560px;padding:6px;background:var(--so-steel-fill);border:1px solid var(--so-steel-edge);}.ds-board-face{padding:4px 12px 10px;background:var(--so-board-well);}table{width:100%;border-collapse:collapse;}caption{padding:8px 0 6px;text-align:left;font-family:var(--so-face-board);font-size:14px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--so-text-muted);}thead th{padding:0 0 6px;border-bottom:1px solid var(--so-rule);text-align:left;font-family:var(--so-face-board);font-size:12px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase;color:var(--so-text-muted);}tbody th,tbody td{padding:7px 0;border-bottom:1px solid var(--so-row-rule);text-align:left;font-family:var(--so-face-board);font-weight:600;text-transform:uppercase;color:var(--so-text-muted);}thead th+th,tbody td{padding-left:14px;}tbody tr:last-child>*{border-bottom:0;}.ds-open th,.ds-open td{color:var(--so-amber);}.ds-red{color:var(--so-red);}.ds-next-t{color:var(--so-flap-text);}.ds-st{display:inline-flex;align-items:center;gap:10px;}.ds-lamp{width:12px;height:12px;border-radius:50%;background:var(--so-red-lamp);box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.6),inset 0 2px 2px rgb(255 255 255 / 0.12);}.ds-next{background:var(--so-amber-glass);}.ds-lit{background:radial-gradient(circle at 40% 35%,#fff4d6 0 18%,var(--so-amber) 45%,#c77d00 100%);box-shadow:inset 0 0 0 1px rgb(0 0 0 / 0.35),0 0 6px 1px rgb(255 176 32 / 0.55);}.ds-flap{display:inline-flex;gap:2px;font-size:18px;line-height:1;}.ds-cell{display:inline-flex;align-items:center;justify-content:center;width:0.78em;height:1.38em;border-radius:2px;background:linear-gradient(180deg,var(--so-flap-top) 0 calc(50% - 1px),var(--so-flap-hinge) calc(50% - 1px) calc(50% + 1px),var(--so-flap) calc(50% + 1px) 100%);}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Concourse Departure Board",
+    "overview": "El Dorado's newest world is a split-flap departure board hung on a dark concourse wall: matte near-black flap faces carrying off-white capitals, each character cell split by a hinge line, framed in cool brushed steel. Amber lamps say *now* and *attention*; a dim red says *closed* and *refused*. Everything else stays quiet so those two signals carry. The direction came from the Impeccable catalog world `signals-instruments-split-flap-concourse`; this document records how it actually landed in the build, not the catalog's description.\n\n**Scope today.** This world ships only on the signed-out pages: `/sign-in`, `/sign-up`, `/setup`'s first step, the passkey offer, and `/change-password`. Every token lives under the `.signed-out` root (`web/components/auth/signedOut.css`, custom properties prefixed `--so-`, classes prefixed `so-`), and that file is imported only by `AuthScreen`. The Workspace, Accounts and Settings still use the older monospace terminal look in `web/app/globals.css` and are visually unchanged; that stylesheet is not this world. This document is the system a later Workspace restyle inherits: the type pairing, the palette, the density and the flip. Per PRODUCT.md, that restyle changes how the Workspace looks, not how it is laid out (sticky header over a grid of widgets).\n\nThe board is information, not decoration. On `/sign-in` it is a real semantic table of the calendar's Market Sessions, read from the market calendar package in the browser, with no API call. The type is caps and condensed where the board speaks (wordmark, headings, labels, buttons) and a plain workhorse sans with tabular figures where the reader types or reads sentences. Corners are square, rules are hairlines, and the only glow anywhere is a lit lamp.",
+    "keyCharacteristics": [
+      "Dark steel ground, matte flap faces, brushed-steel frames with a fine horizontal grain.",
+      "Two faces only: Barlow Condensed in caps for the board's voice, Public Sans with tabular figures for the form.",
+      "Amber is reserved for now and for the one primary action; dim red for closed and refused.",
+      "Square corners and 1px rules everywhere except the 2px flap cell and the round lamp.",
+      "One signature motion: text flips character by character on its hinge."
+    ],
+    "rules": [
+      {
+        "name": "The Two Lamps Rule",
+        "body": "Amber means now or act; red means closed or refused. No other hue appears, and neither appears as decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Amber Face Rule",
+        "body": "Each panel shows exactly one amber button, its primary action; every other action is a steel-bordered button or a text link.",
+        "section": "colors"
+      },
+      {
+        "name": "The Caps Are the Board Rule",
+        "body": "Condensed caps are for what the board would say (names, labels, button actions); sentences the reader reads stay in Public Sans, sentence case.",
+        "section": "typography"
+      },
+      {
+        "name": "The Only Light Is a Lamp Rule",
+        "body": "Nothing casts or emits light except a lamp; frames and panels get their depth from steel and from the darker well inside.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** scope every token of this world under `.signed-out` until the Workspace restyle adopts it on purpose; the Workspace, Accounts and Settings keep `globals.css` until then.",
+      "**Do** keep amber (#ffb020) for now and for the one primary action, and red (#f0706a, lamp #b0453e) for closed and refused.",
+      "**Do** show errors in place in the panel as `so-error` with its red lamp dot and `role=\"alert\"`, never as toasts.",
+      "**Do** set the board's voice (titles, labels, buttons, board text) in Barlow Condensed caps and prose and inputs in Public Sans with tabular figures.",
+      "**Do** give every focusable element the 2px amber focus ring at 2px offset.",
+      "**Do** flip only transform and opacity, 300ms per cell with a 55ms stagger, and swap text in one step under reduced motion.",
+      "**Do** keep the form first in the markup, with any aside or wordmark after it, however it is drawn.",
+      "**Do** name sessions as the calendar does (Overnight, Early, Core, Late) and give times in ET as the calendar defines them."
+    ],
+    "donts": [
+      "**Don't** put a second amber button in a panel; the other actions are steel-bordered buttons or links.",
+      "**Don't** round panels, frames, inputs or buttons; only flap cells (2px) and lamps (circles) curve.",
+      "**Don't** add drop shadows to surfaces; the only glow is the lit lamp's.",
+      "**Don't** use the monospace stack for prose; it is only for a command to type.",
+      "**Don't** invent a market claim the calendar can't back, or say \"pre-market\" or \"after-hours\".",
+      "**Don't** document or restyle from `web/app/globals.css` as if it were this world."
+    ]
+  }
+}

@@ -104,11 +104,15 @@
   --so-face: #17191c;
   --so-well: #0c0d0f;
   --so-rule: #2c3035;
+  /* The deeper black behind the wordmark's cells and the board, and the faint line between board rows */
+  --so-board-well: #050607;
+  --so-row-rule: #15171a;
   /* Text on the ground and on faces */
   --so-text: #ebe8e0;
   --so-text-muted: #a4a9b0;
   /* Lamps: amber marks now and attention, dim red marks closed and refused */
   --so-amber: #ffb020;
+  --so-amber-hover: #ffc552;
   --so-amber-ink: #17130a;
   --so-amber-dim: #6e5216;
   --so-amber-glass: #8f6d1c;
@@ -157,7 +161,8 @@
 @media (min-width: 800px) {
   .so-screen--with-aside {
     grid-template-columns: minmax(0, 560px) minmax(0, 400px);
-    align-items: center;
+    /* The panel's top meets the wordmark's in every state, and only grows downward (#78) */
+    align-items: start;
     gap: 56px;
     padding: 48px 32px;
   }
@@ -319,8 +324,8 @@
   color: var(--so-amber-ink);
 }
 .so-btn-primary:hover {
-  border-color: #ffc552;
-  background: #ffc552;
+  border-color: var(--so-amber-hover);
+  background: var(--so-amber-hover);
   color: var(--so-amber-ink);
 }
 .so-btn:disabled {
@@ -432,7 +437,7 @@
 .so-wordmark .so-flap {
   padding: 6px;
   gap: 3px;
-  background: #050607;
+  background: var(--so-board-well);
   font-size: 30px;
   font-weight: 700;
 }
@@ -461,7 +466,7 @@
 }
 .so-board-face {
   padding: 4px 12px 10px;
-  background: #050607;
+  background: var(--so-board-well);
 }
 .so-board table {
   width: 100%;
@@ -491,7 +496,7 @@
 .so-board tbody th,
 .so-board tbody td {
   padding: 7px 0;
-  border-bottom: 1px solid #15171a;
+  border-bottom: 1px solid var(--so-row-rule);
   text-align: left;
   font-weight: inherit;
   vertical-align: middle;

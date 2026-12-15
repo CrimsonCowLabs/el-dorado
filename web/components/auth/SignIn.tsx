@@ -13,7 +13,7 @@ import { SIGN_UP_PATH } from "../../lib/pageGate";
 import { fetchSignUpStatus, offersSignUp } from "../../lib/signUp";
 import AuthPanel from "./AuthPanel";
 import CredentialsForm, { goToNextPage } from "./CredentialsForm";
-import FlapText from "./FlapText";
+import Wordmark from "./Wordmark";
 import SessionBoard from "./SessionBoard";
 
 const TITLE = "SIGN IN";
@@ -173,9 +173,7 @@ export function SignInLoading() {
 function SignInWelcome() {
   return (
     <section aria-label="Welcome" className="so-welcome">
-      <p className="so-wordmark">
-        <FlapText text="El Dorado" flipIn />
-      </p>
+      <Wordmark />
       <p className="so-welcome-line">A terminal for the rest of us, on free, public market data.</p>
       <SessionBoard />
     </section>

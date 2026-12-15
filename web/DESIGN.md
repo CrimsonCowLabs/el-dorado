@@ -1,0 +1,311 @@
+---
+name: El Dorado
+description: A split-flap departure board in a brushed-steel frame; today the signed-out pages, later the Workspace's type, palette, density and flip.
+colors:
+  ground: "#121417"
+  steel-hi: "#c4c9cf"
+  steel: "#9da3ab"
+  steel-lo: "#6b7179"
+  steel-edge: "#3a3e44"
+  flap: "#17181a"
+  flap-top: "#1d1f21"
+  flap-hinge: "#000000"
+  flap-text: "#f1eee6"
+  face: "#17191c"
+  well: "#0c0d0f"
+  board-well: "#050607"
+  rule: "#2c3035"
+  row-rule: "#15171a"
+  text: "#ebe8e0"
+  text-muted: "#a4a9b0"
+  amber: "#ffb020"
+  amber-hover: "#ffc552"
+  amber-ink: "#17130a"
+  amber-dim: "#6e5216"
+  amber-glass: "#8f6d1c"
+  red: "#f0706a"
+  red-lamp: "#b0453e"
+  red-wash: "rgb(176 69 62 / 0.14)"
+typography:
+  display:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "46px"
+    fontWeight: 700
+    lineHeight: 1
+    letterSpacing: "0em"
+  headline:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "22px"
+    fontWeight: 600
+    lineHeight: 1.1
+    letterSpacing: "0.06em"
+  board:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "18px"
+    fontWeight: 600
+    lineHeight: 1
+    letterSpacing: "0em"
+  button:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    letterSpacing: "0.07em"
+  label:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    letterSpacing: "0.08em"
+  caption:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    letterSpacing: "0.1em"
+  column-head:
+    fontFamily: "Barlow Condensed, Arial Narrow, sans-serif"
+    fontSize: "12px"
+    fontWeight: 500
+    letterSpacing: "0.12em"
+  body:
+    fontFamily: "Public Sans, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.45
+    fontFeature: "\"tnum\" 1"
+  body-small:
+    fontFamily: "Public Sans, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.45
+    fontFeature: "\"tnum\" 1"
+  input:
+    fontFamily: "Public Sans, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
+  code:
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+    fontSize: "0.9em"
+rounded:
+  none: "0px"
+  cell: "2px"
+  lamp: "50%"
+spacing:
+  cell-gap: "2px"
+  frame: "6px"
+  field-gap: "6px"
+  inset-sm: "12px"
+  stack: "16px"
+  inset: "20px"
+  screen-gap: "28px"
+  screen-gap-wide: "56px"
+components:
+  button-primary:
+    backgroundColor: "{colors.amber}"
+    textColor: "{colors.amber-ink}"
+    typography: "{typography.button}"
+    rounded: "{rounded.none}"
+    padding: "0 18px"
+    height: "42px"
+  button-primary-hover:
+    backgroundColor: "{colors.amber-hover}"
+    textColor: "{colors.amber-ink}"
+  button-primary-disabled:
+    backgroundColor: "{colors.amber-dim}"
+    textColor: "{colors.flap-text}"
+  button-secondary:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.text}"
+    typography: "{typography.button}"
+    rounded: "{rounded.none}"
+    padding: "0 18px"
+    height: "42px"
+  input:
+    backgroundColor: "{colors.well}"
+    textColor: "{colors.text}"
+    typography: "{typography.input}"
+    rounded: "{rounded.none}"
+    padding: "0 12px"
+    height: "42px"
+  field-label:
+    textColor: "{colors.text-muted}"
+    typography: "{typography.label}"
+  panel-face:
+    backgroundColor: "{colors.face}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.none}"
+  panel-title:
+    textColor: "{colors.flap-text}"
+    typography: "{typography.headline}"
+    padding: "14px 20px 12px"
+  flap-cell:
+    backgroundColor: "{colors.flap}"
+    textColor: "{colors.flap-text}"
+    rounded: "{rounded.cell}"
+    width: "0.78em"
+    height: "1.38em"
+  error:
+    backgroundColor: "{colors.red-wash}"
+    textColor: "{colors.red}"
+    typography: "{typography.body-small}"
+    padding: "10px 12px"
+  note:
+    backgroundColor: "{colors.well}"
+    textColor: "{colors.text-muted}"
+    typography: "{typography.body-small}"
+    padding: "10px 12px"
+  link:
+    textColor: "{colors.text}"
+    typography: "{typography.body-small}"
+  link-hover:
+    textColor: "{colors.amber}"
+  lamp:
+    backgroundColor: "{colors.red-lamp}"
+    rounded: "{rounded.lamp}"
+    size: "12px"
+---
+
+# Design System: El Dorado
+
+## Overview
+
+**Creative North Star: "The Concourse Departure Board"**
+
+El Dorado's newest world is a split-flap departure board hung on a dark concourse wall: matte near-black flap faces carrying off-white capitals, each character cell split by a hinge line, framed in cool brushed steel. Amber lamps say *now* and *attention*; a dim red says *closed* and *refused*. Everything else stays quiet so those two signals carry. The direction came from the Impeccable catalog world `signals-instruments-split-flap-concourse`; this document records how it actually landed in the build, not the catalog's description.
+
+**Scope today.** This world ships only on the signed-out pages: `/sign-in`, `/sign-up`, `/setup`'s first step, the passkey offer, and `/change-password`. Every token lives under the `.signed-out` root (`web/components/auth/signedOut.css`, custom properties prefixed `--so-`, classes prefixed `so-`), and that file is imported only by `AuthScreen`. The Workspace, Accounts and Settings still use the older monospace terminal look in `web/app/globals.css` and are visually unchanged; that stylesheet is not this world. This document is the system a later Workspace restyle inherits: the type pairing, the palette, the density and the flip. Per PRODUCT.md, that restyle changes how the Workspace looks, not how it is laid out (sticky header over a grid of widgets).
+
+The board is information, not decoration. On `/sign-in` it is a real semantic table of the calendar's Market Sessions, read from the market calendar package in the browser, with no API call. The type is caps and condensed where the board speaks (wordmark, headings, labels, buttons) and a plain workhorse sans with tabular figures where the reader types or reads sentences. Corners are square, rules are hairlines, and the only glow anywhere is a lit lamp.
+
+**Key Characteristics:**
+- Dark steel ground, matte flap faces, brushed-steel frames with a fine horizontal grain.
+- Two faces only: Barlow Condensed in caps for the board's voice, Public Sans with tabular figures for the form.
+- Amber is reserved for now and for the one primary action; dim red for closed and refused.
+- Square corners and 1px rules everywhere except the 2px flap cell and the round lamp.
+- One signature motion: text flips character by character on its hinge.
+
+## Colors
+
+A near-black, slightly blue steel palette with exactly two signal hues, amber and red, both used as lamps rather than as decoration.
+
+### Primary
+- **Lamp Amber** (#ffb020): the lit lamp on the open session's row, the open row's flap text, the one primary button per panel, the focus ring, the text caret, the selection highlight, and link hover. Hover on the primary button brightens to **Amber Hover** (#ffc552).
+- **Amber Ink** (#17130a): text on an amber face.
+- **Amber Glass** (#8f6d1c): the unlit amber lamp on the NEXT row.
+- **Amber Dim** (#6e5216): the primary button while it is busy (disabled), carrying Flap Text (#f1eee6).
+
+### Secondary
+- **Refusal Red** (#f0706a): error text, and the CLOSED status letters on the board.
+- **Red Lamp** (#b0453e): the dim red lamp on CLOSED rows, the error box's border and its lamp dot.
+- **Red Wash** (rgb(176 69 62 / 0.14)): the error box's fill.
+
+### Neutral
+- **Concourse Ground** (#121417): the page behind everything.
+- **Brushed Steel** (#c4c9cf, #9da3ab, #6b7179): the frame's highlight, mid and low tones, laid top to bottom as a gradient under a 1px/2px/3px repeating grain of white at 7% and black at 5%. Steel Low (#6b7179) is also the resting border of inputs and secondary buttons and the underline colour of links; Steel (#9da3ab) is input hover; Steel High is secondary-button hover.
+- **Steel Edge** (#3a3e44): the 1px outer edge of every steel frame.
+- **Flap** (#17181a) and **Flap Top** (#1d1f21) split by the **Hinge** (#000000): the lower and upper halves of a flap cell, with a 2px black hinge between.
+- **Flap Text** (#f1eee6): capitals on flaps and the panel title.
+- **Panel Face** (#17191c): the matte face inside the panel frame.
+- **Well** (#0c0d0f): input wells and the note box. **Board Well** (#050607): the deeper black behind the wordmark's cells and the board table.
+- **Rule** (#2c3035): hairlines under the panel title, above the footer, under the board's column heads and above the board's next-open line. **Row Rule** (#15171a): the fainter line between board rows.
+- **Text** (#ebe8e0) and **Text Muted** (#a4a9b0): body copy, and intro lines, labels, column heads and non-open board rows.
+
+### Named Rules
+**The Two Lamps Rule.** Amber means now or act; red means closed or refused. No other hue appears, and neither appears as decoration.
+
+**The One Amber Face Rule.** Each panel shows exactly one amber button, its primary action; every other action is a steel-bordered button or a text link.
+
+## Typography
+
+**Board Font:** Barlow Condensed (500, 600, 700), fallback Arial Narrow, sans-serif. Always uppercase; it is the board's voice for the wordmark, panel titles, field labels, buttons, the board caption, column heads and flap text.
+**Form Font:** Public Sans (variable, 100–900), fallback system-ui. Sentence case, tabular figures on by default (`font-variant-numeric: tabular-nums` on the root), for everything the reader reads as prose or types.
+**Code:** ui-monospace stack at 0.9em, only for a command to type (the password-reset command), never for prose.
+
+Both faces are self-hosted from `web/components/auth/fonts/` (latin and latin-ext subsets, `font-display: swap`) under the SIL Open Font License 1.1.
+
+### Hierarchy
+- **Display** (Barlow Condensed 700, 46px at 800px and up, 30px below, line-height 1, set in flap cells): the EL DORADO wordmark only.
+- **Headline** (600, 22px, line-height 1.1, tracking 0.06em, caps): the panel title, which is the page's h1.
+- **Board** (600, 18px, 13px below 800px, line-height 1, in flap cells): session names, ET hours and statuses on the board.
+- **Button** (600, 17px, tracking 0.07em, caps): every button label.
+- **Label** (600, 14px, tracking 0.08em, caps): field labels. **Caption** (600, 14px, tracking 0.1em) for the board's caption; **Column Head** (500, 12px, tracking 0.12em) for its column headings.
+- **Body** (Public Sans 400, 15px, line-height 1.45): intro lines and panel prose; the welcome line steps up to 17px at 800px and up. **Body Small** (14px): notes, errors, links, the board's next-open line. **Input** (16px): typed text, so phones never zoom on focus.
+
+### Named Rules
+**The Caps Are the Board Rule.** Condensed caps are for what the board would say (names, labels, button actions); sentences the reader reads stay in Public Sans, sentence case.
+
+## Layout
+
+Single column by default, a two-column grid only where the sign-in page has its welcome aside.
+
+- **Screen:** a centred CSS grid, one column up to 420px wide, gap 28px, padding 24px 16px 40px, vertically centred. The shell is its own scroller (`height: 100dvh; overflow-y: auto`) because `globals.css` hides the body's overflow.
+- **Sign-in at 800px and up:** two columns (welcome up to 560px, panel up to 400px), gap 56px, padding 48px 32px, `align-items: start` so the panel's top meets the wordmark's top in every state and the panel only grows downward. The welcome column stacks the wordmark, one welcome line and the session board (gap 18px; 14px below 800px).
+- **Sign-in below 800px:** one column with the aside drawn above the panel (`order: -1`) while it stays after the form in the markup, so the form comes first for screen readers and the keyboard. The board shrinks to its focus row (the current session, else the next); its column heads become visually hidden. Below 380px the hours column hides too, leaving session and status.
+- **Every other signed-out page:** the flap-cell wordmark alone above the panel, single column at every width, also after the panel in the markup.
+- **Panel rhythm:** title padding 14px 20px 12px; body padding 20px with a 16px gap between blocks; fields stack label-over-input with a 6px gap; footer padding 14px 20px 16px with 8px between links.
+- **Breakpoints:** 800px (two columns, larger wordmark and board), 380px (board hours hide).
+
+## Elevation & Depth
+
+Flat. Depth comes from material, not from shadow: a steel frame (5px on the panel, 6px on the wordmark and board) around a matte face, the steel itself a vertical gradient with a fine horizontal grain, edged by a 1px Steel Edge line, with a 1px black line inside the panel frame. There is no drop shadow on any surface.
+
+**Shadow Vocabulary** (lamps only):
+- **Lamp, unlit** (`inset 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 2px 2px rgb(255 255 255 / 0.12)`): the glass bezel on CLOSED and NEXT lamps.
+- **Lamp, lit** (`inset 0 0 0 1px rgb(0 0 0 / 0.35), 0 0 6px 1px rgb(255 176 32 / 0.55)`): the open session's lamp, over a radial gradient from #fff4d6 through Lamp Amber to #c77d00. The only outer glow in the system.
+- **Error dot** (`inset 0 0 0 1px #f0706a`): the 9px red lamp at the head of an error.
+
+### Named Rules
+**The Only Light Is a Lamp Rule.** Nothing casts or emits light except a lamp; frames and panels get their depth from steel and from the darker well inside.
+
+## Shapes
+
+Square by default (0px) on panels, frames, inputs and buttons. The two exceptions are physical: a flap cell rounds its corners by 2px, and lamps and the error dot are circles. Borders are 1px everywhere. A flap cell is 0.78em wide by 1.38em tall (0.7em wide in the narrow board), its face a three-stop gradient: Flap Top, a 2px black hinge across the middle, Flap. Cells sit 2px apart (3px in the wordmark, 1px in the narrow board) on a Board Well strip.
+
+## Components
+
+### Buttons
+Standard `<button>`s in the board's voice: 42px minimum height, 0 18px padding, square, Barlow Condensed caps.
+- **Primary** (`so-btn so-btn-primary`, usually `so-btn-wide` at 100% width): amber face, amber border, Amber Ink text; hover brightens to #ffc552; while busy it is disabled with an Amber Dim face, Flap Text label and a progress cursor. One per panel, and it takes focus on arrival where the page has a single obvious action (Sign in with passkey, the passkey offer).
+- **Secondary** (`so-btn`): Panel Face fill, 1px Steel Low border, Text label; hover lifts the border to Steel High.
+- **Focus** on every control: a 2px Lamp Amber outline at 2px offset (1px on inputs).
+
+### Links
+Text links and link-styled buttons (`so-link`): Body Small, Text colour, underline in Steel Low at a 4px offset; hover turns text and underline amber. `so-link-muted` starts in Text Muted. They live in the panel footer: the ways to another form.
+
+### Inputs
+A label (`so-field`, condensed caps, Text Muted) over a 42px input: Well fill, 1px Steel Low border, square, Public Sans 16px. Hover moves the border to Steel; focus turns it amber, with the amber focus ring outside.
+
+### Panel
+The signed-out pages' one container (`so-panel`): a 5px brushed-steel frame with a Steel Edge border around a Panel Face with a 1px black border. Inside: the title (Headline, under a Rule), the body (20px padding, 16px gaps), and an optional footer under a Rule. With a submit handler the panel is the `<form>` itself.
+
+### Notices and Errors
+- **Intro** (`so-intro`): a Text Muted lead line; a command inside it sets in the code face.
+- **Note** (`so-note`): a fact the panel states, such as why no passkey is offered: Well fill, 1px Rule border, Text Muted, 10px 12px.
+- **Error** (`so-error`, `role="alert"`): in place in the panel, never a toast. Red Wash fill, 1px Red Lamp border, Refusal Red text, led by a 9px red lamp dot.
+
+### Split-Flap Text (signature)
+`FlapText` sets text one character per cell (`so-flap`, `so-flap-cell`); a screen reader reads the text once from a visually hidden copy, and the cells are `aria-hidden`. A `cells` count pads with blank cells so a changing value never moves its neighbours. **The flip:** each changed cell turns on its hinge from edge-on (`rotateX(90deg)`, opacity 0) through a small overshoot (−14deg, then 5deg) to rest, 300ms per cell on `cubic-bezier(0.32, 0, 0.24, 1)`, neighbours starting 55ms apart. Only transform and opacity animate, so nothing reflows. The wordmark flips in on load; on the board a row that becomes the focus flips its name and hours, and a changed status flips its changed letters. With reduced motion no cell animates: the text swaps in one step.
+
+### Wordmark
+EL DORADO in Display flap cells (700, 3px cell gap) on a Board Well strip inside a 6px steel frame. It appears on every signed-out page.
+
+### Session Board (signature)
+A semantic `<table>` in a 6px steel frame on Board Well, captioned "Market Sessions · {trading day} · ET". One row per Market Session in time order, named as the calendar names them (Overnight, Early, Core, Late), with ET hours as the calendar defines them (Overnight 21:00–04:00) and a status of OPEN, NEXT or CLOSED. Each status has a 12px lamp (10px narrow): lit amber for OPEN, Amber Glass for NEXT, Red Lamp for CLOSED. The OPEN row's flaps are amber and it carries `aria-current`; CLOSED status letters are red and NEXT's are Flap Text; the name and hours of every row but the open one are Text Muted. When the market is shut, a next-open line names the next session, date and ET time. The board reads the calendar in the browser every 15 seconds, with no API call, and announces a session change once, as whole text, in a polite live region.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** scope every token of this world under `.signed-out` until the Workspace restyle adopts it on purpose; the Workspace, Accounts and Settings keep `globals.css` until then.
+- **Do** keep amber (#ffb020) for now and for the one primary action, and red (#f0706a, lamp #b0453e) for closed and refused.
+- **Do** show errors in place in the panel as `so-error` with its red lamp dot and `role="alert"`, never as toasts.
+- **Do** set the board's voice (titles, labels, buttons, board text) in Barlow Condensed caps and prose and inputs in Public Sans with tabular figures.
+- **Do** give every focusable element the 2px amber focus ring at 2px offset.
+- **Do** flip only transform and opacity, 300ms per cell with a 55ms stagger, and swap text in one step under reduced motion.
+- **Do** keep the form first in the markup, with any aside or wordmark after it, however it is drawn.
+- **Do** name sessions as the calendar does (Overnight, Early, Core, Late) and give times in ET as the calendar defines them.
+
+### Don't:
+- **Don't** put a second amber button in a panel; the other actions are steel-bordered buttons or links.
+- **Don't** round panels, frames, inputs or buttons; only flap cells (2px) and lamps (circles) curve.
+- **Don't** add drop shadows to surfaces; the only glow is the lit lamp's.
+- **Don't** use the monospace stack for prose; it is only for a command to type.
+- **Don't** invent a market claim the calendar can't back, or say "pre-market" or "after-hours".
+- **Don't** document or restyle from `web/app/globals.css` as if it were this world.
