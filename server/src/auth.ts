@@ -124,3 +124,23 @@ export function requireApiKeyOnly(req: Request, res: Response, next: NextFunctio
   if (!hasApiKey(req)) return refuseWithoutApiKey(res);
   next();
 }
+
+/** Whether the request acts for an Admin. Only for a route behind requireApiKey. */
+export function isAdmin(req: Request): boolean {
+  return currentUser(req).role === "admin";
+}
+
+/** What a User who isn't an Admin is told, with 403, when they try to change the server. */
+export const ADMIN_ONLY_ERROR = "Only an Admin can change the server's settings.";
+
+/**
+ * Guards a route that changes the server rather than a User's own data (ADR-0021, #64): only an
+ * Admin may call it, and anyone else is refused with 403. Mounted after requireApiKey.
+ */
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!isAdmin(req)) {
+    res.status(403).json({ error: ADMIN_ONLY_ERROR });
+    return;
+  }
+  next();
+}

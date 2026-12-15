@@ -27,6 +27,7 @@ import {
 } from "../../lib/settingsForm";
 import { useConnectionTest } from "../../lib/useConnectionTest";
 import { useMarker } from "../../lib/useMarker";
+import { useIsAdmin } from "../../lib/useWebSession";
 
 type Props = {
   /** Starts the Tour from the wizard's last page, after setup is marked done (Terminal
@@ -39,12 +40,15 @@ type Props = {
  * workspace, shown while the server's setup.completedAt marker is absent. That covers a
  * fresh DATA_DIR and an existing install upgrading to this version, once. Finishing it, or
  * skipping it at any step (Skip setup or Esc), sets the marker, so it doesn't come back
- * after a reload or in another browser.
+ * after a reload or in another browser. A User who isn't an Admin is only welcomed and shown
+ * what they can do: every other step sets up the server (ADR-0021, #64).
  */
 export default function SetupWizard({ onTakeTour }: Props) {
   const setup = useMarker(SETUP_MARKER);
-  if (!shouldShowSetupWizard(setup.completedAt)) return null;
-  return <SetupWizardDialog onDone={setup.complete} onTakeTour={onTakeTour} />;
+  // Whether the User is an Admin decides its steps (#64), so it waits for that too.
+  const admin = useIsAdmin();
+  if (!shouldShowSetupWizard(setup.completedAt) || admin === undefined) return null;
+  return <SetupWizardDialog admin={admin} onDone={setup.complete} onTakeTour={onTakeTour} />;
 }
 
 const FOCUSABLE = "input:not([disabled]), select:not([disabled]), button:not([disabled])";
@@ -55,7 +59,7 @@ const FOCUSABLE = "input:not([disabled]), select:not([disabled]), button:not([di
  * PUT /api/settings, so values entered before a later skip are kept; Skip setup drops only
  * the current step's unsaved edits. "Skip AI for now" saves nothing about AI.
  */
-function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeTour?: () => void }) {
+function SetupWizardDialog({ admin, onDone, onTakeTour }: { admin: boolean; onDone: () => void; onTakeTour?: () => void }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<WizardStep>("welcome");
   const [draft, setDraft] = useState<SettingsDraft>({});
@@ -139,7 +143,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
   const onNext = () => {
     if (step === "done") return onDone();
     // Choosing a provider (rather than Skip AI for now) brings the connection step back.
-    const path = { provider, aiSkipped: step === "provider" ? false : aiSkipped };
+    const path = { provider, aiSkipped: step === "provider" ? false : aiSkipped, admin };
     const advance = () => goTo(nextStep(step, path), path.aiSkipped);
     const update = settings ? buildSettingsUpdate(settings, draft) : {};
     if (Object.keys(update).length === 0) return advance();
@@ -155,6 +159,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
       onChange={(name, value) => setDraft((d) => (settings ? editDraft(settings, d, name, value) : d))}
       provider={provider}
       aiSkipped={aiSkipped}
+      admin={admin}
       plugins={plugins?.plugins}
       connectionTest={<TestConnection test={connectionTest} />}
       providerSignIn={<ChatGptSignIn />}
@@ -162,7 +167,7 @@ function SetupWizardDialog({ onDone, onTakeTour }: { onDone: () => void; onTakeT
       saveError={save.error ? (save.error as Error).message : null}
       testWarning={connectionSaveWarning(connectionTest.result)}
       onNext={onNext}
-      onBack={() => goTo(previousStep(step, { provider, aiSkipped }))}
+      onBack={() => goTo(previousStep(step, { provider, aiSkipped, admin }))}
       onSkip={onDone}
       onSkipAi={() => {
         setDraft(skipAiDraft);

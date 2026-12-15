@@ -12,9 +12,9 @@ export const SETUP_MARKER = "setup.completedAt";
 
 export type WizardStep = "welcome" | "provider" | "connection" | "finnhub" | "done";
 
-/** What decides which steps are walked: the chosen Active Provider, and whether the user
- * chose "Skip AI for now". */
-export type WizardPath = { provider: string; aiSkipped: boolean };
+/** What decides which steps are walked: the chosen Active Provider, whether the user chose
+ * "Skip AI for now", and whether they are an Admin (true unless said otherwise). */
+export type WizardPath = { provider: string; aiSkipped: boolean; admin?: boolean };
 
 /** The wizard shows only once the markers have loaded and setup.completedAt (as useMarker
  * reports it) is absent. A
@@ -24,8 +24,11 @@ export function shouldShowSetupWizard(completedAt: string | null | undefined): b
 }
 
 /** The steps, in order. The connection step is left out when there's no provider to
- * connect: AI was skipped, or "None (AI off)" was chosen. */
-export function wizardSteps({ provider, aiSkipped }: WizardPath): WizardStep[] {
+ * connect: AI was skipped, or "None (AI off)" was chosen. Every step between welcome and done
+ * sets up the server (its LLM Provider and market data), so a User who isn't an Admin walks
+ * none of them (ADR-0021, #64). */
+export function wizardSteps({ provider, aiSkipped, admin = true }: WizardPath): WizardStep[] {
+  if (!admin) return ["welcome", "done"];
   const connection: WizardStep[] = aiSkipped || provider === "none" ? [] : ["connection"];
   return ["welcome", "provider", ...connection, "finnhub", "done"];
 }

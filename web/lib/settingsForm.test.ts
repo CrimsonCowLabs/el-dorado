@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   advancedSettings,
+  brokersSettings,
   buildSettingsUpdate,
   LICENSE_KEY_SETTING,
   licenseKeySetting,
@@ -154,6 +155,23 @@ describe("advancedSettings", () => {
       "ANTHROPIC_BASE_URL",
       "BARGO_API_KEY",
     ]);
+  });
+
+  it("leaves out the Trading Switch, which is the User's own and in Settings › Brokers (#64)", () => {
+    const settings: SettingView[] = [advanced("BARGO_API_KEY", null), advanced("TRADING_ENABLED", "true")];
+    expect(advancedSettings(settings).map((s) => s.name)).toEqual(["BARGO_API_KEY"]);
+    expect(brokersSettings(settings).map((s) => s.name)).toEqual(["TRADING_ENABLED"]);
+  });
+});
+
+describe("brokersSettings (#64)", () => {
+  it("is empty when the server reports no Trading Switch", () => {
+    expect(brokersSettings([plain("LLM_PROVIDER", "anthropic")])).toEqual([]);
+  });
+
+  it("has its Trading Switch saved whichever provider is chosen", () => {
+    const settings = [plain("LLM_PROVIDER", "none"), advanced("TRADING_ENABLED", "true")];
+    expect(buildSettingsUpdate(settings, { TRADING_ENABLED: "false" })).toEqual({ TRADING_ENABLED: "false" });
   });
 });
 

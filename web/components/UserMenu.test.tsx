@@ -26,13 +26,17 @@ function stubWidth(narrow: boolean) {
 
 function renderAt(
   pathname: string,
-  { guard = () => true, newTourSteps = false }: { guard?: () => boolean; newTourSteps?: boolean } = {}
+  {
+    guard = () => true,
+    newTourSteps = false,
+    admin = true,
+  }: { guard?: () => boolean; newTourSteps?: boolean; admin?: boolean } = {}
 ) {
   vi.mocked(usePathname).mockReturnValue(pathname);
   return render(
     <LeaveGuardContext.Provider value={guard}>
       <p>outside</p>
-      <UserMenu username="aaron" newTourSteps={newTourSteps} />
+      <UserMenu username="aaron" admin={admin} newTourSteps={newTourSteps} />
     </LeaveGuardContext.Provider>
   );
 }
@@ -59,6 +63,12 @@ describe("UserMenu", () => {
     expect(menuButton().textContent).toContain("aaron");
     expect(menuButton().getAttribute("aria-expanded")).toBe("false");
     expect(menu()).toBeNull();
+  });
+
+  it("holds no Plugins for a User who isn't an Admin (#64)", () => {
+    renderAt("/", { admin: false });
+    fireEvent.click(menuButton());
+    expect(itemNames()).toEqual(["Tour", "Command Palette ⌘K", "Sign out"]);
   });
 
   it("opens on click with Plugins, Tour, Command Palette and Sign out, focusing the first", () => {

@@ -20,9 +20,15 @@
 // A Setting whose source is env can't be written, because a stored value would never apply.
 // The Trading Switch (TRADING_ENABLED) is each User's own (ADR-0021, #63): it is read and written
 // as the current User's, and its env var, when set, is every User's.
-import express, { Router, type Express } from "express";
-import { currentUser, requireApiKey } from "../auth.js";
+//
+// Every other Setting is the server's, so only an Admin reads or writes it (ADR-0021, #64): a
+// User who isn't an Admin is served only their own (per-User) Settings, a PUT from them naming
+// one of the server's is refused with 403 and saves nothing, and so is a Test connection, which
+// tests the server's LLM Provider.
+import express, { Router, type Express, type Request } from "express";
+import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey } from "../auth.js";
 import {
+  isPerUser,
   isSettingName,
   listSettings,
   resolveSetting,
@@ -84,10 +90,17 @@ function isServed(name: SettingName): boolean {
   return SERVED_TIERS.includes(definition.tier);
 }
 
-/** Every served Setting as `userId` has it: a per-User one (the Trading Switch) is their own. */
-function listSettingViews(userId: number): SettingView[] {
-  return listSettings(userId)
-    .filter((s) => SERVED_TIERS.includes(s.tier))
+/** Whether the request's User may read and write `name`: an Admin every Setting, anyone else
+ * only their own (per-User) ones. */
+function mayUse(req: Request, name: SettingName): boolean {
+  return isPerUser(name) || isAdmin(req);
+}
+
+/** Every served Setting the request's User may see, as they have it: a per-User one (the
+ * Trading Switch) is their own. */
+function listSettingViews(req: Request): SettingView[] {
+  return listSettings(currentUser(req).id)
+    .filter((s) => SERVED_TIERS.includes(s.tier) && mayUse(req, s.name))
     .map(({ name, tier, source, value, secret }) => {
       const base = { name, tier, source, editable: source !== "env" };
       if (!secret) return { ...base, secret: false, value: value ?? null };
@@ -97,8 +110,11 @@ function listSettingViews(userId: number): SettingView[] {
 
 type Change = { name: SettingName; value: string };
 
-/** Validates a PUT body into the changes to save, or an HTTP error. Never echoes a value. */
-function parseChanges(body: unknown, userId: number): { changes: Change[] } | { status: number; error: string } {
+/** Validates a PUT body into the changes to save, or an HTTP error: 403 when it names one of the
+ * server's Settings and the User isn't an Admin. Never echoes a value. */
+function parseChanges(req: Request): { changes: Change[] } | { status: number; error: string } {
+  const body: unknown = req.body;
+  const userId = currentUser(req).id;
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { status: 400, error: "Expected an object of Setting names to string values (or null to clear)." };
   }
@@ -107,6 +123,7 @@ function parseChanges(body: unknown, userId: number): { changes: Change[] } | { 
     if (!isSettingName(name) || !isServed(name)) {
       return { status: 400, error: `${name} can't be changed here.` };
     }
+    if (!mayUse(req, name)) return { status: 403, error: ADMIN_ONLY_ERROR };
     if (raw !== null && typeof raw !== "string") {
       return { status: 400, error: `${name} must be a string, or null to clear it.` };
     }
@@ -124,15 +141,14 @@ function parseChanges(body: unknown, userId: number): { changes: Change[] } | { 
 const settingsRouter = Router();
 
 settingsRouter.get("/", (req, res) => {
-  res.json({ settings: listSettingViews(currentUser(req).id) });
+  res.json({ settings: listSettingViews(req) });
 });
 
 settingsRouter.put("/", (req, res) => {
-  const userId = currentUser(req).id;
-  const parsed = parseChanges(req.body, userId);
+  const parsed = parseChanges(req);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-  for (const { name, value } of parsed.changes) setStoredSetting(name, value, userId);
-  res.json({ settings: listSettingViews(userId) });
+  for (const { name, value } of parsed.changes) setStoredSetting(name, value, currentUser(req).id);
+  res.json({ settings: listSettingViews(req) });
 });
 
 /** The Settings a Test connection body may name: the provider, the model, and each LLM
@@ -187,7 +203,7 @@ function parseConnectionTest(body: unknown): { values: ConnectionTestValues } | 
 
 // Test connection (ADR-0010, eodgooch/OpenTerminal#172): always 200 with { ok, ... } once the body is valid, since
 // a failed test is a warning the UI shows, not an error. Nothing is saved.
-settingsRouter.post("/test-connection", async (req, res, next) => {
+settingsRouter.post("/test-connection", requireAdmin, async (req, res, next) => {
   const parsed = parseConnectionTest(req.body);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
   try {

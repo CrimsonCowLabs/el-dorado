@@ -33,13 +33,18 @@ function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): P
 
 /** The commands whose name starts with what's typed (case-insensitive). None for an empty
  * or short query, so Enter on an empty palette still does nothing. `plugins` are the
- * installed Plugins, in `plugins` config order; their commands follow Plugins. */
+ * installed Plugins, in `plugins` config order; their commands follow Plugins. The Plugins page
+ * is the server's (ADR-0021, #64), so a User who isn't an Admin (`admin` false) gets none of them. */
 export function matchPaletteCommands(
   query: string,
-  plugins: ReadonlyArray<{ id: string; name: string }> = []
+  plugins: ReadonlyArray<{ id: string; name: string }> = [],
+  admin = true
 ): PaletteCommand[] {
   const q = query.trim().toLowerCase();
   if (q.length < MIN_QUERY_LENGTH) return [];
-  const commands = PALETTE_COMMANDS.flatMap((c) => (c.id === "plugins" ? [c, ...pluginCommands(plugins)] : [c]));
+  const commands = PALETTE_COMMANDS.flatMap((c) => {
+    if (c.id !== "plugins") return [c];
+    return admin ? [c, ...pluginCommands(plugins)] : [];
+  });
   return commands.filter((c) => c.label.toLowerCase().startsWith(q));
 }

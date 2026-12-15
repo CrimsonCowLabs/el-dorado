@@ -197,9 +197,9 @@ describe("GET /auth/session", () => {
     expect(await res.json()).toEqual({ signedIn: false });
   });
 
-  it("names the signed-in username while the session is live (#52)", async () => {
+  it("names the signed-in username and role while the session is live (#52, #64)", async () => {
     apiAnswering({
-      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "aaron" } },
+      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "aaron", role: "admin" } },
     });
     const req = new NextRequest("http://localhost:3000/auth/session", {
       headers: { cookie: `${SESSION_COOKIE}=live` },
@@ -207,7 +207,18 @@ describe("GET /auth/session", () => {
 
     const res = await sessionStatus(req);
 
-    expect(await res.json()).toEqual({ signedIn: true, username: "aaron" });
+    expect(await res.json()).toEqual({ signedIn: true, username: "aaron", role: "admin" });
+  });
+
+  it("takes a session whose role isn't admin for a User's, who isn't an Admin (#64)", async () => {
+    apiAnswering({
+      "GET /api/owner-account/sessions/current": { status: 200, body: { expiresAt: EXPIRES, username: "bea" } },
+    });
+    const req = new NextRequest("http://localhost:3000/auth/session", {
+      headers: { cookie: `${SESSION_COOKIE}=live` },
+    });
+
+    expect(await (await sessionStatus(req)).json()).toEqual({ signedIn: true, username: "bea", role: "user" });
   });
 });
 

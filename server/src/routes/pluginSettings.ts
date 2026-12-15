@@ -39,6 +39,11 @@
 // `trade_grant` Audit Log Entry, in the granting User's Audit Log. A Plugin that
 // doesn't trade has no `tradeGrant`, and a PUT that sends it one is refused.
 //
+// Switching a Plugin on or off, its own Settings and the order of Market Data Sources are the
+// server's, so only an Admin changes them (ADR-0021, #64): a PUT from anyone else that changes
+// one is refused with 403 and saves nothing. A Trade Grant is each User's own, so any User saves
+// theirs. Every User reads the list, which the web app needs to know which Plugins are on.
+//
 // A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
 // is required right now (always, or while its `when` holds), and `missing` while it is also
 // unset from env, stored and default. A switched-on Plugin with one missing `needsSetup`.
@@ -62,7 +67,7 @@
 import express, { Router, type Express, type Request } from "express";
 import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
-import { currentUser, requireApiKey } from "../auth.js";
+import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey } from "../auth.js";
 import {
   getTradeGrant,
   resolvePluginEnabled,
@@ -356,7 +361,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
   router.get("/market-data-sources", (_req, res) => {
     res.json(kinds());
   });
-  router.put("/market-data-sources", (req, res) => {
+  router.put("/market-data-sources", requireAdmin, (req, res) => {
     const parsed = parseOrders(registry, req.body);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
     for (const [kind, ids] of parsed.orders) setMarketDataSourceOrder(kind, ids);
@@ -368,6 +373,10 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
   router.put("/", (req, res) => {
     const parsed = parseChanges(plugins, req.body);
     if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
+    // A Trade Grant is the User's own; switching a Plugin and its Settings are the server's.
+    if (!isAdmin(req) && parsed.changes.some((change) => !("tradeGrant" in change))) {
+      return res.status(403).json({ error: ADMIN_ONLY_ERROR });
+    }
     for (const change of parsed.changes) {
       if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
       else if ("tradeGrant" in change) saveTradeGrant(currentUser(req).id, change.id, change.tradeGrant);

@@ -225,7 +225,7 @@ export default function PendingOrdersWidget() {
     <div data-testid="pending-orders">
       {tradingOff && (
         <div className="down p-2" data-testid="trading-switch-off">
-          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Advanced.
+          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Brokers.
         </div>
       )}
       {pendingOrders.map((po) => (

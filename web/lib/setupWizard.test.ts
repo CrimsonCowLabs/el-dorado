@@ -36,6 +36,20 @@ describe("wizardSteps", () => {
   });
 });
 
+describe("the Setup Wizard of a User who isn't an Admin (#64, ADR-0021)", () => {
+  const user = { provider: "anthropic", aiSkipped: false, admin: false };
+
+  it("walks none of the steps that set up the server: no LLM Provider and no Finnhub", () => {
+    expect(wizardSteps(user)).toEqual(["welcome", "done"]);
+    expect(wizardSteps({ ...user, provider: "none" })).toEqual(["welcome", "done"]);
+  });
+
+  it("goes straight from welcome to the last page and back", () => {
+    expect(nextStep("welcome", user)).toBe("done");
+    expect(previousStep("done", user)).toBe("welcome");
+  });
+});
+
 describe("nextStep and previousStep", () => {
   const ai = { provider: "groq", aiSkipped: false };
   const off = { provider: "none", aiSkipped: false };

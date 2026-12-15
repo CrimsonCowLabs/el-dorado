@@ -7,6 +7,7 @@ import { apiGet } from "../lib/api";
 import { isHere, WORKSPACE_PATH } from "../lib/appPages";
 import { matchPaletteCommands, type PaletteCommand } from "../lib/paletteCommands";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from "../lib/pluginSettings";
+import { useIsAdmin } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
 
@@ -48,8 +49,11 @@ export default function CommandPalette() {
     enabled: open,
   });
 
+  // The Plugins commands are only an Admin's (#64).
+  const admin = useIsAdmin() === true;
+
   // Commands (e.g. Settings) come first, then symbol results; one selection runs across both.
-  const commands = matchPaletteCommands(query, plugins?.plugins);
+  const commands = matchPaletteCommands(query, plugins?.plugins, admin);
   const total = commands.length + results.length;
 
   useEffect(() => setSelected(0), [results.length, commands.length]);

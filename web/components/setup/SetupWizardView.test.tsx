@@ -186,3 +186,22 @@ describe("SetupWizardView", () => {
     expect(html).toMatch(/<button type="submit"[^>]*disabled/);
   });
 });
+
+describe("SetupWizardView for a User who isn't an Admin (#64, ADR-0021)", () => {
+  const user = (overrides: Partial<SetupWizardViewProps>) => render({ admin: false, settings: [], ...overrides });
+
+  it("welcomes them without offering to set up the server's AI or market data", () => {
+    const html = user({ step: "welcome" });
+    expect(text(html)).toContain("set up by an Admin");
+    expect(html).toContain("Step 1 of 2");
+    expect(text(html)).not.toContain("A few quick steps set up");
+  });
+
+  it("ends with pointers, but no Plugins command and no LLM Provider to set up", () => {
+    const html = user({ step: "done", aiSkipped: true, plugins: [{ id: "tastytrade", enabled: false }] });
+    expect(html).toContain("Step 2 of 2");
+    expect(text(html)).toContain("Ask the AI");
+    expect(text(html)).not.toContain("set up an LLM Provider");
+    expect(text(html)).not.toContain("run Plugins");
+  });
+});

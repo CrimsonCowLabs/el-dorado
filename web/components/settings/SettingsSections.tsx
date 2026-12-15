@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import AdvancedSettings from "./AdvancedSettings";
+import BrokersSettings from "./BrokersSettings";
 import ChatGptSignIn from "./ChatGptSignIn";
 import PasskeySettings from "./PasskeySettings";
 import SettingsFooter from "./SettingsFooter";
@@ -13,6 +14,7 @@ import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";
 import { connectionSaveWarning } from "../../lib/connectionTest";
 import { useConnectionTest, type ConnectionTest } from "../../lib/useConnectionTest";
+import { useIsAdmin } from "../../lib/useWebSession";
 import {
   buildSettingsUpdate,
   editDraft,
@@ -98,8 +100,19 @@ function DraftSection({ children }: { children: (form: DraftForm) => ReactNode }
   );
 }
 
-/** Settings › AI: the Active Provider, its key, base URL or ChatGPT sign-in, the model, and Test connection. */
+/** Settings › AI: the Active Provider, its key, base URL or ChatGPT sign-in, the model, and Test
+ * connection. They are still the server's LLM Provider, so only an Admin changes them; anyone
+ * else is told the server's AI is an Admin's to set up (ADR-0021, #64). */
 export function AiSection() {
+  const admin = useIsAdmin();
+  if (admin === undefined) return <SectionBody>{null}</SectionBody>;
+  if (!admin) {
+    return (
+      <SectionBody>
+        <p className="dim">The AI assistant uses the server&apos;s LLM Provider, which an Admin sets up.</p>
+      </SectionBody>
+    );
+  }
   return (
     <DraftSection>
       {({ settings, draft, onChange, connectionTest }) => (
@@ -127,7 +140,16 @@ export function MarketDataSection() {
   );
 }
 
-/** Settings › Advanced (ADR-0010's second tier). */
+/** Settings › Brokers (ADR-0021, #64): the User's own Trading Switch. */
+export function BrokersSection() {
+  return (
+    <DraftSection>
+      {({ settings, draft, onChange }) => <BrokersSettings settings={settings} draft={draft} onChange={onChange} />}
+    </DraftSection>
+  );
+}
+
+/** Settings › Advanced (ADR-0010's second tier): the server's, less the Trading Switch (#64). */
 export function AdvancedSection() {
   return (
     <DraftSection>

@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
 import SettingsShell from "./SettingsShell";
-import { AdvancedSection } from "./SettingsSections";
+import { AdvancedSection, AiSection, BrokersSection } from "./SettingsSections";
 import { apiGet, apiPut } from "../../lib/api";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import type { SettingView } from "../../lib/settingsForm";
+import { webSessionQuery } from "../../lib/useWebSession";
 
 // A Settings page section with a draft (#51), in the page's frame against a stubbed API: the
 // draft-and-save footer works as the modal's did, and the nav asks before leaving unsaved edits.
@@ -27,6 +29,8 @@ const settings: SettingView[] = [
 async function renderAdvanced() {
   vi.mocked(usePathname).mockReturnValue("/settings/advanced");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Advanced is a Server section, shown to an Admin (#64).
+  client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role: "admin" });
   render(
     <QueryClientProvider client={client}>
       <SettingsShell>
@@ -45,7 +49,7 @@ describe("a Settings page section with a draft", () => {
   beforeEach(() => {
     confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
-    // The TopBar's signed-in username (#52) never answers here.
+    // /auth/session is never fetched: the tests put the signed-in User in the cache.
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     // Only the section's settings answer; the TopBar's status and version (#52) never do.
     vi.mocked(apiGet).mockImplementation((path: string) =>
@@ -89,5 +93,48 @@ describe("a Settings page section with a draft", () => {
     expect(field.value).toBe("llama3");
     expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(true);
     await waitFor(() => expect(confirm).not.toHaveBeenCalled());
+  });
+});
+
+describe("the Personal sections of a User who isn't an Admin (#64)", () => {
+  function renderAs(pathname: string, section: ReactNode) {
+    vi.mocked(usePathname).mockReturnValue(pathname);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "bea", role: "user" });
+    render(
+      <QueryClientProvider client={client}>
+        <SettingsShell>{section}</SettingsShell>
+      </QueryClientProvider>
+    );
+  }
+  const tradingSwitch: SettingView = { name: "TRADING_ENABLED", tier: "advanced", source: "default", editable: true, secret: false, value: "true" };
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    // A non-Admin is served only their own Settings.
+    vi.mocked(apiGet).mockImplementation((path: string) =>
+      path === "/api/settings" ? Promise.resolve({ settings: [tradingSwitch] }) : new Promise(() => {})
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("tells them in Settings › AI that the server's LLM Provider is an Admin's to set up", () => {
+    renderAs("/settings/ai", <AiSection />);
+    expect(screen.getByText(/which an Admin sets up/)).toBeTruthy();
+    expect(screen.queryByLabelText("LLM Provider", { exact: false })).toBeNull();
+  });
+
+  it("lets them switch their own Trading Switch in Settings › Brokers", async () => {
+    vi.mocked(apiPut).mockResolvedValue({ settings: [{ ...tradingSwitch, source: "stored", value: "false" }] });
+    renderAs("/settings/brokers", <BrokersSection />);
+    const field = (await screen.findByLabelText("Trading Switch", { exact: false })) as HTMLSelectElement;
+    fireEvent.change(field, { target: { value: "false" } });
+    fireEvent.click(button("Save"));
+    await screen.findByText("✓ Settings saved");
+    expect(apiPut).toHaveBeenCalledWith("/api/settings", { TRADING_ENABLED: "false" });
   });
 });

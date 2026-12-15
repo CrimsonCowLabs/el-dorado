@@ -31,12 +31,21 @@ const ITEM =
 
 /**
  * The TopBar's user menu (#52, ADR-0018): a dropdown under the signed-in username holding
- * Plugins, Tour, Command Palette (⌘K) and Sign out, which replaced the ⏻ button. Below about
+ * Plugins (for an Admin, #64), Tour, Command Palette (⌘K) and Sign out, which replaced the ⏻ button. Below about
  * 720px wide it also holds the page tabs. It opens on click, or with the arrow keys from its
  * button, which moves focus to the first (or last) item; the arrows, Home and End move between
  * items, and Esc, Tab or a click outside close it.
  */
-export default function UserMenu({ username, newTourSteps = false }: { username?: string; newTourSteps?: boolean }) {
+export default function UserMenu({
+  username,
+  admin = false,
+  newTourSteps = false,
+}: {
+  username?: string;
+  /** Whether the User is an Admin, who alone sees Plugins (ADR-0021, #64). */
+  admin?: boolean;
+  newTourSteps?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   // The item to focus once the menu has rendered open.
   const [focusOnOpen, setFocusOnOpen] = useState<"first" | "last">("first");
@@ -168,15 +177,17 @@ export default function UserMenu({ username, newTourSteps = false }: { username?
               <div role="separator" className="my-1 border-t border-[var(--border)]" />
             </>
           )}
-          <Link
-            href={pluginsPageHref()}
-            role="menuitem"
-            tabIndex={-1}
-            className={ITEM}
-            onClick={onLinkClick(pluginsPageHref())}
-          >
-            Plugins
-          </Link>
+          {admin && (
+            <Link
+              href={pluginsPageHref()}
+              role="menuitem"
+              tabIndex={-1}
+              className={ITEM}
+              onClick={onLinkClick(pluginsPageHref())}
+            >
+              Plugins
+            </Link>
+          )}
           <button type="button" role="menuitem" tabIndex={-1} className={`${ITEM} relative`} onClick={takeTour}>
             Tour
             {newTourSteps && <span className="amber"> · new steps</span>}

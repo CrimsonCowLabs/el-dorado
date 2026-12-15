@@ -17,6 +17,9 @@ export type SetupWizardViewProps = {
   /** The chosen Active Provider (the draft's, else the saved one). */
   provider: string;
   aiSkipped: boolean;
+  /** Whether the User is an Admin (true unless said otherwise). Anyone else walks only the
+   * welcome and last pages, since every other step sets up the server (#64). */
+  admin?: boolean;
   /** The installed Plugins, for the last step's line about the Plugins command (eodgooch/OpenTerminal#255). Undefined
    * while they load (or if they can't), which shows no line, as none installed does. */
   plugins?: readonly InstalledPlugin[];
@@ -55,8 +58,8 @@ const NEXT_LABEL: Record<WizardStep, string> = {
  * Enter moves on; Tab moves between its fields and buttons, and Esc skips setup.
  */
 export default function SetupWizardView(props: SetupWizardViewProps) {
-  const { step, settings, loadError, provider, aiSkipped, saving, saveError, testWarning } = props;
-  const steps = wizardSteps({ provider, aiSkipped });
+  const { step, settings, loadError, provider, aiSkipped, admin = true, saving, saveError, testWarning } = props;
+  const steps = wizardSteps({ provider, aiSkipped, admin });
   const position = steps.indexOf(step) + 1;
   // Fields need the settings; the welcome and last pages don't.
   const waiting = stepFields(step, provider).length > 0 && !settings;
@@ -153,6 +156,15 @@ function StepTitle({ children }: { children: ReactNode }) {
 function StepBody(props: SetupWizardViewProps) {
   switch (props.step) {
     case "welcome":
+      if (props.admin === false) {
+        return (
+          <>
+            <StepTitle>Welcome to El Dorado</StepTitle>
+            <p>Your account is ready. The server&apos;s AI assistant and market data are set up by an Admin.</p>
+            <p className="dim">Your own settings, such as your passkeys and Trading Switch, are on the Settings page (its tab in the top bar).</p>
+          </>
+        );
+      }
       return (
         <>
           <StepTitle>Welcome to El Dorado</StepTitle>
@@ -196,8 +208,10 @@ function StepBody(props: SetupWizardViewProps) {
         </>
       );
     case "done": {
-      const aiOff = props.aiSkipped || props.provider === "none";
-      const note = pluginsNote(props.plugins);
+      const admin = props.admin !== false;
+      // A User who isn't an Admin sets up neither the AI nor Plugins (#64).
+      const aiOff = admin && (props.aiSkipped || props.provider === "none");
+      const note = admin ? pluginsNote(props.plugins) : null;
       return (
         <>
           <StepTitle>Here’s what you can do</StepTitle>

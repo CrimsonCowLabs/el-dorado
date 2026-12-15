@@ -376,7 +376,7 @@ export default function OrderTicketWidget() {
 
       {tradingOff && (
         <div className="down" data-testid="trading-switch-off">
-          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Advanced.
+          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Brokers.
         </div>
       )}
       {!target.link.brokerAvailable && (

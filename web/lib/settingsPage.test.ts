@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { settingsHref, settingsSectionOf, SETTINGS_SECTIONS } from "./settingsPage";
+import { isServerSection, settingsHref, settingsNav, settingsSectionOf, SETTINGS_SECTIONS } from "./settingsPage";
 
 // The Settings page (#51, ADR-0018): which section a URL shows, and each section's URL.
 
@@ -40,7 +40,37 @@ describe("settingsSectionOf", () => {
 });
 
 describe("SETTINGS_SECTIONS", () => {
-  it("lists a section for each part of the old modal, in the nav's order", () => {
-    expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual(["AI", "Market data", "Advanced", "Profile", "Plugins"]);
+  it("lists the sections in the nav's order: Personal, then Server (#64)", () => {
+    expect(SETTINGS_SECTIONS.map((s) => `${s.group}:${s.label}`)).toEqual([
+      "personal:AI",
+      "personal:Profile",
+      "personal:Brokers",
+      "server:Market data",
+      "server:Plugins",
+      "server:Advanced",
+    ]);
+  });
+});
+
+describe("settingsNav (#64, ADR-0021)", () => {
+  const shown = (admin: boolean | undefined) =>
+    settingsNav(admin).map((g) => [g.label, g.sections.map((s) => s.label)]);
+
+  it("gives an Admin both groups", () => {
+    expect(shown(true)).toEqual([
+      ["Personal", ["AI", "Profile", "Brokers"]],
+      ["Server", ["Market data", "Plugins", "Advanced"]],
+    ]);
+  });
+
+  it("never shows Server to a User who isn't an Admin, nor while that isn't known yet", () => {
+    expect(shown(false)).toEqual([["Personal", ["AI", "Profile", "Brokers"]]]);
+    expect(shown(undefined)).toEqual([["Personal", ["AI", "Profile", "Brokers"]]]);
+  });
+});
+
+describe("isServerSection", () => {
+  it("is true for the Server group's sections alone", () => {
+    expect(SETTINGS_SECTIONS.filter((s) => isServerSection(s.id)).map((s) => s.id)).toEqual(["market-data", "plugins", "advanced"]);
   });
 });

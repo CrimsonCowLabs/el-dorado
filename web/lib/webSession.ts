@@ -40,9 +40,12 @@ export async function isSignedIn(sessionId: string | undefined): Promise<boolean
   return (await currentSession(sessionId)) !== null;
 }
 
-/** The live Web Session's username (for the TopBar's user menu, #52), or null when the session
- * id isn't a live one. Throws when the API server can't answer. */
-export async function currentSession(sessionId: string | undefined): Promise<{ username: string } | null> {
+/** The live Web Session's username (for the TopBar's user menu, #52) and its User's role (for
+ * what only an Admin sees, #64), or null when the session id isn't a live one. A role the API
+ * doesn't give as "admin" is "user". Throws when the API server can't answer. */
+export async function currentSession(
+  sessionId: string | undefined
+): Promise<{ username: string; role: "admin" | "user" } | null> {
   if (!sessionId) return null;
   const res = await fetch(ownerAccountUrl("/sessions/current"), {
     headers: headers({ [SESSION_HEADER]: sessionId }),
@@ -50,8 +53,11 @@ export async function currentSession(sessionId: string | undefined): Promise<{ u
   });
   if (res.status === 401) return null;
   if (!res.ok) throw new Error(`The API server answered ${res.status}.`);
-  const body = (await res.json().catch(() => ({}))) as { username?: unknown };
-  return { username: typeof body.username === "string" ? body.username : "" };
+  const body = (await res.json().catch(() => ({}))) as { username?: unknown; role?: unknown };
+  return {
+    username: typeof body.username === "string" ? body.username : "",
+    role: body.role === "admin" ? "admin" : "user",
+  };
 }
 
 export type SessionResult =

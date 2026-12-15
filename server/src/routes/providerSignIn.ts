@@ -10,8 +10,11 @@
 // while a code is pending to see it finish. No response carries a token: only the account's
 // email and plan, the user code, the link and the time left. Nothing here writes to the
 // Audit Log. Behind the X-Api-Key check, like the Settings API.
+//
+// The sign-in is the server's LLM Provider's, like the LLM Provider Settings, so only an Admin
+// sees or changes it (ADR-0021, #64); anyone else is refused with 403.
 import { Router, type Express } from "express";
-import { requireApiKey } from "../auth.js";
+import { requireAdmin, requireApiKey } from "../auth.js";
 import { createDeviceCodeSignIn, type DeviceCodeSignIn, type DeviceCodeView } from "../llm/openaiCodexAuth.js";
 import { deleteProviderSignIn, providerSignInStatus, type ProviderSignInStatus } from "../llm/providerSignIn.js";
 
@@ -48,5 +51,5 @@ export function mountProviderSignInRoutes(app: Express, flow: DeviceCodeSignIn =
     res.json(body());
   });
 
-  app.use("/api/provider-sign-in/openai-codex", requireApiKey, router);
+  app.use("/api/provider-sign-in/openai-codex", requireApiKey, requireAdmin, router);
 }

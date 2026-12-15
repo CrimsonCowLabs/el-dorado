@@ -54,6 +54,12 @@ describe("matchPaletteCommands", () => {
 
   it("stays out of the way of short ticker searches", () => {
     expect(matchPaletteCommands("SE")).toEqual([]);
+  });
+
+  it("offers no Plugins command to a User who isn't an Admin (#64)", () => {
+    const plugins = [{ id: "paper-broker", name: "@crimsoncowlabs/el-dorado-plugin-paper-broker" }];
+    expect(matchPaletteCommands("plug", plugins, false)).toEqual([]);
+    expect(matchPaletteCommands("sett", plugins, false).map((c) => c.id)).toEqual(["settings"]);
     expect(matchPaletteCommands("AAPL")).toEqual([]);
   });
 });

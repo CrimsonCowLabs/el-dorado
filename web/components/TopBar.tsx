@@ -13,6 +13,7 @@ import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
 import { hasNewTourSteps } from "../lib/tour";
 import { statusQuery } from "../lib/status";
+import { isAdminSession, webSessionQuery } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
 import UserMenu from "./UserMenu";
@@ -34,17 +35,6 @@ function Clock({ tz, label }: { tz: string; label: string }) {
     </span>
   );
 }
-
-/** The signed-in username, for the user menu (#52). The page gate already made sure there is one. */
-const webSessionQuery = {
-  queryKey: ["web-session"],
-  queryFn: async () => {
-    const res = await fetch("/auth/session", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as { signedIn: boolean; username?: string };
-  },
-  staleTime: Infinity,
-};
 
 /**
  * The TopBar (ADR-0018, #52), the same on every page and sticky at the top while a page scrolls:
@@ -134,7 +124,7 @@ export default function TopBar() {
         {build.mismatch ? "⚠ " : ""}
         {build.label}
       </span>
-      <UserMenu username={session?.username} newTourSteps={newTourSteps} />
+      <UserMenu username={session?.username} admin={isAdminSession(session) === true} newTourSteps={newTourSteps} />
     </header>
   );
 }

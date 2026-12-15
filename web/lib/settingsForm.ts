@@ -159,16 +159,27 @@ export const ADVANCED_FIELDS = [
   "GROQ_VISION_MODEL",
   "ANTHROPIC_BASE_URL",
   "BARGO_API_KEY",
-  "TRADING_ENABLED",
 ];
 
-/** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go last). */
+/** Settings › Brokers' fields (#64): the User's own Trading Switch, which is in the advanced tier
+ * but is personal (ADR-0021), so it isn't in Settings › Advanced, which holds the server's. */
+export const BROKERS_FIELDS = ["TRADING_ENABLED"];
+
+/** The Advanced Settings the server reports, in ADVANCED_FIELDS order (any it adds later go
+ * last), less Settings › Brokers' own. */
 export function advancedSettings(settings: SettingView[]): SettingView[] {
   const rank = (name: string) => {
     const i = ADVANCED_FIELDS.indexOf(name);
     return i === -1 ? ADVANCED_FIELDS.length : i;
   };
-  return settings.filter((s) => s.tier === "advanced").sort((a, b) => rank(a.name) - rank(b.name));
+  return settings
+    .filter((s) => s.tier === "advanced" && !BROKERS_FIELDS.includes(s.name))
+    .sort((a, b) => rank(a.name) - rank(b.name));
+}
+
+/** Settings › Brokers' Settings the server reports, in BROKERS_FIELDS order. */
+export function brokersSettings(settings: SettingView[]): SettingView[] {
+  return BROKERS_FIELDS.flatMap((name) => settings.filter((s) => s.name === name));
 }
 
 /** The fields shown, in order, when `provider` is the chosen Active Provider. */
@@ -213,14 +224,15 @@ export function editDraft(
 }
 
 /** The changes a save sends: only editable Settings shown for the chosen provider, or in
- * Settings › Advanced or the License Key on the Plugins page (both shown whichever provider
- * is chosen), whose draft differs from what's stored. An edit to a field the provider hides
- * isn't saved. */
+ * Settings › Advanced, Settings › Brokers or the License Key on the Plugins page (shown whichever
+ * provider is chosen), whose draft differs from what's stored. An edit to a field the provider
+ * hides isn't saved. */
 export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraft): SettingsUpdate {
   const update: SettingsUpdate = {};
   const shown = new Set([
     ...settingsFieldsFor(chosenProvider(settings, draft)),
     ...advancedSettings(settings).map((s) => s.name),
+    ...BROKERS_FIELDS,
     LICENSE_KEY_SETTING,
   ]);
   for (const setting of settings) {

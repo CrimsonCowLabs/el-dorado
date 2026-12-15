@@ -237,7 +237,7 @@ export default function OpenOrdersWidget() {
 
       {tradingOff && (
         <div className="down" data-testid="trading-switch-off">
-          The Trading Switch is off, so orders can&apos;t be replaced or cancelled. Switch it on in Settings › Advanced.
+          The Trading Switch is off, so orders can&apos;t be replaced or cancelled. Switch it on in Settings › Brokers.
         </div>
       )}
       {!target.link.brokerAvailable && (
