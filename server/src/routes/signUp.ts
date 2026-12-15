@@ -29,13 +29,21 @@ export interface SignUpDeps {
 /** Told to someone signing up while Sign-up mode doesn't let them. */
 export const SIGN_UP_CLOSED = "Sign-up is closed on this server. Ask an Admin for an account.";
 
+class SignUpClosedError extends Error {
+  constructor() {
+    super(SIGN_UP_CLOSED);
+    this.name = "SignUpClosedError";
+  }
+}
+
 function signUpRouter({ store, invites, startUsersData, signUpMode = currentSignUpMode }: SignUpDeps) {
   const router = Router();
 
   router.get("/", (req, res) => {
     const mode = signUpMode();
     const invite = typeof req.query.invite === "string" ? req.query.invite : undefined;
-    // An invite counts only while Sign-up is Invite: switched to Closed, every link stops working.
+    // An invite counts only while Sign-up is Invite: switched to Closed, every link stops working
+    // until it is Invite again (those not yet expired then work again).
     res.json(invite === undefined ? { signUpMode: mode } : { signUpMode: mode, invite: mode === "invite" ? invites.status(invite) : "unknown" });
   });
 
@@ -48,11 +56,14 @@ function signUpRouter({ store, invites, startUsersData, signUpMode = currentSign
       const problem = credentialsProblem(username, password);
       if (problem) return res.status(400).json({ error: problem });
       const user = await store.signUp(username, password, (added) => {
+        // Checked again in the transaction: an Admin may have closed Sign-up while the password was hashed.
+        if (signUpMode() !== "invite") throw new SignUpClosedError();
         invites.use(invite, added.id);
         startUsersData(added);
       });
       res.status(201).json({ session: store.createSession(user.id) });
     } catch (err) {
+      if (err instanceof SignUpClosedError) return res.status(403).json({ error: SIGN_UP_CLOSED });
       if (err instanceof UsernameTakenError) return res.status(409).json({ error: err.message });
       if (err instanceof InviteUnusableError) return res.status(410).json({ error: err.message });
       next(err);

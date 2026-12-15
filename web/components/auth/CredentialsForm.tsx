@@ -46,10 +46,11 @@ export default function CredentialsForm({
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const createAccount = firstUser || signUp !== undefined;
+  /** Making an account, the first User's or by signing up: the password is asked for twice. */
+  const newAccount = firstUser || signUp !== undefined;
 
   async function submit() {
-    const problem = createAccount ? newAccountProblem({ username, password, confirm }) : null;
+    const problem = newAccount ? newAccountProblem({ username, password, confirm }) : null;
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
@@ -100,13 +101,13 @@ export default function CredentialsForm({
             <input
               name="password"
               type="password"
-              autoComplete={createAccount ? "new-password" : "current-password"}
+              autoComplete={newAccount ? "new-password" : "current-password"}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          {createAccount && (
+          {newAccount && (
             <label className="flex flex-col gap-1">
               Repeat the password
               <input
