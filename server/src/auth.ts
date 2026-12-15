@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { dataDir } from "./db.js";
-import { FIRST_ADMIN_ID, type UserRole } from "./users.js";
+import { FIRST_ADMIN_ID, type User } from "./users.js";
 
 const keyFile = join(dataDir, ".api-key");
 
@@ -41,10 +41,7 @@ function refuseWithoutApiKey(res: Response): void {
  * The User a call to the API acts for (ADR-0021, #60): the Web Session's User when the web
  * proxy forwards one as X-Session-Id, else, for a call with `API_KEY` alone, the first Admin.
  */
-export interface CurrentUser {
-  id: number;
-  role: UserRole;
-}
+export type CurrentUser = Pick<User, "id" | "role">;
 
 /** Looks up a Web Session's User: the Owner Account store's checkSession, set by index.ts. */
 export type SessionUserLookup = (sessionId: string) => CurrentUser | null;

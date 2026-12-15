@@ -1,9 +1,9 @@
 // Resets the Owner Account's password (#17, ADR-0016) from a shell on the server, for an owner
 // locked out of the web app. Running it proves access to the server, which already holds every
-// byte of the data the web sign-in protects. It ends every Web Session. The command itself is
-// resetPasswordCommand.ts; see README › Signing in. Since ADR-0021 (#60) the account is the first
-// Admin, the one User there is until Users can be added.
-import { credentialsProblem, type OwnerAccountStore } from "./ownerAccount.js";
+// byte of the data the web sign-in protects. It ends every one of the account's Web Sessions. The
+// command itself is resetPasswordCommand.ts; see README › Signing in. Since ADR-0021 (#60) the
+// account is the first Admin, the one User there is until Users can be added.
+import { credentialsProblem, normalizeUsername, type OwnerAccountStore } from "./ownerAccount.js";
 
 export async function resetPassword({
   store,
@@ -27,6 +27,6 @@ export async function resetPassword({
   await store.setPassword(admin.id, password, username);
   return {
     ok: true,
-    message: `The password for ${store.user(admin.id)?.username} was reset, and every web session was signed out.`,
+    message: `The password for ${normalizeUsername(username ?? admin.username)} was reset, and every web session was signed out.`,
   };
 }

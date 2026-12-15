@@ -6,7 +6,7 @@ import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
 import { envString } from "./env.js";
-import { addUserIdColumn, migrateToUsers } from "./users.js";
+import { USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers } from "./users.js";
 
 // DATA_DIR lets the Docker image point this at the mounted volume: once
 // compiled, dist/db.js sits two levels below /app instead of server/src, so
@@ -59,7 +59,11 @@ const BROKER_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: "broker_order_id", ddl: "broker_order_id TEXT" },
 ];
 
-const TRANSACTION_COLUMNS = [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS, ...BROKER_FILL_COLUMNS];
+// The User the Transaction belongs to (ADR-0021, #60): added by the loop below to a table from
+// before it, ahead of the rebuild further down, which so carries it across.
+const USER_ID_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "user_id", ddl: USER_ID_COLUMN_DDL }];
+
+const TRANSACTION_COLUMNS = [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS, ...BROKER_FILL_COLUMNS, ...USER_ID_COLUMNS];
 
 // Shared by the CREATE TABLE below (fresh DBs) and the rebuild that widens the source CHECK
 // on an existing one (further down), so the two can't drift apart.
@@ -147,7 +151,8 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD and SET_CASH
   payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, or SET_CASH's { cash }
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  resolved_at TEXT
+  resolved_at TEXT,
+  ${USER_ID_COLUMN_DDL}
 )`;
 
 // Created before the transactions table/migration below because
@@ -386,6 +391,7 @@ const pendingActionsSql = (
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
 ).sql;
 if (!pendingActionsSql.includes("'SET_CASH'")) {
+  // A table this old has no user_id yet: every row takes the first Admin's by default.
   const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at";
   db.pragma("foreign_keys = OFF");
   try {
@@ -412,7 +418,9 @@ if (!orderColumns.has("replaces")) db.exec("ALTER TABLE orders ADD COLUMN replac
 // and Web Sessions (users.ts), and every table of a User's personal data gains the `user_id` of
 // the User it belongs to, every existing row the first Admin's. Daily Valuation runs, congress
 // trades and Settings are the server's, not a User's. The Workspace's table is workspace.ts's,
-// which adds its own. Run after every rebuild above, which copies the columns it knows by name.
+// which adds its own. transactions and pending_actions have it in their DDL above, so their
+// rebuilds keep it; the rest gain it here, after every rebuild above. A rebuild added later must
+// carry user_id across.
 migrateToUsers(db);
 for (const table of [
   "portfolios",

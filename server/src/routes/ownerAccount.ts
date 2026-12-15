@@ -125,7 +125,7 @@ function ownerAccountRouter({ store, throttle, passkeys }: OwnerAccountDeps) {
     }
   });
 
-  router.get("/passkeys",(_req, res) => {
+  router.get("/passkeys", (_req, res) => {
     res.json(passkeys.status());
   });
 

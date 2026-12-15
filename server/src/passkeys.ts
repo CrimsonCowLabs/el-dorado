@@ -1,10 +1,10 @@
 // Passkeys (#18, ADR-0016): the default way to sign in, with the password as the fallback. A
-// passkey alone is enough. Each belongs to a User (ADR-0021, #60), and signs in as them. Verification is @simplewebauthn/server's; this
-// module decides the relying party, keeps the public-key credentials in terminal.db, and keeps
-// each challenge it hands out until it is used once or expires.
+// passkey alone is enough. Each belongs to a User (ADR-0021, #60), and signs in as them.
+// Verification is @simplewebauthn/server's; this module decides the relying party, keeps the
+// public-key credentials in terminal.db, and keeps each challenge it hands out until it is used
+// once or expires.
 import Database from "better-sqlite3";
 import { randomBytes } from "node:crypto";
-import { migrateToUsers, type User } from "./users.js";
 import { isIP } from "node:net";
 import {
   generateAuthenticationOptions,
@@ -16,6 +16,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
+import { migrateToUsers, type User } from "./users.js";
 
 /** Shown by the browser beside the username when it offers or saves a passkey. */
 const RP_NAME = "El Dorado";
