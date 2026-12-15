@@ -78,6 +78,8 @@
   /* Faces */
   --so-face-board: "Barlow Condensed", "Arial Narrow", sans-serif;
   --so-face-form: "Public Sans", system-ui, sans-serif;
+  /* Only for a command to type, never for prose */
+  --so-face-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
   /* The concourse wall the board hangs on */
   --so-ground: #121417;
@@ -202,10 +204,16 @@
 
 /* ---- Text in the panel ---------------------------------------------------------------------- */
 
-.so-intro,
-.signed-out .dim {
+.so-intro {
   margin: 0;
   color: var(--so-text-muted);
+}
+/* A command to type, such as the one that resets a forgotten password */
+.so-intro code {
+  font-family: var(--so-face-code);
+  font-size: 0.9em;
+  color: var(--so-text);
+  overflow-wrap: anywhere;
 }
 /* Why no passkey is offered, or another fact the panel states */
 .so-note {
@@ -217,10 +225,6 @@
   font-size: 14px;
 }
 /* A refusal, in place in the panel: dim red lamp, red text */
-.so-error,
-.signed-out .down {
-  color: var(--so-red);
-}
 .so-error {
   display: flex;
   gap: 10px;
@@ -229,6 +233,7 @@
   padding: 10px 12px;
   border: 1px solid var(--so-red-lamp);
   background: var(--so-red-wash);
+  color: var(--so-red);
   font-size: 14px;
 }
 .so-error::before {
@@ -241,14 +246,10 @@
   box-shadow: inset 0 0 0 1px var(--so-red);
   transform: translateY(-1px);
 }
-.signed-out .amber {
-  color: var(--so-amber);
-}
 
 /* ---- Fields ---------------------------------------------------------------------------------- */
 
-.so-field,
-.signed-out label {
+.so-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -281,10 +282,16 @@
   outline-offset: 1px;
 }
 
+/* A form inside the panel's body, beside another form (Sign out in the footer): its fields stacked */
+.so-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 /* ---- Buttons and links: standard controls in the board's voice ---------------------------- */
 
-.so-btn,
-.signed-out .term-btn {
+.so-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -301,30 +308,25 @@
   text-transform: uppercase;
   cursor: pointer;
 }
-.so-btn:hover,
-.signed-out .term-btn:hover {
+.so-btn:hover {
   border-color: var(--so-steel-hi);
   color: var(--so-text);
 }
 /* The one primary action: an amber lamp face */
-.so-btn-primary,
-.signed-out .term-btn.amber {
+.so-btn-primary {
   border-color: var(--so-amber);
   background: var(--so-amber);
   color: var(--so-amber-ink);
 }
-.so-btn-primary:hover,
-.signed-out .term-btn.amber:hover {
+.so-btn-primary:hover {
   border-color: #ffc552;
   background: #ffc552;
   color: var(--so-amber-ink);
 }
-.so-btn:disabled,
-.signed-out .term-btn:disabled {
+.so-btn:disabled {
   cursor: progress;
 }
-.so-btn-primary:disabled,
-.signed-out .term-btn.amber:disabled {
+.so-btn-primary:disabled {
   border-color: var(--so-amber-dim);
   background: var(--so-amber-dim);
   color: var(--so-flap-text);
@@ -332,8 +334,7 @@
 .so-btn-wide {
   width: 100%;
 }
-.so-link,
-.signed-out .underline {
+.so-link {
   padding: 2px 0;
   border: 0;
   background: none;
@@ -345,8 +346,7 @@
   text-underline-offset: 4px;
   cursor: pointer;
 }
-.so-link:hover,
-.signed-out .underline:hover {
+.so-link:hover {
   color: var(--so-amber);
   text-decoration-color: var(--so-amber);
 }

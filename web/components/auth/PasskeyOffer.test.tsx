@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PasskeyOfferView } from "./PasskeyOffer";
 
-// The Setup Wizard's passkey offer right after the account is created (#18).
+// The Setup Wizard's passkey offer right after the first User is created (#18).
 
 describe("PasskeyOfferView", () => {
   it("offers to register a passkey, which can be skipped", () => {
