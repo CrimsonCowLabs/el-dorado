@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
 import { APP_PAGES, appPageOf, isHere } from "../lib/appPages";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
-import { marketStatusLabel } from "../lib/marketStatusLabel";
+import { compactMarketStatusLabel, marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { activePluginTourSteps, useSeenTourSteps } from "../lib/pluginTourSteps";
 import { hasNewTourSteps } from "../lib/tour";
@@ -16,10 +16,11 @@ import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import { statusQuery } from "../lib/status";
 import { isAdminSession, webSessionQuery } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
+import FeedsLamp from "./FeedsLamp";
 import { useLeaveGuard } from "./leaveGuard";
 import UserMenu from "./UserMenu";
 
-function Clock({ tz, label }: { tz: string; label: string }) {
+function Clock({ tz, label, className }: { tz: string; label: string; className: string }) {
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
@@ -28,7 +29,7 @@ function Clock({ tz, label }: { tz: string; label: string }) {
   }, []);
   if (!now) return null;
   return (
-    <span className="dim">
+    <span className={`dim tabular-nums ${className}`}>
       {label}{" "}
       <span className="text-[var(--text)]">
         {now.toLocaleTimeString("en-GB", { timeZone: tz, hour12: false })}
@@ -40,9 +41,19 @@ function Clock({ tz, label }: { tz: string; label: string }) {
 /**
  * The TopBar (ADR-0018, #52), the same on every page and sticky at the top while a page scrolls:
  * the logo and the Workspace · Accounts · Settings tabs at the left, the current page marked;
- * the Market Session, clocks, symbol search and feed status in the middle; the build and the
- * user menu at the right. Below about 720px wide the tabs fold into the user menu. Leaving a
- * page with unsaved edits by a tab asks first (see leaveGuard.ts).
+ * the Market Session, clocks and symbol search in the middle; the feeds lamp, AI lamp, build and
+ * user menu at the right. Leaving a page with unsaved edits by a tab asks first (see leaveGuard.ts).
+ *
+ * It is always one line (h-8): nothing in it wraps, and only the symbol search (never under
+ * 220px from 1280px wide, 160px below, 96px on a phone) and the wide-screen feed list shrink.
+ * Lower-priority items drop out at set widths instead of squeezing:
+ * - below about 720px the tabs fold into the user menu;
+ * - from 1024px the NY clock shows, from 1280px the Market Session too, abbreviated
+ *   ("● OVERNIGHT · OPT CLOSED", the full name as its tooltip);
+ * - from 1920px the full Market Session, the MIL, LDN and TYO clocks, and each healthy feed's
+ *   latency beside the feeds lamp.
+ * The feeds lamp (FeedsLamp.tsx) opens a popover with every feed's latency and last error. A
+ * build mismatch always shows, as the ⚠ alone below 1024px with the builds in its tooltip.
  */
 export default function TopBar() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
@@ -70,13 +81,14 @@ export default function TopBar() {
     seenTourSteps
   );
 
-  const market = marketStatusLabel(marketSession(new Date()));
-  const healthy = status?.providers.filter((p) => p.ok > 0) ?? [];
+  const marketNow = marketSession(new Date());
+  const market = marketStatusLabel(marketNow);
+  const compactMarket = compactMarketStatusLabel(marketNow);
 
   return (
     <header
       data-tour="topbar"
-      className="sticky top-0 z-40 flex items-center gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] shrink-0"
+      className="sticky top-0 z-40 flex items-center gap-2 sm:gap-3 xl:gap-4 px-3 h-8 bg-[var(--panel-2)] border-b border-[var(--border)] text-[11px] whitespace-nowrap shrink-0"
     >
       <span className="amber font-bold tracking-widest">EL DORADO</span>
       <nav aria-label="Pages" className="hidden min-[720px]:flex items-center gap-3" data-tour="tabs">
@@ -102,31 +114,41 @@ export default function TopBar() {
           );
         })}
       </nav>
-      <span className={market.className}>● {market.text}</span>
-      <span className="hidden xl:contents">
-        <Clock tz="America/New_York" label="NY" />
-        <Clock tz="Europe/Rome" label="MIL" />
-        <Clock tz="Europe/London" label="LDN" />
-        <Clock tz="Asia/Tokyo" label="TYO" />
+      {/* The Market Session: abbreviated from 1280px, in full from 1920px and in its tooltip. */}
+      <span className={`hidden xl:inline ${market.className}`} title={market.text}>
+        <span className="min-[1920px]:hidden" aria-hidden="true">
+          ● {compactMarket.text}
+        </span>
+        <span className="hidden min-[1920px]:inline" aria-hidden="true">
+          ● {market.text}
+        </span>
+        <span className="sr-only">{market.text}</span>
       </span>
+      <Clock tz="America/New_York" label="NY" className="hidden lg:inline" />
+      <Clock tz="Europe/Rome" label="MIL" className="hidden min-[1920px]:inline" />
+      <Clock tz="Europe/London" label="LDN" className="hidden min-[1920px]:inline" />
+      <Clock tz="Asia/Tokyo" label="TYO" className="hidden min-[1920px]:inline" />
       <button
-        className="term-btn flex-1 max-w-md text-left dim min-w-0 truncate"
+        className="term-btn flex grow-0 shrink basis-md items-center gap-2 min-w-[96px] sm:min-w-[160px] xl:min-w-[220px] max-w-md text-left dim"
         data-tour="command-palette"
         onClick={() => setCommandOpen(true)}
       >
-        {activeSymbol} — search symbol… <span className="float-right">⌘K</span>
+        <span className="min-w-0 truncate">{activeSymbol} — search symbol…</span>
+        <span className="ml-auto shrink-0">⌘K</span>
       </button>
-      <span className="dim ml-auto hidden lg:inline truncate">
-        feeds:{" "}
-        {healthy.length > 0
-          ? healthy.map((p) => `${p.name} ${p.lastLatencyMs ?? "—"}ms`).join(" · ")
-          : "connecting…"}
-      </span>
-      <span className={`ml-auto lg:ml-0 ${ai?.available ? "up" : "dim"}`}>AI {ai?.available ? "●" : "○"}</span>
-      <span className={build.mismatch ? "down" : "dim hidden sm:inline"} title={build.title}>
-        {build.mismatch ? "⚠ " : ""}
-        {build.label}
-      </span>
+      <FeedsLamp providers={status?.providers} />
+      <span className={ai?.available ? "up" : "dim"}>AI {ai?.available ? "●" : "○"}</span>
+      {build.mismatch ? (
+        // A mismatch always shows: the ⚠ alone below 1024px, which keeps the label for its tooltip and screen readers.
+        <span className="down" title={build.title}>
+          ⚠<span className="hidden lg:inline"> {build.label}</span>
+          <span className="sr-only lg:hidden">{build.label}</span>
+        </span>
+      ) : (
+        <span className="dim hidden sm:inline" title={build.title}>
+          {build.label}
+        </span>
+      )}
       <UserMenu username={session?.username} admin={isAdminSession(session) === true} newTourSteps={newTourSteps} />
     </header>
   );
