@@ -6,6 +6,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getApiKey } from "./api-key";
 import { apiUrl } from "./env";
+import type { UserRole } from "./useWebSession";
 
 export const SESSION_COOKIE = "eldorado_session";
 
@@ -45,7 +46,7 @@ export async function isSignedIn(sessionId: string | undefined): Promise<boolean
  * doesn't give as "admin" is "user". Throws when the API server can't answer. */
 export async function currentSession(
   sessionId: string | undefined
-): Promise<{ username: string; role: "admin" | "user" } | null> {
+): Promise<{ username: string; role: UserRole } | null> {
   if (!sessionId) return null;
   const res = await fetch(ownerAccountUrl("/sessions/current"), {
     headers: headers({ [SESSION_HEADER]: sessionId }),

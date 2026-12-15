@@ -176,6 +176,12 @@ describe("the Plugins", () => {
     expect(res.body.plugins.map((p: { id: string }) => p.id)).toEqual(["broker"]);
   });
 
+  it("are checked only by an Admin, since a check updates the server's status", async () => {
+    expect((await call("POST", "/api/settings/plugins/broker/check", BEA_SESSION)).status).toBe(403);
+    // The broker has nothing to check, so an Admin gets past the gate to a 404.
+    expect((await call("POST", "/api/settings/plugins/broker/check", ANN_SESSION)).status).toBe(404);
+  });
+
   it("have their Market Data Sources ordered only by an Admin", async () => {
     expect((await call("PUT", "/api/settings/plugins/market-data-sources", BEA_SESSION, {})).status).toBe(403);
     expect((await call("PUT", "/api/settings/plugins/market-data-sources", ANN_SESSION, {})).status).toBe(200);

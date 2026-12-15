@@ -41,7 +41,7 @@
 //
 // Switching a Plugin on or off, its own Settings and the order of Market Data Sources are the
 // server's, so only an Admin changes them (ADR-0021, #64): a PUT from anyone else that changes
-// one is refused with 403 and saves nothing. A Trade Grant is each User's own, so any User saves
+// one is refused with 403 and saves nothing, as is Check, which updates the server's status. A Trade Grant is each User's own, so any User saves
 // theirs. Every User reads the list, which the web app needs to know which Plugins are on.
 //
 // A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
@@ -384,7 +384,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     }
     res.json(list(req));
   });
-  router.post("/:id/check", async (req, res) => {
+  router.post("/:id/check", requireAdmin, async (req, res) => {
     const plugin = plugins.find((p) => p.id === req.params.id);
     if (!plugin?.statusProbe && !plugin?.connectionCheck) {
       return res.status(404).json({ error: `${req.params.id} has no status to check.` });
