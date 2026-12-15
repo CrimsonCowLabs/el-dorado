@@ -10,7 +10,7 @@
 // give propose_transaction above an existing row's id to target for EDIT/DELETE,
 // and is deliberately left untouched by this tool).
 import { db } from "../db.js";
-import { PORTFOLIO_USER_SQL, portfolioUser } from "../portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser, usersPortfolios } from "../portfolioOwnership.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
@@ -81,7 +81,7 @@ export function insertPendingAction(
 
 /** The User's first Portfolio, the one propose_transaction and get_transaction_history work on. */
 function firstPortfolio(userId: number): { id: number } | undefined {
-  return db.prepare("SELECT id FROM portfolios WHERE user_id = ? ORDER BY id LIMIT 1").get(userId) as { id: number } | undefined;
+  return usersPortfolios(userId)[0];
 }
 
 /**
@@ -162,7 +162,7 @@ export function findNamedPortfolio(
   userId: number,
   portfolio: unknown
 ): { ok: true; id: number; name: string } | { ok: false; error: string } {
-  const all = db.prepare("SELECT id, name FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{ id: number; name: string }>;
+  const all = usersPortfolios(userId);
   const choices = `Portfolios: ${all.map((p) => `"${p.name}" (id ${p.id})`).join(", ")}`;
   const named = typeof portfolio === "number" ? String(portfolio) : typeof portfolio === "string" ? portfolio.trim() : "";
   const byId = /^\d+$/.test(named) ? all.filter((p) => p.id === Number(named)) : [];

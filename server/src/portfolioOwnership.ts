@@ -35,10 +35,11 @@ export function portfolioUser(portfolioId: number | string): number {
   return row?.user_id ?? FIRST_ADMIN_ID;
 }
 
-/** The User's Portfolios, oldest first, each with its Account Type. */
-export function usersPortfolios(userId: number): Array<{ id: number; accountType: string }> {
-  return db.prepare("SELECT id, account_type AS accountType FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{
+/** The User's Portfolios, oldest first, each with its name and Account Type. */
+export function usersPortfolios(userId: number): Array<{ id: number; name: string; accountType: string }> {
+  return db.prepare("SELECT id, name, account_type AS accountType FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{
     id: number;
+    name: string;
     accountType: string;
   }>;
 }

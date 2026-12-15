@@ -5,6 +5,7 @@ import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { db } from "../db.js";
 import { openDailyValuationStore } from "../dailyValuationStore.js";
 import { isLinkedPortfolio } from "../linkedPortfolios.js";
+import { usersPortfolios } from "../portfolioOwnership.js";
 import { isValuationRange, valuationHistory, VALUATION_RANGES, type HistoryPoint, type ValuationRange } from "../valuationHistory.js";
 import type { AccountTypeGroupId } from "../accountTypes.js";
 import type { ToolDef } from "./types.js";
@@ -110,11 +111,7 @@ export async function runGetValuationHistoryTool(args: Record<string, unknown>, 
   if (!isValuationRange(range)) {
     return { ok: false, error: `range must be one of ${VALUATION_RANGES.join(", ")} (got ${JSON.stringify(range)})` };
   }
-  const portfolios = db.prepare("SELECT id, name, account_type AS accountType FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{
-    id: number;
-    name: string;
-    accountType: string;
-  }>;
+  const portfolios = usersPortfolios(userId);
   // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
   const points = openDailyValuationStore(db).list({ portfolioIds: portfolios.map((p) => p.id) });
   const today = etClock(new Date()).date;

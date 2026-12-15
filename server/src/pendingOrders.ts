@@ -17,7 +17,7 @@
 import type { BrokerOrder, BrokerOrderPreview, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { db } from "./db.js";
-import { PORTFOLIO_USER_SQL, portfolioUser } from "./portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser, usersPortfolios } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, isBrokerAvailable } from "./linkedPortfolios.js";
 import {
   checkOrder,
@@ -154,7 +154,7 @@ function audit(action: "proposed" | "edited" | "confirmed" | "rejected", po: Pen
  */
 function findLinkedPortfolio(userId: number, portfolio: unknown): { id: number } | PendingOrderRefusal {
   const links = allPortfolioLinks();
-  const all = db.prepare("SELECT id, name FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{ id: number; name: string }>;
+  const all = usersPortfolios(userId);
   const linkedNames = all.filter((p) => links.has(p.id)).map((p) => `"${p.name}" (id ${p.id})`);
   const choices = linkedNames.length ? `Linked Portfolios: ${linkedNames.join(", ")}` : "There is no Linked Portfolio: the user links a Broker account in the Portfolio widget first";
   const byId = typeof portfolio === "number" || (typeof portfolio === "string" && /^\d+$/.test(portfolio.trim())) ? Number(portfolio) : null;
