@@ -25,7 +25,7 @@ afterAll(() => {
 
 describe("writeAuditLog", () => {
   it("round-trips a basic insert with no model/token metadata", () => {
-    writeAuditLog({ eventType: "memory_write", summary: "note", detail: { content: "note" } });
+    writeAuditLog({ userId: 1, eventType: "memory_write", summary: "note", detail: { content: "note" } });
 
     const row = db
       .prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT 1")
@@ -41,6 +41,7 @@ describe("writeAuditLog", () => {
 
   it("round-trips model/token metadata", () => {
     writeAuditLog({
+      userId: 1,
       eventType: "chat",
       summary: "hi -> hello",
       detail: { messages: [], response: "hello" },
@@ -68,7 +69,7 @@ describe("writeAuditLog", () => {
 
 describe("audit_log append-only triggers", () => {
   it("raises on a direct UPDATE against audit_log", () => {
-    const info = writeAuditLog({ eventType: "error", summary: "boom", detail: { error: "boom" } }) as unknown;
+    const info = writeAuditLog({ userId: 1, eventType: "error", summary: "boom", detail: { error: "boom" } }) as unknown;
     const row = db.prepare("SELECT id FROM audit_log ORDER BY id DESC LIMIT 1").get() as { id: number };
 
     expect(() =>
@@ -81,7 +82,7 @@ describe("audit_log append-only triggers", () => {
   });
 
   it("raises on a direct DELETE against audit_log", () => {
-    writeAuditLog({ eventType: "error", summary: "to-delete", detail: { error: "to-delete" } });
+    writeAuditLog({ userId: 1, eventType: "error", summary: "to-delete", detail: { error: "to-delete" } });
     const row = db.prepare("SELECT id FROM audit_log ORDER BY id DESC LIMIT 1").get() as { id: number };
 
     expect(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(row.id)).toThrow(/append-only/i);

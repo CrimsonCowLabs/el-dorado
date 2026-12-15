@@ -66,7 +66,7 @@ describe("propose_order", () => {
   });
 
   it("creates a Pending Order for the Linked Portfolio it names, and reaches no Broker", async () => {
-    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...spread, rationale: "collect premium" });
+    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...spread, rationale: "collect premium" }, { userId: 1 });
     expect(result).toMatchObject({ ok: true, pendingOrderId: expect.any(Number), environment: "sandbox", status: "pending" });
     expect(brokerCalls).toEqual([]);
     const row = db.prepare("SELECT portfolio_id, status FROM pending_orders").get();
@@ -83,27 +83,27 @@ describe("propose_order", () => {
       limitPrice: 600,
       sessions: ["late", "core", "early"],
     };
-    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...order });
+    const result = await tools.runProposeOrderTool({ portfolio: "IRA", ...order }, { userId: 1 });
     if (!result.ok) throw new Error(result.error);
     const row = db.prepare("SELECT request FROM pending_orders WHERE id = ?").get(result.pendingOrderId) as { request: string };
     expect(JSON.parse(row.request).sessions).toEqual(["early", "core", "late"]);
     expect(brokerCalls).toEqual([]);
-    const market = await tools.runProposeOrderTool({ portfolio: "IRA", ...order, type: "market", limitPrice: undefined });
+    const market = await tools.runProposeOrderTool({ portfolio: "IRA", ...order, type: "market", limitPrice: undefined }, { userId: 1 });
     expect(market).toMatchObject({ ok: false, error: expect.stringContaining("single-leg EQUITY limit") });
   });
 
   it("takes the Linked Portfolio by id", async () => {
-    expect(await tools.runProposeOrderTool({ portfolio: String(portfolioId), ...spread })).toMatchObject({ ok: true });
+    expect(await tools.runProposeOrderTool({ portfolio: String(portfolioId), ...spread }, { userId: 1 })).toMatchObject({ ok: true });
   });
 
   it("refuses the manual Portfolio instead of falling back to the first one", async () => {
     const manual = db.prepare("SELECT id FROM portfolios WHERE name = 'Main'").get() as { id: number };
-    const result = await tools.runProposeOrderTool({ portfolio: manual.id, ...spread });
+    const result = await tools.runProposeOrderTool({ portfolio: manual.id, ...spread }, { userId: 1 });
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/manual Portfolio/) });
   });
 
   it("refuses without a portfolio, and returns refusals rather than throwing", async () => {
-    expect(await tools.runProposeOrderTool({ ...spread })).toMatchObject({ ok: false });
-    expect(await tools.runProposeOrderTool({ portfolio: "IRA", legs: "nope" })).toMatchObject({ ok: false });
+    expect(await tools.runProposeOrderTool({ ...spread }, { userId: 1 })).toMatchObject({ ok: false });
+    expect(await tools.runProposeOrderTool({ portfolio: "IRA", legs: "nope" }, { userId: 1 })).toMatchObject({ ok: false });
   });
 });

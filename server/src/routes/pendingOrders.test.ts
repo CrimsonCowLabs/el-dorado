@@ -67,7 +67,7 @@ const order = (limitPrice = 150) => ({
 });
 
 function propose() {
-  const result = proposePendingOrder(registry, { portfolio: portfolioId, order: order() });
+  const result = proposePendingOrder(registry, { userId: 1, portfolio: portfolioId, order: order() });
   if (!result.ok) throw new Error(result.error);
   return result.pendingOrder.id;
 }
@@ -95,7 +95,7 @@ describe("the Pending Orders routes", () => {
 
   it("confirms one whose preview has warnings only with acknowledgedWarnings, answering the warnings otherwise (#26)", async () => {
     const big = { ...order(100), legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1_000 }] };
-    const result = proposePendingOrder(registry, { portfolio: portfolioId, order: big });
+    const result = proposePendingOrder(registry, { userId: 1, portfolio: portfolioId, order: big });
     if (!result.ok) throw new Error(result.error);
     const id = result.pendingOrder.id;
     const { warnings } = (await call("POST", `/${id}/preview`, {})).body.preview;

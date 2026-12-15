@@ -178,7 +178,7 @@ ${pendingActionsTableSql("pending_actions", { ifNotExists: true })};
 ${transactionsTableSql("transactions", { ifNotExists: true })};
 -- A Memory Entry (see CONTEXT.md): a distilled, AI-authored note the assistant
 -- saves on its own via the write_memory tool, with no propose/confirm gate.
--- Not portfolio-scoped (memory is global, not per-portfolio) and no updated_at/
+-- Not portfolio-scoped (memory is per User, ADR-0021, not per-portfolio) and no updated_at/
 -- edit path -- the user can only delete a Memory Entry, never edit one in place.
 CREATE TABLE IF NOT EXISTS memory_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

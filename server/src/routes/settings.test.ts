@@ -18,6 +18,7 @@ const ORIGINAL_ENV = { ...process.env };
 let tmpDir: string;
 let mountSettingsRoutes: (typeof import("./settings.js"))["mountSettingsRoutes"];
 let aiRouter: (typeof import("./ai.js"))["aiRouter"];
+let actAs: (typeof import("../auth.js"))["actAs"];
 let sqlite: Database.Database;
 let app: express.Express;
 
@@ -27,6 +28,7 @@ beforeAll(async () => {
   process.env.API_KEY = API_KEY;
   ({ mountSettingsRoutes } = await import("./settings.js"));
   ({ aiRouter } = await import("./ai.js"));
+  ({ actAs } = await import("../auth.js"));
 });
 
 afterAll(() => {
@@ -42,7 +44,7 @@ beforeEach(() => {
   app = express();
   mountSettingsRoutes(app);
   // The AI chat route, so a Setting saved through the API can be seen to change the next chat.
-  app.use("/api/ai", express.json({ limit: "1mb" }), aiRouter);
+  app.use("/api/ai", actAs(), express.json({ limit: "1mb" }), aiRouter);
 });
 
 afterEach(() => {

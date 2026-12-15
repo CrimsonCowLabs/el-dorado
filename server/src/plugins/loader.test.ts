@@ -89,7 +89,7 @@ describe("loadServerPlugins", () => {
 
     expect(result.loaded.map((p) => p.name)).toEqual(["@acme/hello"]);
     expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote", "hello_tool"]);
-    expect(await toolRegistry.get("hello_tool")!.run({})).toEqual({ from: "hello_tool" });
+    expect(await toolRegistry.get("hello_tool")!.run({}, { userId: 1 })).toEqual({ from: "hello_tool" });
     expect(log).not.toHaveBeenCalled();
 
     expect(result.router).not.toBeNull();
@@ -179,7 +179,7 @@ describe("loadServerPlugins", () => {
     });
     const result = await load(["a", "b"]);
     expect(result.loaded.map((p) => p.name)).toEqual(["a"]);
-    expect(await toolRegistry.get("shared")!.run({})).toEqual({ from: "shared" });
+    expect(await toolRegistry.get("shared")!.run({}, { userId: 1 })).toEqual({ from: "shared" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toMatch(/"b": .*AI tool "shared" is already registered/);
   });
@@ -250,7 +250,7 @@ describe("a switched-off plugin", () => {
     setPluginEnabled("hello", false);
     expect((await get(router!, "/api/plugins/hello/hello")).status).toBe(404);
     expect(toolRegistry.definitions().map((d) => d.name)).toEqual(["get_quote"]);
-    expect(await executeToolCall(toolRegistry, { name: "hello_tool", arguments: {} })).toEqual({
+    expect(await executeToolCall(toolRegistry, { name: "hello_tool", arguments: {} }, { userId: 1 })).toEqual({
       ok: false,
       error: 'tool "hello_tool" is switched off',
     });

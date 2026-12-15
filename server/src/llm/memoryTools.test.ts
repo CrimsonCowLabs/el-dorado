@@ -26,7 +26,7 @@ afterAll(() => {
 
 describe("runWriteMemoryTool", () => {
   it("writes a note with no symbol/category", async () => {
-    const result = await runWriteMemoryTool({ content: "User prefers dark mode" });
+    const result = await runWriteMemoryTool({ content: "User prefers dark mode" }, { userId: 1 });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok");
     const row = db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(result.id) as any;
@@ -40,7 +40,7 @@ describe("runWriteMemoryTool", () => {
       content: "Watching for Q3 earnings",
       symbol: "aapl",
       category: "watchlist",
-    });
+    }, { userId: 1 });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok");
     const row = db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(result.id) as any;
@@ -49,12 +49,12 @@ describe("runWriteMemoryTool", () => {
   });
 
   it("rejects empty/whitespace-only content", async () => {
-    const result = await runWriteMemoryTool({ content: "   " });
+    const result = await runWriteMemoryTool({ content: "   " }, { userId: 1 });
     expect(result.ok).toBe(false);
   });
 
   it("rejects missing content", async () => {
-    const result = await runWriteMemoryTool({});
+    const result = await runWriteMemoryTool({}, { userId: 1 });
     expect(result.ok).toBe(false);
   });
 
@@ -62,7 +62,7 @@ describe("runWriteMemoryTool", () => {
   // dropped (saved as uncategorized) rather than rejecting the whole write --
   // see the comment on runWriteMemoryTool in memoryTools.ts.
   it("drops an invalid category rather than rejecting the whole write", async () => {
-    const result = await runWriteMemoryTool({ content: "Some note", category: "not-a-real-category" });
+    const result = await runWriteMemoryTool({ content: "Some note", category: "not-a-real-category" }, { userId: 1 });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok");
     const row = db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(result.id) as any;
@@ -76,46 +76,46 @@ describe("runSearchMemoryTool", () => {
       content: "TSLA looks overvalued per my own analysis of the Q2 numbers",
       symbol: "TSLA",
       category: "research-note",
-    });
-    await runWriteMemoryTool({ content: "User likes dark mode and compact tables", category: "preference" });
-    await runWriteMemoryTool({ content: "Watch NVDA ahead of earnings", symbol: "NVDA", category: "watchlist" });
+    }, { userId: 1 });
+    await runWriteMemoryTool({ content: "User likes dark mode and compact tables", category: "preference" }, { userId: 1 });
+    await runWriteMemoryTool({ content: "Watch NVDA ahead of earnings", symbol: "NVDA", category: "watchlist" }, { userId: 1 });
   });
 
   it("filters by symbol (case-insensitive)", async () => {
-    const result = await runSearchMemoryTool({ symbol: "tsla" });
+    const result = await runSearchMemoryTool({ symbol: "tsla" }, { userId: 1 });
     expect(result.entries.length).toBeGreaterThan(0);
     expect(result.entries.every((e) => e.symbol === "TSLA")).toBe(true);
   });
 
   it("filters by category", async () => {
-    const result = await runSearchMemoryTool({ category: "preference" });
+    const result = await runSearchMemoryTool({ category: "preference" }, { userId: 1 });
     expect(result.entries.length).toBeGreaterThan(0);
     expect(result.entries.every((e) => e.category === "preference")).toBe(true);
   });
 
   it("filters by free-text query against content", async () => {
-    const result = await runSearchMemoryTool({ query: "overvalued" });
+    const result = await runSearchMemoryTool({ query: "overvalued" }, { userId: 1 });
     expect(result.entries.length).toBeGreaterThan(0);
     expect(result.entries.every((e) => e.content.includes("overvalued"))).toBe(true);
   });
 
   it("combines symbol + category as an AND filter", async () => {
-    const result = await runSearchMemoryTool({ symbol: "NVDA", category: "watchlist" });
+    const result = await runSearchMemoryTool({ symbol: "NVDA", category: "watchlist" }, { userId: 1 });
     expect(result.entries.length).toBe(1);
     expect(result.entries[0].symbol).toBe("NVDA");
   });
 
   it("returns entries newest first when no filter is given", async () => {
-    const result = await runSearchMemoryTool({});
+    const result = await runSearchMemoryTool({}, { userId: 1 });
     const timestamps = result.entries.map((e) => e.id);
     expect([...timestamps].sort((a, b) => b - a)).toEqual(timestamps);
   });
 
   it("caps results at the documented MAX_RESULTS (20)", async () => {
     for (let i = 0; i < 25; i++) {
-      await runWriteMemoryTool({ content: `bulk note ${i}` });
+      await runWriteMemoryTool({ content: `bulk note ${i}` }, { userId: 1 });
     }
-    const result = await runSearchMemoryTool({});
+    const result = await runSearchMemoryTool({}, { userId: 1 });
     expect(result.entries.length).toBe(20);
   });
 });

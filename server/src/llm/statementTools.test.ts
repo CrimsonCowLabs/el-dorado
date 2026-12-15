@@ -64,7 +64,7 @@ const cashOf = (id: number) => db.prepare("SELECT cash_balance, cash_updated_at 
 describe("propose_statement_import", () => {
   it("proposes the fixture statement's holdings as opening Transactions on its date at cost basis, and its cash as SET_CASH", async () => {
     const roth = portfolio("Roth");
-    const result = await runProposeStatementImportTool({ portfolio: "roth", ...STATEMENT_IMPORT_ARGS });
+    const result = await runProposeStatementImportTool({ portfolio: "roth", ...STATEMENT_IMPORT_ARGS }, { userId: 1 });
     expect(result).toMatchObject({
       ok: true,
       portfolio: "Roth",
@@ -103,13 +103,13 @@ describe("propose_statement_import", () => {
     db.prepare(
       "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration) VALUES (?, 'MSFT', 'BUY', 1, 2, '2025-01-02T15:00:00Z', 'OPTION', 'CALL', 450, '2026-06-19')"
     ).run(ira);
-    const first = await runProposeStatementImportTool({ portfolio: ira, ...STATEMENT_IMPORT_ARGS, cash: undefined });
+    const first = await runProposeStatementImportTool({ portfolio: ira, ...STATEMENT_IMPORT_ARGS, cash: undefined }, { userId: 1 });
     expect(first).toMatchObject({ ok: true, skipped: [{ instrument: "AAPL", reason: expect.stringMatching(/trade history/) }], cash: null });
     if (!first.ok) return;
     expect(first.proposed.map((p) => p.instrument)).toEqual(["VTI", "MSFT 2026-06-19 400 CALL", "SPY 2026-04-17 500 PUT"]);
 
     // Importing it again proposes no second opening Transaction for any of them.
-    const again = await runProposeStatementImportTool({ portfolio: ira, ...STATEMENT_IMPORT_ARGS });
+    const again = await runProposeStatementImportTool({ portfolio: ira, ...STATEMENT_IMPORT_ARGS }, { userId: 1 });
     expect(again).toMatchObject({ ok: true, proposed: [], cash: { cash: 12345.67 } });
     if (!again.ok) return;
     expect(again.skipped.map((s) => s.reason)).toEqual([expect.stringMatching(/trade history/), ...Array(3).fill(expect.stringMatching(/already pending/))]);
@@ -118,7 +118,7 @@ describe("propose_statement_import", () => {
   it("refuses a Linked Portfolio and proposes nothing", async () => {
     const broker = portfolio("Broker");
     db.prepare("INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name) VALUES (?, 'fake', 'M-1', 'Margin')").run(broker);
-    const result = await runProposeStatementImportTool({ portfolio: "Broker", ...STATEMENT_IMPORT_ARGS });
+    const result = await runProposeStatementImportTool({ portfolio: "Broker", ...STATEMENT_IMPORT_ARGS }, { userId: 1 });
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/Linked Portfolio/) });
     expect(pending(broker)).toEqual([]);
   });
@@ -126,23 +126,23 @@ describe("propose_statement_import", () => {
   it("proposes nothing at all when one holding is bad, saying which", async () => {
     const id = portfolio("Taxable");
     const holdings = [...STATEMENT_IMPORT_ARGS.holdings, { symbol: "QQQ", quantity: 3, average_cost: 10, instrument_type: "OPTION" }];
-    const result = await runProposeStatementImportTool({ portfolio: id, ...STATEMENT_IMPORT_ARGS, holdings });
+    const result = await runProposeStatementImportTool({ portfolio: id, ...STATEMENT_IMPORT_ARGS, holdings }, { userId: 1 });
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/holding 5 \(QQQ\).*option_type/) });
     expect(pending(id)).toEqual([]);
   });
 
   it("refuses a bad statement date, no holdings list, or nothing to propose", async () => {
     portfolio("Taxable");
-    expect(await runProposeStatementImportTool({ portfolio: "Taxable", ...STATEMENT_IMPORT_ARGS, statement_date: "03/31/2026" })).toMatchObject({ ok: false });
-    expect(await runProposeStatementImportTool({ portfolio: "Taxable", ...STATEMENT_IMPORT_ARGS, statement_date: "2026-02-30" })).toMatchObject({ ok: false });
-    expect(await runProposeStatementImportTool({ portfolio: "Taxable", statement_date: "2026-03-31" })).toMatchObject({ ok: false });
-    expect(await runProposeStatementImportTool({ portfolio: "Taxable", statement_date: "2026-03-31", holdings: [] })).toMatchObject({ ok: false });
-    expect(await runProposeStatementImportTool({ portfolio: "Nope", ...STATEMENT_IMPORT_ARGS })).toMatchObject({ ok: false, error: expect.stringMatching(/"Taxable"/) });
+    expect(await runProposeStatementImportTool({ portfolio: "Taxable", ...STATEMENT_IMPORT_ARGS, statement_date: "03/31/2026" }, { userId: 1 })).toMatchObject({ ok: false });
+    expect(await runProposeStatementImportTool({ portfolio: "Taxable", ...STATEMENT_IMPORT_ARGS, statement_date: "2026-02-30" }, { userId: 1 })).toMatchObject({ ok: false });
+    expect(await runProposeStatementImportTool({ portfolio: "Taxable", statement_date: "2026-03-31" }, { userId: 1 })).toMatchObject({ ok: false });
+    expect(await runProposeStatementImportTool({ portfolio: "Taxable", statement_date: "2026-03-31", holdings: [] }, { userId: 1 })).toMatchObject({ ok: false });
+    expect(await runProposeStatementImportTool({ portfolio: "Nope", ...STATEMENT_IMPORT_ARGS }, { userId: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/"Taxable"/) });
   });
 
   it("takes a cash-only statement as just a SET_CASH", async () => {
     const id = portfolio("HSA");
-    const result = await runProposeStatementImportTool({ portfolio: "HSA", statement_date: "2026-03-31", holdings: [], cash: -50 });
+    const result = await runProposeStatementImportTool({ portfolio: "HSA", statement_date: "2026-03-31", holdings: [], cash: -50 }, { userId: 1 });
     expect(result).toMatchObject({ ok: true, proposed: [], cash: { cash: -50 } });
     expect(pending(id).map((a) => a.operation)).toEqual(["SET_CASH"]);
   });

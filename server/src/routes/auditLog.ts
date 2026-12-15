@@ -5,7 +5,10 @@
 // entries, including for the user"), the audit_log table also enforces this
 // at the DB layer via the audit_log_no_update/audit_log_no_delete triggers
 // in db.ts, so this router's read-only shape isn't the only backstop.
+//
+// Each User reads only their own Audit Log Entries (ADR-0021, #62), Admins included.
 import { Router } from "express";
+import { currentUser } from "../auth.js";
 import { db } from "../db.js";
 import type { AuditEventType } from "../audit.js";
 
@@ -46,11 +49,12 @@ auditLogRouter.get("/", (req, res) => {
     limit = Math.min(parsed, MAX_LIMIT);
   }
 
+  const userId = currentUser(req).id;
   const rows = eventTypeParam
     ? db
-        .prepare("SELECT * FROM audit_log WHERE event_type = ? ORDER BY created_at DESC, id DESC LIMIT ?")
-        .all(eventTypeParam, limit)
-    : db.prepare("SELECT * FROM audit_log ORDER BY created_at DESC, id DESC LIMIT ?").all(limit);
+        .prepare("SELECT * FROM audit_log WHERE user_id = ? AND event_type = ? ORDER BY created_at DESC, id DESC LIMIT ?")
+        .all(userId, eventTypeParam, limit)
+    : db.prepare("SELECT * FROM audit_log WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?").all(userId, limit);
 
   res.json(rows);
 });

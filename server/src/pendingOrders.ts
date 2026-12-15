@@ -17,7 +17,7 @@
 import type { BrokerOrder, BrokerOrderPreview, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { db } from "./db.js";
-import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, isBrokerAvailable } from "./linkedPortfolios.js";
 import {
   checkOrder,
@@ -134,6 +134,7 @@ const refuse = (status: PendingOrderRefusal["status"], error: string): PendingOr
 
 function audit(action: "proposed" | "edited" | "confirmed" | "rejected", po: PendingOrder, extra: Record<string, unknown> = {}): void {
   writeAuditLog({
+    userId: portfolioUser(po.portfolioId),
     eventType: "pending_order",
     summary: truncateSummary(`${action} pending order #${po.id}: ${describeOrder(po.order)}${po.environment ? ` (${po.environment})` : ""}`),
     detail: {
@@ -147,10 +148,13 @@ function audit(action: "proposed" | "edited" | "confirmed" | "rejected", po: Pen
   });
 }
 
-/** The Linked Portfolio named by id or by name (case ignored), or why there is none to propose against. */
-function findLinkedPortfolio(portfolio: unknown): { id: number } | PendingOrderRefusal {
+/**
+ * The User's Linked Portfolio named by id or by name (case ignored), or why there is none to propose
+ * against. Another User's Portfolio is never found, nor listed (ADR-0021, #62).
+ */
+function findLinkedPortfolio(userId: number, portfolio: unknown): { id: number } | PendingOrderRefusal {
   const links = allPortfolioLinks();
-  const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
+  const all = db.prepare("SELECT id, name FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{ id: number; name: string }>;
   const linkedNames = all.filter((p) => links.has(p.id)).map((p) => `"${p.name}" (id ${p.id})`);
   const choices = linkedNames.length ? `Linked Portfolios: ${linkedNames.join(", ")}` : "There is no Linked Portfolio: the user links a Broker account in the Portfolio widget first";
   const byId = typeof portfolio === "number" || (typeof portfolio === "string" && /^\d+$/.test(portfolio.trim())) ? Number(portfolio) : null;
@@ -181,15 +185,15 @@ function checkFor(registry: BrokerRegistry, portfolioId: number, raw: unknown): 
 }
 
 /**
- * Holds an order the AI assistant proposes for a Linked Portfolio (by id or name) for the user's
- * review. Checks it against the Broker's limits, so the user isn't shown an order the Broker
+ * Holds an order the AI assistant proposes for one of the User's Linked Portfolios (by id or name)
+ * for their review. Checks it against the Broker's limits, so the user isn't shown an order the Broker
  * can't carry, but sends nothing to the Broker. Refuses a manual Portfolio.
  */
 export function proposePendingOrder(
   registry: BrokerRegistry,
-  { portfolio, order: raw, rationale }: { portfolio: unknown; order: unknown; rationale?: unknown }
+  { userId, portfolio, order: raw, rationale }: { userId: number; portfolio: unknown; order: unknown; rationale?: unknown }
 ): PendingOrderResult {
-  const target = findLinkedPortfolio(portfolio);
+  const target = findLinkedPortfolio(userId, portfolio);
   if (!("id" in target)) return target;
   const checked = checkFor(registry, target.id, raw);
   if (!checked.ok) return checked;

@@ -10,12 +10,13 @@
 // give propose_transaction above an existing row's id to target for EDIT/DELETE,
 // and is deliberately left untouched by this tool).
 import { db } from "../db.js";
-import { PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser } from "../portfolioOwnership.js";
 import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH } from "../cashBalance.js";
 import type { ToolDef } from "./types.js";
+import type { AiToolContext } from "./toolRegistry.js";
 
 export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
   name: "propose_transaction",
@@ -70,6 +71,7 @@ export function insertPendingAction(
     .run(portfolioId, portfolioId, operation, transactionId, JSON.stringify(payload));
   const pendingActionId = Number(info.lastInsertRowid);
   writeAuditLog({
+    userId: portfolioUser(portfolioId),
     eventType: "pending_action",
     summary: `proposed ${operation} (pending action #${pendingActionId})`,
     detail: { action: "proposed", operation, pendingActionId, transactionId, payload },
@@ -77,18 +79,24 @@ export function insertPendingAction(
   return pendingActionId;
 }
 
+/** The User's first Portfolio, the one propose_transaction and get_transaction_history work on. */
+function firstPortfolio(userId: number): { id: number } | undefined {
+  return db.prepare("SELECT id FROM portfolios WHERE user_id = ? ORDER BY id LIMIT 1").get(userId) as { id: number } | undefined;
+}
+
 /**
  * Executes the propose_transaction tool call. Mirrors AiWidget.tsx's own
  * single-portfolio assumption (positions-context lookup always reads
- * portfolios[0]) rather than building multi-portfolio selection into the tool.
+ * portfolios[0]) rather than building multi-portfolio selection into the tool:
+ * it works on the User's first Portfolio (ADR-0021, #62).
  */
-export async function runProposeTransactionTool(args: Record<string, unknown>): Promise<ProposeTransactionResult> {
+export async function runProposeTransactionTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<ProposeTransactionResult> {
   const operation = args.operation;
   if (operation !== "ADD" && operation !== "EDIT" && operation !== "DELETE") {
     return { ok: false, error: `operation must be one of ADD, EDIT, DELETE (got ${JSON.stringify(args.operation)})` };
   }
 
-  const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number } | undefined;
+  const portfolio = firstPortfolio(userId);
   if (!portfolio) return { ok: false, error: "no portfolio exists to propose a transaction against" };
   // A Linked Portfolio's Transactions come only from its Broker (ADR-0011, eodgooch/OpenTerminal#196).
   if (isLinkedPortfolio(portfolio.id)) return { ok: false, error: LINKED_PORTFOLIO_LOCKED };
@@ -146,11 +154,15 @@ export const PROPOSE_CASH_BALANCE_TOOL: ToolDef = {
 export type ProposeCashBalanceResult = { ok: true; pendingActionId: number; portfolio: string; cash: number } | { ok: false; error: string };
 
 /**
- * The Portfolio a tool's `portfolio` argument names: by id, else by exact name, else by name with
- * case ignored. An error listing every Portfolio for none, or for more than one.
+ * The User's Portfolio a tool's `portfolio` argument names: by id, else by exact name, else by name
+ * with case ignored. An error listing every one of the User's Portfolios for none, or for more than
+ * one. Another User's Portfolio is never found, nor listed (ADR-0021, #62).
  */
-export function findNamedPortfolio(portfolio: unknown): { ok: true; id: number; name: string } | { ok: false; error: string } {
-  const all = db.prepare("SELECT id, name FROM portfolios ORDER BY id").all() as Array<{ id: number; name: string }>;
+export function findNamedPortfolio(
+  userId: number,
+  portfolio: unknown
+): { ok: true; id: number; name: string } | { ok: false; error: string } {
+  const all = db.prepare("SELECT id, name FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{ id: number; name: string }>;
   const choices = `Portfolios: ${all.map((p) => `"${p.name}" (id ${p.id})`).join(", ")}`;
   const named = typeof portfolio === "number" ? String(portfolio) : typeof portfolio === "string" ? portfolio.trim() : "";
   const byId = /^\d+$/.test(named) ? all.filter((p) => p.id === Number(named)) : [];
@@ -167,10 +179,10 @@ export function findNamedPortfolio(portfolio: unknown): { ok: true; id: number; 
  * Executes the propose_cash_balance tool call (ADR-0019, #55): a SET_CASH Pending Action for the
  * manual Portfolio named by id or name (case ignored), whose payload is `{ cash }`.
  */
-export async function runProposeCashBalanceTool(args: Record<string, unknown>): Promise<ProposeCashBalanceResult> {
+export async function runProposeCashBalanceTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<ProposeCashBalanceResult> {
   const parsed = cashBalanceSchema.safeParse(args.cash);
   if (!parsed.success) return { ok: false, error: "cash (a number of dollars) is required" };
-  const found = findNamedPortfolio(args.portfolio);
+  const found = findNamedPortfolio(userId, args.portfolio);
   if (!found.ok) return found;
   if (isLinkedPortfolio(found.id)) return { ok: false, error: LINKED_PORTFOLIO_CASH };
   const pendingActionId = insertPendingAction(found.id, "SET_CASH", null, { cash: parsed.data });
@@ -216,8 +228,11 @@ export type GetTransactionHistoryResult =
  * runProposeTransactionTool above. Capped at MAX_RESULTS, newest first, same
  * rationale as runSearchMemoryTool's cap.
  */
-export async function runGetTransactionHistoryTool(args: Record<string, unknown>): Promise<GetTransactionHistoryResult> {
-  const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number } | undefined;
+export async function runGetTransactionHistoryTool(
+  args: Record<string, unknown>,
+  { userId }: AiToolContext
+): Promise<GetTransactionHistoryResult> {
+  const portfolio = firstPortfolio(userId);
   if (!portfolio) return { ok: false, error: "no portfolio exists to look up transactions for" };
 
   const symbol = typeof args.symbol === "string" && args.symbol.trim() ? args.symbol.trim().toUpperCase() : undefined;

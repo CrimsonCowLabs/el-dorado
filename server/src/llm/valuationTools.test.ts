@@ -60,7 +60,7 @@ const changes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: n
 
 describe("runGetValuationHistoryTool", () => {
   it("returns the balance's and each Portfolio's series over the range, with their change", async () => {
-    const result = await tools.runGetValuationHistoryTool({ range: "YTD" });
+    const result = await tools.runGetValuationHistoryTool({ range: "YTD" }, { userId: 1 });
     if (!result.ok) throw new Error(result.error);
     expect(result).toMatchObject({ range: "YTD", from: "2026-01-01", to: "2026-12-14" });
     // Main alone until the Roth's first day: 1000, then 1100 + 2000, 2100 is Main-less (Main has none
@@ -120,7 +120,7 @@ describe("runGetValuationHistoryTool", () => {
   });
 
   it("lists each Account Type group's change too", async () => {
-    const result = await tools.runGetValuationHistoryTool({ range: "1M" });
+    const result = await tools.runGetValuationHistoryTool({ range: "1M" }, { userId: 1 });
     if (!result.ok) throw new Error(result.error);
     expect(result.from).toBe("2026-11-14");
     expect(result.groups.map((g) => [g.id, g.start, g.end])).toEqual([
@@ -131,9 +131,9 @@ describe("runGetValuationHistoryTool", () => {
   });
 
   it("defaults to the year to date and refuses a range it doesn't know", async () => {
-    const result = await tools.runGetValuationHistoryTool({});
+    const result = await tools.runGetValuationHistoryTool({}, { userId: 1 });
     expect(result).toMatchObject({ ok: true, range: "YTD" });
-    expect(await tools.runGetValuationHistoryTool({ range: "5Y" })).toEqual({
+    expect(await tools.runGetValuationHistoryTool({ range: "5Y" }, { userId: 1 })).toEqual({
       ok: false,
       error: 'range must be one of 1M, 3M, YTD, 1Y, ALL (got "5Y")',
     });
@@ -141,7 +141,7 @@ describe("runGetValuationHistoryTool", () => {
 
   it("gives a series with no change for a Portfolio with no Daily Valuation in the range", async () => {
     vi.setSystemTime(new Date("2027-03-01T18:00:00Z"));
-    const result = await tools.runGetValuationHistoryTool({ range: "1M" });
+    const result = await tools.runGetValuationHistoryTool({ range: "1M" }, { userId: 1 });
     if (!result.ok) throw new Error(result.error);
     expect(result.total).toEqual({ start: null, end: null, change: null, changePct: null, days: 0, approximateDays: 0, points: [] });
   });
@@ -164,7 +164,7 @@ describe("runGetValuationHistoryTool", () => {
       );
     const before = tables();
     const changesBefore = changes();
-    for (const range of ["1M", "3M", "YTD", "1Y", "ALL", "bogus"]) await tools.runGetValuationHistoryTool({ range });
+    for (const range of ["1M", "3M", "YTD", "1Y", "ALL", "bogus"]) await tools.runGetValuationHistoryTool({ range }, { userId: 1 });
     expect(changes()).toBe(changesBefore);
     expect(tables()).toEqual(before);
   });

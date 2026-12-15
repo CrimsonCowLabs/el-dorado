@@ -11,6 +11,7 @@ import { BROKER_INSTRUMENT_TYPES, BROKER_ORDER_TYPES, BROKER_SESSIONS, BROKER_TI
 import { proposePendingOrder } from "../pendingOrders.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import type { ToolDef } from "./types.js";
+import type { AiToolContext } from "./toolRegistry.js";
 
 export const PROPOSE_ORDER_TOOL: ToolDef = {
   name: "propose_order",
@@ -64,13 +65,13 @@ export type ProposeOrderResult =
   | { ok: true; pendingOrderId: number; portfolio: string; environment: string | null; status: "pending"; note: string }
   | { ok: false; error: string };
 
-/** Executes the propose_order tool call: a Pending Order, or why the order can't be proposed. */
-export async function runProposeOrderTool(args: Record<string, unknown>): Promise<ProposeOrderResult> {
+/** Executes the propose_order tool call against one of the User's Linked Portfolios: a Pending Order, or why the order can't be proposed. */
+export async function runProposeOrderTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<ProposeOrderResult> {
   if (args.portfolio === undefined || args.portfolio === null || args.portfolio === "") {
     return { ok: false, error: "portfolio (the Linked Portfolio's name or id) is required" };
   }
   const { portfolio, rationale, ...order } = args;
-  const result = proposePendingOrder(brokerRegistry, { portfolio, order, rationale });
+  const result = proposePendingOrder(brokerRegistry, { userId, portfolio, order, rationale });
   if (!result.ok) return { ok: false, error: result.error };
   const po = result.pendingOrder;
   return {

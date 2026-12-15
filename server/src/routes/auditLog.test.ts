@@ -11,6 +11,7 @@ import type { Request, Response } from "express";
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let auditLogRouter: (typeof import("./auditLog.js"))["auditLogRouter"];
+let actAs: (typeof import("../auth.js"))["actAs"];
 let writeAuditLog: (typeof import("../audit.js"))["writeAuditLog"];
 let runWriteMemoryTool: (typeof import("../llm/memoryTools.js"))["runWriteMemoryTool"];
 let runProposeTransactionTool: (typeof import("../llm/transactionTools.js"))["runProposeTransactionTool"];
@@ -20,6 +21,7 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-auditlog-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
+  ({ actAs } = await import("../auth.js"));
   ({ auditLogRouter } = await import("./auditLog.js"));
   ({ writeAuditLog } = await import("../audit.js"));
   ({ runWriteMemoryTool } = await import("../llm/memoryTools.js"));
@@ -43,13 +45,18 @@ function fakeRes(): Response {
 function getHandler(router: any, path: string, method: "get" | "post" = "get") {
   const layer = router.stack.find((l: any) => l.route?.path === path && l.route?.methods?.[method]);
   if (!layer) throw new Error(`no route registered for ${method.toUpperCase()} ${path}`);
-  return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  return (req: Request, res: Response, next: () => void) => {
+    actAs()(req, res, () => {});
+    return handle(req, res, next);
+  };
 }
 
 describe("GET /api/audit-log", () => {
   it("lists entries newest first", async () => {
-    writeAuditLog({ eventType: "error", summary: "older", detail: { error: "older" } });
-    writeAuditLog({ eventType: "error", summary: "newer", detail: { error: "newer" } });
+    writeAuditLog({ userId: 1, eventType: "error", summary: "older", detail: { error: "older" } });
+    writeAuditLog({ userId: 1, eventType: "error", summary: "newer", detail: { error: "newer" } });
 
     const handler = getHandler(auditLogRouter, "/", "get");
     const req = { query: {} } as unknown as Request;
@@ -62,7 +69,7 @@ describe("GET /api/audit-log", () => {
   });
 
   it("filters by ?event_type=", async () => {
-    writeAuditLog({ eventType: "memory_write", summary: "a memory note", detail: { content: "a memory note" } });
+    writeAuditLog({ userId: 1, eventType: "memory_write", summary: "a memory note", detail: { content: "a memory note" } });
 
     const handler = getHandler(auditLogRouter, "/", "get");
     const req = { query: { event_type: "memory_write" } } as unknown as Request;
@@ -85,7 +92,7 @@ describe("GET /api/audit-log", () => {
 
   it("respects ?limit= and caps it at 200", async () => {
     for (let i = 0; i < 5; i++) {
-      writeAuditLog({ eventType: "error", summary: `bulk ${i}`, detail: { error: `bulk ${i}` } });
+      writeAuditLog({ userId: 1, eventType: "error", summary: `bulk ${i}`, detail: { error: `bulk ${i}` } });
     }
 
     const handler = getHandler(auditLogRouter, "/", "get");
@@ -122,7 +129,7 @@ describe("GET /api/audit-log", () => {
 
 describe("Audit Log integration with other AI write paths", () => {
   it("runWriteMemoryTool produces a memory_write audit row", async () => {
-    await runWriteMemoryTool({ content: "integration-test memory note" });
+    await runWriteMemoryTool({ content: "integration-test memory note" }, { userId: 1 });
 
     const row = db
       .prepare("SELECT * FROM audit_log WHERE event_type = 'memory_write' ORDER BY id DESC LIMIT 1")
@@ -139,7 +146,7 @@ describe("Audit Log integration with other AI write paths", () => {
       quantity: 10,
       price: 150,
       executed_at: "2026-01-01T00:00:00Z",
-    });
+    }, { userId: 1 });
     expect(result.ok).toBe(true);
 
     const row = db

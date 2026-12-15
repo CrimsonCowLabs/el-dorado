@@ -107,7 +107,7 @@ beforeEach(async () => {
 });
 
 async function propose(order: unknown = buyAapl(), portfolio: number | string = portfolioId) {
-  const result = pending.proposePendingOrder(registry, { portfolio, order, rationale: "AAPL looks cheap" });
+  const result = pending.proposePendingOrder(registry, { userId: 1, portfolio, order, rationale: "AAPL looks cheap" });
   if (!result.ok) throw new Error(result.error);
   return result.pendingOrder;
 }
@@ -133,22 +133,22 @@ describe("proposePendingOrder", () => {
   });
 
   it("refuses a manual Portfolio, naming the Linked Portfolios it could target", () => {
-    const result = pending.proposePendingOrder(registry, { portfolio: manualId, order: buyAapl() });
+    const result = pending.proposePendingOrder(registry, { userId: 1, portfolio: manualId, order: buyAapl() });
     expect(result).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/manual Portfolio.*Paper margin/s) });
   });
 
   it("refuses a Portfolio that doesn't exist", () => {
-    expect(pending.proposePendingOrder(registry, { portfolio: "Nope", order: buyAapl() })).toMatchObject({ ok: false });
+    expect(pending.proposePendingOrder(registry, { userId: 1, portfolio: "Nope", order: buyAapl() })).toMatchObject({ ok: false });
   });
 
   it("refuses an order the Broker can't carry", () => {
-    const result = pending.proposePendingOrder(registry, { portfolio: portfolioId, order: buyAapl({ legs: [] }) });
+    const result = pending.proposePendingOrder(registry, { userId: 1, portfolio: portfolioId, order: buyAapl({ legs: [] }) });
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/Leg/) });
   });
 
   it("refuses while the Linked Portfolio's Broker is unavailable", () => {
     paperOn = false;
-    expect(pending.proposePendingOrder(registry, { portfolio: portfolioId, order: buyAapl() })).toMatchObject({
+    expect(pending.proposePendingOrder(registry, { userId: 1, portfolio: portfolioId, order: buyAapl() })).toMatchObject({
       ok: false,
       error: expect.stringMatching(/unavailable/),
     });

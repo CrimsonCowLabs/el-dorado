@@ -35,11 +35,11 @@ function placeholderFor(id: string): ChatMessagePart {
   };
 }
 
-function rehydrate(part: ChatMessagePart): ChatMessagePart {
+function rehydrate(userId: number, part: ChatMessagePart): ChatMessagePart {
   if (part.type !== "image-ref") return part;
-  const stored = readImage(part.id);
-  // A ref that no longer resolves on disk (manually deleted DATA_DIR/images, or a
-  // corrupt/forged id) degrades to the same placeholder an out-of-window turn gets,
+  const stored = readImage(userId, part.id);
+  // A ref that no longer resolves on disk (manually deleted DATA_DIR/images, a
+  // corrupt/forged id, or another User's image, #62) degrades to the same placeholder an out-of-window turn gets,
   // rather than silently dropping the part or throwing mid-request.
   if (!stored) return placeholderFor(part.id);
   return { type: "image", mimeType: stored.mimeType, data: stored.bytes.toString("base64") };
@@ -51,15 +51,15 @@ function rehydrate(part: ChatMessagePart): ChatMessagePart {
 // disk *once* before being reduced to a placeholder, or the id this names would dangle.
 // saveImage is content-addressed/idempotent, so this is a no-op if toAuditMessages (or
 // an earlier round) already saved the same bytes.
-function demote(part: ChatMessagePart): ChatMessagePart {
+function demote(userId: number, part: ChatMessagePart): ChatMessagePart {
   if (part.type === "image-ref") return placeholderFor(part.id);
-  if (part.type === "image") return placeholderFor(saveImage(part.data, part.mimeType).id);
+  if (part.type === "image") return placeholderFor(saveImage(userId, part.data, part.mimeType).id);
   return part;
 }
 
 /**
- * Builds the message list actually sent to an LLM Provider from a conversation's full
- * history: a message within the trailing `cap`-message window (by position, counted
+ * Builds the message list actually sent to an LLM Provider from a User's conversation's full
+ * history, reading and saving Stored Images as that User's (#62): a message within the trailing `cap`-message window (by position, counted
  * from the end -- see MAX_LIVE_IMAGE_TURNS above) keeps a live image part -- an
  * `image-ref` is rehydrated back to raw bytes (read fresh from disk, never re-encoded
  * from anywhere else), and a raw `image` part (the turn just submitted, before it's
@@ -72,7 +72,7 @@ function demote(part: ChatMessagePart): ChatMessagePart {
  * placeholder, never left as an `image-ref`, so a provider's own message mapper
  * (anthropic.ts, ollama.ts) never has to handle that variant itself.
  */
-export function capLiveImages(messages: ChatMessage[], cap: number = MAX_LIVE_IMAGE_TURNS): ChatMessage[] {
+export function capLiveImages(userId: number, messages: ChatMessage[], cap: number = MAX_LIVE_IMAGE_TURNS): ChatMessage[] {
   const liveFromIndex = Math.max(0, messages.length - cap);
 
   return messages.map((m, i) => {
@@ -82,7 +82,7 @@ export function capLiveImages(messages: ChatMessage[], cap: number = MAX_LIVE_IM
       ...m,
       content: m.content.map((p) => {
         if (p.type !== "image" && p.type !== "image-ref") return p;
-        return live ? rehydrate(p) : demote(p);
+        return live ? rehydrate(userId, p) : demote(userId, p);
       }),
     };
   });

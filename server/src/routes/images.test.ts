@@ -9,12 +9,14 @@ import type { Request, Response } from "express";
 // pattern as other routes/*.test.ts files in this repo.
 let tmpDir: string;
 let imagesRouter: (typeof import("./images.js"))["imagesRouter"];
+let actAs: (typeof import("../auth.js"))["actAs"];
 let saveImage: (typeof import("../imageStore.js"))["saveImage"];
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "opterm-images-route-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ imagesRouter } = await import("./images.js"));
+  ({ actAs } = await import("../auth.js"));
   ({ saveImage } = await import("../imageStore.js"));
 });
 
@@ -52,13 +54,18 @@ function fakeRes() {
 function getHandler(path: string) {
   const layer = (imagesRouter as any).stack.find((l: any) => l.route?.path === path);
   if (!layer) throw new Error(`no route registered for ${path}`);
-  return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  return (req: Request, res: Response, next: () => void) => {
+    actAs()(req, res, () => {});
+    return handle(req, res, next);
+  };
 }
 
 describe("GET /:id (images router)", () => {
   it("returns the stored image's bytes with the right content-type", async () => {
     const bytes = Buffer.from("a stored screenshot");
-    const stored = saveImage(bytes.toString("base64"), "image/png");
+    const stored = saveImage(1, bytes.toString("base64"), "image/png");
     const handler = getHandler("/:id");
     const req = { params: { id: stored.id } } as unknown as Request;
     const res = fakeRes();

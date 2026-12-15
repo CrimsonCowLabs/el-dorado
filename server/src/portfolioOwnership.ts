@@ -11,6 +11,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { currentUser } from "./auth.js";
 import { db } from "./db.js";
+import { FIRST_ADMIN_ID } from "./users.js";
 
 /**
  * The `user_id` of the Portfolio whose id is bound to the `?`, for an INSERT of a row under it:
@@ -22,6 +23,16 @@ export const PORTFOLIO_USER_SQL = "(SELECT user_id FROM portfolios WHERE id = ?)
 /** Whether `portfolioId` names one of the User's Portfolios. */
 export function isUsersPortfolio(userId: number, portfolioId: number | string): boolean {
   return db.prepare("SELECT 1 FROM portfolios WHERE id = ? AND user_id = ?").get(portfolioId, userId) !== undefined;
+}
+
+/**
+ * The User a Portfolio belongs to, for an Audit Log Entry of an event under it (an order, a fill,
+ * a Pending Order). The first Admin's, who runs the server, for an id that names no Portfolio, as
+ * when a Plugin asks to trade on one that doesn't exist: that attempt is the server's, not a User's.
+ */
+export function portfolioUser(portfolioId: number | string): number {
+  const row = db.prepare("SELECT user_id FROM portfolios WHERE id = ?").get(portfolioId) as { user_id: number } | undefined;
+  return row?.user_id ?? FIRST_ADMIN_ID;
 }
 
 /** The User's Portfolios, oldest first, each with its Account Type. */

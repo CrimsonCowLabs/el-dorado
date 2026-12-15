@@ -1,11 +1,12 @@
 import { Router } from "express";
+import { currentUser } from "../auth.js";
 import { readImage } from "../imageStore.js";
 
 // Serves a chat-attached image back by the id llm/auditImages.ts's toAuditMessages (or
 // imageStore.ts's saveImage directly) returned when it was persisted to disk under
 // DATA_DIR/images (eodgooch/OpenTerminal#30). Mounted at /api/images behind requireApiKey (see index.ts) --
 // same auth gate as every other endpoint that can return a user's own data (Memory
-// Entries, the Audit Log, portfolios).
+// Entries, the Audit Log, portfolios). Only the User's own: another User's is not found (#62).
 export const imagesRouter = Router();
 
 imagesRouter.get("/:id", (req, res) => {
@@ -13,7 +14,7 @@ imagesRouter.get("/:id", (req, res) => {
   // IMAGE_ID_PATTERN) before ever joining it into a filesystem path -- this route never
   // does its own path.join, specifically so a caller-supplied id can't reach the
   // filesystem without passing through that one validated chokepoint first.
-  const stored = readImage(req.params.id);
+  const stored = readImage(currentUser(req).id, req.params.id);
   if (!stored) {
     res.status(404).json({ error: "image not found" });
     return;

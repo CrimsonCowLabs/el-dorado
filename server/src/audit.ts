@@ -43,6 +43,11 @@ export type AuditEventType =
   | "trade_grant";
 
 export type WriteAuditLogInput = {
+  /**
+   * The User whose activity it records, and the only one who can read it (ADR-0021, #62): who
+   * chatted or asked, or for an event under a Portfolio, that Portfolio's User (portfolioUser).
+   */
+  userId: number;
   eventType: AuditEventType;
   /** Short human-readable label shown in the Audit Log widget's list view without expanding a row. */
   summary: string;
@@ -63,8 +68,9 @@ export function truncateSummary(s: string): string {
 
 export function writeAuditLog(input: WriteAuditLogInput): void {
   db.prepare(
-    "INSERT INTO audit_log (event_type, summary, detail, model, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO audit_log (user_id, event_type, summary, detail, model, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)"
   ).run(
+    input.userId,
     input.eventType,
     input.summary,
     JSON.stringify(input.detail),

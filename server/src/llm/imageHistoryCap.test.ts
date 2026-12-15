@@ -33,16 +33,16 @@ describe("capLiveImages", () => {
       { role: "user", content: "hi" },
       { role: "assistant", content: "hello" },
     ];
-    expect(capLiveImages(messages)).toEqual(messages);
+    expect(capLiveImages(1, messages)).toEqual(messages);
   });
 
   it("rehydrates an image-ref within the live window back to a raw image part", () => {
-    const stored = saveImage(NEW_IMAGE_B64, "image/png");
+    const stored = saveImage(1, NEW_IMAGE_B64, "image/png");
     const messages: ChatMessage[] = [
       { role: "user", content: [{ type: "image-ref", id: stored.id, mimeType: "image/png" }] },
     ];
 
-    const capped = capLiveImages(messages);
+    const capped = capLiveImages(1, messages);
 
     expect(capped[0].content).toEqual([{ type: "image", mimeType: "image/png", data: NEW_IMAGE_B64 }]);
   });
@@ -51,19 +51,19 @@ describe("capLiveImages", () => {
     const messages: ChatMessage[] = [
       { role: "user", content: [{ type: "image", mimeType: "image/png", data: NEW_IMAGE_B64 }] },
     ];
-    expect(capLiveImages(messages)).toEqual(messages);
+    expect(capLiveImages(1, messages)).toEqual(messages);
   });
 
   it(`replaces an image-ref outside the live window (default cap ${MAX_LIVE_IMAGE_TURNS}) with a text placeholder naming its id, never rehydrating its bytes`, () => {
-    const old = saveImage(OLD_IMAGE_B64, "image/png");
-    const fresh = saveImage(NEW_IMAGE_B64, "image/png");
+    const old = saveImage(1, OLD_IMAGE_B64, "image/png");
+    const fresh = saveImage(1, NEW_IMAGE_B64, "image/png");
     const messages: ChatMessage[] = [
       { role: "user", content: [{ type: "image-ref", id: old.id, mimeType: "image/png" }] },
       { role: "assistant", content: "that's a chart" },
       { role: "user", content: [{ type: "image-ref", id: fresh.id, mimeType: "image/png" }] },
     ];
 
-    const capped = capLiveImages(messages, 1);
+    const capped = capLiveImages(1, messages, 1);
 
     const oldPart = (capped[0].content as any[])[0];
     expect(oldPart.type).toBe("text");
@@ -74,22 +74,32 @@ describe("capLiveImages", () => {
     expect(freshPart).toEqual({ type: "image", mimeType: "image/png", data: NEW_IMAGE_B64 });
   });
 
+  it("never rehydrates another User's Stored Image, even in the live window (#62)", () => {
+    const anns = saveImage(1, Buffer.from("ann's image").toString("base64"), "image/png");
+    const messages: ChatMessage[] = [{ role: "user", content: [{ type: "image-ref", id: anns.id, mimeType: "image/png" }] }];
+
+    const capped = capLiveImages(2, messages);
+
+    expect((capped[0].content as any[])[0]).toEqual({ type: "text", text: expect.stringContaining(anns.id) });
+    expect(JSON.stringify(capped)).not.toContain(Buffer.from("ann's image").toString("base64"));
+  });
+
   it("honors a larger explicit cap, keeping more than one recent turn's image live", () => {
-    const a = saveImage(Buffer.from("image a").toString("base64"), "image/png");
-    const b = saveImage(Buffer.from("image b").toString("base64"), "image/png");
+    const a = saveImage(1, Buffer.from("image a").toString("base64"), "image/png");
+    const b = saveImage(1, Buffer.from("image b").toString("base64"), "image/png");
     const messages: ChatMessage[] = [
       { role: "user", content: [{ type: "image-ref", id: a.id, mimeType: "image/png" }] },
       { role: "user", content: [{ type: "image-ref", id: b.id, mimeType: "image/png" }] },
     ];
 
-    const capped = capLiveImages(messages, 2);
+    const capped = capLiveImages(1, messages, 2);
 
     expect((capped[0].content as any[])[0].type).toBe("image");
     expect((capped[1].content as any[])[0].type).toBe("image");
   });
 
   it("persists and demotes a not-yet-persisted raw image part that falls outside the window", () => {
-    const fresh = saveImage(NEW_IMAGE_B64, "image/png");
+    const fresh = saveImage(1, NEW_IMAGE_B64, "image/png");
     const messages: ChatMessage[] = [
       // A raw (never-persisted-yet) image part, simulating capLiveImages running before
       // auditImages.ts's toAuditMessages -- its bytes must still never be resent once it
@@ -99,7 +109,7 @@ describe("capLiveImages", () => {
       { role: "user", content: [{ type: "image-ref", id: fresh.id, mimeType: "image/png" }] },
     ];
 
-    const capped = capLiveImages(messages, 1);
+    const capped = capLiveImages(1, messages, 1);
 
     const demoted = (capped[0].content as any[])[0];
     expect(demoted.type).toBe("text");
@@ -109,14 +119,14 @@ describe("capLiveImages", () => {
   });
 
   it("keeps the trailing message's image live even with plain-text turns in between it and an earlier image", () => {
-    const only = saveImage(NEW_IMAGE_B64, "image/png");
+    const only = saveImage(1, NEW_IMAGE_B64, "image/png");
     const messages: ChatMessage[] = [
       { role: "user", content: "just text, turn 1" },
       { role: "assistant", content: "ok" },
       { role: "user", content: [{ type: "image-ref", id: only.id, mimeType: "image/png" }] },
     ];
 
-    const capped = capLiveImages(messages, 1);
+    const capped = capLiveImages(1, messages, 1);
 
     expect((capped[2].content as any[])[0]).toEqual({ type: "image", mimeType: "image/png", data: NEW_IMAGE_B64 });
   });
@@ -129,14 +139,14 @@ describe("capLiveImages", () => {
   // got this wrong: with only one image-bearing message in the whole history, it was
   // trivially always "the most recent image-bearing message" and so never demoted.
   it("demotes a lone early image once enough plain-text turns separate it from the end, even though it's the only image in the conversation", () => {
-    const old = saveImage(OLD_IMAGE_B64, "image/png");
+    const old = saveImage(1, OLD_IMAGE_B64, "image/png");
     const messages: ChatMessage[] = [
       { role: "user", content: [{ type: "image-ref", id: old.id, mimeType: "image/png" }] }, // turn 3's image
       ...Array.from({ length: 90 }, (_, i): ChatMessage => ({ role: i % 2 === 0 ? "user" : "assistant", content: `turn ${i + 4}` })),
       { role: "user", content: "turn 50-ish, plain text, no image" },
     ];
 
-    const capped = capLiveImages(messages, 1);
+    const capped = capLiveImages(1, messages, 1);
 
     const demoted = (capped[0].content as any[])[0];
     expect(demoted.type).toBe("text");

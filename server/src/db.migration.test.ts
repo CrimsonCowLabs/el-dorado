@@ -63,7 +63,7 @@ describe("audit_log CHECK-constraint migration for the new 'fallback' event type
   });
 
   it("allows writing the new 'fallback' event type on a DB created before it existed", () => {
-    expect(() => writeAuditLog({ eventType: "fallback", summary: "fell back", detail: {} })).not.toThrow();
+    expect(() => writeAuditLog({ userId: 1, eventType: "fallback", summary: "fell back", detail: {} })).not.toThrow();
     const row = db.prepare("SELECT event_type FROM audit_log WHERE summary = ?").get("fell back") as
       | { event_type: string }
       | undefined;

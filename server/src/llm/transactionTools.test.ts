@@ -29,7 +29,7 @@ afterAll(() => {
 
 describe("runProposeTransactionTool", () => {
   it("rejects an unrecognized operation with ok:false rather than throwing", async () => {
-    const result = await runProposeTransactionTool({ operation: "FROB" });
+    const result = await runProposeTransactionTool({ operation: "FROB" }, { userId: 1 });
     expect(result).toMatchObject({ ok: false });
   });
 
@@ -42,7 +42,7 @@ describe("runProposeTransactionTool", () => {
       price: 150,
       executed_at: "2026-01-01T00:00:00Z",
       instrument_type: "EQUITY",
-    });
+    }, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -66,7 +66,7 @@ describe("runProposeTransactionTool", () => {
       executed_at: "2026-01-01T00:00:00Z",
       instrument_type: "OPTION",
       // missing option_type/strike/expiration
-    });
+    }, { userId: 1 });
 
     expect(result.ok).toBe(false);
   });
@@ -88,7 +88,7 @@ describe("runProposeTransactionTool", () => {
       price: 310,
       executed_at: "2026-01-03T00:00:00Z",
       instrument_type: "EQUITY",
-    });
+    }, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -112,7 +112,7 @@ describe("runProposeTransactionTool", () => {
       .run(portfolioId);
     const txId = Number(info.lastInsertRowid);
 
-    const result = await runProposeTransactionTool({ operation: "DELETE", transaction_id: txId });
+    const result = await runProposeTransactionTool({ operation: "DELETE", transaction_id: txId }, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -135,15 +135,15 @@ describe("runProposeTransactionTool", () => {
       quantity: 1,
       price: 1,
       executed_at: "2026-01-01T00:00:00Z",
-    });
+    }, { userId: 1 });
     expect(editResult).toMatchObject({ ok: false });
 
-    const deleteResult = await runProposeTransactionTool({ operation: "DELETE", transaction_id: 999999 });
+    const deleteResult = await runProposeTransactionTool({ operation: "DELETE", transaction_id: 999999 }, { userId: 1 });
     expect(deleteResult).toMatchObject({ ok: false });
   });
 
   it("EDIT/DELETE: returns ok:false when transaction_id is missing", async () => {
-    const result = await runProposeTransactionTool({ operation: "DELETE" });
+    const result = await runProposeTransactionTool({ operation: "DELETE" }, { userId: 1 });
     expect(result).toMatchObject({ ok: false });
   });
 });
@@ -158,7 +158,7 @@ describe("runGetTransactionHistoryTool", () => {
       .run(portfolioId);
     const txId = Number(info.lastInsertRowid);
 
-    const result = await runGetTransactionHistoryTool({});
+    const result = await runGetTransactionHistoryTool({}, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -184,7 +184,7 @@ describe("runGetTransactionHistoryTool", () => {
       "INSERT INTO transactions (portfolio_id, symbol, side, quantity, price, executed_at) VALUES (?, 'ADBE', 'SELL', 1, 410, '2026-02-03T00:00:00Z')"
     ).run(portfolioId);
 
-    const result = await runGetTransactionHistoryTool({ symbol: "adbe" });
+    const result = await runGetTransactionHistoryTool({ symbol: "adbe" }, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
@@ -193,13 +193,13 @@ describe("runGetTransactionHistoryTool", () => {
   });
 
   it("returns an empty array (ok:true) when the symbol has no matching transactions", async () => {
-    const result = await runGetTransactionHistoryTool({ symbol: "ZZZZZZ" });
+    const result = await runGetTransactionHistoryTool({ symbol: "ZZZZZZ" }, { userId: 1 });
 
     expect(result).toEqual({ ok: true, transactions: [] });
   });
 
   it("omitting symbol returns the full transaction history for the portfolio", async () => {
-    const result = await runGetTransactionHistoryTool({});
+    const result = await runGetTransactionHistoryTool({}, { userId: 1 });
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");

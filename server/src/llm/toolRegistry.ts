@@ -6,15 +6,18 @@
 import type { ToolCall, ToolDef } from "./types.js";
 
 /**
- * Executes one Tool Call's arguments and resolves to the result handed back to the model.
- *
- * Takes only the arguments, because that is all any tool's runner has ever needed from the
- * chat route: the db, the single-portfolio lookup, Pending Action creation and Audit Log
- * writes are all owned by the tool's own module. If a future tool (e.g. a plugin's) needs
- * something only the route can supply, a second, context parameter can be added then
- * without breaking existing one-parameter runners.
+ * What a Tool Call runs for: the User whose chat turn made it (ADR-0021, #62). A tool reads and
+ * proposes only against that User's data, so their AI never sees another User's.
  */
-export type AiToolRunner = (args: Record<string, unknown>) => Promise<unknown>;
+export type AiToolContext = { userId: number };
+
+/**
+ * Executes one Tool Call's arguments, for the User in `context`, and resolves to the result
+ * handed back to the model. The db, the Portfolio lookup, Pending Action creation and Audit Log
+ * writes are owned by the tool's own module. A tool that reads no User's data (news, quotes, a
+ * Plugin's) can ignore the context.
+ */
+export type AiToolRunner = (args: Record<string, unknown>, context: AiToolContext) => Promise<unknown>;
 
 export interface AiTool {
   def: ToolDef;
@@ -65,13 +68,17 @@ export function createAiToolRegistry(): AiToolRegistry {
 // the chat route runs these inside a Promise.all per round, so one tool's failure must
 // surface back to the model as an error result rather than aborting every other tool
 // call in the same round, and the whole in-flight chat turn, with an unhandled rejection.
-export async function executeToolCall(registry: AiToolRegistry, call: Pick<ToolCall, "name" | "arguments">): Promise<unknown> {
+export async function executeToolCall(
+  registry: AiToolRegistry,
+  call: Pick<ToolCall, "name" | "arguments">,
+  context: AiToolContext
+): Promise<unknown> {
   try {
     const tool = registry.get(call.name);
     if (!tool) return { ok: false, error: `unknown tool "${call.name}"` };
     // The model was never offered it this turn, but may still name it (e.g. from history).
     if (!isOn(tool)) return { ok: false, error: `tool "${call.name}" is switched off` };
-    return await tool.run(call.arguments);
+    return await tool.run(call.arguments, context);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

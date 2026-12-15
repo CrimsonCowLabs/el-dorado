@@ -155,7 +155,7 @@ describe("setting a Cash Balance by hand", () => {
 describe("a SET_CASH Pending Action", () => {
   it("changes nothing until it is confirmed, then sets the Cash Balance to the amount confirmed", async () => {
     const id = await manual("Roth", "roth_ira");
-    const proposed = await runProposeCashBalanceTool({ portfolio: "roth", cash: 12000 });
+    const proposed = await runProposeCashBalanceTool({ portfolio: "roth", cash: 12000 }, { userId: 1 });
     expect(proposed).toMatchObject({ ok: true, portfolio: "Roth", cash: 12000 });
     if (!proposed.ok) return;
     expect(await listed(id)).toMatchObject({ cashBalance: 0, cashUpdatedAt: null });
@@ -171,7 +171,7 @@ describe("a SET_CASH Pending Action", () => {
 
   it("refuses a confirm without a number, and leaves the Cash Balance on reject", async () => {
     const id = await manual("Cash");
-    const proposed = await runProposeCashBalanceTool({ portfolio: id, cash: 50 });
+    const proposed = await runProposeCashBalanceTool({ portfolio: id, cash: 50 }, { userId: 1 });
     if (!proposed.ok) throw new Error(proposed.error);
     expect((await call("POST", `/api/portfolios/${id}/pending-actions/${proposed.pendingActionId}/confirm`, {})).status).toBe(400);
     expect((await call("POST", `/api/portfolios/${id}/pending-actions/${proposed.pendingActionId}/reject`, {})).status).toBe(200);
@@ -180,7 +180,7 @@ describe("a SET_CASH Pending Action", () => {
 
   it("is refused against a Linked Portfolio, when proposed and when confirmed", async () => {
     const id = await linked();
-    expect(await runProposeCashBalanceTool({ portfolio: "Broker", cash: 5 })).toMatchObject({ ok: false, error: expect.stringMatching(/Linked Portfolio/) });
+    expect(await runProposeCashBalanceTool({ portfolio: "Broker", cash: 5 }, { userId: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/Linked Portfolio/) });
     // One proposed before the Portfolio was linked can't be confirmed either.
     const pa = db.prepare("INSERT INTO pending_actions (portfolio_id, operation, payload) VALUES (?, 'SET_CASH', '{\"cash\":5}')").run(id);
     const res = await call("POST", `/api/portfolios/${id}/pending-actions/${pa.lastInsertRowid}/confirm`, { cash: 5 });
@@ -191,15 +191,15 @@ describe("a SET_CASH Pending Action", () => {
 
   it("is refused for a Portfolio that doesn't exist or a cash that isn't a number", async () => {
     await manual("Only");
-    expect(await runProposeCashBalanceTool({ portfolio: "Nope", cash: 5 })).toMatchObject({ ok: false, error: expect.stringMatching(/"Only"/) });
-    expect(await runProposeCashBalanceTool({ portfolio: "Only", cash: "lots" })).toMatchObject({ ok: false });
+    expect(await runProposeCashBalanceTool({ portfolio: "Nope", cash: 5 }, { userId: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/"Only"/) });
+    expect(await runProposeCashBalanceTool({ portfolio: "Only", cash: "lots" }, { userId: 1 })).toMatchObject({ ok: false });
   });
 
   it("refuses a name that, case ignored, names two Portfolios, but takes either's exact name", async () => {
     await manual("Roth");
     await manual("ROTH");
-    expect(await runProposeCashBalanceTool({ portfolio: "roth", cash: 5 })).toMatchObject({ ok: false, error: expect.stringMatching(/more than one/) });
-    expect(await runProposeCashBalanceTool({ portfolio: "ROTH", cash: 5 })).toMatchObject({ ok: true, portfolio: "ROTH" });
+    expect(await runProposeCashBalanceTool({ portfolio: "roth", cash: 5 }, { userId: 1 })).toMatchObject({ ok: false, error: expect.stringMatching(/more than one/) });
+    expect(await runProposeCashBalanceTool({ portfolio: "ROTH", cash: 5 }, { userId: 1 })).toMatchObject({ ok: true, portfolio: "ROTH" });
   });
 });
 

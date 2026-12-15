@@ -573,7 +573,7 @@ describe("switching the example plugin off in Settings, with no restart", () => 
     app = express();
     mountPluginSettingsRoutes(app, loaded);
     mountPluginRoutes(app, router);
-    app.use("/api/ai", express.json(), aiRouter);
+    app.use("/api/ai", (await import("../auth.js")).actAs(), express.json(), aiRouter);
 
     // Enabled, it works as today: with no License Key set, its hosted-API route answers with
     // its classified "missing-key" state rather than a 404.
@@ -609,7 +609,7 @@ describe("the example plugin's Proverb topic Setting", () => {
       },
     });
     appWith(loaded);
-    const proverbTopic = async () => ((await toolRegistry.get("example_market_proverb")!.run({})) as { topic: string }).topic;
+    const proverbTopic = async () => ((await toolRegistry.get("example_market_proverb")!.run({}, { userId: 1 })) as { topic: string }).topic;
 
     const listed = (await call("/api/settings/plugins")).body.plugins[0].settings;
     expect(listed).toEqual([

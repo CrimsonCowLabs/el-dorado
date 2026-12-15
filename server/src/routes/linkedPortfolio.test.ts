@@ -388,7 +388,7 @@ describe("the manual-edit lock on a Linked Portfolio", () => {
     // The propose tool targets the first portfolio; make that a Linked Portfolio.
     db.prepare("DELETE FROM portfolios").run();
     const id = await link();
-    const result = await runProposeTransactionTool({ operation: "ADD", ...aTransaction });
+    const result = await runProposeTransactionTool({ operation: "ADD", ...aTransaction }, { userId: 1 });
     expect(result).toMatchObject({ ok: false });
     expect((result as { error: string }).error).toMatch(/Linked Portfolio/);
     expect(db.prepare("SELECT COUNT(*) AS n FROM pending_actions WHERE portfolio_id = ?").get(id)).toEqual({ n: 0 });

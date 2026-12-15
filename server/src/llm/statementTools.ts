@@ -11,6 +11,7 @@ import { isLinkedPortfolio } from "../linkedPortfolios.js";
 import { cashBalanceSchema } from "../cashBalance.js";
 import { findNamedPortfolio, insertPendingAction } from "./transactionTools.js";
 import type { ToolDef } from "./types.js";
+import type { AiToolContext } from "./toolRegistry.js";
 
 /** Why importing a statement into a Linked Portfolio is refused. */
 export const LINKED_PORTFOLIO_IMPORT =
@@ -140,8 +141,8 @@ export type StatementImportResult = StatementImportProposal | { ok: false; error
  * Executes the propose_statement_import tool call (#59). Checks every holding first, so a statement
  * with one bad line proposes nothing, then creates its Pending Actions together.
  */
-export async function runProposeStatementImportTool(args: Record<string, unknown>): Promise<StatementImportResult> {
-  const found = findNamedPortfolio(args.portfolio);
+export async function runProposeStatementImportTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<StatementImportResult> {
+  const found = findNamedPortfolio(userId, args.portfolio);
   if (!found.ok) return found;
   if (isLinkedPortfolio(found.id)) return { ok: false, error: LINKED_PORTFOLIO_IMPORT };
 

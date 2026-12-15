@@ -71,16 +71,16 @@ describe("the eodgooch/OpenTerminal#200 migrations of an eodgooch/OpenTerminal#1
 
   it("takes the replace and cancel event types", () => {
     for (const eventType of ["order_replace", "order_cancel"] as const) {
-      expect(() => writeAuditLog({ eventType, summary: eventType, detail: {} })).not.toThrow();
+      expect(() => writeAuditLog({ userId: 1, eventType, summary: eventType, detail: {} })).not.toThrow();
     }
   });
 
   it("takes the Pending Order lifecycle event type (eodgooch/OpenTerminal#202), which the same rebuild widens it for", () => {
-    expect(() => writeAuditLog({ eventType: "pending_order", summary: "pending_order", detail: {} })).not.toThrow();
+    expect(() => writeAuditLog({ userId: 1, eventType: "pending_order", summary: "pending_order", detail: {} })).not.toThrow();
   });
 
   it("takes the Trade Grant event type (eodgooch/OpenTerminal#203), which the same rebuild widens it for", () => {
-    expect(() => writeAuditLog({ eventType: "trade_grant", summary: "trade_grant", detail: {} })).not.toThrow();
+    expect(() => writeAuditLog({ userId: 1, eventType: "trade_grant", summary: "trade_grant", detail: {} })).not.toThrow();
   });
 
   it("gives an eodgooch/OpenTerminal#199 DB the pending_orders table (eodgooch/OpenTerminal#202)", () => {

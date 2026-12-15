@@ -42,7 +42,7 @@ import {
 import { truncateSummary, writeAuditLog } from "./audit.js";
 import { getSetting, normalizeFlag } from "./config.js";
 import { db } from "./db.js";
-import { PORTFOLIO_USER_SQL } from "./portfolioOwnership.js";
+import { PORTFOLIO_USER_SQL, portfolioUser } from "./portfolioOwnership.js";
 import { getPortfolioLink, isBrokerAvailable, withTimeout, type PortfolioLink } from "./linkedPortfolios.js";
 import { declaredSessions, canonicalSessions, type BrokerRegistry } from "./plugins/brokers.js";
 
@@ -305,6 +305,7 @@ function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: A
     outcome.outcome === "ok" && warnings?.acknowledgedWarnings ? `, acknowledging ${countOf(warnings.acknowledgedWarnings.length, "warning")}` : "";
   const status = outcome.outcome === "ok" ? "" : ` ${outcome.outcome}: ${outcome.error}`;
   writeAuditLog({
+    userId: portfolioUser(ctx.portfolioId),
     eventType,
     summary: truncateSummary(`${verb} ${what}${where}${previewWarnings}${acknowledged}${status}`),
     detail: {
@@ -694,6 +695,7 @@ function auditCancel(ctx: { cause: OrderCause; portfolioId: number; link: Portfo
   const where = ctx.link ? ` (${ctx.link.environment})` : "";
   const status = outcome.outcome === "ok" ? "" : ` ${outcome.outcome}: ${outcome.error}`;
   writeAuditLog({
+    userId: portfolioUser(ctx.portfolioId),
     eventType: "order_cancel",
     summary: truncateSummary(`Cancel ${ctx.brokerOrderId}${where}${status}`),
     detail: {
@@ -747,6 +749,7 @@ type FillRow = { symbol: string; side: string; quantity: number; price: number; 
 /** Writes a fill's Audit Log Entry, naming the cause of the order it filled. */
 function auditFill(portfolioId: number, order: { client_order_id: string; cause: string }, brokerOrderId: string, fill: FillRow): void {
   writeAuditLog({
+    userId: portfolioUser(portfolioId),
     eventType: "order_fill",
     summary: truncateSummary(`Fill ${fill.side} ${fill.quantity} ${fill.symbol} @ ${fill.price}`),
     detail: {

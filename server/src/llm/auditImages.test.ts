@@ -28,12 +28,12 @@ const IMAGE_B64 = Buffer.from("totally a screenshot").toString("base64");
 describe("toAuditMessages", () => {
   it("leaves plain string messages untouched", () => {
     const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
-    expect(toAuditMessages(messages)).toEqual(messages);
+    expect(toAuditMessages(1, messages)).toEqual(messages);
   });
 
   it("leaves text-only array content untouched", () => {
     const messages: ChatMessage[] = [{ role: "user", content: [{ type: "text", text: "hi" }] }];
-    expect(toAuditMessages(messages)).toEqual(messages);
+    expect(toAuditMessages(1, messages)).toEqual(messages);
   });
 
   it("replaces a raw image part with an image-ref, never carrying the raw bytes", () => {
@@ -47,7 +47,7 @@ describe("toAuditMessages", () => {
       },
     ];
 
-    const audited = toAuditMessages(messages);
+    const audited = toAuditMessages(1, messages);
 
     expect(audited[0].content).toEqual([
       { type: "text", text: "what is this?" },
@@ -61,9 +61,9 @@ describe("toAuditMessages", () => {
       { role: "user", content: [{ type: "image", mimeType: "image/png", data: IMAGE_B64 }] },
     ];
 
-    const audited = toAuditMessages(messages);
+    const audited = toAuditMessages(1, messages);
     const ref = (audited[0].content as any[])[0];
-    const read = readImage(ref.id);
+    const read = readImage(1, ref.id);
 
     expect(read).not.toBeNull();
     expect(read?.bytes).toEqual(Buffer.from(IMAGE_B64, "base64"));
@@ -77,6 +77,6 @@ describe("toAuditMessages", () => {
       },
     ];
 
-    expect(toAuditMessages(messages)).toEqual(messages);
+    expect(toAuditMessages(1, messages)).toEqual(messages);
   });
 });

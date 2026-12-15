@@ -61,7 +61,7 @@
 import express, { Router, type Express } from "express";
 import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
-import { requireApiKey } from "../auth.js";
+import { currentUser, requireApiKey } from "../auth.js";
 import {
   getTradeGrant,
   resolvePluginEnabled,
@@ -336,10 +336,11 @@ function parseOrders(
 }
 
 /** Grants or revokes a Plugin's Trade Grant, auditing it when that changes it. */
-function saveTradeGrant(pluginId: string, granted: boolean): void {
+function saveTradeGrant(userId: number, pluginId: string, granted: boolean): void {
   if (getTradeGrant(pluginId) === granted) return;
   setTradeGrant(pluginId, granted);
   writeAuditLog({
+    userId,
     eventType: "trade_grant",
     summary: truncateSummary(granted ? `Trade Grant given to ${pluginId}` : `Trade Grant revoked from ${pluginId}`),
     detail: { pluginId, granted },
@@ -367,7 +368,7 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
     for (const change of parsed.changes) {
       if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
-      else if ("tradeGrant" in change) saveTradeGrant(change.id, change.tradeGrant);
+      else if ("tradeGrant" in change) saveTradeGrant(currentUser(req).id, change.id, change.tradeGrant);
       else setStoredPluginSetting(change.id, change.key, change.value);
     }
     res.json(list());

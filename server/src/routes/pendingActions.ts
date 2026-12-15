@@ -19,6 +19,8 @@ pendingActionsRouter.param("id", onlyOwnPortfolio);
 type PendingActionRow = {
   id: number;
   portfolio_id: number;
+  /** Its Portfolio's User, whose Audit Log its lifecycle goes in. */
+  user_id: number;
   operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
   status: "pending" | "confirmed" | "rejected";
   transaction_id: number | null;
@@ -67,6 +69,7 @@ function resolvePendingAction(id: number, status: "confirmed" | "rejected"): voi
  */
 function respondTargetGone(res: Response, pa: PendingActionRow): void {
   writeAuditLog({
+    userId: pa.user_id,
     eventType: "error",
     summary: `confirm ${pa.operation} failed: target transaction no longer exists (pending action #${pa.id})`,
     detail: { pendingActionId: pa.id, operation: pa.operation, reason: "target transaction no longer exists" },
@@ -91,6 +94,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
       resolvePendingAction(pa.id, "confirmed");
     })();
     writeAuditLog({
+      userId: pa.user_id,
       eventType: "pending_action",
       summary: `confirmed SET_CASH (pending action #${pa.id})`,
       detail: { action: "confirmed", operation: pa.operation, pendingActionId: pa.id, before: JSON.parse(pa.payload), after: { cash } },
@@ -104,6 +108,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
     if (info.changes === 0) return respondTargetGone(res, pa);
     resolvePendingAction(pa.id, "confirmed");
     writeAuditLog({
+      userId: pa.user_id,
       eventType: "pending_action",
       summary: `confirmed DELETE (pending action #${pa.id})`,
       detail: {
@@ -143,6 +148,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
       );
     resolvePendingAction(pa.id, "confirmed");
     writeAuditLog({
+      userId: pa.user_id,
       eventType: "pending_action",
       summary: `confirmed ADD (pending action #${pa.id})`,
       detail: {
@@ -180,6 +186,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   if (editInfo.changes === 0) return respondTargetGone(res, pa);
   resolvePendingAction(pa.id, "confirmed");
   writeAuditLog({
+    userId: pa.user_id,
     eventType: "pending_action",
     summary: `confirmed EDIT (pending action #${pa.id})`,
     detail: {
@@ -198,6 +205,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/reject", (req, res) => {
   if (!pa) return res.status(404).json({ error: "pending action not found" });
   resolvePendingAction(pa.id, "rejected");
   writeAuditLog({
+    userId: pa.user_id,
     eventType: "pending_action",
     summary: `rejected ${pa.operation} (pending action #${pa.id})`,
     detail: {

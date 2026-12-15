@@ -67,17 +67,17 @@ describe("executeToolCall", () => {
     registry.register(tool("get_quote", run));
     registry.register(tool("search_news", other));
 
-    const result = await executeToolCall(registry, { name: "get_quote", arguments: { symbol: "AAPL" } });
+    const result = await executeToolCall(registry, { name: "get_quote", arguments: { symbol: "AAPL" } }, { userId: 1 });
 
     expect(result).toEqual({ ok: true, quote: { symbol: "AAPL" } });
-    expect(run).toHaveBeenCalledWith({ symbol: "AAPL" });
+    expect(run).toHaveBeenCalledWith({ symbol: "AAPL" }, { userId: 1 });
     expect(other).not.toHaveBeenCalled();
   });
 
   it("returns the unknown-tool error result for a name nothing registered", async () => {
     const registry = createAiToolRegistry();
     registry.register(tool("get_quote"));
-    await expect(executeToolCall(registry, { name: "delete_everything", arguments: {} })).resolves.toEqual({
+    await expect(executeToolCall(registry, { name: "delete_everything", arguments: {} }, { userId: 1 })).resolves.toEqual({
       ok: false,
       error: 'unknown tool "delete_everything"',
     });
@@ -87,7 +87,7 @@ describe("executeToolCall", () => {
     const registry = createAiToolRegistry();
     const run = vi.fn();
     registry.register({ ...tool("plugin_tool", run), enabled: () => false });
-    await expect(executeToolCall(registry, { name: "plugin_tool", arguments: {} })).resolves.toEqual({
+    await expect(executeToolCall(registry, { name: "plugin_tool", arguments: {} }, { userId: 1 })).resolves.toEqual({
       ok: false,
       error: 'tool "plugin_tool" is switched off',
     });
@@ -101,7 +101,7 @@ describe("executeToolCall", () => {
         throw new Error("upstream exploded");
       })
     );
-    await expect(executeToolCall(registry, { name: "boom", arguments: {} })).resolves.toEqual({
+    await expect(executeToolCall(registry, { name: "boom", arguments: {} }, { userId: 1 })).resolves.toEqual({
       ok: false,
       error: "upstream exploded",
     });
@@ -114,7 +114,7 @@ describe("executeToolCall", () => {
         throw "plain string";
       })
     );
-    await expect(executeToolCall(registry, { name: "boom", arguments: {} })).resolves.toEqual({
+    await expect(executeToolCall(registry, { name: "boom", arguments: {} }, { userId: 1 })).resolves.toEqual({
       ok: false,
       error: "plain string",
     });

@@ -9,15 +9,16 @@
 import { saveImage } from "../imageStore.js";
 import type { ChatMessage, ChatMessagePart } from "./types.js";
 
-function toAuditPart(part: ChatMessagePart): ChatMessagePart {
+function toAuditPart(userId: number, part: ChatMessagePart): ChatMessagePart {
   if (part.type !== "image") return part; // already a "text" or "image-ref" part -- nothing to persist
-  const { id, mimeType } = saveImage(part.data, part.mimeType);
+  const { id, mimeType } = saveImage(userId, part.data, part.mimeType);
   return { type: "image-ref", id, mimeType };
 }
 
-export function toAuditMessages(messages: ChatMessage[]): ChatMessage[] {
+/** `messages` with every image part saved as one of the User's Stored Images (#62) and referenced by id. */
+export function toAuditMessages(userId: number, messages: ChatMessage[]): ChatMessage[] {
   return messages.map((m) => {
     if (!Array.isArray(m.content)) return m;
-    return { ...m, content: m.content.map(toAuditPart) };
+    return { ...m, content: m.content.map((part) => toAuditPart(userId, part)) };
   });
 }

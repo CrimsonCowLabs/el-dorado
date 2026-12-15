@@ -1,15 +1,38 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir } from "./db.js";
+import { FIRST_ADMIN_ID } from "./users.js";
 
 // A screenshot pasted/dropped into the AI Assistant's chat input (eodgooch/OpenTerminal#29) is saved here,
 // once, under DATA_DIR -- the same "a plain file under dataDir" pattern auth.ts uses for
 // .api-key, rather than a new SQLite table: an image is an opaque blob with no fields to
 // query/filter/join on (unlike transactions, memory_entries, audit_log), so a table would
 // only add a migration and a BLOB column for no relational benefit. See eodgooch/OpenTerminal#30.
+//
+// A Stored Image is its User's (ADR-0021, #62): each User's are in a folder of their own,
+// DATA_DIR/images/<user id>, and are read back only from there, so an id another User's chat or
+// Audit Log names is not found for anyone else, even with the same bytes stored for both.
 export const imagesDir = join(dataDir, "images");
 mkdirSync(imagesDir, { recursive: true });
+
+/** The folder a User's Stored Images are in. */
+export function userImagesDir(userId: number): string {
+  return join(imagesDir, String(userId));
+}
+
+/**
+ * Moves the Stored Images from before Users (#62), kept straight under DATA_DIR/images, into the
+ * first Admin's folder: the Owner Account attached them, and it became the first Admin (#60).
+ * A no-op once there are none left there.
+ */
+function moveUnownedImagesToFirstAdmin(): void {
+  const unowned = readdirSync(imagesDir).filter(isValidImageId);
+  if (unowned.length === 0) return;
+  const into = userImagesDir(FIRST_ADMIN_ID);
+  mkdirSync(into, { recursive: true });
+  for (const id of unowned) renameSync(join(imagesDir, id), join(into, id));
+}
 
 // The only mime types this ever stores -- the same set llm/types.ts's
 // SUPPORTED_IMAGE_MIME_TYPES accepts from the wire (validateImagePart runs before any
@@ -42,7 +65,7 @@ export function isValidImageId(id: string): boolean {
 export type StoredImage = { id: string; mimeType: string };
 
 /**
- * Saves one base64-encoded image to disk under DATA_DIR/images, once. The id is the
+ * Saves one base64-encoded image to disk as the User's, under DATA_DIR/images/<user id>, once. The id is the
  * sha256 hex digest of the raw bytes plus a fixed extension for its mimeType --
  * content-addressed, so attaching the same image bytes again (the same screenshot
  * pasted twice, or the same turn's image reaching this function more than once across
@@ -53,7 +76,7 @@ export type StoredImage = { id: string; mimeType: string };
  * validated chat request, but still throws on an unrecognized mime type rather than
  * writing a file with no matching extension.
  */
-export function saveImage(base64Data: string, mimeType: string): StoredImage {
+export function saveImage(userId: number, base64Data: string, mimeType: string): StoredImage {
   const ext = EXTENSION_BY_MIME[mimeType];
   if (!ext) {
     throw new Error(`Cannot store unsupported image mime type "${mimeType}".`);
@@ -61,7 +84,9 @@ export function saveImage(base64Data: string, mimeType: string): StoredImage {
   const bytes = Buffer.from(base64Data, "base64");
   const hash = createHash("sha256").update(bytes).digest("hex");
   const id = `${hash}.${ext}`;
-  const path = join(imagesDir, id);
+  const dir = userImagesDir(userId);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, id);
   if (!existsSync(path)) {
     writeFileSync(path, bytes, { mode: 0o600 });
   }
@@ -69,18 +94,18 @@ export function saveImage(base64Data: string, mimeType: string): StoredImage {
 }
 
 /**
- * Reads back a stored image's bytes + mimeType by id, for the serve-by-id route (and
+ * Reads back one of the User's stored images' bytes + mimeType by id, for the serve-by-id route (and
  * for rehydrating a recent turn's image-ref back to raw bytes before a provider call --
- * see llm/imageHistoryCap.ts). Returns null for a missing file *or* a malformed id --
+ * see llm/imageHistoryCap.ts). Returns null for a missing file, another User's image *or* a malformed id --
  * isValidImageId is checked first so a caller-supplied id never reaches path.join /
  * readFileSync unvalidated (path traversal defense; see IMAGE_ID_PATTERN above).
  */
-export function readImage(id: string): { bytes: Buffer; mimeType: string } | null {
+export function readImage(userId: number, id: string): { bytes: Buffer; mimeType: string } | null {
   if (!isValidImageId(id)) return null;
   const ext = id.slice(id.lastIndexOf(".") + 1);
   const mimeType = MIME_BY_EXTENSION[ext];
   if (!mimeType) return null;
-  const path = join(imagesDir, id);
+  const path = join(userImagesDir(userId), id);
   if (!existsSync(path)) return null;
   try {
     return { bytes: readFileSync(path), mimeType };
@@ -88,3 +113,6 @@ export function readImage(id: string): { bytes: Buffer; mimeType: string } | nul
     return null;
   }
 }
+
+// Last, once IMAGE_ID_PATTERN above is defined.
+moveUnownedImagesToFirstAdmin();

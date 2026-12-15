@@ -98,6 +98,7 @@ beforeAll(async () => {
   if (!linked.ok) throw new Error(linked.error);
   annLinked = linked.portfolio.id;
   const proposed = proposePendingOrder(brokerRegistry, {
+    userId: ANN,
     portfolio: annLinked,
     order: { legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1 }], type: "limit", timeInForce: "day", limitPrice: 150 },
   });

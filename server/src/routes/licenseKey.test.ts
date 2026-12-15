@@ -59,7 +59,7 @@ beforeAll(async () => {
   mountSettingsRoutes(app);
   mountPluginSettingsRoutes(app, loaded);
   mountPluginRoutes(app, router);
-  app.use("/api/ai", express.json(), aiRouter);
+  app.use("/api/ai", (await import("../auth.js")).actAs(), express.json(), aiRouter);
 });
 
 afterAll(async () => {

@@ -8,6 +8,7 @@ import { isLinkedPortfolio } from "../linkedPortfolios.js";
 import { isValuationRange, valuationHistory, VALUATION_RANGES, type HistoryPoint, type ValuationRange } from "../valuationHistory.js";
 import type { AccountTypeGroupId } from "../accountTypes.js";
 import type { ToolDef } from "./types.js";
+import type { AiToolContext } from "./toolRegistry.js";
 
 /**
  * The most days one series hands back. The result goes into the chat history and is resent on
@@ -103,13 +104,13 @@ export function summarizeSeries(series: readonly HistoryPoint[]): SeriesSummary 
   };
 }
 
-/** Executes the get_valuation_history tool call over every Portfolio, ending today (ET). */
-export async function runGetValuationHistoryTool(args: Record<string, unknown>): Promise<GetValuationHistoryResult> {
+/** Executes the get_valuation_history tool call over every one of the User's Portfolios (#62), ending today (ET). */
+export async function runGetValuationHistoryTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<GetValuationHistoryResult> {
   const range = args.range ?? DEFAULT_RANGE;
   if (!isValuationRange(range)) {
     return { ok: false, error: `range must be one of ${VALUATION_RANGES.join(", ")} (got ${JSON.stringify(range)})` };
   }
-  const portfolios = db.prepare("SELECT id, name, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{
+  const portfolios = db.prepare("SELECT id, name, account_type AS accountType FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as Array<{
     id: number;
     name: string;
     accountType: string;

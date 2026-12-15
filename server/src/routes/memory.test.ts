@@ -10,11 +10,13 @@ import type { Request, Response } from "express";
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let memoryRouter: (typeof import("./memory.js"))["memoryRouter"];
+let actAs: (typeof import("../auth.js"))["actAs"];
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-memory-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
+  ({ actAs } = await import("../auth.js"));
   ({ memoryRouter } = await import("./memory.js"));
 });
 
@@ -37,7 +39,12 @@ function getHandler(path: string, method: "get" | "delete" = "get") {
     (l: any) => l.route?.path === path && l.route?.methods?.[method]
   );
   if (!layer) throw new Error(`no route registered for ${method.toUpperCase()} ${path}`);
-  return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  return (req: Request, res: Response, next: () => void) => {
+    actAs()(req, res, () => {});
+    return handle(req, res, next);
+  };
 }
 
 describe("GET /", () => {

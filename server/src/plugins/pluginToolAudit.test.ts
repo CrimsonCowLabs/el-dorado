@@ -13,6 +13,7 @@ import { createBrokerRegistry } from "./brokers.js";
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let aiRouter: (typeof import("../routes/ai.js"))["aiRouter"];
+let actAs: (typeof import("../auth.js"))["actAs"];
 let aiToolRegistry: (typeof import("../llm/aiTools.js"))["aiToolRegistry"];
 let loadServerPlugins: (typeof import("./loader.js"))["loadServerPlugins"];
 const ORIGINAL_ENV = { ...process.env };
@@ -21,6 +22,7 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-plugin-audit-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
+  ({ actAs } = await import("../auth.js"));
   ({ aiRouter } = await import("../routes/ai.js"));
   ({ aiToolRegistry } = await import("../llm/aiTools.js"));
   ({ loadServerPlugins } = await import("./loader.js"));
@@ -68,6 +70,7 @@ describe("a plugin AI tool called by the assistant", () => {
     const layer = (aiRouter as any).stack.find((l: any) => l.route?.path === "/chat");
     const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() } as unknown as Response;
     const req = { body: { messages: [{ role: "user", content: "Give me a proverb about risk" }] } } as unknown as Request;
+    actAs()(req, res, () => {});
     await layer.route.stack[0].handle(req, res, () => {});
 
     expect(res.json).toHaveBeenCalledWith({ text: "Here's one.", toolCalls: [{ name: "audit_test_proverb", arguments: { topic: "risk" } }] });

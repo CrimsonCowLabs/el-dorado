@@ -7,6 +7,7 @@ import { capLiveImages } from "../llm/imageHistoryCap.js";
 import { aiToolRegistry } from "../llm/aiTools.js";
 import { executeToolCall } from "../llm/toolRegistry.js";
 import { writeAuditLog, truncateSummary as truncate } from "../audit.js";
+import { currentUser } from "../auth.js";
 
 export const aiRouter = Router();
 
@@ -71,6 +72,9 @@ const GENERIC_UNUSABLE_ANSWER_FALLBACK_MESSAGE =
 export type ToolTraceEntry = { name: string; arguments: Record<string, unknown> };
 
 aiRouter.post("/chat", async (req, res) => {
+  // Everything a chat turn reads or writes is this User's (ADR-0021, #62): its Stored Images, its
+  // Audit Log Entries, and what its Tool Calls see and propose.
+  const userId = currentUser(req).id;
   const { messages, context } = req.body ?? {};
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: "messages array required" });
@@ -85,12 +89,13 @@ aiRouter.post("/chat", async (req, res) => {
     provider = activeProvider();
   } catch (err) {
     const detail = err instanceof LlmConfigError ? err.message : String(err);
-    writeAuditLog({ eventType: "error", summary: `chat unavailable: ${detail}`, detail: { error: detail, stage: "chat" } });
+    writeAuditLog({ userId, eventType: "error", summary: `chat unavailable: ${detail}`, detail: { error: detail, stage: "chat" } });
     return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
   }
   if (!provider.hasCredentials()) {
     const detail = provider.missingCredentialHint();
     writeAuditLog({
+      userId,
       eventType: "error",
       summary: `chat unavailable: ${detail}`,
       detail: { error: detail, stage: "chat" },
@@ -123,6 +128,7 @@ aiRouter.post("/chat", async (req, res) => {
     const chatModelResolution = resolveChatModel(provider, messages);
     if ("unsupported" in chatModelResolution) {
       writeAuditLog({
+        userId,
         eventType: "error",
         summary: `chat rejected: ${chatModelResolution.reason}`,
         detail: { error: chatModelResolution.reason, stage: "chat" },
@@ -173,6 +179,7 @@ aiRouter.post("/chat", async (req, res) => {
       );
       if (result.usedFallback) {
         writeAuditLog({
+          userId,
           eventType: "fallback",
           summary: `${provider.name} was rate-limited; this request fell back to provider "${currentProvider.name}"`,
           detail: { from: provider.name, to: currentProvider.name },
@@ -190,7 +197,7 @@ aiRouter.post("/chat", async (req, res) => {
     // instead (eodgooch/OpenTerminal#30). This is also what makes currentMessages safe to write to the
     // Audit Log unchanged in shape at the bottom of this handler -- see the
     // toAuditMessages call there.
-    let currentMessages: ChatMessage[] = capLiveImages(toAuditMessages(messages));
+    let currentMessages: ChatMessage[] = capLiveImages(userId, toAuditMessages(userId, messages));
     const toolTrace: ToolTraceEntry[] = [];
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
@@ -212,12 +219,13 @@ aiRouter.post("/chat", async (req, res) => {
     for (let round = 0; round < MAX_TOOL_ROUNDS && response.toolCalls && response.toolCalls.length > 0; round++) {
       const calls = response.toolCalls;
       const results = await Promise.all(
-        calls.map(async (call) => ({ name: call.name, arguments: call.arguments, result: await executeToolCall(aiToolRegistry, call) }))
+        calls.map(async (call) => ({ name: call.name, arguments: call.arguments, result: await executeToolCall(aiToolRegistry, call, { userId }) }))
       );
       toolTrace.push(...calls.map((c) => ({ name: c.name, arguments: c.arguments })));
 
       for (const r of results) {
         writeAuditLog({
+          userId,
           eventType: "tool_call",
           summary: `${r.name}(${JSON.stringify(r.arguments)})`,
           detail: { name: r.name, arguments: r.arguments, result: r.result },
@@ -268,6 +276,7 @@ aiRouter.post("/chat", async (req, res) => {
       : rawText;
 
     writeAuditLog({
+      userId,
       eventType: "chat",
       summary: `${truncate(textOf(messages.at(-1)?.content ?? ""))} -> ${truncate(rawText)}`,
       // Raw image bytes never land in the Audit Log (eodgooch/OpenTerminal#29's contract, upheld a different
@@ -275,7 +284,7 @@ aiRouter.post("/chat", async (req, res) => {
       // right back to the same id it came from (content-addressed, so this is a no-op)
       // and swaps it for an `image-ref` before this detail blob is serialized.
       detail: {
-        messages: toAuditMessages(currentMessages),
+        messages: toAuditMessages(userId, currentMessages),
         response: rawText,
         ...(unusableFinalAnswer ? { userFacingFallback: userFacingText } : {}),
       },
@@ -298,6 +307,7 @@ aiRouter.post("/chat", async (req, res) => {
     if (currentProvider.isAuthError(err)) {
       const detail = currentProvider.missingCredentialHint();
       writeAuditLog({
+        userId,
         eventType: "error",
         summary: `chat unavailable: ${detail}`,
         detail: { error: detail, stage: "chat" },
@@ -306,7 +316,7 @@ aiRouter.post("/chat", async (req, res) => {
       return res.status(503).json({ error: `AI assistant unavailable: ${detail}` });
     }
     const msg = err instanceof Error ? err.message : String(err);
-    writeAuditLog({ eventType: "error", summary: `chat failed: ${truncate(msg)}`, detail: { error: msg, stage: "chat" }, model: currentProvider.name });
+    writeAuditLog({ userId, eventType: "error", summary: `chat failed: ${truncate(msg)}`, detail: { error: msg, stage: "chat" }, model: currentProvider.name });
     res.status(502).json({ error: msg });
   }
 });

@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { openSettingsStore, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { saveProviderSignIn } from "../llm/providerSignIn.js";
 import { aiRouter } from "./ai.js";
+import { actAs } from "../auth.js";
 
 function fakeRes(): Response {
   return {
@@ -15,7 +16,12 @@ function fakeRes(): Response {
 function getHandler(path: string) {
   const layer = (aiRouter as any).stack.find((l: any) => l.route?.path === path);
   if (!layer) throw new Error(`no route registered for ${path}`);
-  return layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  const handle = layer.route.stack[0].handle as (req: Request, res: Response, next: () => void) => unknown;
+  // As the first Admin, as a call behind requireApiKey with API_KEY alone would be.
+  return (req: Request, res: Response, next: () => void) => {
+    actAs()(req, res, () => {});
+    return handle(req, res, next);
+  };
 }
 
 function fakeFetch(status: number, body: unknown) {

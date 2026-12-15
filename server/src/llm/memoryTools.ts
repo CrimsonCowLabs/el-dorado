@@ -6,6 +6,7 @@
 import { db } from "../db.js";
 import { writeAuditLog, truncateSummary } from "../audit.js";
 import type { ToolDef } from "./types.js";
+import type { AiToolContext } from "./toolRegistry.js";
 
 export const MEMORY_CATEGORIES = ["preference", "watchlist", "research-note"] as const;
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
@@ -18,18 +19,29 @@ export type MemoryEntry = {
   created_at: string;
 };
 
+/** A Memory Entry's columns as the model and the web app see it: its User is implied by who asks. */
+export const MEMORY_ENTRY_COLUMNS = "id, content, symbol, category, created_at";
+
 /**
- * The single INSERT entry point for every Memory Entry write. Routed through
+ * The single INSERT entry point for every Memory Entry write, as the User's (ADR-0021, #62). Routed through
  * here (rather than inlined in the tool handler below) so a later audit-log
  * hook (eodgooch/OpenTerminal#23, which needs to record every Memory Entry write) is a one-line
  * change to this function instead of a hunt across the file.
  */
-export function createMemoryEntry(content: string, symbol: string | null, category: MemoryCategory | null): MemoryEntry {
+export function createMemoryEntry(
+  userId: number,
+  content: string,
+  symbol: string | null,
+  category: MemoryCategory | null
+): MemoryEntry {
   const info = db
-    .prepare("INSERT INTO memory_entries (content, symbol, category) VALUES (?, ?, ?)")
-    .run(content, symbol, category);
-  const entry = db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(info.lastInsertRowid) as MemoryEntry;
+    .prepare("INSERT INTO memory_entries (user_id, content, symbol, category) VALUES (?, ?, ?, ?)")
+    .run(userId, content, symbol, category);
+  const entry = db
+    .prepare(`SELECT ${MEMORY_ENTRY_COLUMNS} FROM memory_entries WHERE id = ?`)
+    .get(info.lastInsertRowid) as MemoryEntry;
   writeAuditLog({
+    userId,
     eventType: "memory_write",
     summary: truncateSummary(content),
     detail: { content, symbol, category },
@@ -61,7 +73,7 @@ export const MEMORY_WRITE_TOOL: ToolDef = {
 export type WriteMemoryResult = { ok: true; id: number } | { ok: false; error: string };
 
 /** Executes the write_memory tool call: validate, normalize, and insert via createMemoryEntry. */
-export async function runWriteMemoryTool(args: Record<string, unknown>): Promise<WriteMemoryResult> {
+export async function runWriteMemoryTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<WriteMemoryResult> {
   const content = typeof args.content === "string" ? args.content.trim() : "";
   if (!content) return { ok: false, error: "content is required" };
 
@@ -76,7 +88,7 @@ export async function runWriteMemoryTool(args: Record<string, unknown>): Promise
       ? (args.category as MemoryCategory)
       : null;
 
-  const entry = createMemoryEntry(content, symbol, category);
+  const entry = createMemoryEntry(userId, content, symbol, category);
   return { ok: true, id: entry.id };
 }
 
@@ -107,14 +119,17 @@ export const MEMORY_SEARCH_TOOL: ToolDef = {
 
 export type SearchMemoryResult = { ok: true; entries: MemoryEntry[] };
 
-/** Executes the search_memory tool call: filter by symbol/category equality and a content LIKE, newest first, capped. */
-export async function runSearchMemoryTool(args: Record<string, unknown>): Promise<SearchMemoryResult> {
+/**
+ * Executes the search_memory tool call over the User's own Memory Entries: filter by symbol/category
+ * equality and a content LIKE, newest first, capped.
+ */
+export async function runSearchMemoryTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<SearchMemoryResult> {
   const symbol = typeof args.symbol === "string" && args.symbol.trim() ? args.symbol.trim().toUpperCase() : null;
   const category = typeof args.category === "string" && args.category.trim() ? args.category.trim() : null;
   const query = typeof args.query === "string" && args.query.trim() ? args.query.trim() : null;
 
-  const clauses: string[] = [];
-  const params: unknown[] = [];
+  const clauses: string[] = ["user_id = ?"];
+  const params: unknown[] = [userId];
   if (symbol) {
     clauses.push("symbol = ?");
     params.push(symbol);
@@ -127,10 +142,8 @@ export async function runSearchMemoryTool(args: Record<string, unknown>): Promis
     clauses.push("content LIKE ?");
     params.push(`%${query}%`);
   }
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-
   const entries = db
-    .prepare(`SELECT * FROM memory_entries ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .prepare(`SELECT ${MEMORY_ENTRY_COLUMNS} FROM memory_entries WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`)
     .all(...params, MAX_RESULTS) as MemoryEntry[];
   return { ok: true, entries };
 }
