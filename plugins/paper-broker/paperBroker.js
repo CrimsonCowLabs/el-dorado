@@ -24,6 +24,7 @@
 // Positions are valued at their average price. State lives for the life of the server process
 // and starts from the same seed every time.
 
+/** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").AccountType} AccountType */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").Broker} Broker */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFill} BrokerFill */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerLimits} BrokerLimits */
@@ -53,6 +54,7 @@ import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
  * @typedef {{
  *   id: string;
  *   name: string;
+ *   accountType: AccountType;
  *   cash: number;
  *   marginMultiple: number;
  *   positions: Holding[];
@@ -107,9 +109,9 @@ const seedFill = (id, fill) => ({
 });
 
 /**
- * The accounts every paper broker starts with: one login with a margin account and an IRA.
- * Their positions are the seed fills, applied in order.
- * @returns {Array<{ id: string; name: string; cash: number; marginMultiple: number; fills: BrokerFill[] }>}
+ * The accounts every paper broker starts with: one login with a margin account and an IRA, each
+ * reporting its Account Type (Plugin API 2.5.0, #54). Their positions are the seed fills, applied in order.
+ * @returns {Array<{ id: string; name: string; accountType: AccountType; cash: number; marginMultiple: number; fills: BrokerFill[] }>}
  */
 function seedAccounts() {
   const spread = { symbol: "SPY", instrumentType: /** @type {const} */ ("OPTION"), optionType: /** @type {const} */ ("PUT"), expiration: "2027-01-15", quantity: 2, orderId: "SEED-3", executedAt: "2026-04-01T14:30:00.000Z" };
@@ -117,6 +119,7 @@ function seedAccounts() {
     {
       id: "PAPER-MARGIN",
       name: "Paper margin",
+      accountType: /** @type {const} */ ("taxable"),
       cash: 25_000,
       marginMultiple: 2,
       fills: [
@@ -129,6 +132,7 @@ function seedAccounts() {
     {
       id: "PAPER-IRA",
       name: "Paper IRA",
+      accountType: /** @type {const} */ ("traditional_ira"),
       cash: 10_000,
       marginMultiple: 1,
       fills: [
@@ -252,7 +256,7 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
     /** @type {Holding[]} */
     const positions = [];
     for (const fill of seed.fills) applyToPositions(positions, fill);
-    accounts.set(seed.id, { id: seed.id, name: seed.name, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
+    accounts.set(seed.id, { id: seed.id, name: seed.name, accountType: seed.accountType, cash: seed.cash, marginMultiple: seed.marginMultiple, positions, fills: seed.fills, orders: [], listeners: new Set() });
   }
   let nextId = 1;
 
@@ -420,7 +424,7 @@ export function createPaperBroker({ now = () => new Date() } = {}) {
     name: "Paper broker",
     limits: PAPER_BROKER_LIMITS,
     async accounts() {
-      return [...accounts.values()].map((a) => ({ id: a.id, name: a.name, environment: /** @type {const} */ ("sandbox") }));
+      return [...accounts.values()].map((a) => ({ id: a.id, name: a.name, environment: /** @type {const} */ ("sandbox"), accountType: a.accountType }));
     },
     async balances(accountId) {
       const a = account(accountId);

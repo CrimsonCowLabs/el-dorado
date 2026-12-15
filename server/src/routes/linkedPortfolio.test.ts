@@ -33,6 +33,8 @@ const fakeBroker: Broker = {
   accounts: async () => [
     { id: "M-1", name: "Margin" },
     { id: "IRA-1", name: "Roth IRA", environment: "sandbox" },
+    // A Broker that knows an account's type says so (Plugin API 2.5.0, #54), whatever its label.
+    { id: "H-1", name: "Health savings IRA", accountType: "hsa" },
   ],
   balances: async () => {
     if (failing) throw new Error("broker down");
@@ -125,13 +127,14 @@ describe("the Broker list", () => {
     ]);
   });
 
-  it("lists a Broker's accounts, saying which Linked Portfolio each is linked to", async () => {
+  it("lists a Broker's accounts, saying which Linked Portfolio each is linked to, and each one's Account Type (#54)", async () => {
     const id = await link("IRA-1");
     const res = await call("GET", "/api/brokers/fake/accounts");
     expect(res.status).toBe(200);
     expect(res.body).toEqual([
-      { id: "M-1", name: "Margin", environment: "sandbox", linkedPortfolioId: null },
-      { id: "IRA-1", name: "Roth IRA", environment: "sandbox", linkedPortfolioId: id },
+      { id: "M-1", name: "Margin", environment: "sandbox", accountType: "taxable", accountTypeSource: "guess", linkedPortfolioId: null },
+      { id: "IRA-1", name: "Roth IRA", environment: "sandbox", accountType: "roth_ira", accountTypeSource: "guess", linkedPortfolioId: id },
+      { id: "H-1", name: "Health savings IRA", environment: "sandbox", accountType: "hsa", accountTypeSource: "broker", linkedPortfolioId: null },
     ]);
   });
 
@@ -187,6 +190,72 @@ describe("linking an account", () => {
 
   it("refuses a body without a brokerId and accountId", async () => {
     expect((await call("POST", "/api/portfolios/linked", { brokerId: "fake" })).status).toBe(400);
+  });
+});
+
+describe("Account Types (ADR-0019, #54)", () => {
+  const typeOf = async (id: number) => (await call("GET", "/api/portfolios")).body.find((p: { id: number }) => p.id === id).accountType;
+
+  it("lists every Portfolio with its Account Type, taxable unless chosen", async () => {
+    const list = await call("GET", "/api/portfolios");
+    expect(list.body.find((p: { name: string }) => p.name === "Main")).toMatchObject({ accountType: "taxable", link: null });
+  });
+
+  it("makes a new Portfolio of the type chosen, or taxable", async () => {
+    const roth = await call("POST", "/api/portfolios", { name: "My Roth", accountType: "roth_ira" });
+    expect(roth.status).toBe(201);
+    expect(roth.body).toMatchObject({ name: "My Roth", accountType: "roth_ira" });
+    expect(await typeOf(roth.body.id)).toBe("roth_ira");
+    const plain = await call("POST", "/api/portfolios", { name: "Plain" });
+    expect(plain.body.accountType).toBe("taxable");
+    expect(await typeOf(plain.body.id)).toBe("taxable");
+  });
+
+  it("refuses a new Portfolio of a type that isn't one", async () => {
+    expect((await call("POST", "/api/portfolios", { name: "Bad", accountType: "ira" })).status).toBe(400);
+  });
+
+  it("changes a Portfolio's type", async () => {
+    const { body } = await call("POST", "/api/portfolios", { name: "Kids" });
+    const res = await call("PATCH", `/api/portfolios/${body.id}`, { accountType: "529" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: body.id, name: "Kids", accountType: "529", link: null });
+    expect(await typeOf(body.id)).toBe("529");
+  });
+
+  it("changes a Linked Portfolio's type too, even while its Broker's Plugin is off", async () => {
+    const id = await link("M-1");
+    brokerOn = false;
+    const res = await call("PATCH", `/api/portfolios/${id}`, { accountType: "traditional_ira" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ accountType: "traditional_ira", link: { brokerId: "fake", accountId: "M-1" } });
+    expect(await typeOf(id)).toBe("traditional_ira");
+  });
+
+  it("refuses a change to a type that isn't one, a body with anything else, and a Portfolio that isn't there", async () => {
+    const { body } = await call("POST", "/api/portfolios", { name: "Kept" });
+    expect((await call("PATCH", `/api/portfolios/${body.id}`, { accountType: "roth" })).status).toBe(400);
+    expect((await call("PATCH", `/api/portfolios/${body.id}`, {})).status).toBe(400);
+    expect((await call("PATCH", `/api/portfolios/${body.id}`, { accountType: "hsa", name: "Renamed" })).status).toBe(400);
+    expect(await typeOf(body.id)).toBe("taxable");
+    expect((await call("PATCH", "/api/portfolios/999999", { accountType: "hsa" })).status).toBe(404);
+  });
+
+  it("links an account as the type the user confirmed", async () => {
+    const res = await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "IRA-1", accountType: "traditional_ira" });
+    expect(res.status).toBe(201);
+    expect(res.body.accountType).toBe("traditional_ira");
+    expect(await typeOf(res.body.id)).toBe("traditional_ira");
+  });
+
+  it("links an account as its Broker's type, else as the guess from its label, when none is sent", async () => {
+    expect(await typeOf(await link("H-1"))).toBe("hsa");
+    expect(await typeOf(await link("IRA-1"))).toBe("roth_ira");
+    expect(await typeOf(await link("M-1"))).toBe("taxable");
+  });
+
+  it("refuses a link of a type that isn't one", async () => {
+    expect((await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "M-1", accountType: "brokerage" })).status).toBe(400);
   });
 });
 

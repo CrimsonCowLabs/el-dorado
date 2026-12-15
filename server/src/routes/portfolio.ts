@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.js";
+import { accountTypeSchema, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../accountTypes.js";
 import { txSchema } from "../schemas/transaction.js";
 import { creditSpreadRequestSchema, validateCreditSpreadLegs } from "../schemas/creditSpread.js";
 import { heldPairKey } from "../creditSpreadScanner.js";
@@ -31,10 +32,18 @@ const linkOf = (portfolioId: number, links = allPortfolioLinks()) => {
   const link = links.get(portfolioId);
   return link ? viewLink(brokerRegistry, link) : null;
 };
+// A Portfolio as the API lists it: with its Account Type (ADR-0019, #54) and its link.
+type PortfolioRow = { id: number; name: string; created_at: string; account_type: AccountType };
+const PORTFOLIO_ROW_SQL = "SELECT id, name, created_at, account_type FROM portfolios";
+const viewPortfolio = ({ account_type, ...p }: PortfolioRow, links = allPortfolioLinks()) => ({
+  ...p,
+  accountType: account_type,
+  link: linkOf(p.id, links),
+});
 portfolioRouter.get("/", (_req, res) => {
   const links = allPortfolioLinks();
-  const rows = db.prepare("SELECT * FROM portfolios ORDER BY id").all() as Array<{ id: number }>;
-  res.json(rows.map((p) => ({ ...p, link: linkOf(p.id, links) })));
+  const rows = db.prepare(`${PORTFOLIO_ROW_SQL} ORDER BY id`).all() as PortfolioRow[];
+  res.json(rows.map((row) => viewPortfolio(row, links)));
 });
 
 /**
@@ -43,9 +52,15 @@ portfolioRouter.get("/", (_req, res) => {
  * from the Broker, and imports the last 365 days of its fills as Transactions (eodgooch/OpenTerminal#197). A failed
  * import still links: the server's fill importer tries again on its next round.
  */
+// The picker sends the Account Type the user confirmed (#54); left out, the account's own is taken.
 portfolioRouter.post("/linked", async (req, res) => {
   const parsed = z
-    .object({ brokerId: z.string().min(1), accountId: z.string().min(1), name: z.string().min(1).max(64).optional() })
+    .object({
+      brokerId: z.string().min(1),
+      accountId: z.string().min(1),
+      name: z.string().min(1).max(64).optional(),
+      accountType: accountTypeSchema.optional(),
+    })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const result = await linkAccount(brokerRegistry, parsed.data);
@@ -76,15 +91,32 @@ portfolioRouter.delete("/:id/link", (req, res) => {
   res.status(204).end();
 });
 
+/** POST / makes a manual Portfolio, of the Account Type given (ADR-0019, #54) or else `taxable`. */
 portfolioRouter.post("/", (req, res) => {
-  const parsed = z.object({ name: z.string().min(1).max(64) }).safeParse(req.body);
+  const parsed = z.object({ name: z.string().min(1).max(64), accountType: accountTypeSchema.optional() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+  const { name, accountType = DEFAULT_ACCOUNT_TYPE } = parsed.data;
   try {
-    const info = db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(parsed.data.name);
-    res.status(201).json({ id: info.lastInsertRowid, name: parsed.data.name });
+    const info = db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(name, accountType);
+    res.status(201).json({ id: info.lastInsertRowid, name, accountType });
   } catch {
     res.status(409).json({ error: "portfolio name already exists" });
   }
+});
+
+/**
+ * PATCH /:id changes a Portfolio's Account Type (ADR-0019, #54), a Linked Portfolio's included:
+ * the type is the user's to say, whatever its Broker reported. Answers the Portfolio as GET /
+ * lists it; 404 for a Portfolio that doesn't exist.
+ */
+portfolioRouter.patch("/:id", (req, res) => {
+  const parsed = z.object({ accountType: accountTypeSchema }).strict().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+  const id = Number(req.params.id);
+  if (db.prepare("UPDATE portfolios SET account_type = ? WHERE id = ?").run(parsed.data.accountType, id).changes === 0) {
+    return res.status(404).json({ error: "no such Portfolio" });
+  }
+  res.json(viewPortfolio(db.prepare(`${PORTFOLIO_ROW_SQL} WHERE id = ?`).get(id) as PortfolioRow));
 });
 
 portfolioRouter.delete("/:id", (req, res) => {

@@ -9,6 +9,7 @@
 import type { Response } from "express";
 import type { Broker, BrokerAccount, BrokerBalances, BrokerPosition, OrderEnvironment } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { accountTypeOf, type AccountType, type AccountTypeSource } from "./accountTypes.js";
 import { db } from "./db.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
 import type { SingleLegPosition } from "./routes/portfolio.js";
@@ -143,11 +144,18 @@ export function refuseIfLinked(res: Response, portfolioId: number | string): boo
   return true;
 }
 
-/** One of a Broker's accounts as the core uses it: a usable id and name, and its Order Environment. */
+/**
+ * One of a Broker's accounts as the core uses it: a usable id and name, its Order Environment,
+ * and the Account Type linking it gives its Linked Portfolio unless the user picks another
+ * (ADR-0019, #54): the Broker's own, or else a guess from its name.
+ */
 export interface LinkableAccount {
   id: string;
   name: string;
   environment: OrderEnvironment;
+  accountType: AccountType;
+  /** Whether `accountType` is the Broker's (`broker`) or guessed from `name` (`guess`), for the user to confirm. */
+  accountTypeSource: AccountTypeSource;
 }
 
 /** One Broker's accounts, each with the Linked Portfolio it is linked to, if any. */
@@ -167,14 +175,15 @@ function environmentOf(account: BrokerAccount): OrderEnvironment {
   return account.environment === "production" ? "production" : "sandbox";
 }
 
-/** A Broker's accounts as the account picker lists them: the usable ones, with their environment. */
+/** A Broker's accounts as the account picker lists them: the usable ones, with their environment and Account Type. */
 export function normalizeAccounts(raw: unknown): LinkableAccount[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((a) => {
     if (typeof a !== "object" || a === null) return [];
-    const { id, name } = a as Record<string, unknown>;
+    const { id, name, accountType } = a as Record<string, unknown>;
     if (typeof id !== "string" || id === "") return [];
-    return [{ id, name: typeof name === "string" && name !== "" ? name : id, environment: environmentOf(a as BrokerAccount) }];
+    const label = typeof name === "string" && name !== "" ? name : id;
+    return [{ id, name: label, environment: environmentOf(a as BrokerAccount), ...accountTypeOf({ name: label, accountType }) }];
   });
 }
 
@@ -288,18 +297,20 @@ export function linkedBalances(portfolioId: number | string): LinkedBalances | n
 }
 
 export type LinkAccountResult =
-  | { ok: true; portfolio: { id: number; name: string; link: PortfolioLink } }
+  | { ok: true; portfolio: { id: number; name: string; accountType: AccountType; link: PortfolioLink } }
   | { ok: false; status: 404 | 409 | 502; error: string };
 
 /**
  * Makes a new Linked Portfolio for one account at a registered, switched-on Broker, named
- * `name` or else after the Broker and account, and syncs its Positions and balances. An
- * account links to one Portfolio at most, so one login with several accounts gives one
- * Linked Portfolio per linked account.
+ * `name` or else after the Broker and account, and syncs its Positions and balances. Its
+ * Account Type is `accountType`, as the user confirmed it in the link picker, or else the
+ * account's own (the Broker's, or a guess from its name; ADR-0019, #54). An account links to
+ * one Portfolio at most, so one login with several accounts gives one Linked Portfolio per
+ * linked account.
  */
 export async function linkAccount(
   registry: BrokerRegistry,
-  { brokerId, accountId, name }: { brokerId: string; accountId: string; name?: string }
+  { brokerId, accountId, name, accountType }: { brokerId: string; accountId: string; name?: string; accountType?: AccountType }
 ): Promise<LinkAccountResult> {
   const broker = registry.get(brokerId);
   if (!broker) return { ok: false, status: 404, error: `no switched-on Broker "${brokerId}"` };
@@ -319,7 +330,10 @@ export async function linkAccount(
       .get(brokerId, account.id);
     if (taken) return { error: "that account is already linked to a Portfolio" };
     if (db.prepare("SELECT 1 FROM portfolios WHERE name = ?").get(portfolioName)) return { error: "portfolio name already exists" };
-    const id = Number(db.prepare("INSERT INTO portfolios (name) VALUES (?)").run(portfolioName).lastInsertRowid);
+    const id = Number(
+      db.prepare("INSERT INTO portfolios (name, account_type) VALUES (?, ?)").run(portfolioName, accountType ?? account.accountType)
+        .lastInsertRowid
+    );
     db.prepare(
       "INSERT INTO portfolio_links (portfolio_id, broker_id, account_id, account_name, environment) VALUES (?, ?, ?, ?, ?)"
     ).run(id, brokerId, account.id, account.name, account.environment);
@@ -329,5 +343,8 @@ export async function linkAccount(
   if ("error" in created) return { ok: false, status: 409, error: created.error as string };
 
   await syncLinkedPortfolio(registry, created.id);
-  return { ok: true, portfolio: { id: created.id, name: portfolioName, link: getPortfolioLink(created.id) as PortfolioLink } };
+  return {
+    ok: true,
+    portfolio: { id: created.id, name: portfolioName, accountType: accountType ?? account.accountType, link: getPortfolioLink(created.id) as PortfolioLink },
+  };
 }

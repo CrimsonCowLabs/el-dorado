@@ -15,6 +15,10 @@ export async function apiPut<T>(path: string, body: unknown): Promise<T> {
   return sendJson<T>("PUT", path, body);
 }
 
+export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
+  return sendJson<T>("PATCH", path, body);
+}
+
 /** A failed API call, with the HTTP status the server answered and the rest of its JSON answer. */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly data: Record<string, unknown> = {}) {
@@ -27,7 +31,7 @@ export async function apiDeleteJson<T>(path: string): Promise<T> {
   return sendJson<T>("DELETE", path);
 }
 
-async function sendJson<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function sendJson<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   const res = await fetch(
     path,
     body === undefined

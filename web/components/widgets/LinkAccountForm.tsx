@@ -3,6 +3,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
+import type { AccountType } from "../../lib/accountTypes";
+import AccountTypeSelect from "../AccountTypeSelect";
 import {
   linkableBrokers,
   type BrokerAccountOption,
@@ -13,11 +15,15 @@ import {
 /**
  * Picks an account at a registered Broker and links it as a new Linked Portfolio (ADR-0011,
  * eodgooch/OpenTerminal#196). Only Brokers whose Plugin is switched on are offered, and an account that is already
- * linked can't be picked again. `onLinked` gets the new Linked Portfolio.
+ * linked can't be picked again. The Linked Portfolio's Account Type (ADR-0019, #54) starts as the
+ * one the Broker reports for the account, else a guess from its label, for the user to confirm
+ * or change. `onLinked` gets the new Linked Portfolio.
  */
 export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Portfolio) => void }) {
   const [brokerId, setBrokerId] = useState("");
   const [accountId, setAccountId] = useState("");
+  // The type the user picked for the account picked, or null to take the account's own.
+  const [chosenType, setChosenType] = useState<AccountType | null>(null);
 
   const { data: brokers = [] } = useQuery({
     queryKey: ["brokers"],
@@ -34,11 +40,14 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
   const accounts = accountsQuery.data ?? [];
   const unlinked = accounts.filter((a) => a.linkedPortfolioId === null);
   const account = accountId && unlinked.some((a) => a.id === accountId) ? accountId : unlinked[0]?.id ?? "";
+  const picked = unlinked.find((a) => a.id === account);
+  const accountType = chosenType ?? picked?.accountType ?? "taxable";
 
   const link = useMutation({
-    mutationFn: () => apiPost<Portfolio>("/api/portfolios/linked", { brokerId: broker, accountId: account }),
+    mutationFn: () => apiPost<Portfolio>("/api/portfolios/linked", { brokerId: broker, accountId: account, accountType }),
     onSuccess: (portfolio) => {
       setAccountId("");
+      setChosenType(null);
       onLinked(portfolio);
     },
   });
@@ -66,6 +75,7 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
         onChange={(e) => {
           setBrokerId(e.target.value);
           setAccountId("");
+          setChosenType(null);
         }}
       >
         {offered.map((b) => (
@@ -73,13 +83,25 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
         ))}
       </select>
       <span className="dim">Account</span>
-      <select value={account} onChange={(e) => setAccountId(e.target.value)} disabled={unlinked.length === 0}>
+      <select
+        value={account}
+        onChange={(e) => {
+          setAccountId(e.target.value);
+          setChosenType(null);
+        }}
+        disabled={unlinked.length === 0}
+      >
         {accounts.map((a) => (
           <option key={a.id} value={a.id} disabled={a.linkedPortfolioId !== null}>
             {a.name} ({a.environment}){a.linkedPortfolioId !== null ? " · linked" : ""}
           </option>
         ))}
       </select>
+      <span className="dim">Type</span>
+      <AccountTypeSelect value={accountType} onChange={setChosenType} disabled={!picked} />
+      {picked && chosenType === null && picked.accountTypeSource === "guess" && (
+        <span className="dim" data-testid="account-type-guess">guessed from the account&apos;s name: confirm or change it</span>
+      )}
       <button className="term-btn" type="submit" disabled={!account || link.isPending}>
         LINK
       </button>

@@ -80,10 +80,10 @@ describe("the paper broker", () => {
     });
   });
 
-  it("has two seeded sandbox accounts behind one login", async () => {
+  it("has two seeded sandbox accounts behind one login, each with its Account Type (#54)", async () => {
     expect(await broker().accounts()).toEqual([
-      { id: "PAPER-MARGIN", name: "Paper margin", environment: "sandbox" },
-      { id: "PAPER-IRA", name: "Paper IRA", environment: "sandbox" },
+      { id: "PAPER-MARGIN", name: "Paper margin", environment: "sandbox", accountType: "taxable" },
+      { id: "PAPER-IRA", name: "Paper IRA", environment: "sandbox", accountType: "traditional_ira" },
     ]);
   });
 

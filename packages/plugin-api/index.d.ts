@@ -67,6 +67,12 @@
 // once every step that can tick has. The loader fails a plugin whose steps it can't check. A
 // plugin feature-detects the method (`api.registerSetupSteps?.(...)`), so it still loads on 2.3.
 //
+// Plugin API 2.5.0 adds the optional `accountType` to a Broker's account (ADR-0019, #54): what
+// kind of real-world account it is, one of `ACCOUNT_TYPES`. A Broker that knows says; linking
+// the account then takes it as the Linked Portfolio's Account Type, where otherwise the link
+// picker guesses one from the account's label. An optional field, so a Broker built for an
+// earlier 2.x loads and links unchanged.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -77,7 +83,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.4.0";
+export declare const PLUGIN_API_VERSION: "2.5.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -99,6 +105,8 @@ export declare const BROKER_INSTRUMENT_TYPES: readonly BrokerInstrumentType[];
 export declare const BROKER_ORDER_TYPES: readonly BrokerOrderType[];
 /** The time-in-force values a Broker may declare (Plugin API 1.2.0). */
 export declare const BROKER_TIME_IN_FORCE: readonly BrokerTimeInForce[];
+/** Every Account Type (Plugin API 2.5.0, ADR-0019), in the order the app lists them. */
+export declare const ACCOUNT_TYPES: readonly AccountType[];
 
 // ---------------------------------------------------------------------------------------
 // Server entry
@@ -492,6 +500,13 @@ export interface BrokerLimits {
   sessions?: readonly (readonly BrokerSession[])[];
 }
 
+/**
+ * What kind of real-world account a Portfolio is (its Account Type, Plugin API 2.5.0, ADR-0019):
+ * a taxable brokerage, a Traditional IRA, a Roth IRA, a 401(k), a Roth 401(k), an HSA, a 529
+ * plan, or other.
+ */
+export type AccountType = "taxable" | "traditional_ira" | "roth_ira" | "401k" | "roth_401k" | "hsa" | "529" | "other";
+
 /** One account at a Broker (Plugin API 1.2.0). Linking one makes a Linked Portfolio. */
 export interface BrokerAccount {
   /**
@@ -506,6 +521,14 @@ export interface BrokerAccount {
   name: string;
   /** The Order Environment the account is in. Left out, it is taken as `sandbox`. */
   environment?: OrderEnvironment;
+  /**
+   * Optional (Plugin API 2.5.0, ADR-0019): the account's Account Type, one of `ACCOUNT_TYPES`,
+   * for a Broker that knows it. Linking the account makes it the Linked Portfolio's type, which
+   * the user can still change. Left out, or not one of `ACCOUNT_TYPES`, the link picker guesses
+   * one from `name` ("Roth IRA" is `roth_ira`, "IRA" `traditional_ira`, else `taxable`, ...) for
+   * the user to confirm.
+   */
+  accountType?: AccountType;
 }
 
 /** An account's balances as its Broker reports them (Plugin API 1.2.0). The Broker's numbers are the truth. */

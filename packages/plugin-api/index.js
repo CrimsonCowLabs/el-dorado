@@ -11,7 +11,7 @@
  * package.json manifest a plugin declares (as 2.0.0 did, #12); the core refuses plugins
  * that declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "2.4.0";
+export const PLUGIN_API_VERSION = "2.5.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);
@@ -62,3 +62,12 @@ export const BROKER_ORDER_TYPES = Object.freeze(/** @type {const} */ (["market",
  * @type {readonly import("./index.js").BrokerTimeInForce[]}
  */
 export const BROKER_TIME_IN_FORCE = Object.freeze(/** @type {const} */ (["day", "gtc"]));
+
+/**
+ * Every Account Type (Plugin API 2.5.0, ADR-0019), in the order the app lists them: what a
+ * Portfolio is, and what a Broker's account may say it is (`BrokerAccount.accountType`).
+ * @type {readonly import("./index.js").AccountType[]}
+ */
+export const ACCOUNT_TYPES = Object.freeze(
+  /** @type {const} */ (["taxable", "traditional_ira", "roth_ira", "401k", "roth_401k", "hsa", "529", "other"])
+);

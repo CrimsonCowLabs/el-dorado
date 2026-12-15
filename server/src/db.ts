@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { SETTINGS_TABLE_SQL } from "./config.js";
 import { envString } from "./env.js";
 
@@ -113,6 +114,16 @@ BEGIN
 END;
 `;
 
+// A Portfolio's columns added after it was first made, each added to an older DB by the
+// migration further down: its Account Type (ADR-0019, #54), `taxable` unless chosen, so every
+// Portfolio from before it is `taxable`.
+const PORTFOLIO_COLUMNS = [
+  {
+    name: "account_type",
+    ddl: `account_type TEXT NOT NULL DEFAULT '${DEFAULT_ACCOUNT_TYPE}' CHECK (account_type IN (${ACCOUNT_TYPES.map((t) => `'${t}'`).join(",")}))`,
+  },
+];
+
 // Created before the transactions table/migration below because
 // pending_action_id (added to transactions by the migration loop further
 // down) references this table by FK.
@@ -120,7 +131,8 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS portfolios (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${PORTFOLIO_COLUMNS.map((c) => c.ddl).join(",\n  ")}
 );
 CREATE TABLE IF NOT EXISTS pending_actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -342,6 +354,12 @@ const existingLinkColumns = new Set(
 );
 for (const col of PORTFOLIO_LINK_FILL_COLUMNS) {
   if (!existingLinkColumns.has(col.name)) db.exec(`ALTER TABLE portfolio_links ADD COLUMN ${col.ddl}`);
+}
+
+// A portfolios table from before #54 gains account_type, `taxable` for every existing row.
+const portfolioColumns = new Set((db.prepare("PRAGMA table_info(portfolios)").all() as Array<{ name: string }>).map((c) => c.name));
+for (const col of PORTFOLIO_COLUMNS) {
+  if (!portfolioColumns.has(col.name)) db.exec(`ALTER TABLE portfolios ADD COLUMN ${col.ddl}`);
 }
 
 // An orders table from eodgooch/OpenTerminal#199 gains replaces (eodgooch/OpenTerminal#200).

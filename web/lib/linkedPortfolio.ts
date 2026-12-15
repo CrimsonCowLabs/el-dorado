@@ -1,6 +1,8 @@
 // Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196) as the web app sees them: the shapes of GET /api/portfolios,
 // GET /api/brokers and GET /api/brokers/:id/accounts, and how a link is described.
 
+import type { AccountType } from "./accountTypes";
+
 export type OrderEnvironment = "sandbox" | "production";
 
 /** A Linked Portfolio's link to one account at one Broker. */
@@ -22,8 +24,8 @@ export type PortfolioLink = {
   brokerAvailable: boolean;
 };
 
-/** A Portfolio, with its `link` when it is a Linked Portfolio. */
-export type Portfolio = { id: number; name: string; link: PortfolioLink | null };
+/** A Portfolio, with its Account Type (ADR-0019, #54) and its `link` when it is a Linked Portfolio. */
+export type Portfolio = { id: number; name: string; accountType: AccountType; link: PortfolioLink | null };
 
 /** A Broker a Plugin registered. */
 export type BrokerSummary = { id: string; name: string; enabled: boolean };
@@ -33,6 +35,10 @@ export type BrokerAccountOption = {
   id: string;
   name: string;
   environment: OrderEnvironment;
+  /** The Account Type linking it gives its Linked Portfolio unless the user picks another (#54). */
+  accountType: AccountType;
+  /** Whether `accountType` is the Broker's own or guessed from the account's name, for the user to confirm. */
+  accountTypeSource: "broker" | "guess";
   /** The Linked Portfolio it is already linked to, if any. */
   linkedPortfolioId: number | null;
 };

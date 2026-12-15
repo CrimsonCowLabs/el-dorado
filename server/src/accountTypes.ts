@@ -1,0 +1,47 @@
+// Account Types (ADR-0019, #54): what kind of real-world account a Portfolio is. The list itself
+// is the Plugin API's (ACCOUNT_TYPES), since a Broker's account may name one; this module checks
+// a value against it and guesses one from an account's label when the Broker doesn't say.
+import { ACCOUNT_TYPES, type AccountType } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { z } from "zod";
+
+export { ACCOUNT_TYPES, type AccountType };
+
+/** The Account Type a Portfolio has unless one is chosen, and every Portfolio from before #54. */
+export const DEFAULT_ACCOUNT_TYPE: AccountType = "taxable";
+
+/** A request body's Account Type. */
+export const accountTypeSchema = z.enum(ACCOUNT_TYPES as readonly [AccountType, ...AccountType[]]);
+
+export function isAccountType(value: unknown): value is AccountType {
+  return (ACCOUNT_TYPES as readonly unknown[]).includes(value);
+}
+
+/**
+ * The Account Type a Broker account's label suggests (ADR-0019), for the link picker to offer
+ * when the Broker doesn't say: "Roth 401(k)" is `roth_401k`, "Roth IRA" `roth_ira`, "401k"
+ * `401k`, "IRA" `traditional_ira`, "HSA" `hsa`, "529" `529`, and anything else `taxable`. Only
+ * whole words count, so "Irate" isn't an IRA and an account number ending in 529 isn't a 529.
+ */
+export function guessAccountType(label: string): AccountType {
+  const roth = /\broth\b/i.test(label);
+  if (/\b401\s*\(?k\)?(?![a-z])/i.test(label)) return roth ? "roth_401k" : "401k";
+  if (/\bira\b/i.test(label)) return roth ? "roth_ira" : "traditional_ira";
+  if (/\bhsa\b/i.test(label)) return "hsa";
+  if (/\b529\b/.test(label)) return "529";
+  return DEFAULT_ACCOUNT_TYPE;
+}
+
+/** Where a Broker account's Account Type came from: the Broker itself, or a guess from its label. */
+export type AccountTypeSource = "broker" | "guess";
+
+/**
+ * A Broker account's Account Type: the one the Broker reports (Plugin API 2.5.0) when it is one
+ * of ACCOUNT_TYPES, else a guess from its label, and which of the two it is.
+ */
+export function accountTypeOf(account: { name: string; accountType?: unknown }): {
+  accountType: AccountType;
+  accountTypeSource: AccountTypeSource;
+} {
+  if (isAccountType(account.accountType)) return { accountType: account.accountType, accountTypeSource: "broker" };
+  return { accountType: guessAccountType(account.name), accountTypeSource: "guess" };
+}
