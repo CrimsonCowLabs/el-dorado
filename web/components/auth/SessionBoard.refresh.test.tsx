@@ -42,6 +42,22 @@ describe("SessionBoard", () => {
     expect(statusCells).toEqual([6, 6, 6, 6]);
   });
 
+  // Below about 800px the board is one row, the current session's: the row that takes over flips
+  // its name and hours in, so the change never shows as a hard cut.
+  it("flips the new current row's name and hours in when the session changes, and not on load", () => {
+    const { container } = render(<SessionBoard />);
+    const row = (session: string) =>
+      [...container.querySelectorAll<HTMLElement>("tbody tr")].find((tr) => tr.querySelector("th .sr-only")?.textContent === session);
+    const flips = (session: string, cell: string) => row(session)?.querySelectorAll(`${cell} .so-flap-cell[data-flip]`).length;
+    expect(flips("Core", "th")).toBe(0);
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(flips("Late", "th")).toBe(4);
+    expect(flips("Late", "td.so-board-hours")).toBe(11); // 16:00–20:00
+    expect(flips("Core", "th")).toBe(0);
+  });
+
   it("announces a session change once, as whole text, and says nothing on load", () => {
     const { container } = render(<SessionBoard />);
     const live = () => [...container.querySelectorAll('[role="status"]')].map((el) => el.textContent);

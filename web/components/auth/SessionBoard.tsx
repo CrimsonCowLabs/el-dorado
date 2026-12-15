@@ -17,13 +17,13 @@ const SESSION_NAMES: Record<BoardSession, string> = {
 
 const LAMP: Record<BoardStatus, string> = { OPEN: "lit", NEXT: "next", CLOSED: "off" };
 
-/** Cells every status sits on: CLOSED's length, so a status that changes moves no column (#75). */
-const STATUS_CELLS = 6;
+/** Cells every status sits on: the longest status's, so a status that changes moves no column (#75). */
+const STATUS_CELLS = Math.max(...Object.keys(LAMP).map((status) => status.length));
 
 /** What a screen reader hears when the board's open session changes. */
 function changeNotice(board: Board): string {
   const open = board.rows.find((row) => row.status === "OPEN");
-  return open ? `${SESSION_NAMES[open.session]} session now open` : "Every Market Session now closed";
+  return open ? `${SESSION_NAMES[open.session]} session now open` : "Market Session now closed";
 }
 
 /**
@@ -63,7 +63,8 @@ function dayLabel(date: string) {
 
 /**
  * The board as a table: one row per Market Session in time order, with its hours in ET and its
- * status, the open row's lamp lit. Below about 800px only the focus row shows (signedOut.css).
+ * status, the open row's lamp lit. Below about 800px only the focus row shows (signedOut.css); a
+ * row that becomes the focus flips its name and hours in, so that one row never cuts (#75).
  * Before the browser has read its clock (`board` null) the rows name the sessions and state nothing.
  * `notice` goes in the board's live region: a session change, said once as whole text.
  */
@@ -90,9 +91,11 @@ export function SessionBoardView({ board, notice = "" }: { board: Board | null; 
                     aria-current={row.status === "OPEN" ? "true" : undefined}
                   >
                     <th scope="row">
-                      <FlapText text={SESSION_NAMES[row.session]} />
+                      <FlapText text={SESSION_NAMES[row.session]} flipOn={row.focus} />
                     </th>
-                    <td className="so-board-hours">{row.hours ? <FlapText text={row.hours} /> : <span className="so-intro">None</span>}</td>
+                    <td className="so-board-hours">
+                      {row.hours ? <FlapText text={row.hours} flipOn={row.focus} /> : <span className="so-intro">None</span>}
+                    </td>
                     <td>
                       <span className="so-board-status">
                         <span className="so-lamp" data-lamp={LAMP[row.status]} aria-hidden="true" />
@@ -102,7 +105,8 @@ export function SessionBoardView({ board, notice = "" }: { board: Board | null; 
                   </tr>
                 ))
               : BOARD_SESSIONS.map((session) => (
-                  <tr key={session}>
+                  // Keyed apart from the rows above, so the first reading of the clock flips nothing.
+                  <tr key={`pending:${session}`}>
                     <th scope="row">
                       <FlapText text={SESSION_NAMES[session]} />
                     </th>

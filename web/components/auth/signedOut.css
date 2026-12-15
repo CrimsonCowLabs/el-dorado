@@ -387,11 +387,11 @@
  * The flip (#75): a cell FlapText marks with data-flip turns on its hinge into place, after its
  * --so-flip-delay, the cells one after another. Only transform and opacity move, so nothing
  * reflows. Before its turn a cell waits edge-on (fill-mode backwards). With reduced motion there
- * is no animation at all: the text simply swaps. The duration is FlapText's FLIP_MS.
+ * is no animation at all: the text simply swaps. FlapText sets both timings on the cell.
  */
 @media (prefers-reduced-motion: no-preference) {
   .so-flap-cell[data-flip] {
-    animation: so-flap-turn 300ms cubic-bezier(0.32, 0, 0.24, 1) var(--so-flip-delay, 0ms) backwards;
+    animation: so-flap-turn var(--so-flip-ms, 300ms) cubic-bezier(0.32, 0, 0.24, 1) var(--so-flip-delay, 0ms) backwards;
   }
 }
 @keyframes so-flap-turn {

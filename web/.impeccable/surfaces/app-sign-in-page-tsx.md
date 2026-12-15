@@ -25,6 +25,6 @@ related_targets: ["app/sign-up/page.tsx","app/setup/page.tsx","app/change-passwo
 
 **FIRST VIEWPORT:** Wide: a two-column grid on a dark steel ground; left, the EL DORADO wordmark in flap cells, one welcome line, then the session board table (session, ET hours, status, lamp); right, the sign-in panel in a steel frame with **Sign in with passkey** as the full-width primary button. Below about 800px: wordmark, then the board as one row (the current session), then the panel; the form is first in the markup throughout.
 
-**FORM:** Catalog world `signals-instruments-split-flap-concourse`, pinned by issue #73 (position 1, the brief's chosen direction); seed reference `seed:820a8448fd35b8aa`. Signature move: text changes by flipping character by character (#75); in this slice text renders without the flip.
+**FORM:** Catalog world `signals-instruments-split-flap-concourse`, pinned by issue #73 (position 1, the brief's chosen direction); seed reference `seed:820a8448fd35b8aa`. Signature move: text changes by flipping character by character (#75); the wordmark flips in on load and the session board flips on a session change, a single swap with reduced motion.
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
