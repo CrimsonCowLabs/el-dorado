@@ -6,7 +6,15 @@ import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
 import { accountBalances, money, parseCash, type PortfolioValue } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
-import { sameSelection, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import {
+  describeRebuild,
+  sameSelection,
+  selectedSeries,
+  type ChartSelection,
+  type RebuildResult,
+  type ValuationHistory,
+  type ValuationRange,
+} from "../../lib/valuationHistory";
 import AccountTypeSelect from "../AccountTypeSelect";
 import { Sparkline, ValuationChart } from "./ValuationChart";
 
@@ -24,7 +32,7 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { da
  * cash is its Broker's, with when it was synced. Below them, a form makes a new manual Portfolio.
  * Above it all, the valuation history (ADR-0020, #56) charts the balance, a group or a Portfolio
  * over the range chosen: the balance and each subtotal choose what it shows, and so does each
- * Portfolio's sparkline.
+ * Portfolio's sparkline. A manual Portfolio's history can be rebuilt from its Transactions (#57).
  */
 export default function AccountsList() {
   const qc = useQueryClient();
@@ -149,7 +157,10 @@ export default function AccountsList() {
                         {p.value?.cashAsOf ? ` · synced ${formatWhen(p.value.cashAsOf)}` : " · not synced yet"}
                       </span>
                     ) : (
-                      <CashBalanceEditor key={`${p.id}-${p.cashUpdatedAt}`} portfolio={p} onSaved={refresh} />
+                      <>
+                        <CashBalanceEditor key={`${p.id}-${p.cashUpdatedAt}`} portfolio={p} onSaved={refresh} />
+                        <RebuildHistory portfolio={p} onRebuilt={() => qc.invalidateQueries({ queryKey: ["valuation-history"] })} />
+                      </>
                     )}
                     {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
                     <CashProposals portfolio={p} onConfirmed={refresh} />
@@ -196,6 +207,32 @@ function CashBalanceEditor({ portfolio, onSaved }: { portfolio: Portfolio; onSav
       <span>{portfolio.cashUpdatedAt ? `set ${formatWhen(portfolio.cashUpdatedAt)}` : "never set"}</span>
       {save.error && <span className="down">{(save.error as Error).message}</span>}
     </form>
+  );
+}
+
+/**
+ * Rebuild history (ADR-0020, #57): backfills a manual Portfolio's every trading day from its first
+ * Transaction, replacing backfilled Daily Valuations and never a live one, then says what it did.
+ */
+function RebuildHistory({ portfolio, onRebuilt }: { portfolio: Portfolio; onRebuilt: () => void }) {
+  const rebuild = useMutation({
+    mutationFn: () => apiPost<RebuildResult>(`/api/portfolios/valuations/${portfolio.id}/rebuild`, {}),
+    onSuccess: onRebuilt,
+  });
+  return (
+    <span className="flex gap-1 items-center" data-testid="rebuild-history">
+      <button
+        className="term-btn"
+        disabled={rebuild.isPending}
+        aria-label={`Rebuild ${portfolio.name}'s history`}
+        title="Recompute this Portfolio's value on every trading day since its first Transaction. Rebuilt days are approximate (today's cash, no option prices) and never replace a Daily Valuation taken at the close."
+        onClick={() => rebuild.mutate()}
+      >
+        {rebuild.isPending ? "REBUILDING…" : "REBUILD HISTORY"}
+      </button>
+      {rebuild.data && <span>{describeRebuild(rebuild.data)}</span>}
+      {rebuild.error && <span className="down">{(rebuild.error as Error).message}</span>}
+    </span>
   );
 }
 

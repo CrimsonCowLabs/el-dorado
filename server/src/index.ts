@@ -35,7 +35,8 @@ import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
 import { startDailyValuations } from "./dailyValuationJob.js";
-import { liveDailyValuationDeps } from "./dailyValuationLive.js";
+import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.js";
+import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { valuationsRouter } from "./routes/valuations.js";
 import { ordersRouter } from "./routes/orders.js";
@@ -153,6 +154,8 @@ app.use(
   valuationsRouter({
     store: openDailyValuationStore(db),
     portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
+    // Rebuild history (#57) on the Accounts page.
+    rebuild: (id, today) => rebuildHistory(id, today, liveBackfillDeps()),
   })
 );
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
@@ -247,3 +250,6 @@ startFillImports(brokerRegistry);
 // Bars up to date for every held and watched symbol and stores a Daily Valuation of every
 // Portfolio, retrying one it couldn't value a few times that evening. See dailyValuationJob.ts.
 startDailyValuations(liveDailyValuationDeps(workspaceStore));
+// #57: the trading days the job missed while the server was down are backfilled for manual
+// Portfolios, in the background; Linked Portfolios keep a gap. See dailyValuationBackfill.ts.
+void fillMissedValuations(liveBackfillDeps());

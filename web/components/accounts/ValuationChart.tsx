@@ -23,7 +23,8 @@ const PAD = 6;
  * The Accounts page's value-over-time chart (ADR-0020, #56): one series (the balance, an Account
  * Type group or a Portfolio) from its Daily Valuations over the range chosen, with the change in
  * dollars and percent over it. Missing days are drawn straight across, and backfilled stretches
- * dashed, since they are approximate. Hovering reads out the nearest day.
+ * dashed, since they are approximate (#57), and say so in the readout and under the chart.
+ * Hovering reads out the nearest day.
  */
 export function ValuationChart({
   label,
@@ -53,6 +54,12 @@ export function ValuationChart({
         {shown && (
           <span data-testid="valuation-chart-readout">
             {money(shown.value)} <span className="dim">{day(shown.date)}</span>
+            {shown.backfilled && (
+              <span className="dim" title="Backfilled from Transactions and Price Bars: today's cash, and options without a stored price left out" data-testid="valuation-chart-approximate">
+                {" "}
+                · approximate
+              </span>
+            )}
           </span>
         )}
         {change && (
@@ -109,6 +116,7 @@ export function ValuationChart({
       {points.length > 0 && (
         <div className="flex dim">
           <span>{day(points[0].date)}</span>
+          {points.some((p) => p.backfilled) && <span className="ml-3">dashed: backfilled, approximate</span>}
           <span className="ml-auto">
             low {money(geometry.min)} · high {money(geometry.max)}
           </span>

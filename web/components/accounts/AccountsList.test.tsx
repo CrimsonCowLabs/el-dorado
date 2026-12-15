@@ -171,6 +171,34 @@ describe("AccountsList", () => {
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/api/portfolios/valuations?range=YTD"));
   });
 
+  it("says a backfilled day is approximate (#57)", async () => {
+    const backfilled = [point("2026-12-01", 3000, true), point("2026-12-02", 3100, true), point("2026-12-03", 3200), point("2026-12-04", 3300)];
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return values;
+      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: backfilled };
+      return [];
+    });
+    renderList();
+    await waitFor(() => expect(screen.getByTestId("valuation-chart").querySelectorAll("path")).toHaveLength(2));
+    const [dashed, solid] = screen.getByTestId("valuation-chart").querySelectorAll("path");
+    expect(dashed.getAttribute("stroke-dasharray")).toBe("4 3");
+    expect(solid.getAttribute("stroke-dasharray")).toBeNull();
+    // The latest day is live; the legend says what the dashes mean.
+    expect(screen.queryByTestId("valuation-chart-approximate")).toBeNull();
+    expect(screen.getByText("dashed: backfilled, approximate")).toBeTruthy();
+  });
+
+  it("rebuilds a manual Portfolio's history, not a Linked one's, and charts it again (#57)", async () => {
+    vi.mocked(apiPost).mockImplementation(async () => ({ stored: ["2026-12-01", "2026-12-02"], skipped: [] }));
+    renderList();
+    fireEvent.click(await screen.findByRole("button", { name: "Rebuild Main's history" }));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/valuations/1/rebuild", {}));
+    expect(await screen.findByText("Rebuilt 2 trading days.")).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p.startsWith("/api/portfolios/valuations")).length).toBeGreaterThan(1));
+    expect(screen.queryByRole("button", { name: "Rebuild Paper IRA's history" })).toBeNull();
+  });
+
   it("sets a manual Portfolio's Cash Balance, a negative one included, and asks for the values again", async () => {
     renderList();
     const input = await screen.findByLabelText("My Roth's Cash Balance");

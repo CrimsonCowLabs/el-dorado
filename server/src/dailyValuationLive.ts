@@ -2,16 +2,18 @@
 // terminal.db's Portfolios and Daily Valuations, the Brokers, the Workspace's watchlist, the shared
 // Price Bar store (through the price-history service, so there's no second copy of stock prices)
 // and option chains. Kept apart from the job so its tests never open a database or the market.
+// The same for backfilling (dailyValuationBackfill.ts, #57).
 import { portfolioCash } from "./cashBalance.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { db } from "./db.js";
+import type { BackfillDeps } from "./dailyValuationBackfill.js";
 import type { DailyValuationDeps } from "./dailyValuationJob.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { isLinkedPortfolio, syncLinkedPortfolio } from "./linkedPortfolios.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
-import { computePositions } from "./routes/portfolio.js";
+import { computePositions, portfolioTransactions } from "./routes/portfolio.js";
 import type { WorkspaceStore } from "./workspace.js";
 
 /** How many symbols' daily Price Bars are fetched at once. */
@@ -57,5 +59,44 @@ export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuatio
     watchlist: () => workspace.get().workspace?.watchlist ?? [],
     refreshDailyCloses,
     optionQuotes: fetchOptionQuotes,
+  };
+}
+
+const barDate = (time: number) => new Date(time * 1000).toISOString().slice(0, 10);
+
+/**
+ * Each symbol's daily closes from `from` on, by date, from the shared Price Bar store. A stored
+ * series reaches about a year and a half back from its first fetch; when it doesn't reach `from`,
+ * full history is backfilled into it first (as the MAX chart does). A symbol that fails is left
+ * out, so the days it's held are left without a row.
+ */
+export async function historicalDailyCloses(symbols: string[], from: string): Promise<Map<string, Map<string, number>>> {
+  const fromTime = dailyBarTime(from);
+  const found = await mapWithConcurrency(symbols, REFRESH_CONCURRENCY, async (symbol) => {
+    try {
+      let candles = await priceHistory.getDailyHistory(symbol, fromTime);
+      // A week's slack for a first bar after `from` that is only weekends and holidays away.
+      if (candles.length === 0 || candles[0].time > fromTime + 7 * 86_400) {
+        await priceHistory.getHistory(symbol, "MAX");
+        candles = await priceHistory.getDailyHistory(symbol, fromTime);
+      }
+      return [symbol, new Map(candles.map((c) => [barDate(c.time), c.close]))] as const;
+    } catch (err) {
+      console.warn(`[daily-valuation] daily Price Bars for ${symbol} from ${from} failed:`, err instanceof Error ? err.message : err);
+      return null;
+    }
+  });
+  return new Map(found.filter((f) => f !== null));
+}
+
+/** Backfilling's reads and writes against the running server. */
+export function liveBackfillDeps(): BackfillDeps {
+  return {
+    store: openDailyValuationStore(db),
+    portfolioIds: () => (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id),
+    isLinked: (id) => isLinkedPortfolio(id),
+    transactions: (id) => portfolioTransactions(id),
+    cashBalance: (id) => portfolioCash(id)?.cash ?? null,
+    dailyCloses: historicalDailyCloses,
   };
 }

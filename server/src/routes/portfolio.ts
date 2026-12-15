@@ -310,7 +310,8 @@ function multiplierFor(instrumentType: string): number {
   return instrumentType === "OPTION" ? OPTION_CONTRACT_MULTIPLIER : 1;
 }
 
-type TxRow = {
+/** One Transaction as positions are folded from it: a `transactions` row, in the order executed. */
+export type TxRow = {
   symbol: string;
   side: string;
   source: string;
@@ -321,6 +322,7 @@ type TxRow = {
   strike: number | null;
   expiration: string | null;
   spread_id: string | null;
+  executed_at: string;
 };
 
 type LegFold = { qty: number; avgPrice: number; realizedPnl: number };
@@ -516,10 +518,20 @@ export function computePositions(portfolioId: number | string): Position[] {
   // A Linked Portfolio's Positions are the ones its Broker last reported (ADR-0011, eodgooch/OpenTerminal#196).
   const fromBroker = linkedPositions(portfolioId);
   if (fromBroker) return fromBroker;
-  const txs = db
-    .prepare("SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY executed_at, id")
-    .all(portfolioId) as TxRow[];
+  return foldPositions(portfolioTransactions(portfolioId));
+}
 
+/** A Portfolio's Transactions, oldest first: the order foldPositions folds them in. */
+export function portfolioTransactions(portfolioId: number | string): TxRow[] {
+  return db.prepare("SELECT * FROM transactions WHERE portfolio_id = ? ORDER BY executed_at, id").all(portfolioId) as TxRow[];
+}
+
+/**
+ * The Positions `txs` (oldest first) add up to, as computePositions folds a manual Portfolio's
+ * Transactions. Kept free of I/O so a Daily Valuation can be backfilled (#57) from the
+ * Transactions up to a past day.
+ */
+export function foldPositions(txs: readonly TxRow[]): Position[] {
   // First pass: group by spread_id and classify each group's shape, so the
   // main loop below can decide per-transaction, in one pass, whether to fold
   // it as a spread Leg or through the ordinary composite-key path.

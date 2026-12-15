@@ -7,22 +7,35 @@
 // balance, each Account Type group (taxable, retirement, other) and each Portfolio. A day on which
 // a Portfolio was left without a Daily Valuation is missing from its series and from the sums it
 // counts in, so a chart draws straight across it. 400 for a range it doesn't know.
+//
+//   POST /api/portfolios/valuations/:id/rebuild
+//     -> { stored: [date], skipped: [{ date, problem }] }
+//
+// Rebuild history (#57): backfills a manual Portfolio's every trading day from its first
+// Transaction to yesterday, replacing backfilled Daily Valuations and never a live one (see
+// dailyValuationBackfill.ts). 404 for no such Portfolio, 409 for a Linked Portfolio or one already
+// rebuilding.
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { Router } from "express";
+import type { rebuildHistory } from "../dailyValuationBackfill.js";
 import type { DailyValuationStore } from "../dailyValuationStore.js";
 import { isValuationRange, valuationHistory, VALUATION_RANGES } from "../valuationHistory.js";
 
 export function valuationsRouter({
   store,
   portfolios,
+  rebuild,
   now = () => new Date(),
 }: {
   store: DailyValuationStore;
   /** Every Portfolio, with its Account Type. */
   portfolios: () => Array<{ id: number; accountType: string }>;
+  /** Rebuilds one Portfolio's history up to the day before `today`: rebuildHistory with its deps. */
+  rebuild?: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
   now?: () => Date;
 }): Router {
   const router = Router();
+  const rebuilding = new Set<number>();
   router.get("/", (req, res) => {
     const range = req.query.range ?? "1Y";
     if (!isValuationRange(range)) return res.status(400).json({ error: `range is one of ${VALUATION_RANGES.join(", ")}` });
@@ -30,6 +43,22 @@ export function valuationsRouter({
     // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
     const points = store.list({ portfolioIds: list.map((p) => p.id) });
     res.json(valuationHistory(points, list, range, etClock(now()).date));
+  });
+  router.post("/:id/rebuild", async (req, res) => {
+    const id = Number(req.params.id);
+    if (!rebuild || !Number.isInteger(id)) return res.status(404).json({ error: "no such Portfolio" });
+    if (rebuilding.has(id)) return res.status(409).json({ error: "this Portfolio's history is already being rebuilt" });
+    rebuilding.add(id);
+    try {
+      const result = await rebuild(id, etClock(now()).date);
+      if (result === "not found") return res.status(404).json({ error: "no such Portfolio" });
+      if (result === "linked") return res.status(409).json({ error: "a Linked Portfolio's history is its Broker's, so it can't be rebuilt" });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "rebuilding history failed" });
+    } finally {
+      rebuilding.delete(id);
+    }
   });
   return router;
 }

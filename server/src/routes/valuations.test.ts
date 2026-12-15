@@ -67,6 +67,15 @@ beforeAll(async () => {
   const { openDailyValuationStore } = await import("../dailyValuationStore.js");
   const { portfolioRouter } = await import("./portfolio.js");
   const { valuationsRouter } = await import("./valuations.js");
+  const { liveBackfillDeps } = await import("../dailyValuationLive.js");
+  const { rebuildHistory } = await import("../dailyValuationBackfill.js");
+  // Every day in December closes at today's close: Rebuild history's Price Bars, faked.
+  const december = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+  const backfillDeps = {
+    ...liveBackfillDeps(),
+    dailyCloses: async (symbols: string[]) =>
+      new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, new Map(december.map((d) => [d, closes.get(s) as number]))])),
+  };
   deps = {
     ...liveDailyValuationDeps(openWorkspaceStore(db)),
     refreshDailyCloses: async (symbols) => new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, closes.get(s) as number])),
@@ -80,6 +89,7 @@ beforeAll(async () => {
     valuationsRouter({
       store: openDailyValuationStore(db),
       portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
+      rebuild: (id, day) => rebuildHistory(id, day, backfillDeps),
       now: () => new Date(`${today}T22:00:00Z`),
     })
   );
@@ -202,6 +212,31 @@ describe("Daily Valuations", () => {
     brokerDown = false;
     await runDailyValuation("2026-12-14", deps);
     expect(deps.store.list().map((v) => [v.date, v.value, v.cash])).toEqual([["2026-12-14", 875, 75]]);
+  });
+
+  it("rebuilds a manual Portfolio's history from its first Transaction, keeping its live Daily Valuations", async () => {
+    const main = await manual("Main");
+    await buy(main, "AAPL", 3);
+    await call("PATCH", `/api/portfolios/${main}`, { cashBalance: 250 });
+    await runDailyValuation("2026-12-03", deps);
+    await call("PATCH", `/api/portfolios/${main}`, { cashBalance: 400 });
+
+    const res = await call("POST", `/api/portfolios/valuations/${main}/rebuild`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ stored: ["2026-12-01", "2026-12-02", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"], skipped: [] });
+    const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
+    expect(history.portfolios[0].points.slice(0, 4)).toEqual([
+      { date: "2026-12-01", value: 1000, backfilled: true },
+      { date: "2026-12-02", value: 1000, backfilled: true },
+      { date: "2026-12-03", value: 850, backfilled: false },
+      { date: "2026-12-04", value: 1000, backfilled: true },
+    ]);
+  });
+
+  it("refuses to rebuild a Linked Portfolio's history, or a Portfolio that doesn't exist", async () => {
+    const res = await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "M-1", name: "Broker" });
+    expect((await call("POST", `/api/portfolios/valuations/${res.body.id}/rebuild`)).status).toBe(409);
+    expect((await call("POST", "/api/portfolios/valuations/99999/rebuild")).status).toBe(404);
   });
 
   it("refuses a range it doesn't know", async () => {

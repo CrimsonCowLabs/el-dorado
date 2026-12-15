@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartGeometry, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+import { chartGeometry, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
 
 const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
 
@@ -66,5 +66,15 @@ describe("chartGeometry", () => {
     const g = chartGeometry([p("2026-12-01", 0), p("2026-12-02", 10), p("2026-12-05", 20)], 80, 20);
     expect(nearestPoint(g, 12)?.date).toBe("2026-12-02");
     expect(nearestPoint(g, 70)?.date).toBe("2026-12-05");
+  });
+});
+
+describe("describeRebuild", () => {
+  it("says how many days were rebuilt, and how many were left out and why", () => {
+    expect(describeRebuild({ stored: ["2026-12-01"], skipped: [] })).toBe("Rebuilt 1 trading day.");
+    expect(describeRebuild({ stored: ["2026-12-01", "2026-12-02"], skipped: [{ date: "2026-12-03", problem: "no close for MSFT" }] })).toBe(
+      "Rebuilt 2 trading days. 1 trading day left out (no close for MSFT)."
+    );
+    expect(describeRebuild({ stored: [], skipped: [] })).toMatch(/^Nothing to rebuild/);
   });
 });

@@ -2,6 +2,7 @@
 // total value and cash, with one row per Position held. Kept in terminal.db as user data and kept
 // forever; deleting a Portfolio deletes its Daily Valuations. Nothing rewrites a live one: a later
 // Transaction edit leaves it as it was, and only a backfilled one (#57) may be replaced.
+// dailyValuationBackfill.ts makes the backfilled ones.
 import type Database from "better-sqlite3";
 
 /**
@@ -115,6 +116,8 @@ export interface DailyValuationStore {
   ): number | null;
   /** The job's record of `date`, or null if it hasn't run for it. */
   run(date: string): ValuationRun | null;
+  /** Every trading day the job has a record of, oldest first. A day missing from them is one it missed (#57). */
+  runDates(): string[];
   /** Records an attempt at `date`, at `at` (ISO 8601). */
   recordAttempt(date: string, at: string): ValuationRun;
   /** Records that `date` is done: every Portfolio valued, or no retries left. */
@@ -252,6 +255,9 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
     run(date) {
       const row = selectRun.get(date) as RunRow | undefined;
       return row ? run(row) : null;
+    },
+    runDates() {
+      return (db.prepare("SELECT date FROM daily_valuation_runs ORDER BY date").all() as Array<{ date: string }>).map((r) => r.date);
     },
     recordAttempt(date, at) {
       db.prepare(

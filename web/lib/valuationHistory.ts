@@ -89,3 +89,14 @@ export function nearestPoint(geometry: ChartGeometry, x: number): ChartGeometry[
   for (const p of geometry.points) if (best === null || Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
   return best;
 }
+
+/** What POST /api/portfolios/valuations/:id/rebuild answers (Rebuild history, #57). */
+export type RebuildResult = { stored: string[]; skipped: Array<{ date: string; problem: string }> };
+
+/** One line saying what Rebuild history did: how many days it backfilled, and how many it couldn't, with the first reason. */
+export function describeRebuild({ stored, skipped }: RebuildResult): string {
+  const days = (n: number) => `${n} trading day${n === 1 ? "" : "s"}`;
+  if (stored.length === 0 && skipped.length === 0) return "Nothing to rebuild: no Transactions before today, or every day already has a live Daily Valuation.";
+  const done = `Rebuilt ${days(stored.length)}.`;
+  return skipped.length === 0 ? done : `${done} ${days(skipped.length)} left out (${skipped[0].problem}).`;
+}
