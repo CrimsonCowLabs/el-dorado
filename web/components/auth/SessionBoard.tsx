@@ -7,12 +7,12 @@ import FlapText from "./FlapText";
 /** How often the board reads the market calendar again while the page stays open. */
 const REFRESH_MS = 15_000;
 
-/** The board's names for the Market Sessions, as the design brief (#73) titles its rows. */
+/** The board's names for the Market Sessions: the calendar's own, as CONTEXT.md asks (not "pre-market"/"after-hours"). */
 const SESSION_NAMES: Record<BoardSession, string> = {
   overnight: "Overnight",
-  early: "Pre-market",
-  core: "Regular",
-  late: "After-hours",
+  early: "Early",
+  core: "Core",
+  late: "Late",
 };
 
 const LAMP: Record<BoardStatus, string> = { OPEN: "lit", NEXT: "next", CLOSED: "off" };
@@ -49,75 +49,56 @@ function dayLabel(date: string) {
  * Before the browser has read its clock (`board` null) the rows name the sessions and state nothing.
  */
 export function SessionBoardView({ board }: { board: Board | null }) {
-  if (!board) {
-    return (
-      <section className="so-board" aria-label="Market Sessions" aria-busy="true">
-        <div className="so-board-face">
-          <table>
-            <caption>Market Sessions · ET</caption>
-            <BoardHead />
-            <tbody>
-              {BOARD_SESSIONS.map((session) => (
-                <tr key={session}>
-                  <th scope="row">
-                    <FlapText text={SESSION_NAMES[session]} />
-                  </th>
-                  <td className="so-board-hours" />
-                  <td />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    );
-  }
   return (
-    <section className="so-board" aria-label="Market Sessions">
+    <section className="so-board" aria-label="Market Sessions" aria-busy={board ? undefined : true}>
       <div className="so-board-face">
         <table>
-          <caption>Market Sessions · {dayLabel(board.tradingDay)} · ET</caption>
-          <BoardHead />
+          <caption>Market Sessions · {board ? `${dayLabel(board.tradingDay)} · ` : ""}ET</caption>
+          <thead>
+            <tr>
+              <th scope="col">Session</th>
+              <th scope="col" className="so-board-hours">Hours (ET)</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
           <tbody>
-            {board.rows.map((row) => (
-              <tr
-                key={row.session}
-                data-status={row.status}
-                data-focus={row.focus ? "" : undefined}
-                aria-current={row.lit ? "true" : undefined}
-              >
-                <th scope="row">
-                  <FlapText text={SESSION_NAMES[row.session]} />
-                </th>
-                <td className="so-board-hours">{row.hours ? <FlapText text={row.hours} /> : <span className="so-intro">None</span>}</td>
-                <td>
-                  <span className="so-board-status">
-                    <span className="so-lamp" data-lamp={LAMP[row.status]} aria-hidden="true" />
-                    <FlapText text={row.status} />
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {board
+              ? board.rows.map((row) => (
+                  <tr
+                    key={row.session}
+                    data-status={row.status}
+                    data-focus={row.focus ? "" : undefined}
+                    aria-current={row.status === "OPEN" ? "true" : undefined}
+                  >
+                    <th scope="row">
+                      <FlapText text={SESSION_NAMES[row.session]} />
+                    </th>
+                    <td className="so-board-hours">{row.hours ? <FlapText text={row.hours} /> : <span className="so-intro">None</span>}</td>
+                    <td>
+                      <span className="so-board-status">
+                        <span className="so-lamp" data-lamp={LAMP[row.status]} aria-hidden="true" />
+                        <FlapText text={row.status} />
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              : BOARD_SESSIONS.map((session) => (
+                  <tr key={session}>
+                    <th scope="row">
+                      <FlapText text={SESSION_NAMES[session]} />
+                    </th>
+                    <td className="so-board-hours" />
+                    <td />
+                  </tr>
+                ))}
           </tbody>
         </table>
-        {board.nextOpen && (
+        {board?.nextOpen && (
           <p className="so-board-next">
             Next open: {SESSION_NAMES[board.nextOpen.session]}, {dayLabel(board.nextOpen.date)} at {board.nextOpen.time} ET
           </p>
         )}
       </div>
     </section>
-  );
-}
-
-function BoardHead() {
-  return (
-    <thead>
-      <tr>
-        <th scope="col">Session</th>
-        <th scope="col" className="so-board-hours">Hours (ET)</th>
-        <th scope="col">Status</th>
-      </tr>
-    </thead>
   );
 }

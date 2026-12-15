@@ -13,7 +13,7 @@ related_targets: ["app/sign-up/page.tsx","app/setup/page.tsx","app/change-passwo
 - **Job:** in with one click or one keypress (**Sign in with passkey** focused when offered), with the password one click away.
 - **Proof:** where the trading day stands right now, from the market calendar package in the browser (no API call, no Web Session). Times in ET as the calendar defines them, never converted. No market claim the calendar can't back up.
 - **Constraints:** auth behaviour, the page gate and `?next=` unchanged. The Workspace, Accounts and Settings look exactly as today: every new token is scoped under the signed-out shell. Errors in place in the panel, never toasts. Whole page from the keyboard; readable contrast for text, lamps and dimmed states. Standard web controls throughout.
-- **Open decisions:** none for #74. The brief's "Overnight 20:00–04:00" yields to the calendar's 21:00–04:00 (20:00–21:00 is Arca's pause).
+- **Open decisions:** none for #74. The brief's "Overnight 20:00–04:00" yields to the calendar's 21:00–04:00 (20:00–21:00 is Arca's pause). Rows use the calendar's session names (Overnight, Early, Core, Late), since CONTEXT.md's binding _Avoid_ list rules out "pre-market"/"after-hours".
 
 ## Direction contract
 

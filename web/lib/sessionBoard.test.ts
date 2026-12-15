@@ -7,7 +7,7 @@ import { sessionBoard, type SessionBoard } from "./sessionBoard";
 
 /** Each row as "session STATUS hours", with a * on the lit row and a > on the focus row. */
 function rows(board: SessionBoard) {
-  return board.rows.map((r) => `${r.lit ? "*" : ""}${r.focus ? ">" : ""}${r.session} ${r.status} ${r.hours}`);
+  return board.rows.map((r) => `${r.status === "OPEN" ? "*" : ""}${r.focus ? ">" : ""}${r.session} ${r.status} ${r.hours}`);
 }
 
 const at = (instant: string) => sessionBoard(new Date(instant));
@@ -80,7 +80,7 @@ describe("sessionBoard", () => {
       it(`reads CLOSED on every row on ${name} and names Sunday's overnight as the next open`, () => {
         const board = at(instant);
         expect(board.rows.map((r) => r.status)).toEqual(["CLOSED", "CLOSED", "CLOSED", "CLOSED"]);
-        expect(board.rows.some((r) => r.lit)).toBe(false);
+        expect(board.rows.some((r) => r.status === "OPEN")).toBe(false);
         expect(board.nextOpen).toEqual({ session: "overnight", date: "2026-12-20", time: "21:00" });
         expect(board.rows.find((r) => r.focus)?.session).toBe("overnight");
         expect(board.tradingDay).toBe("2026-12-21");
@@ -128,7 +128,7 @@ describe("sessionBoard", () => {
     for (let t = new Date("2026-12-18T00:00:00-05:00").getTime(); t < new Date("2026-12-29T00:00:00-05:00").getTime(); t += 15 * 60_000) {
       const board = sessionBoard(new Date(t));
       expect(board.rows.filter((r) => r.focus)).toHaveLength(1);
-      expect(board.rows.filter((r) => r.lit).length).toBeLessThanOrEqual(1);
+      expect(board.rows.filter((r) => r.status === "OPEN").length).toBeLessThanOrEqual(1);
       expect(board.rows.filter((r) => r.status === "NEXT").length).toBeLessThanOrEqual(1);
     }
   });

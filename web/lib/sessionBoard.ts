@@ -19,9 +19,8 @@ export interface BoardRow {
   session: BoardSession;
   /** The trading day's hours for it in ET, e.g. "09:30–16:00", or null when that day has none. */
   hours: string | null;
+  /** OPEN on the open session's row, whose lamp is lit. */
   status: BoardStatus;
-  /** The open session's lamp is lit. */
-  lit: boolean;
   /** The one row a narrow screen shows: the open session, else the next one, else the next to open. */
   focus: boolean;
 }
@@ -72,7 +71,6 @@ export function sessionBoard(now: Date): SessionBoard {
     session,
     hours: hours.get(session) ?? null,
     status: statusOf(session),
-    lit: session === current,
     focus: session === focus,
   }));
 

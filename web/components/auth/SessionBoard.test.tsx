@@ -14,13 +14,13 @@ describe("SessionBoardView", () => {
     expect(html).toContain("<caption>Market Sessions · Tue Dec 15 · ET</caption>");
     expect(html).toContain('<th scope="col" class="so-board-hours">Hours (ET)</th>');
     const names = [...html.matchAll(/<th scope="row"><span class="so-flap"><span class="sr-only">([^<]+)<\/span>/g)].map((m) => m[1]);
-    expect(names).toEqual(["Overnight", "Pre-market", "Regular", "After-hours"]);
+    expect(names).toEqual(["Overnight", "Early", "Core", "Late"]);
   });
 
   it("marks the open row current, lights its lamp and reads its status as text", () => {
     const html = render("2026-12-15T10:00:00-05:00");
     const current = html.match(/<tr data-status="OPEN" data-focus="" aria-current="true">.*?<\/tr>/)?.[0] ?? "";
-    expect(current).toContain('<span class="sr-only">Regular</span>');
+    expect(current).toContain('<span class="sr-only">Core</span>');
     expect(current).toContain('<span class="sr-only">09:30–16:00</span>');
     expect(current).toContain('data-lamp="lit" aria-hidden="true"');
     expect(current).toContain('<span class="sr-only">OPEN</span>');

@@ -17,11 +17,11 @@ describe("SessionBoard", () => {
 
   it("reads the market calendar again on a timer, moving the lamp when the session changes", () => {
     const { container } = render(<SessionBoard />);
-    expect(current(container)).toBe("Regular");
+    expect(current(container)).toBe("Core");
     act(() => {
       vi.advanceTimersByTime(15_000);
     });
-    expect(current(container)).toBe("After-hours");
+    expect(current(container)).toBe("Late");
   });
 
   it("stops its timer once the page leaves", () => {
