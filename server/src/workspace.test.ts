@@ -60,6 +60,18 @@ describe("the Workspace's identity", () => {
     expect(openWorkspaceStore(sqlite).get().identity).toBe(identity);
   });
 
+  it("lets a server rolled back to before #47 still save, and gives its row one on the next start", () => {
+    openWorkspaceStore(sqlite);
+    // The upsert from before #47, which names no identity.
+    sqlite
+      .prepare(
+        `INSERT INTO workspace (id, data, version, updated_at) VALUES (1, ?, 1, ?)
+         ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(workspace), "2026-12-14T12:00:00.000Z");
+    expect(openWorkspaceStore(sqlite).get()).toMatchObject({ workspace, version: 1, identity: expect.any(String) });
+  });
+
   it("differs in another terminal.db, even at the same version", () => {
     const other = new Database(":memory:");
     try {

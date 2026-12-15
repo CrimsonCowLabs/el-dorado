@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS workspace (
   data TEXT NOT NULL,
   version INTEGER NOT NULL,
   updated_at TEXT NOT NULL,
-  identity TEXT NOT NULL
+  identity TEXT
 );
 `;
 
@@ -79,9 +79,9 @@ export function openWorkspaceStore(
   { now = Date.now }: { now?: () => number } = {}
 ): WorkspaceStore {
   db.exec(WORKSPACE_TABLE_SQL);
-  // A table from before #47 has no identity column, and its row (if any) gets one here, once.
-  // SQLite can't add a NOT NULL column without a default, so there it may be null, but no row
-  // is left without one.
+  // A table from before #47 has no identity column, and its row (if any) gets one here, once. The
+  // column may be null, in a new table too: a server rolled back to before #47 still saves a row
+  // without one, and that row gets one when this server starts again.
   const columns = db.prepare("PRAGMA table_info(workspace)").all() as { name: string }[];
   if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
   db.prepare("UPDATE workspace SET identity = ? WHERE identity IS NULL").run(randomUUID());
