@@ -2,10 +2,15 @@
 // X-Api-Key check like every other non-public route (the web app's /api proxy adds the key only
 // for a signed-in Web Session).
 //
-//   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt }
-//   GET /api/workspace?known=<version>  -> 204, nothing, when that is still the stored version
-//                                          (#44: a tab coming back into focus asks this way)
+//   GET /api/workspace                  -> { workspace: {...} | null, version, updatedAt, identity }
+//   GET /api/workspace?known=<version>&identity=<identity>
+//                                       -> 204, nothing, when that is still the stored version
+//                                          of this terminal.db's Workspace (#44: a tab coming
+//                                          back into focus asks this way; #47: the identity)
 //   PUT /api/workspace  { workspace }   -> the same body, after storing it
+//
+// `identity` is made with the first save and never changes after (#47), so a browser can tell a
+// replaced or fresh terminal.db from the one whose version it remembers.
 //
 // A PUT replaces the Workspace and bumps its version; the latest save wins. One that isn't the
 // basic shape answers 400 and one over WORKSPACE_MAX_BYTES 413, and neither changes what is
@@ -20,7 +25,12 @@ function workspaceRouter(store: WorkspaceStore) {
 
   router.get("/", (req, res) => {
     const stored = store.get();
-    if (req.query.known === String(stored.version)) return res.status(204).end();
+    // The same version in another terminal.db is another Workspace (#47), so it counts only with
+    // this one's identity; before the first save there is none, and nothing is "unchanged".
+    const { known, identity } = req.query;
+    if (stored.identity !== null && identity === stored.identity && known === String(stored.version)) {
+      return res.status(204).end();
+    }
     res.json(stored);
   });
 

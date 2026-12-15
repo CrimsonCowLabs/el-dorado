@@ -7,6 +7,7 @@ import {
   startWorkspaceSync,
   WORKSPACE_PATH,
   type ServerWorkspace,
+  type SyncedVersion,
   type Workspace,
   type WorkspaceAnswer,
 } from "./workspaceSync";
@@ -33,9 +34,11 @@ async function saveWorkspace(workspace: Workspace, { keepalive }: { keepalive: b
   return res.json();
 }
 
-/** GET /api/workspace; with `known`, the server answers 204 when its version is still that one. */
-async function fetchWorkspace(known: number | null): Promise<WorkspaceAnswer> {
-  const res = await fetch(known === null ? WORKSPACE_PATH : `${WORKSPACE_PATH}?known=${known}`, { cache: "no-store" });
+/** GET /api/workspace; with `known`, the server answers 204 when its Workspace is still that
+ * version of that terminal.db (#47). */
+async function fetchWorkspace(known: SyncedVersion | null): Promise<WorkspaceAnswer> {
+  const query = known && `?${new URLSearchParams({ known: String(known.version), identity: known.identity })}`;
+  const res = await fetch(`${WORKSPACE_PATH}${query ?? ""}`, { cache: "no-store" });
   if (res.status === 204) return "unchanged";
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

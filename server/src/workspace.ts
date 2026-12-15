@@ -6,6 +6,12 @@
 // It is neither a Setting nor a Marker: no env var overrides it, and it changes freely. The
 // server checks only its basic shape; what a widget or layout item holds is the web app's
 // business, so a widget type no Plugin registers any more is kept as it is.
+//
+// Its version counts up from 1 in whichever terminal.db the server has, so the row also carries
+// an identity, a random value made once when the row is first created (#47). A browser remembers
+// the identity with the version it last matched, and so tells a replaced, restored or fresh
+// terminal.db from the one it synced with, whatever its version.
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
 export const WORKSPACE_TABLE_SQL = `
@@ -13,7 +19,8 @@ CREATE TABLE IF NOT EXISTS workspace (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   data TEXT NOT NULL,
   version INTEGER NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  identity TEXT NOT NULL
 );
 `;
 
@@ -27,11 +34,14 @@ export interface Workspace {
   watchlist: string[];
 }
 
-/** The stored Workspace, or `workspace: null` at version 0 before anything was saved. */
+/** The stored Workspace, or `workspace: null` at version 0 before anything was saved. Its
+ * `identity` is this terminal.db's, made with its first save (null until then); a version means
+ * something only together with it. */
 export interface StoredWorkspace {
   workspace: Workspace | null;
   version: number;
   updatedAt: string | null;
+  identity: string | null;
 }
 
 export interface WorkspaceStore {
@@ -69,24 +79,36 @@ export function openWorkspaceStore(
   { now = Date.now }: { now?: () => number } = {}
 ): WorkspaceStore {
   db.exec(WORKSPACE_TABLE_SQL);
+  // A table from before #47 has no identity column, and its row (if any) gets one here, once.
+  // SQLite can't add a NOT NULL column without a default, so there it may be null, but no row
+  // is left without one.
+  const columns = db.prepare("PRAGMA table_info(workspace)").all() as { name: string }[];
+  if (!columns.some((c) => c.name === "identity")) db.exec("ALTER TABLE workspace ADD COLUMN identity TEXT");
+  db.prepare("UPDATE workspace SET identity = ? WHERE identity IS NULL").run(randomUUID());
 
-  const select = db.prepare("SELECT data, version, updated_at FROM workspace WHERE id = 1");
+  const select = db.prepare("SELECT data, version, updated_at, identity FROM workspace WHERE id = 1");
   const upsert = db.prepare(
-    `INSERT INTO workspace (id, data, version, updated_at) VALUES (1, ?, 1, ?)
+    `INSERT INTO workspace (id, data, version, updated_at, identity) VALUES (1, ?, 1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET data = excluded.data, version = workspace.version + 1, updated_at = excluded.updated_at`
   );
 
-  type Row = { data: string; version: number; updated_at: string };
+  type Row = { data: string; version: number; updated_at: string; identity: string };
   const get = (): StoredWorkspace => {
     const row = select.get() as Row | undefined;
-    if (!row) return { workspace: null, version: 0, updatedAt: null };
-    return { workspace: JSON.parse(row.data) as Workspace, version: row.version, updatedAt: row.updated_at };
+    if (!row) return { workspace: null, version: 0, updatedAt: null, identity: null };
+    return {
+      workspace: JSON.parse(row.data) as Workspace,
+      version: row.version,
+      updatedAt: row.updated_at,
+      identity: row.identity,
+    };
   };
 
   return {
     get,
     put(workspace) {
-      upsert.run(JSON.stringify(workspaceOf(workspace)), new Date(now()).toISOString());
+      // The identity is made only when this save creates the row; a later save keeps the row's.
+      upsert.run(JSON.stringify(workspaceOf(workspace)), new Date(now()).toISOString(), randomUUID());
       return get();
     },
   };

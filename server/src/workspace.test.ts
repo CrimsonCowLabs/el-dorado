@@ -26,19 +26,20 @@ afterEach(() => sqlite.close());
 
 describe("Workspace store", () => {
   it("has no Workspace on a fresh database, at version 0", () => {
-    expect(store.get()).toEqual({ workspace: null, version: 0, updatedAt: null });
+    expect(store.get()).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null });
   });
 
   it("stores a Workspace at version 1, and every later read sees it", () => {
-    expect(store.put(workspace)).toEqual({ workspace, version: 1, updatedAt: "2026-12-14T12:00:00.000Z" });
-    expect(store.get()).toEqual({ workspace, version: 1, updatedAt: "2026-12-14T12:00:00.000Z" });
+    const identity = expect.any(String);
+    expect(store.put(workspace)).toEqual({ workspace, version: 1, updatedAt: "2026-12-14T12:00:00.000Z", identity });
+    expect(store.get()).toEqual({ workspace, version: 1, updatedAt: "2026-12-14T12:00:00.000Z", identity });
   });
 
   it("replaces the one Workspace on each save and bumps its version: the latest save wins", () => {
     store.put(workspace);
     now += 1000;
     const next = { ...workspace, watchlist: ["TSLA"] };
-    expect(store.put(next)).toEqual({ workspace: next, version: 2, updatedAt: "2026-12-14T12:00:01.000Z" });
+    expect(store.put(next)).toMatchObject({ workspace: next, version: 2, updatedAt: "2026-12-14T12:00:01.000Z" });
     expect(store.get().workspace).toEqual(next);
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM workspace").get()).toEqual({ n: 1 });
   });
@@ -46,5 +47,49 @@ describe("Workspace store", () => {
   it("keeps the Workspace across a reopen of terminal.db", () => {
     store.put(workspace);
     expect(openWorkspaceStore(sqlite).get()).toMatchObject({ workspace, version: 1 });
+  });
+});
+
+// #47: the version counts up in whichever terminal.db the server has, so it carries that
+// database's identity, and a browser can tell a replaced or fresh database from the one it synced.
+describe("the Workspace's identity", () => {
+  it("is made when the first Workspace is saved, and stays the same across saves and reopens", () => {
+    const { identity } = store.put(workspace);
+    expect(identity).toMatch(/^[0-9a-f-]{36}$/);
+    expect(store.put({ ...workspace, watchlist: ["TSLA"] }).identity).toBe(identity);
+    expect(openWorkspaceStore(sqlite).get().identity).toBe(identity);
+  });
+
+  it("differs in another terminal.db, even at the same version", () => {
+    const other = new Database(":memory:");
+    try {
+      const mine = store.put(workspace);
+      const theirs = openWorkspaceStore(other).put(workspace);
+      expect(theirs.version).toBe(mine.version);
+      expect(theirs.identity).not.toBe(mine.identity);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("is given to a Workspace saved before identities existed, once, and kept after", () => {
+    const old = new Database(":memory:");
+    try {
+      old.exec(
+        "CREATE TABLE workspace (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL)"
+      );
+      old.prepare("INSERT INTO workspace VALUES (1, ?, 7, '2026-12-01T00:00:00.000Z')").run(JSON.stringify(workspace));
+      const migrated = openWorkspaceStore(old).get();
+      expect(migrated).toEqual({
+        workspace,
+        version: 7,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        identity: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      });
+      expect(openWorkspaceStore(old).get().identity).toBe(migrated.identity);
+      expect(openWorkspaceStore(old).put(workspace)).toMatchObject({ version: 8, identity: migrated.identity });
+    } finally {
+      old.close();
+    }
   });
 });

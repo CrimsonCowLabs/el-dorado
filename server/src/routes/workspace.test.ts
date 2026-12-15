@@ -89,35 +89,52 @@ describe("GET /api/workspace", () => {
   it("answers no Workspace at version 0 before any browser saved one", async () => {
     const res = await call("GET", "/api/workspace");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null });
+    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null });
   });
 
   it("answers the saved Workspace with its version", async () => {
     await call("PUT", "/api/workspace", { workspace });
     const res = await call("GET", "/api/workspace");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String) });
+    expect(res.body).toEqual({ workspace, version: 1, updatedAt: expect.any(String), identity: expect.any(String) });
   });
 
-  it("answers 204 with nothing when the page already has the stored version (?known=)", async () => {
+  it("answers the Workspace's identity with its version, the same after every save", async () => {
+    const first = await call("PUT", "/api/workspace", { workspace });
+    expect(first.body.identity).toEqual(expect.any(String));
+    expect((await call("PUT", "/api/workspace", { workspace })).body.identity).toBe(first.body.identity);
+    expect((await call("GET", "/api/workspace")).body).toMatchObject({ version: 2, identity: first.body.identity });
+  });
+
+  it("answers 204 with nothing when the page already has the stored version of this database (?known=)", async () => {
     await call("PUT", "/api/workspace", { workspace });
-    await call("PUT", "/api/workspace", { workspace });
-    const res = await call("GET", "/api/workspace?known=2");
+    const { identity } = (await call("PUT", "/api/workspace", { workspace })).body;
+    const res = await call("GET", `/api/workspace?known=2&identity=${identity}`);
     expect(res.status).toBe(204);
     expect(res.body).toBeUndefined();
   });
 
   it.each([
-    ["an older version", "1"],
-    ["a newer version, as after the database was replaced", "9"],
-    ["something that isn't a version", "two"],
-    ["an empty value", ""],
-  ])("answers the whole Workspace when the page knows %s", async (_, known) => {
+    ["an older version", "1", true],
+    ["a newer version, as after the database was replaced", "9", true],
+    ["something that isn't a version", "two", true],
+    ["an empty value", "", true],
+    // #47: the same number in another terminal.db is a different Workspace.
+    ["the stored version, but of another database", "2", "another-identity"],
+    ["the stored version, but no identity, as a page from before #47 asks", "2", false],
+  ])("answers the whole Workspace when the page knows %s", async (_, known, identity) => {
     await call("PUT", "/api/workspace", { workspace });
-    await call("PUT", "/api/workspace", { workspace });
-    const res = await call("GET", `/api/workspace?known=${known}`);
+    const stored = (await call("PUT", "/api/workspace", { workspace })).body.identity;
+    const query = identity === false ? "" : `&identity=${identity === true ? stored : identity}`;
+    const res = await call("GET", `/api/workspace?known=${known}${query}`);
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ workspace, version: 2 });
+    expect(res.body).toMatchObject({ workspace, version: 2, identity: stored });
+  });
+
+  it("answers in full to ?known=0 before any save, when there is no identity yet", async () => {
+    const res = await call("GET", "/api/workspace?known=0&identity=");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ workspace: null, version: 0, updatedAt: null, identity: null });
   });
 
   it("answers 401 to ?known= without the API key, saying nothing about the version", async () => {
