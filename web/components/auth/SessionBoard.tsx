@@ -17,6 +17,15 @@ const SESSION_NAMES: Record<BoardSession, string> = {
 
 const LAMP: Record<BoardStatus, string> = { OPEN: "lit", NEXT: "next", CLOSED: "off" };
 
+/** Cells every status sits on: CLOSED's length, so a status that changes moves no column (#75). */
+const STATUS_CELLS = 6;
+
+/** What a screen reader hears when the board's open session changes. */
+function changeNotice(board: Board): string {
+  const open = board.rows.find((row) => row.status === "OPEN");
+  return open ? `${SESSION_NAMES[open.session]} session now open` : "Every Market Session now closed";
+}
+
 /**
  * The sign-in page's session board (#74): where the trading day stands now, from the market
  * calendar in the browser, with no API call and no Web Session. It reads the browser's clock only
@@ -30,7 +39,16 @@ export default function SessionBoard() {
     const timer = setInterval(() => setNow(new Date()), REFRESH_MS);
     return () => clearInterval(timer);
   }, []);
-  return <SessionBoardView board={now && sessionBoard(now)} />;
+  const board = now && sessionBoard(now);
+
+  // #75: the board's text flips on a session change (FlapText); a screen reader hears the change
+  // once, as whole text, through the live region. The first reading of the clock isn't a change.
+  const [notice, setNotice] = useState({ seen: null as string | null, text: "" });
+  const current = board && changeNotice(board);
+  if (current && current !== notice.seen) {
+    setNotice({ seen: current, text: notice.seen === null ? "" : current });
+  }
+  return <SessionBoardView board={board} notice={notice.text} />;
 }
 
 /** A YYYY-MM-DD date as "Tue Dec 15". */
@@ -47,8 +65,9 @@ function dayLabel(date: string) {
  * The board as a table: one row per Market Session in time order, with its hours in ET and its
  * status, the open row's lamp lit. Below about 800px only the focus row shows (signedOut.css).
  * Before the browser has read its clock (`board` null) the rows name the sessions and state nothing.
+ * `notice` goes in the board's live region: a session change, said once as whole text.
  */
-export function SessionBoardView({ board }: { board: Board | null }) {
+export function SessionBoardView({ board, notice = "" }: { board: Board | null; notice?: string }) {
   return (
     <section className="so-board" aria-label="Market Sessions" aria-busy={board ? undefined : true}>
       <div className="so-board-face">
@@ -77,7 +96,7 @@ export function SessionBoardView({ board }: { board: Board | null }) {
                     <td>
                       <span className="so-board-status">
                         <span className="so-lamp" data-lamp={LAMP[row.status]} aria-hidden="true" />
-                        <FlapText text={row.status} />
+                        <FlapText text={row.status} cells={STATUS_CELLS} />
                       </span>
                     </td>
                   </tr>
@@ -98,6 +117,9 @@ export function SessionBoardView({ board }: { board: Board | null }) {
             Next open: {SESSION_NAMES[board.nextOpen.session]}, {dayLabel(board.nextOpen.date)} at {board.nextOpen.time} ET
           </p>
         )}
+        <p className="sr-only" role="status">
+          {notice}
+        </p>
       </div>
     </section>
   );

@@ -174,7 +174,7 @@ function SignInWelcome() {
   return (
     <section aria-label="Welcome" className="so-welcome">
       <p className="so-wordmark">
-        <FlapText text="El Dorado" />
+        <FlapText text="El Dorado" flipIn />
       </p>
       <p className="so-welcome-line">A terminal for the rest of us, on free, public market data.</p>
       <SessionBoard />

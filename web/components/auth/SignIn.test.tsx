@@ -94,6 +94,15 @@ describe("SignInView", () => {
     }
   });
 
+  // #75: the wordmark flips in on load, without holding up the passkey button.
+  it("flips the wordmark in on load while the passkey button is ready to press", () => {
+    const html = renderToStaticMarkup(<SignInView choice={{ usable: true }} usePassword={false} />);
+    const wordmark = html.match(/<p class="so-wordmark">.*?<\/p>/)?.[0] ?? "";
+    expect(wordmark).toContain('<span class="sr-only">El Dorado</span>');
+    expect(wordmark.match(/data-flip=""/g)).toHaveLength(8);
+    expect(html).toMatch(/<button type="button" class="so-btn so-btn-primary so-btn-wide" autofocus="">Sign in with passkey<\/button>/);
+  });
+
   // #74: the signed-out look is scoped to the signed-out screen, so no signed-in page changes.
   it("draws inside the .signed-out scope", () => {
     const html = renderToStaticMarkup(<SignInView choice={{ usable: true }} usePassword={false} />);
