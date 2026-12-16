@@ -334,7 +334,6 @@
   background: none;
   /* A long name wraps at its spaces, and only a word too long for the column is broken */
   overflow-wrap: break-word;
-  hyphens: auto;
   text-align: left;
   line-height: 1.15;
   font-family: var(--so-face-board);
@@ -421,7 +420,7 @@
 }
 
 /* Narrow tables drop columns by priority: cash, then how old it is, then Account Type, then the
-   sparkline and the change's percent. Name, value and change always stay. */
+   sparkline. Name, value and change (its percent under it) always stay. */
 @container accounts-table (max-width: 880px) {
   .accounts-board .accounts-table .accounts-col-cash {
     display: none;
@@ -475,7 +474,7 @@
   }
 }
 
-/* ---- The AI panel and New Portfolio, until #99–#100 replace them, and the Portfolio table's
+/* ---- The AI panel and New Portfolio, until #98–#100 replace them, and the Portfolio table's
    interim controls: the terminal pieces read on the board's ground, in its faces and its two lamps */
 
 .accounts-board .amber {

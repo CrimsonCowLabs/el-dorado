@@ -29,13 +29,17 @@ export function portfolioLamp({
 
 /**
  * How old a Portfolio's cash is: a Linked one's "synced …" from its Broker's last sync ("not
- * synced yet" when never), a manual one's "set …" ("never set" when never), each time put by `when`.
+ * synced yet" when never; "—" while its value is unknown, as that is where the sync is told), a
+ * manual one's "set …" ("never set" when never), each time put by `when`.
  */
 export function cashAsOfText(
   portfolio: { linked: boolean; cashUpdatedAt: string | null },
   value: PortfolioValue | null,
   when: (iso: string) => string
 ): string {
-  if (portfolio.linked) return value?.cashAsOf ? `synced ${when(value.cashAsOf)}` : "not synced yet";
+  if (portfolio.linked) {
+    if (value === null) return "—";
+    return value.cashAsOf ? `synced ${when(value.cashAsOf)}` : "not synced yet";
+  }
   return portfolio.cashUpdatedAt ? `set ${when(portfolio.cashUpdatedAt)}` : "never set";
 }

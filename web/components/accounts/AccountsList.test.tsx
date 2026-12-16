@@ -67,7 +67,7 @@ const tileValue = (id: string) => within(screen.getByTestId(`account-tile-${id}`
 const tile = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}`) });
 
 /** A Portfolio's row in the table (#97). */
-const rowOf = (name: string) => screen.getByRole("button", { name: `Chart ${name}` }).closest("tr")!;
+const rowOf = (name: string) => screen.getByRole("button", { name }).closest("tr")!;
 
 describe("AccountsList", () => {
   beforeEach(() => {
@@ -110,7 +110,7 @@ describe("AccountsList", () => {
 
   it("charts a Portfolio when its row is chosen, by click or by Enter, sharing one selection with the tiles (#97)", async () => {
     renderList();
-    const main = await screen.findByRole("button", { name: "Chart Main" });
+    const main = await screen.findByRole("button", { name: "Main" });
     // Anywhere on the row.
     fireEvent.click(within(rowOf("Main")).getByTestId("account-value"));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
@@ -119,7 +119,7 @@ describe("AccountsList", () => {
     expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
 
     // The keyboard: the row's name is a button, which Enter presses (a click, in the DOM).
-    screen.getByRole("button", { name: "Chart Paper IRA" }).focus();
+    screen.getByRole("button", { name: "Paper IRA" }).focus();
     fireEvent.click(document.activeElement!);
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("PAPER IRA"));
     expect(main.getAttribute("aria-pressed")).toBe("false");
@@ -134,7 +134,7 @@ describe("AccountsList", () => {
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     onTestFinished(() => scrollIntoView.mockRestore());
     renderList();
-    fireEvent.click(await screen.findByRole("button", { name: "Chart Kids" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Kids" }));
     // "nearest" scrolls nothing while the chart is wholly in view.
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByTestId("valuation-chart").parentElement);
@@ -194,7 +194,7 @@ describe("AccountsList", () => {
 
   it("checks no tile while a Portfolio is charted, and keeps the group's tab stop on Balance (#96)", async () => {
     renderList();
-    fireEvent.click(await screen.findByRole("button", { name: "Chart Main" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
     expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
     expect(screen.getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([tile("Balance")]);
@@ -266,11 +266,11 @@ describe("AccountsList", () => {
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
     expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 ▼ (-20.00%)");
 
-    fireEvent.click(screen.getByRole("button", { name: "Chart Main" }));
+    fireEvent.click(screen.getByRole("button", { name: "Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
     expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 ▲ (+25.00%)");
 
-    fireEvent.click(screen.getByRole("button", { name: "Chart My Roth" }));
+    fireEvent.click(screen.getByRole("button", { name: "My Roth" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-empty")).toBeTruthy());
 
     fireEvent.click(screen.getByRole("button", { name: "YTD" }));

@@ -74,7 +74,7 @@ function renderTable({
   return { onSelect, onChanged, onRebuilt, rerender: (s: ChartSelection) => view.rerender(table(s)) };
 }
 
-const rowOf = (name: string) => screen.getByRole("button", { name: `Chart ${name}` }).closest("tr")!;
+const rowOf = (name: string) => screen.getByRole("button", { name }).closest("tr")!;
 const namesIn = (groupId: string) =>
   within(screen.getByTestId(`account-group-${groupId}`))
     .getAllByTestId("account-row")
@@ -214,11 +214,11 @@ describe("PortfolioTable", () => {
   describe("selecting", () => {
     it("charts a Portfolio when its row is clicked, and marks the charted row", () => {
       const { onSelect, rerender } = renderTable();
-      expect(screen.getByRole("button", { name: "Chart Main" }).getAttribute("aria-pressed")).toBe("false");
-      fireEvent.click(screen.getByRole("button", { name: "Chart Main" }));
+      expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(screen.getByRole("button", { name: "Main" }));
       expect(onSelect).toHaveBeenCalledWith({ kind: "portfolio", id: 1 });
       rerender({ kind: "portfolio", id: 1 });
-      expect(screen.getByRole("button", { name: "Chart Main" }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("button", { name: "Main" }).getAttribute("aria-pressed")).toBe("true");
       expect(rowOf("Main").hasAttribute("data-selected")).toBe(true);
       expect(rowOf("Kids").hasAttribute("data-selected")).toBe(false);
     });
@@ -234,7 +234,7 @@ describe("PortfolioTable", () => {
 
     it("charts a Portfolio from the keyboard: its row is a button that Enter presses", () => {
       const { onSelect } = renderTable();
-      const button = screen.getByRole("button", { name: "Chart Kids" });
+      const button = screen.getByRole("button", { name: "Kids" });
       expect(button.tagName).toBe("BUTTON");
       expect(button.getAttribute("type")).toBe("button");
       // A native button turns Enter into a click.

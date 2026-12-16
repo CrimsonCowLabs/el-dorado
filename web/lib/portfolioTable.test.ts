@@ -24,7 +24,8 @@ describe("cashAsOfText", () => {
   it("says when a Linked Portfolio's cash was synced, or that it never was", () => {
     expect(cashAsOfText({ linked: true, cashUpdatedAt: null }, { ...value, cashAsOf: "2026-12-14" }, when)).toBe("synced at 2026-12-14");
     expect(cashAsOfText({ linked: true, cashUpdatedAt: null }, value, when)).toBe("not synced yet");
-    expect(cashAsOfText({ linked: true, cashUpdatedAt: null }, null, when)).toBe("not synced yet");
+    // Until its value loads, or when it couldn't, when it was synced isn't known.
+    expect(cashAsOfText({ linked: true, cashUpdatedAt: null }, null, when)).toBe("—");
   });
   it("says when a manual Portfolio's Cash Balance was set, or that it never was", () => {
     expect(cashAsOfText({ linked: false, cashUpdatedAt: "2026-12-01" }, null, when)).toBe("set at 2026-12-01");

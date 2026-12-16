@@ -28,10 +28,13 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { mo
 /** What a screen reader hears for a row's lamp; an unlit lamp says nothing. */
 const LAMP_TEXT: Record<PortfolioLamp, string> = { lit: "AI proposals waiting", unknown: "Value couldn't load", unlit: "" };
 
-/** The table's columns, in order: the narrow layouts drop cash, then synced, then Account Type, then the sparkline. */
-const COLUMNS = 9;
+/** How many columns the table has, for the rows that span them all. */
+const COLUMN_COUNT = 9;
 
 type PortfolioRow = AccountBalances<Portfolio>["groups"][number]["portfolios"][number];
+
+/** What charting a Portfolio selects. */
+const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id: p.id });
 
 /**
  * The Accounts page's Portfolio table (#97, #95): one semantic table, its rows grouped under
@@ -118,7 +121,7 @@ export default function PortfolioTable({
           {shown.map((group) => (
             <tbody key={group.id} aria-labelledby={`accounts-group-${group.id}`} data-testid={`account-group-${group.id}`}>
               <tr className="accounts-group-row">
-                <th scope="colgroup" colSpan={COLUMNS} id={`accounts-group-${group.id}`} data-testid="account-group-head">
+                <th scope="colgroup" colSpan={COLUMN_COUNT} id={`accounts-group-${group.id}`} data-testid="account-group-head">
                   <span>{group.label}</span>
                   <span className="accounts-group-subtotal">{valuesLoaded ? money(group.subtotal) : "—"}</span>
                 </th>
@@ -130,8 +133,8 @@ export default function PortfolioTable({
                   valuesFailed={valuesFailed}
                   brokers={brokers}
                   history={history}
-                  selected={sameSelection(selection, { kind: "portfolio", id: p.id })}
-                  onSelect={() => onSelect({ kind: "portfolio", id: p.id })}
+                  selected={sameSelection(selection, ownSelection(p))}
+                  onSelect={() => onSelect(ownSelection(p))}
                   editing={editing.has(p.id)}
                   onToggleEdit={() => toggleEdit(p.id)}
                   onChanged={onChanged}
@@ -172,13 +175,14 @@ function PortfolioTableRow({
 }) {
   const proposals = usePendingActions(p);
   const lamp = portfolioLamp({ proposals: proposals.length, value: p.value, valuesFailed });
-  const points = selectedSeries(history, { kind: "portfolio", id: p.id });
+  const points = selectedSeries(history, ownSelection(p));
   const change = rangeChange(points);
   const parts = change && changeParts(change);
   const toolsId = `accounts-edit-${p.id}`;
 
   // The whole row charts its Portfolio; its own controls (Edit) keep their clicks. The name's
-  // button is the row's keyboard way in, and its click comes through here too.
+  // button (named by the name alone, so it stays the row's header) is the row's keyboard way in,
+  // and its click comes through here too.
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>) => {
     const control = (e.target as Element).closest("button, a, input, select, textarea, label");
     if (control && !control.hasAttribute("data-chart")) return;
@@ -193,13 +197,13 @@ function PortfolioTableRow({
           {LAMP_TEXT[lamp] && <span className="sr-only">{LAMP_TEXT[lamp]}</span>}
         </td>
         <th scope="row" className="accounts-col-name">
-          <button type="button" className="accounts-row-name" data-chart="" aria-label={`Chart ${p.name}`} aria-pressed={selected}>
+          <button type="button" className="accounts-row-name" data-chart="" aria-pressed={selected} title={`Chart ${p.name}`}>
             {p.name}
           </button>
           {p.link && <span className="accounts-row-link">LINKED · {describeLink(p.link, brokers)}</span>}
         </th>
         <td className="accounts-col-type" data-testid="account-type">
-          {ACCOUNT_TYPE_LABELS[p.accountType as AccountType] ?? p.accountType}
+          {ACCOUNT_TYPE_LABELS[p.accountType]}
         </td>
         <td className="accounts-col-trend">
           <Sparkline points={points} selected={selected} />
@@ -238,7 +242,7 @@ function PortfolioTableRow({
       </tr>
       {editing && (
         <tr className="accounts-tools-row" id={toolsId}>
-          <td colSpan={COLUMNS}>
+          <td colSpan={COLUMN_COUNT}>
             <PortfolioTools portfolio={p} onChanged={onChanged} onRebuilt={onRebuilt} />
           </td>
         </tr>
@@ -258,7 +262,7 @@ function PortfolioTools({ portfolio: p, onChanged, onRebuilt }: { portfolio: Por
       <div className="accounts-tools-line">
         <AccountTypeSelect
           label={`${p.name}'s Account Type`}
-          value={p.accountType as AccountType}
+          value={p.accountType}
           disabled={changeType.isPending}
           onChange={(accountType) => changeType.mutate(accountType)}
         />

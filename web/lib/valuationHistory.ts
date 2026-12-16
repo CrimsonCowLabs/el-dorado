@@ -57,8 +57,8 @@ export function describeChange(change: { change: number; percent: number | null 
 }
 
 /**
- * describeChange's two parts, for the Portfolio table (#97), whose narrow layout drops the
- * percent: "+$1,204.00 ▲" and "+0.29%" (null when there is no percent).
+ * describeChange's two parts, for the Portfolio table (#97), which sets the percent under the
+ * amount: "+$1,204.00 ▲" and "+0.29%" (null when there is no percent).
  */
 export function changeParts({ change, percent }: { change: number; percent: number | null }): { amount: string; percent: string | null } {
   const sign = change > 0 ? "+" : change < 0 ? "-" : "";
