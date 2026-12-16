@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId } from "react";
+import { useId, useLayoutEffect } from "react";
 import { useAccountsAi } from "../../store/accountsAi";
 import AiChat from "../AiChat";
 import StatementImport from "./StatementImport";
@@ -21,8 +21,9 @@ export default function AccountsAiPanel() {
   const setCollapsed = useAccountsAi((s) => s.setCollapsed);
   const bodyId = useId();
 
-  // What this device kept, read after the first render so that render matches the server's.
-  useEffect(() => {
+  // What this device kept, read after the first render so that render matches the server's, and
+  // before the browser paints it, so a column kept collapsed never shows open for a frame (#100).
+  useLayoutEffect(() => {
     void useAccountsAi.persist.rehydrate();
   }, []);
 

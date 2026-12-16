@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { money } from "../../lib/accountBalances";
+import FlapText from "../auth/FlapText";
 import {
   chartGeometry,
   describeChange,
@@ -22,6 +23,20 @@ const PAD = 6;
 const at = (p: { x: number; y: number }) => ({ left: `${(p.x / WIDTH) * 100}%`, top: `${(p.y / HEIGHT) * 100}%` });
 
 /**
+ * Counts the chart's flips (#100): a new turn each time what it charts or its range (`cue`)
+ * changes, once that series has loaded (`cue` is null while it loads). The first series to load
+ * starts at turn 0, so the page's first load flips nothing. Derived during render, as FlapText's
+ * face is, so the flip starts with the frame that shows the new series.
+ */
+function useFlipTurn(cue: string | null): number {
+  const [state, setState] = useState<{ cue: string | null; turn: number }>({ cue, turn: 0 });
+  if (cue === null || cue === state.cue) return state.turn;
+  const next = { cue, turn: state.cue === null ? state.turn : state.turn + 1 };
+  setState(next);
+  return next.turn;
+}
+
+/**
  * The Accounts page's value-over-time chart (ADR-0020, #56), leading the page in the board's
  * steel frame (#96): one series (the balance, an Account Type group or a Portfolio) from its Daily
  * Valuations over the range chosen, labelled in board caps with its readout, the change over the
@@ -29,6 +44,10 @@ const at = (p: { x: number; y: number }) => ({ left: `${(p.x / WIDTH) * 100}%`, 
  * buttons are steel-bordered, the chosen one marked. The line is amber; missing days are drawn
  * straight across, and backfilled stretches dashed, since they are approximate (#57), and say so
  * in the readout and under the chart. Hovering reads out the nearest day.
+ *
+ * The signature move (#100): when what it charts or its range changes, its label and readout flip
+ * character by character on FlapText's plain flip, in their own face and case; with reduced motion
+ * they swap. Nothing else moves them: a hovered day's readout, or the first series to load, swaps in still.
  */
 export function ValuationChart({
   label,
@@ -49,6 +68,7 @@ export function ValuationChart({
   const hovered = hoverX === null ? null : nearestPoint(geometry, hoverX);
   const shown = hovered ?? geometry.points[geometry.points.length - 1] ?? null;
   const marker = hovered ?? (geometry.points.length === 1 ? geometry.points[0] : null);
+  const turn = useFlipTurn(loading ? null : `${label}\n${range}`);
 
   return (
     <section className="accounts-chart" aria-label={`${label} chart`} data-testid="valuation-chart">
@@ -56,23 +76,23 @@ export function ValuationChart({
         <div className="accounts-chart-head">
           <p className="accounts-chart-title">
             <span className="accounts-chart-label" data-testid="valuation-chart-label">
-              {label.toUpperCase()}
+              <FlapText text={label.toUpperCase()} plain flipTurn={turn} onTurnOnly />
             </span>
-            {shown && (
-              <span className="accounts-chart-readout" data-testid="valuation-chart-readout">
-                {money(shown.value)} <span className="accounts-chart-day">{day(shown.date)}</span>
-                {shown.backfilled && (
-                  <span
-                    className="accounts-chart-day"
-                    title="Backfilled from Transactions and Price Bars: today's cash, and options without a stored price left out"
-                    data-testid="valuation-chart-approximate"
-                  >
-                    {" "}
-                    · approximate
-                  </span>
-                )}
-              </span>
-            )}
+            {/* Kept while a range loads, so the readout flips in when its series arrives */}
+            <span className="accounts-chart-readout" data-testid="valuation-chart-readout" hidden={!shown}>
+              <FlapText text={shown ? money(shown.value) : ""} plain flipTurn={turn} onTurnOnly />{" "}
+              <FlapText className="accounts-chart-day" text={shown ? day(shown.date) : ""} plain flipTurn={turn} onTurnOnly />
+              {shown?.backfilled && (
+                <span
+                  className="accounts-chart-day"
+                  title="Backfilled from Transactions and Price Bars: today's cash, and options without a stored price left out"
+                  data-testid="valuation-chart-approximate"
+                >
+                  {" "}
+                  · approximate
+                </span>
+              )}
+            </span>
           </p>
           {change && (
             <span className="accounts-chart-change" data-testid="valuation-chart-change">

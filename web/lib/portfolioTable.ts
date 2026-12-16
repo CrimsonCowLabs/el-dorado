@@ -43,3 +43,13 @@ export function cashAsOfText(
   }
   return portfolio.cashUpdatedAt ? `set ${when(portfolio.cashUpdatedAt)}` : "never set";
 }
+
+/**
+ * A figure parted at its cents: its whole dollars, its cents (".10", or "" when it has none), and
+ * what follows them (a change's arrow). The narrowest Portfolio table drops the cents, so a large
+ * value still fits on a phone (#100); the chart, tiles and Edit panel keep them.
+ */
+export function centsApart(figure: string): [whole: string, cents: string, rest: string] {
+  const m = /^(.*?)(\.\d+)(.*)$/.exec(figure);
+  return m ? [m[1], m[2], m[3]] : [figure, "", ""];
+}

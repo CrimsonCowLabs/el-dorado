@@ -160,8 +160,11 @@
   gap: 8px;
 }
 .accounts-board .accounts-tile {
+  /* Its value sizes itself by the tile's width (cqi) */
+  container-type: inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
   align-items: center;
   gap: 6px 8px;
   padding: 10px 12px;
@@ -190,12 +193,12 @@
 .accounts-board .accounts-tile[aria-checked="true"] .accounts-tile-label {
   color: var(--so-flap-text);
 }
+/* A value narrows its face to fit its tile, so eight figures and cents sit on one line; one
+   wider still wraps after a digit rather than lose any (#100) */
 .accounts-board .accounts-tile-value {
   grid-column: 1 / -1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 18px;
+  overflow-wrap: anywhere;
+  font-size: min(18px, 11.5cqi);
   color: var(--so-text);
 }
 /* An empty group's tile: dimmed by a dashed edge, no face and a muted value, never by fading its text, so it stays readable */
@@ -236,7 +239,9 @@
   border: 1px solid var(--so-steel-edge);
 }
 .accounts-board .accounts-table-face {
-  /* A last resort: the columns drop before it comes to this */
+  /* A last resort: the columns drop before it comes to this. Positioned, so the screen-reader
+     text inside it (absolutely placed) scrolls with it rather than widening the page (#100) */
+  position: relative;
   overflow-x: auto;
   padding: 4px 12px 8px;
   background: var(--so-board-well);
@@ -333,8 +338,12 @@
   padding: 0;
   border: 0;
   background: none;
-  /* A long name wraps at its spaces, and only a word too long for the column is broken */
-  overflow-wrap: break-word;
+  /* A long name wraps at its spaces, and only a word too long for the column is broken.
+     "anywhere", not "break-word": a table sizes its columns by their narrowest content, and only
+     "anywhere" lets one long word give way there, so it never pushes the table wider (#100).
+     The floor keeps an ordinary word ("PORTFOLIO") whole while the figures take their room */
+  overflow-wrap: anywhere;
+  min-width: 7em;
   text-align: left;
   line-height: 1.15;
   font-family: var(--so-face-board);
@@ -351,7 +360,7 @@
 .accounts-board .accounts-row-link {
   display: block;
   margin-top: 2px;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--so-text-muted);
 }
@@ -360,21 +369,21 @@
   font-size: 14px;
   color: var(--so-text-muted);
 }
-.accounts-board .accounts-table td.accounts-col-asof {
-  white-space: nowrap;
-}
 /* Figures: right-aligned, tabular, whole. A change reads by sign and arrow in off-white, never by colour */
 .accounts-board .accounts-table td.accounts-col-num {
   text-align: right;
   white-space: nowrap;
   color: var(--so-text);
 }
+/* A change's arrow may go under its amount when the column is tight */
 .accounts-board .accounts-table td.accounts-col-change {
+  white-space: normal;
   color: var(--so-flap-text);
 }
 /* The percent under the amount, so the column stays narrow */
 .accounts-board .accounts-change-pct {
   display: block;
+  white-space: nowrap;
   font-size: 13px;
   color: var(--so-text-muted);
 }
@@ -526,25 +535,35 @@
 }
 
 /* Narrow tables drop columns by priority: cash, then how old it is, then Account Type, then the
-   sparkline. Name, value and change (its percent under it) always stay. */
+   sparkline. Name, value and change (its percent under it) always stay. The widths leave room
+   for eight-figure values and a 64-character name (#100). */
 @container accounts-table (max-width: 880px) {
   .accounts-board .accounts-table .accounts-col-cash {
     display: none;
   }
 }
-@container accounts-table (max-width: 740px) {
+@container accounts-table (max-width: 780px) {
   .accounts-board .accounts-table .accounts-col-asof {
     display: none;
   }
 }
-@container accounts-table (max-width: 600px) {
+@container accounts-table (max-width: 680px) {
   .accounts-board .accounts-table .accounts-col-type {
     display: none;
   }
 }
-@container accounts-table (max-width: 460px) {
+@container accounts-table (max-width: 580px) {
   .accounts-board .accounts-table .accounts-col-trend {
     display: none;
+  }
+}
+@container accounts-table (max-width: 460px) {
+  /* A phone's figures in whole dollars (the chart, tiles and Edit panel keep the cents) */
+  .accounts-board .accounts-table .accounts-cents {
+    display: none;
+  }
+  .accounts-board .accounts-row-name {
+    min-width: 5.5em;
   }
   .accounts-board .accounts-table-face {
     padding: 4px 6px 8px;

@@ -60,7 +60,7 @@ function firstFace(text: string, chars: string[], flipIn: boolean, cue: boolean,
 /**
  * The face after `text`, `cue` or `flipTurn` changed: the cells whose character changed flip, or
  * with `cue` turning true or a new `flipTurn` every lettered cell does; with reduced motion none
- * do. `cue` turning false alone leaves the face as it was.
+ * do, nor with `onTurnOnly` unless cued. `cue` turning false alone leaves the face as it was.
  */
 function nextFace(
   face: Face,
@@ -69,12 +69,13 @@ function nextFace(
   cells: number,
   plain: boolean,
   cue: boolean,
-  flipTurn: number | undefined
+  flipTurn: number | undefined,
+  onTurnOnly: boolean
 ): Face {
   const cued = (cue && !face.cue) || flipTurn !== face.flipTurn;
   if (text === face.text && !cued) return { ...face, cue };
   const before = cellsOf(face.text, cells, plain);
-  const reduceMotion = prefersReducedMotion();
+  const reduceMotion = prefersReducedMotion() || (onTurnOnly && !cued);
   return {
     text,
     cue,
@@ -101,7 +102,9 @@ function nextFace(
  * `flipTurn` flips every lettered cell each time it changes, even when the text didn't: a
  * Settings row's value flips when it is saved (#87). `plain` draws the characters in the
  * surrounding text's face and case, without flap faces or padding (a model name or a base URL a
- * reader typed, which capitals would misstate), and flips them the same way.
+ * reader typed, which capitals would misstate), and flips them the same way. With `onTurnOnly`
+ * only a new `flipTurn` (or `flipOn`) flips it: a new text otherwise swaps in still, as the
+ * Accounts chart's readout does for a hovered day (#100).
  */
 export default function FlapText({
   text,
@@ -111,6 +114,7 @@ export default function FlapText({
   flipOn = false,
   flipTurn,
   plain = false,
+  onTurnOnly = false,
 }: {
   text: string;
   className?: string;
@@ -119,13 +123,14 @@ export default function FlapText({
   flipOn?: boolean;
   flipTurn?: number;
   plain?: boolean;
+  onTurnOnly?: boolean;
 }) {
   const chars = cellsOf(text, cells, plain);
   const [drawn, setFace] = useState<Face>(() => firstFace(text, chars, flipIn, flipOn, flipTurn));
   let face = drawn;
   if (face.text !== text || face.cue !== flipOn || face.flipTurn !== flipTurn) {
     // Derived during render, so the new characters never show still for a frame first.
-    face = nextFace(face, text, chars, cells, plain, flipOn, flipTurn);
+    face = nextFace(face, text, chars, cells, plain, flipOn, flipTurn, onTurnOnly);
     setFace(face);
   }
 

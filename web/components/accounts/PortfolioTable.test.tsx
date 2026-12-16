@@ -180,6 +180,66 @@ describe("PortfolioTable", () => {
     });
   });
 
+  // #100: the 60-second refresh's new value flips into its cell; the first values, and an
+  // unchanged refresh, sit still, and with reduced motion a new value swaps in.
+  describe("the value refresh's flip", () => {
+    function renderValues(first: PortfolioValue[] | null) {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const table = (vs: PortfolioValue[] | null) => (
+        <QueryClientProvider client={client}>
+          <Table
+            groups={accountBalances(portfolios, vs ?? []).groups}
+            valuesLoaded={vs !== null}
+            valuesFailed={false}
+            brokers={[]}
+            history={history}
+            selection={{ kind: "total" }}
+            onSelect={vi.fn()}
+            onChanged={vi.fn()}
+            onRebuilt={vi.fn()}
+          />
+        </QueryClientProvider>
+      );
+      const view = render(table(first));
+      return (vs: PortfolioValue[] | null) => view.rerender(table(vs));
+    }
+    const flips = (name: string) => within(rowOf(name)).getByTestId("account-value").querySelectorAll("[data-flip]").length;
+    /** What the cell reads: its flipping characters are drawn for the eye only. */
+    const reads = (name: string) => {
+      const el = within(rowOf(name)).getByTestId("account-value").cloneNode(true) as HTMLElement;
+      el.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
+      return el.textContent;
+    };
+    function prefersReducedMotion(reduce: boolean) {
+      vi.stubGlobal(
+        "matchMedia",
+        (query: string) => ({ matches: reduce && query.includes("prefers-reduced-motion: reduce"), media: query }) as MediaQueryList
+      );
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("flips the characters of a value the refresh changed, and only that cell", () => {
+      prefersReducedMotion(false);
+      const refresh = renderValues(null);
+      refresh(values);
+      expect(reads("Main")).toBe("$2,500.00");
+      expect(flips("Main")).toBe(0);
+      refresh(values!.map((v) => (v.id === 1 ? value(1, 2100, 500) : v)));
+      expect(reads("Main")).toBe("$2,600.00");
+      // "$2,500.00" to "$2,600.00": the one changed digit flips.
+      expect(flips("Main")).toBe(1);
+      expect(flips("Paper IRA")).toBe(0);
+    });
+
+    it("swaps the new value in when the reader prefers reduced motion", () => {
+      prefersReducedMotion(true);
+      const refresh = renderValues(values);
+      refresh(values!.map((v) => (v.id === 1 ? value(1, 2100, 500) : v)));
+      expect(cell("Main", "account-value")).toBe("$2,600.00");
+      expect(flips("Main")).toBe(0);
+    });
+  });
+
   describe("lamps", () => {
     it("lights a row's lamp while AI proposals wait on its Portfolio, and leaves the others unlit", async () => {
       pendingActions = { 3: [{ id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" }] };
@@ -203,7 +263,7 @@ describe("PortfolioTable", () => {
     it("says each Portfolio's change over the range by sign and arrow, never by colour", () => {
       renderTable();
       expect(cell("Main", "account-change")).toBe("+$500.00 ▲ +25.00%");
-      expect(cell("Paper IRA", "account-change")).toBe("-$200.00 ▼ -20.00%");
+      expect(cell("Paper IRA", "account-change")).toBe("−$200.00 ▼ −20.00%");
       expect(cell("Kids", "account-change")).toBe("$0.00");
       // No history in the range: nothing to say.
       expect(cell("My Roth", "account-change")).toBe("—");

@@ -18,7 +18,7 @@ describe("rangeChange", () => {
 describe("describeChange", () => {
   it("gives a gain a plus sign and an up arrow, and a loss a minus sign and a down arrow", () => {
     expect(describeChange({ change: 1204, percent: 0.2934 })).toBe("+$1,204.00 ▲ (+0.29%)");
-    expect(describeChange({ change: -310.5, percent: -1.5 })).toBe("-$310.50 ▼ (-1.50%)");
+    expect(describeChange({ change: -310.5, percent: -1.5 })).toBe("−$310.50 ▼ (−1.50%)");
   });
   it("gives no change neither sign nor arrow, and leaves out a percent there is none of", () => {
     expect(describeChange({ change: 0, percent: 0 })).toBe("$0.00 (0.00%)");
@@ -29,7 +29,7 @@ describe("describeChange", () => {
 describe("changeParts", () => {
   it("splits a change into its signed amount with its arrow, and its percent, for the table's columns (#97)", () => {
     expect(changeParts({ change: 1204, percent: 0.2934 })).toEqual({ amount: "+$1,204.00 ▲", percent: "+0.29%" });
-    expect(changeParts({ change: -310.5, percent: -1.5 })).toEqual({ amount: "-$310.50 ▼", percent: "-1.50%" });
+    expect(changeParts({ change: -310.5, percent: -1.5 })).toEqual({ amount: "−$310.50 ▼", percent: "−1.50%" });
     expect(changeParts({ change: 50, percent: null })).toEqual({ amount: "+$50.00 ▲", percent: null });
   });
 });

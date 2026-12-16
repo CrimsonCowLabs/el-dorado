@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { cashAsOfText, portfolioLamp } from "./portfolioTable";
+import { cashAsOfText, centsApart, portfolioLamp } from "./portfolioTable";
+
+// #100: the narrowest table drops a figure's cents, so a large value still fits on a phone.
+describe("centsApart", () => {
+  it("parts a figure into its whole dollars, its cents, and what follows them", () => {
+    expect(centsApart("$98,765,432.10")).toEqual(["$98,765,432", ".10", ""]);
+    expect(centsApart("−$310.50 ▼")).toEqual(["−$310", ".50", " ▼"]);
+    expect(centsApart("+$1,204.00 ▲")).toEqual(["+$1,204", ".00", " ▲"]);
+  });
+  it("leaves a figure without cents whole", () => {
+    expect(centsApart("—")).toEqual(["—", "", ""]);
+  });
+});
 
 const value = { id: 1, positionsValue: 100, cash: 5, cashAsOf: null, value: 105 };
 

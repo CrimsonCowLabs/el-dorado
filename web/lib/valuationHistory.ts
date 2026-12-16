@@ -61,7 +61,8 @@ export function describeChange(change: { change: number; percent: number | null 
  * amount: "+$1,204.00 ▲" and "+0.29%" (null when there is no percent).
  */
 export function changeParts({ change, percent }: { change: number; percent: number | null }): { amount: string; percent: string | null } {
-  const sign = change > 0 ? "+" : change < 0 ? "-" : "";
+  // A loss takes the minus sign (U+2212), as wide as the plus, not a hyphen (#95).
+  const sign = change > 0 ? "+" : change < 0 ? "\u2212" : "";
   const arrow = change > 0 ? " ▲" : change < 0 ? " ▼" : "";
   return {
     amount: `${sign}$${fmt(Math.abs(change))}${arrow}`,

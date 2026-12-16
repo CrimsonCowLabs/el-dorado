@@ -4,10 +4,11 @@ import { useCallback, useRef, type MouseEvent } from "react";
 import { ACCOUNT_TYPE_LABELS } from "../../lib/accountTypes";
 import { money, type AccountBalances } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
-import { cashAsOfText, portfolioLamp, type PortfolioLamp } from "../../lib/portfolioTable";
+import { cashAsOfText, centsApart, portfolioLamp, type PortfolioLamp } from "../../lib/portfolioTable";
 import { changeParts, rangeChange, sameSelection, selectedSeries, type ChartSelection, type ValuationHistory } from "../../lib/valuationHistory";
 import type { PanelSwitch } from "./panelSwitch";
 import PortfolioEditPanel, { usePendingActions, type PortfolioRow } from "./PortfolioEditPanel";
+import FlapText from "../auth/FlapText";
 import { Sparkline } from "./ValuationChart";
 
 /** When cash was set or synced, short enough for its column: "Dec 14, 3:00 PM". */
@@ -30,7 +31,9 @@ const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id:
  * · how old the cash is (synced or set). A lamp is lit amber while AI proposals wait on its
  * Portfolio, glass while its value couldn't load, unlit otherwise. Clicking a row, or Enter on its
  * name's button, charts that Portfolio, and the charted row is marked; the sparkline is steel,
- * amber when charted. Narrow tables drop columns by priority (accountsBoard.css).
+ * amber when charted. Narrow tables drop columns by priority (accountsBoard.css). When the
+ * 60-second refresh changes a value, its changed characters flip into the cell (#100, FlapText's
+ * plain flip); with reduced motion it swaps.
  *
  * Each row's Edit button opens its Portfolio's Edit panel (#98) in a row under it, one panel at a
  * time (`panels`, shared with New Portfolio's): opening another, or closing one, asks first while
@@ -131,6 +134,23 @@ export default function PortfolioTable({
   );
 }
 
+/**
+ * A figure in the table, its cents in their own span, which the narrowest table drops so a large
+ * value still fits on a phone (#100, accountsBoard.css). With `flips`, a new figure's changed
+ * characters flip in (FlapText's plain flip).
+ */
+function Figure({ text, flips = false }: { text: string; flips?: boolean }) {
+  const [whole, cents, rest] = centsApart(text);
+  const part = (t: string) => (flips ? <FlapText text={t} plain /> : t);
+  return (
+    <>
+      {part(whole)}
+      {cents && <span className="accounts-cents">{part(cents)}</span>}
+      {rest}
+    </>
+  );
+}
+
 /** A Portfolio's row, and while it is being edited the row of its Edit panel under it. */
 function PortfolioTableRow({
   portfolio: p,
@@ -198,12 +218,15 @@ function PortfolioTableRow({
           <Sparkline points={points} selected={selected} />
         </td>
         <td className="accounts-col-num" data-testid="account-value">
-          {p.value ? money(p.value.value) : "—"}
+          {/* Mounted with its first value, so only a refresh that changes it flips it (#100) */}
+          {p.value ? <Figure text={money(p.value.value)} flips /> : "—"}
         </td>
         <td className="accounts-col-num accounts-col-change" data-testid="account-change">
           {parts ? (
             <>
-              <span>{parts.amount}</span>
+              <span>
+                <Figure text={parts.amount} />
+              </span>
               {parts.percent && <span className="accounts-change-pct"> {parts.percent}</span>}
             </>
           ) : (

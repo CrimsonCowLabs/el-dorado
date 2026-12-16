@@ -231,7 +231,7 @@ describe("AccountsList", () => {
     });
     renderList();
     const change = await screen.findByTestId("valuation-chart-change");
-    await waitFor(() => expect(change.textContent).toBe("-$300.00 ▼ (-10.00%)"));
+    await waitFor(() => expect(change.textContent).toBe("−$300.00 ▼ (−10.00%)"));
     expect(change.className).not.toMatch(/\b(up|down)\b/);
     for (const path of screen.getByTestId("accounts-list").querySelectorAll("path")) {
       expect(path.getAttribute("stroke")).not.toMatch(/--(up|down)\b/);
@@ -266,7 +266,7 @@ describe("AccountsList", () => {
     renderList();
     fireEvent.click(await screen.findByRole("radio", { name: /^Retirement/ }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
-    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 ▼ (-20.00%)");
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("−$200.00 ▼ (−20.00%)");
 
     fireEvent.click(screen.getByRole("button", { name: "Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));

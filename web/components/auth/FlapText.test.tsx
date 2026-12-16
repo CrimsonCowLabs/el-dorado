@@ -117,6 +117,18 @@ describe("FlapText", () => {
     });
   });
 
+  // #100: the Accounts chart's readout flips when what it charts changes, not as a hovered day's
+  // value replaces it.
+  it("with onTurnOnly, swaps a new text in still and flips only on a turn", () => {
+    prefersReducedMotion(false);
+    const { container, rerender } = render(<FlapText text="ONE" flipTurn={0} onTurnOnly />);
+    rerender(<FlapText text="TWO" flipTurn={0} onTurnOnly />);
+    expect(cells(container).map((cell) => cell.textContent)).toEqual(["T", "W", "O"]);
+    expect(flipping(container)).toEqual([false, false, false]);
+    rerender(<FlapText text="SIX" flipTurn={1} onTurnOnly />);
+    expect(flipping(container)).toEqual([true, true, true]);
+  });
+
   describe("plain", () => {
     const chars = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".so-flip-char")];
 
