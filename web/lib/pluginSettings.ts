@@ -236,7 +236,28 @@ export function serverPluginSettings(plugin: PluginView): PluginSettingView[] {
 /** The Plugins listed in Settings › Brokers (#65): each switched-on one with per-user Settings
  * (a Broker's credentials) or a Trade Grant to give, in `plugins` config order. */
 export function brokersPagePlugins(plugins: PluginView[]): PluginView[] {
-  return plugins.filter((p) => p.enabled && (p.tradeGrant !== undefined || personalPluginSettings(p).length > 0));
+  return plugins.filter((p) => p.enabled && hasSomethingPersonal(p));
+}
+
+/** Whether a Plugin has something for each User to give it: per-user Settings or a Trade Grant. */
+function hasSomethingPersonal(plugin: PluginView): boolean {
+  return plugin.tradeGrant !== undefined || personalPluginSettings(plugin).length > 0;
+}
+
+/** What a Broker Plugin's panel finds for its id (#93); see brokerPanelLookup. */
+export type BrokerPanelLookup = { state: "on"; plugin: PluginView } | { state: "off" } | { state: "missing" };
+
+/**
+ * What a Broker Plugin's panel (`/settings/brokers/<id>`) shows (#93): the Plugin while it is
+ * switched on, even when it has no row on the board (the paper broker, with no per-user Settings
+ * and no Trade Grant); `off` while it is installed and switched off; `missing` when no Plugin
+ * with that id registered a Broker (`brokers`, GET /api/brokers, lists every one, on or off) or
+ * has per-user Settings or a Trade Grant to give.
+ */
+export function brokerPanelLookup(plugins: PluginView[], brokers: readonly { id: string }[], pluginId: string): BrokerPanelLookup {
+  const plugin = plugins.find((p) => p.id === pluginId);
+  if (!plugin || !(brokers.some((b) => b.id === pluginId) || hasSomethingPersonal(plugin))) return { state: "missing" };
+  return plugin.enabled ? { state: "on", plugin } : { state: "off" };
 }
 
 /** What a save of one Plugin's per-user Settings in Settings › Brokers sends: only those. */

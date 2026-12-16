@@ -9,10 +9,10 @@ import { useUnsavedEdits } from "./unsavedEdits";
 import { PluginSettingField } from "../plugins/PluginPane";
 import SetupGuide from "../plugins/SetupGuide";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
-import type { Portfolio } from "../../lib/linkedPortfolio";
+import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import { pluginSettingRequiredTag, pluginSetupGuide, tradeGrantUpdate } from "../../lib/pluginsPage";
 import {
-  brokersPagePlugins,
+  brokerPanelLookup,
   buildPersonalPluginUpdate,
   describePluginConnection,
   personalPluginSettings,
@@ -213,27 +213,38 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
   });
   // The User's own Portfolios, for the accounts this Broker has linked; a link is made on the Accounts page.
   const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
+  // Every registered Broker, switched on or off: whether this id names one at all (#93).
+  const brokers = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
 
-  const plugin = plugins.data ? brokersPagePlugins(plugins.data.plugins).find((p) => p.id === pluginId) : undefined;
+  const found = plugins.data && brokers.data ? brokerPanelLookup(plugins.data.plugins, brokers.data, pluginId) : undefined;
+  const plugin = found?.state === "on" ? found.plugin : undefined;
   const update = plugin ? buildPersonalPluginUpdate(plugin, draft) : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
   usePanelBusy(save.isPending || grant.isPending, check.isPending);
 
-  if (plugins.error) {
+  const loadError = plugins.error ?? brokers.error;
+  if (loadError) {
     return (
       <PanelBody>
         <p className="so-error" role="alert">
-          Couldn&apos;t load your Brokers: {(plugins.error as Error).message}
+          Couldn&apos;t load your Brokers: {(loadError as Error).message}
         </p>
       </PanelBody>
     );
   }
-  if (!plugins.data) return <PanelBody><p className="so-note">Loading…</p></PanelBody>;
-  if (!plugin) {
+  if (!found) return <PanelBody><p className="so-note">Loading…</p></PanelBody>;
+  if (found.state === "off") {
     return (
       <PanelBody>
         <p className="so-note">This Broker isn&apos;t switched on. An Admin switches Brokers on in Plugins.</p>
+      </PanelBody>
+    );
+  }
+  if (!plugin) {
+    return (
+      <PanelBody>
+        <p className="so-note">Nothing called &ldquo;{pluginId}&rdquo; has a panel here. Pick one from the board.</p>
       </PanelBody>
     );
   }

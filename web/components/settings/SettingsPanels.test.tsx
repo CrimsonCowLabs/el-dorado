@@ -9,6 +9,7 @@ import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import { PLUGIN_SETTINGS_QUERY_KEY, type PluginView } from "../../lib/pluginSettings";
 import type { SettingView } from "../../lib/settingsForm";
 import { webSessionQuery } from "../../lib/useWebSession";
+import type { BrokerSummary } from "../../lib/linkedPortfolio";
 import type { AiAvailability } from "../../lib/aiAvailability";
 
 // Each Settings item's panel saves on its own, with one amber Save (#85), in the page's frame
@@ -43,11 +44,15 @@ const settings: SettingView[] = [
 ];
 
 let client: QueryClient;
-function renderAt(pathname: string, { role = "admin" as "admin" | "user", plugins }: { role?: "admin" | "user"; plugins?: PluginView[] } = {}) {
+function renderAt(
+  pathname: string,
+  { role = "admin" as "admin" | "user", plugins, brokers = [] }: { role?: "admin" | "user"; plugins?: PluginView[]; brokers?: BrokerSummary[] } = {}
+) {
   vi.mocked(usePathname).mockReturnValue(pathname);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role });
   if (plugins) client.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, { plugins });
+  client.setQueryData(["brokers"], brokers);
   return render(
     <QueryClientProvider client={client}>
       <SettingsShell />
@@ -159,6 +164,49 @@ describe("an item's panel", () => {
       await screen.findByText("✓ Saved");
       expect(apiPut).toHaveBeenCalledTimes(1);
       expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins", { tasty: { token: "t-123" } });
+    });
+  });
+
+  describe("a Broker's panel (#93)", () => {
+    // The paper broker has no per-user Settings and no Trade Grant, so it has no row on the
+    // board, but its panel still opens at /settings/brokers/paper-broker.
+    const paper = (enabled: boolean): PluginView => ({
+      id: "paper-broker",
+      name: "@crimsoncowlabs/el-dorado-plugin-paper-broker",
+      description: "",
+      enabled,
+      source: "stored",
+      editable: true,
+      settings: [],
+      needsSetup: false,
+      connection: { state: "ok", message: "The paper broker is simulated.", checkedAt: "2026-12-01T15:00:00.000Z" },
+    });
+    const brokers = (enabled: boolean): BrokerSummary[] => [{ id: "paper-broker", name: "Paper broker", enabled }];
+    const OFF_NOTE = /isn.t switched on/;
+
+    it("doesn't say its Broker is off while its Plugin is on", async () => {
+      renderAt("/settings/brokers/paper-broker", { plugins: [paper(true)], brokers: brokers(true) });
+      await screen.findByText("The paper broker is simulated.");
+      expect(screen.queryByText(OFF_NOTE)).toBeNull();
+    });
+
+    it("says its Broker isn't switched on while its Plugin is off", async () => {
+      renderAt("/settings/brokers/paper-broker", { plugins: [paper(false)], brokers: brokers(false) });
+      expect((await screen.findByText(OFF_NOTE)).textContent).toContain("An Admin switches Brokers on in Plugins.");
+    });
+
+    it("says a Plugin that is no Broker, and has nothing per-user, has no panel here", async () => {
+      const example = { ...paper(true), id: "example", connection: undefined };
+      renderAt("/settings/brokers/example", { plugins: [paper(true), example], brokers: brokers(true) });
+      await screen.findByText(/Nothing called .example. has a panel here/);
+      expect(screen.queryByText(OFF_NOTE)).toBeNull();
+    });
+
+    it("opens a trading Plugin's panel, with its Trade Grant, though it registered no Broker", async () => {
+      const bot = { ...paper(true), id: "bot", connection: undefined, tradeGrant: false };
+      renderAt("/settings/brokers/bot", { plugins: [bot], brokers: [] });
+      await screen.findByLabelText("Trade Grant");
+      expect(screen.queryByText(OFF_NOTE)).toBeNull();
     });
   });
 
