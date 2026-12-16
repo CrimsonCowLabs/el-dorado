@@ -128,7 +128,8 @@ export async function readChatImage(file: File): Promise<{ ok: true; image: Imag
 
 /**
  * Sends a turn to the one conversation with every turn's context, then refreshes the Pending
- * Actions, which the reply may have proposed (a statement import's on the Accounts page, #59).
+ * Actions, which the reply may have proposed (a statement import's on the Accounts page, #59), and
+ * what a Recorded Fill (ADR-0023) changes at once: every Portfolio's Positions, Transactions and values.
  */
 export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment | null }) => Promise<void> {
   const qc = useQueryClient();
@@ -137,7 +138,9 @@ export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment
   const sendTurn = useAiChat((s) => s.send);
   return async ({ text, image }) => {
     await sendTurn({ text, image, context: () => chatContext(qc, activeSymbol, watchlist) });
-    await qc.invalidateQueries({ queryKey: ["pending-actions"] });
+    await Promise.all(
+      ["pending-actions", "positions", "transactions", "portfolio-values"].map((key) => qc.invalidateQueries({ queryKey: [key] }))
+    );
   };
 }
 

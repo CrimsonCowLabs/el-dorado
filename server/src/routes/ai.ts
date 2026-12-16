@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { activeProvider, aiSourceFor, chatWithFallback, LlmConfigError, resolveChatModel } from "../llm/index.js";
 import type { ChatMessage, LlmChatResponse, LlmProvider, ToolDef } from "../llm/types.js";
-import { textOf, validateChatMessages } from "../llm/types.js";
+import { messageHasImage, textOf, validateChatMessages } from "../llm/types.js";
 import { toAuditMessages } from "../llm/auditImages.js";
 import { capLiveImages } from "../llm/imageHistoryCap.js";
 import { aiToolRegistry } from "../llm/aiTools.js";
@@ -214,6 +214,9 @@ aiRouter.post("/chat", async (req, res) => {
       totalOutputTokens += usage.outputTokens;
     }
 
+    // A Recorded Fill is written only from a screenshot of the broker's own fills (ADR-0023).
+    const conversationHasImage = messages.some(messageHasImage);
+
     // Read once per request so every round of this turn offers the same tool list (eodgooch/OpenTerminal#144).
     const tools = aiToolRegistry.definitions();
 
@@ -223,7 +226,11 @@ aiRouter.post("/chat", async (req, res) => {
     for (let round = 0; round < MAX_TOOL_ROUNDS && response.toolCalls && response.toolCalls.length > 0; round++) {
       const calls = response.toolCalls;
       const results = await Promise.all(
-        calls.map(async (call) => ({ name: call.name, arguments: call.arguments, result: await executeToolCall(aiToolRegistry, call, { userId }) }))
+        calls.map(async (call) => ({
+          name: call.name,
+          arguments: call.arguments,
+          result: await executeToolCall(aiToolRegistry, call, { userId, conversationHasImage }),
+        }))
       );
       toolTrace.push(...calls.map((c) => ({ name: c.name, arguments: c.arguments })));
 

@@ -16,6 +16,7 @@ import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionCha
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuationTools.js";
 import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./statementTools.js";
+import { RECORD_BROKER_FILLS_TOOL, runRecordBrokerFillsTool } from "./brokerFillTools.js";
 
 describe("aiToolRegistry (built-ins)", () => {
   // Pins the exact list and order the chat route sent before the registry existed (eodgooch/OpenTerminal#144):
@@ -35,6 +36,7 @@ describe("aiToolRegistry (built-ins)", () => {
       GET_VALUATION_HISTORY_TOOL,
       PROPOSE_STATEMENT_IMPORT_TOOL,
       PROPOSE_CLOSE_CREDIT_SPREAD_TOOL,
+      RECORD_BROKER_FILLS_TOOL,
     ]);
   });
 
@@ -51,5 +53,6 @@ describe("aiToolRegistry (built-ins)", () => {
     expect(aiToolRegistry.get(GET_VALUATION_HISTORY_TOOL.name)?.run).toBe(runGetValuationHistoryTool);
     expect(aiToolRegistry.get(PROPOSE_STATEMENT_IMPORT_TOOL.name)?.run).toBe(runProposeStatementImportTool);
     expect(aiToolRegistry.get(PROPOSE_CLOSE_CREDIT_SPREAD_TOOL.name)?.run).toBe(runProposeCloseCreditSpreadTool);
+    expect(aiToolRegistry.get(RECORD_BROKER_FILLS_TOOL.name)?.run).toBe(runRecordBrokerFillsTool);
   });
 });

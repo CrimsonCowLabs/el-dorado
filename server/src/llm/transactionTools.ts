@@ -26,7 +26,8 @@ export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
     "Propose adding, editing, or deleting a ledger Transaction (equity or option). This does NOT write to the " +
     "ledger directly — it creates a Pending Action that the user must review and confirm (or reject) in the " +
     "Pending Actions panel before anything changes. Use transaction_id (visible in the recent-transactions " +
-    "context) to target an existing row for EDIT or DELETE.",
+    "context) to target an existing row for EDIT or DELETE. For trades a screenshot shows already filled at " +
+    "the user's broker, use record_broker_fills instead.",
   parameters: {
     type: "object",
     properties: {
@@ -60,7 +61,7 @@ export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
 };
 
 /** Refuses a spread_id no Transaction of the Portfolio has, which would make a Leg of nothing. */
-function unknownSpreadId(portfolioId: number, spreadId: unknown): string | null {
+export function unknownSpreadId(portfolioId: number, spreadId: unknown): string | null {
   if (spreadId == null) return null;
   const known = db.prepare("SELECT 1 FROM transactions WHERE portfolio_id = ? AND spread_id = ? LIMIT 1").get(portfolioId, spreadId);
   return known ? null : `spread_id ${JSON.stringify(spreadId)} is no Credit Spread of this portfolio`;
@@ -160,7 +161,8 @@ export const PROPOSE_CLOSE_CREDIT_SPREAD_TOOL: ToolDef = {
     "the single price a brokerage reports for a spread's closing order (e.g. a screenshot showing the spread " +
     "closed for 0.45). Never ask the user for each Leg's price: a brokerage doesn't show one. Name the spread " +
     "by the spreadId on its CREDIT_SPREAD position. Like propose_transaction, this only creates a Pending " +
-    "Action the user must confirm or reject.",
+    "Action the user must confirm or reject. For a close a screenshot shows already filled at the user's broker, " +
+    "use record_broker_fills instead.",
   parameters: {
     type: "object",
     properties: {

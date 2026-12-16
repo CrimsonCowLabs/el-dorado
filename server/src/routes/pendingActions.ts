@@ -4,10 +4,11 @@ import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { isLinkedPortfolio, refuseIfLinked } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
-import { onlyOwnPortfolio, PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
+import { onlyOwnPortfolio } from "../portfolioOwnership.js";
 import { z } from "zod";
 import { spreadCloseSchema } from "../schemas/spreadClose.js";
 import { openHandEnteredSpread } from "./portfolio.js";
+import { insertAiSpreadClose, insertAiTransaction } from "../ledgerWrites.js";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
 // review. This router is mounted on the same "/api/portfolios" prefix as
@@ -24,7 +25,7 @@ type PendingActionRow = {
   /** Its Portfolio's User, whose Audit Log its lifecycle goes in. */
   user_id: number;
   operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH" | "CLOSE_SPREAD";
-  status: "pending" | "confirmed" | "rejected";
+  status: "pending" | "confirmed" | "rejected" | "applied" | "undone";
   transaction_id: number | null;
   payload: string;
   created_at: string;
@@ -120,15 +121,10 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
           : "that Credit Spread is no longer open; reject this pending action",
       });
     }
-    const info = db.transaction(() => {
-      const inserted = db
-        .prepare(
-          `INSERT INTO spread_closes (portfolio_id, user_id, spread_id, quantity, price, executed_at, source, pending_action_id)
-           VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, 'ai', ?)`
-        )
-        .run(req.params.id, req.params.id, close.spread_id, close.quantity, close.price, close.executed_at, pa.id);
+    const spreadCloseId = db.transaction(() => {
+      const id = insertAiSpreadClose(req.params.id, close, pa.id);
       resolvePendingAction(pa.id, "confirmed");
-      return inserted;
+      return id;
     })();
     writeAuditLog({
       userId: pa.user_id,
@@ -139,10 +135,10 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
         operation: pa.operation,
         pendingActionId: pa.id,
         before: JSON.parse(pa.payload),
-        after: { spreadCloseId: info.lastInsertRowid, source: "ai", ...close },
+        after: { spreadCloseId, source: "ai", ...close },
       },
     });
-    return res.status(201).json({ id: info.lastInsertRowid, ...close });
+    return res.status(201).json({ id: spreadCloseId, ...close });
   }
 
   if (pa.operation === "DELETE") {
@@ -169,26 +165,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   const t = parsed.data;
 
   if (pa.operation === "ADD") {
-    const info = db
-      .prepare(
-        `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id, source, pending_action_id)
-         VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?)`
-      )
-      .run(
-        req.params.id,
-        req.params.id,
-        t.symbol,
-        t.side,
-        t.quantity,
-        t.price,
-        t.executed_at,
-        t.instrument_type,
-        t.option_type,
-        t.strike,
-        t.expiration,
-        t.spread_id,
-        pa.id
-      );
+    const transactionId = insertAiTransaction(req.params.id, t, pa.id);
     resolvePendingAction(pa.id, "confirmed");
     writeAuditLog({
       userId: pa.user_id,
@@ -199,10 +176,10 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
         operation: pa.operation,
         pendingActionId: pa.id,
         before: JSON.parse(pa.payload),
-        after: { transactionId: info.lastInsertRowid, source: "ai" },
+        after: { transactionId, source: "ai" },
       },
     });
-    return res.status(201).json({ id: info.lastInsertRowid, ...t });
+    return res.status(201).json({ id: transactionId, ...t });
   }
 
   // EDIT: also re-tags the edited row with source='ai' + pending_action_id so
@@ -243,6 +220,31 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
     },
   });
   res.status(200).json({ id: pa.transaction_id, ...t });
+});
+
+/**
+ * POST /:id/pending-actions/:paId/undo (ADR-0023): takes back a Recorded Fill, one the AI wrote
+ * without review from a screenshot of the broker's fills. Its Transaction or Spread Close is
+ * deleted and it is marked `undone`; 404 for anything not still `applied`.
+ */
+pendingActionsRouter.post("/:id/pending-actions/:paId/undo", (req, res) => {
+  const pa = db.prepare("SELECT * FROM pending_actions WHERE id = ? AND portfolio_id = ?").get(req.params.paId, req.params.id) as
+    | PendingActionRow
+    | undefined;
+  if (!pa || pa.status !== "applied") return res.status(404).json({ error: "no Recorded Fill to undo" });
+  const table = pa.operation === "CLOSE_SPREAD" ? "spread_closes" : "transactions";
+  const removed = db.transaction(() => {
+    const info = db.prepare(`DELETE FROM ${table} WHERE pending_action_id = ? AND portfolio_id = ?`).run(pa.id, req.params.id);
+    db.prepare("UPDATE pending_actions SET status = 'undone', resolved_at = datetime('now') WHERE id = ?").run(pa.id);
+    return info.changes;
+  })();
+  writeAuditLog({
+    userId: pa.user_id,
+    eventType: "pending_action",
+    summary: `undid recorded ${pa.operation} (pending action #${pa.id})`,
+    detail: { action: "undone", operation: pa.operation, pendingActionId: pa.id, before: JSON.parse(pa.payload), removed },
+  });
+  res.status(200).json({ ok: true });
 });
 
 pendingActionsRouter.post("/:id/pending-actions/:paId/reject", (req, res) => {

@@ -145,7 +145,8 @@ CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
   operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH','CLOSE_SPREAD')),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
+  -- 'applied': a Recorded Fill (ADR-0023), written without review and still undoable; 'undone' once it is.
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected','applied','undone')),
   -- ON DELETE SET NULL (not the default NO ACTION): confirming a DELETE Pending
   -- Action actually deletes the target transactions row, and this table's own
   -- row must survive that (Pending Actions never auto-expire or get deleted) —
@@ -440,13 +441,13 @@ for (const col of PORTFOLIO_COLUMNS) {
 }
 
 // Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55) or
-// CLOSE_SPREAD (ADR-0022), rebuilt the way the transactions table is above, since
+// CLOSE_SPREAD (ADR-0022), or whose status CHECK predates a Recorded Fill's 'applied'/'undone' (ADR-0023), rebuilt the way the transactions table is above, since
 // transactions.pending_action_id and spread_closes.pending_action_id point at it. A no-op on a
 // fresh DB, whose CREATE TABLE already has both.
 const pendingActionsSql = (
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
 ).sql;
-if (!pendingActionsSql.includes("'CLOSE_SPREAD'")) {
+if (!pendingActionsSql.includes("'CLOSE_SPREAD'") || !pendingActionsSql.includes("'undone'")) {
   const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at, user_id";
   db.pragma("foreign_keys = OFF");
   try {

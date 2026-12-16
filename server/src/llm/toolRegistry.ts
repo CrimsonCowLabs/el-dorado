@@ -9,7 +9,11 @@ import type { ToolCall, ToolDef } from "./types.js";
  * What a Tool Call runs for: the User whose chat turn made it (ADR-0021, #62). A tool reads and
  * proposes only against that User's data, so their AI never sees another User's.
  */
-export type AiToolContext = { userId: number };
+export type AiToolContext = {
+  userId: number;
+  /** Whether the conversation carries a screenshot (or other image): a Recorded Fill needs one (ADR-0023). */
+  conversationHasImage?: boolean;
+};
 
 /**
  * Executes one Tool Call's arguments, for the User in `context`, and resolves to the result

@@ -284,6 +284,28 @@ describe("POST /api/ai/chat", () => {
       expect(secondBody.messages.at(-1).content).toContain("Example headline");
     });
 
+    // A Recorded Fill needs a screenshot in the conversation (ADR-0023): the route tells the tool
+    // whether there is one. Empty fills get past that check and stop at the next, which tells the two apart.
+    it.each([
+      ["with a screenshot, lets record_broker_fills past its screenshot check", true, /fills must be a non-empty array/],
+      ["without one, has record_broker_fills refuse", false, /needs a screenshot/],
+    ])("%s", async (_name, withImage, expected) => {
+      process.env.ANTHROPIC_API_KEY = "test-key";
+      const fetchMock = mockAgenticFetch([
+        { stop_reason: "tool_use", content: [{ type: "tool_use", id: "call_1", name: "record_broker_fills", input: { fills: [] } }] },
+        { stop_reason: "end_turn", content: [{ type: "text", text: "Done." }] },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      const text = { type: "text", text: "Update my portfolio from this" };
+      const content = withImage ? [text, { type: "image", mimeType: "image/png", data: "aGVsbG8=" }] : [text];
+      const res = fakeRes();
+
+      await getHandler("/chat")({ body: { messages: [{ role: "user", content }] } } as unknown as Request, res, () => {});
+
+      const providerCalls = fetchMock.mock.calls.filter((c: any) => String(c[0]).includes("api.anthropic.com"));
+      expect(JSON.stringify(JSON.parse(providerCalls[1][1].body).messages.at(-1).content)).toMatch(expected);
+    });
+
     it("stops after N tool-call rounds, forcing a final tools-less call at the cap", async () => {
       process.env.ANTHROPIC_API_KEY = "test-key";
       const toolUseResponse = {

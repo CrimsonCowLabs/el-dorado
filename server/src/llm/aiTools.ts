@@ -18,6 +18,7 @@ import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionCha
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
 import { GET_VALUATION_HISTORY_TOOL, runGetValuationHistoryTool } from "./valuationTools.js";
 import { PROPOSE_STATEMENT_IMPORT_TOOL, runProposeStatementImportTool } from "./statementTools.js";
+import { RECORD_BROKER_FILLS_TOOL, runRecordBrokerFillsTool } from "./brokerFillTools.js";
 
 export const aiToolRegistry = createAiToolRegistry();
 
@@ -40,3 +41,5 @@ aiToolRegistry.register({ def: GET_VALUATION_HISTORY_TOOL, run: runGetValuationH
 aiToolRegistry.register({ def: PROPOSE_STATEMENT_IMPORT_TOOL, run: runProposeStatementImportTool });
 // A Credit Spread is closed at one net debit, as a Broker fills it, only as a CLOSE_SPREAD Pending Action (ADR-0022).
 aiToolRegistry.register({ def: PROPOSE_CLOSE_CREDIT_SPREAD_TOOL, run: runProposeCloseCreditSpreadTool });
+// But fills a screenshot shows the broker already filled are written at once, each undoable (ADR-0023).
+aiToolRegistry.register({ def: RECORD_BROKER_FILLS_TOOL, run: runRecordBrokerFillsTool });

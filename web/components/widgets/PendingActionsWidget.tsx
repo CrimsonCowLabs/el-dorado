@@ -11,7 +11,7 @@ export type PendingAction = {
   id: number;
   portfolio_id: number;
   operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH" | "CLOSE_SPREAD";
-  status: "pending" | "confirmed" | "rejected";
+  status: "pending" | "confirmed" | "rejected" | "applied" | "undone";
   transaction_id: number | null;
   payload: string;
   created_at: string;
@@ -343,6 +343,47 @@ function TransactionProposalCard({ pa, pid, onDone }: CardProps) {
   );
 }
 
+/** How long a Recorded Fill stays listed here to undo. */
+const RECORDED_LISTED_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** SQLite's UTC "YYYY-MM-DD HH:MM:SS" as epoch milliseconds. */
+const sqliteTime = (at: string) => Date.parse(at.replace(" ", "T") + "Z");
+
+/** What a Recorded Fill wrote, in a line: a Transaction's fill or a Spread Close. */
+function recordedSummary(pa: PendingAction): string {
+  if (pa.operation === "CLOSE_SPREAD") {
+    const p = JSON.parse(pa.payload) as SpreadClosePayload;
+    return `Closed ${p.quantity} ${p.symbol} ${p.option_type ?? ""} ${p.short_strike}/${p.long_strike} ${p.expiration ?? ""} @ ${p.price} net debit`;
+  }
+  const p = JSON.parse(pa.payload) as TxPayload;
+  const what = p.instrument_type === "OPTION" ? `${p.symbol} ${p.option_type} $${p.strike} ${p.expiration}` : p.symbol;
+  return `${p.side} ${p.quantity} ${what} @ ${p.price}`;
+}
+
+/**
+ * A Recorded Fill (ADR-0023): a fill the AI wrote straight to the ledger from a screenshot of the
+ * broker's own fills, with nothing to confirm. Listed for a week so a misread one can be undone.
+ */
+function RecordedFillCard({ pa, pid }: { pa: PendingAction; pid: number }) {
+  const qc = useQueryClient();
+  const undo = useMutation({
+    mutationFn: () => apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/undo`, {}),
+    onSuccess: () => {
+      for (const key of ["pending-actions", "positions", "transactions", "portfolio-values"]) qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+  return (
+    <div className="border-b border-[var(--border)] p-2 flex gap-2 items-center text-[12px]" data-testid="recorded-fill">
+      <span className="flex-1">{recordedSummary(pa)}</span>
+      <span className="dim text-[11px]">{new Date(sqliteTime(pa.created_at)).toLocaleString()}</span>
+      <button className="term-btn hover:text-[var(--down)]" disabled={undo.isPending} onClick={() => undo.mutate()}>
+        UNDO
+      </button>
+      {undo.error && <span className="down text-[11px]">{(undo.error as Error).message}</span>}
+    </div>
+  );
+}
+
 export default function PendingActionsWidget() {
   const { data: portfolios = [] } = useQuery({
     queryKey: ["portfolios"],
@@ -356,16 +397,32 @@ export default function PendingActionsWidget() {
     enabled: !!pid,
   });
 
+  const { data: applied = [] } = useQuery({
+    queryKey: ["pending-actions", pid, "applied"],
+    queryFn: () => apiGet<PendingAction[]>(`/api/portfolios/${pid}/pending-actions?status=applied`),
+    enabled: !!pid,
+  });
+  const recorded = applied.filter((pa) => Date.now() - sqliteTime(pa.created_at) < RECORDED_LISTED_MS);
+
   if (!pid) return <div className="dim p-2">No portfolio yet.</div>;
   if (isLoading) return <div className="dim p-2">Loading…</div>;
-  if (pendingActions.length === 0) {
-    return <div className="dim p-2">No Pending Actions. AI-proposed transactions will show up here for review.</div>;
-  }
 
   return (
     <div>
-      {pendingActions.map((pa) =>
-        pa.operation === "SET_CASH" ? <CashProposalCard key={pa.id} pa={pa} pid={pid} /> : <PendingActionCard key={pa.id} pa={pa} pid={pid} />
+      {pendingActions.length === 0 ? (
+        <div className="dim p-2">No Pending Actions. AI-proposed transactions will show up here for review.</div>
+      ) : (
+        pendingActions.map((pa) =>
+          pa.operation === "SET_CASH" ? <CashProposalCard key={pa.id} pa={pa} pid={pid} /> : <PendingActionCard key={pa.id} pa={pa} pid={pid} />
+        )
+      )}
+      {recorded.length > 0 && (
+        <>
+          <div className="amber font-bold text-[11px] px-2 pt-2">RECORDED BY AI · from your broker's fills</div>
+          {recorded.map((pa) => (
+            <RecordedFillCard key={pa.id} pa={pa} pid={pid} />
+          ))}
+        </>
       )}
     </div>
   );
