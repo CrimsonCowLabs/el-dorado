@@ -189,7 +189,8 @@ describe("settingsBoard: groups and Admin gating", () => {
     expect(groups[0].rows.every((r) => r.group === "personal")).toBe(true);
     expect(groups[1].rows.every((r) => r.group === "server")).toBe(true);
     expect(groups[0].rows[3]).toMatchObject({ label: "plugin-tasty", href: "/settings/brokers/tasty" });
-    expect(groups[1].rows[2]).toMatchObject({ label: "plugin-tasty", href: "/settings/plugins/tasty" });
+    expect(groups[1].rows[2]).toMatchObject({ label: "plugin-tasty Plugin", href: "/settings/plugins/tasty" });
+    expect(groups[1].rows[3]).toMatchObject({ label: "plugin-news", href: "/settings/plugins/news" });
   });
 
   it("gives anyone else only the Personal rows, as it does while it isn't known whether they're an Admin", () => {
@@ -245,6 +246,25 @@ describe("settingsBoard: the LLM Provider", () => {
       source: "server",
       lamp: "lit",
     });
+  });
+
+  // #92: the Source follows where the value comes from, as the panel says it.
+  it("is the server's when the User's own LLM Provider is the server's, else the User's own", () => {
+    const servers = { available: true, source: "own" as const, sharedAi: false, ownIsServers: true };
+    expect(shown(row({ settings: anthropic(), ai: servers }, "llm-provider"))).toEqual({
+      value: "Anthropic · claude-sonnet",
+      source: "server",
+      lamp: "lit",
+    });
+    const noKey = anthropic({ key: secret("ANTHROPIC_API_KEY", false) });
+    const unset = { ...servers, available: false, source: null };
+    expect(shown(row({ settings: noKey, ai: unset }, "llm-provider"))).toEqual({
+      value: "Anthropic · no key",
+      source: "server",
+      lamp: "unlit",
+    });
+    const own = { ...servers, ownIsServers: false };
+    expect(row({ settings: anthropic(), ai: own }, "llm-provider").source).toBe("own");
   });
 
   it("takes a base URL or a ChatGPT sign-in as its connection", () => {
@@ -605,7 +625,7 @@ describe("filterSettingsBoard", () => {
 
   // #87: a Plugin's name is its npm package name, which the board would cut short; its row is
   // named without the scope and the el-dorado-plugin- prefix, and a filter still finds it by the
-  // package name.
+  // package name. #92: a Broker Plugin's Server row ends in "Plugin", so no two rows share a name.
   it("names a Plugin's rows without its package scope and prefix, still found by its package name", () => {
     const tasty = brokerPlugin("tastytrade", { name: "@crimsoncowlabs/el-dorado-plugin-tastytrade" });
     const paper = plugin("paper", { name: "el-dorado-plugin-paper-broker" });
@@ -613,13 +633,30 @@ describe("filterSettingsBoard", () => {
     const groups = settingsBoard({ admin: true, plugins: [tasty, paper, plainName] });
     const label = (id: string) => groups.flatMap((g) => g.rows).find((r) => r.id === id)?.label;
     expect(label("brokers/tastytrade")).toBe("tastytrade");
-    expect(label("plugins/tastytrade")).toBe("tastytrade");
+    expect(label("plugins/tastytrade")).toBe("tastytrade Plugin");
     expect(label("plugins/paper")).toBe("paper-broker");
     expect(label("plugins/x")).toBe("Unusual Whales");
     expect(filterSettingsBoard(groups, "crimsoncowlabs/el-dorado-plugin-tasty").flatMap((g) => g.rows.map((r) => r.id))).toEqual([
       "brokers/tastytrade",
       "plugins/tastytrade",
     ]);
+    expect(filterSettingsBoard(groups, "tastytrade").flatMap((g) => g.rows.map((r) => r.label))).toEqual([
+      "tastytrade",
+      "tastytrade Plugin",
+    ]);
+  });
+
+  it("keeps a Broker Plugin's Server row name while it is off and has no Broker row", () => {
+    const off = brokerPlugin("tastytrade", { name: "@crimsoncowlabs/el-dorado-plugin-tastytrade", enabled: false });
+    const rows = settingsBoard({ admin: true, plugins: [off] }).flatMap((g) => g.rows);
+    expect(rows.find((r) => r.id === "brokers/tastytrade")).toBeUndefined();
+    expect(rows.find((r) => r.id === "plugins/tastytrade")?.label).toBe("tastytrade Plugin");
+  });
+
+  it("gives no two rows the same name", () => {
+    const groups = settingsBoard({ admin: true, plugins: [brokerPlugin("tasty"), plugin("grant", { tradeGrant: true }), plugin("news")] });
+    const labels = groups.flatMap((g) => g.rows.map((r) => r.label));
+    expect(new Set(labels).size).toBe(labels.length);
   });
 });
 

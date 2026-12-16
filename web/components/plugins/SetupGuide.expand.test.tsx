@@ -25,6 +25,6 @@ describe("SetupGuide, complete", () => {
     fireEvent.click(screen.getByRole("button", { name: "show steps" }));
     expect(screen.getByText(/Paste your token/)).toBeTruthy();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    expect(screen.queryByText("Setup complete ✓")).toBeNull();
+    expect(screen.queryByText("Setup complete")).toBeNull();
   });
 });

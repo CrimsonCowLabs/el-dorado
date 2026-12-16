@@ -15,6 +15,7 @@ import { describeMarketDataKind, type MarketDataKindView } from "./marketDataSou
 import type { PasskeySummary } from "./passkeys";
 import {
   brokersPagePlugins,
+  hasSomethingPersonal,
   personalPluginSettings,
   serverPluginSettings,
   type PluginSettingView,
@@ -221,7 +222,8 @@ type RowState = {
   checking?: boolean;
   /** Whether each Setting in it can be changed here (not set by environment). */
   sources?: Array<{ editable: boolean }>;
-  /** Shown as the server's even in the Personal group (Shared AI lending one). */
+  /** Shown as the server's even in the Personal group (Shared AI lending one, or a User whose own
+   * LLM Provider is the server's). */
   showAsServer?: boolean;
   settingLabels?: string[];
 };
@@ -341,7 +343,8 @@ function llmProviderRow(
   loaded: boolean,
   failed: ReadonlySet<SettingsBoardFeed>
 ): RowState {
-  const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS };
+  // The first Admin's own LLM Provider is the server's (#92), as the panel says: its Source too.
+  const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS, showAsServer: input.ai?.ownIsServers === true };
   if (!loaded) return { ...base, value: "", on: false };
   const providerSetting = find("LLM_PROVIDER");
   // The server always reports LLM_PROVIDER, with its default; see chosenProvider.
@@ -483,11 +486,15 @@ function brokerRow(plugin: PluginView): RowState {
 function pluginRow(plugin: PluginView): RowState {
   const serverSettings = serverPluginSettings(plugin);
   const dot = pluginStatusDot(plugin);
+  const names = pluginRowNames(
+    plugin,
+    serverSettings.map((s) => s.label)
+  );
   return {
-    ...pluginRowNames(
-      plugin,
-      serverSettings.map((s) => s.label)
-    ),
+    ...names,
+    // A Broker Plugin's Broker row keeps the short name; this one says it is the Plugin (#92), on
+    // or off, so no two rows share a name.
+    label: hasSomethingPersonal(plugin) ? `${names.label} Plugin` : names.label,
     value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
     on: dot !== "off" && dot !== "needs-setup",
     failing: dot === "failed",

@@ -265,8 +265,9 @@ export function brokersPagePlugins(plugins: PluginView[]): PluginView[] {
   return plugins.filter((p) => p.enabled && hasSomethingPersonal(p));
 }
 
-/** Whether a Plugin has something for each User to give it: per-user Settings or a Trade Grant. */
-function hasSomethingPersonal(plugin: PluginView): boolean {
+/** Whether a Plugin has something for each User to give it: per-user Settings or a Trade Grant.
+ * Such a Plugin is a Broker Plugin, with a Broker row while it is on. */
+export function hasSomethingPersonal(plugin: PluginView): boolean {
   return plugin.tradeGrant !== undefined || personalPluginSettings(plugin).length > 0;
 }
 

@@ -184,6 +184,17 @@ describe("pluginSetupGuide (Plugin API 2.4.0, #42)", () => {
     }
   });
 
+  // #92: a step done when connected has failed while the connection's last answer is a failure.
+  it("has failed a connected step while the connection's last check failed", () => {
+    const at = "2026-01-01T00:00:00Z";
+    const failed = { state: "failed" as const, message: "Refused.", checkedAt: at };
+    const ticks = (connection: PluginView["connection"]) =>
+      pluginSetupGuide(plugin("a", true, { setupSteps: [info, paste(false), check(false)], connection }))?.steps.map((s) => s.tick);
+    expect(ticks(failed)).toEqual(["info", "todo", "failed"]);
+    expect(ticks({ state: "not-checked" })).toEqual(["info", "todo", "todo"]);
+    expect(ticks(undefined)).toEqual(["info", "todo", "todo"]);
+  });
+
   it("is complete once every step that can tick has, whatever the informational ones", () => {
     expect(pluginSetupGuide(plugin("a", true, { setupSteps: [info, paste(true), check(true)] }))?.complete).toBe(true);
     expect(pluginSetupGuide(plugin("a", true, { setupSteps: [info, paste(false), check(true)] }))?.complete).toBe(false);

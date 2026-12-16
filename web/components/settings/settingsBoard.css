@@ -299,6 +299,20 @@
   border-color: var(--so-rule);
   background: var(--so-well);
 }
+/* A setup step, or the guide once complete, leads with the board's lamp (#92): lit for done,
+   unlit for to do, red for failed, centred on the first line. An informational step keeps the
+   lamp's place without one. */
+.settings-board .settings-setup-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.settings-board .settings-setup-line > .so-lamp {
+  margin-top: calc((1lh - 12px) / 2);
+}
+.settings-board .settings-setup-line > .so-lamp[data-no-lamp] {
+  visibility: hidden;
+}
 .settings-board .settings-panel-body select {
   min-height: 36px;
   padding: 0 8px;

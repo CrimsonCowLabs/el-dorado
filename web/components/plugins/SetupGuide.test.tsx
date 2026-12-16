@@ -28,11 +28,23 @@ describe("SetupGuide", () => {
     expect(listed.map(([tick]) => tick)).toEqual(["info", "done", "todo"]);
     expect(listed[0][1]).toContain("1. Make an account.");
     expect(listed[1][1]).toContain("2. Paste your token.");
-    expect(listed[1][1]).toContain("✓");
     expect(listed[1][1]).toContain("(done)");
-    expect(listed[2][1]).toContain("○");
     expect(listed[2][1]).toContain("(not done yet)");
     expect(listed[0][1]).not.toMatch(/\((not )?done/);
+  });
+
+  // #92: the board's lamps rather than glyphs, each step's state still in words for a screen reader.
+  it("leads each step with the board's lamp: lit done, unlit to do, red failed, none for information", () => {
+    const failed: PluginSetupGuide = { steps: [...OPEN.steps, { number: 4, text: "Connect.", tick: "failed" }], complete: false };
+    const listed = steps(render(failed));
+    const lamp = (html: string) => html.match(/<span class="so-lamp"([^>]*)><\/span>/)?.[1] ?? "";
+    expect(listed.map(([, html]) => lamp(html).match(/data-lamp="(\w+)"/)?.[1] ?? null)).toEqual([null, "lit", "unlit", "failing"]);
+    expect(lamp(listed[0][1])).toContain("data-no-lamp");
+    for (const [, html] of listed) {
+      expect(lamp(html)).toContain('aria-hidden="true"');
+      expect(html).not.toMatch(/[✓○·]/);
+    }
+    expect(listed[3][1]).toContain("(failed)");
   });
 
   it("links a step's url as Open ↗ after its sentence, in a new tab, with noopener noreferrer", () => {
@@ -54,7 +66,8 @@ describe("SetupGuide", () => {
   it("collapses to one line once every step that can tick has, with a button to show the steps", () => {
     const html = render(COMPLETE);
     expect(html).toContain('data-setup-guide="complete"');
-    expect(html.replace(/<[^>]+>/g, "")).toBe("Setup complete ✓ — show steps");
+    expect(html.replace(/<[^>]+>/g, "")).toBe("Setup complete — show steps");
+    expect(html).toContain('<span class="so-lamp" data-lamp="lit" aria-hidden="true"></span>');
     expect(html).toMatch(/<button type="button"[^>]*aria-expanded="false"[^>]*>show steps<\/button>/);
     expect(html).not.toContain("<li");
   });
