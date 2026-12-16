@@ -21,7 +21,14 @@ import {
   type PluginsResponse,
 } from "./pluginSettings";
 import { PROVIDER_SIGN_IN_PATH, PROVIDER_SIGN_IN_QUERY_KEY, type ProviderSignInResponse } from "./providerSignIn";
-import { BROKER_PREFIX, settingsBoard, type SettingsBoardGroup, type SettingsBoardInput, type SettingsItemId } from "./settingsBoard";
+import {
+  BROKER_PREFIX,
+  settingsBoard,
+  type SettingsBoardGroup,
+  type SettingsBoardInput,
+  type SettingsBoardSource,
+  type SettingsItemId,
+} from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
 import { fetchUsers, usersQueryKey } from "./users";
 import { useIsAdmin } from "./useWebSession";
@@ -115,8 +122,21 @@ export function useSettingsBoard(
     enabled: admin === true,
   });
 
+  // Each answer whose last load failed: the rows it feeds say "couldn't load" (#91).
+  const sources: Array<[SettingsBoardSource, { error: unknown }]> = [
+    ["settings", settings],
+    ["plugins", plugins],
+    ["ai", ai],
+    ["providerSignIn", providerSignIn],
+    ["apiTokens", apiTokens],
+    ["users", users],
+    ["marketData", marketData],
+  ];
+  const failed = sources.filter(([, q]) => q.error).map(([source]) => source);
+
   const groups = settingsBoard({
     admin,
+    failed,
     settings: settings.data?.settings,
     plugins: plugins.data?.plugins,
     ai: ai.data,

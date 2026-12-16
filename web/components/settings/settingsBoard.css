@@ -217,7 +217,7 @@
   font-size: 15px;
   color: var(--so-text);
 }
-.settings-board tr[data-lamp="unlit"] .settings-col-value {
+.settings-board tr:is([data-lamp="unlit"], [data-lamp="unknown"]) .settings-col-value {
   color: var(--so-text-muted);
 }
 .settings-board td.settings-col-source {
@@ -240,9 +240,13 @@
 }
 
 /* Lamps beyond lit (board.css): unlit is amber glass, failing the red default, set by
-   environment a steel lamp, and a check or a save under way glass that breathes */
-.settings-board .so-lamp:is([data-lamp="unlit"], [data-lamp="checking"], [data-lamp="saving"]) {
+   environment a steel lamp, a check or a save under way glass that breathes, and a row whose
+   data couldn't load (#91) glass held still at the breath's dim end: it claims nothing */
+.settings-board .so-lamp:is([data-lamp="unlit"], [data-lamp="checking"], [data-lamp="saving"], [data-lamp="unknown"]) {
   background: var(--so-amber-glass);
+}
+.settings-board .so-lamp[data-lamp="unknown"] {
+  opacity: 0.45;
 }
 .settings-board .so-lamp[data-lamp="locked"] {
   background: var(--so-steel-lo);

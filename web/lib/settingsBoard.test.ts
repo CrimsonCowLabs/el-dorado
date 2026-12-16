@@ -651,6 +651,65 @@ describe("settingsBoard: every row", () => {
   });
 });
 
+// #91: a row whose data failed to load claims nothing: it reads "couldn't load" under the
+// `unknown` lamp, never an unlit "not set", until its data loads.
+describe("settingsBoard: data that couldn't load", () => {
+  const unknown = { value: "couldn't load", lamp: "unknown" };
+
+  it("shows the LLM Provider rows unknown when the Settings couldn't load, and their real state once they do", () => {
+    expect(row({ failed: ["settings"] }, "llm-provider")).toMatchObject(unknown);
+    expect(row({ failed: ["settings"] }, "llm-advanced")).toMatchObject(unknown);
+    // A refetch that failed over an earlier answer: still nothing to claim.
+    expect(row({ settings: anthropic(), failed: ["settings"] }, "llm-provider")).toMatchObject(unknown);
+    expect(row({ settings: anthropic() }, "llm-provider")).toMatchObject({ value: "Anthropic · claude-sonnet", lamp: "lit" });
+  });
+
+  it("shows the LLM Provider unknown without a key of its own while Shared AI's lending couldn't load", () => {
+    const noKey = anthropic({ key: secret("ANTHROPIC_API_KEY", false) });
+    expect(row({ settings: noKey, failed: ["ai"] }, "llm-provider")).toMatchObject(unknown);
+    // With a key of its own, Shared AI doesn't matter.
+    expect(row({ settings: anthropic(), failed: ["ai"] }, "llm-provider").lamp).toBe("lit");
+  });
+
+  it("shows a ChatGPT sign-in's LLM Provider unknown while the sign-in's status couldn't load", () => {
+    const codex = [plain("LLM_PROVIDER", "openai-codex"), plain("LLM_MODEL", "gpt-5")];
+    expect(row({ settings: codex, failed: ["providerSignIn"] }, "llm-provider")).toMatchObject(unknown);
+  });
+
+  it("shows every row the Settings feed unknown when they couldn't load", () => {
+    for (const id of ["trading-switch", "finnhub", "license-key", "shared-ai", "bargo", "sign-up"]) {
+      expect(row({ failed: ["settings"] }, id)).toMatchObject(unknown);
+    }
+    // Sign-up's mode also comes with the Users.
+    const users = { users: [], signUpMode: "open" as const, maxUsers: { value: null, editable: true } };
+    expect(row({ failed: ["settings"], users }, "sign-up").value).toBe("Open");
+  });
+
+  it("shows a Plugin's rows unknown when the Plugins list couldn't load, and their state once it does", () => {
+    const plugins = [brokerPlugin("tasty"), plugin("news")];
+    expect(row({ plugins, failed: ["plugins"] }, "plugins/news")).toMatchObject(unknown);
+    expect(row({ plugins, failed: ["plugins"] }, "brokers/tasty")).toMatchObject(unknown);
+    expect(row({ plugins }, "plugins/news")).toMatchObject({ value: "on", lamp: "lit" });
+  });
+
+  it("shows the lists unknown when they couldn't load", () => {
+    expect(row({ passkeys: null }, "passkeys")).toMatchObject(unknown);
+    expect(row({ failed: ["apiTokens"] }, "api-tokens")).toMatchObject(unknown);
+    expect(row({ failed: ["users"] }, "users")).toMatchObject(unknown);
+    expect(row({ failed: ["marketData"] }, "market-data-order")).toMatchObject(unknown);
+  });
+
+  it("leaves rows fed by data that loaded alone", () => {
+    expect(row({ settings: anthropic(), failed: ["plugins"] }, "llm-provider").lamp).toBe("lit");
+    expect(row({ failed: ["settings"] }, "password")).toMatchObject({ value: "set", lamp: "lit" });
+  });
+
+  it("still shows a save or a check under way over unknown", () => {
+    expect(row({ failed: ["settings"], saving: ["finnhub"] }, "finnhub").lamp).toBe("saving");
+    expect(row({ failed: ["settings"], checking: ["llm-provider"] }, "llm-provider").lamp).toBe("checking");
+  });
+});
+
 describe("settingsBoard: set by environment", () => {
   it("locks each Setting-backed row whose Settings all come from the environment", () => {
     const env = [

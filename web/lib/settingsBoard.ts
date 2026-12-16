@@ -130,10 +130,25 @@ export function settingsItemOf(
  * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set and working (a check not run yet
  * counts as working); `unlit`, not set or off; `failing` red, a failed check or a refused key;
  * `checking`, a check is running; `saving`, its panel is saving it, the lamp dimmed to glass
- * until it relights (#87); `locked`, set by environment, so it can't be changed here. A save under way
- * wins, then a running check, then a failure, then the environment.
+ * until it relights (#87); `locked`, set by environment, so it can't be changed here; `unknown`,
+ * what it shows couldn't be loaded, so the lamp claims nothing, held dim in glass (#91). A save
+ * under way wins, then a running check, then a failure, then the environment.
  */
-export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" | "locked";
+export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" | "locked" | "unknown";
+
+/** What an unknown row's value cell reads (#91). */
+export const COULDNT_LOAD = "couldn't load";
+
+/** The answers the board is drawn from that can fail to load (each a field of SettingsBoardInput). */
+export type SettingsBoardSource =
+  | "settings"
+  | "plugins"
+  | "ai"
+  | "providerSignIn"
+  | "passkeys"
+  | "apiTokens"
+  | "users"
+  | "marketData";
 
 /** Whose value a row shows: the User's own, the environment's, or the server's. */
 export type SettingsRowSource = "own" | "env" | "server";
@@ -174,7 +189,7 @@ export type SettingsBoardInput = {
   llmOnLoad?: LlmOnLoadChecks;
   /** Whether that check is still running, so each row it checks shows the `checking` lamp. */
   llmOnLoadChecking?: boolean;
-  /** The User's passkeys; null when they can't be loaded. */
+  /** The User's passkeys; null when they can't be loaded, as if `failed` named them. */
   passkeys?: PasskeySummary[] | null;
   apiTokens?: ApiToken[];
   /** GET /api/users, an Admin's. */
@@ -185,6 +200,9 @@ export type SettingsBoardInput = {
   checking?: readonly SettingsItemId[];
   /** The items whose panel is saving them (#87). */
   saving?: readonly SettingsItemId[];
+  /** The answers whose last load failed (#91), even over an earlier answer still held: each row
+   * they feed is `unknown` rather than shown from data that may no longer be so. */
+  failed?: readonly SettingsBoardSource[];
   /** Now, for whether an API Token has expired. */
   now?: number;
 };
@@ -196,6 +214,8 @@ type RowState = {
   /** Its base lamp: whether it is set (and working, as far as is known). */
   on: boolean;
   failing?: boolean;
+  /** What it shows couldn't be loaded (#91). */
+  unknown?: boolean;
   /** A check of it is running (the on-load check, #88). */
   checking?: boolean;
   /** Whether each Setting in it can be changed here (not set by environment). */
@@ -211,26 +231,31 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   const plugins = input.plugins ?? [];
   const find = (name: string) => settings.find((s) => s.name === name);
   const loaded = input.settings !== undefined;
+  const failed = new Set<SettingsBoardSource>(input.failed ?? []);
+  if (input.passkeys === null) failed.add("passkeys");
+  // A row fed by an answer that couldn't load shows only that (#91), whatever was there before.
+  const from = (source: SettingsBoardSource, state: RowState): RowState => (failed.has(source) ? unknownRow(state) : state);
+  const fromSettings = (state: RowState) => from("settings", state);
 
   const personal: Array<[SettingsItemId, RowState]> = [
-    ["llm-provider", llmProviderRow(input, find, loaded)],
-    ["llm-advanced", llmAdvancedRow(input, find, loaded)],
-    ["trading-switch", switchRow("Trading Switch", find("TRADING_ENABLED"), loaded)],
-    ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, brokerRow(p)]),
-    ["passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey")],
+    ["llm-provider", fromSettings(llmProviderRow(input, find, loaded, failed))],
+    ["llm-advanced", fromSettings(llmAdvancedRow(input, find, loaded))],
+    ["trading-switch", fromSettings(switchRow("Trading Switch", find("TRADING_ENABLED"), loaded))],
+    ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, from("plugins", brokerRow(p))]),
+    ["passkeys", from("passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey"))],
     ["password", { label: "Password", value: "set", on: true }],
     ["sessions", { label: "Sessions", value: "signed in", on: true, settingLabels: ["Sign out other sessions"] }],
-    ["api-tokens", countRow("API Tokens", input.apiTokens?.filter((t) => !isExpired(t, input.now)), "token")],
+    ["api-tokens", from("apiTokens", countRow("API Tokens", input.apiTokens?.filter((t) => !isExpired(t, input.now)), "token"))],
   ];
   const server: Array<[SettingsItemId, RowState]> = [
-    ["finnhub", keyRow("Finnhub key", find("FINNHUB_API_KEY"), loaded)],
-    ["market-data-order", marketDataRow(input.marketData)],
-    ...plugins.map((p): [SettingsItemId, RowState] => [`${PLUGIN_PREFIX}${p.id}`, pluginRow(p)]),
-    ["license-key", licenseKeyRow(find(LICENSE_KEY_SETTING), loaded)],
-    ["sign-up", signUpRow(find("SIGN_UP_MODE"), find("MAX_USERS"), input.users)],
-    ["users", countRow("Users", input.users?.users, "User")],
-    ["shared-ai", switchRow("Shared AI", find("SHARED_AI"), loaded)],
-    ["bargo", keyRow("Bargo key", find("BARGO_API_KEY"), loaded)],
+    ["finnhub", fromSettings(keyRow("Finnhub key", find("FINNHUB_API_KEY"), loaded))],
+    ["market-data-order", from("marketData", marketDataRow(input.marketData))],
+    ...plugins.map((p): [SettingsItemId, RowState] => [`${PLUGIN_PREFIX}${p.id}`, from("plugins", pluginRow(p))]),
+    ["license-key", fromSettings(licenseKeyRow(find(LICENSE_KEY_SETTING), loaded))],
+    ["sign-up", signUpRow(find("SIGN_UP_MODE"), find("MAX_USERS"), input.users, failed)],
+    ["users", from("users", countRow("Users", input.users?.users, "User"))],
+    ["shared-ai", fromSettings(switchRow("Shared AI", find("SHARED_AI"), loaded))],
+    ["bargo", fromSettings(keyRow("Bargo key", find("BARGO_API_KEY"), loaded))],
   ];
 
   const checking = new Set(input.checking ?? []);
@@ -245,6 +270,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
       let lamp: SettingsLamp = state.on ? "lit" : "unlit";
       if (locked) lamp = "locked";
       if (state.failing) lamp = "failing";
+      if (state.unknown) lamp = "unknown";
       if (checking.has(id) || state.checking) lamp = "checking";
       if (saving.has(id)) lamp = "saving";
       const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
@@ -284,6 +310,11 @@ const fieldLabel = (name: string) => SETTING_FIELDS[name]?.label ?? name;
 
 const editableOf = (s: { editable: boolean }) => ({ editable: s.editable });
 
+/** A row whose data couldn't load (#91): its name and what a filter finds it by, and nothing else. */
+function unknownRow(state: Pick<RowState, "label" | "settingLabels">): RowState {
+  return { label: state.label, settingLabels: state.settingLabels, value: COULDNT_LOAD, on: false, unknown: true };
+}
+
 function isSet(setting: SettingView | undefined): boolean {
   if (!setting) return false;
   return setting.secret ? setting.set : !!setting.value;
@@ -303,7 +334,12 @@ const LLM_PROVIDER_LABELS = [
   "Sign in with ChatGPT",
 ];
 
-function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean): RowState {
+function llmProviderRow(
+  input: SettingsBoardInput,
+  find: Find,
+  loaded: boolean,
+  failed: ReadonlySet<SettingsBoardSource>
+): RowState {
   const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS };
   if (!loaded) return { ...base, value: "", on: false };
   const providerSetting = find("LLM_PROVIDER");
@@ -317,7 +353,8 @@ function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean):
   let missing: string | null = null;
   if (provider === "none") missing = "AI off";
   else if (choice?.signIn) {
-    // Until the sign-in's status loads, it counts as not signed in.
+    // Until the sign-in's status loads, it counts as not signed in; if it couldn't, it isn't known.
+    if (failed.has("providerSignIn")) return unknownRow(base);
     const signIn = input.providerSignIn?.state;
     if (signIn !== "signed-in" && signIn !== "expired") missing = "not signed in";
   } else if (choice?.connectionSetting && !isSet(connection)) {
@@ -327,6 +364,8 @@ function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean):
   if (missing) {
     // Shared AI lends the server's LLM Provider to a User without one of their own (#69).
     if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, showAsServer: true };
+    // Whether Shared AI lends one couldn't be loaded, so neither is known.
+    if (failed.has("ai")) return unknownRow(base);
     return { ...base, value: provider === "none" ? missing : `${shortProviderLabel(provider)} · ${missing}`, on: false, sources };
   }
   const name = shortProviderLabel(provider);
@@ -467,16 +506,25 @@ function marketDataRow(kinds: MarketDataKindView[] | undefined): RowState {
 }
 
 /** Sign-up mode: lit while people can sign up (Invite or Open), unlit while Closed. */
-function signUpRow(mode: SettingView | undefined, maxUsers: SettingView | undefined, users: UsersList | undefined): RowState {
+function signUpRow(
+  mode: SettingView | undefined,
+  maxUsers: SettingView | undefined,
+  users: UsersList | undefined,
+  failed: ReadonlySet<SettingsBoardSource>
+): RowState {
   const label = "Sign-up";
   const settingLabels = ["Sign-up mode", "Maximum Users", "Invite links"];
-  const id = (mode && !mode.secret && mode.value) || users?.signUpMode;
-  if (!id) return { label, value: "", on: false, settingLabels };
+  // The mode comes with the Settings and with the Users: either answer will do.
+  const id = (!failed.has("settings") && mode && !mode.secret && mode.value) || (!failed.has("users") && users?.signUpMode);
+  if (!id) {
+    const state = { label, value: "", on: false, settingLabels };
+    return failed.has("settings") || failed.has("users") ? unknownRow(state) : state;
+  }
   return {
     label,
     value: SIGN_UP_MODES.find((m) => m.id === id)?.label ?? id,
     on: id !== "closed",
-    sources: [mode, maxUsers].filter((s): s is SettingView => !!s).map(editableOf),
+    sources: failed.has("settings") ? [] : [mode, maxUsers].filter((s): s is SettingView => !!s).map(editableOf),
     settingLabels,
   };
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import SettingsShell from "./SettingsShell";
@@ -9,6 +9,7 @@ import { usePanelActivity, usePanelBusy } from "./panelActivity";
 import { useUnsavedEdits } from "./unsavedEdits";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import { PLUGIN_SETTINGS_QUERY_KEY, type PluginView } from "../../lib/pluginSettings";
+import { SETTINGS_QUERY_KEY } from "../../lib/settingsForm";
 import { webSessionQuery } from "../../lib/useWebSession";
 
 // The Settings page's frame (#51, ADR-0018), in the board look since #84: the TopBar (#52), a
@@ -73,11 +74,12 @@ function renderAt(
   // Who is signed in, as /auth/session says; left out, it never answers.
   if (role) client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role });
   if (plugins) client.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, { plugins });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <SettingsShell />
     </QueryClientProvider>
   );
+  return { ...rendered, client };
 }
 
 const link = (name: string) => screen.getByRole("link", { name });
@@ -290,8 +292,17 @@ describe("SettingsShell", () => {
     const noop = () => {};
     const media = (query: string) => ({ matches: false, media: query, addEventListener: noop, removeEventListener: noop });
     vi.stubGlobal("matchMedia", media as unknown as typeof window.matchMedia);
-    // The board's queries answer (here, fail) so it has settled: nothing flips while it loads.
-    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("down"))));
+    // The board's queries answer so it has settled: nothing flips while it loads. The Plugins
+    // list, which this row shows, loads; the rest fail.
+    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) =>
+        path === "/api/settings/plugins"
+          ? Promise.resolve(json({ plugins: [plugin("tastytrade")] }))
+          : Promise.reject(new Error("down"))
+      )
+    );
     renderAt("/settings/plugins/tastytrade", { saving: true, plugins: [plugin("tastytrade")] });
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     const row = link("tastytrade").closest("tr")!;
@@ -303,6 +314,53 @@ describe("SettingsShell", () => {
     const chars = [...row.querySelectorAll(".settings-col-value .so-flip-char")];
     expect(chars.map((c) => c.textContent).join("")).toBe("on");
     expect(chars.every((c) => c.hasAttribute("data-flip"))).toBe(true);
+  });
+
+  // #91: a row whose data failed to load claims nothing: "couldn't load" under the `unknown`
+  // lamp, the error line above the board, and its real state once the data loads.
+  it("shows rows whose data couldn't load as unknown, then their real state once it loads", async () => {
+    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+    const settings = [
+      { name: "LLM_PROVIDER", tier: "setup", source: "stored", editable: true, secret: false, value: "anthropic" },
+      { name: "ANTHROPIC_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
+    ];
+    let up = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) => {
+        if (!up && (path === "/api/settings" || path === "/api/settings/plugins")) return Promise.reject(new Error("down"));
+        if (path === "/api/settings") return Promise.resolve(json({ settings }));
+        if (path === "/api/settings/plugins") return Promise.resolve(json({ plugins: [plugin("news")] }));
+        const ok = { state: "ok", message: "", checkedAt: "2026-12-15T00:00:00Z" };
+        if (path === "/api/settings/llm-checks") return Promise.resolve(json({ provider: ok, fallback: { state: "none" } }));
+        return new Promise<Response>(() => {});
+      })
+    );
+    const { client } = renderAt("/settings/passkeys", { plugins: [plugin("news")] });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const rowOf = (name: string) => link(name).closest("tr")!;
+    const lampOf = (name: string) => rowOf(name).querySelector(".so-lamp")!.getAttribute("data-lamp");
+    const valueOf = (name: string) => rowOf(name).querySelector(".settings-col-value")!.getAttribute("title");
+    for (const name of ["LLM Provider", "LLM Provider advanced", "news"]) {
+      expect(lampOf(name)).toBe("unknown");
+      expect(valueOf(name)).toBe("couldn't load");
+      expect(within(rowOf(name)).getByText("Unknown")).toBeTruthy();
+    }
+    const alerts = screen.getAllByRole("alert").map((a) => a.textContent);
+    expect(alerts).toEqual(expect.arrayContaining([expect.stringContaining("Couldn't load settings: down")]));
+    expect(alerts).toEqual(expect.arrayContaining([expect.stringContaining("Couldn't load plugins: down")]));
+
+    // The server comes back and the board asks again (a retry, or a reload's fresh answers).
+    up = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: SETTINGS_QUERY_KEY, exact: true });
+      await client.refetchQueries({ queryKey: PLUGIN_SETTINGS_QUERY_KEY, exact: true });
+    });
+    await waitFor(() => expect(lampOf("LLM Provider")).toBe("lit"));
+    expect(valueOf("LLM Provider")).toBe("Anthropic");
+    expect(lampOf("news")).toBe("lit");
+    expect(valueOf("news")).toBe("on");
+    expect(screen.queryByText(/Couldn't load settings/)).toBeNull();
   });
 
   // #88: as the board loads, it checks the LLM Provider and each Broker due a check, each row

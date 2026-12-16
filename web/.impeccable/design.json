@@ -541,6 +541,11 @@
         "purpose": "A row's lamp while a check runs (checking) or its panel saves (saving)."
       },
       {
+        "name": "settings-lamp-unknown",
+        "value": "opacity 0.45, still, on Amber Glass",
+        "purpose": "A row's lamp when its data couldn't load (unknown, #91): the breath held at its dim end, claiming nothing; its value reads \"couldn't load\"."
+      },
+      {
         "name": "flap-reduced-motion",
         "value": "none",
         "purpose": "With prefers-reduced-motion: reduce no cell animates; text swaps in one step. Board changes are announced once in a polite live region. On Settings the value swaps and the lamp simply changes: no relight, no breathing."

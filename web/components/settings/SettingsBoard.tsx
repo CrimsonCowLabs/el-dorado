@@ -24,6 +24,7 @@ const LAMP_TEXT: Record<SettingsLamp, string> = {
   checking: "Checking",
   saving: "Saving",
   locked: "Set by environment",
+  unknown: "Unknown",
 };
 
 const SOURCE_TEXT: Record<SettingsRowSource, string> = { own: "Own", env: "Env", server: "Server" };
