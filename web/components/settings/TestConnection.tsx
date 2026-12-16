@@ -9,8 +9,9 @@ type Props = {
 
 /**
  * The Test connection button and its result (ADR-0010, eodgooch/OpenTerminal#172): success, or a readable reason
- * for failure. A failure is a warning only; saving stays possible. Shown under the AI
- * assistant fields in the Settings page, and reused by the Setup Wizard (eodgooch/OpenTerminal#174).
+ * for failure. A failure is a warning only; saving stays possible. Shown by the Setup Wizard
+ * (eodgooch/OpenTerminal#174); the Settings page's LLM Provider panel has Test connection in its
+ * foot instead, and its result in the status line (#85).
  */
 export default function TestConnection({ test }: Props) {
   if (!test.available) return null;

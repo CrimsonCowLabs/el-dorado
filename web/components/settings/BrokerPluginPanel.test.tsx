@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BrokerPluginCard } from "./BrokerPlugins";
+import { BrokerPluginPanelView } from "./BrokerPluginPanel";
 import {
   brokersPagePlugins,
   buildPersonalPluginUpdate,
@@ -9,8 +9,9 @@ import {
   type PluginView,
 } from "../../lib/pluginSettings";
 
-// Settings › Brokers' Plugins (ADR-0021, #65): each User's own Broker credentials, connection and
-// Trade Grant, moved there from the Plugins page, which is an Admin's.
+// A Broker Plugin's panel (ADR-0021, #65, #85): each User's own Broker credentials, connection and
+// Trade Grant, moved there from the Plugins page, which is an Admin's, saved with the panel's one
+// amber Save.
 
 const base = { description: "", source: "default" as const, editable: true, required: false, missing: false };
 const HOST: PluginSettingView = { ...base, key: "host", label: "Host", type: "text", value: "https://broker.test", perUser: false };
@@ -28,21 +29,32 @@ const plugin = (id: string, extra: Partial<PluginView> = {}): PluginView => ({
   ...extra,
 });
 
-const render = (p: PluginView, state: { draft?: Record<string, PluginSettingEdit>; dirty?: boolean; saveSucceeded?: boolean } = {}) =>
+type State = {
+  draft?: Record<string, PluginSettingEdit>;
+  dirty?: boolean;
+  saved?: boolean;
+  saveError?: Error | null;
+  linked?: Parameters<typeof BrokerPluginPanelView>[0]["linked"];
+};
+
+const render = (p: PluginView, state: State = {}) =>
   renderToStaticMarkup(
-    <BrokerPluginCard
+    <BrokerPluginPanelView
       plugin={p}
+      linked={state.linked}
       settingsDraft={state.draft ?? {}}
       onSettingChange={() => {}}
       onTradeGrant={() => {}}
       onCheck={() => {}}
       dirty={state.dirty ?? false}
       saving={false}
-      saveSucceeded={state.saveSucceeded ?? false}
-      saveError={null}
+      saved={state.saved ?? false}
+      saveError={state.saveError ?? null}
       onSave={() => {}}
+      onDiscard={() => {}}
     />
   );
+const amberButtons = (html: string) => html.match(/<button[^>]*so-btn-primary/g) ?? [];
 
 describe("brokersPagePlugins", () => {
   it("lists each switched-on plugin with per-user Settings or a Trade Grant to give, and no other", () => {
@@ -64,23 +76,43 @@ describe("buildPersonalPluginUpdate", () => {
   });
 });
 
-describe("BrokerPluginCard", () => {
-  it("draws the User's own credentials, never the server's, with a Save of its own", () => {
+describe("BrokerPluginPanelView", () => {
+  it("draws the User's own credentials, never the server's, in a form with one amber Save", () => {
     const html = render(plugin("broker", { settings: [HOST, TOKEN] }), { dirty: true });
     expect(html).toContain("Your token");
     expect(html).toContain("1111");
     expect(html).not.toContain("Host");
-    expect(html).toMatch(/<button type="button"[^>]*>Save broker<\/button>/);
-    // It sits in the section's form, so it has none of its own.
-    expect(html).not.toContain("<form");
+    expect(html).toContain("<form");
+    expect(html).toMatch(/<button type="submit"[^>]*so-btn-primary[^>]*>Save<\/button>/);
+    expect(amberButtons(html)).toHaveLength(1);
+    expect(html).toMatch(/<button type="button" class="so-btn"[^>]*>Discard<\/button>/);
   });
 
-  it("shows the User's own connection with a Check", () => {
+  it("disables Save and Discard while nothing differs from what's saved", () => {
+    const html = render(plugin("broker", { settings: [TOKEN] }));
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Save</);
+    expect(html).toMatch(/<button type="button"[^>]*disabled[^>]*>Discard</);
+  });
+
+  it("has no Save for a Plugin with only a Trade Grant, which applies at once", () => {
+    const html = render(plugin("bot", { tradeGrant: false }));
+    expect(html).not.toContain(">Save<");
+    expect(html).not.toContain("<form");
+    expect(amberButtons(html)).toHaveLength(0);
+  });
+
+  it("shows a failed save's error in its status line", () => {
+    const html = render(plugin("broker", { settings: [TOKEN] }), { dirty: true, saveError: new Error("Refused") });
+    expect(html).toMatch(/class="so-error"[^>]*>Refused/);
+  });
+
+  it("shows the User's own connection with a steel Check beside Save", () => {
     const html = render(
       plugin("broker", { settings: [TOKEN], connection: { state: "ok", message: "connected, 1 account.", checkedAt: "2026-12-01T15:00:00.000Z" } })
     );
     expect(html).toContain("connected, 1 account.");
-    expect(html).toContain("Check");
+    expect(html).toMatch(/<button type="button" class="so-btn"[^>]*>Check<\/button>/);
+    expect(amberButtons(html)).toHaveLength(1);
   });
 
   it("offers the User's own Trade Grant to a plugin that trades, off until they give it", () => {
@@ -111,30 +143,15 @@ describe("BrokerPluginCard", () => {
         },
       },
     ];
-    const html = renderToStaticMarkup(
-      <BrokerPluginCard
-        plugin={plugin("broker", { settings: [TOKEN] })}
-        linked={linked}
-        settingsDraft={{}}
-        onSettingChange={() => {}}
-        onTradeGrant={() => {}}
-        onCheck={() => {}}
-        dirty={false}
-        saving={false}
-        saveSucceeded={false}
-        saveError={null}
-        onSave={() => {}}
-      />
-    );
-    expect(html).toContain("Your linked accounts:");
+    const html = render(plugin("broker", { settings: [TOKEN] }), { linked });
+    expect(html).toContain("Your linked accounts");
     expect(html).toContain("My margin");
     expect(html).toContain("Margin (sandbox)");
-    expect(render(plugin("broker", { settings: [TOKEN] }))).not.toContain("Your linked accounts:");
+    expect(render(plugin("broker", { settings: [TOKEN] }))).not.toContain("Your linked accounts");
   });
 
   it("confirms a save until the next edit", () => {
-
-    expect(render(plugin("broker", { settings: [TOKEN] }), { saveSucceeded: true })).toContain("✓ Saved");
-    expect(render(plugin("broker", { settings: [TOKEN] }), { saveSucceeded: true, dirty: true })).not.toContain("✓ Saved");
+    expect(render(plugin("broker", { settings: [TOKEN] }), { saved: true })).toContain("✓ Saved");
+    expect(render(plugin("broker", { settings: [TOKEN] }), { saved: true, dirty: true })).not.toContain("✓ Saved");
   });
 });

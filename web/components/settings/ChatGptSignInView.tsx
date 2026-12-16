@@ -130,7 +130,7 @@ export default function ChatGptSignInView(props: ChatGptSignInViewProps) {
           </span>
         )}
         <div className="flex items-center gap-2">
-          <button type="button" className="term-btn amber" onClick={props.onSignIn} disabled={busy}>
+          <button type="button" className="term-btn" onClick={props.onSignIn} disabled={busy}>
             {code && code.state !== "idle" ? "Start again" : signedIn ? "Sign in again" : "Sign in with ChatGPT"}
           </button>
           {signedIn && (

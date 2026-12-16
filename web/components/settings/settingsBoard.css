@@ -256,7 +256,7 @@
   }
 }
 
-/* ---- The panel: the item's section, until #85 gives each its own fields -------------------- */
+/* ---- The panel: its body, and the Plugins page and Users drawn inside it until #86 ------------- */
 
 .settings-board .settings-panel-body {
   font-size: 14px;
@@ -280,6 +280,99 @@
 }
 .settings-board .settings-panel-body select:focus {
   border-color: var(--so-amber);
+}
+
+/* ---- An item's own fields and foot (#85): one amber Save per panel -------------------------- */
+
+/* A field: its so-field label and where its value comes from, the control, then its hint */
+.settings-board .settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-board .settings-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.settings-board .settings-field-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--so-text-muted);
+}
+.settings-board .settings-field-control {
+  width: 100%;
+}
+.settings-board .settings-field select {
+  height: 42px;
+  padding: 0 10px;
+  font-size: 16px;
+}
+.settings-board .settings-field-secret {
+  display: flex;
+  gap: 8px;
+}
+.settings-board .settings-field-secret input {
+  flex: 1;
+  min-width: 0;
+}
+/* Set by environment: shown, but plainly not for changing here */
+.settings-board .settings-field[data-locked] :is(input, select) {
+  border-style: dashed;
+  color: var(--so-text-muted);
+  cursor: not-allowed;
+}
+/* A checkbox beside its label: a Broker's Trade Grant or a boolean Plugin Setting */
+.settings-board .settings-field-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.settings-board .settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-board [data-connection="failed"] {
+  color: var(--so-red);
+}
+
+.settings-board .settings-panel-foot {
+  align-items: stretch;
+}
+.settings-board .settings-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The status line under Save: the hint, "Saved", a Test connection's result (a failed one in red:
+   a refusal), or in place of all of them a save's error (so-error) */
+.settings-board .settings-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+.settings-board .settings-status:is([data-status="saved"], [data-status="ok"]) {
+  color: var(--so-text);
+}
+.settings-board .settings-status[data-status="warning"] {
+  color: var(--so-red);
+}
+
+/* A row whose panel has unsaved edits: marked in amber, attention */
+.settings-board .settings-unsaved {
+  margin-left: 10px;
+  font-family: var(--so-face-board);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-amber);
 }
 
 @media (max-width: 799.98px) {

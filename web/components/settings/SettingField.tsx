@@ -17,7 +17,34 @@ type Props = {
   helpPopover?: boolean;
   /** Shown right after the label, such as a Plugin Setting's "required" tag (#40). */
   labelTag?: ReactNode;
+  /** The board world's look (a Settings item's panel, #85): an `so-field` label, steel-bordered
+   * Clear and Undo. The terminal look (globals.css) when omitted. */
+  look?: FieldLook;
 };
+
+export type FieldLook = "terminal" | "board";
+
+/** The classes each look draws a field with. */
+const LOOKS = {
+  terminal: {
+    field: "flex flex-col gap-1",
+    head: "flex justify-between",
+    label: "amber",
+    control: "w-full px-2 py-1",
+    secret: "flex-1 px-2 py-1",
+    button: "term-btn",
+    muted: "dim",
+  },
+  board: {
+    field: "settings-field",
+    head: "settings-field-head",
+    label: "so-field",
+    control: "settings-field-control",
+    secret: "settings-field-control",
+    button: "so-btn",
+    muted: "settings-field-note",
+  },
+} as const;
 
 /**
  * One Setting's field: its label, where its value comes from, and the control. A Setting
@@ -27,7 +54,16 @@ type Props = {
  * with `choices` in SETTING_FIELDS is a select. The Plugins page draws a Plugin's own text,
  * select and secret Settings with it too, passing their `meta`, with `helpPopover`.
  */
-export default function SettingField({ setting, draft, onChange, meta: givenMeta, helpPopover = false, labelTag }: Props) {
+export default function SettingField({
+  setting,
+  draft,
+  onChange,
+  meta: givenMeta,
+  helpPopover = false,
+  labelTag,
+  look = "terminal",
+}: Props) {
+  const cls = LOOKS[look];
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
@@ -39,7 +75,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
     const current = draft ?? setting.value ?? "";
     const known = meta.choices.some((c) => c.id === current);
     controlEl = (
-      <select id={id} aria-describedby={describedBy} className="w-full px-2 py-1" value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} aria-describedby={describedBy} className={cls.control} value={current} disabled={locked} onChange={(e) => onChange(e.target.value)}>
         {meta.choices.map((c) => (
           <option key={c.id} value={c.id}>
             {c.label}
@@ -51,25 +87,25 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   } else if (setting.secret) {
     const clearing = draft === null;
     controlEl = (
-      <div className="flex gap-2 items-center">
+      <div className={look === "board" ? "settings-field-secret" : "flex gap-2 items-center"}>
         <input
           id={id}
           aria-describedby={describedBy}
           type="password"
           autoComplete="off"
-          className="flex-1 px-2 py-1"
+          className={cls.secret}
           value={typeof draft === "string" ? draft : ""}
           placeholder={locked ? "" : setting.set ? "Enter a new key to replace it" : meta.placeholder ?? "Paste the key"}
           disabled={locked || clearing}
           onChange={(e) => onChange(e.target.value)}
         />
         {!locked && setting.source === "stored" && !clearing && (
-          <button type="button" className="term-btn" onClick={() => onChange(null)}>
+          <button type="button" className={cls.button} onClick={() => onChange(null)}>
             Clear
           </button>
         )}
         {clearing && (
-          <button type="button" className="term-btn" onClick={() => onChange(undefined)}>
+          <button type="button" className={cls.button} onClick={() => onChange(undefined)}>
             Undo
           </button>
         )}
@@ -81,7 +117,7 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
         id={id}
         aria-describedby={describedBy}
         type="text"
-        className="w-full px-2 py-1"
+        className={cls.control}
         value={draft ?? setting.value ?? ""}
         placeholder={meta.placeholder}
         disabled={locked}
@@ -91,21 +127,21 @@ export default function SettingField({ setting, draft, onChange, meta: givenMeta
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className={`flex justify-between${popover ? " relative" : ""}`}>
+    <div className={cls.field} data-locked={look === "board" && locked ? "" : undefined}>
+      <div className={`${cls.head}${popover ? " relative" : ""}`}>
         <span className="flex items-center gap-1">
-          <label htmlFor={id} className="amber">
+          <label htmlFor={id} className={cls.label}>
             {meta.label}
           </label>
           {labelTag}
           {popover && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} helpUrl={meta.helpUrl} />}
         </span>
-        <span className="dim">
+        <span className={cls.muted}>
           {draft === null && setting.secret ? "will be cleared when you save" : describeSetting(setting)}
         </span>
       </div>
       {controlEl}
-      {meta.hint && !helpPopover && <span className="dim">{meta.hint}</span>}
+      {meta.hint && !helpPopover && <span className={cls.muted}>{meta.hint}</span>}
     </div>
   );
 }

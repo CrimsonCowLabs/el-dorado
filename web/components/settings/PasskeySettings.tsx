@@ -152,7 +152,7 @@ export function PasskeySettingsView({
                         }
                       }}
                     />
-                    <button type="button" className="term-btn amber" disabled={busy} onClick={onSaveName}>
+                    <button type="button" className="term-btn" disabled={busy} onClick={onSaveName}>
                       Save name
                     </button>
                     <button type="button" className="term-btn" disabled={busy} onClick={onCancel}>
@@ -181,7 +181,7 @@ export function PasskeySettingsView({
                       Remove &ldquo;{p.name}&rdquo;? It can no longer sign in. Your password still works.
                     </span>
                     <span className="flex gap-2 shrink-0">
-                      <button type="button" className="term-btn amber" disabled={busy} onClick={() => onRemove?.(p.id)}>
+                      <button type="button" className="term-btn" disabled={busy} onClick={() => onRemove?.(p.id)}>
                         Yes, remove
                       </button>
                       <button type="button" className="term-btn" disabled={busy} onClick={onCancel}>

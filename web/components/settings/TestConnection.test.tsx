@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import TestConnection from "./TestConnection";
-import SettingsForm from "./SettingsForm";
 import type { ConnectionTestResult } from "../../lib/connectionTest";
 
 // Test connection (ADR-0010, eodgooch/OpenTerminal#172), server-rendered to static markup like the other
@@ -43,16 +42,4 @@ describe("TestConnection", () => {
     expect(html).toContain("Groq rejected the API key.");
   });
 
-  it("sits under the AI assistant fields in the Settings form", () => {
-    const html = renderToStaticMarkup(
-      <SettingsForm
-        settings={[{ name: "LLM_PROVIDER", tier: "setup", source: "default", editable: true, secret: false, value: "groq" }]}
-        draft={{}}
-        onChange={() => {}}
-        connectionTest={<TestConnection test={{ available: true, pending: false, result: null, run: () => {} }} />}
-      />
-    );
-    expect(html.indexOf("Test connection")).toBeGreaterThan(html.indexOf("AI assistant"));
-    expect(html.indexOf("Test connection")).toBeLessThan(html.indexOf("Market data"));
-  });
 });

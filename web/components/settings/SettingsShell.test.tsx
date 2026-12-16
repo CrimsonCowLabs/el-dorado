@@ -16,7 +16,7 @@ import { webSessionQuery } from "../../lib/useWebSession";
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => router }));
 
-// Each item's panel is the section component that holds it (SettingsPanel.test.tsx); here a
+// Each item's panel is its own (SettingsPanel.test.tsx, SettingsPanels.test.tsx); here a
 // stand-in that names the item and reports unsaved edits when told to.
 const panel = vi.hoisted(() => ({ unsaved: false }));
 vi.mock("./SettingsPanel", () => ({
@@ -191,6 +191,17 @@ describe("SettingsShell", () => {
       expect(click(link("Passkeys"))).toBe(true);
       expect(click(link("Workspace"))).toBe(true);
       expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("marks the row whose panel has unsaved edits, and no other (#85)", () => {
+      renderAt("/settings/trading-switch", { unsaved: true });
+      const row = (name: string) => link(name).closest("tr")!;
+      expect(row("Trading Switch").hasAttribute("data-unsaved")).toBe(true);
+      expect(within(row("Trading Switch")).getByText("Unsaved edits")).toBeTruthy();
+      expect(row("LLM Provider").hasAttribute("data-unsaved")).toBe(false);
+      cleanup();
+      renderAt("/settings/trading-switch");
+      expect(screen.queryByText("Unsaved edits")).toBeNull();
     });
 
     it("asks before another row with unsaved edits, and stays when the answer is no", () => {

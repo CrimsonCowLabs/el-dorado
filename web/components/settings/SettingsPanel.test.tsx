@@ -2,31 +2,36 @@ import { describe, expect, it } from "vitest";
 import { settingsPanelOf } from "./SettingsPanel";
 import { PERSONAL_ITEMS, SERVER_ITEMS } from "../../lib/settingsBoard";
 
-// Until each item has a panel of its own (#85, #86), an item's panel is the section component
-// that holds it (#84).
+// Which panel each item has (#85): its own Settings with one Save, a Broker's own, an instant
+// item with no Save, or, until #86, the Plugins page or Users at that item.
 
 describe("settingsPanelOf", () => {
-  it("gives every fixed item a section", () => {
+  it("gives every fixed item a panel", () => {
     for (const id of [...PERSONAL_ITEMS, ...SERVER_ITEMS]) expect(settingsPanelOf(id), id).toBeDefined();
   });
 
-  it("puts each item in the section that held it", () => {
-    expect(settingsPanelOf("llm-provider")).toEqual({ section: "ai" });
-    expect(settingsPanelOf("llm-advanced")).toEqual({ section: "ai" });
-    expect(settingsPanelOf("trading-switch")).toEqual({ section: "brokers" });
-    expect(settingsPanelOf("brokers/tastytrade")).toEqual({ section: "brokers" });
-    for (const id of ["passkeys", "password", "sessions", "api-tokens"]) expect(settingsPanelOf(id)).toEqual({ section: "profile" });
-    expect(settingsPanelOf("finnhub")).toEqual({ section: "market-data" });
-    expect(settingsPanelOf("sign-up")).toEqual({ section: "users" });
-    expect(settingsPanelOf("users")).toEqual({ section: "users" });
-    expect(settingsPanelOf("shared-ai")).toEqual({ section: "advanced" });
-    expect(settingsPanelOf("bargo")).toEqual({ section: "advanced" });
+  it("gives each item with Settings saved by PUT /api/settings a panel of its own with a Save", () => {
+    for (const id of ["llm-provider", "llm-advanced", "trading-switch", "finnhub", "shared-ai", "bargo"]) {
+      expect(settingsPanelOf(id), id).toEqual({ kind: "draft" });
+    }
   });
 
-  it("opens the Plugins page's items at that item", () => {
-    expect(settingsPanelOf("plugins/tastytrade")).toEqual({ section: "plugins", pluginsItem: "tastytrade" });
-    expect(settingsPanelOf("market-data-order")).toEqual({ section: "plugins", pluginsItem: "market-data" });
-    expect(settingsPanelOf("license-key")).toEqual({ section: "plugins", pluginsItem: "license-key" });
+  it("gives each Broker its own panel", () => {
+    expect(settingsPanelOf("brokers/tastytrade")).toEqual({ kind: "broker", pluginId: "tastytrade" });
+  });
+
+  it("keeps the items that act straight away, with no Save", () => {
+    for (const id of ["passkeys", "password", "sessions", "api-tokens"]) {
+      expect(settingsPanelOf(id)).toEqual({ kind: "instant", item: id });
+    }
+  });
+
+  it("opens the Plugins page's items at that item, and Users for Sign-up and Users, until #86", () => {
+    expect(settingsPanelOf("plugins/tastytrade")).toEqual({ kind: "plugins", pluginsItem: "tastytrade" });
+    expect(settingsPanelOf("market-data-order")).toEqual({ kind: "plugins", pluginsItem: "market-data" });
+    expect(settingsPanelOf("license-key")).toEqual({ kind: "plugins", pluginsItem: "license-key" });
+    expect(settingsPanelOf("sign-up")).toEqual({ kind: "users" });
+    expect(settingsPanelOf("users")).toEqual({ kind: "users" });
   });
 
   it("has none for an id that is no item", () => {

@@ -1,0 +1,75 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { PanelStatus } from "../../lib/settingsItemPanel";
+
+type Props = {
+  /** The status line's text, from panelStatus. */
+  status: PanelStatus;
+  /** Something in the panel differs from what's saved. */
+  dirty: boolean;
+  saving: boolean;
+  /** Drops the panel's unsaved edits, so it shows what's saved again. */
+  onDiscard: () => void;
+  /** Secondary actions, such as Test connection or a Broker's Check: steel-bordered buttons. */
+  actions?: ReactNode;
+};
+
+/**
+ * The foot of a Settings item's panel (#85): Save, the panel's one amber button (DESIGN.md's One
+ * Amber Face rule), a submit button of the panel's form; Discard and any secondary actions as
+ * steel-bordered buttons; and under them one status line (see panelStatus). Save and Discard are
+ * disabled while nothing differs from what's saved, and Save while it saves. It replaces the
+ * Settings page's footer (#51).
+ */
+export default function PanelFoot({ status, dirty, saving, onDiscard, actions }: Props) {
+  return (
+    <div className="so-panel-foot settings-panel-foot">
+      <div className="settings-panel-actions">
+        <button type="submit" className="so-btn so-btn-primary" disabled={!dirty || saving}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+        <button type="button" className="so-btn" onClick={onDiscard} disabled={!dirty || saving}>
+          Discard
+        </button>
+        {actions}
+      </div>
+      <StatusLine status={status} />
+    </div>
+  );
+}
+
+function StatusLine({ status }: { status: PanelStatus }): ReactNode {
+  switch (status.kind) {
+    case "error":
+      return (
+        <p className="so-error" role="alert">
+          {status.text}
+        </p>
+      );
+    case "saved":
+      return (
+        <p className="settings-status" data-status="saved" role="status">
+          ✓ {status.text}
+        </p>
+      );
+    case "warning":
+      return (
+        <p className="settings-status" data-status="warning" role="alert">
+          ⚠ {status.text}
+        </p>
+      );
+    case "ok":
+      return (
+        <p className="settings-status" data-status="ok" role="status">
+          ✓ {status.text}
+        </p>
+      );
+    default:
+      return (
+        <p className="settings-status" data-status="hint">
+          {status.text}
+        </p>
+      );
+  }
+}

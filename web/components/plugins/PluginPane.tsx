@@ -5,7 +5,7 @@ import SaveForm from "./SaveForm";
 import SetupGuide from "./SetupGuide";
 import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
-import SettingField from "../settings/SettingField";
+import SettingField, { type FieldLook } from "../settings/SettingField";
 import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
 import { pluginSettingRequiredTag, pluginSetupGuide, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
@@ -192,6 +192,8 @@ type FieldProps = {
   requiredTag: PluginSettingRequiredTag | null;
   edit: PluginSettingEdit;
   onChange: (value: PluginSettingEdit) => void;
+  /** The board world's look, in a Broker's Settings panel (#85); the terminal look when omitted. */
+  look?: FieldLook;
 };
 
 /** A currently required Setting's tag (Plugin API 2.4.0, #40): in the needs-setup colour while
@@ -210,8 +212,7 @@ function RequiredTag({ tag }: { tag: PluginSettingRequiredTag | null }) {
 }
 
 /** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
-export function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange }: FieldProps) {
-
+export function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange, look = "terminal" }: FieldProps) {
   const view = pluginSettingAsSettingView(pluginId, setting);
   const meta = pluginSettingFieldMeta(setting);
   const tag = <RequiredTag tag={requiredTag} />;
@@ -224,15 +225,16 @@ export function PluginSettingField({ pluginId, setting, requiredTag, edit, onCha
         onChange={onChange}
         helpPopover
         labelTag={tag}
+        look={look}
       />
     );
   }
   const id = `setting-${view.name}`;
   const help = hasFieldHelp(meta.hint, meta.helpUrl);
   return (
-    <div className="relative flex justify-between">
+    <div className={look === "board" ? "settings-field-head relative" : "relative flex justify-between"}>
       <span className="flex items-center gap-1">
-        <label htmlFor={id} className="amber flex items-center gap-1">
+        <label htmlFor={id} className={`${look === "board" ? "so-field settings-field-check" : "amber"} flex items-center gap-1`}>
           <input
             id={id}
             type="checkbox"
@@ -246,7 +248,7 @@ export function PluginSettingField({ pluginId, setting, requiredTag, edit, onCha
         {tag}
         {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} helpUrl={meta.helpUrl} />}
       </span>
-      <span className="dim">{describePluginSource(setting)}</span>
+      <span className={look === "board" ? "settings-field-note" : "dim"}>{describePluginSource(setting)}</span>
     </div>
   );
 }

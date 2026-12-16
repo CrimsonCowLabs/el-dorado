@@ -42,6 +42,8 @@ type Props = {
   groups: SettingsBoardGroup[];
   /** The item the panel shows, marked on its row. */
   currentId?: SettingsItemId;
+  /** The item whose panel has unsaved edits (#85): its row is marked. */
+  unsavedId?: SettingsItemId;
   /** Enter in the filter opens the highlighted row. */
   onOpen: (row: SettingsBoardRow) => void;
   /** A click on a row's link, which may prevent it (unsaved edits). */
@@ -61,7 +63,15 @@ type Props = {
  * the filter. On a row's link, ↑↓ move to the next or previous row and Esc goes back to the
  * filter, cleared. A filter that matches nothing says so, with a Clear button.
  */
-export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, loading = false, errors = [] }: Props) {
+export default function SettingsBoard({
+  groups,
+  currentId,
+  unsavedId,
+  onOpen,
+  onRowClick,
+  loading = false,
+  errors = [],
+}: Props) {
   const [query, setQuery] = useState("");
   // The row ↑↓ moved to; null follows the default (see `active`).
   const [moved, setMoved] = useState<SettingsItemId | null>(null);
@@ -224,6 +234,7 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
                         key={row.id}
                         data-lamp={row.lamp}
                         data-current={current ? "" : undefined}
+                        data-unsaved={row.id === unsavedId ? "" : undefined}
                         data-active={row.id === active?.id ? "" : undefined}
                       >
                         <td className="settings-col-lamp">
@@ -242,7 +253,10 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
                             {row.label}
                           </Link>
                         </th>
-                        <td className="settings-col-value">{row.value}</td>
+                        <td className="settings-col-value">
+                          {row.value}
+                          {row.id === unsavedId && <span className="settings-unsaved">Unsaved edits</span>}
+                        </td>
                         <td className="settings-col-source">{SOURCE_TEXT[row.source]}</td>
                       </tr>
                     );

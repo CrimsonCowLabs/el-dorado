@@ -98,7 +98,7 @@ export default function ApiTokenSettings() {
                   <span className="flex items-center justify-between gap-2" role="alertdialog" aria-label="Revoke API Token">
                     <span className="down">Revoke &ldquo;{t.name}&rdquo;? Scripts using it stop working at once.</span>
                     <span className="flex gap-2 shrink-0">
-                      <button type="button" className="term-btn amber" disabled={busy} onClick={() => void revoke(t)}>
+                      <button type="button" className="term-btn" disabled={busy} onClick={() => void revoke(t)}>
                         Yes, revoke
                       </button>
                       <button type="button" className="term-btn" disabled={busy} onClick={() => setConfirmingRevoke(null)}>
@@ -139,7 +139,7 @@ function NewTokenValue({ made, onDone }: { made: { name: string; value: string }
         <input aria-label="New API Token" className="flex-1" readOnly value={made.value} onFocus={(e) => e.target.select()} />
         <button
           type="button"
-          className="term-btn amber"
+          className="term-btn"
           onClick={() => void navigator.clipboard?.writeText(made.value).then(() => setCopied(true), () => setCopied(false))}
         >
           {copied ? "Copied" : "Copy"}

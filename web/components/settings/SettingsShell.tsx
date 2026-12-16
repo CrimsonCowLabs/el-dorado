@@ -14,6 +14,7 @@ import {
   settingsItemGroup,
   settingsItemOf,
   type SettingsBoardRow,
+  type SettingsItemId,
 } from "../../lib/settingsBoard";
 import { SETTINGS_PATH } from "../../lib/settingsPage";
 import { useSettingsBoard } from "../../lib/useSettingsBoard";
@@ -35,10 +36,11 @@ const NARROW_QUERY = "(max-width: 799.98px)";
  * item is shown to an Admin alone: anyone else is told it is an Admin's, and until it is known
  * whether the User is an Admin it shows nothing. The API refuses their changes either way.
  *
- * A panel reports its unsaved edits with useUnsavedEdits; while it has some, opening another row
- * or leaving the page (the TopBar's tabs and user menu, and the Command Palette, included) asks
- * first, and so does closing or reloading the tab. Going on drops the edits, since the panel
- * they belong to unmounts.
+ * Each item's panel saves on its own (#85) and reports its unsaved edits with useUnsavedEdits,
+ * which the shell keeps by item: that item's row is marked on the board, and while it has some,
+ * opening another row or leaving the page (the TopBar's tabs and user menu, and the Command
+ * Palette, included) asks first, and so does closing or reloading the tab. Going on drops the
+ * edits, since the panel they belong to unmounts.
  */
 export default function SettingsShell() {
   const pathname = usePathname();
@@ -56,7 +58,16 @@ export default function SettingsShell() {
     if (redirect) router.replace(redirect);
   }, [redirect, router]);
 
-  const [unsaved, setUnsaved] = useState(false);
+  // The item whose panel has unsaved edits. Only the item shown has a panel, so there's one at most.
+  const [unsavedId, setUnsavedId] = useState<SettingsItemId | null>(null);
+  const reportUnsaved = useCallback(
+    (unsaved: boolean) => {
+      if (id === undefined) return;
+      setUnsavedId((current) => (unsaved ? id : current === id ? null : current));
+    },
+    [id]
+  );
+  const unsaved = unsavedId !== null;
   useEffect(() => {
     if (!unsaved) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -98,12 +109,16 @@ export default function SettingsShell() {
   if (id !== undefined && !redirect) {
     if (!serverItem || board.admin === true) body = <SettingsPanel key={id} id={id} />;
     else if (board.admin === false) {
-      body = <p className="so-note">Only an Admin can see and change the server&apos;s settings.</p>;
+      body = (
+        <div className="so-panel-body settings-panel-body">
+          <p className="so-note">Only an Admin can see and change the server&apos;s settings.</p>
+        </div>
+      );
     }
   }
 
   return (
-    <UnsavedEditsContext.Provider value={setUnsaved}>
+    <UnsavedEditsContext.Provider value={reportUnsaved}>
       <LeaveGuardContext.Provider value={confirmLeave}>
         <PageFrame>
           <div ref={rootRef} className="board-world settings-board" data-view={path === SETTINGS_PATH ? "board" : "item"}>
@@ -111,6 +126,7 @@ export default function SettingsShell() {
             <SettingsBoard
               groups={board.groups}
               currentId={id}
+              unsavedId={unsavedId ?? undefined}
               onOpen={onOpen}
               onRowClick={onRowClick}
               loading={board.loading}
@@ -131,7 +147,7 @@ export default function SettingsShell() {
                   <h2 ref={titleRef} tabIndex={-1} className="so-panel-title">
                     {title}
                   </h2>
-                  <div className="so-panel-body settings-panel-body">{body}</div>
+                  {body}
                 </div>
               </section>
             </div>
