@@ -11,6 +11,7 @@ import {
   type SettingsRowSource,
 } from "../../lib/settingsBoard";
 
+/** The filter field's id, for its label. */
 export const FILTER_ID = "settings-filter";
 
 /** What a screen reader hears for each lamp, which is otherwise only a colour. */
@@ -64,6 +65,8 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
   const [query, setQuery] = useState("");
   // The row ↑↓ moved to; null follows the default (see `active`).
   const [moved, setMoved] = useState<SettingsItemId | null>(null);
+  // What ↑↓ in the filter highlighted, said to a screen reader, since focus stays in the filter.
+  const [announced, setAnnounced] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
 
@@ -91,6 +94,7 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
   const changeQuery = (q: string) => {
     setQuery(q);
     setMoved(null);
+    setAnnounced("");
   };
   const clear = () => {
     changeQuery("");
@@ -110,6 +114,7 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
       const next = stepFrom(active, e.key === "ArrowDown" ? 1 : -1);
       if (next) {
         setMoved(next.id);
+        setAnnounced(`${next.label}${next.value ? `, ${next.value}` : ""}, ${rows.indexOf(next) + 1} of ${rows.length}`);
         linkOf(next)?.scrollIntoView?.({ block: "nearest" });
       }
     } else if (e.key === "Enter") {
@@ -160,7 +165,7 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
         </p>
       </div>
       <p className="sr-only" role="status">
-        {filtering ? `${count} ${count === 1 ? "setting matches" : "settings match"}` : ""}
+        {announced || (filtering ? `${count} ${count === 1 ? "setting matches" : "settings match"}` : "")}
       </p>
 
       {errors.map((error) => (
@@ -169,7 +174,7 @@ export default function SettingsBoard({ groups, currentId, onOpen, onRowClick, l
         </p>
       ))}
       {loading && (
-        <p className="so-note" role="status">
+        <p className="so-note">
           Loading settings…
         </p>
       )}

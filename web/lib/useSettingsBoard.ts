@@ -9,15 +9,13 @@ import {
   MARKET_DATA_SOURCES_QUERY_KEY,
   type MarketDataSourcesResponse,
 } from "./marketDataSourceOrder";
-import { fetchRegisteredPasskeys } from "./passkeys";
+import { fetchRegisteredPasskeys, PASSKEYS_QUERY_KEY } from "./passkeys";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, pluginsNeedRefresh, type PluginsResponse } from "./pluginSettings";
 import { PROVIDER_SIGN_IN_PATH, PROVIDER_SIGN_IN_QUERY_KEY, type ProviderSignInResponse } from "./providerSignIn";
 import { settingsBoard, type SettingsBoardGroup } from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
 import { fetchUsers, usersQueryKey } from "./users";
 import { useIsAdmin } from "./useWebSession";
-
-export const PASSKEYS_QUERY_KEY = ["passkeys", "registered"];
 
 export type SettingsBoardData = {
   admin: boolean | undefined;
@@ -85,6 +83,10 @@ export function useSettingsBoard(): SettingsBoardData {
   const errors: string[] = [];
   if (settings.error) errors.push(`Couldn't load settings: ${messageOf(settings.error)}`);
   if (plugins.error) errors.push(`Couldn't load plugins: ${messageOf(plugins.error)}`);
+  if (passkeys.data === null) errors.push("Couldn't load your passkeys.");
+  if (apiTokens.error) errors.push(`Couldn't load your API Tokens: ${messageOf(apiTokens.error)}`);
+  if (users.error) errors.push(`Couldn't load the Users: ${messageOf(users.error)}`);
+  if (marketData.error) errors.push(`Couldn't load the Market Data Sources: ${messageOf(marketData.error)}`);
 
   return {
     admin,

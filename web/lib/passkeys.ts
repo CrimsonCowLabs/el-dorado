@@ -98,6 +98,9 @@ export interface PasskeySummary {
   lastUsedAt: string | null;
 }
 
+/** The cache key of the registered passkeys, which the Settings board's Passkeys row reads. */
+export const PASSKEYS_QUERY_KEY = ["passkeys", "registered"];
+
 /** The registered passkeys, oldest first, or null when they can't be loaded. */
 export async function fetchRegisteredPasskeys(): Promise<PasskeySummary[] | null> {
   try {

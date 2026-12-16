@@ -57,6 +57,13 @@ describe("SettingsBoard", () => {
       expect(highlighted()).toBe("Passkeys");
     });
 
+    it("says the highlighted row to a screen reader, since focus stays in the filter", () => {
+      const { filter } = renderBoard();
+      fireEvent.change(filter, { target: { value: "pass" } });
+      key(filter, "ArrowDown");
+      expect(screen.getByText("Password, set, 2 of 2")).toBeTruthy();
+    });
+
     it("starts the highlight on the current row with no filter", () => {
       const { filter } = renderBoard({ currentId: "sessions" });
       expect(highlighted()).toBe("Sessions");

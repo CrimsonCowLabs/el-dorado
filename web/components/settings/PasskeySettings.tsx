@@ -1,9 +1,11 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import {
   fetchPasskeyStatus,
   fetchRegisteredPasskeys,
+  PASSKEYS_QUERY_KEY,
   passkeyChoice,
   registerPasskey,
   removePasskey,
@@ -29,7 +31,16 @@ export default function PasskeySettings() {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState<string | null>(null);
 
-  const reload = useCallback(() => fetchRegisteredPasskeys().then(setPasskeys), []);
+  const queryClient = useQueryClient();
+  // Each reload also updates the Settings board's Passkeys row.
+  const reload = useCallback(
+    () =>
+      fetchRegisteredPasskeys().then((list) => {
+        setPasskeys(list);
+        queryClient.setQueryData(PASSKEYS_QUERY_KEY, list);
+      }),
+    [queryClient]
+  );
 
   useEffect(() => {
     void fetchPasskeyStatus().then((status) => setChoice(passkeyChoice("register", status, thisPage())));

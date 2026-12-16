@@ -128,7 +128,7 @@ export default function SettingsShell() {
               </Link>
               <section className="so-panel">
                 <div className="so-panel-face">
-                  <h2 id="settings-panel-title" ref={titleRef} tabIndex={-1} className="so-panel-title">
+                  <h2 ref={titleRef} tabIndex={-1} className="so-panel-title">
                     {title}
                   </h2>
                   <div className="so-panel-body settings-panel-body">{body}</div>

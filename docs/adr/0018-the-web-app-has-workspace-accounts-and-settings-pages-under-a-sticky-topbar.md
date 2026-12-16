@@ -40,3 +40,4 @@ El Dorado has been one screen, the Workspace, with everything else opened on top
 - New routes `/accounts` and `/settings`, and the middleware accepts both in `?next=`. `SettingsModal` and the store's open-Settings state go.
 - CONTEXT.md gains **Accounts page** and **Settings page**; **Plugins page** is now a section of the Settings page; **Tour** names the new TopBar.
 - ADR-0010's "Settings modal" and ADR-0016's "⏻ button in the TopBar" now mean the Settings page and the user menu's Sign out.
+- **Amendment (#81, #84).** The Settings page no longer has a left nav of sections. It is one board of every item (a filter over rows grouped Personal, then Server for Admins), each item at `/settings/<item>`, with the panel of the one shown beside it. Today's section URLs go to their first item.

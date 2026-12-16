@@ -217,9 +217,6 @@
 .settings-board tr[data-lamp="unlit"] .settings-col-value {
   color: var(--so-text-muted);
 }
-.settings-board tr[data-lamp="failing"] .settings-col-value {
-  color: var(--so-red);
-}
 .settings-board td.settings-col-source {
   font-size: 14px;
   color: var(--so-text-muted);
