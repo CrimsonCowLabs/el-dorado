@@ -83,6 +83,9 @@ export const SERVER_ITEMS: readonly SettingsItemId[] = [
   "bargo",
 ];
 
+/** The Trading Switch row's name, which the order widgets' links to it say too (#94). */
+export const TRADING_SWITCH_LABEL = "Trading Switch";
+
 /** An item's URL. */
 export function settingsItemHref(id: SettingsItemId): string {
   for (const prefix of [BROKER_PREFIX, PLUGIN_PREFIX]) {
@@ -243,7 +246,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   const personal: Array<[SettingsItemId, RowState]> = [
     ["llm-provider", fromSettings(llmProviderRow(input, find, loaded, failed))],
     ["llm-advanced", fromSettings(llmAdvancedRow(input, find, loaded))],
-    ["trading-switch", fromSettings(switchRow("Trading Switch", find("TRADING_ENABLED"), loaded))],
+    ["trading-switch", fromSettings(switchRow(TRADING_SWITCH_LABEL, find("TRADING_ENABLED"), loaded))],
     ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, from("plugins", brokerRow(p))]),
     ["passkeys", from("passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey"))],
     ["password", { label: "Password", value: "set", on: true }],
