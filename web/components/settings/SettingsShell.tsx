@@ -1,49 +1,62 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { confirmLeaving } from "../../lib/pluginsPage";
-import { isServerSection, settingsHref, settingsNav, settingsSectionOf } from "../../lib/settingsPage";
-import { useIsAdmin } from "../../lib/useWebSession";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import "../board/board.css";
+import "./settingsBoard.css";
+import SettingsBoard from "./SettingsBoard";
+import SettingsPanel from "./SettingsPanel";
+import { UnsavedEditsContext } from "./unsavedEdits";
+import { confirmLeaving, PLUGINS_PAGE_PATH } from "../../lib/pluginsPage";
+import {
+  FIRST_SETTINGS_ITEM,
+  settingsItemGroup,
+  settingsItemOf,
+  type SettingsBoardRow,
+} from "../../lib/settingsBoard";
+import { SETTINGS_PATH } from "../../lib/settingsPage";
+import { useSettingsBoard } from "../../lib/useSettingsBoard";
 import { LeaveGuardContext } from "../leaveGuard";
 import PageFrame from "../PageFrame";
 
-const UnsavedEditsContext = createContext<(unsaved: boolean) => void>(() => {});
-
-/** A section of the Settings page says whether it has unsaved edits, so leaving it asks first. */
-export function useUnsavedEdits(unsaved: boolean) {
-  const report = useContext(UnsavedEditsContext);
-  useEffect(() => {
-    report(unsaved);
-    return () => report(false);
-  }, [report, unsaved]);
-}
-
-/** What a User who isn't an Admin sees at a Server section's URL (#64). */
-function AdminOnly() {
-  return (
-    <div className="p-3 overflow-auto flex-1">
-      <p className="dim max-w-[560px]">Only an Admin can see and change the server&apos;s settings.</p>
-    </div>
-  );
-}
+/** Below this width the board and the panel are two screens (settingsBoard.css). */
+const NARROW_QUERY = "(max-width: 799.98px)";
 
 /**
- * The Settings page's frame (#51, ADR-0018), around every section: the TopBar (#52), and a left
- * nav with a link per section, the one shown marked, in two groups (ADR-0021, #64): Personal for
- * every User, and Server for an Admin only, which no one else is shown. Below about 720px wide the nav sits above
- * the section as a row. A section reports its unsaved edits with useUnsavedEdits; while it has
- * some, a link to another section or out of the page (the TopBar's tabs and user menu, and the
- * Command Palette, included) asks first, as the Plugins page does between its items, and so
- * does closing or reloading the tab. Going on drops the edits, since the section they belong
- * to unmounts.
+ * The Settings page (#51, ADR-0018), in the board world since #84 (#81): under the TopBar (#52),
+ * a filter over one board of every item (SettingsBoard), and beside it a steel panel for the
+ * item the URL names (`/settings/<item>`; `/settings` itself names the first). Below about 800px
+ * the board fills the width, and an item's URL shows its panel alone with a link back to the
+ * board.
+ *
+ * Today's section URLs (`/settings/ai`, …) and the Plugins page's (`/settings/plugins`,
+ * `/settings/plugins/market-data`) are replaced by their first item's (settingsItemOf). A Server
+ * item is shown to an Admin alone: anyone else is told it is an Admin's, and until it is known
+ * whether the User is an Admin it shows nothing. The API refuses their changes either way.
+ *
+ * A panel reports its unsaved edits with useUnsavedEdits; while it has some, opening another row
+ * or leaving the page (the TopBar's tabs and user menu, and the Command Palette, included) asks
+ * first, and so does closing or reloading the tab. Going on drops the edits, since the panel
+ * they belong to unmounts.
  */
-export default function SettingsShell({ children }: { children: ReactNode }) {
+export default function SettingsShell() {
   const pathname = usePathname();
-  const current = settingsSectionOf(pathname);
-  const [unsaved, setUnsaved] = useState(false);
+  const router = useRouter();
+  const board = useSettingsBoard();
+  const path = pathname.replace(/\/+$/, "");
 
+  // /settings/plugins goes to the first Plugin, so for an Admin it waits for the list.
+  const waitsForPlugins = path === PLUGINS_PAGE_PATH && (board.admin === undefined || (board.admin && !board.pluginsSettled));
+  const itemIds = board.groups.flatMap((g) => g.rows.map((r) => r.id));
+  const resolved = waitsForPlugins ? undefined : settingsItemOf(path, itemIds);
+  const id = resolved?.id;
+  const redirect = resolved?.redirect;
+  useEffect(() => {
+    if (redirect) router.replace(redirect);
+  }, [redirect, router]);
+
+  const [unsaved, setUnsaved] = useState(false);
   useEffect(() => {
     if (!unsaved) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -54,65 +67,74 @@ export default function SettingsShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [unsaved]);
 
-  // A Server section is shown to an Admin alone: to anyone else it says so, and until it's known
-  // whether the User is an Admin it shows nothing. The API refuses their changes either way.
-  const admin = useIsAdmin();
-  const serverSection = current !== undefined && isServerSection(current);
-  const shown = !serverSection || admin === true ? children : admin === false ? <AdminOnly /> : null;
-
   const confirmLeave = useCallback(() => confirmLeaving(unsaved, (q) => window.confirm(q)), [unsaved]);
-  const guardLeaving = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!confirmLeave()) e.preventDefault();
+  /** Whether going to `to` may go ahead: always for the item shown, whose panel stays. */
+  const mayOpen = (to: string) => to === id || confirmLeave();
+  const onRowClick = (e: MouseEvent<HTMLAnchorElement>, row: SettingsBoardRow) => {
+    if (!mayOpen(row.id)) e.preventDefault();
   };
+  const onOpen = (row: SettingsBoardRow) => {
+    if (mayOpen(row.id)) router.push(row.href);
+  };
+
+  // Below 800px, opening a row is going to another screen: start it at the top, with focus on
+  // its title. Not on the first render, where the browser decides.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const shownId = useRef(id);
+  useEffect(() => {
+    if (id === undefined || id === shownId.current) return;
+    shownId.current = id;
+    if (path === SETTINGS_PATH || !window.matchMedia?.(NARROW_QUERY).matches) return;
+    rootRef.current?.scrollIntoView?.({ block: "start" });
+    titleRef.current?.focus({ preventScroll: true });
+  }, [id, path]);
+
+  const row = board.groups.flatMap((g) => g.rows).find((r) => r.id === id);
+  const serverItem = id !== undefined && settingsItemGroup(id) === "server";
+  const title = row?.label ?? (serverItem ? "Server setting" : id === undefined ? "Settings" : "No such setting");
+
+  let body = null;
+  if (id !== undefined && !redirect) {
+    if (!serverItem || board.admin === true) body = <SettingsPanel key={id} id={id} />;
+    else if (board.admin === false) {
+      body = <p className="so-note">Only an Admin can see and change the server&apos;s settings.</p>;
+    }
+  }
 
   return (
     <UnsavedEditsContext.Provider value={setUnsaved}>
       <LeaveGuardContext.Provider value={confirmLeave}>
         <PageFrame>
-          <h1 className="sr-only">Settings</h1>
-          <div className="flex flex-col min-[720px]:flex-row flex-1 min-h-0 overflow-hidden text-[12px]">
-            <nav
-              aria-label="Settings sections"
-              className="shrink-0 flex min-[720px]:flex-col overflow-auto border-b min-[720px]:border-b-0 min-[720px]:border-r border-[var(--border)] min-[720px]:w-44"
-            >
-              {settingsNav(admin).map((group) => (
-                <div
-                  key={group.id}
-                  role="group"
-                  aria-labelledby={`settings-group-${group.id}`}
-                  className="flex min-[720px]:flex-col items-center min-[720px]:items-stretch"
-                >
-                  <div
-                    id={`settings-group-${group.id}`}
-                    className="px-3 pt-1.5 min-[720px]:pt-3 pb-1.5 min-[720px]:pb-1 text-[10px] uppercase tracking-wider dim whitespace-nowrap"
-                  >
-                    {group.label}
-                  </div>
-                  {group.sections.map((section) => {
-                    const isCurrent = section.id === current;
-                    const href = settingsHref(section.id);
-                    return (
-                      <Link
-                        key={section.id}
-                        href={href}
-                        aria-current={isCurrent ? "page" : undefined}
-                        className={`px-3 py-1.5 whitespace-nowrap ${
-                          isCurrent ? "bg-[#1f1a10] text-[var(--amber)]" : "dim hover:text-[var(--amber)]"
-                        }`}
-                        onClick={(e) => {
-                          // Only a link to this very URL keeps the section mounted: /settings and
-                          // /settings/ai are separate routes, so going between them drops the draft too.
-                          if (href !== pathname.replace(/\/+$/, "")) guardLeaving(e);
-                        }}
-                      >
-                        {section.label}
-                      </Link>
-                    );
-                  })}
+          <div ref={rootRef} className="board-world settings-board" data-view={path === SETTINGS_PATH ? "board" : "item"}>
+            <h1 className="sr-only">Settings</h1>
+            <SettingsBoard
+              groups={board.groups}
+              currentId={id}
+              onOpen={onOpen}
+              onRowClick={onRowClick}
+              loading={board.loading}
+              errors={board.errors}
+            />
+            <div className="settings-board-panel">
+              <Link
+                href={SETTINGS_PATH}
+                className="so-link settings-back"
+                onClick={(e) => {
+                  if (!mayOpen(FIRST_SETTINGS_ITEM)) e.preventDefault();
+                }}
+              >
+                ← All settings
+              </Link>
+              <section className="so-panel">
+                <div className="so-panel-face">
+                  <h2 id="settings-panel-title" ref={titleRef} tabIndex={-1} className="so-panel-title">
+                    {title}
+                  </h2>
+                  <div className="so-panel-body settings-panel-body">{body}</div>
                 </div>
-              ))}
-            </nav>
-            <div className="flex flex-col flex-1 overflow-hidden">{shown}</div>
+              </section>
+            </div>
           </div>
         </PageFrame>
       </LeaveGuardContext.Provider>

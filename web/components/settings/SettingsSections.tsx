@@ -11,7 +11,7 @@ import ChatGptSignIn from "./ChatGptSignIn";
 import PasskeySettings from "./PasskeySettings";
 import SettingsFooter from "./SettingsFooter";
 import SettingsForm from "./SettingsForm";
-import { useUnsavedEdits } from "./SettingsShell";
+import { useUnsavedEdits } from "./unsavedEdits";
 import { PasswordSettings, SessionSettings } from "./SignInSettings";
 import TestConnection from "./TestConnection";
 import { apiGet, apiPut } from "../../lib/api";

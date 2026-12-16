@@ -1,153 +1,245 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { usePathname } from "next/navigation";
-import SettingsShell, { useUnsavedEdits } from "./SettingsShell";
+import SettingsShell from "./SettingsShell";
+import { useUnsavedEdits } from "./unsavedEdits";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
+import { PLUGIN_SETTINGS_QUERY_KEY, type PluginView } from "../../lib/pluginSettings";
 import { webSessionQuery } from "../../lib/useWebSession";
 
-// The Settings page's frame (#51, ADR-0018): the TopBar (#52), a left nav with a link per
-// section, the current one marked, and leaving a section or the page with unsaved edits asks first.
+// The Settings page's frame (#51, ADR-0018), in the board look since #84: the TopBar (#52), a
+// filter over one board of every item, a panel for the item the URL names, today's section URLs
+// sent to their first item, and leaving an item or the page with unsaved edits asks first.
 
-vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => router }));
 
-function Section({ unsaved }: { unsaved: boolean }) {
-  useUnsavedEdits(unsaved);
-  return <p>section body</p>;
-}
+// Each item's panel is the section component that holds it (SettingsPanel.test.tsx); here a
+// stand-in that names the item and reports unsaved edits when told to.
+const panel = vi.hoisted(() => ({ unsaved: false }));
+vi.mock("./SettingsPanel", () => ({
+  default: function Panel({ id }: { id: string }) {
+    useUnsavedEdits(panel.unsaved);
+    return <p>panel of {id}</p>;
+  },
+}));
 
-function renderAt(pathname: string, unsaved = false, role: "admin" | "user" | null = "admin") {
+const plugin = (id: string): PluginView => ({
+  id,
+  name: id,
+  description: "",
+  enabled: true,
+  source: "stored",
+  editable: true,
+  settings: [],
+  needsSetup: false,
+});
+
+function renderAt(
+  pathname: string,
+  { unsaved = false, role = "admin", plugins }: { unsaved?: boolean; role?: "admin" | "user" | null; plugins?: PluginView[] } = {}
+) {
+  panel.unsaved = unsaved;
   vi.mocked(usePathname).mockReturnValue(pathname);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Who is signed in, as /auth/session says; left out, it never answers.
   if (role) client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role });
+  if (plugins) client.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, { plugins });
   return render(
     <QueryClientProvider client={client}>
-      <SettingsShell>
-        <Section unsaved={unsaved} />
-      </SettingsShell>
+      <SettingsShell />
     </QueryClientProvider>
   );
 }
 
-const navLink = (name: string) => screen.getByRole("link", { name });
+const link = (name: string) => screen.getByRole("link", { name });
+const rowGroup = (name: string) => screen.queryByRole("rowgroup", { name });
+const rowNames = (name: string) => within(rowGroup(name)!).getAllByRole("link").map((a) => a.textContent);
 /** Clicks a link; true when the navigation goes ahead (nothing prevented it). */
-const click = (link: HTMLElement) => fireEvent.click(link, { button: 0 });
+const click = (el: HTMLElement) => fireEvent.click(el, { button: 0 });
 
 describe("SettingsShell", () => {
   let confirm: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
-    // The TopBar's queries (status, version, the signed-in username) never answer here.
+    // The board's and the TopBar's queries never answer here unless a test fills the cache.
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
   });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.clearAllMocks();
   });
 
-  it("links every section at its own URL, under the TopBar (#52) and its Workspace tab", () => {
-    renderAt("/settings/ai");
-    expect(navLink("AI").getAttribute("href")).toBe("/settings/ai");
-    expect(navLink("Market data").getAttribute("href")).toBe("/settings/market-data");
-    expect(navLink("Advanced").getAttribute("href")).toBe("/settings/advanced");
-    expect(navLink("Profile").getAttribute("href")).toBe("/settings/profile");
-    expect(navLink("Plugins").getAttribute("href")).toBe("/settings/plugins");
-    expect(navLink("Brokers").getAttribute("href")).toBe("/settings/brokers");
-    expect(navLink("Workspace").getAttribute("href")).toBe("/");
-    expect(screen.getByText("section body")).toBeTruthy();
+  it("draws the board in the board world under the TopBar (#52), each row a link to its item's URL", () => {
+    const { container } = renderAt("/settings/llm-provider");
+    expect(container.querySelector(".board-world")).toBeTruthy();
+    expect(link("LLM Provider").getAttribute("href")).toBe("/settings/llm-provider");
+    expect(link("Passkeys").getAttribute("href")).toBe("/settings/passkeys");
+    expect(link("Trading Switch").getAttribute("href")).toBe("/settings/trading-switch");
+    expect(link("Finnhub key").getAttribute("href")).toBe("/settings/finnhub");
+    expect(link("Workspace").getAttribute("href")).toBe("/");
+    expect(screen.getByText("panel of llm-provider")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "LLM Provider" })).toBeTruthy();
   });
 
-  it("groups the sections as Personal and Server for an Admin (#64)", () => {
-    renderAt("/settings/ai");
-    const group = (name: string) => screen.getByRole("group", { name });
-    const links = (name: string) => [...group(name).querySelectorAll("a")].map((a) => a.textContent);
-    expect(links("Personal")).toEqual(["AI", "Profile", "Brokers"]);
-    expect(links("Server")).toEqual(["Market data", "Plugins", "Users", "Advanced"]);
+  it("shows the first item's panel at /settings, its row marked", () => {
+    renderAt("/settings");
+    expect(screen.getByText("panel of llm-provider")).toBeTruthy();
+    expect(link("LLM Provider").getAttribute("aria-current")).toBe("page");
+    expect(link("Passkeys").getAttribute("aria-current")).toBeNull();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it("never shows the Server group to a User who isn't an Admin (#64)", () => {
-    renderAt("/settings/ai", false, "user");
-    expect(screen.getByRole("group", { name: "Personal" })).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Server" })).toBeNull();
-    for (const name of ["Market data", "Plugins", "Users", "Advanced"]) expect(screen.queryByRole("link", { name })).toBeNull();
-    expect(screen.getByText("section body")).toBeTruthy();
+  it("groups the rows as Personal, then Server for an Admin (#64)", () => {
+    renderAt("/settings/llm-provider", { plugins: [plugin("tastytrade")] });
+    expect(rowNames("Personal")).toEqual([
+      "LLM Provider",
+      "LLM Provider advanced",
+      "Trading Switch",
+      "Passkeys",
+      "Password",
+      "Sessions",
+      "API Tokens",
+    ]);
+    expect(rowNames("Server")).toEqual([
+      "Finnhub key",
+      "Market data order",
+      "tastytrade",
+      "License Key",
+      "Sign-up",
+      "Users",
+      "Shared AI",
+      "Bargo key",
+    ]);
   });
 
-  it("shows a User who isn't an Admin no Server section at its URL, only that it's an Admin's (#64)", () => {
-    renderAt("/settings/plugins/market-data", false, "user");
-    expect(screen.queryByText("section body")).toBeNull();
+  it("never shows a User who isn't an Admin a Server row (#64)", () => {
+    renderAt("/settings/llm-provider", { role: "user", plugins: [plugin("tastytrade")] });
+    expect(rowGroup("Personal")).toBeTruthy();
+    expect(rowGroup("Server")).toBeNull();
+    for (const name of ["Finnhub key", "Market data order", "tastytrade", "License Key", "Users", "Shared AI"]) {
+      expect(screen.queryByRole("link", { name })).toBeNull();
+    }
+  });
+
+  it("shows a User who isn't an Admin no Server panel at its URL, only that it's an Admin's (#64)", () => {
+    renderAt("/settings/plugins/tastytrade", { role: "user" });
+    expect(screen.queryByText(/panel of/)).toBeNull();
     expect(screen.getByText("Only an Admin can see and change the server's settings.")).toBeTruthy();
   });
 
-  it("shows neither the Server group nor a Server section until it's known whether the User is an Admin", () => {
-    renderAt("/settings/advanced", false, null);
-    expect(screen.queryByRole("group", { name: "Server" })).toBeNull();
-    expect(screen.queryByText("section body")).toBeNull();
+  it("shows neither Server rows nor a Server panel until it's known whether the User is an Admin", () => {
+    renderAt("/settings/shared-ai", { role: null });
+    expect(rowGroup("Server")).toBeNull();
+    expect(screen.queryByText(/panel of/)).toBeNull();
     expect(screen.queryByText(/Only an Admin/)).toBeNull();
     cleanup();
-    renderAt("/settings/profile", false, null);
-    expect(screen.getByText("section body")).toBeTruthy();
+    renderAt("/settings/passkeys", { role: null });
+    expect(screen.getByText("panel of passkeys")).toBeTruthy();
   });
 
-  it("marks the section the URL shows, the first one at /settings and Plugins at a Plugin's URL", () => {
-    renderAt("/settings");
-    expect(navLink("AI").getAttribute("aria-current")).toBe("page");
-    cleanup();
-    renderAt("/settings/plugins/market-data");
-    expect(navLink("Plugins").getAttribute("aria-current")).toBe("page");
-    expect(navLink("AI").getAttribute("aria-current")).toBeNull();
+  describe("today's section URLs", () => {
+    it.each([
+      ["/settings/ai", "/settings/llm-provider"],
+      ["/settings/profile", "/settings/passkeys"],
+      ["/settings/brokers", "/settings/trading-switch"],
+      ["/settings/market-data", "/settings/finnhub"],
+      ["/settings/advanced", "/settings/shared-ai"],
+      ["/settings/plugins/market-data", "/settings/market-data-order"],
+      ["/settings/plugins/license-key", "/settings/license-key"],
+    ])("sends %s to its first item, %s", (from, to) => {
+      renderAt(from);
+      expect(router.replace).toHaveBeenCalledWith(to);
+      // Nothing is drawn for the old URL in the meantime.
+      expect(screen.queryByText(/panel of/)).toBeNull();
+    });
+
+    it("keeps /settings/users, the Users item's own URL", () => {
+      renderAt("/settings/users");
+      expect(router.replace).not.toHaveBeenCalled();
+      expect(screen.getByText("panel of users")).toBeTruthy();
+      expect(link("Users").getAttribute("aria-current")).toBe("page");
+    });
+
+    it("keeps /settings/plugins/<id>, marking that Plugin's row", () => {
+      renderAt("/settings/plugins/tastytrade", { plugins: [plugin("tastytrade")] });
+      expect(router.replace).not.toHaveBeenCalled();
+      expect(screen.getByText("panel of plugins/tastytrade")).toBeTruthy();
+      expect(link("tastytrade").getAttribute("aria-current")).toBe("page");
+    });
+
+    it("sends /settings/plugins to the first Plugin once the list is in, else the License Key", () => {
+      renderAt("/settings/plugins");
+      expect(router.replace).not.toHaveBeenCalled();
+      cleanup();
+      renderAt("/settings/plugins", { plugins: [plugin("finnhub-plus"), plugin("tastytrade")] });
+      expect(router.replace).toHaveBeenCalledWith("/settings/plugins/finnhub-plus");
+      cleanup();
+      router.replace.mockClear();
+      renderAt("/settings/plugins", { plugins: [] });
+      expect(router.replace).toHaveBeenCalledWith("/settings/license-key");
+    });
   });
 
-  it("moves between sections without asking when nothing is unsaved", () => {
-    renderAt("/settings/ai");
-    expect(click(navLink("Advanced"))).toBe(true);
-    expect(click(navLink("Workspace"))).toBe(true);
-    expect(confirm).not.toHaveBeenCalled();
-  });
+  describe("unsaved edits", () => {
+    it("opens another row without asking when nothing is unsaved", () => {
+      renderAt("/settings/llm-provider");
+      expect(click(link("Passkeys"))).toBe(true);
+      expect(click(link("Workspace"))).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+    });
 
-  it("asks before leaving a section with unsaved edits, and stays when the answer is no", () => {
-    renderAt("/settings/ai", true);
-    expect(click(navLink("Market data"))).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
-  });
+    it("asks before another row with unsaved edits, and stays when the answer is no", () => {
+      renderAt("/settings/llm-provider", { unsaved: true });
+      expect(click(link("Finnhub key"))).toBe(false);
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
+    });
 
-  it("goes on when the answer is yes", () => {
-    confirm.mockReturnValue(true);
-    renderAt("/settings/ai", true);
-    expect(click(navLink("Plugins"))).toBe(true);
-    expect(confirm).toHaveBeenCalledTimes(1);
-  });
+    it("goes on when the answer is yes", () => {
+      confirm.mockReturnValue(true);
+      renderAt("/settings/llm-provider", { unsaved: true });
+      expect(click(link("Passkeys"))).toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
 
-  it("asks before the TopBar's Workspace tab leaves the page with unsaved edits (#52)", () => {
-    renderAt("/settings/advanced", true);
-    expect(click(navLink("Workspace"))).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
-  });
+    it("asks before the TopBar's Workspace tab leaves the page with unsaved edits (#52)", () => {
+      renderAt("/settings/shared-ai", { unsaved: true });
+      expect(click(link("Workspace"))).toBe(false);
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
+    });
 
-  it("never asks for a link to the section already shown", () => {
-    renderAt("/settings/ai", true);
-    click(navLink("AI"));
-    expect(confirm).not.toHaveBeenCalled();
-  });
+    it("never asks for the row already shown, /settings's first item included", () => {
+      renderAt("/settings", { unsaved: true });
+      click(link("LLM Provider"));
+      expect(confirm).not.toHaveBeenCalled();
+    });
 
-  it("asks before going from /settings to /settings/ai, a separate route that starts a new draft", () => {
-    renderAt("/settings", true);
-    expect(click(navLink("AI"))).toBe(false);
-    expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
-  });
+    it("asks before Enter in the filter opens another row, and opens it on yes", () => {
+      renderAt("/settings/llm-provider", { unsaved: true });
+      const filter = screen.getByRole("searchbox", { name: "Filter settings" });
+      fireEvent.change(filter, { target: { value: "passkeys" } });
+      fireEvent.keyDown(filter, { key: "Enter" });
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
+      expect(router.push).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      fireEvent.keyDown(filter, { key: "Enter" });
+      expect(router.push).toHaveBeenCalledWith("/settings/passkeys");
+    });
 
-  it("asks when the tab is closed or reloaded with unsaved edits, and not without", () => {
-    const { unmount } = renderAt("/settings/ai", true);
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
-    unmount();
-    renderAt("/settings/ai", false);
-    const after = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(after);
-    expect(after.defaultPrevented).toBe(false);
+    it("asks when the tab is closed or reloaded with unsaved edits, and not without", () => {
+      const { unmount } = renderAt("/settings/llm-provider", { unsaved: true });
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      unmount();
+      renderAt("/settings/llm-provider");
+      const after = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(after);
+      expect(after.defaultPrevented).toBe(false);
+    });
   });
 });

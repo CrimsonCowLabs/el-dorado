@@ -1,14 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState } from "react";
 import LicenseKeyPane from "./LicenseKeyPane";
 import PluginPane from "./PluginPane";
-import PluginsList from "./PluginsList";
 import SaveForm from "./SaveForm";
 import MarketDataSourceOrder from "../settings/MarketDataSourceOrder";
-import { useUnsavedEdits } from "../settings/SettingsShell";
+import { useUnsavedEdits } from "../settings/unsavedEdits";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
 import {
   buildMarketDataOrderUpdate,
@@ -31,10 +29,7 @@ import {
   type PluginView,
 } from "../../lib/pluginSettings";
 import {
-  confirmLeaving,
   LICENSE_KEY_ITEM,
-  pluginsPageHref,
-  pluginsPageList,
   pluginSwitchUpdate,
   pluginsPageItemIdOf,
   resolvePluginsPageItem,
@@ -47,18 +42,14 @@ import {
   type SettingsResponse,
 } from "../../lib/settingsForm";
 
-/** The narrow screen's list, at /settings/plugins, as somewhere a link goes. */
-const LIST_ITEM = "";
-
 /**
  * The Plugins page (eodgooch/OpenTerminal#252), the Settings page's Plugins section (#51) at
- * /settings/plugins/[id], inside SettingsShell: a list of the License Key, the Market Data
- * Sources and each Plugin, and a detail pane for the one the URL names (the first Plugin when it
- * names none). A Plugin's switch applies at once with
- * PUT /api/settings/plugins. Its Plugin Settings, the License Key (PUT /api/settings) and the
+ * /settings/plugins/[id]. Since the Settings board (#84) lists its items (the License Key, the
+ * Market data order and each Plugin), it draws only the pane of the one `itemId` names (the first
+ * Plugin when it names none), in that item's Settings panel. A Plugin's switch applies at once
+ * with PUT /api/settings/plugins. Its Plugin Settings, the License Key (PUT /api/settings) and the
  * order of Market Data Sources (PUT MARKET_DATA_SOURCES_PATH) each have their own Save; leaving
- * an item or the page with unsaved edits asks first. Below about 720px wide it is two screens at
- * the same URLs: the list at /settings/plugins, the detail with a ← Plugins link at an item's.
+ * the item or the page with unsaved edits asks first (SettingsShell).
  */
 export default function PluginsPage({ itemId }: { itemId?: string }) {
   const queryClient = useQueryClient();
@@ -123,7 +114,6 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   });
 
   const licenseKey = settings.data ? licenseKeySetting(settings.data.settings) : undefined;
-  const list = plugins.data ? pluginsPageList(plugins.data.plugins, licenseKey) : undefined;
   // The License Key's row waits for /api/settings, so its URL does too.
   const resolving = !plugins.data || (itemId === LICENSE_KEY_ITEM && settings.isLoading);
   const item = resolving ? undefined : resolvePluginsPageItem(itemId, plugins.data!.plugins, licenseKey);
@@ -139,12 +129,6 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   const licenseKeyDirty = changed(licenseKeyUpdate);
   const marketDataDirty = changed(marketDataUpdate);
   const pluginDirty = (plugin: PluginView) => changed(pluginUpdate(plugin));
-  const itemDirty =
-    item?.kind === "plugin"
-      ? pluginDirty(item.plugin)
-      : item?.kind === "license-key"
-        ? licenseKeyDirty
-        : item?.kind === "market-data" && marketDataDirty;
   const anyDirty = licenseKeyDirty || marketDataDirty || (plugins.data?.plugins.some(pluginDirty) ?? false);
 
   // Each item opens with no leftover save confirmation, error or Check error.
@@ -158,23 +142,6 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
   // Leaving the section (another Settings section, the Workspace, closing the tab) with unsaved
   // edits in any item asks first; SettingsShell does the asking.
   useUnsavedEdits(anyDirty);
-
-  /** Drops the unsaved edits of the item shown. */
-  const discardItemDrafts = () => {
-    if (item?.kind === "license-key") setLicenseKeyDraft(undefined);
-    if (item?.kind === "market-data") setMarketDataDraft({});
-    if (item?.kind === "plugin") setPluginSettingsDraft((d) => ({ ...d, [item.plugin.id]: {} }));
-  };
-  /** A link to another item (or LIST_ITEM) asks first with unsaved edits in the item shown;
-   * going on drops them. */
-  const guardLeaving = (e: MouseEvent<HTMLAnchorElement>, toItemId: string) => {
-    if (toItemId === currentId) return;
-    if (!confirmLeaving(!!itemDirty, (q) => window.confirm(q))) {
-      e.preventDefault();
-      return;
-    }
-    discardItemDrafts();
-  };
 
   const onSwitch = (plugin: PluginView, on: boolean) => {
     const update = pluginSwitchUpdate(plugin, on);
@@ -197,7 +164,7 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
           <div role="alert">
             <h2 className="amber pb-2">No such plugin</h2>
             <p className="dim">
-              Nothing called &ldquo;{item.id}&rdquo; is installed. Pick one from the list.
+              Nothing called &ldquo;{item.id}&rdquo; is installed. Pick one from the board.
             </p>
           </div>
         );
@@ -277,45 +244,13 @@ export default function PluginsPage({ itemId }: { itemId?: string }) {
     }
   })();
 
-  // Narrow screens show the list at /settings/plugins and the detail at an item's URL.
-  const narrowShowsDetail = itemId !== undefined;
   return (
-    <div className="flex flex-col flex-1 overflow-hidden">
-      <div className="flex flex-1 overflow-hidden">
-        <aside
-          className={`${narrowShowsDetail ? "hidden" : "block"} w-full min-[720px]:block min-[720px]:w-64 shrink-0 overflow-auto border-r border-[var(--border)]`}
-        >
-          {plugins.error && !list && (
-            <div className="down p-2">Couldn&apos;t load plugins: {(plugins.error as Error).message}</div>
-          )}
-          {!list && !plugins.error && <div className="dim p-2">Loading plugins…</div>}
-          {list && (
-            <PluginsList
-              list={list}
-              currentId={currentId}
-              onSwitch={onSwitch}
-              switching={switching}
-              onNavigate={(e, id) => guardLeaving(e, id)}
-            />
-          )}
-        </aside>
-        <main
-          className={`${narrowShowsDetail ? "block" : "hidden"} min-[720px]:block flex-1 overflow-auto p-3 max-w-[720px]`}
-        >
-          <Link
-            href={pluginsPageHref()}
-            className="min-[720px]:hidden block pb-3 dim hover:text-[var(--amber)]"
-            onClick={(e) => guardLeaving(e, LIST_ITEM)}
-          >
-            ← Plugins
-          </Link>
-          {switchPlugin.error && (
-            <div className="down pb-2">Couldn&apos;t change it: {(switchPlugin.error as Error).message}</div>
-          )}
-          {check.error && <div className="down pb-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
-          {detail}
-        </main>
-      </div>
+    <div className="flex flex-col">
+      {switchPlugin.error && (
+        <div className="down pb-2">Couldn&apos;t change it: {(switchPlugin.error as Error).message}</div>
+      )}
+      {check.error && <div className="down pb-2">Couldn&apos;t check: {(check.error as Error).message}</div>}
+      {detail}
     </div>
   );
 }

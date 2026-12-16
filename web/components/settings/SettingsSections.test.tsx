@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
 import SettingsShell from "./SettingsShell";
-import { AiSection, BrokersSection } from "./SettingsSections";
 import { apiGet, apiPut } from "../../lib/api";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import type { SettingView } from "../../lib/settingsForm";
@@ -13,9 +11,11 @@ import { webSessionQuery } from "../../lib/useWebSession";
 import type { AiAvailability } from "../../lib/aiAvailability";
 
 // A Settings page section with a draft (#51), in the page's frame against a stubbed API: the
-// draft-and-save footer works as the modal's did, and the nav asks before leaving unsaved edits.
+// draft-and-save footer works as the modal's did, and the board asks before leaving unsaved
+// edits. Since #84 an item's URL opens the section that holds it in the panel.
 
-vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => router }));
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
   apiGet: vi.fn(),
@@ -28,15 +28,13 @@ const settings: SettingView[] = [
 ];
 
 async function renderAiSection() {
-  vi.mocked(usePathname).mockReturnValue("/settings/ai");
+  vi.mocked(usePathname).mockReturnValue("/settings/llm-advanced");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Settings › AI, whose advanced Settings (Ollama's model among them) are the User's own (#69).
   client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "ann", role: "admin" });
   render(
     <QueryClientProvider client={client}>
-      <SettingsShell>
-        <AiSection />
-      </SettingsShell>
+      <SettingsShell />
     </QueryClientProvider>
   );
   return (await screen.findByLabelText("Ollama model", { exact: false })) as HTMLInputElement;
@@ -66,18 +64,18 @@ describe("a Settings page section with a draft", () => {
   it("asks before another section once a field is edited, and not after Discard", async () => {
     const field = await renderAiSection();
     expect(button("Save").disabled).toBe(true);
-    fireEvent.click(navLink("Profile"), { button: 0 });
+    fireEvent.click(navLink("Passkeys"), { button: 0 });
     expect(confirm).not.toHaveBeenCalled();
 
     fireEvent.change(field, { target: { value: "llama3" } });
     expect(button("Save").disabled).toBe(false);
-    expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(false);
+    expect(fireEvent.click(navLink("Passkeys"), { button: 0 })).toBe(false);
     expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
 
     confirm.mockClear();
     fireEvent.click(button("Discard"));
     expect(field.value).toBe("");
-    expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(true);
+    expect(fireEvent.click(navLink("Passkeys"), { button: 0 })).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -92,19 +90,19 @@ describe("a Settings page section with a draft", () => {
     await screen.findByText("✓ Settings saved");
     expect(apiPut).toHaveBeenCalledWith("/api/settings", { OLLAMA_MODEL: "llama3" });
     expect(field.value).toBe("llama3");
-    expect(fireEvent.click(navLink("Profile"), { button: 0 })).toBe(true);
+    expect(fireEvent.click(navLink("Passkeys"), { button: 0 })).toBe(true);
     await waitFor(() => expect(confirm).not.toHaveBeenCalled());
   });
 });
 
 describe("the Personal sections of a User who isn't an Admin (#64)", () => {
-  function renderAs(pathname: string, section: ReactNode) {
+  function renderAs(pathname: string) {
     vi.mocked(usePathname).mockReturnValue(pathname);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(webSessionQuery.queryKey, { signedIn: true, username: "bea", role: "user" });
     render(
       <QueryClientProvider client={client}>
-        <SettingsShell>{section}</SettingsShell>
+        <SettingsShell />
       </QueryClientProvider>
     );
   }
@@ -131,7 +129,7 @@ describe("the Personal sections of a User who isn't an Admin (#64)", () => {
       if (path === "/api/settings/ai") return Promise.resolve(none);
       return new Promise(() => {});
     });
-    renderAs("/settings/ai", <AiSection />);
+    renderAs("/settings/llm-provider");
     expect(await screen.findByLabelText("LLM Provider", { exact: false })).toBeTruthy();
     expect(await screen.findByText(/Set up your own LLM Provider/)).toBeTruthy();
   });
@@ -143,13 +141,13 @@ describe("the Personal sections of a User who isn't an Admin (#64)", () => {
       if (path === "/api/settings/ai") return Promise.resolve(shared);
       return new Promise(() => {});
     });
-    renderAs("/settings/ai", <AiSection />);
+    renderAs("/settings/llm-provider");
     expect(await screen.findByText(/uses the server's LLM Provider, which an Admin shares/)).toBeTruthy();
   });
 
   it("lets them switch their own Trading Switch in Settings › Brokers", async () => {
     vi.mocked(apiPut).mockResolvedValue({ settings: [{ ...tradingSwitch, source: "stored", value: "false" }] });
-    renderAs("/settings/brokers", <BrokersSection />);
+    renderAs("/settings/trading-switch");
     const field = (await screen.findByLabelText("Trading Switch", { exact: false })) as HTMLSelectElement;
     fireEvent.change(field, { target: { value: "false" } });
     fireEvent.click(button("Save"));

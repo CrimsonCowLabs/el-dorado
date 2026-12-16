@@ -87,7 +87,7 @@ describe("board.css, the board world's shared scope", () => {
 
   it("carries the shared component classes: panel, field, buttons, link, error, note and lamp", () => {
     const selectors = board.rules.flatMap((r) => r.selectors);
-    for (const cls of [".so-panel", ".so-panel-title", ".so-field", ".board-world input", ".so-btn", ".so-btn-primary", ".so-link", ".so-error", ".so-note", ".so-lamp", ".so-flap-cell"]) {
+    for (const cls of [".so-panel", ".so-panel-title", ".so-field", '.board-world input:not([type="checkbox"]):not([type="radio"])', ".so-btn", ".so-btn-primary", ".so-link", ".so-error", ".so-note", ".so-lamp", ".so-flap-cell"]) {
       expect(selectors, cls).toContain(cls);
     }
   });

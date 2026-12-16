@@ -1,0 +1,305 @@
+/*
+ * The Settings page in the board world (#81, #84): a filter over one board of every item, and
+ * the steel panel of the item the URL names. The faces, tokens and shared classes are the board
+ * world's (../board/board.css); every rule here is under .settings-board, SettingsShell's root,
+ * which also carries .board-world. It sits in PageFrame's scroller, under the TopBar.
+ */
+
+.settings-board {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1 0 auto;
+  padding: 16px 16px 32px;
+}
+
+/* ---- Wide: board and panel side by side, each scrolling on its own, so the panel stays put ---- */
+
+@media (min-width: 800px) {
+  .settings-board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 600px);
+    align-items: start;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 28px;
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 0 24px;
+  }
+  .settings-board > .settings-board-list,
+  .settings-board > .settings-board-panel {
+    max-height: 100%;
+    overflow-y: auto;
+    padding: 20px 4px 32px;
+  }
+  .settings-board .settings-back {
+    display: none;
+  }
+}
+
+/* ---- Narrow: the board at /settings (the first item's panel after it); an item's panel alone ---- */
+
+@media (max-width: 799.98px) {
+  .settings-board[data-view="board"] .settings-back {
+    display: none;
+  }
+  .settings-board[data-view="item"] > .settings-board-list {
+    display: none;
+  }
+}
+
+.settings-board-list,
+.settings-board-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.settings-board .settings-back {
+  align-self: flex-start;
+}
+
+/* ---- The filter ------------------------------------------------------------------------------ */
+
+.settings-board .settings-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-board .settings-filter input {
+  width: 100%;
+}
+.settings-board .settings-keys {
+  margin: 0;
+  font-size: 13px;
+  color: var(--so-text-muted);
+}
+.settings-board .settings-keys kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  margin-right: 2px;
+  padding: 0 4px;
+  border: 1px solid var(--so-steel-edge);
+  background: var(--so-well);
+  color: var(--so-text);
+  font-family: var(--so-face-form);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+.settings-board .settings-no-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+/* ---- The board: a semantic table in a steel frame, as the sign-in page's ------------------- */
+
+.settings-board .settings-table-frame {
+  padding: 6px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.settings-board .settings-table-face {
+  padding: 4px 12px 8px;
+  background: var(--so-board-well);
+}
+.settings-board table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.settings-board caption {
+  padding: 8px 0 6px;
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.settings-board thead th {
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--so-rule);
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.settings-board col.settings-col-lamp {
+  width: 28px;
+}
+.settings-board col.settings-col-name {
+  width: 46%;
+}
+.settings-board col.settings-col-source {
+  width: 68px;
+}
+
+/* A group's heading row: Personal, Server */
+.settings-board .settings-group-row th {
+  padding: 16px 0 6px;
+  border-bottom: 1px solid var(--so-rule);
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+
+.settings-board tbody tr:not(.settings-group-row) {
+  /* The name's link covers the whole row (::after below) */
+  position: relative;
+}
+.settings-board tbody tr:not(.settings-group-row) > * {
+  height: 44px;
+  padding: 0 0 0 12px;
+  border-bottom: 1px solid var(--so-row-rule);
+  text-align: left;
+  font-weight: inherit;
+  vertical-align: middle;
+}
+.settings-board tbody tr:not(.settings-group-row) > .settings-col-lamp {
+  padding-left: 4px;
+}
+.settings-board tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.settings-board tbody tr:not(.settings-group-row):hover {
+  background: var(--so-flap);
+}
+.settings-board .so-lamp {
+  display: block;
+}
+
+/* The name: board caps, the whole row its link's target */
+.settings-board .settings-row-link {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--so-face-board);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--so-flap-text);
+  text-decoration: none;
+}
+.settings-board .settings-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.settings-board .settings-row-link:focus-visible {
+  outline: none;
+}
+.settings-board .settings-row-link:focus-visible::after {
+  outline: 2px solid var(--so-amber);
+  outline-offset: -2px;
+}
+
+/* The value: the form's face, tabular figures; muted while unset */
+.settings-board .settings-col-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  color: var(--so-text);
+}
+.settings-board tr[data-lamp="unlit"] .settings-col-value {
+  color: var(--so-text-muted);
+}
+.settings-board tr[data-lamp="failing"] .settings-col-value {
+  color: var(--so-red);
+}
+.settings-board td.settings-col-source {
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+
+/* The row the panel shows, marked as the sign-in board marks the open session */
+.settings-board tr[data-current] .settings-row-link {
+  color: var(--so-amber);
+}
+.settings-board tr[data-current] > :first-child {
+  box-shadow: inset 3px 0 0 var(--so-amber);
+}
+/* The filter's highlight, while the filter has focus */
+.settings-board:has(.settings-filter input:focus) tr[data-active] {
+  background: var(--so-flap-top);
+  outline: 1px solid var(--so-steel-lo);
+  outline-offset: -1px;
+}
+
+/* Lamps beyond lit (board.css): unlit is amber glass, failing the red default, set by
+   environment a steel lamp, and a check under way glass that breathes */
+.settings-board .so-lamp[data-lamp="unlit"],
+.settings-board .so-lamp[data-lamp="checking"] {
+  background: var(--so-amber-glass);
+}
+.settings-board .so-lamp[data-lamp="locked"] {
+  background: var(--so-steel-lo);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settings-board .so-lamp[data-lamp="checking"] {
+    animation: settings-lamp-check 1.2s ease-in-out infinite alternate;
+  }
+}
+@keyframes settings-lamp-check {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* ---- The panel: the item's section, until #85 gives each its own fields -------------------- */
+
+.settings-board .settings-panel-body {
+  font-size: 14px;
+}
+.settings-board .so-panel-title:focus {
+  outline: none;
+}
+/* globals.css's dimmed grey falls short of 4.5:1 on the panel's face */
+.settings-board .settings-panel-body .dim {
+  color: var(--so-text-muted);
+}
+.settings-board .settings-panel-body select {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--so-steel-lo);
+  border-radius: 0;
+  background: var(--so-well);
+  color: var(--so-text);
+  font-family: var(--so-face-form);
+  font-size: 15px;
+}
+.settings-board .settings-panel-body select:focus {
+  border-color: var(--so-amber);
+}
+
+@media (max-width: 799.98px) {
+  .settings-board col.settings-col-source {
+    width: 0;
+  }
+  .settings-board th.settings-col-source,
+  .settings-board td.settings-col-source {
+    display: none;
+  }
+  .settings-board col.settings-col-name {
+    width: 52%;
+  }
+  .settings-board .settings-row-link {
+    font-size: 15px;
+  }
+  .settings-board .settings-col-value {
+    font-size: 14px;
+  }
+}

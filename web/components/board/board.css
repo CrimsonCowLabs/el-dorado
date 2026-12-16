@@ -242,7 +242,8 @@
   text-transform: uppercase;
   color: var(--so-text-muted);
 }
-.board-world input {
+/* Text-like inputs only: a checkbox or radio (Settings' switches) keeps its own size */
+.board-world input:not([type="checkbox"]):not([type="radio"]) {
   height: 42px;
   padding: 0 12px;
   border: 1px solid var(--so-steel-lo);
