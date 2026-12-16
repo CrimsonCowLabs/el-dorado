@@ -65,9 +65,10 @@ function StatusLine({ status }: { status: PanelStatus }): ReactNode {
         </p>
       );
     case "warning":
+      // A refusal, drawn as the world draws one (so-error, led by its red lamp), never a glyph
       return (
-        <p className="settings-status" data-status="warning" role="alert">
-          ⚠ {status.text}
+        <p className="so-error" data-status="warning" role="alert">
+          {status.text}
         </p>
       );
     default:

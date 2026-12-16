@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import FlapText from "./FlapText";
 
@@ -120,21 +120,39 @@ describe("FlapText", () => {
   describe("plain", () => {
     const chars = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".so-flip-char")];
 
-    it("keeps the text's case and its spaces, in plain cells rather than flap faces", () => {
+    it("is the text itself, as written, while it isn't flipping", () => {
       const { container } = render(<FlapText text="Ollama · llama3" plain />);
       const span = container.firstElementChild!;
       expect(span.classList.contains("so-flap")).toBe(false);
       expect(span.classList.contains("so-flip-text")).toBe(true);
       expect(cells(container)).toEqual([]);
-      expect(chars(container).map((c) => c.textContent).join("")).toBe("Ollama · llama3");
-      expect(span.querySelector(".sr-only")?.textContent).toBe("Ollama · llama3");
+      expect(chars(container)).toEqual([]);
+      expect(span.textContent).toBe("Ollama · llama3");
     });
 
-    it("flips its characters on a turn as the flap cells do, spaces left still", () => {
+    it("flips its characters on a turn, keeping their case, spaces left still", () => {
       prefersReducedMotion(false);
-      const { container, rerender } = render(<FlapText text="a b" plain flipTurn={0} />);
-      rerender(<FlapText text="a b" plain flipTurn={1} />);
+      const { container, rerender } = render(<FlapText text="a B" plain flipTurn={0} />);
+      rerender(<FlapText text="a B" plain flipTurn={1} />);
+      expect(chars(container).map((c) => c.textContent)).toEqual(["a", " ", "B"]);
       expect(chars(container).map((c) => c.hasAttribute("data-flip"))).toEqual([true, false, true]);
+      expect(container.querySelector(".sr-only")?.textContent).toBe("a B");
+      expect(chars(container).every((c) => c.getAttribute("aria-hidden") === "true")).toBe(true);
+    });
+
+    it("is one run of text again once its flip is over", () => {
+      vi.useFakeTimers();
+      try {
+        prefersReducedMotion(false);
+        const { container, rerender } = render(<FlapText text="off" plain flipTurn={0} />);
+        rerender(<FlapText text="on" plain flipTurn={1} />);
+        expect(chars(container)).toHaveLength(2);
+        act(() => vi.advanceTimersByTime(55 + 300));
+        expect(chars(container)).toEqual([]);
+        expect(container.firstElementChild!.textContent).toBe("on");
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

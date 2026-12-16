@@ -133,8 +133,22 @@ export default function FlapText({
     if (flipIn && !flipInStarted.has(text)) flipInStarted.set(text, Date.now());
   }, [flipIn, text]);
 
-  let stagger = 0;
+  // Plain text goes back to one run of text once its flip is over, so its kerning and an
+  // ellipsis that cuts it short are the surrounding text's again.
+  const flipCount = face.flips.filter(Boolean).length;
+  const flipTurnShown = face.turn;
+  useEffect(() => {
+    if (!plain || flipCount === 0) return;
+    const timer = setTimeout(
+      () => setFace((f) => (f.turn === flipTurnShown ? { ...f, flips: f.flips.map(() => false) } : f)),
+      (flipCount - 1) * FLIP_STAGGER_MS + FLIP_MS
+    );
+    return () => clearTimeout(timer);
+  }, [plain, flipCount, flipTurnShown]);
+
   const base = plain ? "so-flip-text" : "so-flap";
+  if (plain && flipCount === 0) return <span className={className ? `${base} ${className}` : base}>{text}</span>;
+  let stagger = 0;
   return (
     <span className={className ? `${base} ${className}` : base}>
       <span className="sr-only">{text}</span>

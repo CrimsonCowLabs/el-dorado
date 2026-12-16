@@ -105,7 +105,7 @@ describe("PluginPane", () => {
     const html = render({ ...plugin("example", true), description: "Example El Dorado plugin: a route, a tool and a widget." });
     expect(html).toMatch(/<p class="so-intro">Example El Dorado plugin: a route, a tool and a widget\.<\/p>/);
     expect(html.indexOf("data-plugin-head")).toBeLessThan(html.indexOf("Example El Dorado plugin"));
-    expect(html.indexOf("Example El Dorado plugin")).toBeLessThan(html.indexOf("Switching applies"));
+    expect(html.indexOf("Example El Dorado plugin")).toBeLessThan(html.indexOf("Switching it on or off"));
   });
 
   it("shows no intro for a Plugin without a description", () => {

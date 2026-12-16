@@ -223,9 +223,9 @@ describe("SettingsBoard", () => {
       rerender(draw(trading("on", true)));
       expect(lamp().getAttribute("data-lamp")).toBe("saving");
       expect(screen.getByText("Saving")).toBeTruthy();
-      expect(valueChars().map((c) => c.textContent).join("")).toBe("off");
+      expect(heard(tradingRow().querySelector(".settings-col-value")!)).toBe("off");
       rerender(draw(trading("on"), { "trading-switch": 1 }));
-      expect(valueChars().map((c) => c.textContent).join("")).toBe("on");
+      expect(heard(tradingRow().querySelector(".settings-col-value")!)).toBe("on");
       expect(flipped()).toBe("on");
       expect(lamp().getAttribute("data-lamp")).toBe("lit");
       expect(lamp().hasAttribute("data-relight")).toBe(true);
@@ -244,9 +244,20 @@ describe("SettingsBoard", () => {
       const { rerender } = render(draw(trading("off")));
       rerender(draw(trading("on", true)));
       rerender(draw(trading("on"), { "trading-switch": 1 }));
-      expect(valueChars().map((c) => c.textContent).join("")).toBe("on");
+      expect(heard(tradingRow().querySelector(".settings-col-value")!)).toBe("on");
       expect(flipped()).toBe("");
     });
+  });
+
+  // #87: as the sign-in board's caption carries the day, this one says how many rows are failing.
+  it("says in its caption how many rows are failing", () => {
+    const failed = { ok: false as const, reason: "bad-key" as const, message: "Bad key" };
+    const settings = [
+      { name: "LLM_PROVIDER", value: "ollama", source: "stored" as const, editable: true, secret: false as const, tier: "setup" as const },
+      { name: "OLLAMA_BASE_URL", value: "http://x", source: "stored" as const, editable: true, secret: false as const, tier: "setup" as const },
+    ];
+    render(<SettingsBoard groups={settingsBoard({ admin: false, settings, llmCheck: failed })} onOpen={vi.fn()} />);
+    expect(screen.getByRole("table", { name: "Settings · 1 failing" })).toBeTruthy();
   });
 
   it("shows errors in place, and that it is loading", () => {

@@ -74,7 +74,7 @@ describe("PanelFoot", () => {
 
   it("warns about a failed connection test, which never disables Save", () => {
     const html = render({ testFailed: true, dirty: true });
-    expect(html).toContain("⚠ The key was refused. The connection test failed.");
+    expect(html).toMatch(/<p class="so-error" data-status="warning" role="alert">The key was refused. The connection test failed./);
     expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
   });
 

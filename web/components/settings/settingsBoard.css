@@ -18,7 +18,9 @@
 @media (min-width: 800px) {
   .settings-board {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 600px);
+    /* The panel grows with the screen up to 600px, so the board keeps about half of a narrow
+       one (at 820px wide a 600px panel left it a sliver, #87) */
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 44vw, 600px);
     align-items: start;
     grid-template-rows: minmax(0, 1fr);
     gap: 28px;
@@ -159,8 +161,9 @@
   position: relative;
 }
 .settings-board tbody tr:not(.settings-group-row) > * {
+  /* A table cell's height is its least: a name that wraps makes the row taller */
   height: 44px;
-  padding: 0 0 0 12px;
+  padding: 6px 0 6px 12px;
   border-bottom: 1px solid var(--so-row-rule);
   text-align: left;
   font-weight: inherit;
@@ -180,11 +183,11 @@
 }
 
 /* The name: board caps, the whole row its link's target */
+/* A long name (a Plugin's) wraps rather than being cut to the same few letters as its neighbours */
 .settings-board .settings-row-link {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
   font-family: var(--so-face-board);
   font-size: 17px;
   font-weight: 600;
@@ -226,8 +229,8 @@
 .settings-board tr[data-current] .settings-row-link {
   color: var(--so-amber);
 }
-.settings-board tr[data-current] > :first-child {
-  box-shadow: inset 3px 0 0 var(--so-amber);
+.settings-board tr[data-current] {
+  background: var(--so-flap-top);
 }
 /* The filter's highlight, while the filter has focus */
 .settings-board:has(.settings-filter input:focus) tr[data-active] {
@@ -374,8 +377,8 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-/* The status line under Save: the hint, "Saved", a Test connection's result (a failed one in red:
-   a refusal), or in place of all of them a save's error (so-error) */
+/* The status line under Save: the hint, "Saved", a Test connection's result, or in place of all
+   of them a refusal as so-error: a save's error, or a failed Test connection */
 .settings-board .settings-status {
   margin: 0;
   font-size: 14px;
@@ -383,9 +386,6 @@
 }
 .settings-board .settings-status:is([data-status="saved"], [data-status="ok"]) {
   color: var(--so-text);
-}
-.settings-board .settings-status[data-status="warning"] {
-  color: var(--so-red);
 }
 
 /* ---- The instant items (#86): lists of records, each with steel actions -------------------- */
@@ -507,7 +507,9 @@
   color: var(--so-amber);
 }
 
-@media (max-width: 799.98px) {
+/* Below 1100px the board is too narrow for the source column beside the panel, as it is alone
+   below 800px: the name and value keep the room. The panel still says where each value comes from. */
+@media (max-width: 1099.98px) {
   .settings-board col.settings-col-source {
     width: 0;
   }
@@ -515,6 +517,9 @@
   .settings-board td.settings-col-source {
     display: none;
   }
+}
+
+@media (max-width: 799.98px) {
   .settings-board col.settings-col-name {
     width: 52%;
   }

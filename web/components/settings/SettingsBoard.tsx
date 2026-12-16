@@ -174,6 +174,7 @@ export default function SettingsBoard({
   };
 
   const count = rows.length;
+  const failing = groups.flatMap((g) => g.rows).filter((r) => r.lamp === "failing").length;
   return (
     <div className="settings-board-list">
       <div className="settings-filter">
@@ -224,7 +225,8 @@ export default function SettingsBoard({
         <div className="settings-table-frame">
           <div className="settings-table-face">
             <table ref={tableRef} id="settings-board-table" aria-busy={loading || undefined}>
-              <caption>Settings</caption>
+              {/* As the sign-in board's caption carries the day, this one says what is failing, filtered or not */}
+              <caption>{failing > 0 ? `Settings · ${failing} failing` : "Settings"}</caption>
               {/* Column widths live on the cols, so the narrow board can drop Source to nothing */}
               <colgroup>
                 <col className="settings-col-lamp" />

@@ -142,8 +142,8 @@ export default function PluginPane({
       {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
       {plugin.description.trim() && <p className="so-intro">{plugin.description}</p>}
       <p className="settings-field-note">
-        {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
-        you go back to the workspace.
+        Switching it on or off ({describePluginSource(plugin)} now) applies to its routes and AI tools at once, and to its
+        widgets when you go back to the workspace.
       </p>
       {switchError && (
         <p className="so-error" role="alert">

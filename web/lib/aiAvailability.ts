@@ -31,7 +31,7 @@ export function aiSourceNote(ai: AiAvailability | undefined): string | null {
     if (ai.source === null) return "Set up your LLM Provider below for the AI assistant to answer. It is the server's, which Shared AI lends.";
     return ai.sharedAi
       ? "Your LLM Provider is the server's: with Shared AI on, Users without their own use it too."
-      : "Your LLM Provider is the server's. Turn on Shared AI in Settings › Advanced to let Users without their own use it.";
+      : "Your LLM Provider is the server's. Turn on Shared AI, a Server setting, to let Users without their own use it.";
   }
   if (ai.source === "shared") {
     return "The AI assistant uses the server's LLM Provider, which an Admin shares. Set up your own below to use it instead.";
