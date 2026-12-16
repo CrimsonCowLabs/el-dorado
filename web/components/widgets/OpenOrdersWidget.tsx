@@ -40,6 +40,7 @@ import {
 } from "../../lib/orderTicket";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 import { PreviewWarnings, previewOutdated } from "./OrderTicketWidget";
+import TradingSwitchLink from "./TradingSwitchLink";
 
 type OrderAnswer = { environment: string; order: { id: string; status: string; rejectReason?: string | null } };
 
@@ -237,7 +238,7 @@ export default function OpenOrdersWidget() {
 
       {tradingOff && (
         <div className="down" data-testid="trading-switch-off">
-          The Trading Switch is off, so orders can&apos;t be replaced or cancelled. Switch it on in Settings › Brokers.
+          The Trading Switch is off, so orders can&apos;t be replaced or cancelled. Switch it on in <TradingSwitchLink />.
         </div>
       )}
       {!target.link.brokerAvailable && (

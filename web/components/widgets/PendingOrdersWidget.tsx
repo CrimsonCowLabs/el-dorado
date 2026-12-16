@@ -34,6 +34,7 @@ import {
 } from "../../lib/pendingOrders";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 import { MultiLegFields, PreviewWarnings, previewOutdated, SingleLegFields } from "./OrderTicketWidget";
+import TradingSwitchLink from "./TradingSwitchLink";
 
 type AnyOrder = PendingOrderOrder | TicketOrder;
 
@@ -225,7 +226,7 @@ export default function PendingOrdersWidget() {
     <div data-testid="pending-orders">
       {tradingOff && (
         <div className="down p-2" data-testid="trading-switch-off">
-          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Brokers.
+          The Trading Switch is off, so every order is blocked. Switch it on in <TradingSwitchLink />.
         </div>
       )}
       {pendingOrders.map((po) => (

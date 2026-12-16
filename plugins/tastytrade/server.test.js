@@ -53,6 +53,8 @@ describe("the tastytrade plugin", () => {
     expect(registered.setupSteps[0]).toMatchObject({ url: "https://developer.tastytrade.com/docs/sandbox" });
     expect(registered.setupSteps[1].text).toMatch(/read, trade and openid/);
     expect(registered.setupSteps[2].text).toMatch(/Create Grant/);
+    // It names the board row the credentials are on, the Broker's own (#94).
+    expect(registered.setupSteps[3].text).toContain("in Settings › tastytrade,");
     expect([...registered.setupSteps[3].settings].sort()).toEqual(registered.settings.filter((s) => s.type === "secret").map((s) => s.key).sort());
     expect(registered.setupSteps[4]).toMatchObject({ connected: true });
   });
@@ -400,7 +402,7 @@ describe("the connection report (#34): the Plugins page shows a locked environme
   const BOTH = { ...PRODUCTION, ...SANDBOX };
   const SECRETS = ["prod-secret", "prod-refresh", "sb-secret", "sb-refresh", "prod-access", "sb-access"];
   const INVALID = json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } });
-  const PERSON = "Nothing is sent to tastytrade until the credentials change or Check is pressed in Settings › Brokers.";
+  const PERSON = "Nothing is sent to tastytrade until the credentials change or Check is pressed in Settings › tastytrade.";
   const isProduction = (call) => new URL(call.url).host === "api.tastyworks.com";
 
   /** Starts the plugin with `routes` and `values`; every report it makes is in `reports`. */

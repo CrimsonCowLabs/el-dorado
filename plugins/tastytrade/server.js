@@ -33,7 +33,7 @@
 // changes (#28).
 //
 // Every Setting is per-user (Plugin API 2.6.0, ADR-0021, #65): each User saves their own
-// credentials and Order Environment in Settings › Brokers, and keeps their own session (REST
+// credentials and Order Environment in Settings › tastytrade, and keeps their own session (REST
 // clients with their own token locks, account streamers and Broker), made on their first call.
 // The core calls the Broker and the Check for one User at a time (`actingUserId`), and a session
 // reads its User's Settings by id, so a timer of theirs reads them too. Market data is the
@@ -105,7 +105,7 @@ export const SETUP_STEPS = [
   { text: "Create an OAuth app with the read, trade and openid scopes, and keep its client secret: it's shown once." },
   { text: "Click Manage next to the app, then Create Grant, and copy the refresh token." },
   {
-    text: "Paste the client secret and refresh token in Settings › Brokers, under your Order Environment, and save.",
+    text: "Paste the client secret and refresh token in Settings › tastytrade, under your Order Environment, and save.",
     settings: ["sandbox_client_secret", "sandbox_refresh_token", "production_client_secret", "production_refresh_token"],
   },
   { text: "Press Check.", connected: true },

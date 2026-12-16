@@ -70,7 +70,11 @@ describe("OrderTicketWidget", () => {
 
   it("says plainly when the Trading Switch is off", () => {
     answers.settings = tradingSwitch("false");
-    expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("The Trading Switch is off");
+    const html = renderToStaticMarkup(<OrderTicketWidget />);
+    expect(html).toContain("The Trading Switch is off");
+    // It links to the Trading Switch's own row on the Settings board (#94).
+    expect(html).toMatch(/<a [^>]*data-testid="trading-switch-link"[^>]*href="\/settings\/trading-switch"[^>]*>Settings › Trading Switch<\/a>/);
+    expect(html).not.toContain("Settings › Brokers");
   });
 
   it("links to its Broker's Plugin on the Plugins page when that Plugin is off, and not while it's on (eodgooch/OpenTerminal#254)", () => {

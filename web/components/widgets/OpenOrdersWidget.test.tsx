@@ -84,6 +84,9 @@ describe("OpenOrdersWidget", () => {
     answers.settings = tradingSwitch("false");
     const html = renderToStaticMarkup(<OpenOrdersWidget />);
     expect(html).toContain("The Trading Switch is off");
+    // It links to the Trading Switch's own row on the Settings board (#94).
+    expect(html).toMatch(/<a [^>]*data-testid="trading-switch-link"[^>]*href="\/settings\/trading-switch"[^>]*>Settings › Trading Switch<\/a>/);
+    expect(html).not.toContain("Settings › Brokers");
     expect(html.match(/<button[^>]*disabled=""[^>]*data-testid="(replace|cancel)-order"/g)).toHaveLength(4);
   });
 

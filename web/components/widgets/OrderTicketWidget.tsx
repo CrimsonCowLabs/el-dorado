@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import BrokerPluginLink from "./BrokerPluginLink";
+import TradingSwitchLink from "./TradingSwitchLink";
 import {
   acknowledgementOf,
   addLeg,
@@ -376,7 +377,7 @@ export default function OrderTicketWidget() {
 
       {tradingOff && (
         <div className="down" data-testid="trading-switch-off">
-          The Trading Switch is off, so every order is blocked. Switch it on in Settings › Brokers.
+          The Trading Switch is off, so every order is blocked. Switch it on in <TradingSwitchLink />.
         </div>
       )}
       {!target.link.brokerAvailable && (

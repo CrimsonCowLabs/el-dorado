@@ -357,7 +357,7 @@ export function createTastytradeApi({
     if (!clientSecret || !refreshToken) {
       throw new TastytradeError(
         "missing-credentials",
-        `Set the ${environment} client secret and refresh token in Settings › Brokers.`
+        `Set the ${environment} client secret and refresh token in Settings › tastytrade.`
       );
     }
     return { clientSecret, refreshToken, key: `${clientSecret}\u0000${refreshToken}` };
@@ -501,10 +501,10 @@ export function createTastytradeApi({
    */
   function lockText({ error, recheck }) {
     const next = !recheck
-      ? "Nothing is sent to tastytrade until the credentials change or Check is pressed in Settings › Brokers."
+      ? "Nothing is sent to tastytrade until the credentials change or Check is pressed in Settings › tastytrade."
       : recheck.dueAt === undefined
         ? "El Dorado is trying again by itself now."
-        : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed in Settings › Brokers.`;
+        : `El Dorado will try again by itself in ${roughly(Math.max(0, recheck.dueAt - monotonicNow()))}, or at once if the credentials change or Check is pressed in Settings › tastytrade.`;
     return `${error.message} ${next}`;
   }
 

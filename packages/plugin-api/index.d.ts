@@ -74,8 +74,9 @@
 // earlier 2.x loads and links unchanged.
 //
 // Plugin API 2.6.0 adds per-user Plugin Settings (ADR-0021, #65): a Setting declared `perUser`
-// is each User's own, set by each User in Settings › Brokers, rather than the server's, set by an
-// Admin on the Plugins page. A Broker's credentials are per-user, so each User signs in to their
+// is each User's own, set by each User in the plugin's own row of their Settings board (named for
+// the plugin, at `/settings/brokers/<plugin id>`), rather than the server's, set by an Admin on
+// the Plugins page. A Broker's credentials are per-user, so each User signs in to their
 // own brokerage. The core calls a plugin's Broker, connection check, AI tools and router for one
 // User at a time, and `getSetting` reads that User's value; `actingUserId()` says who it is,
 // `getSetting(key, { userId })` reads a given User's (for work a plugin does later on its own,
@@ -273,7 +274,8 @@ export interface PluginSettingDefinition {
   helpUrl?: string;
   /**
    * Whether each User has their own value (Plugin API 2.6.0, ADR-0021, #65), such as a Broker's
-   * credentials: each User sets theirs in Settings › Brokers and sees only their own, and
+   * credentials: each User sets theirs in the plugin's own row of their Settings board (named
+   * for the plugin, at `/settings/brokers/<plugin id>`) and sees only their own, and
    * `getSetting` reads the value of the User the core is calling the plugin for. Left out, the
    * Setting is the server's, which only an Admin sets, on the Plugins page. Its env var, when
    * set, is the first Admin's value only, never every User's. `required` and setup steps judge
@@ -981,7 +983,8 @@ export interface ServerPluginApi {
    * The check must be read-only, since the core also runs it unasked (see `PluginConnectionCheck`).
    *
    * A plugin with a `perUser` Setting (Plugin API 2.6.0, #65) is checked with each User's own:
-   * any User may press Check, in Settings › Brokers, and the check runs for them (see
+   * any User may press Check, in the plugin's own row of their Settings board, and the check
+   * runs for them (see
    * `actingUserId`), its answer theirs alone. A report (below) made while the core calls the
    * plugin for a User is likewise that User's; one made outside any User's call is the server's,
    * which no User is shown, since it wasn't made with their credentials.

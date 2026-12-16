@@ -86,6 +86,9 @@ describe("PendingOrdersWidget", () => {
     answers["pending-orders"] = [pendingOrder({ brokerAvailable: false })];
     const html = renderToStaticMarkup(<PendingOrdersWidget />);
     expect(html).toContain("Trading Switch is off");
+    // It links to the Trading Switch's own row on the Settings board (#94).
+    expect(html).toMatch(/<a [^>]*data-testid="trading-switch-link"[^>]*href="\/settings\/trading-switch"[^>]*>Settings › Trading Switch<\/a>/);
+    expect(html).not.toContain("Settings › Brokers");
     expect(html).toContain("BROKER UNAVAILABLE");
   });
 
