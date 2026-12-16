@@ -62,6 +62,10 @@ function renderList() {
   );
 }
 
+/** A selector tile's value (#96). */
+const tileValue = (id: string) => within(screen.getByTestId(`account-tile-${id}`)).getByTestId("account-tile-value").textContent;
+const tile = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}`) });
+
 const namesIn = (groupId: string) =>
   within(screen.getByTestId(`account-group-${groupId}`))
     .getAllByTestId("account-row")
@@ -127,10 +131,10 @@ describe("AccountsList", () => {
 
   it("shows the balance, each group's subtotal, and each Portfolio's value (#55)", async () => {
     renderList();
-    await waitFor(() => expect(screen.getByTestId("account-balance-total").textContent).toBe("$3,960.00"));
-    expect(screen.getByTestId("account-subtotal-taxable").textContent).toBe("TAXABLE $2,500.00");
-    expect(screen.getByTestId("account-subtotal-retirement").textContent).toBe("RETIREMENT $1,460.00");
-    expect(screen.getByTestId("account-subtotal-other").textContent).toBe("OTHER $0.00");
+    await waitFor(() => expect(tileValue("total")).toBe("$3,960.00"));
+    expect(tileValue("taxable")).toBe("$2,500.00");
+    expect(tileValue("retirement")).toBe("$1,460.00");
+    expect(tileValue("other")).toBe("$0.00");
     const rowOf = (name: string) => screen.getAllByTestId("account-row").find((r) => r.querySelector(".font-bold")?.textContent === name)!;
     expect(within(rowOf("My Roth")).getByTestId("account-value").textContent).toBe("-$250.00");
     expect(within(rowOf("Kids")).getByTestId("account-value").textContent).toBe("$0.00");
@@ -142,9 +146,113 @@ describe("AccountsList", () => {
     expect(within(rowOf("Kids")).getByTestId("account-cash").textContent).toMatch(/never set/);
   });
 
+  it("chooses what the chart shows from one radio group of tiles, the chosen tile's lamp lit (#96)", async () => {
+    renderList();
+    const group = await screen.findByRole("radiogroup", { name: "Chart" });
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^Balance/),
+      expect.stringMatching(/^Taxable/),
+      expect.stringMatching(/^Retirement/),
+      expect.stringMatching(/^Other/),
+    ]);
+    expect(tile("Balance").getAttribute("aria-checked")).toBe("true");
+    expect(tile("Balance").querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("lit");
+    expect(tile("Taxable").querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("unlit");
+
+    fireEvent.click(tile("Taxable"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("TAXABLE"));
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 ▲ (+25.00%)");
+    expect(tile("Taxable").getAttribute("aria-checked")).toBe("true");
+    expect(tile("Balance").getAttribute("aria-checked")).toBe("false");
+    expect(tile("Taxable").querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("lit");
+  });
+
+  it("moves the choice among the tiles with the arrow keys, one tab stop for the group (#96)", async () => {
+    renderList();
+    await screen.findByRole("radiogroup", { name: "Chart" });
+    const tabStops = () => screen.getAllByRole("radio").filter((r) => r.tabIndex === 0);
+    expect(tabStops()).toEqual([tile("Balance")]);
+
+    tile("Balance").focus();
+    fireEvent.keyDown(tile("Balance"), { key: "ArrowRight" });
+    expect(tile("Taxable").getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(tile("Taxable"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("TAXABLE"));
+
+    fireEvent.keyDown(tile("Taxable"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(tile("Retirement"));
+    fireEvent.keyDown(tile("Retirement"), { key: "End" });
+    expect(document.activeElement).toBe(tile("Other"));
+    // It wraps round, both ways.
+    fireEvent.keyDown(tile("Other"), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tile("Balance"));
+    fireEvent.keyDown(tile("Balance"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(tile("Other"));
+    expect(tile("Other").getAttribute("aria-checked")).toBe("true");
+    expect(tabStops()).toEqual([tile("Other")]);
+    fireEvent.keyDown(tile("Other"), { key: "Home" });
+    expect(tile("Balance").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("checks no tile while a Portfolio is charted, and keeps the group's tab stop on Balance (#96)", async () => {
+    renderList();
+    fireEvent.click(await screen.findByRole("button", { name: "Chart Main's value" }));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
+    expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
+    expect(screen.getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([tile("Balance")]);
+  });
+
+  it("dims an empty group's tile rather than hiding it, and shows — until values load (#96)", async () => {
+    portfolios = [{ id: 1, name: "Main", accountType: "taxable", ...manual }];
+    let loadValues: (v: unknown) => void = () => {};
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return new Promise((resolve) => (loadValues = resolve));
+      if (path.startsWith("/api/portfolios/valuations?range=")) return history;
+      return [];
+    });
+    renderList();
+    await screen.findByRole("radiogroup", { name: "Chart" });
+    expect(["total", "taxable", "retirement", "other"].map(tileValue)).toEqual(["—", "—", "—", "—"]);
+    expect(tile("Retirement").hasAttribute("data-empty")).toBe(true);
+    expect(tile("Other").hasAttribute("data-empty")).toBe(true);
+    expect(tile("Taxable").hasAttribute("data-empty")).toBe(false);
+    expect(tile("Balance").hasAttribute("data-empty")).toBe(false);
+    loadValues([value(1, 100, 0)]);
+    await waitFor(() => expect(tileValue("total")).toBe("$100.00"));
+  });
+
+  it("says a loss by sign and down arrow, never by colour (#96)", async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return values;
+      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: [point("2026-12-01", 3000), point("2026-12-04", 2700)] };
+      return [];
+    });
+    renderList();
+    const change = await screen.findByTestId("valuation-chart-change");
+    await waitFor(() => expect(change.textContent).toBe("-$300.00 ▼ (-10.00%)"));
+    expect(change.className).not.toMatch(/\b(up|down)\b/);
+    for (const path of screen.getByTestId("accounts-list").querySelectorAll("path")) {
+      expect(path.getAttribute("stroke")).not.toMatch(/--(up|down)\b/);
+    }
+  });
+
+  it("shows a valuation history that couldn't load in place, as a board error (#96)", async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return values;
+      if (path.startsWith("/api/portfolios/valuations?range=")) throw new Error("History unavailable");
+      return [];
+    });
+    renderList();
+    const error = await screen.findByText("History unavailable");
+    expect(error.closest(".so-error")?.getAttribute("role")).toBe("alert");
+  });
+
   it("charts the balance over time, with its change in dollars and percent (#56)", async () => {
     renderList();
-    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$300.00 (+10.00%)"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$300.00 ▲ (+10.00%)"));
     expect(screen.getByTestId("valuation-chart-label").textContent).toBe("BALANCE");
     expect(screen.getByTestId("valuation-chart-readout").textContent).toMatch(/^\$3,300\.00/);
     // The gap on Dec 3 is drawn straight across: one unbroken line through the three days.
@@ -156,13 +264,13 @@ describe("AccountsList", () => {
 
   it("charts a group or a Portfolio when it is chosen, and asks for another range (#56)", async () => {
     renderList();
-    fireEvent.click(await screen.findByTestId("account-subtotal-retirement"));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Retirement/ }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
-    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 (-20.00%)");
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 ▼ (-20.00%)");
 
     fireEvent.click(screen.getByRole("button", { name: "Chart Main's value" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
-    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 (+25.00%)");
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 ▲ (+25.00%)");
 
     fireEvent.click(screen.getByRole("button", { name: "Chart My Roth's value" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-empty")).toBeTruthy());

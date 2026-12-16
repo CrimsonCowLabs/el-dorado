@@ -17,6 +17,7 @@ import {
 } from "../../lib/valuationHistory";
 import AccountTypeSelect from "../AccountTypeSelect";
 import { PendingActionCard, type PendingAction } from "../widgets/PendingActionsWidget";
+import SelectorTiles, { type SelectorTile } from "./SelectorTiles";
 import { Sparkline, ValuationChart } from "./ValuationChart";
 
 /** How long the Accounts page waits before asking for its Portfolios' values again. */
@@ -34,6 +35,10 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { da
  * Above it all, the valuation history (ADR-0020, #56) charts the balance, a group or a Portfolio
  * over the range chosen: the balance and each subtotal choose what it shows, and so does each
  * Portfolio's sparkline. A manual Portfolio's history can be rebuilt from its Transactions (#57).
+ *
+ * In the board world since #96: the chart leads, in its steel frame, and under it the selector
+ * tiles (Balance, Taxable, Retirement, Other) are one radio group choosing what it charts. Errors
+ * show in place as `so-error`.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
@@ -61,6 +66,16 @@ export default function AccountsList() {
       : selection.kind === "group"
         ? (groups.find((g) => g.id === selection.id)?.label ?? "")
         : (portfolios.find((p) => p.id === selection.id)?.name ?? "");
+  const tiles: SelectorTile[] = [
+    { id: "total", selection: { kind: "total" }, label: "Balance", value: valuesQuery.data ? total : null, empty: portfolios.length === 0 },
+    ...groups.map((g) => ({
+      id: g.id,
+      selection: { kind: "group", id: g.id } as const,
+      label: g.label,
+      value: valuesQuery.data ? g.subtotal : null,
+      empty: g.portfolios.length === 0,
+    })),
+  ];
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["portfolios"] });
     qc.invalidateQueries({ queryKey: ["portfolio-values"] });
@@ -74,58 +89,31 @@ export default function AccountsList() {
     onSuccess: refresh,
   });
 
-  if (portfoliosQuery.error) return <p className="down mt-2">{(portfoliosQuery.error as Error).message}</p>;
+  if (portfoliosQuery.error) return <BoardError error={portfoliosQuery.error} />;
 
   return (
-    <div className="mt-3 flex flex-col gap-3" data-testid="accounts-list">
+    <div className="accounts-list" data-testid="accounts-list">
       {portfolios.length > 0 && (
-        <ValuationChart
-          label={chartLabel}
-          points={selectedSeries(valuationHistory, selection)}
-          range={range}
-          onRange={setRange}
-          loading={valuationHistoryQuery.isLoading}
-        />
-      )}
-      {valuationHistoryQuery.error && <p className="down">{(valuationHistoryQuery.error as Error).message}</p>}
-      {portfolios.length > 0 && (
-        <div data-testid="account-balance">
-          <button
-            type="button"
-            className="text-[16px] text-left"
-            aria-pressed={isSelected({ kind: "total" })}
-            aria-label="Chart the balance"
-            onClick={() => setSelection({ kind: "total" })}
-          >
-            <span className="dim">BALANCE </span>
-            <span className="amber font-bold" data-testid="account-balance-total">
-              {valuesQuery.data ? money(total) : "—"}
-            </span>
-          </button>
-          <div className="flex gap-3 dim">
-            {groups.map((g) => (
-              <button
-                type="button"
-                key={g.id}
-                className={isSelected({ kind: "group", id: g.id }) ? "amber" : undefined}
-                aria-pressed={isSelected({ kind: "group", id: g.id })}
-                onClick={() => setSelection({ kind: "group", id: g.id })}
-                data-testid={`account-subtotal-${g.id}`}
-              >
-                {g.label.toUpperCase()} {valuesQuery.data ? money(g.subtotal) : "—"}
-              </button>
-            ))}
-          </div>
-          {valuesQuery.error && <p className="down">{(valuesQuery.error as Error).message}</p>}
-        </div>
+        <>
+          <ValuationChart
+            label={chartLabel}
+            points={selectedSeries(valuationHistory, selection)}
+            range={range}
+            onRange={setRange}
+            loading={valuationHistoryQuery.isLoading}
+          />
+          {valuationHistoryQuery.error && <BoardError error={valuationHistoryQuery.error} />}
+          <SelectorTiles tiles={tiles} selection={selection} onSelect={setSelection} />
+          {valuesQuery.error && <BoardError error={valuesQuery.error} />}
+        </>
       )}
       {groups
         .filter((group) => group.portfolios.length > 0)
         .map((group) => (
           <section key={group.id} data-testid={`account-group-${group.id}`}>
-            <div className="flex items-baseline border-b border-[var(--border)] pb-1">
-              <h2 className="amber tracking-widest">{group.label.toUpperCase()}</h2>
-              <span className="ml-auto amber">{valuesQuery.data ? money(group.subtotal) : "—"}</span>
+            <div className="accounts-group-head">
+              <h2>{group.label.toUpperCase()}</h2>
+              <span>{valuesQuery.data ? money(group.subtotal) : "—"}</span>
             </div>
             <ul>
               {group.portfolios.map((p) => (
@@ -172,10 +160,19 @@ export default function AccountsList() {
             </ul>
           </section>
         ))}
-      {changeType.error && <p className="down">{(changeType.error as Error).message}</p>}
+      {changeType.error && <BoardError error={changeType.error} />}
       {!portfoliosQuery.isLoading && portfolios.length === 0 && <p className="dim">No Portfolios yet.</p>}
       <NewPortfolioForm onCreated={refresh} />
     </div>
+  );
+}
+
+/** An error in place, in the board's red (#96), never a toast. */
+function BoardError({ error }: { error: unknown }) {
+  return (
+    <span className="so-error" role="alert">
+      {error instanceof Error ? error.message : String(error)}
+    </span>
   );
 }
 
@@ -207,7 +204,7 @@ function CashBalanceEditor({ portfolio, onSaved }: { portfolio: Portfolio; onSav
         SET
       </button>
       <span>{portfolio.cashUpdatedAt ? `set ${formatWhen(portfolio.cashUpdatedAt)}` : "never set"}</span>
-      {save.error && <span className="down">{(save.error as Error).message}</span>}
+      {save.error && <BoardError error={save.error} />}
     </form>
   );
 }
@@ -233,7 +230,7 @@ function RebuildHistory({ portfolio, onRebuilt }: { portfolio: Portfolio; onRebu
         {rebuild.isPending ? "REBUILDING…" : "REBUILD HISTORY"}
       </button>
       {rebuild.data && <span>{describeRebuild(rebuild.data)}</span>}
-      {rebuild.error && <span className="down">{(rebuild.error as Error).message}</span>}
+      {rebuild.error && <BoardError error={rebuild.error} />}
     </span>
   );
 }
@@ -303,7 +300,7 @@ function CashProposal({ portfolio, pa, onConfirmed }: { portfolio: Portfolio; pa
       <button className="term-btn" disabled={busy} onClick={() => reject.mutate()}>
         REJECT
       </button>
-      {(confirm.error || reject.error) && <span className="down">{((confirm.error ?? reject.error) as Error).message}</span>}
+      {(confirm.error || reject.error) && <BoardError error={confirm.error ?? reject.error} />}
     </span>
   );
 }
@@ -335,7 +332,7 @@ function NewPortfolioForm({ onCreated }: { onCreated: () => void }) {
       <button className="term-btn" type="submit" disabled={!name.trim() || create.isPending}>
         ADD
       </button>
-      {create.error && <span className="down">{(create.error as Error).message}</span>}
+      {create.error && <BoardError error={create.error} />}
     </form>
   );
 }

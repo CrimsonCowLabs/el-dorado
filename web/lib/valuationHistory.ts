@@ -2,6 +2,8 @@
 // GET /api/portfolios/valuations serves from the stored Daily Valuations, the change over a
 // range, and the geometry the chart and sparklines draw.
 
+import { fmt } from "./api";
+
 export const VALUATION_RANGES = ["1M", "3M", "YTD", "1Y", "ALL"] as const;
 export type ValuationRange = (typeof VALUATION_RANGES)[number];
 
@@ -43,6 +45,17 @@ export function rangeChange(points: readonly HistoryPoint[]): { change: number; 
   const first = points[0].value;
   const change = points[points.length - 1].value - first;
   return { change, percent: first === 0 ? null : (change / Math.abs(first)) * 100 };
+}
+
+/**
+ * A change over a range as the board says it (#96): by sign and arrow, never by colour, so a
+ * gain reads "+$1,204.00 ▲ (+0.29%)" and a loss "-$310.50 ▼ (-1.50%)". No change has neither.
+ */
+export function describeChange({ change, percent }: { change: number; percent: number | null }): string {
+  const sign = change > 0 ? "+" : change < 0 ? "-" : "";
+  const arrow = change > 0 ? " ▲" : change < 0 ? " ▼" : "";
+  const pct = percent === null ? "" : ` (${sign}${Math.abs(percent).toFixed(2)}%)`;
+  return `${sign}$${fmt(Math.abs(change))}${arrow}${pct}`;
 }
 
 const dayMs = (date: string) => Date.parse(`${date}T00:00:00Z`);

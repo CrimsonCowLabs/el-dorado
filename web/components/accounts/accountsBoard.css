@@ -1,0 +1,292 @@
+/*
+ * The Accounts page in the board world (#95, #96): the valuation chart leads in a steel frame,
+ * the selector tiles under it, then the Portfolios, and the AI panel beside them on a wide screen.
+ * The faces, tokens and shared classes are the board world's (../board/board.css); every rule here
+ * is under .accounts-board, the page's root, which also carries .board-world. It sits in
+ * PageFrame's scroller, under the TopBar. Gains and losses never take a colour: they read by sign
+ * and arrow, in the board's off-white.
+ */
+
+.accounts-board {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  flex: 1 0 auto;
+  padding: 16px 16px 32px;
+}
+.accounts-board .accounts-board-main {
+  min-width: 0;
+}
+
+/* ---- Wide: the AI panel beside the chart and Portfolios; below about 1100px it goes under them ---- */
+
+@media (min-width: 1100px) {
+  .accounts-board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    align-items: start;
+    gap: 28px;
+    padding: 20px 24px 32px;
+  }
+  .accounts-board .accounts-board-ai {
+    position: sticky;
+    top: 20px;
+  }
+}
+
+.accounts-board .accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
+}
+
+/* ---- The chart: a steel frame round the board's deep well ------------------------------------ */
+
+.accounts-board .accounts-chart {
+  padding: 6px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.accounts-board .accounts-chart-face {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  background: var(--so-board-well);
+}
+.accounts-board .accounts-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+}
+.accounts-board .accounts-chart-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  min-width: 0;
+}
+.accounts-board .accounts-chart-label {
+  overflow-wrap: anywhere;
+  font-family: var(--so-face-board);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  color: var(--so-flap-text);
+}
+.accounts-board .accounts-chart-readout {
+  font-size: 22px;
+  line-height: 1.1;
+  color: var(--so-flap-text);
+}
+.accounts-board .accounts-chart-day {
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+/* The change over the range: sign and arrow in off-white, never green or red */
+.accounts-board .accounts-chart-change {
+  font-size: 16px;
+  color: var(--so-flap-text);
+}
+.accounts-board .accounts-ranges {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.accounts-board .accounts-ranges .so-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 15px;
+  cursor: pointer;
+}
+/* The range chosen: marked by its amber letters and border on the flap's upper face */
+.accounts-board .accounts-ranges .so-btn[aria-pressed="true"] {
+  border-color: var(--so-amber);
+  background: var(--so-flap-top);
+  color: var(--so-amber);
+}
+.accounts-board .accounts-chart-plot {
+  position: relative;
+  height: 200px;
+}
+.accounts-board .accounts-chart-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.accounts-board .accounts-chart-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--so-amber);
+  box-shadow: 0 0 0 2px var(--so-board-well);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.accounts-board .accounts-chart-empty {
+  margin: 0;
+  padding: 40px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-chart-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-chart-range {
+  margin-left: auto;
+}
+
+/* ---- The selector tiles: one radio group, the chosen tile's lamp lit -------------------------- */
+
+.accounts-board .accounts-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.accounts-board .accounts-tile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--so-steel-lo);
+  border-radius: 0;
+  background: var(--so-face);
+  color: var(--so-text);
+  text-align: left;
+  cursor: pointer;
+}
+.accounts-board .accounts-tile:hover {
+  border-color: var(--so-steel-hi);
+}
+.accounts-board .accounts-tile[aria-checked="true"] {
+  background: var(--so-flap-top);
+}
+.accounts-board .accounts-tile-label {
+  overflow-wrap: anywhere;
+  font-family: var(--so-face-board);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-tile[aria-checked="true"] .accounts-tile-label {
+  color: var(--so-flap-text);
+}
+.accounts-board .accounts-tile-value {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  color: var(--so-text);
+}
+/* An empty group's tile: dimmed by its colours, never by fading its text, so it stays readable */
+.accounts-board .accounts-tile[data-empty] {
+  border-color: var(--so-rule);
+  background: transparent;
+}
+.accounts-board .accounts-tile[data-empty] .accounts-tile-value {
+  color: var(--so-text-muted);
+}
+.accounts-board .so-lamp[data-lamp="unlit"] {
+  background: var(--so-amber-glass);
+}
+
+@media (max-width: 799.98px) {
+  .accounts-board .accounts-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .accounts-board .accounts-chart-plot {
+    height: 160px;
+  }
+  .accounts-board .accounts-chart-label,
+  .accounts-board .accounts-chart-readout {
+    font-size: 19px;
+  }
+}
+
+/* ---- The Portfolios, the AI panel and New Portfolio, until #97–#99 replace them: the terminal
+   pieces read on the board's ground, in its faces and its two lamps ------------------------------ */
+
+.accounts-board .accounts-group-head {
+  display: flex;
+  align-items: baseline;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--so-rule);
+  font-family: var(--so-face-board);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-group-head > :last-child {
+  margin-left: auto;
+  font-family: var(--so-face-form);
+  letter-spacing: normal;
+  color: var(--so-text);
+}
+.accounts-board .amber {
+  color: var(--so-amber);
+}
+.accounts-board .dim {
+  color: var(--so-text-muted);
+}
+/* No green for a gain (or a BUY) on this page */
+.accounts-board .up {
+  color: inherit;
+}
+.accounts-board .down {
+  color: var(--so-red);
+}
+.accounts-board button.term-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--so-steel-lo);
+  background: var(--so-face);
+  color: var(--so-text);
+  font-family: var(--so-face-board);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.accounts-board button.term-btn:hover {
+  border-color: var(--so-steel-hi);
+  color: var(--so-text);
+}
+.accounts-board select {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--so-steel-lo);
+  border-radius: 0;
+  background: var(--so-well);
+  color: var(--so-text);
+  font-family: var(--so-face-form);
+  font-size: 15px;
+}
+.accounts-board select:focus {
+  border-color: var(--so-amber);
+}
+.accounts-board .accounts-sparkline {
+  padding: 1px;
+  border: 1px solid transparent;
+  background: none;
+  cursor: pointer;
+}
+.accounts-board .accounts-sparkline[aria-pressed="true"] {
+  border-color: var(--so-amber);
+}
+.accounts-board .accounts-sparkline svg {
+  display: block;
+}
