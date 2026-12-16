@@ -3,8 +3,10 @@
  * frame. The faces, the --so- tokens and the component classes every page in this world shares
  * (panel, field, buttons, link, so-error, so-note, flap cells and lamp). A page opts in with the
  * one root class .board-world and imports this file: the signed-out pages (AuthScreen, whose
- * shell is signedOut.css) and Settings (#81). A page without that root keeps globals.css's look,
- * and every rule here is either under .board-world or an so- class no other page uses.
+ * shell is signedOut.css) and, as #81 rebuilds it, Settings. A page without that root keeps
+ * globals.css's look: every rule here is either under .board-world or an so- class no other page
+ * uses, and those classes read the tokens declared on the root. The --so-/so- prefixes date from
+ * when this world was signed-out only.
  *
  * Faces, both SIL Open Font License 1.1, self-hosted from Google Fonts: Barlow Condensed
  * (Jeremy Tribby) for the board, the wordmark and headings; Public Sans (USWDS) for the form.
