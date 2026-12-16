@@ -67,8 +67,9 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   });
 
   const plugin = plugins.data?.plugins.find((p) => p.id === pluginId);
-  const switchesDraft = plugin && switchDraft !== undefined ? { [plugin.id]: switchDraft } : {};
-  const update = plugin ? buildPluginsUpdate([plugin], switchesDraft, { [plugin.id]: draft }) : {};
+  const update = plugin
+    ? buildPluginsUpdate([plugin], switchDraft === undefined ? {} : { [plugin.id]: switchDraft }, { [plugin.id]: draft })
+    : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
   usePanelBusy(save.isPending, check.isPending);
@@ -105,7 +106,8 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
       switchDraft={switchDraft}
       onSwitch={(on) => {
         if (!save.isPending) save.reset();
-        setSwitchDraft(on);
+        // Flipped back to what's saved, it is no draft, so a change saved elsewhere shows as it is.
+        setSwitchDraft(on === plugin.enabled ? undefined : on);
       }}
       onCheck={() => check.mutate()}
       checking={check.isPending}

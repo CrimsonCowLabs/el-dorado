@@ -419,8 +419,8 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     if (!isAdmin(req) && !parsed.changes.every(usersOwn)) {
       return res.status(403).json({ error: ADMIN_ONLY_ERROR });
     }
-    // All or nothing (#90): a write that fails undoes the ones before it, so a Plugin's switch and
-    // its Settings, saved with one Save, never apply apart.
+    // All or nothing (#90), as the header says. The Audit Log shares the store's terminal.db, so a
+    // Trade Grant's entry is undone with it.
     inSettingsTransaction(() => {
       for (const change of parsed.changes) {
         if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
