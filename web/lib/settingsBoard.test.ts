@@ -357,7 +357,11 @@ describe("settingsBoard: the LLM Provider's advanced settings", () => {
     expect(shown(row({ settings, llmOnLoad }, "llm-advanced"))).toEqual({ value: "Fallback Groq · key refused", source: "own", lamp: "failing" });
     expect(row({ settings, llmOnLoadChecking: true }, "llm-advanced").lamp).toBe("checking");
     const cloud = [...anthropic(), plain("FALLBACK_LLM_PROVIDER", "ollama-cloud")];
-    expect(row({ settings: cloud, llmOnLoadChecking: true }, "llm-advanced").lamp).toBe("lit");
+    expect(shown(row({ settings: cloud, llmOnLoadChecking: true }, "llm-advanced"))).toEqual({
+      value: "Fallback Ollama Cloud · not checked yet",
+      source: "own",
+      lamp: "lit",
+    });
     expect(row({ settings: anthropic(), llmOnLoadChecking: true }, "llm-advanced").lamp).not.toBe("checking");
   });
 

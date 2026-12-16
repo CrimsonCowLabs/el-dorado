@@ -42,7 +42,7 @@ export type SettingsItemId = string;
 /** The item /settings itself opens: the first Personal row, which every User sees. */
 export const FIRST_SETTINGS_ITEM: SettingsItemId = "llm-provider";
 
-const BROKER_PREFIX = "brokers/";
+export const BROKER_PREFIX = "brokers/";
 const PLUGIN_PREFIX = "plugins/";
 
 /** Today's section URLs (#51), each sent to its first item. `plugins` depends on what is
@@ -362,8 +362,9 @@ function llmAdvancedRow(input: SettingsBoardInput, find: Find, loaded: boolean):
   // The Fallback Provider's on-load check (#88): red with its reason when it fails.
   const onLoad = input.llmOnLoad?.fallback;
   if (onLoad?.state === "failed") return { ...state, value: `Fallback ${name} · ${llmFailureText(onLoad.reason)}`, failing: true };
-  const checking = !!input.llmOnLoadChecking && !NOT_CHECKED_ON_LOAD.includes(fallback.value);
-  return { ...state, value, checking };
+  // Its probe costs tokens, so it is never checked on load.
+  if (NOT_CHECKED_ON_LOAD.includes(fallback.value)) return { ...state, value: `Fallback ${name} · not checked yet` };
+  return { ...state, value, checking: !!input.llmOnLoadChecking };
 }
 
 /** A "true"/"false" Setting, on or off. */

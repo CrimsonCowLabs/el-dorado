@@ -9,6 +9,8 @@
 //   doesn't probe again, and forgotten when the User saves one of their LLM Settings
 //   (forgetLlmOnLoadChecks) or when what the check would send changes (a new key, model, base
 //   URL or Provider Sign-in), whichever comes first. Test connection never reads it.
+// - openai-codex's probe lists models with the User's Provider Sign-in, which, as a chat would,
+//   renews a sign-in that is due first (see connectionTest.ts); it spends nothing.
 // - What is kept is the answer only: ok, or the failure's reason and Test connection's message,
 //   neither of which ever holds a key or the response body. The inputs are kept as a hash.
 // - Kept in memory, by User: each User is only ever told their own.

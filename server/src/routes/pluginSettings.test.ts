@@ -880,17 +880,15 @@ describe("a Broker's check when the Settings board loads (#88)", () => {
   });
 
   it("runs one check for two loads at once", async () => {
+    const { runOnLoadConnectionCheck } = await import("../plugins/connectionChecks.js");
     let answer!: (value: { ok: true }) => void;
     const check = vi.fn(() => new Promise<{ ok: true }>((resolve) => (answer = resolve)));
-    appWith([broker(check)]);
-    const both = Promise.all([onLoad(), onLoad()]);
+    const both = Promise.all([runOnLoadConnectionCheck("broker", check, { userId: 1 }), runOnLoadConnectionCheck("broker", check, { userId: 1 })]);
     await vi.waitFor(() => expect(check).toHaveBeenCalled());
-    // Give the second request time to reach the server and join the first check.
-    await new Promise((r) => setTimeout(r, 50));
     answer({ ok: true });
     const [first, second] = await both;
     expect(check).toHaveBeenCalledTimes(1);
-    expect([first.body.plugins[0].connection.state, second.body.plugins[0].connection.state]).toEqual(["ok", "ok"]);
+    expect([first.state, second.state]).toEqual(["ok", "ok"]);
   });
 
   it("shows a check that gives no answer in time as unreachable", async () => {

@@ -21,7 +21,7 @@ import {
   type PluginsResponse,
 } from "./pluginSettings";
 import { PROVIDER_SIGN_IN_PATH, PROVIDER_SIGN_IN_QUERY_KEY, type ProviderSignInResponse } from "./providerSignIn";
-import { settingsBoard, type SettingsBoardGroup, type SettingsBoardInput, type SettingsItemId } from "./settingsBoard";
+import { BROKER_PREFIX, settingsBoard, type SettingsBoardGroup, type SettingsBoardInput, type SettingsItemId } from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
 import { fetchUsers, usersQueryKey } from "./users";
 import { useIsAdmin } from "./useWebSession";
@@ -91,11 +91,13 @@ export function useSettingsBoard(
         queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list);
         return true;
       },
+      // Kept while the page is open, so a Broker is checked once per visit, not again as it ages.
       staleTime: Infinity,
+      gcTime: Infinity,
       retry: false,
     })),
   });
-  const brokersChecking: SettingsItemId[] = dueBrokers.filter((_, i) => brokerChecks[i]?.isFetching).map((p) => `brokers/${p.id}`);
+  const brokersChecking: SettingsItemId[] = dueBrokers.filter((_, i) => brokerChecks[i]?.isFetching).map((p) => `${BROKER_PREFIX}${p.id}`);
   const provider = settings.data?.settings.find((s) => s.name === "LLM_PROVIDER");
   const providerSignIn = useQuery({
     queryKey: PROVIDER_SIGN_IN_QUERY_KEY,

@@ -53,8 +53,8 @@
 // is theirs alone, never the server's. The Settings board checks such a Plugin when it loads
 // (check-on-load, #88): switched on, with every required Setting of the User's set, and only when
 // their last answer is "not checked yet" or more than 5 minutes old (see
-// plugins/connectionChecks.ts); otherwise it answers with the list as it is. Check of any other Plugin, and of a paid Plugin's hosted-API
-// status, is the server's, so only an Admin's. `needsSetup` and `setupSteps` are judged from the
+// plugins/connectionChecks.ts); otherwise it answers with the list as it is. Check of any other
+// Plugin, and of a paid Plugin's hosted-API status, is the server's, so only an Admin's. `needsSetup` and `setupSteps` are judged from the
 // asking User's own values of the per-user Settings.
 //
 // A Setting a Plugin can't work without (Plugin API 2.4.0, #40) is listed `required` while it
