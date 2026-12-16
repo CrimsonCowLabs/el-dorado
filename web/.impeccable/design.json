@@ -677,7 +677,7 @@
     "rules": [
       {
         "name": "The Two Lamps Rule",
-        "body": "Amber means now or act; red means closed or refused. No other hue appears, and neither appears as decoration. On the Settings board a lit amber lamp means set, and no check has failed: a row that is set but not checked yet stays lit, its value cell reading \"not checked yet\". Unlit (Amber Glass) means not set or off; red means a failed check or a refused key. The board's other lamps are checking (a check runs) and saving (its panel saves), Amber Glass that breathes; locked, steel, set by environment; and unknown, Amber Glass held dim, for a row whose data couldn't load, which claims nothing.",
+        "body": "Amber means now or act; red means closed or refused. No other hue appears, and neither appears as decoration. On the Settings board a lit amber lamp means set, and no check has failed: a row that is set but not checked yet stays lit, its value cell reading \"not checked yet\". Unlit (Amber Glass) means not set or off; red means a failed check, a refused key or an expired sign-in. The board's other lamps are checking (a check runs) and saving (its panel saves), Amber Glass that breathes; locked, steel, set by environment; and unknown, Amber Glass held dim, for a row whose data couldn't load, which claims nothing.",
         "section": "colors"
       },
       {

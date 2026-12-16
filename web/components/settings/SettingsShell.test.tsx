@@ -61,6 +61,16 @@ const plugin = (id: string): PluginView => ({
   needsSetup: false,
 });
 
+/** A Broker Plugin, tasty, with the User's own token set and its connection not checked yet. */
+const setBroker = (): PluginView =>
+  ({
+    ...plugin("tasty"),
+    settings: [
+      { key: "token", label: "Token", description: "", source: "stored", editable: true, required: true, missing: false, perUser: true, type: "secret", set: true, last4: "1234" },
+    ],
+    connection: { state: "not-checked" },
+  }) as PluginView;
+
 function renderAt(
   pathname: string,
   {
@@ -378,8 +388,7 @@ describe("SettingsShell", () => {
       { name: "LLM_PROVIDER", tier: "setup", source: "stored", editable: true, secret: false, value: "anthropic" },
       { name: "ANTHROPIC_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
     ];
-    const token = { key: "token", label: "Token", description: "", source: "stored", editable: true, required: true, missing: false, perUser: true, type: "secret", set: true, last4: "1234" };
-    const broker = { ...plugin("tasty"), settings: [token], connection: { state: "not-checked" } } as PluginView;
+    const broker = setBroker();
     const failedBroker = { ...broker, connection: { state: "failed", message: "Credentials refused.", checkedAt: new Date().toISOString() } };
     const fetchMock = vi.fn((path: string) => {
       if (path === "/api/settings/llm-checks") {
@@ -418,8 +427,7 @@ describe("SettingsShell", () => {
   // without checking (the server didn't find it ready) is set and not checked yet: lit, and its
   // value cell says so.
   it("keeps a set Broker whose connection hasn't been checked lit, reading not checked yet", async () => {
-    const token = { key: "token", label: "Token", description: "", source: "stored", editable: true, required: true, missing: false, perUser: true, type: "secret", set: true, last4: "1234" };
-    const broker = { ...plugin("tasty"), settings: [token], connection: { state: "not-checked" } } as PluginView;
+    const broker = setBroker();
     const fetchMock = vi.fn((path: string) => {
       // The server answers with the list as it is: the connection still not checked.
       if (path === "/api/settings/plugins/tasty/check-on-load") return Promise.resolve(json({ plugins: [broker] }));
