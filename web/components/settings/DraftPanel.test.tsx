@@ -36,6 +36,7 @@ const settings: SettingView[] = [
   { name: "BARGO_API_KEY", tier: "advanced", source: "stored", editable: true, secret: true, set: true, last4: "Q7zX" },
   advanced("SHARED_AI", "false"),
   advanced("TRADING_ENABLED", "true"),
+  { name: "ELDORADO_LICENSE_KEY", tier: "plugins", source: "default", editable: true, secret: true, set: false, last4: null },
 ];
 
 /** An item's panel, with GET /api/settings answered by `list` and the saved provider `provider`. */
@@ -63,7 +64,7 @@ const amberButtons = (html: string) => html.match(/<button[^>]*so-btn-primary/g)
 
 describe("DraftPanel", () => {
   describe("every item", () => {
-    it.each(["llm-provider", "llm-advanced", "trading-switch", "finnhub", "shared-ai", "bargo"])(
+    it.each(["llm-provider", "llm-advanced", "trading-switch", "finnhub", "shared-ai", "bargo", "license-key"])(
       "%s draws its fields as so-field labels, in a form with exactly one amber button, Save",
       (id) => {
         const html = render(id);
@@ -204,6 +205,43 @@ describe("DraftPanel", () => {
       expect(control(envHtml, "BARGO_API_KEY")).toContain("disabled");
       expect(envHtml).toContain("set by environment · ••••Q7zX");
       expect(envHtml).not.toContain(">Clear<");
+    });
+  });
+
+  // Moved from the Plugins page's License Key pane (ADR-0010, eodgooch/OpenTerminal#179, #86).
+  describe("the License Key", () => {
+    const licenseKey = (source: SettingView["source"]): SettingView => ({
+      name: "ELDORADO_LICENSE_KEY",
+      tier: "plugins",
+      source,
+      editable: source !== "env",
+      secret: true,
+      set: source !== "default",
+      last4: source === "default" ? null : "K9pQ",
+    });
+    const withKey = (source: SettingView["source"]) =>
+      render("license-key", { list: settings.map((s) => (s.name === "ELDORADO_LICENSE_KEY" ? licenseKey(source) : s)) });
+
+    it("shows the License Key alone, as a write-only field with a steel Clear, and one amber Save", () => {
+      const html = withKey("stored");
+      expect(ids(html)).toEqual(["ELDORADO_LICENSE_KEY"]);
+      expect(control(html, "ELDORADO_LICENSE_KEY")).toContain('type="password"');
+      expect(control(html, "ELDORADO_LICENSE_KEY")).not.toContain("disabled");
+      expect(control(html, "ELDORADO_LICENSE_KEY")).not.toMatch(/value="[^"]/);
+      expect(html).toContain("saved · ••••K9pQ");
+      expect(html).toMatch(/<button type="button" class="so-btn">Clear<\/button>/);
+      expect(amberButtons(html)).toHaveLength(1);
+    });
+
+    it("says it's one key for every paid plugin", () => {
+      expect(withKey("stored")).toContain("One key for every paid plugin on your account");
+    });
+
+    it("shows a License Key set by environment as such, and won't let it be edited", () => {
+      const html = withKey("env");
+      expect(html).toContain("set by environment · ••••K9pQ");
+      expect(control(html, "ELDORADO_LICENSE_KEY")).toContain("disabled");
+      expect(html).not.toContain(">Clear<");
     });
   });
 });

@@ -2,6 +2,8 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import PanelBody from "./PanelBody";
+import { ResultLine, type ActionResult } from "./PanelFoot";
 import {
   addUser,
   changeUser,
@@ -33,25 +35,28 @@ import {
 import { copyText } from "../../lib/copyText";
 import { webSessionQuery } from "../../lib/useWebSession";
 
-type Result = { ok: boolean; message: string } | null;
+type Result = ActionResult;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** The Users list (GET /api/users), with its loading and its error in place. */
+function useUsers() {
+  return useQuery({ queryKey: usersQueryKey, queryFn: fetchUsers });
+}
+
 /**
- * Settings › Users (ADR-0021, #67), in the Server group, for Admins: every User on the server, and
- * Sign-up mode. With it Closed, this is where each User gets their account; with it Invite (#70),
- * an Admin also makes invite links here, and revokes them; with it Open (#71), anyone can create an
- * account at the sign-in page, and the Admin is warned what that shares and can set a maximum
- * number of Users. An Admin adds a
- * User with a temporary password, which the User changes at their first sign-in; promotes or
- * demotes one; disables one (they can't sign in, and their sessions end) or enables them again;
- * resets one's password to a new temporary one; or deletes one with all their data, after typing
- * their username. The API server refuses what would leave the server without the Admins it needs,
- * and an Admin's disabling or deleting themselves, and its message is shown.
+ * The Users panel (ADR-0021, #67; Settings › Users until #86), in the Server group, for Admins:
+ * every User on the server by name, role and status, never anything of their own data, and the
+ * Add User form. An Admin adds a User with a temporary password, which the User changes at their
+ * first sign-in; promotes or demotes one; disables one (they can't sign in, and their sessions
+ * end) or enables them again; resets one's password to a new temporary one; or deletes one with
+ * all their data, after typing their username. Each acts straight away, with no Save; Add User
+ * is the panel's one amber button. The API server refuses what would leave the server without
+ * the Admins it needs, and an Admin's disabling or deleting themselves, and its message is shown.
  */
-export default function UsersSettings() {
+export default function UsersPanel() {
   const queryClient = useQueryClient();
-  const { data, error, isLoading } = useQuery({ queryKey: usersQueryKey, queryFn: fetchUsers });
+  const { data, error, isLoading } = useUsers();
   const { data: session } = useQuery(webSessionQuery);
   const [result, setResult] = useState<Result>(null);
 
@@ -71,47 +76,52 @@ export default function UsersSettings() {
   }
 
   return (
-    <div className="p-3 overflow-auto flex-1">
-      <div className="max-w-[640px] flex flex-col gap-4">
-        <section className="flex flex-col gap-2" aria-labelledby="settings-users-title">
-          <h3 id="settings-users-title" className="panel-title">
-            Users
-          </h3>
-          {isLoading && <p className="dim">Loading…</p>}
-          {error && (
-            <p className="down" role="alert">
-              {messageOf(error)}
-            </p>
-          )}
-          {data && (
-            <ul className="flex flex-col">
-              {data.users.map((user) => (
-                <UserRow key={user.id} user={user} isYou={isSignedInUser(user, session?.username)} run={run} />
-              ))}
-            </ul>
-          )}
-          {result && (
-            <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-              {result.message}
-            </span>
-          )}
-        </section>
-        <AddUser run={run} />
-        {data && <SignUpSettings mode={data.signUpMode} maxUsers={data.maxUsers} />}
-      </div>
-    </div>
+    <PanelBody>
+      {isLoading && <p className="so-note">Loading the Users…</p>}
+      {error && (
+        <p className="so-error" role="alert">
+          {messageOf(error)}
+        </p>
+      )}
+      {data && (
+        <ul className="settings-item-list" aria-label="Users">
+          {data.users.map((user) => (
+            <UserRow key={user.id} user={user} isYou={isSignedInUser(user, session?.username)} run={run} />
+          ))}
+        </ul>
+      )}
+      <ResultLine result={result} />
+      <AddUser run={run} />
+    </PanelBody>
   );
 }
 
 type Run = (change: () => Promise<unknown>, done: string) => Promise<boolean>;
 
 /**
- * Sign-up mode (ADR-0021), and with it Invite (#70) the invite links: an Admin makes one, which is
- * shown once to copy and send, and sees each one's state, revoking one not yet used. With Open
- * (#71), the warning that every User shares the server's market-data quotas, and the maximum
- * number of Users.
+ * The Sign-up panel (ADR-0021; part of Settings › Users until #86), for Admins: Sign-up mode,
+ * which applies as soon as it is picked, and with it Invite (#70) the invite links: an Admin
+ * makes one, which is shown once to copy and send, and sees each one's state, revoking one not
+ * yet used. With Open (#71), the warning that every User shares the server's market-data quotas,
+ * and the maximum number of Users. Its one amber button is Invite's "Make an invite link", or
+ * Open's Save of the maximum; the two never show together.
  */
-export function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?: MaxUsers }) {
+export function SignUpPanel() {
+  const { data, error, isLoading } = useUsers();
+  return (
+    <PanelBody>
+      {isLoading && <p className="so-note">Loading…</p>}
+      {error && (
+        <p className="so-error" role="alert">
+          {messageOf(error)}
+        </p>
+      )}
+      {data && <SignUpSettings mode={data.signUpMode} maxUsers={data.maxUsers} />}
+    </PanelBody>
+  );
+}
+
+function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?: MaxUsers }) {
   const queryClient = useQueryClient();
   const invites = useQuery({ queryKey: invitesQueryKey, queryFn: fetchInvites, enabled: mode === "invite" });
   const [result, setResult] = useState<Result>(null);
@@ -148,56 +158,66 @@ export function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?
   }
 
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="settings-sign-up-title">
-      <h3 id="settings-sign-up-title" className="panel-title">
-        Sign-up
-      </h3>
-      <label className="flex flex-col gap-1">
-        Sign-up mode
-        <select value={mode} disabled={busy} onChange={(e) => void changeMode(e.target.value as SignUpMode)}>
+    <>
+      <div className="settings-field">
+        <label htmlFor="setting-sign-up-mode" className="so-field">
+          Sign-up mode
+        </label>
+        <select
+          id="setting-sign-up-mode"
+          className="settings-field-control"
+          value={mode}
+          disabled={busy}
+          onChange={(e) => void changeMode(e.target.value as SignUpMode)}
+        >
           {SIGN_UP_MODES.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}
             </option>
           ))}
         </select>
-      </label>
-      <p className="dim">{signUpModeText(mode)}</p>
+        <p className="settings-field-note">{signUpModeText(mode)} It applies as soon as you pick it.</p>
+      </div>
       {mode === "open" && (
         <>
-          <p className="amber" role="note">
+          <p className="so-note" role="note">
             {OPEN_SIGN_UP_WARNING}
           </p>
           {maxUsers && <MaxUsersField key={maxUsers.value ?? "none"} maxUsers={maxUsers} busy={busy} run={run} />}
         </>
       )}
       {mode === "invite" && (
-        <div className="flex flex-col gap-2">
-          <button type="button" className="term-btn amber self-start" disabled={busy} onClick={() => void makeInvite()}>
+        <>
+          <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={() => void makeInvite()}>
             Make an invite link
           </button>
           {link && (
-            <div className="flex flex-col gap-1" role="status">
-              <span>Send this link to the person you&apos;re inviting. It is shown only now, works once, and expires in 7 days.</span>
-              <span className="flex items-center gap-2">
-                <input readOnly aria-label="Invite link" value={link} className="flex-1" onFocus={(e) => e.target.select()} />
-                <button type="button" className="term-btn" onClick={() => void copyText(link).then(setCopied)}>
+            <div className="settings-field" role="status">
+              <span>
+                Send this link to the person you&apos;re inviting. It is shown only now, works once, and expires in 7 days.
+              </span>
+              <span className="settings-field-secret">
+                <input readOnly aria-label="Invite link" value={link} onFocus={(e) => e.target.select()} />
+                <button type="button" className="so-btn" onClick={() => void copyText(link).then(setCopied)}>
                   {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
                 </button>
               </span>
             </div>
           )}
           {invites.data && invites.data.length > 0 && (
-            <ul className="flex flex-col" aria-label="Invites">
+            <ul className="settings-item-list" aria-label="Invites">
               {invites.data.map((invite) => (
-                <li key={invite.id} className="py-1 border-b border-[var(--border)] flex items-center justify-between gap-2">
+                <li key={invite.id} className="settings-item-row">
                   <span>
-                    <span className="dim">Made {invite.createdAt.slice(0, 10)}{invite.createdBy ? ` by ${invite.createdBy}` : ""} · </span>
+                    <span className="settings-field-note">
+                      Made {invite.createdAt.slice(0, 10)}
+                      {invite.createdBy ? ` by ${invite.createdBy}` : ""} ·{" "}
+                    </span>
                     {inviteStatusText(invite)}
                   </span>
                   <button
                     type="button"
-                    className="term-btn"
+                    className="so-btn settings-btn-small"
                     disabled={busy}
                     onClick={() =>
                       void run(
@@ -212,14 +232,10 @@ export function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?
               ))}
             </ul>
           )}
-        </div>
+        </>
       )}
-      {result && (
-        <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-          {result.message}
-        </span>
-      )}
-    </section>
+      <ResultLine result={result} />
+    </>
   );
 }
 
@@ -249,40 +265,42 @@ function MaxUsersField({
   }
 
   return (
-    <form className="flex flex-col gap-1" onSubmit={(e) => void save(e)}>
-      <span className="flex items-end gap-2">
-        <label className="flex flex-col gap-1">
-          Maximum number of Users
-          <input
-            inputMode="numeric"
-            value={typed}
-            placeholder="No maximum"
-            disabled={!maxUsers.editable}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </label>
+    <form className="settings-field" data-locked={maxUsers.editable ? undefined : ""} onSubmit={(e) => void save(e)}>
+      <label htmlFor="setting-max-users" className="so-field">
+        Maximum number of Users
+      </label>
+      <span className="settings-field-secret">
+        <input
+          id="setting-max-users"
+          inputMode="numeric"
+          value={typed}
+          placeholder="No maximum"
+          disabled={!maxUsers.editable}
+          onChange={(e) => setTyped(e.target.value)}
+        />
         {maxUsers.editable && (
-          <button type="submit" className="term-btn" disabled={busy}>
+          <button type="submit" className="so-btn so-btn-primary" disabled={busy}>
             Save
           </button>
         )}
       </span>
-      <span className="dim">
+      <span className="settings-field-note">
         {maxUsers.editable
-          ? "Counts every User, disabled ones too. Blank for no maximum. An Admin can still add Users here beyond it."
+          ? "Counts every User, disabled ones too. Blank for no maximum. An Admin can still add Users beyond it."
           : "Set by environment (MAX_USERS), so it can't be changed here."}
       </span>
       {problem && (
-        <span className="down" role="alert">
+        <p className="so-error" role="alert">
           {problem}
-        </span>
+        </p>
       )}
     </form>
   );
 }
 
-/** One User, with what an Admin can do to them. Reset and Delete each open a small form first. */
-export function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolean; run: Run }) {
+/** One User, with what an Admin can do to them, each a steel button. Reset and Delete each open a
+ * small form first. */
+function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolean; run: Run }) {
   const [open, setOpen] = useState<"reset" | "delete" | null>(null);
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -324,27 +342,23 @@ export function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolea
   }
 
   const admin = user.role === "admin";
+  const small = "so-btn settings-btn-small";
   return (
-    <li className="py-2 border-b border-[var(--border)] flex flex-col gap-2" aria-label={user.username}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <li aria-label={user.username}>
+      <div className="settings-item-row">
         <span>
-          <span className="amber">{user.username}</span>
-          {isYou && <span className="dim"> (you)</span>}
-          <span className="dim"> · {userStatus(user).join(" · ")}</span>
+          <span className="settings-item-name">{user.username}</span>
+          {isYou && <span className="settings-field-note"> (you)</span>}
+          <span className="settings-field-note"> · {userStatus(user).join(" · ")}</span>
         </span>
-        <span className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            className="term-btn"
-            disabled={busy}
-            onClick={() => void toggleAdmin()}
-          >
+        <span className="settings-row-actions">
+          <button type="button" className={small} disabled={busy} onClick={() => void toggleAdmin()}>
             {admin ? "Remove Admin" : "Make Admin"}
           </button>
           {!isYou && (
             <button
               type="button"
-              className="term-btn"
+              className={small}
               disabled={busy}
               onClick={() =>
                 void act(
@@ -356,44 +370,46 @@ export function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolea
               {user.disabled ? "Enable" : "Disable"}
             </button>
           )}
-          <button type="button" className="term-btn" disabled={busy} aria-expanded={open === "reset"} onClick={() => toggle("reset")}>
+          <button type="button" className={small} disabled={busy} aria-expanded={open === "reset"} onClick={() => toggle("reset")}>
             Reset password
           </button>
           {!isYou && (
-            <button type="button" className="term-btn down" disabled={busy} aria-expanded={open === "delete"} onClick={() => toggle("delete")}>
+            <button type="button" className={small} disabled={busy} aria-expanded={open === "delete"} onClick={() => toggle("delete")}>
               Delete
             </button>
           )}
         </span>
       </div>
       {open === "reset" && (
-        <form className="flex flex-col gap-1" onSubmit={(e) => void submitReset(e)}>
-          <label className="flex flex-col gap-1">
+        <form className="settings-field" onSubmit={(e) => void submitReset(e)}>
+          <label className="so-field">
             New temporary password for {user.username}
             <input type="text" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
           </label>
-          <span className="dim">They must change it at their next sign-in. Every session of theirs ends; their passkeys keep working.</span>
-          <button type="submit" className="term-btn amber self-end" disabled={busy}>
+          <span className="settings-field-note">
+            They must change it at their next sign-in. Every session of theirs ends; their passkeys keep working.
+          </span>
+          <button type="submit" className={`${small} settings-align-start`} disabled={busy}>
             Set temporary password
           </button>
         </form>
       )}
       {open === "delete" && (
-        <form className="flex flex-col gap-1" onSubmit={(e) => void submitDelete(e)}>
-          <label className="flex flex-col gap-1">
+        <form className="settings-field" onSubmit={(e) => void submitDelete(e)}>
+          <label className="settings-field-note settings-label">
             Type {user.username} to delete them and all their data: their Portfolios and Transactions, Memory, Audit Log,
             Broker credentials and settings. This can&apos;t be undone.
             <input type="text" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
           </label>
-          <button type="submit" className="term-btn down self-end" disabled={busy || !deleteConfirmed(typed, user)}>
+          <button type="submit" className={`${small} settings-align-start`} disabled={busy || !deleteConfirmed(typed, user)}>
             Delete {user.username}
           </button>
         </form>
       )}
       {problem && (
-        <span className="down" role="alert">
+        <p className="so-error" role="alert">
           {problem}
-        </span>
+        </p>
       )}
     </li>
   );
@@ -426,32 +442,30 @@ function AddUser({ run }: { run: Run }) {
   }
 
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="settings-add-user-title">
-      <h3 id="settings-add-user-title" className="panel-title">
+    <form className="settings-add-form" aria-labelledby="settings-add-user-title" onSubmit={(e) => void submit(e)}>
+      <h3 id="settings-add-user-title" className="settings-subhead">
         Add a User
       </h3>
-      <form className="flex flex-col gap-2" onSubmit={(e) => void submit(e)}>
-        <label className="flex flex-col gap-1">
-          Username
-          <input name="new-username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1">
-          Temporary password
-          <input name="temporary-password" type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={makeAdmin} onChange={(e) => setMakeAdmin(e.target.checked)} />
-          Admin: can also change the server&apos;s settings and manage Users
-        </label>
-        {problem && (
-          <span className="down" role="alert">
-            {problem}
-          </span>
-        )}
-        <button type="submit" className="term-btn amber self-end" disabled={busy}>
-          Add User
-        </button>
-      </form>
-    </section>
+      <label className="so-field">
+        Username
+        <input name="new-username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
+      </label>
+      <label className="so-field">
+        Temporary password
+        <input name="temporary-password" type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+      </label>
+      <label className="settings-check">
+        <input type="checkbox" checked={makeAdmin} onChange={(e) => setMakeAdmin(e.target.checked)} />
+        Admin: can also change the server&apos;s settings and manage Users
+      </label>
+      {problem && (
+        <p className="so-error" role="alert">
+          {problem}
+        </p>
+      )}
+      <button type="submit" className="so-btn so-btn-primary settings-align-start" disabled={busy}>
+        Add User
+      </button>
+    </form>
   );
 }

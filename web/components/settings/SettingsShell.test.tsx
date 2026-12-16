@@ -121,15 +121,19 @@ describe("SettingsShell", () => {
     renderAt("/settings/llm-provider", { role: "user", plugins: [plugin("tastytrade")] });
     expect(rowGroup("Personal")).toBeTruthy();
     expect(rowGroup("Server")).toBeNull();
-    for (const name of ["Finnhub key", "Market data order", "tastytrade", "License Key", "Users", "Shared AI"]) {
+    for (const name of ["Finnhub key", "Market data order", "tastytrade", "License Key", "Sign-up", "Users", "Shared AI", "Bargo key"]) {
       expect(screen.queryByRole("link", { name })).toBeNull();
     }
   });
 
-  it("shows a User who isn't an Admin no Server panel at its URL, only that it's an Admin's (#64)", () => {
-    renderAt("/settings/plugins/tastytrade", { role: "user" });
-    expect(screen.queryByText(/panel of/)).toBeNull();
-    expect(screen.getByText("Only an Admin can see and change the server's settings.")).toBeTruthy();
+  it("shows a User who isn't an Admin no Server panel at its URL, only that it's an Admin's (#64, #86)", () => {
+    const urls = ["plugins/tastytrade", "license-key", "market-data-order", "sign-up", "users", "shared-ai", "bargo"];
+    for (const url of urls) {
+      renderAt(`/settings/${url}`, { role: "user", plugins: [plugin("tastytrade")] });
+      expect(screen.queryByText(/panel of/), url).toBeNull();
+      expect(screen.getByText("Only an Admin can see and change the server's settings."), url).toBeTruthy();
+      cleanup();
+    }
   });
 
   it("shows neither Server rows nor a Server panel until it's known whether the User is an Admin", () => {

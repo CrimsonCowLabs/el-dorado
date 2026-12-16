@@ -350,15 +350,30 @@ describe("settingsBoard: switches and keys", () => {
     });
   });
 
-  it("shows the License Key failing when a Plugin's hosted API refuses it", () => {
-    const key = secret("ELDORADO_LICENSE_KEY", true);
-    expect(row({ settings: [key], plugins: [plugin("paid", { status: "active" })] }, "license-key").lamp).toBe("lit");
-    expect(shown(row({ settings: [key], plugins: [plugin("paid", { status: "not-included" })] }, "license-key"))).toEqual({
-      value: "set",
-      source: "server",
-      lamp: "failing",
-    });
-    expect(row({ settings: [key], checking: ["license-key"] }, "license-key").lamp).toBe("checking");
+  // ADR-0008, ADR-0010, ADR-0015 (#86): a missing or refused key shows on the paid Plugins it
+  // unlocks, never on the License Key's own row or any other.
+  it("shows only the paid Plugins' rows failing when the License Key is missing or refused", () => {
+    const free = plugin("free");
+    const others = (input: Partial<SettingsBoardInput>) =>
+      settingsBoard({ admin: true, ...input })
+        .flatMap((g) => g.rows)
+        .filter((r) => r.id !== "plugins/paid" && r.lamp === "failing")
+        .map((r) => r.id);
+    const set = secret("ELDORADO_LICENSE_KEY", true);
+    const unset = secret("ELDORADO_LICENSE_KEY", false);
+
+    const refused = { settings: [set], plugins: [plugin("paid", { status: "not-included" }), free] };
+    expect(row(refused, "plugins/paid").lamp).toBe("failing");
+    expect(shown(row(refused, "license-key"))).toEqual({ value: "set", source: "server", lamp: "lit" });
+    expect(others(refused)).toEqual([]);
+
+    const missing = { settings: [unset], plugins: [plugin("paid", { status: "missing-key" }), free] };
+    expect(row(missing, "plugins/paid").lamp).toBe("failing");
+    expect(shown(row(missing, "license-key"))).toEqual({ value: "not set", source: "server", lamp: "unlit" });
+    expect(others(missing)).toEqual([]);
+
+    expect(row({ settings: [set], plugins: [plugin("paid", { status: "active" })] }, "license-key").lamp).toBe("lit");
+    expect(row({ settings: [set], checking: ["license-key"] }, "license-key").lamp).toBe("checking");
   });
 
   it("shows Shared AI on or off", () => {
@@ -513,6 +528,19 @@ describe("filterSettingsBoard", () => {
 
   it("keeps nothing when nothing matches", () => {
     expect(ids("zzz")).toEqual([]);
+  });
+
+  // #86: a long Plugin list still finds one by name.
+  it("finds one Plugin by name among many", () => {
+    const names = ["Alpaca", "Benzinga", "Coinbase", "Databento", "Finviz", "Intrinio", "Polygon", "Quiver", "Tiingo", "Unusual Whales", "Zacks", "Nasdaq"];
+    const many = settingsBoard({
+      admin: true,
+      plugins: names.map((name, i) => plugin(`p${i}`, { name })),
+    });
+    const server = many.find((g) => g.id === "server")!;
+    expect(server.rows.filter((r) => r.id.startsWith("plugins/"))).toHaveLength(12);
+    expect(filterSettingsBoard(many, "unusual").map((g) => g.rows.map((r) => r.label))).toEqual([["Unusual Whales"]]);
+    expect(filterSettingsBoard(many, "TIINGO").flatMap((g) => g.rows.map((r) => r.href))).toEqual(["/settings/plugins/p8"]);
   });
 });
 

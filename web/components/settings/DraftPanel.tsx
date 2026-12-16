@@ -9,6 +9,7 @@ import SettingField from "./SettingField";
 import { useUnsavedEdits } from "./unsavedEdits";
 import { aiAvailabilityQuery, aiSourceNote } from "../../lib/aiAvailability";
 import { apiGet, apiPut } from "../../lib/api";
+import { PLUGIN_SETTINGS_QUERY_KEY } from "../../lib/pluginSettings";
 import type { SettingsItemId } from "../../lib/settingsBoard";
 import {
   editDraft,
@@ -24,8 +25,8 @@ import { useConnectionTest } from "../../lib/useConnectionTest";
 
 /**
  * The panel of a Settings item whose Settings save with PUT /api/settings (#85): the LLM
- * Provider, its advanced Settings, the Trading Switch, and the server's Finnhub key, Shared AI
- * and Bargo key. It loads GET /api/settings, keeps this item's unsaved edits in its own draft,
+ * Provider, its advanced Settings, the Trading Switch, and the server's Finnhub key, License
+ * Key (ADR-0010: one for the whole account), Shared AI and Bargo key. It loads GET /api/settings, keeps this item's unsaved edits in its own draft,
  * and its one Save sends only this item's changes (settingsItemUpdate); the server applies them
  * on the next request. A Setting set by environment is shown disabled, "set by environment".
  * The LLM Provider's panel also has Test connection, whose failure warns under Save but never
@@ -50,6 +51,8 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
     onSuccess: () => {
       // The TopBar's AI indicator, and whose LLM Provider answers (#69), are under ["status"].
       void queryClient.invalidateQueries({ queryKey: ["status"] });
+      // A new License Key changes what the paid Plugins' hosted APIs answer, so their rows' lamps.
+      if (id === "license-key") void queryClient.invalidateQueries({ queryKey: PLUGIN_SETTINGS_QUERY_KEY });
     },
   });
   // Only the LLM Provider's panel tests a connection: with this draft, so with the saved advanced Settings.

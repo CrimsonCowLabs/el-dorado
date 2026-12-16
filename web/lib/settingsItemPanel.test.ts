@@ -21,16 +21,17 @@ const settings: SettingView[] = [
   plain("TRADING_ENABLED", "true", { tier: "advanced" }),
   plain("SHARED_AI", "false", { tier: "advanced" }),
   secret("BARGO_API_KEY", false, { tier: "advanced" }),
+  secret("ELDORADO_LICENSE_KEY", true, { tier: "plugins" }),
   plain("SIGN_UP_MODE", "closed", { tier: "advanced" }),
 ];
 const names = (list: SettingView[]) => list.map((s) => s.name);
 
 describe("savesDraft", () => {
   it("is true for the items whose Settings save with PUT /api/settings, and no other", () => {
-    for (const id of ["llm-provider", "llm-advanced", "trading-switch", "finnhub", "shared-ai", "bargo"]) {
+    for (const id of ["llm-provider", "llm-advanced", "trading-switch", "finnhub", "license-key", "shared-ai", "bargo"]) {
       expect(savesDraft(id), id).toBe(true);
     }
-    for (const id of ["passkeys", "password", "sessions", "api-tokens", "users", "sign-up", "license-key", "brokers/tt", "plugins/tt"]) {
+    for (const id of ["passkeys", "password", "sessions", "api-tokens", "users", "sign-up", "market-data-order", "brokers/tt", "plugins/tt"]) {
       expect(savesDraft(id), id).toBe(false);
     }
   });
@@ -53,6 +54,7 @@ describe("settingsItemSettings", () => {
     expect(names(settingsItemSettings("finnhub", settings, {}))).toEqual(["FINNHUB_API_KEY"]);
     expect(names(settingsItemSettings("shared-ai", settings, {}))).toEqual(["SHARED_AI"]);
     expect(names(settingsItemSettings("bargo", settings, {}))).toEqual(["BARGO_API_KEY"]);
+    expect(names(settingsItemSettings("license-key", settings, {}))).toEqual(["ELDORADO_LICENSE_KEY"]);
     expect(settingsItemSettings("passkeys", settings, {})).toEqual([]);
   });
 
@@ -68,6 +70,7 @@ describe("settingsItemUpdate", () => {
     expect(settingsItemUpdate("llm-advanced", settings, draft)).toEqual({ OLLAMA_MODEL: "llama3" });
     expect(settingsItemUpdate("finnhub", settings, draft)).toEqual({ FINNHUB_API_KEY: "fh-key" });
     expect(settingsItemUpdate("trading-switch", settings, draft)).toEqual({ TRADING_ENABLED: "false" });
+    expect(settingsItemUpdate("license-key", settings, { ...draft, ELDORADO_LICENSE_KEY: null })).toEqual({ ELDORADO_LICENSE_KEY: null });
     expect(settingsItemUpdate("passkeys", settings, draft)).toEqual({});
   });
 

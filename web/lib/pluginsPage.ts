@@ -1,20 +1,14 @@
-// The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id]: which item a URL opens, what its list
-// shows, and what its switches send, kept free of React like pluginSettings.ts. The page
-// replaced Settings › Plugins in the old Settings modal, and is now the Settings page's Plugins
-// section (#51): the License Key, each Plugin's switch,
-// Trade Grant, Plugin Settings and Check, and the order of Market Data Sources.
+// The Plugins page (eodgooch/OpenTerminal#252), at /settings/plugins/[id], since #86 a row and a
+// panel per Plugin on the Settings board (settingsBoard.ts): the URL's Plugin, each Plugin's
+// state, what its switches send, its required Settings' tags and its setup guide, and the
+// question before unsaved edits are left behind, kept free of React like pluginSettings.ts.
 
 import type { PluginSettingView, PluginsUpdate, PluginView } from "./pluginSettings";
-import type { SettingView } from "./settingsForm";
 
 /** Where the Plugins page lives. */
 export const PLUGINS_PAGE_PATH = "/settings/plugins";
 
-/** The ids of the General group's items, which no Plugin id may take on this page. */
-export const LICENSE_KEY_ITEM = "license-key";
-export const MARKET_DATA_ITEM = "market-data";
-
-/** The Plugins page, or one item on it: a Plugin's id, LICENSE_KEY_ITEM or MARKET_DATA_ITEM. */
+/** The Plugins page's URL, which opens the first Plugin's item, or one Plugin's (settingsItemOf). */
 export function pluginsPageHref(itemId?: string): string {
   return itemId ? `${PLUGINS_PAGE_PATH}/${encodeURIComponent(itemId)}` : PLUGINS_PAGE_PATH;
 }
@@ -34,61 +28,7 @@ function decodeSegment(segment: string): string {
   }
 }
 
-/** What the detail pane shows. `none` is the page with no item named and no Plugin installed. */
-export type PluginsPageItem =
-  | { kind: "plugin"; plugin: PluginView }
-  | { kind: "license-key" }
-  | { kind: "market-data" }
-  | { kind: "unknown"; id: string }
-  | { kind: "none" };
-
-/** The id of the item shown, the one its URL names, or undefined for none or an unknown one. */
-export function pluginsPageItemIdOf(item: PluginsPageItem | undefined): string | undefined {
-  switch (item?.kind) {
-    case "plugin":
-      return item.plugin.id;
-    case "license-key":
-      return LICENSE_KEY_ITEM;
-    case "market-data":
-      return MARKET_DATA_ITEM;
-    default:
-      return undefined;
-  }
-}
-
-/** Whether the License Key is listed: when a Plugin is installed (one may be paid), or a key is
- * already set and might want clearing. Unchanged from Settings › Plugins (eodgooch/OpenTerminal#179). */
-export function showsLicenseKey(plugins: PluginView[], licenseKey: SettingView | undefined): boolean {
-  return !!licenseKey && licenseKey.secret && (plugins.length > 0 || licenseKey.set);
-}
-
-export type PluginsPageList = {
-  general: Array<{ id: typeof LICENSE_KEY_ITEM | typeof MARKET_DATA_ITEM; label: string }>;
-  /** In `plugins` config order, as the server lists them. */
-  plugins: PluginView[];
-};
-
-export function pluginsPageList(plugins: PluginView[], licenseKey: SettingView | undefined): PluginsPageList {
-  const general: PluginsPageList["general"] = [];
-  if (showsLicenseKey(plugins, licenseKey)) general.push({ id: LICENSE_KEY_ITEM, label: "License Key" });
-  general.push({ id: MARKET_DATA_ITEM, label: "Market Data Sources" });
-  return { general, plugins };
-}
-
-/** The item a URL's id opens; with none, the first Plugin. */
-export function resolvePluginsPageItem(
-  id: string | undefined,
-  plugins: PluginView[],
-  licenseKey: SettingView | undefined
-): PluginsPageItem {
-  if (id === undefined) return plugins.length > 0 ? { kind: "plugin", plugin: plugins[0] } : { kind: "none" };
-  if (id === LICENSE_KEY_ITEM && showsLicenseKey(plugins, licenseKey)) return { kind: "license-key" };
-  if (id === MARKET_DATA_ITEM) return { kind: "market-data" };
-  const plugin = plugins.find((p) => p.id === id);
-  return plugin ? { kind: "plugin", plugin } : { kind: "unknown", id };
-}
-
-/** A Plugin's status dot, in the list and its pane. */
+/** A Plugin's state, which its board row's lamp and its panel show. */
 export type PluginStatusDot = "off" | "needs-setup" | "not-checked" | "connected" | "failed" | "nothing-to-check";
 
 const DOT_LABELS: Record<PluginStatusDot, string> = {

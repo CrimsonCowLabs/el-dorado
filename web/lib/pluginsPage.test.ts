@@ -6,18 +6,14 @@ import {
   pluginSettingRequiredTag,
   pluginsPageHref,
   pluginsPageItemId,
-  pluginsPageItemIdOf,
-  pluginsPageList,
   pluginSwitchUpdate,
-  resolvePluginsPageItem,
   tradeGrantUpdate,
   UNSAVED_EDITS_QUESTION,
 } from "./pluginsPage";
 import type { PluginSettingView, PluginView } from "./pluginSettings";
-import { LICENSE_KEY_SETTING, type SettingView } from "./settingsForm";
 
-// The Plugins page (eodgooch/OpenTerminal#252): which item a URL opens, what its list shows, and the requests its
-// switches send, kept free of React like pluginSettings.ts.
+// The Plugins page (eodgooch/OpenTerminal#252), a row and a panel per Plugin since #86: which Plugin a URL names,
+// each one's state, and the requests its switches send, kept free of React like pluginSettings.ts.
 
 const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): PluginView => ({
   id,
@@ -29,16 +25,6 @@ const plugin = (id: string, enabled = true, extra: Partial<PluginView> = {}): Pl
   settings: [],
   needsSetup: false,
   ...extra,
-});
-
-const licenseKey = (set: boolean): SettingView => ({
-  name: LICENSE_KEY_SETTING,
-  tier: "plugins",
-  source: set ? "stored" : "default",
-  editable: true,
-  secret: true,
-  set,
-  last4: set ? "K9pQ" : null,
 });
 
 describe("pluginsPageHref", () => {
@@ -60,60 +46,6 @@ describe("pluginsPageItemId", () => {
 
   it("names an item no Plugin can be for a deeper path, so it shows as no such plugin", () => {
     expect(pluginsPageItemId(["tastytrade", "x"])).toBe("tastytrade/x");
-  });
-});
-
-describe("resolvePluginsPageItem", () => {
-  const plugins = [plugin("example"), plugin("tastytrade")];
-
-  it("opens on the first Plugin, in plugins config order, when no item is named", () => {
-    expect(resolvePluginsPageItem(undefined, plugins, licenseKey(false))).toEqual({ kind: "plugin", plugin: plugins[0] });
-  });
-
-  it("opens the Plugin a URL names", () => {
-    expect(resolvePluginsPageItem("tastytrade", plugins, undefined)).toEqual({ kind: "plugin", plugin: plugins[1] });
-  });
-
-  it("opens the License Key and the Market Data Sources by their own ids", () => {
-    expect(resolvePluginsPageItem("license-key", plugins, licenseKey(false))).toEqual({ kind: "license-key" });
-    expect(resolvePluginsPageItem("market-data", plugins, undefined)).toEqual({ kind: "market-data" });
-  });
-
-  it("says there's no such plugin for an id it doesn't know", () => {
-    expect(resolvePluginsPageItem("nope", plugins, undefined)).toEqual({ kind: "unknown", id: "nope" });
-  });
-
-  it("has no License Key to open when the list leaves it out", () => {
-    expect(resolvePluginsPageItem("license-key", [], licenseKey(false))).toEqual({ kind: "unknown", id: "license-key" });
-  });
-
-  it("opens on nothing with no Plugins installed", () => {
-    expect(resolvePluginsPageItem(undefined, [], undefined)).toEqual({ kind: "none" });
-  });
-});
-
-describe("pluginsPageItemIdOf", () => {
-  it("names the item shown, for the list to mark, and none for no item or an unknown one", () => {
-    expect(pluginsPageItemIdOf({ kind: "plugin", plugin: plugin("tastytrade") })).toBe("tastytrade");
-    expect(pluginsPageItemIdOf({ kind: "license-key" })).toBe("license-key");
-    expect(pluginsPageItemIdOf({ kind: "market-data" })).toBe("market-data");
-    expect(pluginsPageItemIdOf({ kind: "unknown", id: "nope" })).toBeUndefined();
-    expect(pluginsPageItemIdOf({ kind: "none" })).toBeUndefined();
-    expect(pluginsPageItemIdOf(undefined)).toBeUndefined();
-  });
-});
-
-describe("pluginsPageList", () => {
-  it("lists the License Key and Market Data Sources under General, then each Plugin in plugins config order", () => {
-    const list = pluginsPageList([plugin("b"), plugin("a")], licenseKey(false));
-    expect(list.general.map((i) => i.id)).toEqual(["license-key", "market-data"]);
-    expect(list.plugins.map((p) => p.id)).toEqual(["b", "a"]);
-  });
-
-  it("shows the License Key only when a Plugin is installed or a key is set", () => {
-    expect(pluginsPageList([], licenseKey(false)).general.map((i) => i.id)).toEqual(["market-data"]);
-    expect(pluginsPageList([], licenseKey(true)).general.map((i) => i.id)).toEqual(["license-key", "market-data"]);
-    expect(pluginsPageList([plugin("a")], undefined).general.map((i) => i.id)).toEqual(["market-data"]);
   });
 });
 

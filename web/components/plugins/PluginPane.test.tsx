@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import PluginPane from "./PluginPane";
 import type { PluginSettingEdit, PluginSettingView, PluginView } from "../../lib/pluginSettings";
 
-// One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176),
-// server-rendered to static markup like the other component tests here.
+// One Plugin's panel (#86; the Plugins page, eodgooch/OpenTerminal#252, until then; formerly
+// Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176), server-rendered to static markup like
+// the other component tests here. Its behavior against the API is in SettingsPanels.test.tsx.
 
 const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "default"): PluginView => ({
   id,
@@ -21,7 +22,7 @@ const render = (
   p: PluginView,
   state: { settingsDraft?: Record<string, PluginSettingEdit>; checking?: boolean; switching?: boolean } & Partial<{
     dirty: boolean;
-    saveSucceeded: boolean;
+    saved: boolean;
     saveError: Error | null;
   }> = {}
 ) =>
@@ -36,9 +37,10 @@ const render = (
       checking={state.checking}
       dirty={state.dirty ?? false}
       saving={false}
-      saveSucceeded={state.saveSucceeded ?? false}
+      saved={state.saved ?? false}
       saveError={state.saveError ?? null}
       onSave={() => {}}
+      onDiscard={() => {}}
     />
   );
 
@@ -64,8 +66,7 @@ function input(html: string, id: string): string {
 const toggle = (html: string, id: string) => input(html, `plugin-${id}-enabled`);
 
 describe("PluginPane", () => {
-  it("heads the pane with the Plugin's name and its on/off switch, showing whether it's on", () => {
-    expect(render(plugin("example", true))).toContain("@acme/plugin-example");
+  it("heads the panel with its on/off switch, showing whether it's on", () => {
     expect(toggle(render(plugin("example", true)), "example")).toContain("checked");
     expect(toggle(render(plugin("off", false, "stored")), "off")).not.toContain("checked");
     expect(render(plugin("off", false, "stored"))).toContain("saved");
@@ -85,7 +86,7 @@ describe("PluginPane", () => {
     expect(render(plugin("example", true))).toMatch(/widgets when you go back to the workspace/);
   });
 
-  it("draws the Plugin's declared Settings (eodgooch/OpenTerminal#177) with their own Save", () => {
+  it("draws the Plugin's declared Settings (eodgooch/OpenTerminal#177) in the board look, with the panel's one amber Save", () => {
     const html = render({ ...plugin("example", true), settings: [TOPIC, TOKEN, LOUD] });
     expect(html).toContain("Proverb topic");
     expect(html).toMatch(/<select[^>]*id="setting-plugin\.example\.topic"/);
@@ -96,11 +97,14 @@ describe("PluginPane", () => {
     expect(html).toContain("Shout it");
     expect(html).toMatch(/<form aria-label="@acme\/plugin-example settings"/);
     expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);
+    expect(html).toContain('class="so-field"');
+    expect(html.match(/so-btn-primary/g)).toHaveLength(1);
   });
 
   it("starts with the Plugin's package description as its intro", () => {
     const html = render({ ...plugin("example", true), description: "Example El Dorado plugin: a route, a tool and a widget." });
-    expect(html).toMatch(/<\/h2>.*<p[^>]*>Example El Dorado plugin: a route, a tool and a widget\.<\/p>/);
+    expect(html).toMatch(/<p class="so-intro">Example El Dorado plugin: a route, a tool and a widget\.<\/p>/);
+    expect(html.indexOf("data-plugin-head")).toBeLessThan(html.indexOf("Example El Dorado plugin"));
     expect(html.indexOf("Example El Dorado plugin")).toBeLessThan(html.indexOf("Switching applies"));
   });
 
@@ -161,9 +165,32 @@ describe("PluginPane", () => {
     expect(html).not.toMatch(/<button type="submit"[^>]*disabled/);
   });
 
-  it("confirms a saved Plugin Setting the way the Settings page does (eodgooch/OpenTerminal#244)", () => {
-    const html = render({ ...plugin("example", true), settings: [TOPIC] }, { saveSucceeded: true });
-    expect(html).toContain("✓ Settings saved");
+  it("confirms a saved Plugin Setting the way every panel does (eodgooch/OpenTerminal#244, #85)", () => {
+    const html = render({ ...plugin("example", true), settings: [TOPIC] }, { saved: true });
+    expect(html).toContain("✓ Saved");
+    expect(render({ ...plugin("example", true), settings: [TOPIC] }, { saved: true, dirty: true })).not.toContain("✓ Saved");
+  });
+
+  it("shows a failed switch or Check in place", () => {
+    const html = renderToStaticMarkup(
+      <PluginPane
+        plugin={plugin("example", true)}
+        settingsDraft={{}}
+        onSettingChange={() => {}}
+        onSwitch={() => {}}
+        switchError={new Error("refused")}
+        onCheck={() => {}}
+        checkError={new Error("timed out")}
+        dirty={false}
+        saving={false}
+        saved={false}
+        saveError={null}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      />
+    );
+    expect(html).toMatch(/<p class="so-error" role="alert">Couldn(&#x27;|')t change it: refused<\/p>/);
+    expect(html).toMatch(/<p class="so-error" role="alert">Couldn(&#x27;|')t check: timed out<\/p>/);
   });
 });
 
@@ -178,8 +205,19 @@ describe("PluginPane: a paid plugin's status (eodgooch/OpenTerminal#180)", () =>
     expect(render(paid("missing-key"))).toContain("no License Key set");
   });
 
-  it("offers a Check button that doesn't submit a form", () => {
-    expect(render(paid("not-checked"))).toMatch(/<button type="button"[^>]*>Check<\/button>/);
+  it("offers a steel Check button that doesn't submit a form", () => {
+    expect(render(paid("not-checked"))).toMatch(/<button type="button" class="so-btn">Check<\/button>/);
+  });
+
+  it("shows a refused or failed status in red, as its row's lamp", () => {
+    expect(render(paid("not-included"))).toContain('data-plugin-status="failed"');
+    expect(render(paid("not-included"))).toMatch(/data-dot="failed"><span class="so-lamp" data-lamp="failing"/);
+    expect(render(paid("active"))).not.toContain('data-plugin-status="failed"');
+  });
+
+  it("puts Check in the foot beside Save for a Plugin with Settings", () => {
+    const html = render({ ...paid("active"), settings: [TOPIC] });
+    expect(html.indexOf(">Check<")).toBeGreaterThan(html.indexOf(">Save<"));
   });
 
   it("shows the Check under way, and disables it, while it runs", () => {
@@ -221,19 +259,19 @@ describe("PluginPane: a plugin's connection check (eodgooch/OpenTerminal#204)", 
   });
 });
 
-// A Trade Grant and a per-user Setting are each User's own, given and saved in Settings › Brokers
-// (ADR-0021, #65), so the Plugins page, an Admin's, offers neither.
-describe("PluginPane: what each User sets in Settings › Brokers (#65)", () => {
+// A Trade Grant and a per-user Setting are each User's own, given and saved in the Plugin's
+// Broker row (ADR-0021, #65), so its Plugin panel, an Admin's, offers neither.
+describe("PluginPane: what each User sets in their Broker row (#65)", () => {
   const bot = (tradeGrant: boolean): PluginView => ({ ...plugin("bot", true), tradeGrant });
   const HOST: PluginSettingView = { ...base, key: "host", label: "Host", type: "text", value: "https://broker.test", perUser: false };
   const TOKEN: PluginSettingView = { ...base, key: "token", label: "Your token", type: "secret", set: true, last4: "1111", perUser: true };
 
-  it("offers no Trade Grant, and points to Settings › Brokers for it", () => {
+  it("offers no Trade Grant, and points to the Plugin's Broker row for it", () => {
     const html = render(bot(false));
     expect(html).not.toContain("plugin-bot-trade-grant");
     expect(toggle(html, "bot")).toContain("checked");
     expect(html).toMatch(/Each User gives it their own Trade Grant in/);
-    expect(html).toContain('href="/settings/brokers"');
+    expect(html).toContain('href="/settings/brokers/bot"');
   });
 
   it("draws only the server Settings, and says each User signs in with their own credentials", () => {
@@ -243,7 +281,7 @@ describe("PluginPane: what each User sets in Settings › Brokers (#65)", () => 
     expect(html).toMatch(/Each User signs in with their own credentials in/);
   });
 
-  it("says nothing of Settings › Brokers for a plugin with neither", () => {
+  it("says nothing of a Broker row for a plugin with neither", () => {
     expect(render({ ...plugin("example", true), settings: [HOST] })).not.toContain("/settings/brokers");
   });
 });
@@ -257,10 +295,10 @@ describe("PluginPane's required Settings and needs setup (#40)", () => {
     return html.slice(at, html.indexOf("</span>", html.indexOf("data-required", at)) + 7);
   };
 
-  it("shows needs setup on the pane's dot, and keeps Check enabled", () => {
+  it("shows needs setup as the panel's state, and keeps Check enabled", () => {
     const html = render({ ...plugin("a", true), needsSetup: true, settings: [MISSING], connection: { state: "not-checked" } });
     expect(html).toContain('data-dot="needs-setup"');
-    expect(html).toMatch(/<button type="button" class="term-btn">Check<\/button>/);
+    expect(html).toMatch(/<button type="button" class="so-btn">Check<\/button>/);
   });
 
   it("tags a currently required Setting, in the needs-setup colour while the Plugin is on and it is missing", () => {
@@ -286,10 +324,13 @@ describe("PluginPane's required Settings and needs setup (#40)", () => {
 
 describe("PluginPane's docs links (Plugin API 2.4.0, #41)", () => {
   const links = (html: string) => html.match(/<a [^>]*>[^<]*<\/a>/g) ?? [];
-  // The header: the Plugin's name, up to its on/off switch.
-  const headOf = (html: string) => html.slice(0, html.indexOf('<label for="plugin-'));
+  // The head: its on/off switch, its state and its links.
+  const headOf = (html: string) => {
+    const at = html.indexOf("data-plugin-head");
+    return html.slice(at, html.indexOf("</div>", at));
+  };
 
-  it("links the Plugin's https: homepage as Docs ↗ beside its name, in a new tab", () => {
+  it("links the Plugin's https: homepage as Docs ↗ at the panel's head, in a new tab", () => {
     const html = render({ ...plugin("a", true), homepage: "https://example.com/docs" });
     const [docs] = links(headOf(html));
     expect(docs).toContain('href="https://example.com/docs"');

@@ -1,13 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import SaveForm from "./SaveForm";
 import SetupGuide from "./SetupGuide";
-import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
+import PanelBody from "../settings/PanelBody";
+import PanelFoot from "../settings/PanelFoot";
 import SettingField, { FIELD_LOOKS, type FieldLook } from "../settings/SettingField";
 import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
-import { pluginSettingRequiredTag, pluginSetupGuide, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
+import {
+  describePluginStatusDot,
+  pluginSettingRequiredTag,
+  pluginSetupGuide,
+  pluginStatusDot,
+  type PluginSettingRequiredTag,
+  type PluginStatusDot,
+} from "../../lib/pluginsPage";
 import {
   describePluginConnection,
   describePluginSource,
@@ -20,6 +27,8 @@ import {
   type PluginSettingView,
   type PluginView,
 } from "../../lib/pluginSettings";
+import { settingsItemHref, type SettingsLamp } from "../../lib/settingsBoard";
+import { PANEL_HINT, panelStatus } from "../../lib/settingsItemPanel";
 
 type Props = {
   plugin: PluginView;
@@ -30,39 +39,57 @@ type Props = {
   onSwitch: (on: boolean) => void;
   /** Its switch is being saved. */
   switching?: boolean;
+  switchError?: Error | null;
   /** Asks a paid Plugin's hosted API for its status again (eodgooch/OpenTerminal#180), and runs its connection check (eodgooch/OpenTerminal#204). */
   onCheck: () => void;
   checking?: boolean;
+  checkError?: Error | null;
   /** Its Plugin Settings' Save. */
   dirty: boolean;
   saving: boolean;
-  saveSucceeded: boolean;
+  /** Saved, with no edit since. */
+  saved: boolean;
   saveError: Error | null;
   onSave: () => void;
+  onDiscard: () => void;
 };
 
+/** A Plugin's state as a lamp (DESIGN.md's Two Lamps rule), as its board row shows it. */
+const STATE_LAMPS: Record<PluginStatusDot, SettingsLamp> = {
+  off: "unlit",
+  "needs-setup": "unlit",
+  "not-checked": "lit",
+  connected: "lit",
+  failed: "failing",
+  "nothing-to-check": "lit",
+};
+
+/** A paid Plugin's hosted-API answers that are a refusal or a failure: shown in red. */
+const failedStatus = (status: NonNullable<PluginView["status"]>) => status !== "active" && status !== "not-checked";
+
 /**
- * One Plugin on the Plugins page (eodgooch/OpenTerminal#252; formerly Settings › Plugins, ADR-0010, eodgooch/OpenTerminal#176). Its header
- * has the Plugin's on/off switch, which applies at once like the one in the list, and its
- * package `description`, when it has one, is the pane's intro (eodgooch/OpenTerminal#253), and its package
- * `homepage`, when an `https:` URL, is a **Docs ↗** link beside its name (#41).
+ * One Plugin's panel, an Admin's (`/settings/plugins/<id>`; formerly the Plugins page,
+ * eodgooch/OpenTerminal#252, ADR-0010), in the board look since #86. At its top, the Plugin's
+ * on/off switch, which applies at once, its state as its row's lamp shows it, and its package
+ * `homepage`, when an `https:` URL, as a **Docs ↗** link (#41).
  *
- * A Plugin that declared setup steps (Plugin API 2.4.0, #42) has its setup guide right under the
- * header, switched on or off; one without steps has none.
+ * A Plugin that declared setup steps (Plugin API 2.4.0, #42) has its setup guide right under
+ * that, switched on or off; then its package `description`, when it has one (eodgooch/OpenTerminal#253).
  *
- * A Trade Grant is each User's own, so it is given in Settings › Brokers, not here (#65); so are
- * a Plugin's per-user Settings, such as a Broker's credentials, which each User saves for
- * themselves there. This pane says so for a Plugin that has some, and draws only its server
+ * A Trade Grant is each User's own, so it is given in the Plugin's Broker row, not here (#65); so
+ * are a Plugin's per-user Settings, such as a Broker's credentials, which each User saves for
+ * themselves there. This panel says so for a Plugin that has some, and draws only its server
  * Settings, which only an Admin changes.
  *
  * A paid Plugin that declared a `statusPath` (Plugin API 1.1.0, eodgooch/OpenTerminal#180) shows its status as its
  * hosted API last answered, and a Plugin that registered a connection check (Plugin API 1.2.0,
- * eodgooch/OpenTerminal#204) shows its last answer in the check's own words; Check asks again, switched on or not.
- * For a Plugin with per-user Settings, that is the Admin's own connection, with their own.
+ * eodgooch/OpenTerminal#204) shows its last answer in the check's own words; Check, a steel
+ * button, asks again, switched on or not. For a Plugin with per-user Settings, that is the
+ * Admin's own connection, with their own.
  *
  * Below are the Settings the Plugin declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), drawn from their declared
- * type (a Plugin can't supply its own settings UI), with their own Save. Each one's
- * `description` is behind an ⓘ beside it (eodgooch/OpenTerminal#253).
+ * type (a Plugin can't supply its own settings UI), each one's `description` behind an ⓘ beside
+ * it (eodgooch/OpenTerminal#253), saved with the panel's one amber Save (#85).
  */
 export default function PluginPane({
   plugin,
@@ -70,33 +97,29 @@ export default function PluginPane({
   onSettingChange,
   onSwitch,
   switching = false,
+  switchError = null,
   onCheck,
   checking = false,
+  checkError = null,
   dirty,
   saving,
-  saveSucceeded,
+  saved,
   saveError,
   onSave,
+  onDiscard,
 }: Props) {
-  const headingId = `plugin-${plugin.id}-heading`;
   const guide = pluginSetupGuide(plugin);
   const serverSettings = serverPluginSettings(plugin);
   const personal = personalPluginSettings(plugin).length > 0;
-  return (
-    <section data-plugin={plugin.id} aria-labelledby={headingId} className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 id={headingId} className="amber flex items-center gap-2 text-[13px]">
-            <StatusDot plugin={plugin} />
-            {plugin.name}
-          </h2>
-          {plugin.homepage && (
-            <a href={plugin.homepage} target="_blank" rel="noopener noreferrer" className="dim underline">
-              Docs ↗
-            </a>
-          )}
-        </div>
-        <label htmlFor={`plugin-${plugin.id}-enabled`} className="flex items-center gap-1">
+  const dot = pluginStatusDot(plugin);
+  const checkable = plugin.status !== undefined || plugin.connection !== undefined;
+  const check = checkable && <CheckButton checking={checking} onClick={onCheck} />;
+  const hasSave = serverSettings.length > 0;
+
+  const body = (
+    <PanelBody data-plugin={plugin.id}>
+      <div className="settings-plugin-head" data-plugin-head>
+        <label htmlFor={`plugin-${plugin.id}-enabled`} className="so-field settings-field-check">
           <input
             id={`plugin-${plugin.id}-enabled`}
             type="checkbox"
@@ -106,80 +129,104 @@ export default function PluginPane({
           />
           On
         </label>
+        <span className="settings-plugin-state" data-dot={dot}>
+          <span className="so-lamp" data-lamp={STATE_LAMPS[dot]} aria-hidden="true" />
+          {describePluginStatusDot(dot)}
+        </span>
+        {plugin.homepage && (
+          <a href={plugin.homepage} target="_blank" rel="noopener noreferrer" className="so-link">
+            Docs ↗
+          </a>
+        )}
       </div>
       {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
-      {plugin.description.trim() && <p>{plugin.description}</p>}
-      <div className="dim text-[10px]">
+      {plugin.description.trim() && <p className="so-intro">{plugin.description}</p>}
+      <p className="settings-field-note">
         {describePluginSource(plugin)}. Switching applies to its routes and AI tools at once, and to its widgets when
         you go back to the workspace.
-      </div>
+      </p>
+      {switchError && (
+        <p className="so-error" role="alert">
+          Couldn&apos;t change it: {switchError.message}
+        </p>
+      )}
       {(personal || plugin.tradeGrant !== undefined) && (
-        <p className="dim" data-personal-note>
+        <p className="settings-field-note" data-personal-note>
           {personal ? "Each User signs in with their own credentials" : "Each User gives it their own Trade Grant"} in{" "}
-          <Link href="/settings/brokers" className="underline">
-            Settings › Brokers
+          <Link href={settingsItemHref(`brokers/${plugin.id}`)} className="so-link">
+            Settings › {plugin.name}
           </Link>
           {personal ? ", yours included." : "."}
         </p>
       )}
-      {plugin.status && (
-        <div className="flex items-center justify-between gap-2">
-          <span>
-            <span className="dim">Status: </span>
-            {describePluginStatus(plugin.status)}
-          </span>
-          <CheckButton checking={checking} onClick={onCheck} />
-        </div>
-      )}
-      {plugin.connection && (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
-            <span>
-              <span className="dim">Connection: </span>
-              <span className={plugin.connection.state === "failed" ? "down" : undefined}>
-                {describePluginConnection(plugin.connection)}
+      {(plugin.status || plugin.connection) && (
+        <div className="settings-broker-connection">
+          {plugin.status && (
+            <p className="settings-field-note">
+              Status:{" "}
+              <span data-plugin-status={failedStatus(plugin.status) ? "failed" : plugin.status}>
+                {describePluginStatus(plugin.status)}
               </span>
-            </span>
-            {!plugin.status && <CheckButton checking={checking} onClick={onCheck} />}
-          </div>
-          {plugin.connection.state !== "not-checked" && (
-            <span className="dim" title={`Checked ${new Date(plugin.connection.checkedAt).toLocaleString()}`}>
+            </p>
+          )}
+          {plugin.connection && (
+            <p className="settings-field-note">
+              Connection:{" "}
+              <span data-connection={plugin.connection.state}>{describePluginConnection(plugin.connection)}</span>
+            </p>
+          )}
+          {plugin.connection && plugin.connection.state !== "not-checked" && (
+            <p className="settings-field-note" title={`Checked ${new Date(plugin.connection.checkedAt).toLocaleString()}`}>
               {plugin.connection.message}
-            </span>
+            </p>
           )}
         </div>
       )}
-      {serverSettings.length > 0 && (
-        <SaveForm
-          label={`${plugin.name} settings`}
-          dirty={dirty}
-          saving={saving}
-          saveSucceeded={saveSucceeded}
-          saveError={saveError}
-          onSave={onSave}
-        >
-          <div className="flex flex-col gap-3" aria-labelledby={headingId} role="group">
-            {serverSettings.map((setting) => (
-              <PluginSettingField
-                key={setting.key}
-                pluginId={plugin.id}
-                setting={setting}
-                requiredTag={pluginSettingRequiredTag(plugin, setting)}
-                edit={settingsDraft[setting.key]}
-                onChange={(value) => onSettingChange(setting.key, value)}
-              />
-            ))}
-          </div>
-        </SaveForm>
+      {checkError && (
+        <p className="so-error" role="alert">
+          Couldn&apos;t check: {checkError.message}
+        </p>
       )}
-    </section>
+      {!hasSave && check && <div className="settings-panel-actions">{check}</div>}
+      {serverSettings.map((setting) => (
+        <PluginSettingField
+          key={setting.key}
+          look="board"
+          pluginId={plugin.id}
+          setting={setting}
+          requiredTag={pluginSettingRequiredTag(plugin, setting)}
+          edit={settingsDraft[setting.key]}
+          onChange={(value) => onSettingChange(setting.key, value)}
+        />
+      ))}
+    </PanelBody>
+  );
+  if (!hasSave) return body;
+  return (
+    <form
+      aria-label={`${plugin.name} settings`}
+      className="settings-panel-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty && !saving) onSave();
+      }}
+    >
+      {body}
+      <PanelFoot
+        status={panelStatus({ saveError, saved: saved && !dirty, test: null, hint: PANEL_HINT })}
+        dirty={dirty}
+        saving={saving}
+        onDiscard={onDiscard}
+        actions={check}
+      />
+    </form>
   );
 }
 
 /** Check (eodgooch/OpenTerminal#180, eodgooch/OpenTerminal#204): asks the hosted API for a paid Plugin's status, and runs its connection check. */
-export function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
+function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="term-btn" disabled={checking} onClick={onClick}>
+    <button type="button" className="so-btn" disabled={checking} onClick={onClick}>
       {checking ? "Checking…" : "Check"}
     </button>
   );
@@ -192,7 +239,7 @@ type FieldProps = {
   requiredTag: PluginSettingRequiredTag | null;
   edit: PluginSettingEdit;
   onChange: (value: PluginSettingEdit) => void;
-  /** The board world's look, in a Broker's Settings panel (#85); the terminal look when omitted. */
+  /** The board world's look, in a Settings panel (#85); the terminal look when omitted. */
   look?: FieldLook;
 };
 

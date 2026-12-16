@@ -4,26 +4,29 @@ import type { ReactNode } from "react";
 import ApiTokenSettings from "./ApiTokenSettings";
 import BrokerPluginPanel from "./BrokerPluginPanel";
 import DraftPanel from "./DraftPanel";
+import { MarketDataOrderPanel } from "./MarketDataSourceOrder";
 import Body from "./PanelBody";
 import PasskeySettings from "./PasskeySettings";
+import PluginPanel from "./PluginPanel";
 import { PasswordSettings, SessionSettings } from "./SignInSettings";
-import UsersSettings from "./UsersSettings";
-import PluginsPage from "../plugins/PluginsPage";
-import { LICENSE_KEY_ITEM, MARKET_DATA_ITEM } from "../../lib/pluginsPage";
+import UsersPanel, { SignUpPanel } from "./UsersSettings";
 import type { SettingsItemId } from "../../lib/settingsBoard";
 import { savesDraft } from "../../lib/settingsItemPanel";
 
 /**
- * What draws an item's panel (#85): `draft`, its Settings with one Save (DraftPanel); `broker`, a
- * Broker Plugin's own (BrokerPluginPanel); `instant`, an item that acts straight away with its own
- * buttons and no Save (passkeys, password, sessions, API Tokens); and, until #86 moves them into
- * the panel model, `plugins` (the Plugins page at that item) and `users` (Sign-up and Users).
+ * What draws an item's panel (#85, #86): `draft`, its Settings with one Save (DraftPanel; the
+ * License Key's too); `broker`, a Broker Plugin's own (BrokerPluginPanel); `plugin`, a Plugin's,
+ * an Admin's (PluginPanel); `market-data`, the order of Market Data Sources, with its own Save;
+ * and the items that act straight away with their own buttons and no Save: `instant` (passkeys,
+ * password, sessions, API Tokens) and the Admin's `sign-up` and `users`.
  */
 export type SettingsPanelKind =
   | { kind: "draft" }
   | { kind: "broker"; pluginId: string }
-  | { kind: "instant"; item: "passkeys" | "password" | "sessions" | "api-tokens" }
-  | { kind: "plugins"; pluginsItem: string }
+  | { kind: "plugin"; pluginId: string }
+  | { kind: "market-data" }
+  | { kind: "instant"; item: (typeof INSTANT_ITEMS)[number] }
+  | { kind: "sign-up" }
   | { kind: "users" };
 
 const INSTANT_ITEMS = ["passkeys", "password", "sessions", "api-tokens"] as const;
@@ -31,13 +34,12 @@ const INSTANT_ITEMS = ["passkeys", "password", "sessions", "api-tokens"] as cons
 /** Which panel an item has; undefined for an id that is no item. */
 export function settingsPanelOf(id: SettingsItemId): SettingsPanelKind | undefined {
   if (id.startsWith("brokers/")) return { kind: "broker", pluginId: id.slice("brokers/".length) };
-  if (id.startsWith("plugins/")) return { kind: "plugins", pluginsItem: id.slice("plugins/".length) };
+  if (id.startsWith("plugins/")) return { kind: "plugin", pluginId: id.slice("plugins/".length) };
   if (savesDraft(id)) return { kind: "draft" };
+  if (id === "market-data-order") return { kind: "market-data" };
+  if (id === "sign-up" || id === "users") return { kind: id };
   const instant = INSTANT_ITEMS.find((i) => i === id);
   if (instant) return { kind: "instant", item: instant };
-  if (id === "market-data-order") return { kind: "plugins", pluginsItem: MARKET_DATA_ITEM };
-  if (id === "license-key") return { kind: "plugins", pluginsItem: LICENSE_KEY_ITEM };
-  if (id === "sign-up" || id === "users") return { kind: "users" };
   return undefined;
 }
 
@@ -50,8 +52,7 @@ const INSTANT: Record<(typeof INSTANT_ITEMS)[number], () => ReactNode> = {
 
 /**
  * An item's panel inside SettingsShell's steel frame, under its title: its body, and for an item
- * with Settings to save, a foot with its one amber Save (#85). The Plugins page's items open it
- * at that item, without its own list (the board is the list now).
+ * with Settings to save, a foot with its one amber Save (#85).
  */
 export default function SettingsPanel({ id }: { id: SettingsItemId }) {
   const panel = settingsPanelOf(id);
@@ -60,20 +61,16 @@ export default function SettingsPanel({ id }: { id: SettingsItemId }) {
       return <DraftPanel id={id} />;
     case "broker":
       return <BrokerPluginPanel pluginId={panel.pluginId} />;
+    case "plugin":
+      return <PluginPanel pluginId={panel.pluginId} />;
+    case "market-data":
+      return <MarketDataOrderPanel />;
     case "instant":
       return <Body>{INSTANT[panel.item]()}</Body>;
-    case "plugins":
-      return (
-        <Body>
-          <PluginsPage itemId={panel.pluginsItem} />
-        </Body>
-      );
+    case "sign-up":
+      return <SignUpPanel />;
     case "users":
-      return (
-        <Body>
-          <UsersSettings />
-        </Body>
-      );
+      return <UsersPanel />;
     default:
       return (
         <Body>

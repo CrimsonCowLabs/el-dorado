@@ -3,7 +3,7 @@ import { settingsPanelOf } from "./SettingsPanel";
 import { PERSONAL_ITEMS, SERVER_ITEMS } from "../../lib/settingsBoard";
 
 // Which panel each item has (#85): its own Settings with one Save, a Broker's own, an instant
-// item with no Save, or, until #86, the Plugins page or Users at that item.
+// item with no Save, a Plugin's, the Market data order's, Sign-up's or Users' (#86).
 
 describe("settingsPanelOf", () => {
   it("gives every fixed item a panel", () => {
@@ -11,7 +11,7 @@ describe("settingsPanelOf", () => {
   });
 
   it("gives each item with Settings saved by PUT /api/settings a panel of its own with a Save", () => {
-    for (const id of ["llm-provider", "llm-advanced", "trading-switch", "finnhub", "shared-ai", "bargo"]) {
+    for (const id of ["llm-provider", "llm-advanced", "trading-switch", "finnhub", "license-key", "shared-ai", "bargo"]) {
       expect(settingsPanelOf(id), id).toEqual({ kind: "draft" });
     }
   });
@@ -26,11 +26,10 @@ describe("settingsPanelOf", () => {
     }
   });
 
-  it("opens the Plugins page's items at that item, and Users for Sign-up and Users, until #86", () => {
-    expect(settingsPanelOf("plugins/tastytrade")).toEqual({ kind: "plugins", pluginsItem: "tastytrade" });
-    expect(settingsPanelOf("market-data-order")).toEqual({ kind: "plugins", pluginsItem: "market-data" });
-    expect(settingsPanelOf("license-key")).toEqual({ kind: "plugins", pluginsItem: "license-key" });
-    expect(settingsPanelOf("sign-up")).toEqual({ kind: "users" });
+  it("gives each Plugin, the Market data order, Sign-up and Users a panel of its own (#86)", () => {
+    expect(settingsPanelOf("plugins/tastytrade")).toEqual({ kind: "plugin", pluginId: "tastytrade" });
+    expect(settingsPanelOf("market-data-order")).toEqual({ kind: "market-data" });
+    expect(settingsPanelOf("sign-up")).toEqual({ kind: "sign-up" });
     expect(settingsPanelOf("users")).toEqual({ kind: "users" });
   });
 

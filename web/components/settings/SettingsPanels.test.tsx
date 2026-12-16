@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { usePathname } from "next/navigation";
 import SettingsShell from "./SettingsShell";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
@@ -261,5 +261,212 @@ describe("the Personal panels of a User who isn't an Admin (#64)", () => {
     });
     renderAt("/settings/llm-provider", { role: "user" });
     expect(await screen.findByText(/uses the server's LLM Provider, which an Admin shares/)).toBeTruthy();
+  });
+});
+
+// The Server items with panels of their own (#86): each Plugin, the License Key and the Market
+// data order, moved from the Plugins page (eodgooch/OpenTerminal#252) into the board's panels,
+// against a stubbed API. Enabling, the setup steps, Check and the status refresh behave as they
+// did there.
+describe("the Server items' panels (#86)", () => {
+  const AT = "2026-12-05T18:30:00.000Z";
+  const topic: PluginView["settings"][number] = {
+    key: "topic",
+    label: "Proverb topic",
+    description: "What the proverbs are about.",
+    type: "text",
+    value: "any",
+    source: "default",
+    editable: true,
+    required: false,
+    missing: false,
+  };
+  const news = (over: Partial<PluginView> = {}): PluginView => ({
+    id: "news",
+    name: "Newsfeed",
+    description: "Headlines in a widget.",
+    enabled: false,
+    source: "default",
+    editable: true,
+    settings: [],
+    needsSetup: false,
+    ...over,
+  });
+  const licenseKey: SettingView = {
+    name: "ELDORADO_LICENSE_KEY",
+    tier: "plugins",
+    source: "stored",
+    editable: true,
+    secret: true,
+    set: true,
+    last4: "K9pQ",
+  };
+  const quotes = {
+    kind: "quotes" as const,
+    order: "default" as const,
+    sources: [
+      { id: "a", name: "Alpha", enabled: true },
+      { id: "b", name: "Beta", enabled: true },
+    ],
+  };
+
+  let plugins: PluginView[];
+  beforeEach(() => {
+    plugins = [news()];
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    vi.mocked(apiGet).mockImplementation((path: string) => {
+      if (path === "/api/settings") return Promise.resolve({ settings: [...settings, licenseKey] });
+      if (path === "/api/settings/plugins") return Promise.resolve({ plugins });
+      if (path === "/api/settings/plugins/market-data-sources") return Promise.resolve({ kinds: [quotes] });
+      return new Promise(() => {});
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  const rowOf = (name: string) => link(name).closest("tr")!;
+  const title = () => screen.getByRole("heading", { level: 2 });
+
+  describe("a Plugin", () => {
+    it("opens at /settings/plugins/<id> under its name, with its description, Docs link and setup steps", async () => {
+      plugins = [
+        news({
+          homepage: "https://example.com/docs",
+          setupSteps: [{ text: "Make an account.", url: "https://example.com/sign-up", kind: "info", done: false }],
+        }),
+      ];
+      renderAt("/settings/plugins/news");
+      expect(await screen.findByText("Headlines in a widget.")).toBeTruthy();
+      expect(title().textContent).toBe("Newsfeed");
+      expect(rowOf("Newsfeed").hasAttribute("data-current")).toBe(true);
+      expect(screen.getByRole("link", { name: "Docs ↗" }).getAttribute("href")).toBe("https://example.com/docs");
+      expect(screen.getByText(/1\. Make an account\./)).toBeTruthy();
+    });
+
+    it("switches it on at once, with no Save, and its row's lamp follows", async () => {
+      vi.mocked(apiPut).mockImplementation(async () => {
+        plugins = [news({ enabled: true })];
+        return { plugins };
+      });
+      renderAt("/settings/plugins/news");
+      const on = (await screen.findByLabelText("On")) as HTMLInputElement;
+      expect(on.checked).toBe(false);
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("unlit");
+      fireEvent.click(on);
+      await waitFor(() => expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("lit"));
+      expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins", { news: { enabled: true } });
+      expect((screen.getByLabelText("On") as HTMLInputElement).checked).toBe(true);
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
+
+    it("shows a refused switch in place", async () => {
+      vi.mocked(apiPut).mockRejectedValue(new Error("Plugins can't be switched here"));
+      renderAt("/settings/plugins/news");
+      fireEvent.click(await screen.findByLabelText("On"));
+      expect((await screen.findByRole("alert")).textContent).toContain("Plugins can't be switched here");
+    });
+
+    it("checks its connection again with Check, a steel button, and shows the answer and the lamp", async () => {
+      plugins = [news({ enabled: true, connection: { state: "failed", message: "Refused.", checkedAt: AT } })];
+      vi.mocked(apiPost).mockImplementation(async () => ({
+        plugins: [news({ enabled: true, connection: { state: "ok", message: "Connected, 2 feeds.", checkedAt: AT } })],
+      }));
+      renderAt("/settings/plugins/news");
+      const check = await screen.findByRole("button", { name: "Check" });
+      expect(check.className).toBe("so-btn");
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("failing");
+      fireEvent.click(check);
+      expect(await screen.findByText("Connected, 2 feeds.")).toBeTruthy();
+      expect(apiPost).toHaveBeenCalledWith("/api/settings/plugins/news/check", {});
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("lit");
+    });
+
+    it("refreshes its status every few seconds while it is settling", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      plugins = [news({ enabled: true, status: "not-checked" })];
+      renderAt("/settings/plugins/news");
+      expect(await screen.findByText("not checked yet")).toBeTruthy();
+      plugins = [news({ enabled: true, status: "active" })];
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await screen.findByText("active")).toBeTruthy();
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("lit");
+    });
+
+    it("saves its server Settings, and only this Plugin's, with the panel's one Save", async () => {
+      plugins = [news({ enabled: true, settings: [topic] }), news({ id: "other", name: "Other", settings: [{ ...topic }] })];
+      vi.mocked(apiPut).mockImplementation(async () => {
+        plugins = [news({ enabled: true, settings: [{ ...topic, value: "risk", source: "stored" }] }), plugins[1]];
+        return { plugins };
+      });
+      renderAt("/settings/plugins/news");
+      const field = (await screen.findByLabelText("Proverb topic")) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "risk" } });
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(true);
+      click(button("Save"));
+      await screen.findByText("✓ Saved");
+      expect(apiPut).toHaveBeenCalledTimes(1);
+      expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins", { news: { topic: "risk" } });
+      expect(field.value).toBe("risk");
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(false);
+    });
+
+    it("says so for a Plugin that isn't installed", async () => {
+      renderAt("/settings/plugins/nope");
+      expect((await screen.findByRole("alert")).textContent).toMatch(/Nothing called .nope. is installed/);
+    });
+  });
+
+  it("lists 12 Plugins as rows, and the filter finds one by name", async () => {
+    const names = ["Alpaca", "Benzinga", "Coinbase", "Databento", "Finviz", "Intrinio", "Polygon", "Quiver", "Tiingo", "Unusual Whales", "Zacks", "Nasdaq"];
+    plugins = names.map((name, i) => news({ id: `p${i}`, name }));
+    renderAt("/settings/license-key");
+    await screen.findByRole("link", { name: "Tiingo" });
+    for (const name of names) expect(link(name).getAttribute("href")).toMatch(/^\/settings\/plugins\/p\d+$/);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter settings" }), { target: { value: "tiin" } });
+    const server = screen.getByRole("rowgroup", { name: "Server" });
+    expect(within(server).getAllByRole("link").map((a) => a.textContent)).toEqual(["Tiingo"]);
+  });
+
+  describe("the License Key", () => {
+    it("clears the key with its one Save, then asks the Plugins for their status again", async () => {
+      vi.mocked(apiPut).mockResolvedValue({ settings: [...settings, { ...licenseKey, source: "default", set: false, last4: null }] });
+      renderAt("/settings/license-key");
+      await screen.findByText("saved · ••••K9pQ");
+      const pluginLoads = () => vi.mocked(apiGet).mock.calls.filter(([path]) => path === "/api/settings/plugins").length;
+      const before = pluginLoads();
+      click(button("Clear"));
+      expect(screen.getByText("will be cleared when you save")).toBeTruthy();
+      click(button("Save"));
+      await screen.findByText("✓ Saved");
+      expect(apiPut).toHaveBeenCalledWith("/api/settings", { ELDORADO_LICENSE_KEY: null });
+      await waitFor(() => expect(pluginLoads()).toBeGreaterThan(before));
+    });
+  });
+
+  describe("the Market data order", () => {
+    it("moves a source with steel buttons and saves the order with its one Save", async () => {
+      vi.mocked(apiPut).mockResolvedValue({ kinds: [{ ...quotes, order: "stored", sources: [...quotes.sources].reverse() }] });
+      renderAt("/settings/market-data-order");
+      click(await screen.findByRole("button", { name: "Move Alpha down for Quotes" }));
+      expect(link("Market data order").closest("tr")?.hasAttribute("data-unsaved")).toBe(true);
+      click(button("Save"));
+      await screen.findByText("✓ Saved");
+      expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins/market-data-sources", { quotes: ["b", "a"] });
+      expect(document.querySelectorAll(".so-btn-primary")).toHaveLength(1);
+    });
+
+    it("says so when no Plugin serves market data", async () => {
+      vi.mocked(apiGet).mockImplementation((path: string) =>
+        path === "/api/settings/plugins/market-data-sources" ? Promise.resolve({ kinds: [] }) : new Promise(() => {})
+      );
+      renderAt("/settings/market-data-order");
+      expect(await screen.findByText(/No plugin serves market data/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
   });
 });

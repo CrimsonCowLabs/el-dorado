@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import UsersSettings from "./UsersSettings";
+import UsersPanel, { SignUpPanel } from "./UsersSettings";
 import type { Invite, UserAccount } from "../../lib/users";
 
 // Settings › Users (ADR-0021, #67): an Admin sees every User and adds, promotes, disables, resets
@@ -77,7 +77,8 @@ beforeEach(() => {
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <UsersSettings />
+      <UsersPanel />
+      <SignUpPanel />
     </QueryClientProvider>
   );
 });
@@ -89,11 +90,29 @@ afterEach(() => {
 
 const row = async (name: string) => within(await screen.findByRole("listitem", { name }));
 
-describe("UsersSettings", () => {
+describe("the Users and Sign-up panels", () => {
+  // #86: the board look, and DESIGN.md's One Amber Face rule.
+  it("draws User actions as steel buttons, with Add User the Users panel's one amber button", async () => {
+    const beaRow = await row("Bea");
+    for (const name of ["Make Admin", "Disable", "Reset password", "Delete"]) {
+      expect(beaRow.getByRole("button", { name }).className).toBe("so-btn settings-btn-small");
+    }
+    expect(screen.getByRole("button", { name: "Add User" }).className).toContain("so-btn-primary");
+    expect(document.querySelectorAll(".so-btn-primary")).toHaveLength(1);
+    expect(document.querySelector(".term-btn")).toBeNull();
+  });
+
+  // ADR-0021: an Admin manages accounts, never reads another User's data.
+  it("shows each User's name, role and status, and nothing of their data", async () => {
+    await row("Bea");
+    expect(screen.getByRole("listitem", { name: "Bea" }).textContent).not.toMatch(/Portfolio|Transaction|Memory|Audit/);
+    expect(calls.every((c) => c.url.startsWith("/api/users") || c.url === "/auth/session")).toBe(true);
+  });
+
   it("lists every User with their role and status, marks the signed-in one, and says Sign-up is Closed", async () => {
     const annRow = await row("Ann");
     expect(annRow.getByText("(you)")).toBeTruthy();
-    expect(annRow.getByText(/Admin/, { selector: ".dim" })).toBeTruthy();
+    expect(annRow.getByText(/Admin/, { selector: ".settings-field-note" })).toBeTruthy();
     // An Admin can't disable or delete themselves.
     expect(annRow.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(annRow.queryByRole("button", { name: "Delete" })).toBeNull();
@@ -193,13 +212,13 @@ describe("UsersSettings", () => {
 
     fireEvent.change(max, { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Sign-up stops once there are 25 Users.")).toBeTruthy();
+    expect(await screen.findByText("✓ Sign-up stops once there are 25 Users.")).toBeTruthy();
     expect(calls.filter((c) => c.url === "/api/settings").at(-1)?.body).toEqual({ MAX_USERS: "25" });
     await waitFor(() => expect((screen.getByLabelText("Maximum number of Users") as HTMLInputElement).value).toBe("25"));
 
     fireEvent.change(screen.getByLabelText("Maximum number of Users"), { target: { value: " " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("There is no maximum number of Users.")).toBeTruthy();
+    expect(await screen.findByText("✓ There is no maximum number of Users.")).toBeTruthy();
     expect(calls.filter((c) => c.url === "/api/settings").at(-1)?.body).toEqual({ MAX_USERS: null });
   });
 });

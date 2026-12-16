@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { ResultLine, type ActionResult } from "./PanelFoot";
 import {
   apiTokensQueryKey,
   createApiToken,
@@ -15,7 +16,7 @@ import {
   type ApiTokenScope,
 } from "../../lib/apiTokens";
 
-type Result = { ok: boolean; message: string } | null;
+type Result = ActionResult;
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -25,10 +26,11 @@ function when(iso: string): string {
 }
 
 /**
- * Settings › Profile's API Tokens (ADR-0021, #68): the signed-in User's own credentials for
+ * The API Tokens panel's body (ADR-0021, #68; in the board look since #86): the signed-in User's own credentials for
  * calling the API from a script. Each is named, read-only or full, and expires after 30, 90 or
  * 365 days or never. A new token's value is shown once, here, to copy; after that only its name,
- * dates and when it was last used. Revoking one asks first, and it stops working at once.
+ * dates and when it was last used. Revoking one asks first, and it stops working at once. Each
+ * acts straight away, with no Save; Make API Token is the panel's one amber button.
  */
 export default function ApiTokenSettings() {
   const queryClient = useQueryClient();
@@ -56,76 +58,74 @@ export default function ApiTokenSettings() {
   }
 
   return (
-    <section className="mt-4" aria-labelledby="settings-api-tokens-title">
-      <div id="settings-api-tokens-title" className="panel-title">
-        API Tokens
-      </div>
-      <div className="pt-3 flex flex-col gap-2">
-        <span className="dim">
-          For your own scripts: send one to the API server as <code>Authorization: Bearer &lt;token&gt;</code>, and it acts as
-          you. A token can&apos;t change your password, passkeys or tokens.
-        </span>
-        {isLoading && <span className="dim">Loading…</span>}
-        {error && (
-          <span className="down" role="alert">
-            {messageOf(error)}
-          </span>
-        )}
-        {tokens?.length === 0 && <span className="dim">No API Tokens yet.</span>}
-        {tokens && tokens.length > 0 && (
-          <ul className="flex flex-col gap-2">
-            {tokens.map((t) => (
-              <li key={t.id} className="flex flex-col gap-1 border border-[var(--border)] p-2" aria-label={t.name}>
-                <span className="flex items-center justify-between gap-2">
-                  <span>
-                    {t.name} <span className="dim">· {scopeText(t.scope)}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className="term-btn shrink-0"
-                    disabled={busy}
-                    onClick={() => setConfirmingRevoke(confirmingRevoke === t.id ? null : t.id)}
-                  >
-                    Revoke
-                  </button>
+    <>
+      <p className="so-intro">
+        For your own scripts: send one to the API server as <code>Authorization: Bearer &lt;token&gt;</code>, and it acts as
+        you. A token can&apos;t change your password, passkeys or tokens.
+      </p>
+      {isLoading && <p className="so-note">Loading…</p>}
+      {error && (
+        <p className="so-error" role="alert">
+          {messageOf(error)}
+        </p>
+      )}
+      {tokens?.length === 0 && <p className="so-note">No API Tokens yet.</p>}
+      {tokens && tokens.length > 0 && (
+        <ul className="settings-item-list" aria-label="API Tokens">
+          {tokens.map((t) => (
+            <li key={t.id} aria-label={t.name}>
+              <span className="settings-item-row">
+                <span>
+                  <span className="settings-item-name">{t.name}</span>{" "}
+                  <span className="settings-field-note">· {scopeText(t.scope)}</span>
                 </span>
-                <span className="dim">
-                  Made {when(t.createdAt)} ·{" "}
-                  {t.expiresAt === null ? "Never expires" : isExpired(t) ? <span className="down">Expired {when(t.expiresAt)}</span> : `Expires ${when(t.expiresAt)}`}{" "}
-                  · {t.lastUsedAt ? `Last used ${when(t.lastUsedAt)}` : "Never used"}
-                </span>
-                {confirmingRevoke === t.id && (
-                  <span className="flex items-center justify-between gap-2" role="alertdialog" aria-label="Revoke API Token">
-                    <span className="down">Revoke &ldquo;{t.name}&rdquo;? Scripts using it stop working at once.</span>
-                    <span className="flex gap-2 shrink-0">
-                      <button type="button" className="term-btn" disabled={busy} onClick={() => void revoke(t)}>
-                        Yes, revoke
-                      </button>
-                      <button type="button" className="term-btn" disabled={busy} onClick={() => setConfirmingRevoke(null)}>
-                        Cancel
-                      </button>
-                    </span>
+                <button
+                  type="button"
+                  className="so-btn settings-btn-small"
+                  disabled={busy}
+                  onClick={() => setConfirmingRevoke(confirmingRevoke === t.id ? null : t.id)}
+                >
+                  Revoke
+                </button>
+              </span>
+              <span className="settings-field-note">
+                Made {when(t.createdAt)} ·{" "}
+                {t.expiresAt === null ? (
+                  "Never expires"
+                ) : isExpired(t) ? (
+                  <span data-expired>Expired {when(t.expiresAt)}</span>
+                ) : (
+                  `Expires ${when(t.expiresAt)}`
+                )}{" "}
+                · {t.lastUsedAt ? `Last used ${when(t.lastUsedAt)}` : "Never used"}
+              </span>
+              {confirmingRevoke === t.id && (
+                <span className="settings-item-row settings-confirm" role="alertdialog" aria-label="Revoke API Token">
+                  <span>Revoke &ldquo;{t.name}&rdquo;? Scripts using it stop working at once.</span>
+                  <span className="settings-row-actions">
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={() => void revoke(t)}>
+                      Yes, revoke
+                    </button>
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={() => setConfirmingRevoke(null)}>
+                      Cancel
+                    </button>
                   </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {made && <NewTokenValue made={made} onDone={() => setMade(null)} />}
-        <NewApiToken
-          onMade={async (name, value) => {
-            setResult(null);
-            setMade({ name, value });
-            await reload();
-          }}
-        />
-        {result && (
-          <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-            {result.message}
-          </span>
-        )}
-      </div>
-    </section>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {made && <NewTokenValue made={made} onDone={() => setMade(null)} />}
+      <ResultLine result={result} />
+      <NewApiToken
+        onMade={async (name, value) => {
+          setResult(null);
+          setMade({ name, value });
+          await reload();
+        }}
+      />
+    </>
   );
 }
 
@@ -133,18 +133,18 @@ export default function ApiTokenSettings() {
 function NewTokenValue({ made, onDone }: { made: { name: string; value: string }; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex flex-col gap-1 border border-[var(--border)] p-2" role="status">
-      <span className="up">Made &ldquo;{made.name}&rdquo;. Copy it now: it won&apos;t be shown again.</span>
-      <span className="flex items-center gap-2">
-        <input aria-label="New API Token" className="flex-1" readOnly value={made.value} onFocus={(e) => e.target.select()} />
+    <div className="settings-field settings-made" role="status">
+      <span>Made &ldquo;{made.name}&rdquo;. Copy it now: it won&apos;t be shown again.</span>
+      <span className="settings-field-secret">
+        <input aria-label="New API Token" readOnly value={made.value} onFocus={(e) => e.target.select()} />
         <button
           type="button"
-          className="term-btn"
+          className="so-btn"
           onClick={() => void navigator.clipboard?.writeText(made.value).then(() => setCopied(true), () => setCopied(false))}
         >
           {copied ? "Copied" : "Copy"}
         </button>
-        <button type="button" className="term-btn" onClick={onDone}>
+        <button type="button" className="so-btn" onClick={onDone}>
           Done
         </button>
       </span>
@@ -178,21 +178,27 @@ function NewApiToken({ onMade }: { onMade: (name: string, value: string) => Prom
   }
 
   return (
-    <form className="flex flex-col gap-2" onSubmit={(e) => void submit(e)} aria-label="Make an API Token">
-      <label className="flex flex-col gap-1">
+    <form className="settings-add-form" onSubmit={(e) => void submit(e)} aria-label="Make an API Token">
+      <h3 className="settings-subhead">Make an API Token</h3>
+      <label className="so-field">
         Token name
         <input name="api-token-name" autoComplete="off" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
       </label>
-      <label className="flex flex-col gap-1">
-        Access
-        <select value={scope} onChange={(e) => setScope(e.target.value as ApiTokenScope)}>
+      <div className="settings-field">
+        <label htmlFor="api-token-scope" className="so-field">
+          Access
+        </label>
+        <select id="api-token-scope" value={scope} onChange={(e) => setScope(e.target.value as ApiTokenScope)}>
           <option value="read">Read-only: can only read your data</option>
           <option value="full">Full: can do what you can, except manage your sign-in</option>
         </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        Expires after
+      </div>
+      <div className="settings-field">
+        <label htmlFor="api-token-expiry" className="so-field">
+          Expires after
+        </label>
         <select
+          id="api-token-expiry"
           value={expiresInDays === null ? "never" : String(expiresInDays)}
           onChange={(e) => setExpiresInDays(e.target.value === "never" ? null : Number(e.target.value))}
         >
@@ -202,13 +208,13 @@ function NewApiToken({ onMade }: { onMade: (name: string, value: string) => Prom
             </option>
           ))}
         </select>
-      </label>
+      </div>
       {problem && (
-        <span className="down" role="alert">
+        <p className="so-error" role="alert">
           {problem}
-        </span>
+        </p>
       )}
-      <button type="submit" className="term-btn amber self-end" disabled={busy}>
+      <button type="submit" className="so-btn so-btn-primary settings-align-start" disabled={busy}>
         {busy ? "Waiting…" : "Make API Token"}
       </button>
     </form>

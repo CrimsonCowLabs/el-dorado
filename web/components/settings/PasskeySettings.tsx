@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
+import { ResultLine, type ActionResult } from "./PanelFoot";
 import {
   fetchPasskeyStatus,
   fetchRegisteredPasskeys,
@@ -15,13 +16,13 @@ import {
   type PasskeySummary,
 } from "../../lib/passkeys";
 
-type Result = { ok: boolean; message: string } | null;
+type Result = ActionResult;
 
 /**
- * Settings' Passkeys section: register a passkey on this device, one per device (#18), and see,
+ * The Passkeys panel's body (in the board look since #86): register a passkey on this device, one per device (#18), and see,
  * rename and remove the registered ones (#19). Removing asks first. Even the last passkey can be
- * removed: the password always stays, so the owner keeps a way in. Not part of the Settings
- * draft; each change is made straight away.
+ * removed: the password always stays, so the owner keeps a way in. Each change is made straight
+ * away, with no Save; Add a passkey is the panel's one amber button.
  */
 export default function PasskeySettings() {
   const [choice, setChoice] = useState<PasskeyChoice | undefined>(undefined);
@@ -124,92 +125,84 @@ export function PasskeySettingsView({
   onCancel?: () => void;
 }) {
   return (
-    <section className="mt-4" aria-labelledby="settings-passkeys-title">
-      <div id="settings-passkeys-title" className="panel-title">
-        Passkeys
-      </div>
-      <div className="pt-3 flex flex-col gap-2">
-        {passkeys === null && <span className="down">Couldn&apos;t load your passkeys.</span>}
-        {passkeys?.length === 0 && <span className="dim">No passkeys yet. You sign in with your password.</span>}
-        {passkeys && passkeys.length > 0 && (
-          <ul className="flex flex-col gap-2">
-            {passkeys.map((p) => (
-              <li key={p.id} className="flex flex-col gap-1 border border-[var(--border)] p-2">
-                {renaming?.id === p.id ? (
-                  <span className="flex items-center gap-2">
-                    <input
-                      aria-label="Passkey name"
-                      className="flex-1"
-                      maxLength={64}
-                      autoFocus
-                      value={renaming.name}
-                      onChange={(e) => onRenameChange?.(e.target.value)}
-                      onKeyDown={(e) => {
-                        // Inside the Settings form: Enter saves this name, not the Settings.
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          if (!busy) onSaveName?.();
-                        }
-                      }}
-                    />
-                    <button type="button" className="term-btn" disabled={busy} onClick={onSaveName}>
-                      Save name
+    <>
+      {passkeys === null && (
+        <p className="so-error" role="alert">
+          Couldn&apos;t load your passkeys.
+        </p>
+      )}
+      {passkeys?.length === 0 && <p className="so-note">No passkeys yet. You sign in with your password.</p>}
+      {passkeys && passkeys.length > 0 && (
+        <ul className="settings-item-list" aria-label="Passkeys">
+          {passkeys.map((p) => (
+            <li key={p.id}>
+              {renaming?.id === p.id ? (
+                <span className="settings-field-secret">
+                  <input
+                    aria-label="Passkey name"
+                    maxLength={64}
+                    autoFocus
+                    value={renaming.name}
+                    onChange={(e) => onRenameChange?.(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter saves this name, and submits nothing else.
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (!busy) onSaveName?.();
+                      }
+                    }}
+                  />
+                  <button type="button" className="so-btn" disabled={busy} onClick={onSaveName}>
+                    Save name
+                  </button>
+                  <button type="button" className="so-btn" disabled={busy} onClick={onCancel}>
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <span className="settings-item-row">
+                  <span className="settings-item-name">{p.name}</span>
+                  <span className="settings-row-actions">
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={() => onStartRename?.(p)}>
+                      Rename
                     </button>
-                    <button type="button" className="term-btn" disabled={busy} onClick={onCancel}>
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={() => onStartRemove?.(p.id)}>
+                      Remove
+                    </button>
+                  </span>
+                </span>
+              )}
+              <span className="settings-field-note">
+                Added {when(p.addedAt)} · {p.lastUsedAt ? `Last used ${when(p.lastUsedAt)}` : "Never used"}
+              </span>
+              {confirmingRemove === p.id && (
+                <span className="settings-item-row settings-confirm" role="alertdialog" aria-label="Remove passkey">
+                  <span>Remove &ldquo;{p.name}&rdquo;? It can no longer sign in. Your password still works.</span>
+                  <span className="settings-row-actions">
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={() => onRemove?.(p.id)}>
+                      Yes, remove
+                    </button>
+                    <button type="button" className="so-btn settings-btn-small" disabled={busy} onClick={onCancel}>
                       Cancel
                     </button>
                   </span>
-                ) : (
-                  <span className="flex items-center justify-between gap-2">
-                    <span>{p.name}</span>
-                    <span className="flex gap-2 shrink-0">
-                      <button type="button" className="term-btn" disabled={busy} onClick={() => onStartRename?.(p)}>
-                        Rename
-                      </button>
-                      <button type="button" className="term-btn" disabled={busy} onClick={() => onStartRemove?.(p.id)}>
-                        Remove
-                      </button>
-                    </span>
-                  </span>
-                )}
-                <span className="dim">
-                  Added {when(p.addedAt)} · {p.lastUsedAt ? `Last used ${when(p.lastUsedAt)}` : "Never used"}
                 </span>
-                {confirmingRemove === p.id && (
-                  <span className="flex items-center justify-between gap-2" role="alertdialog" aria-label="Remove passkey">
-                    <span className="down">
-                      Remove &ldquo;{p.name}&rdquo;? It can no longer sign in. Your password still works.
-                    </span>
-                    <span className="flex gap-2 shrink-0">
-                      <button type="button" className="term-btn" disabled={busy} onClick={() => onRemove?.(p.id)}>
-                        Yes, remove
-                      </button>
-                      <button type="button" className="term-btn" disabled={busy} onClick={onCancel}>
-                        Cancel
-                      </button>
-                    </span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {choice === undefined && <span className="dim">…</span>}
-        {choice && !choice.usable && <span className="dim">{choice.reason}</span>}
-        {choice?.usable && (
-          <p className="flex items-center justify-between gap-2">
-            <span className="dim">Sign in with this device&apos;s fingerprint, face or PIN. Add one per device.</span>
-            <button type="button" className="term-btn amber shrink-0" disabled={busy} onClick={onRegister}>
-              {busy ? "Waiting…" : "Add a passkey"}
-            </button>
-          </p>
-        )}
-        {result && (
-          <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-            {result.message}
-          </span>
-        )}
-      </div>
-    </section>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {choice === undefined && <p className="settings-field-note">…</p>}
+      {choice && !choice.usable && <p className="so-note">{choice.reason}</p>}
+      {choice?.usable && (
+        <div className="settings-field">
+          <p className="settings-field-note">Sign in with this device&apos;s fingerprint, face or PIN. Add one per device.</p>
+          <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={onRegister}>
+            {busy ? "Waiting…" : "Add a passkey"}
+          </button>
+        </div>
+      )}
+      <ResultLine result={result} />
+    </>
   );
 }

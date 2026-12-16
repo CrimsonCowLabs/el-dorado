@@ -216,7 +216,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
     ["finnhub", keyRow("Finnhub key", find("FINNHUB_API_KEY"), loaded)],
     ["market-data-order", marketDataRow(input.marketData)],
     ...plugins.map((p): [SettingsItemId, RowState] => [`${PLUGIN_PREFIX}${p.id}`, pluginRow(p)]),
-    ["license-key", licenseKeyRow(find(LICENSE_KEY_SETTING), plugins, loaded)],
+    ["license-key", licenseKeyRow(find(LICENSE_KEY_SETTING), loaded)],
     ["sign-up", signUpRow(find("SIGN_UP_MODE"), find("MAX_USERS"), input.users)],
     ["users", countRow("Users", input.users?.users, "User")],
     ["shared-ai", switchRow("Shared AI", find("SHARED_AI"), loaded)],
@@ -358,11 +358,11 @@ function keyRow(label: string, setting: SettingView | undefined, loaded: boolean
   return { label, value: set ? "set" : "not set", on: set, sources: [editableOf(setting)], settingLabels };
 }
 
-function licenseKeyRow(setting: SettingView | undefined, plugins: PluginView[], loaded: boolean): RowState {
-  const row = keyRow("License Key", setting, loaded);
-  // `not-included` is the hosted API's 401 or 403 (hostedApiClient on the server): it refused the key.
-  const refused = plugins.some((p) => p.enabled && p.status === "not-included");
-  return { ...row, failing: row.on && refused };
+/** The account-wide License Key (ADR-0010): set or not. A missing or refused key shows only on
+ * the paid Plugins it unlocks, whose hosted API answers `missing-key` or `not-included` and
+ * whose rows go red (pluginRow); this row never does (ADR-0008, ADR-0015, #86). */
+function licenseKeyRow(setting: SettingView | undefined, loaded: boolean): RowState {
+  return keyRow("License Key", setting, loaded);
 }
 
 /** A list the User or Admin keeps, counted: lit with any, unlit with none, blank until it loads. */

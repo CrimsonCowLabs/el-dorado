@@ -39,6 +39,16 @@ export default function PanelFoot({ status, dirty, saving, onDiscard, actions }:
   );
 }
 
+/** What an instant item's action did, or why it was refused. */
+export type ActionResult = { ok: boolean; message: string } | null;
+
+/** An instant item's action's result (#86) as the status line under Save shows one: what it did
+ * with a ✓, or why it was refused as `so-error`. Nothing before any action. */
+export function ResultLine({ result }: { result: ActionResult }): ReactNode {
+  if (!result) return null;
+  return <StatusLine status={{ kind: result.ok ? "ok" : "error", text: result.message }} />;
+}
+
 function StatusLine({ status }: { status: PanelStatus }): ReactNode {
   switch (status.kind) {
     case "error":

@@ -10,6 +10,7 @@ import {
   BROKERS_FIELDS,
   buildSettingsUpdate,
   chosenProvider,
+  LICENSE_KEY_SETTING,
   settingsFieldsFor,
   type SettingsDraft,
   type SettingsUpdate,
@@ -24,6 +25,7 @@ const ITEM_SETTINGS: Record<string, (settings: SettingView[], draft: SettingsDra
   "llm-advanced": () => AI_ADVANCED_FIELDS,
   "trading-switch": () => BROKERS_FIELDS,
   finnhub: () => ["FINNHUB_API_KEY"],
+  "license-key": () => [LICENSE_KEY_SETTING],
   "shared-ai": () => ["SHARED_AI"],
   bargo: () => ["BARGO_API_KEY"],
 };

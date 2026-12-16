@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type KeyboardEvent } from "react";
+import { ResultLine, type ActionResult } from "./PanelFoot";
 import { fetchPasskeyStatus, passkeyChoice, thisPage } from "../../lib/passkeys";
 import {
   changePassword,
@@ -9,16 +10,16 @@ import {
   type PasswordProof,
 } from "../../lib/signInSettings";
 
-type Result = { ok: boolean; message: string } | null;
+type Result = ActionResult;
 type PasswordFields = { currentPassword: string; newPassword: string; confirm: string };
 
 const EMPTY_FIELDS: PasswordFields = { currentPassword: "", newPassword: "", confirm: "" };
 
 /**
- * Settings' Password section (#19): change the password after entering the current one, or
+ * The Password panel's body (#19; in the board look since #86): change the password after entering the current one, or
  * after a fresh passkey sign-in where a passkey can be used here. The password can be changed
- * but never cleared. Every other session ends; this browser stays signed in. Not part of the
- * Settings draft.
+ * but never cleared. Every other session ends; this browser stays signed in. It acts straight
+ * away, with no Save; Change password is the panel's one amber button.
  */
 export function PasswordSettings() {
   const [fields, setFields] = useState<PasswordFields>(EMPTY_FIELDS);
@@ -93,83 +94,72 @@ export function PasswordSettingsView({
   onSubmit?: () => void;
 }) {
   const withPasskey = proof === "passkey" && canUsePasskey;
-  // Inside the Settings form: Enter changes the password, not the Settings.
+  // Enter changes the password.
   const submitOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (!busy) onSubmit?.();
   };
   return (
-    <section className="mt-4" aria-labelledby="settings-password-title">
-      <div id="settings-password-title" className="panel-title">
-        Password
-      </div>
-      <div className="pt-3 flex flex-col gap-2">
-        {!withPasskey && (
-          <label className="flex flex-col gap-1">
-            Current password
-            <input
-              name="current-password"
-              type="password"
-              autoComplete="current-password"
-              value={fields.currentPassword}
-              onChange={(e) => onChange?.({ currentPassword: e.target.value })}
-              onKeyDown={submitOnEnter}
-            />
-          </label>
-        )}
-        <label className="flex flex-col gap-1">
-          New password
+    <>
+      {!withPasskey && (
+        <label className="so-field">
+          Current password
           <input
-            name="new-password"
+            name="current-password"
             type="password"
-            autoComplete="new-password"
-            value={fields.newPassword}
-            onChange={(e) => onChange?.({ newPassword: e.target.value })}
+            autoComplete="current-password"
+            value={fields.currentPassword}
+            onChange={(e) => onChange?.({ currentPassword: e.target.value })}
             onKeyDown={submitOnEnter}
           />
         </label>
-        <label className="flex flex-col gap-1">
-          Repeat the new password
-          <input
-            name="confirm-new-password"
-            type="password"
-            autoComplete="new-password"
-            value={fields.confirm}
-            onChange={(e) => onChange?.({ confirm: e.target.value })}
-            onKeyDown={submitOnEnter}
-          />
-        </label>
-        <p className="flex items-center justify-between gap-2">
-          {canUsePasskey ? (
-            <button
-              type="button"
-              className="term-btn"
-              disabled={busy}
-              onClick={() => onProofChange?.(withPasskey ? "password" : "passkey")}
-            >
-              {withPasskey ? "Use the current password instead" : "Use a passkey instead"}
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="button" className="term-btn amber shrink-0" disabled={busy} onClick={onSubmit}>
-            {busy ? "Waiting…" : withPasskey ? "Confirm with passkey and change" : "Change password"}
+      )}
+      <label className="so-field">
+        New password
+        <input
+          name="new-password"
+          type="password"
+          autoComplete="new-password"
+          value={fields.newPassword}
+          onChange={(e) => onChange?.({ newPassword: e.target.value })}
+          onKeyDown={submitOnEnter}
+        />
+      </label>
+      <label className="so-field">
+        Repeat the new password
+        <input
+          name="confirm-new-password"
+          type="password"
+          autoComplete="new-password"
+          value={fields.confirm}
+          onChange={(e) => onChange?.({ confirm: e.target.value })}
+          onKeyDown={submitOnEnter}
+        />
+      </label>
+      <p className="settings-field-note">Changing it signs out every other session. This one stays signed in.</p>
+      <div className="settings-panel-actions">
+        <button type="button" className="so-btn so-btn-primary" disabled={busy} onClick={onSubmit}>
+          {busy ? "Waiting…" : withPasskey ? "Confirm with passkey and change" : "Change password"}
+        </button>
+        {canUsePasskey && (
+          <button
+            type="button"
+            className="so-btn"
+            disabled={busy}
+            onClick={() => onProofChange?.(withPasskey ? "password" : "passkey")}
+          >
+            {withPasskey ? "Use the current password instead" : "Use a passkey instead"}
           </button>
-        </p>
-        <span className="dim">Changing it signs out every other session. This one stays signed in.</span>
-        {result && (
-          <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-            {result.message}
-          </span>
         )}
       </div>
-    </section>
+      <ResultLine result={result} />
+    </>
   );
 }
 
-/** Settings' Sessions section (#19): **Sign out other sessions** ends every Web Session but this
- * browser's. */
+/** The Sessions panel's body (#19; in the board look since #86): **Sign out other sessions**, its
+ * one amber button, ends every Web Session but this browser's. */
 export function SessionSettings() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
@@ -194,23 +184,12 @@ export function SessionSettingsView({
   onSignOutOthers?: () => void;
 }) {
   return (
-    <section className="mt-4" aria-labelledby="settings-sessions-title">
-      <div id="settings-sessions-title" className="panel-title">
-        Sessions
-      </div>
-      <div className="pt-3 flex flex-col gap-2">
-        <p className="flex items-center justify-between gap-2">
-          <span className="dim">Sign out every other browser and device. This one stays signed in.</span>
-          <button type="button" className="term-btn amber shrink-0" disabled={busy} onClick={onSignOutOthers}>
-            {busy ? "Waiting…" : "Sign out other sessions"}
-          </button>
-        </p>
-        {result && (
-          <span className={result.ok ? "up" : "down"} role={result.ok ? "status" : "alert"}>
-            {result.message}
-          </span>
-        )}
-      </div>
-    </section>
+    <>
+      <p className="settings-field-note">Sign out every other browser and device. This one stays signed in.</p>
+      <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={onSignOutOthers}>
+        {busy ? "Waiting…" : "Sign out other sessions"}
+      </button>
+      <ResultLine result={result} />
+    </>
   );
 }

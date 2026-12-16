@@ -1,12 +1,25 @@
 "use client";
 
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import PanelBody from "./PanelBody";
+import PanelFoot from "./PanelFoot";
+import { useUnsavedEdits } from "./unsavedEdits";
+import { apiGet, apiPut } from "../../lib/api";
 import {
+  buildMarketDataOrderUpdate,
   describeMarketDataKind,
   describeMarketDataOrder,
+  MARKET_DATA_SOURCES_PATH,
+  MARKET_DATA_SOURCES_QUERY_KEY,
+  moveMarketDataSource,
+  resetMarketDataOrder,
   sourcesInForm,
   type MarketDataKindView,
   type MarketDataOrderDraft,
+  type MarketDataSourcesResponse,
 } from "../../lib/marketDataSourceOrder";
+import { panelStatus } from "../../lib/settingsItemPanel";
 
 type Props = {
   kinds: MarketDataKindView[];
@@ -16,77 +29,150 @@ type Props = {
   onReset: (kind: MarketDataKindView) => void;
 };
 
+/** The status line's hint under the Market data order's Save. */
+export const MARKET_DATA_ORDER_HINT = "The order applies from the next request.";
+
 /**
- * The order of Market Data Sources on the Plugins page (ADR-0011, eodgooch/OpenTerminal#195): for each data kind
- * a Plugin serves, its sources first choice first, each with up and down buttons. A switched-
- * off source keeps its place but isn't asked. It has its own Save there (eodgooch/OpenTerminal#252), and the server
- * follows a saved order from its next request. With no stored order the plugins config order
- * applies, and a saved one can be taken back to it. Nothing shows when no Plugin serves market data.
+ * The order of Market Data Sources (ADR-0011, eodgooch/OpenTerminal#195), in the Market data
+ * order's panel: for each data kind a Plugin serves, its sources first choice first, each with
+ * steel up and down buttons. A switched-off source keeps its place but isn't asked. With no
+ * stored order the plugins config order applies, and a saved one can be taken back to it.
+ * Nothing shows when no Plugin serves market data.
  */
 export default function MarketDataSourceOrder({ kinds, draft, onMove, onReset }: Props) {
   if (kinds.length === 0) return null;
   return (
-    <section className="mt-4" aria-labelledby="settings-market-data-title">
-      <div id="settings-market-data-title" className="panel-title">
-        Market Data Sources
-      </div>
-      <div className="flex flex-col gap-3 pt-3">
-        {kinds.map((kind) => {
-          const sources = sourcesInForm(kind, draft);
-          const headingId = `market-data-${kind.kind}-heading`;
-          return (
-            <div key={kind.kind} data-market-data-kind={kind.kind} className="flex flex-col gap-1">
-              <div className="flex justify-between">
-                <h3 id={headingId} className="amber">
-                  {describeMarketDataKind(kind.kind)}
-                </h3>
-                <span className="flex items-center gap-2">
-                  <span className="dim">{describeMarketDataOrder(kind, draft)}</span>
-                  {kind.order === "stored" && draft[kind.kind] !== null && (
-                    <button type="button" className="term-btn" onClick={() => onReset(kind)}>
-                      Use config order
-                    </button>
-                  )}
-                </span>
-              </div>
-              <ol className="flex flex-col gap-1 pl-3" aria-labelledby={headingId}>
-                {sources.map((source, i) => (
-                  <li key={source.id} data-source={source.id} className="flex items-center justify-between gap-2">
-                    <span>
-                      {i + 1}. {source.name}
-                      {!source.enabled && <span className="dim"> (off)</span>}
-                    </span>
-                    <span className="flex gap-1">
-                      <button
-                        type="button"
-                        className="term-btn"
-                        aria-label={`Move ${source.name} up for ${describeMarketDataKind(kind.kind)}`}
-                        disabled={i === 0}
-                        onClick={() => onMove(kind, source.id, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="term-btn"
-                        aria-label={`Move ${source.name} down for ${describeMarketDataKind(kind.kind)}`}
-                        disabled={i === sources.length - 1}
-                        onClick={() => onMove(kind, source.id, 1)}
-                      >
-                        ↓
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ol>
+    <>
+      {kinds.map((kind) => {
+        const sources = sourcesInForm(kind, draft);
+        const headingId = `market-data-${kind.kind}-heading`;
+        return (
+          <div key={kind.kind} data-market-data-kind={kind.kind} className="settings-field">
+            <div className="settings-field-head">
+              <h3 id={headingId} className="so-field">
+                {describeMarketDataKind(kind.kind)}
+              </h3>
+              <span className="settings-field-note">{describeMarketDataOrder(kind, draft)}</span>
             </div>
-          );
-        })}
-        <p className="dim">
-          The first source on each list is asked first; the built-in sources are the fallback. The order applies from
-          the next request.
+            <ol className="settings-list settings-market-data-sources" aria-labelledby={headingId}>
+              {sources.map((source, i) => (
+                <li key={source.id} data-source={source.id}>
+                  <span>
+                    {i + 1}. {source.name}
+                    {!source.enabled && <span className="settings-field-note"> (off)</span>}
+                  </span>
+                  <span className="settings-row-actions">
+                    <button
+                      type="button"
+                      className="so-btn settings-btn-small"
+                      aria-label={`Move ${source.name} up for ${describeMarketDataKind(kind.kind)}`}
+                      disabled={i === 0}
+                      onClick={() => onMove(kind, source.id, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="so-btn settings-btn-small"
+                      aria-label={`Move ${source.name} down for ${describeMarketDataKind(kind.kind)}`}
+                      disabled={i === sources.length - 1}
+                      onClick={() => onMove(kind, source.id, 1)}
+                    >
+                      ↓
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            {kind.order === "stored" && draft[kind.kind] !== null && (
+              <button type="button" className="so-btn settings-btn-small settings-align-start" onClick={() => onReset(kind)}>
+                Use config order
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <p className="settings-field-note">
+        The first source on each list is asked first; the built-in sources are the fallback.
+      </p>
+    </>
+  );
+}
+
+/**
+ * The Market data order's panel, an Admin's (`/settings/market-data-order`; on the Plugins page,
+ * eodgooch/OpenTerminal#252, until #86): it reads GET MARKET_DATA_SOURCES_PATH, keeps the moves
+ * in its own draft, and its one Save sends them with PUT; the server follows a saved order from
+ * its next request. It reports its unsaved edits to SettingsShell, which asks before they're
+ * left behind.
+ */
+export function MarketDataOrderPanel() {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<MarketDataOrderDraft>({});
+  const marketData = useQuery({
+    queryKey: MARKET_DATA_SOURCES_QUERY_KEY,
+    queryFn: () => apiGet<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH),
+    staleTime: 0,
+  });
+  const save = useMutation({
+    mutationFn: async (update: MarketDataOrderDraft) =>
+      queryClient.setQueryData(
+        MARKET_DATA_SOURCES_QUERY_KEY,
+        await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, update)
+      ),
+  });
+  const update = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, draft) : {};
+  const dirty = Object.keys(update).length > 0;
+  useUnsavedEdits(dirty);
+
+  if (marketData.error) {
+    return (
+      <PanelBody>
+        <p className="so-error" role="alert">
+          Couldn&apos;t load the Market Data Sources: {(marketData.error as Error).message}
         </p>
-      </div>
-    </section>
+      </PanelBody>
+    );
+  }
+  if (!marketData.data) return <PanelBody><p className="so-note">Loading the Market Data Sources…</p></PanelBody>;
+  if (marketData.data.kinds.length === 0) {
+    return (
+      <PanelBody>
+        <p className="so-note">No plugin serves market data, so the built-in sources answer every request.</p>
+      </PanelBody>
+    );
+  }
+  const edit = (next: (d: MarketDataOrderDraft) => MarketDataOrderDraft) => {
+    // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.
+    if (!save.isPending) save.reset();
+    setDraft(next);
+  };
+  return (
+    <form
+      aria-label="Market Data Sources"
+      className="settings-panel-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty && !save.isPending) save.mutate(update, { onSuccess: () => setDraft({}) });
+      }}
+    >
+      <PanelBody>
+        <MarketDataSourceOrder
+          kinds={marketData.data.kinds}
+          draft={draft}
+          onMove={(kind, id, delta) => edit((d) => moveMarketDataSource(kind, d, id, delta))}
+          onReset={(kind) => edit((d) => resetMarketDataOrder(kind, d))}
+        />
+      </PanelBody>
+      <PanelFoot
+        status={panelStatus({ saveError: save.error, saved: save.isSuccess && !dirty, test: null, hint: MARKET_DATA_ORDER_HINT })}
+        dirty={dirty}
+        saving={save.isPending}
+        onDiscard={() => {
+          setDraft({});
+          save.reset();
+        }}
+      />
+    </form>
   );
 }

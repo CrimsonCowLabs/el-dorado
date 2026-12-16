@@ -256,7 +256,7 @@
   }
 }
 
-/* ---- The panel: its body, and the Plugins page and Users drawn inside it until #86 ------------- */
+/* ---- The panel: its body ------------------------------------------------------------------- */
 
 .settings-board .settings-panel-body {
   font-size: 14px;
@@ -264,9 +264,24 @@
 .settings-board .so-panel-title:focus {
   outline: none;
 }
-/* globals.css's dimmed grey falls short of 4.5:1 on the panel's face */
+/* globals.css's dimmed grey falls short of 4.5:1 on the panel's face; the few terminal-look
+   pieces a panel still shares with the Setup Wizard (a Plugin's setup guide, its "required" tag,
+   the ⓘ and ChatGPT sign-in) take the board's two lamps instead of its green and orange */
 .settings-board .settings-panel-body .dim {
   color: var(--so-text-muted);
+}
+.settings-board .settings-panel-body .up {
+  color: var(--so-text);
+}
+.settings-board .settings-panel-body :is(.amber, .needs-setup) {
+  color: var(--so-amber);
+}
+.settings-board .settings-panel-body .down {
+  color: var(--so-red);
+}
+.settings-board [data-setup-guide="steps"] {
+  border-color: var(--so-rule);
+  background: var(--so-well);
 }
 .settings-board .settings-panel-body select {
   min-height: 36px;
@@ -362,6 +377,114 @@
 }
 .settings-board .settings-status[data-status="warning"] {
   color: var(--so-red);
+}
+
+/* ---- The instant items (#86): lists of records, each with steel actions -------------------- */
+
+/* Passkeys, API Tokens, Users and invites: one record a row, its actions to the right */
+.settings-board .settings-item-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--so-rule);
+}
+.settings-board .settings-item-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--so-rule);
+}
+.settings-board .settings-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.settings-board .settings-item-name {
+  font-weight: 600;
+  color: var(--so-text);
+}
+.settings-board .settings-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* A record's own buttons, smaller than a panel's, so a row of four still fits */
+.settings-board .settings-btn-small {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+.settings-board .settings-align-start {
+  align-self: flex-start;
+}
+/* "Remove this passkey?" and the like: a question before an action that can't be undone */
+.settings-board .settings-confirm {
+  padding: 8px 10px;
+  border: 1px solid var(--so-rule);
+  background: var(--so-well);
+}
+/* A form under the list, such as Add a User or Make an API Token, under its own heading */
+.settings-board .settings-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+}
+.settings-board .settings-subhead {
+  margin: 0;
+  font-family: var(--so-face-board);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-flap-text);
+}
+.settings-board .settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-board .settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-board .settings-made {
+  padding: 10px 12px;
+  border: 1px solid var(--so-amber-dim);
+  background: var(--so-well);
+}
+.settings-board [data-expired] {
+  color: var(--so-red);
+}
+
+/* ---- A Plugin's panel (#86): its switch, its state as its row's lamp, its Docs link -------- */
+
+.settings-board .settings-plugin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.settings-board .settings-plugin-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--so-text-muted);
+}
+.settings-board [data-plugin-status="failed"] {
+  color: var(--so-red);
+}
+.settings-board .settings-market-data-sources > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* A row whose panel has unsaved edits: marked in amber, attention */
