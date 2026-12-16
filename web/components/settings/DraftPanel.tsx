@@ -26,8 +26,9 @@ import { useConnectionTest } from "../../lib/useConnectionTest";
 /**
  * The panel of a Settings item whose Settings save with PUT /api/settings (#85): the LLM
  * Provider, its advanced Settings, the Trading Switch, and the server's Finnhub key, License
- * Key (ADR-0010: one for the whole account), Shared AI and Bargo key. It loads GET /api/settings, keeps this item's unsaved edits in its own draft,
- * and its one Save sends only this item's changes (settingsItemUpdate); the server applies them
+ * Key (ADR-0010: one for the whole account), Shared AI and Bargo key. It loads GET
+ * /api/settings, keeps this item's unsaved edits in its own draft, and its one Save sends only
+ * this item's changes (settingsItemUpdate); the server applies them
  * on the next request. A Setting set by environment is shown disabled, "set by environment".
  * The LLM Provider's panel also has Test connection, whose failure warns under Save but never
  * disables it, and says whose LLM Provider the AI assistant uses (#69). It reports its unsaved

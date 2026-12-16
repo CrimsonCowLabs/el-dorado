@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import PanelBody from "./PanelBody";
 import { ResultLine, type ActionResult } from "./PanelFoot";
+import { useUnsavedEdits } from "./unsavedEdits";
 import {
   addUser,
   changeUser,
@@ -103,8 +104,8 @@ type Run = (change: () => Promise<unknown>, done: string) => Promise<boolean>;
  * which applies as soon as it is picked, and with it Invite (#70) the invite links: an Admin
  * makes one, which is shown once to copy and send, and sees each one's state, revoking one not
  * yet used. With Open (#71), the warning that every User shares the server's market-data quotas,
- * and the maximum number of Users. Its one amber button is Invite's "Make an invite link", or
- * Open's Save of the maximum; the two never show together.
+ * and the maximum number of Users, saved with a steel Save beside it. Its one amber button is
+ * Invite's "Make an invite link".
  */
 export function SignUpPanel() {
   const { data, error, isLoading } = useUsers();
@@ -121,6 +122,7 @@ export function SignUpPanel() {
   );
 }
 
+/** Sign-up mode and what goes with the mode chosen, from the Users list's answer. */
 function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?: MaxUsers }) {
   const queryClient = useQueryClient();
   const invites = useQuery({ queryKey: invitesQueryKey, queryFn: fetchInvites, enabled: mode === "invite" });
@@ -250,8 +252,11 @@ function MaxUsersField({
   busy: boolean;
   run: (change: () => Promise<unknown>, done: string | null) => Promise<void>;
 }) {
-  const [typed, setTyped] = useState(maxUsers.value === null ? "" : String(maxUsers.value));
+  const saved = maxUsers.value === null ? "" : String(maxUsers.value);
+  const [typed, setTyped] = useState(saved);
   const [problem, setProblem] = useState<string | null>(null);
+  // A maximum typed and not saved asks before it is left behind, as every panel's edits do.
+  useUnsavedEdits(typed.trim() !== saved);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -279,7 +284,7 @@ function MaxUsersField({
           onChange={(e) => setTyped(e.target.value)}
         />
         {maxUsers.editable && (
-          <button type="submit" className="so-btn so-btn-primary" disabled={busy}>
+          <button type="submit" className="so-btn" disabled={busy}>
             Save
           </button>
         )}
