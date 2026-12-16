@@ -129,6 +129,8 @@ export default function PluginPane({
           />
           On
         </label>
+        {/* Where the switch's setting comes from, as each field shows its own */}
+        <span className="settings-field-note">{describePluginSource(plugin)}</span>
         <span className="settings-plugin-state" data-dot={dot}>
           <span className="so-lamp" data-lamp={STATE_LAMPS[dot]} aria-hidden="true" />
           {describePluginStatusDot(dot)}
@@ -142,7 +144,7 @@ export default function PluginPane({
       {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
       {plugin.description.trim() && <p className="so-intro">{plugin.description}</p>}
       <p className="settings-field-note">
-        Switching it on or off ({describePluginSource(plugin)} now) applies to its routes and AI tools at once, and to its
+        Switching it on or off applies to its routes and AI tools at once, and to its
         widgets when you go back to the workspace.
       </p>
       {switchError && (
