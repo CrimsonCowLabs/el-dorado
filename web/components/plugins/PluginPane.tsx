@@ -27,7 +27,7 @@ import {
   type PluginSettingView,
   type PluginView,
 } from "../../lib/pluginSettings";
-import { settingsItemHref, type SettingsLamp } from "../../lib/settingsBoard";
+import { pluginBoardName, settingsItemHref, type SettingsLamp } from "../../lib/settingsBoard";
 import { PANEL_HINT, panelStatus } from "../../lib/settingsItemPanel";
 
 type Props = {
@@ -154,7 +154,7 @@ export default function PluginPane({
         <p className="settings-field-note" data-personal-note>
           {personal ? "Each User signs in with their own credentials" : "Each User gives it their own Trade Grant"} in{" "}
           <Link href={settingsItemHref(`brokers/${plugin.id}`)} className="so-link">
-            Settings › {plugin.name}
+            Settings › {pluginBoardName(plugin.name)}
           </Link>
           {personal ? ", yours included." : "."}
         </p>

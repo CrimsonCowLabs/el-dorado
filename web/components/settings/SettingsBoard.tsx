@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import FlapText from "../auth/FlapText";
 import {
   filterSettingsBoard,
   type SettingsBoardGroup,
@@ -10,6 +11,7 @@ import {
   type SettingsLamp,
   type SettingsRowSource,
 } from "../../lib/settingsBoard";
+import { settingsRowFace, type SettingsRowFace } from "../../lib/settingsRowFace";
 
 /** The filter field's id, for its label. */
 export const FILTER_ID = "settings-filter";
@@ -20,6 +22,7 @@ const LAMP_TEXT: Record<SettingsLamp, string> = {
   unlit: "Not set",
   failing: "Failing",
   checking: "Checking",
+  saving: "Saving",
   locked: "Set by environment",
 };
 
@@ -44,6 +47,8 @@ type Props = {
   currentId?: SettingsItemId;
   /** The item whose panel has unsaved edits (#85): its row is marked. */
   unsavedId?: SettingsItemId;
+  /** Each item's successful saves so far (#87): one more flips its row. */
+  saves?: Record<SettingsItemId, number>;
   /** Enter in the filter opens the highlighted row. */
   onOpen: (row: SettingsBoardRow) => void;
   /** A click on a row's link, which may prevent it (unsaved edits). */
@@ -62,11 +67,17 @@ type Props = {
  * move a highlight through the rows still shown, Enter opens the highlighted one and Esc clears
  * the filter. On a row's link, ↑↓ move to the next or previous row and Esc goes back to the
  * filter, cleared. A filter that matches nothing says so, with a Clear button.
+ *
+ * The signature move (#87): after a save, or when a check's result changes, a row's value flips
+ * character by character to its new value and its lamp relights (settingsRowFace, FlapText).
+ * While the row saves its lamp is out and its value holds. With reduced motion the value swaps
+ * in one step and the lamp simply changes.
  */
 export default function SettingsBoard({
   groups,
   currentId,
   unsavedId,
+  saves = {},
   onOpen,
   onRowClick,
   loading = false,
@@ -100,6 +111,16 @@ export default function SettingsBoard({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // The row the panel shows is brought into view once it is on the board, so a URL deep in a long
+  // Plugin list opens with its row in sight beside its panel; a row clicked is already in sight.
+  const currentOnBoard = rows.some((r) => r.id === currentId);
+  const scrolledTo = useRef<SettingsItemId | undefined>(undefined);
+  useEffect(() => {
+    if (!currentId || !currentOnBoard || scrolledTo.current === currentId) return;
+    scrolledTo.current = currentId;
+    tableRef.current?.querySelector(`#${rowLinkId(currentId)}`)?.closest("tr")?.scrollIntoView?.({ block: "nearest" });
+  }, [currentId, currentOnBoard]);
 
   const changeQuery = (q: string) => {
     setQuery(q);
@@ -227,40 +248,18 @@ export default function SettingsBoard({
                       {group.label}
                     </th>
                   </tr>
-                  {group.rows.map((row) => {
-                    const current = row.id === currentId;
-                    return (
-                      <tr
-                        key={row.id}
-                        data-lamp={row.lamp}
-                        data-current={current ? "" : undefined}
-                        data-unsaved={row.id === unsavedId ? "" : undefined}
-                        data-active={row.id === active?.id ? "" : undefined}
-                      >
-                        <td className="settings-col-lamp">
-                          <span className="so-lamp" data-lamp={row.lamp} aria-hidden="true" />
-                          <span className="sr-only">{LAMP_TEXT[row.lamp]}</span>
-                        </td>
-                        <th scope="row">
-                          <Link
-                            id={rowLinkId(row.id)}
-                            href={row.href}
-                            className="settings-row-link"
-                            aria-current={current ? "page" : undefined}
-                            onClick={(e) => onRowClick?.(e, row)}
-                            onKeyDown={(e) => onRowKey(e, row)}
-                          >
-                            {row.label}
-                          </Link>
-                        </th>
-                        <td className="settings-col-value">
-                          {row.value}
-                          {row.id === unsavedId && <span className="settings-unsaved">Unsaved edits</span>}
-                        </td>
-                        <td className="settings-col-source">{SOURCE_TEXT[row.source]}</td>
-                      </tr>
-                    );
-                  })}
+                  {group.rows.map((row) => (
+                    <BoardRow
+                      key={row.id}
+                      row={row}
+                      saves={saves[row.id] ?? 0}
+                      current={row.id === currentId}
+                      unsaved={row.id === unsavedId}
+                      active={row.id === active?.id}
+                      onClick={(e) => onRowClick?.(e, row)}
+                      onKeyDown={(e) => onRowKey(e, row)}
+                    />
+                  ))}
                 </tbody>
               ))}
             </table>
@@ -268,5 +267,68 @@ export default function SettingsBoard({
         </div>
       )}
     </div>
+  );
+}
+
+/** One row of the board: lamp · name · value · source, its value and lamp as settingsRowFace has them. */
+function BoardRow({
+  row,
+  saves,
+  current,
+  unsaved,
+  active,
+  onClick,
+  onKeyDown,
+}: {
+  row: SettingsBoardRow;
+  saves: number;
+  current: boolean;
+  unsaved: boolean;
+  active: boolean;
+  onClick: (e: MouseEvent<HTMLAnchorElement>) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLAnchorElement>) => void;
+}) {
+  const [drawn, setFace] = useState<SettingsRowFace>(() => settingsRowFace(undefined, row, saves));
+  // Derived during render, as FlapText's face is, so a flip starts with the frame that shows it.
+  const face = settingsRowFace(drawn, row, saves);
+  if (face !== drawn) setFace(face);
+  return (
+    <tr
+      data-lamp={face.lamp}
+      data-current={current ? "" : undefined}
+      data-unsaved={unsaved ? "" : undefined}
+      data-active={active ? "" : undefined}
+    >
+      <td className="settings-col-lamp">
+        {/* Keyed by the turn, so each relight starts over */}
+        <span
+          key={face.turn}
+          className="so-lamp"
+          data-lamp={face.lamp}
+          data-relight={face.turn > 0 ? "" : undefined}
+          aria-hidden="true"
+        />
+        <span className="sr-only">{LAMP_TEXT[face.lamp]}</span>
+      </td>
+      <th scope="row">
+        <Link
+          id={rowLinkId(row.id)}
+          href={row.href}
+          className="settings-row-link"
+          aria-current={current ? "page" : undefined}
+          onClick={onClick}
+          onKeyDown={onKeyDown}
+        >
+          {row.label}
+        </Link>
+      </th>
+      {/* A long value (a model name, a base URL) is cut short with an ellipsis; its title has it whole */}
+      <td className="settings-col-value" title={face.value || undefined}>
+        {/* Mounted once there is a value, so the first one shows still */}
+        {face.value && <FlapText text={face.value} plain flipTurn={face.turn} />}
+        {unsaved && <span className="settings-unsaved">Unsaved edits</span>}
+      </td>
+      <td className="settings-col-source">{SOURCE_TEXT[row.source]}</td>
+    </tr>
   );
 }

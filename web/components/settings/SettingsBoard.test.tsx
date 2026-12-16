@@ -20,6 +20,12 @@ function renderBoard(props: { currentId?: string; groups?: SettingsBoardGroup[] 
 const rowLinks = () => screen.queryAllByRole("link").map((a) => a.textContent);
 const highlighted = () => document.querySelector("tr[data-active] a")?.textContent;
 const key = (el: Element, k: string) => fireEvent.keyDown(el, { key: k });
+/** A cell's text as assistive tech reads it: without what is aria-hidden (a value's flip cells). */
+function heard(el: Element): string {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((hidden) => hidden.remove());
+  return copy.textContent ?? "";
+}
 
 describe("SettingsBoard", () => {
   afterEach(cleanup);
@@ -30,7 +36,7 @@ describe("SettingsBoard", () => {
     expect(screen.getByRole("rowgroup", { name: "Personal" })).toBeTruthy();
     expect(screen.getByRole("rowgroup", { name: "Server" })).toBeTruthy();
     const row = screen.getByRole("link", { name: "Password" }).closest("tr")!;
-    const cells = within(row).getAllByRole("cell").map((c) => c.textContent);
+    const cells = within(row).getAllByRole("cell").map(heard);
     expect(cells).toEqual(["Set", "set", "Own"]);
     expect(row.querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("lit");
     expect(screen.getByRole("link", { name: "LLM Provider" }).getAttribute("aria-current")).toBe("page");
@@ -174,6 +180,73 @@ describe("SettingsBoard", () => {
     expect(isTextField(make("input", "checkbox"))).toBe(false);
     expect(isTextField(make("button"))).toBe(false);
     expect(isTextField(null)).toBe(false);
+  });
+
+  // #87, the signature move: a save flips the row's value and relights its lamp; with reduced
+  // motion the value just swaps.
+  describe("the flip", () => {
+    const trading = (value: "on" | "off", saving = false) =>
+      settingsBoard({
+        admin: false,
+        settings: [
+          { name: "TRADING_ENABLED", value: value === "on" ? "true" : "false", source: "stored", editable: true, secret: false, tier: "setup" },
+        ],
+        saving: saving ? ["trading-switch"] : [],
+      });
+    const tradingRow = () => screen.getByRole("link", { name: "Trading Switch" }).closest("tr")!;
+    const valueChars = () => [...tradingRow().querySelectorAll<HTMLElement>(".settings-col-value .so-flip-char")];
+    const flipped = () => valueChars().filter((c) => c.hasAttribute("data-flip")).map((c) => c.textContent).join("");
+    const lamp = () => tradingRow().querySelector<HTMLElement>(".so-lamp")!;
+    const draw = (g: SettingsBoardGroup[], saves: Record<string, number> = {}) => (
+      <SettingsBoard groups={g} onOpen={vi.fn()} saves={saves} />
+    );
+    function prefersReducedMotion(reduce: boolean) {
+      vi.stubGlobal(
+        "matchMedia",
+        (query: string) => ({ matches: reduce && query.includes("prefers-reduced-motion: reduce"), media: query }) as MediaQueryList
+      );
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("shows the value still when the board loads", () => {
+      prefersReducedMotion(false);
+      const { rerender } = render(draw(settingsBoard({ admin: false })));
+      rerender(draw(trading("off")));
+      expect(heard(tradingRow().querySelector(".settings-col-value")!)).toBe("off");
+      expect(flipped()).toBe("");
+      expect(lamp().hasAttribute("data-relight")).toBe(false);
+    });
+
+    it("holds the value with its lamp out while saving, then flips to the saved value and relights", () => {
+      prefersReducedMotion(false);
+      const { rerender } = render(draw(trading("off")));
+      rerender(draw(trading("on", true)));
+      expect(lamp().getAttribute("data-lamp")).toBe("saving");
+      expect(screen.getByText("Saving")).toBeTruthy();
+      expect(valueChars().map((c) => c.textContent).join("")).toBe("off");
+      rerender(draw(trading("on"), { "trading-switch": 1 }));
+      expect(valueChars().map((c) => c.textContent).join("")).toBe("on");
+      expect(flipped()).toBe("on");
+      expect(lamp().getAttribute("data-lamp")).toBe("lit");
+      expect(lamp().hasAttribute("data-relight")).toBe(true);
+    });
+
+    it("flips after a save that leaves the value as it was", () => {
+      prefersReducedMotion(false);
+      const { rerender } = render(draw(trading("on")));
+      rerender(draw(trading("on", true)));
+      rerender(draw(trading("on"), { "trading-switch": 1 }));
+      expect(flipped()).toBe("on");
+    });
+
+    it("swaps the value in one step when the reader prefers reduced motion", () => {
+      prefersReducedMotion(true);
+      const { rerender } = render(draw(trading("off")));
+      rerender(draw(trading("on", true)));
+      rerender(draw(trading("on"), { "trading-switch": 1 }));
+      expect(valueChars().map((c) => c.textContent).join("")).toBe("on");
+      expect(flipped()).toBe("");
+    });
   });
 
   it("shows errors in place, and that it is loading", () => {

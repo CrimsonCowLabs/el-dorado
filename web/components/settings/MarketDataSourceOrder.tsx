@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { usePanelActivity, usePanelBusy } from "./panelActivity";
 import PanelBody from "./PanelBody";
 import PanelFoot from "./PanelFoot";
 import { useUnsavedEdits } from "./unsavedEdits";
@@ -104,10 +105,11 @@ export default function MarketDataSourceOrder({ kinds, draft, onMove, onReset }:
  * eodgooch/OpenTerminal#252, until #86): it reads GET MARKET_DATA_SOURCES_PATH, keeps the moves
  * in its own draft, and its one Save sends them with PUT; the server follows a saved order from
  * its next request. It reports its unsaved edits to SettingsShell, which asks before they're
- * left behind.
+ * left behind, and what it is doing, which its row shows (#87).
  */
 export function MarketDataOrderPanel() {
   const queryClient = useQueryClient();
+  const activity = usePanelActivity();
   const [draft, setDraft] = useState<MarketDataOrderDraft>({});
   const marketData = useQuery({
     queryKey: MARKET_DATA_SOURCES_QUERY_KEY,
@@ -120,10 +122,12 @@ export function MarketDataOrderPanel() {
         MARKET_DATA_SOURCES_QUERY_KEY,
         await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, update)
       ),
+    onSuccess: activity.saved,
   });
   const update = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, draft) : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
+  usePanelBusy(save.isPending);
 
   if (marketData.error) {
     return (

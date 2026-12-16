@@ -91,4 +91,50 @@ describe("FlapText", () => {
       vi.useRealTimers();
     }
   });
+
+  // #87: a Settings row's value flips when it is saved, even to the same text, and keeps the
+  // reading face and case of a value someone typed (a model name, a base URL).
+  describe("flipTurn", () => {
+    it("flips every lettered cell each time it changes, whether or not the text did", () => {
+      prefersReducedMotion(false);
+      const { container, rerender } = render(<FlapText text="set" flipTurn={0} />);
+      expect(flipping(container)).toEqual([false, false, false]);
+      rerender(<FlapText text="set" flipTurn={1} />);
+      expect(flipping(container)).toEqual([true, true, true]);
+      rerender(<FlapText text="set" flipTurn={1} />);
+      expect(flipping(container)).toEqual([true, true, true]);
+      rerender(<FlapText text="sat" flipTurn={2} />);
+      expect(cells(container).map((cell) => cell.textContent)).toEqual(["S", "A", "T"]);
+      expect(flipping(container)).toEqual([true, true, true]);
+    });
+
+    it("swaps in one step on a turn when the reader prefers reduced motion", () => {
+      prefersReducedMotion(true);
+      const { container, rerender } = render(<FlapText text="off" flipTurn={0} />);
+      rerender(<FlapText text="on" flipTurn={1} />);
+      expect(cells(container).map((cell) => cell.textContent)).toEqual(["O", "N"]);
+      expect(flipping(container)).toEqual([false, false]);
+    });
+  });
+
+  describe("plain", () => {
+    const chars = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".so-flip-char")];
+
+    it("keeps the text's case and its spaces, in plain cells rather than flap faces", () => {
+      const { container } = render(<FlapText text="Ollama · llama3" plain />);
+      const span = container.firstElementChild!;
+      expect(span.classList.contains("so-flap")).toBe(false);
+      expect(span.classList.contains("so-flip-text")).toBe(true);
+      expect(cells(container)).toEqual([]);
+      expect(chars(container).map((c) => c.textContent).join("")).toBe("Ollama · llama3");
+      expect(span.querySelector(".sr-only")?.textContent).toBe("Ollama · llama3");
+    });
+
+    it("flips its characters on a turn as the flap cells do, spaces left still", () => {
+      prefersReducedMotion(false);
+      const { container, rerender } = render(<FlapText text="a b" plain flipTurn={0} />);
+      rerender(<FlapText text="a b" plain flipTurn={1} />);
+      expect(chars(container).map((c) => c.hasAttribute("data-flip"))).toEqual([true, false, true]);
+    });
+  });
 });

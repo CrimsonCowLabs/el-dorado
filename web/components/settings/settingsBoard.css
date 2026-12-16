@@ -237,22 +237,31 @@
 }
 
 /* Lamps beyond lit (board.css): unlit is amber glass, failing the red default, set by
-   environment a steel lamp, and a check under way glass that breathes */
-.settings-board .so-lamp[data-lamp="unlit"],
-.settings-board .so-lamp[data-lamp="checking"] {
+   environment a steel lamp, and a check or a save under way glass that breathes */
+.settings-board .so-lamp:is([data-lamp="unlit"], [data-lamp="checking"], [data-lamp="saving"]) {
   background: var(--so-amber-glass);
 }
 .settings-board .so-lamp[data-lamp="locked"] {
   background: var(--so-steel-lo);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .settings-board .so-lamp[data-lamp="checking"] {
+  .settings-board .so-lamp:is([data-lamp="checking"], [data-lamp="saving"]) {
     animation: settings-lamp-check 1.2s ease-in-out infinite alternate;
+  }
+  /* A row's lamp relights after a save or a changed check (#87), as its value flips: it comes
+     up from dark over the first cells' turn. With reduced motion it simply changes. */
+  .settings-board .so-lamp[data-relight] {
+    animation: settings-lamp-relight 360ms cubic-bezier(0.32, 0, 0.24, 1) backwards;
   }
 }
 @keyframes settings-lamp-check {
   to {
     opacity: 0.45;
+  }
+}
+@keyframes settings-lamp-relight {
+  from {
+    opacity: 0.2;
   }
 }
 

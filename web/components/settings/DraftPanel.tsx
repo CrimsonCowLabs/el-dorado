@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import ChatGptSignIn from "./ChatGptSignIn";
+import { useLlmCheckResult, usePanelActivity, usePanelBusy } from "./panelActivity";
 import PanelBody from "./PanelBody";
 import PanelFoot from "./PanelFoot";
 import SettingField from "./SettingField";
@@ -32,10 +33,12 @@ import { useConnectionTest } from "../../lib/useConnectionTest";
  * on the next request. A Setting set by environment is shown disabled, "set by environment".
  * The LLM Provider's panel also has Test connection, whose failure warns under Save but never
  * disables it, and says whose LLM Provider the AI assistant uses (#69). It reports its unsaved
- * edits to SettingsShell, which asks before they're left behind.
+ * edits to SettingsShell, which asks before they're left behind, and what it is doing, which
+ * its row shows (#87).
  */
 export default function DraftPanel({ id }: { id: SettingsItemId }) {
   const queryClient = useQueryClient();
+  const activity = usePanelActivity();
   const [draft, setDraft] = useState<SettingsDraft>({});
   const { data, error, isLoading } = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -50,6 +53,7 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
       queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", update));
     },
     onSuccess: () => {
+      activity.saved();
       // The TopBar's AI indicator, and whose LLM Provider answers (#69), are under ["status"].
       void queryClient.invalidateQueries({ queryKey: ["status"] });
       // A new License Key changes what the paid Plugins' hosted APIs answer, so their rows' lamps.
@@ -64,6 +68,9 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
   const update = settingsItemUpdate(id, settings, draft);
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
+  // The row's lamp: out while saving, breathing while Test connection runs, red when it failed (#87).
+  usePanelBusy(save.isPending, connectionTest.pending);
+  useLlmCheckResult(connectionTest.result);
 
   const onChange = (name: string, value: string | null | undefined) => {
     // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.

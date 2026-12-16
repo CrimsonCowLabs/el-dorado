@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { usePanelActivity, usePanelBusy } from "./panelActivity";
 import PanelBody from "./PanelBody";
 import PanelFoot from "./PanelFoot";
 import { useUnsavedEdits } from "./unsavedEdits";
@@ -188,10 +189,12 @@ export function BrokerPluginPanelView({
  * The panel of the Broker Plugin `pluginId` (`/settings/brokers/<id>`, ADR-0021, #65, #85), as
  * BrokerPluginPanelView draws it. It reads and saves through GET/PUT /api/settings/plugins,
  * which sends each User only their own per-user Settings; its Save sends only this Plugin's
- * changes. It reports its unsaved edits to SettingsShell, which asks before they're left behind.
+ * changes. It reports its unsaved edits to SettingsShell, which asks before they're left behind,
+ * and what it is doing, which its row shows (#87).
  */
 export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
   const queryClient = useQueryClient();
+  const activity = usePanelActivity();
   const [draft, setDraft] = useState<Record<string, PluginSettingEdit>>({});
   const plugins = useQuery({
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,
@@ -202,8 +205,8 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
   });
   const put = (update: PluginsUpdate) =>
     apiPut<PluginsResponse>(PLUGINS_PATH, update).then((list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list));
-  const save = useMutation({ mutationFn: put });
-  const grant = useMutation({ mutationFn: put });
+  const save = useMutation({ mutationFn: put, onSuccess: activity.saved });
+  const grant = useMutation({ mutationFn: put, onSuccess: activity.saved });
   const check = useMutation({
     mutationFn: () => apiPost<PluginsResponse>(pluginCheckPath(pluginId), {}),
     onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),
@@ -215,6 +218,7 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
   const update = plugin ? buildPersonalPluginUpdate(plugin, draft) : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
+  usePanelBusy(save.isPending || grant.isPending, check.isPending);
 
   if (plugins.error) {
     return (

@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { usePanelActivity, usePanelBusy } from "./panelActivity";
 import PanelBody from "./PanelBody";
 import { useUnsavedEdits } from "./unsavedEdits";
 import PluginPane from "../plugins/PluginPane";
@@ -28,10 +29,12 @@ import { draftAfterSave } from "../../lib/settingsItemPanel";
  * lamp follow. Its switch applies at once with PUT /api/settings/plugins, and so asks for the
  * Market Data Sources again, which it changes; its server Settings save with its one Save, which
  * sends only this Plugin's changes; Check asks again with POST its check path. It reports its
- * unsaved edits to SettingsShell, which asks before they're left behind.
+ * unsaved edits to SettingsShell, which asks before they're left behind, and what it is doing,
+ * which its row shows (#87).
  */
 export default function PluginPanel({ pluginId }: { pluginId: string }) {
   const queryClient = useQueryClient();
+  const activity = usePanelActivity();
   const [draft, setDraft] = useState<Record<string, PluginSettingEdit>>({});
   const plugins = useQuery({
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,
@@ -47,11 +50,18 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   const switchPlugin = useMutation({
     mutationFn: put,
     onSuccess: () => {
+      activity.saved();
       refreshStatus();
       void queryClient.invalidateQueries({ queryKey: MARKET_DATA_SOURCES_QUERY_KEY });
     },
   });
-  const save = useMutation({ mutationFn: put, onSuccess: refreshStatus });
+  const save = useMutation({
+    mutationFn: put,
+    onSuccess: () => {
+      activity.saved();
+      refreshStatus();
+    },
+  });
   const check = useMutation({
     mutationFn: () => apiPost<PluginsResponse>(pluginCheckPath(pluginId), {}),
     onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),
@@ -61,6 +71,7 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   const update = plugin ? buildPluginsUpdate([plugin], {}, { [plugin.id]: draft }) : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
+  usePanelBusy(save.isPending || switchPlugin.isPending, check.isPending);
 
   if (plugins.error) {
     return (

@@ -12,7 +12,7 @@ import {
 import { fetchRegisteredPasskeys, PASSKEYS_QUERY_KEY } from "./passkeys";
 import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, pluginsNeedRefresh, type PluginsResponse } from "./pluginSettings";
 import { PROVIDER_SIGN_IN_PATH, PROVIDER_SIGN_IN_QUERY_KEY, type ProviderSignInResponse } from "./providerSignIn";
-import { settingsBoard, type SettingsBoardGroup } from "./settingsBoard";
+import { settingsBoard, type SettingsBoardGroup, type SettingsBoardInput } from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
 import { fetchUsers, usersQueryKey } from "./users";
 import { useIsAdmin } from "./useWebSession";
@@ -35,9 +35,12 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
  * in a panel updates its row. The Plugins list refreshes every few seconds while a Plugin's
  * connection or status is still settling, as the Plugins page always has, so a lamp changes
  * when a connection check does. Server rows' sources (Users, Market Data Sources) are only asked
- * for when the User is an Admin.
+ * for when the User is an Admin. `activity` is what the panels say they are doing (#87): which
+ * items save or check, and the LLM Provider's last Test connection.
  */
-export function useSettingsBoard(): SettingsBoardData {
+export function useSettingsBoard(
+  activity: Pick<SettingsBoardInput, "saving" | "checking" | "llmCheck"> = {}
+): SettingsBoardData {
   const admin = useIsAdmin();
   const settings = useQuery({
     queryKey: SETTINGS_QUERY_KEY,
@@ -78,6 +81,7 @@ export function useSettingsBoard(): SettingsBoardData {
     apiTokens: apiTokens.data,
     users: users.data,
     marketData: marketData.data?.kinds,
+    ...activity,
   });
 
   const errors: string[] = [];

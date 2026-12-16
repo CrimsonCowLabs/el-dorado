@@ -14,12 +14,19 @@ const FLIP_MS = 300;
  */
 const flipInStarted = new Map<string, number>();
 
-/** The characters `text` shows, one a cell, a space as a blank cell, padded with blanks to `cells`. */
-function cellsOf(text: string, cells: number): string[] {
+/**
+ * The characters `text` shows, one a cell. On flap faces, in capitals, a space as a blank cell,
+ * padded with blanks to `cells`; plain, as written.
+ */
+function cellsOf(text: string, cells: number, plain = false): string[] {
+  if (plain) return Array.from(text);
   const chars = Array.from(text.toUpperCase(), (char) => (char === " " ? "" : char));
   while (chars.length < cells) chars.push("");
   return chars;
 }
+
+/** Whether a cell has a character to flip: not a blank cell or a space. */
+const lettered = (char: string) => char.trim() !== "";
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -31,6 +38,8 @@ interface Face {
   text: string;
   /** The `flipOn` the face was drawn for: its turning true flips every lettered cell. */
   cue: boolean;
+  /** The `flipTurn` the face was drawn for: its changing flips every lettered cell. */
+  flipTurn: number | undefined;
   /** Counts the flips, so a cell that flips again restarts its flip. */
   turn: number;
   /** Which cells flip into place this turn. */
@@ -40,29 +49,39 @@ interface Face {
 }
 
 /** The first face: still, or flipping in (from about where an earlier mount's flip-in has got to). */
-function firstFace(text: string, chars: string[], flipIn: boolean, cue: boolean): Face {
+function firstFace(text: string, chars: string[], flipIn: boolean, cue: boolean, flipTurn: number | undefined): Face {
   const started = flipIn ? flipInStarted.get(text) : undefined;
   const lag = started === undefined ? 0 : Date.now() - started;
-  const letters = chars.filter((char) => char !== "").length;
+  const letters = chars.filter(lettered).length;
   const flipping = flipIn && lag < (letters - 1) * FLIP_STAGGER_MS + FLIP_MS;
-  return { text, cue, turn: 0, flips: chars.map((char) => flipping && char !== ""), lag: flipping ? lag : 0 };
+  return { text, cue, flipTurn, turn: 0, flips: chars.map((char) => flipping && lettered(char)), lag: flipping ? lag : 0 };
 }
 
 /**
- * The face after `text` or `cue` changed: the cells whose character changed flip, or with `cue`
- * turning true every lettered cell does; with reduced motion none do. `cue` turning false alone
- * leaves the face as it was.
+ * The face after `text`, `cue` or `flipTurn` changed: the cells whose character changed flip, or
+ * with `cue` turning true or a new `flipTurn` every lettered cell does; with reduced motion none
+ * do. `cue` turning false alone leaves the face as it was.
  */
-function nextFace(face: Face, text: string, chars: string[], cells: number, cue: boolean): Face {
-  const cued = cue && !face.cue;
+function nextFace(
+  face: Face,
+  text: string,
+  chars: string[],
+  cells: number,
+  plain: boolean,
+  cue: boolean,
+  flipTurn: number | undefined
+): Face {
+  const cued = (cue && !face.cue) || flipTurn !== face.flipTurn;
   if (text === face.text && !cued) return { ...face, cue };
-  const before = cellsOf(face.text, cells);
+  const before = cellsOf(face.text, cells, plain);
   const reduceMotion = prefersReducedMotion();
   return {
     text,
     cue,
+    flipTurn,
     turn: face.turn + 1,
-    flips: chars.map((char, i) => !reduceMotion && (char !== before[i] || (cued && char !== ""))),
+    // A plain space has no face, so never flips; a flap cell gone blank does.
+    flips: chars.map((char, i) => !reduceMotion && (plain ? lettered(char) && (char !== before[i] || cued) : char !== before[i] || (cued && lettered(char)))),
     lag: 0,
   };
 }
@@ -78,6 +97,11 @@ function nextFace(face: Face, text: string, chars: string[], cells: number, cue:
  * cells so a longer or shorter text never moves its neighbours. When the reader prefers reduced
  * motion the text swaps in one step: no cell is marked to flip on a change, and board.css
  * animates no cell, the flip-in's included.
+ *
+ * `flipTurn` flips every lettered cell each time it changes, even when the text didn't: a
+ * Settings row's value flips when it is saved (#87). `plain` draws the characters in the
+ * surrounding text's face and case, without flap faces or padding (a model name or a base URL a
+ * reader typed, which capitals would misstate), and flips them the same way.
  */
 export default function FlapText({
   text,
@@ -85,19 +109,23 @@ export default function FlapText({
   cells = 0,
   flipIn = false,
   flipOn = false,
+  flipTurn,
+  plain = false,
 }: {
   text: string;
   className?: string;
   cells?: number;
   flipIn?: boolean;
   flipOn?: boolean;
+  flipTurn?: number;
+  plain?: boolean;
 }) {
-  const chars = cellsOf(text, cells);
-  const [drawn, setFace] = useState<Face>(() => firstFace(text, chars, flipIn, flipOn));
+  const chars = cellsOf(text, cells, plain);
+  const [drawn, setFace] = useState<Face>(() => firstFace(text, chars, flipIn, flipOn, flipTurn));
   let face = drawn;
-  if (face.text !== text || face.cue !== flipOn) {
+  if (face.text !== text || face.cue !== flipOn || face.flipTurn !== flipTurn) {
     // Derived during render, so the new characters never show still for a frame first.
-    face = nextFace(face, text, chars, cells, flipOn);
+    face = nextFace(face, text, chars, cells, plain, flipOn, flipTurn);
     setFace(face);
   }
 
@@ -106,8 +134,9 @@ export default function FlapText({
   }, [flipIn, text]);
 
   let stagger = 0;
+  const base = plain ? "so-flip-text" : "so-flap";
   return (
-    <span className={className ? `so-flap ${className}` : "so-flap"}>
+    <span className={className ? `${base} ${className}` : base}>
       <span className="sr-only">{text}</span>
       {chars.map((char, i) => {
         const flip = face.flips[i];
@@ -115,7 +144,7 @@ export default function FlapText({
         return (
           <span
             key={flip ? `${face.turn}:${i}` : i}
-            className="so-flap-cell"
+            className={plain ? "so-flip-char" : "so-flap-cell"}
             data-flip={flip ? "" : undefined}
             aria-hidden="true"
             style={timing ? (timing as CSSProperties) : undefined}

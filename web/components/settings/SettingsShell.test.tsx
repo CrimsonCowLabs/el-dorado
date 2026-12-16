@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import SettingsShell from "./SettingsShell";
+import { usePanelActivity, usePanelBusy } from "./panelActivity";
 import { useUnsavedEdits } from "./unsavedEdits";
 import { UNSAVED_EDITS_QUESTION } from "../../lib/pluginsPage";
 import { PLUGIN_SETTINGS_QUERY_KEY, type PluginView } from "../../lib/pluginSettings";
@@ -18,11 +20,29 @@ vi.mock("next/navigation", () => ({ usePathname: vi.fn(), useRouter: () => route
 
 // Each item's panel is its own (SettingsPanel.test.tsx, SettingsPanels.test.tsx); here a
 // stand-in that names the item and reports unsaved edits when told to.
-const panel = vi.hoisted(() => ({ unsaved: false }));
+// It also says it is saving when told to, and its Finish save button ends the save as a
+// successful one does (#87).
+const panel = vi.hoisted(() => ({ unsaved: false, saving: false }));
 vi.mock("./SettingsPanel", () => ({
   default: function Panel({ id }: { id: string }) {
     useUnsavedEdits(panel.unsaved);
-    return <p>panel of {id}</p>;
+    const [saving, setSaving] = useState(panel.saving);
+    usePanelBusy(saving);
+    const { saved } = usePanelActivity();
+    return (
+      <>
+        <p>panel of {id}</p>
+        <button
+          type="button"
+          onClick={() => {
+            saved();
+            setSaving(false);
+          }}
+        >
+          Finish save
+        </button>
+      </>
+    );
   },
 }));
 
@@ -39,9 +59,15 @@ const plugin = (id: string): PluginView => ({
 
 function renderAt(
   pathname: string,
-  { unsaved = false, role = "admin", plugins }: { unsaved?: boolean; role?: "admin" | "user" | null; plugins?: PluginView[] } = {}
+  {
+    unsaved = false,
+    saving = false,
+    role = "admin",
+    plugins,
+  }: { unsaved?: boolean; saving?: boolean; role?: "admin" | "user" | null; plugins?: PluginView[] } = {}
 ) {
   panel.unsaved = unsaved;
+  panel.saving = saving;
   vi.mocked(usePathname).mockReturnValue(pathname);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Who is signed in, as /auth/session says; left out, it never answers.
@@ -256,5 +282,23 @@ describe("SettingsShell", () => {
       window.dispatchEvent(after);
       expect(after.defaultPrevented).toBe(false);
     });
+  });
+
+  // #87: what the panel says it is doing shows on its row: the lamp out while it saves, then the
+  // value flipped and the lamp relit.
+  it("shows the open row saving while its panel saves, and flips it when the save is done", () => {
+    const noop = () => {};
+    const media = (query: string) => ({ matches: false, media: query, addEventListener: noop, removeEventListener: noop });
+    vi.stubGlobal("matchMedia", media as unknown as typeof window.matchMedia);
+    renderAt("/settings/plugins/tastytrade", { saving: true, plugins: [plugin("tastytrade")] });
+    const row = link("tastytrade").closest("tr")!;
+    const lamp = () => row.querySelector(".so-lamp")!;
+    expect(lamp().getAttribute("data-lamp")).toBe("saving");
+    fireEvent.click(screen.getByRole("button", { name: "Finish save" }));
+    expect(lamp().getAttribute("data-lamp")).toBe("lit");
+    expect(lamp().hasAttribute("data-relight")).toBe(true);
+    const chars = [...row.querySelectorAll(".settings-col-value .so-flip-char")];
+    expect(chars.map((c) => c.textContent).join("")).toBe("on");
+    expect(chars.every((c) => c.hasAttribute("data-flip"))).toBe(true);
   });
 });

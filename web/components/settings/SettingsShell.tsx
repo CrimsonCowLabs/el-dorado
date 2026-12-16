@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import "../board/board.css";
 import "./settingsBoard.css";
+import { PanelActivityContext, usePanelActivityState } from "./panelActivity";
 import PanelBody from "./PanelBody";
 import SettingsBoard from "./SettingsBoard";
 import SettingsPanel from "./SettingsPanel";
@@ -42,11 +43,17 @@ const NARROW_QUERY = "(max-width: 799.98px)";
  * opening another row or leaving the page (the TopBar's tabs and user menu, and the Command
  * Palette, included) asks first, and so does closing or reloading the tab. Going on drops the
  * edits, since the panel they belong to unmounts.
+ *
+ * Each panel also says what it is doing (panelActivity.ts, #87): while it saves or checks, its
+ * row's lamp says so, and once a save is done, or a check's result changes, the row's value flips
+ * and its lamp relights.
  */
 export default function SettingsShell() {
   const pathname = usePathname();
   const router = useRouter();
-  const board = useSettingsBoard();
+  // What the panels say they are doing (#87): the board's saving and checking lamps, and its flips.
+  const panels = usePanelActivityState();
+  const board = useSettingsBoard({ saving: panels.saving, checking: panels.checking, llmCheck: panels.llmCheck });
   const path = pathname.replace(/\/+$/, "");
 
   // /settings/plugins goes to the first Plugin, so for an Admin it waits for the list.
@@ -120,41 +127,44 @@ export default function SettingsShell() {
 
   return (
     <UnsavedEditsContext.Provider value={reportUnsaved}>
-      <LeaveGuardContext.Provider value={confirmLeave}>
-        <PageFrame>
-          <div ref={rootRef} className="board-world settings-board" data-view={path === SETTINGS_PATH ? "board" : "item"}>
-            <h1 className="sr-only">Settings</h1>
-            <SettingsBoard
-              groups={board.groups}
-              currentId={id}
-              unsavedId={unsavedId ?? undefined}
-              onOpen={onOpen}
-              onRowClick={onRowClick}
-              loading={board.loading}
-              errors={board.errors}
-            />
-            <div className="settings-board-panel">
-              <Link
-                href={SETTINGS_PATH}
-                className="so-link settings-back"
-                onClick={(e) => {
-                  if (!mayOpen(FIRST_SETTINGS_ITEM)) e.preventDefault();
-                }}
-              >
-                ← All settings
-              </Link>
-              <section className="so-panel">
-                <div className="so-panel-face">
-                  <h2 ref={titleRef} tabIndex={-1} className="so-panel-title">
-                    {title}
-                  </h2>
-                  {body}
-                </div>
-              </section>
+      <PanelActivityContext.Provider value={panels.activityFor(id)}>
+        <LeaveGuardContext.Provider value={confirmLeave}>
+          <PageFrame>
+            <div ref={rootRef} className="board-world settings-board" data-view={path === SETTINGS_PATH ? "board" : "item"}>
+              <h1 className="sr-only">Settings</h1>
+              <SettingsBoard
+                groups={board.groups}
+                currentId={id}
+                unsavedId={unsavedId ?? undefined}
+                saves={panels.saves}
+                onOpen={onOpen}
+                onRowClick={onRowClick}
+                loading={board.loading}
+                errors={board.errors}
+              />
+              <div className="settings-board-panel">
+                <Link
+                  href={SETTINGS_PATH}
+                  className="so-link settings-back"
+                  onClick={(e) => {
+                    if (!mayOpen(FIRST_SETTINGS_ITEM)) e.preventDefault();
+                  }}
+                >
+                  ← All settings
+                </Link>
+                <section className="so-panel">
+                  <div className="so-panel-face">
+                    <h2 ref={titleRef} tabIndex={-1} className="so-panel-title">
+                      {title}
+                    </h2>
+                    {body}
+                  </div>
+                </section>
+              </div>
             </div>
-          </div>
-        </PageFrame>
-      </LeaveGuardContext.Provider>
+          </PageFrame>
+        </LeaveGuardContext.Provider>
+      </PanelActivityContext.Provider>
     </UnsavedEditsContext.Provider>
   );
 }

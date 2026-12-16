@@ -128,10 +128,11 @@ export function settingsItemOf(
 /**
  * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set and working (a check not run yet
  * counts as working); `unlit`, not set or off; `failing` red, a failed check or a refused key;
- * `checking`, a check is running; `locked`, set by environment, so it can't be changed here.
- * A running check wins, then a failure, then the environment.
+ * `checking`, a check is running; `saving`, its panel is saving it, the lamp out until it
+ * relights (#87); `locked`, set by environment, so it can't be changed here. A save under way
+ * wins, then a running check, then a failure, then the environment.
  */
-export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "locked";
+export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" | "locked";
 
 /** Whose value a row shows: the User's own, the environment's, or the server's. */
 export type SettingsRowSource = "own" | "env" | "server";
@@ -146,7 +147,7 @@ export type SettingsBoardRow = {
   source: SettingsRowSource;
   lamp: SettingsLamp;
   href: string;
-  /** The labels of the Settings inside it, which a filter matches too. */
+  /** The labels of the Settings inside it, and a Plugin's package name, which a filter matches too. */
   settingLabels: string[];
 };
 
@@ -177,6 +178,8 @@ export type SettingsBoardInput = {
   marketData?: MarketDataKindView[];
   /** The items with a check running (Test connection, a Plugin's Check). */
   checking?: readonly SettingsItemId[];
+  /** The items whose panel is saving them (#87). */
+  saving?: readonly SettingsItemId[];
   /** Now, for whether an API Token has expired. */
   now?: number;
 };
@@ -224,6 +227,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   ];
 
   const checking = new Set(input.checking ?? []);
+  const saving = new Set(input.saving ?? []);
   const toRow =
     (group: SettingsGroupId) =>
     ([id, state]: [SettingsItemId, RowState]): SettingsBoardRow => {
@@ -235,6 +239,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
       if (locked) lamp = "locked";
       if (state.failing) lamp = "failing";
       if (checking.has(id)) lamp = "checking";
+      if (saving.has(id)) lamp = "saving";
       const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
       return {
         id,
@@ -372,6 +377,22 @@ function countRow(label: string, items: unknown[] | undefined, noun: string): Ro
   return { label, value: n === 0 ? "none" : `${n} ${noun}${n === 1 ? "" : "s"}`, on: n > 0 };
 }
 
+/**
+ * A Plugin's name on the board: its npm package name (`@crimsoncowlabs/el-dorado-plugin-tastytrade`)
+ * without the scope and the `el-dorado-plugin-` prefix every Plugin's carries, which would cut
+ * every row short to the same few letters (#87). Any other name is kept as it is.
+ */
+export function pluginBoardName(packageName: string): string {
+  const short = packageName.replace(/^@[^/]+\//, "").replace(/^el-dorado-plugin-/, "");
+  return short || packageName;
+}
+
+/** A Plugin's row: named shortly, and found by a filter by its package name too. */
+const pluginRowNames = (plugin: PluginView, settingLabels: string[]) => ({
+  label: pluginBoardName(plugin.name),
+  settingLabels: [plugin.name, ...settingLabels],
+});
+
 const pluginSettingSet = (s: PluginSettingView) => (s.type === "secret" ? s.set : s.type === "boolean" ? true : !!s.value);
 
 /** A Broker Plugin's personal row: the User's own credentials, connection and Trade Grant (#65). */
@@ -383,7 +404,7 @@ function brokerRow(plugin: PluginView): RowState {
     ...personal.map(editableOf),
     ...(plugin.tradeGrant !== undefined ? [{ editable: true }] : []),
   ];
-  const base = { label: plugin.name, settingLabels, sources };
+  const base = { ...pluginRowNames(plugin, settingLabels), sources };
   if (personal.some((s) => s.required && s.missing)) return { ...base, value: "not set", on: false };
   switch (plugin.connection?.state) {
     case "ok":
@@ -402,12 +423,14 @@ function pluginRow(plugin: PluginView): RowState {
   const serverSettings = serverPluginSettings(plugin);
   const dot = pluginStatusDot(plugin);
   return {
-    label: plugin.name,
+    ...pluginRowNames(
+      plugin,
+      serverSettings.map((s) => s.label)
+    ),
     value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
     on: dot !== "off" && dot !== "needs-setup",
     failing: dot === "failed",
     sources: [editableOf(plugin), ...serverSettings.map(editableOf)],
-    settingLabels: serverSettings.map((s) => s.label),
   };
 }
 

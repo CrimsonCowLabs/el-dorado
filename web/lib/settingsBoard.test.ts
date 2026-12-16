@@ -188,8 +188,8 @@ describe("settingsBoard: groups and Admin gating", () => {
     ]);
     expect(groups[0].rows.every((r) => r.group === "personal")).toBe(true);
     expect(groups[1].rows.every((r) => r.group === "server")).toBe(true);
-    expect(groups[0].rows[3]).toMatchObject({ label: "@acme/plugin-tasty", href: "/settings/brokers/tasty" });
-    expect(groups[1].rows[2]).toMatchObject({ label: "@acme/plugin-tasty", href: "/settings/plugins/tasty" });
+    expect(groups[0].rows[3]).toMatchObject({ label: "plugin-tasty", href: "/settings/brokers/tasty" });
+    expect(groups[1].rows[2]).toMatchObject({ label: "plugin-tasty", href: "/settings/plugins/tasty" });
   });
 
   it("gives anyone else only the Personal rows, as it does while it isn't known whether they're an Admin", () => {
@@ -411,7 +411,7 @@ describe("settingsBoard: Plugins", () => {
       source: "own",
       lamp: "lit",
     });
-    expect(broker({}).settingLabels).toEqual(["Username", "Trade Grant"]);
+    expect(broker({}).settingLabels).toEqual(["@acme/plugin-tasty", "Username", "Trade Grant"]);
     expect(row({ plugins: [brokerPlugin("tasty")], checking: ["brokers/tasty"] }, "brokers/tasty").lamp).toBe("checking");
   });
 
@@ -542,6 +542,25 @@ describe("filterSettingsBoard", () => {
     expect(filterSettingsBoard(many, "unusual").map((g) => g.rows.map((r) => r.label))).toEqual([["Unusual Whales"]]);
     expect(filterSettingsBoard(many, "TIINGO").flatMap((g) => g.rows.map((r) => r.href))).toEqual(["/settings/plugins/p8"]);
   });
+
+  // #87: a Plugin's name is its npm package name, which the board would cut short; its row is
+  // named without the scope and the el-dorado-plugin- prefix, and a filter still finds it by the
+  // package name.
+  it("names a Plugin's rows without its package scope and prefix, still found by its package name", () => {
+    const tasty = brokerPlugin("tastytrade", { name: "@crimsoncowlabs/el-dorado-plugin-tastytrade" });
+    const paper = plugin("paper", { name: "el-dorado-plugin-paper-broker" });
+    const plainName = plugin("x", { name: "Unusual Whales" });
+    const groups = settingsBoard({ admin: true, plugins: [tasty, paper, plainName] });
+    const label = (id: string) => groups.flatMap((g) => g.rows).find((r) => r.id === id)?.label;
+    expect(label("brokers/tastytrade")).toBe("tastytrade");
+    expect(label("plugins/tastytrade")).toBe("tastytrade");
+    expect(label("plugins/paper")).toBe("paper-broker");
+    expect(label("plugins/x")).toBe("Unusual Whales");
+    expect(filterSettingsBoard(groups, "crimsoncowlabs/el-dorado-plugin-tasty").flatMap((g) => g.rows.map((r) => r.id))).toEqual([
+      "brokers/tastytrade",
+      "plugins/tastytrade",
+    ]);
+  });
 });
 
 describe("settingsBoard: every row", () => {
@@ -558,6 +577,17 @@ describe("settingsBoard: every row", () => {
     const ids = rows.map((r) => r.id);
     const checked = settingsBoard({ admin: true, plugins: [brokerPlugin("tasty"), plugin("news")], checking: ids });
     expect(checked.flatMap((g) => g.rows).every((r) => r.lamp === "checking")).toBe(true);
+  });
+
+  // #87: the lamp goes out while a row saves, and relights when the save is done.
+  it("shows saving on a row while its panel saves, over a check, a failure or the environment", () => {
+    const failed = { ok: false as const, reason: "bad-key" as const, message: "Bad key" };
+    const saving = row(
+      { settings: anthropic(), llmCheck: failed, checking: ["llm-provider"], saving: ["llm-provider"] },
+      "llm-provider"
+    );
+    expect(saving.lamp).toBe("saving");
+    expect(row({ settings: anthropic(), saving: ["llm-advanced"] }, "llm-provider").lamp).toBe("lit");
   });
 });
 
