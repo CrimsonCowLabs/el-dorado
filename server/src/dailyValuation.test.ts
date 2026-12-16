@@ -23,6 +23,7 @@ const equity = (over: Partial<SingleLegPosition> = {}): SingleLegPosition => ({
 });
 const put = equity({ symbol: "MSFT", instrumentType: "OPTION", optionType: "PUT", strike: 400, expiration: "2027-01-15", quantity: 2, avgCost: 3, multiplier: 100 });
 const spread: CreditSpreadPosition = {
+  spreadId: "spread-1",
   symbol: "SPY",
   instrumentType: "CREDIT_SPREAD",
   optionType: "PUT",

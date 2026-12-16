@@ -493,6 +493,8 @@ export type SingleLegPosition = {
 };
 
 export type CreditSpreadPosition = {
+  /** The spread_id its Legs share (ADR-0004), which a Spread Close names (ADR-0022). */
+  spreadId: string;
   symbol: string;
   instrumentType: "CREDIT_SPREAD";
   optionType: string | null;
@@ -528,7 +530,29 @@ export function computePositions(portfolioId: number | string): Position[] {
   // A Linked Portfolio's Positions are the ones its Broker last reported (ADR-0011, eodgooch/OpenTerminal#196).
   const fromBroker = linkedPositions(portfolioId);
   if (fromBroker) return fromBroker;
-  return foldPositions(portfolioTransactions(portfolioId));
+  return foldPositions(portfolioTransactions(portfolioId), portfolioSpreadCloses(portfolioId));
+}
+
+/** A Spread Close (ADR-0022): some of a Credit Spread's contracts closed at one net debit per share. */
+export type SpreadCloseRow = { spread_id: string; quantity: number; price: number; executed_at: string };
+
+/** A Portfolio's Spread Closes, oldest first. */
+export function portfolioSpreadCloses(portfolioId: number | string): SpreadCloseRow[] {
+  return db
+    .prepare("SELECT spread_id, quantity, price, executed_at FROM spread_closes WHERE portfolio_id = ? ORDER BY executed_at, id")
+    .all(portfolioId) as SpreadCloseRow[];
+}
+
+/**
+ * The open, hand-entered Credit Spread Position `spreadId` names in a Portfolio, the only kind a
+ * Spread Close can close: a Broker order's spread (`broker-order:`) is closed by the Broker's own
+ * fills. Undefined if there is none, or none still open.
+ */
+export function openHandEnteredSpread(portfolioId: number | string, spreadId: string): CreditSpreadPosition | undefined {
+  if (isBrokerOrderGroup(spreadId)) return undefined;
+  return computePositions(portfolioId).find(
+    (p): p is CreditSpreadPosition => p.instrumentType === "CREDIT_SPREAD" && (p as CreditSpreadPosition).spreadId === spreadId && p.quantity > 0
+  );
 }
 
 /** A Portfolio's Transactions, oldest first: the order foldPositions folds them in. */
@@ -537,11 +561,11 @@ export function portfolioTransactions(portfolioId: number | string): TxRow[] {
 }
 
 /**
- * The Positions `txs` (oldest first) add up to, as computePositions folds a manual Portfolio's
- * Transactions. Kept free of I/O so a Daily Valuation can be backfilled (#57) from the
- * Transactions up to a past day.
+ * The Positions `txs` and `closes` (each oldest first) add up to, as computePositions folds a
+ * manual Portfolio's Transactions and Spread Closes. Kept free of I/O so a Daily Valuation can
+ * be backfilled (#57) from the Transactions and Spread Closes up to a past day.
  */
-export function foldPositions(txs: readonly TxRow[]): Position[] {
+export function foldPositions(txs: readonly TxRow[], closes: readonly SpreadCloseRow[] = []): Position[] {
   // First pass: group by spread_id and classify each group's shape, so the
   // main loop below can decide per-transaction, in one pass, whether to fold
   // it as a spread Leg or through the ordinary composite-key path.
@@ -593,7 +617,28 @@ export function foldPositions(txs: readonly TxRow[]): Position[] {
     }
   >();
 
+  // A Spread Close (ADR-0022) closes `quantity` of a hand-entered spread's paired contracts on
+  // both Legs at once, at one net debit: its realized P&L is the paired contracts' net credit
+  // (short Leg's average less long Leg's) less that debit. It's folded in time order with the
+  // Transactions (a Transaction first on a tie), so it closes what was open when it was made.
+  // One naming no spread open then (never opened, or already closed) changes nothing.
+  const applyClose = (close: SpreadCloseRow) => {
+    const s = spreadStates.get(close.spread_id);
+    if (!s) return;
+    const closed = Math.min(close.quantity, s.shortLeg.qty, s.longLeg.qty);
+    if (!(closed > 0)) return;
+    const pnl = (s.shortLeg.avgPrice - s.longLeg.avgPrice - close.price) * closed * OPTION_CONTRACT_MULTIPLIER;
+    const shrink = (leg: LegFold): LegFold => {
+      const qty = leg.qty - closed;
+      return { qty, avgPrice: qty === 0 ? 0 : leg.avgPrice, realizedPnl: leg.realizedPnl };
+    };
+    s.shortLeg = { ...shrink(s.shortLeg), realizedPnl: s.shortLeg.realizedPnl + pnl };
+    s.longLeg = shrink(s.longLeg);
+  };
+  let nextClose = 0;
+
   for (const tx of txs) {
+    while (nextClose < closes.length && closes[nextClose].executed_at < tx.executed_at) applyClose(closes[nextClose++]);
     const spreadInfo = tx.spread_id != null ? validSpreads.get(tx.spread_id) : undefined;
     if (spreadInfo) {
       let s = spreadStates.get(tx.spread_id as string);
@@ -641,6 +686,7 @@ export function foldPositions(txs: readonly TxRow[]): Position[] {
     p.avgCost = stepped.avgPrice;
     p.realizedPnl = stepped.realizedPnl;
   }
+  while (nextClose < closes.length) applyClose(closes[nextClose++]);
 
   // A Broker order that opened a Credit Spread makes one Credit Spread Position of its two
   // instruments, while the short one is still short (or flat) and the long one long (or flat),
@@ -691,8 +737,8 @@ export function foldPositions(txs: readonly TxRow[]): Position[] {
       multiplier: multiplierFor(p.instrumentType),
     }));
 
-  const spreadPositions = [...spreadStates.values()]
-    .map((s) => {
+  const spreadPositions = [...spreadStates]
+    .map(([spreadId, s]) => {
       // The remaining *paired* (hedged) quantity is the smaller of the two
       // Legs' own remaining open quantity. If a manually-entered closing
       // Transaction (see the spread_id fix on POST /:id/transactions above)
@@ -728,6 +774,7 @@ export function foldPositions(txs: readonly TxRow[]): Position[] {
       const netCredit = (s.shortLeg.avgPrice - s.longLeg.avgPrice) * multiplier * quantity;
       const maxRisk = strikeWidth * multiplier * quantity - netCredit;
       return {
+        spreadId,
         symbol: s.symbol,
         instrumentType: "CREDIT_SPREAD" as const,
         optionType: s.optionType,

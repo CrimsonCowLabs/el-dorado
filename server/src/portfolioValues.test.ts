@@ -24,6 +24,7 @@ const equity = (over: Partial<SingleLegPosition> = {}): SingleLegPosition => ({
 });
 const option: SingleLegPosition = equity({ instrumentType: "OPTION", optionType: "PUT", strike: 90, expiration: "2027-01-15", quantity: 2, avgCost: 3, multiplier: 100 });
 const spread: CreditSpreadPosition = {
+  spreadId: "spread-1",
   symbol: "SPY",
   instrumentType: "CREDIT_SPREAD",
   optionType: "PUT",

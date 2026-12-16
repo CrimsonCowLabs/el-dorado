@@ -98,6 +98,7 @@ describe("backfillValuation", () => {
   const aapl = { symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 6, avgCost: 100, realizedPnl: 40, multiplier: 1 };
   const option = { ...aapl, instrumentType: "OPTION", optionType: "CALL", strike: 200, expiration: "2027-01-15", quantity: 1, avgCost: 5, realizedPnl: 0, multiplier: 100 };
   const spread = {
+    spreadId: "spread-1",
     symbol: "SPY",
     instrumentType: "CREDIT_SPREAD" as const,
     optionType: "PUT",
@@ -190,6 +191,22 @@ describe("rebuildHistory", () => {
     expect(await rebuildHistory(2, "2026-12-07", deps)).toBe("linked");
     expect(await rebuildHistory(9, "2026-12-07", deps)).toBe("not found");
     expect(await rebuildHistory(3, "2026-12-07", deps)).toEqual({ stored: [], skipped: [] });
+  });
+
+  it("holds a Credit Spread until the day of its Spread Close (ADR-0022), and not after", async () => {
+    const put = { instrument_type: "OPTION", option_type: "PUT", expiration: "2027-01-15", spread_id: "spread-1", quantity: 2, executed_at: "2026-12-01T15:00:00Z" } as const;
+    transactions[3] = [tx({ ...put, symbol: "NVDA", side: "SELL", strike: 170, price: 4 }), tx({ ...put, symbol: "NVDA", side: "BUY", strike: 160, price: 1.5 })];
+    deps.spreadCloses = (id) => (id === 3 ? [{ spread_id: "spread-1", quantity: 2, price: 0.9, executed_at: "2026-12-03T15:00:00Z" }] : []);
+
+    await rebuildHistory(3, "2026-12-07", deps);
+
+    // No stored price for either Leg: the open spread leaves a day incomplete; once closed it needs none.
+    expect(store.list({ portfolioIds: [3] }).map(({ date, incomplete }) => [date, incomplete])).toEqual([
+      ["2026-12-01", true],
+      ["2026-12-02", true],
+      ["2026-12-03", false],
+      ["2026-12-04", false],
+    ]);
   });
 });
 

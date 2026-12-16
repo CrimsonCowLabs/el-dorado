@@ -13,7 +13,7 @@ import { isLinkedPortfolio, syncLinkedPortfolio } from "./linkedPortfolios.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
-import { computePositions, portfolioTransactions } from "./routes/portfolio.js";
+import { computePositions, portfolioSpreadCloses, portfolioTransactions } from "./routes/portfolio.js";
 import type { WorkspaceStore } from "./workspace.js";
 
 /** How many symbols' daily Price Bars are fetched at once. */
@@ -96,6 +96,7 @@ export function liveBackfillDeps(): BackfillDeps {
     portfolioIds: () => (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id),
     isLinked: (id) => isLinkedPortfolio(id),
     transactions: (id) => portfolioTransactions(id),
+    spreadCloses: (id) => portfolioSpreadCloses(id),
     cashBalance: (id) => portfolioCash(id)?.cash ?? null,
     dailyCloses: historicalDailyCloses,
   };

@@ -15,6 +15,8 @@ import { writeAuditLog } from "../audit.js";
 import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH } from "../cashBalance.js";
+import { spreadCloseSchema } from "../schemas/spreadClose.js";
+import { openHandEnteredSpread } from "../routes/portfolio.js";
 import type { ToolDef } from "./types.js";
 import type { AiToolContext } from "./toolRegistry.js";
 
@@ -46,10 +48,23 @@ export const PROPOSE_TRANSACTION_TOOL: ToolDef = {
       option_type: { type: "string", enum: ["CALL", "PUT"], description: "Required for ADD/EDIT when instrument_type is OPTION." },
       strike: { type: "number", description: "Required for ADD/EDIT when instrument_type is OPTION." },
       expiration: { type: "string", description: "Required for ADD/EDIT when instrument_type is OPTION." },
+      spread_id: {
+        type: "string",
+        description:
+          "The spreadId of a Credit Spread position, to make this OPTION Transaction one of its Legs. To close " +
+          "a whole spread, or part of it, at one net price, use propose_close_credit_spread instead.",
+      },
     },
     required: ["operation"],
   },
 };
+
+/** Refuses a spread_id no Transaction of the Portfolio has, which would make a Leg of nothing. */
+function unknownSpreadId(portfolioId: number, spreadId: unknown): string | null {
+  if (spreadId == null) return null;
+  const known = db.prepare("SELECT 1 FROM transactions WHERE portfolio_id = ? AND spread_id = ? LIMIT 1").get(portfolioId, spreadId);
+  return known ? null : `spread_id ${JSON.stringify(spreadId)} is no Credit Spread of this portfolio`;
+}
 
 export type ProposeTransactionResult =
   | { ok: true; pendingActionId: number; operation: "ADD" | "EDIT" | "DELETE" }
@@ -60,7 +75,7 @@ type TransactionRow = Record<string, unknown>;
 /** Inserts the pending_actions row — the single DB-mutating "propose" step every operation funnels through. */
 export function insertPendingAction(
   portfolioId: number,
-  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH",
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH" | "CLOSE_SPREAD",
   transactionId: number | null,
   payload: unknown
 ): number {
@@ -123,6 +138,8 @@ export async function runProposeTransactionTool(args: Record<string, unknown>, {
 
     const parsed = txSchema.safeParse(args);
     if (!parsed.success) return { ok: false, error: parsed.error.message };
+    const unknown = unknownSpreadId(portfolio.id, parsed.data.spread_id);
+    if (unknown) return { ok: false, error: unknown };
     const pendingActionId = insertPendingAction(portfolio.id, "EDIT", transactionId, parsed.data);
     return { ok: true, pendingActionId, operation };
   }
@@ -130,8 +147,60 @@ export async function runProposeTransactionTool(args: Record<string, unknown>, {
   // ADD
   const parsed = txSchema.safeParse(args);
   if (!parsed.success) return { ok: false, error: parsed.error.message };
+  const unknown = unknownSpreadId(portfolio.id, parsed.data.spread_id);
+  if (unknown) return { ok: false, error: unknown };
   const pendingActionId = insertPendingAction(portfolio.id, "ADD", null, parsed.data);
   return { ok: true, pendingActionId, operation };
+}
+
+export const PROPOSE_CLOSE_CREDIT_SPREAD_TOOL: ToolDef = {
+  name: "propose_close_credit_spread",
+  description:
+    "Propose closing some or all contracts of an open Credit Spread position at one net debit for both Legs, " +
+    "the single price a brokerage reports for a spread's closing order (e.g. a screenshot showing the spread " +
+    "closed for 0.45). Never ask the user for each Leg's price: a brokerage doesn't show one. Name the spread " +
+    "by the spreadId on its CREDIT_SPREAD position. Like propose_transaction, this only creates a Pending " +
+    "Action the user must confirm or reject.",
+  parameters: {
+    type: "object",
+    properties: {
+      spread_id: { type: "string", description: "The spreadId of the open CREDIT_SPREAD position to close." },
+      quantity: { type: "number", description: "Contracts closed; at most the position's open quantity." },
+      price: { type: "number", description: "The net debit paid per share for both Legs, e.g. 0.45 (not ×100)." },
+      executed_at: { type: "string", description: "ISO 8601 timestamp of the closing fill." },
+    },
+    required: ["spread_id", "quantity", "price", "executed_at"],
+  },
+};
+
+export type ProposeCloseCreditSpreadResult = { ok: true; pendingActionId: number } | { ok: false; error: string };
+
+/**
+ * Executes propose_close_credit_spread (ADR-0022): a CLOSE_SPREAD Pending Action against the
+ * User's first Portfolio, as propose_transaction works on. Its payload also snapshots the spread's
+ * symbol, type, expiration and strikes, so the Pending Actions panel can say which spread it closes.
+ */
+export async function runProposeCloseCreditSpreadTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<ProposeCloseCreditSpreadResult> {
+  const portfolio = firstPortfolio(userId);
+  if (!portfolio) return { ok: false, error: "no portfolio exists to propose closing a spread in" };
+  if (isLinkedPortfolio(portfolio.id)) return { ok: false, error: LINKED_PORTFOLIO_LOCKED };
+  const parsed = spreadCloseSchema.safeParse(args);
+  if (!parsed.success) return { ok: false, error: parsed.error.message };
+  const close = parsed.data;
+  const spread = openHandEnteredSpread(portfolio.id, close.spread_id);
+  if (!spread) return { ok: false, error: `no open, hand-entered Credit Spread has spreadId ${JSON.stringify(close.spread_id)}` };
+  if (close.quantity > spread.quantity) {
+    return { ok: false, error: `only ${spread.quantity} contract(s) of that spread are open, not ${close.quantity}` };
+  }
+  const pendingActionId = insertPendingAction(portfolio.id, "CLOSE_SPREAD", null, {
+    ...close,
+    symbol: spread.symbol,
+    option_type: spread.optionType,
+    expiration: spread.expiration,
+    short_strike: spread.shortStrike,
+    long_strike: spread.longStrike,
+  });
+  return { ok: true, pendingActionId };
 }
 
 export const PROPOSE_CASH_BALANCE_TOOL: ToolDef = {

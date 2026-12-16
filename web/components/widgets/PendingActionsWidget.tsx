@@ -10,7 +10,7 @@ type Portfolio = { id: number; name: string };
 export type PendingAction = {
   id: number;
   portfolio_id: number;
-  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH" | "CLOSE_SPREAD";
   status: "pending" | "confirmed" | "rejected";
   transaction_id: number | null;
   payload: string;
@@ -31,6 +31,22 @@ type TxPayload = {
   option_type: "CALL" | "PUT" | null;
   strike: number | null;
   expiration: string | null;
+  /** The Credit Spread this Transaction is a Leg of (ADR-0004), kept when it is confirmed. */
+  spread_id?: string | null;
+};
+
+// A CLOSE_SPREAD's payload (ADR-0022): the Spread Close proposed, one net debit per share for both
+// Legs, and a snapshot of which spread it closes (see server/src/llm/transactionTools.ts).
+type SpreadClosePayload = {
+  spread_id: string;
+  quantity: number;
+  price: number;
+  executed_at: string;
+  symbol: string;
+  option_type: "CALL" | "PUT" | null;
+  expiration: string | null;
+  short_strike: number;
+  long_strike: number;
 };
 
 type Form = {
@@ -106,12 +122,85 @@ function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
   );
 }
 
+type CardProps = { pa: PendingAction; pid: number; onDone?: (said: string) => void };
+
 /**
- * A proposed Transaction ADD, EDIT or DELETE: confirmed as it stands or as changed here, or
- * rejected. Also lists a statement's opening Transactions on the Accounts page (#59), whose Edit
- * panel (#98) is told what each did (`onDone`), since the card goes once it's settled.
+ * A proposed ledger change, a Transaction's or a Spread Close's, confirmed as it stands or as
+ * changed here, or rejected. Also lists a statement's opening Transactions on the Accounts page
+ * (#59), whose Edit panel (#98) is told what each did (`onDone`), since the card goes once it's settled.
  */
-export function PendingActionCard({ pa, pid, onDone }: { pa: PendingAction; pid: number; onDone?: (said: string) => void }) {
+export function PendingActionCard(props: CardProps) {
+  return props.pa.operation === "CLOSE_SPREAD" ? <SpreadCloseCard {...props} /> : <TransactionProposalCard {...props} />;
+}
+
+/**
+ * A CLOSE_SPREAD Pending Action (ADR-0022): closing contracts of a Credit Spread at one net debit
+ * for both Legs, as a brokerage reports the closing order, with no price per Leg.
+ */
+function SpreadCloseCard({ pa, pid, onDone }: CardProps) {
+  const qc = useQueryClient();
+  const payload = JSON.parse(pa.payload) as SpreadClosePayload;
+  const [quantity, setQuantity] = useState(String(payload.quantity));
+  const [price, setPrice] = useState(String(payload.price));
+  const [executedAt, setExecutedAt] = useState(payload.executed_at);
+  const valid = Number(quantity) > 0 && price.trim() !== "" && Number(price) >= 0 && executedAt.trim() !== "";
+  const spread = `${payload.symbol} ${payload.option_type ?? ""} ${payload.short_strike}/${payload.long_strike} ${payload.expiration ?? ""}`;
+
+  function invalidateAll() {
+    qc.invalidateQueries({ queryKey: ["pending-actions", pid] });
+    qc.invalidateQueries({ queryKey: ["positions", pid] });
+    qc.invalidateQueries({ queryKey: ["portfolio-values"] });
+  }
+  const confirm = useMutation({
+    mutationFn: () =>
+      apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/confirm`, {
+        spread_id: payload.spread_id,
+        quantity: Number(quantity),
+        price: Number(price),
+        executed_at: executedAt,
+      }),
+    onSuccess: () => {
+      invalidateAll();
+      onDone?.(`Closed ${quantity} of ${spread}.`);
+    },
+  });
+  const reject = useMutation({
+    mutationFn: () => apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/reject`, {}),
+    onSuccess: () => {
+      invalidateAll();
+      onDone?.(`Rejected closing ${spread}.`);
+    },
+  });
+  const busy = confirm.isPending || reject.isPending;
+  return (
+    <div className="border-b border-[var(--border)] p-2 space-y-1">
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="amber font-bold">CLOSE SPREAD</span>
+        <span className="dim">proposed {new Date(pa.created_at).toLocaleString()}</span>
+      </div>
+      <div className="text-[12px] font-bold" data-testid="spread-close-spread">{spread}</div>
+      <div className="flex gap-1 flex-wrap items-center">
+        <input className="w-20" placeholder="Qty" aria-label="Contracts closed" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+        <span className="dim">@ net debit</span>
+        <input className="w-24" placeholder="Net debit" aria-label="Net debit per share" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <input className="w-40" placeholder="Executed at" aria-label="Executed at" value={executedAt} onChange={(e) => setExecutedAt(e.target.value)} />
+      </div>
+      <div className="flex gap-2 items-center">
+        <button className="term-btn" disabled={busy || !valid} onClick={() => confirm.mutate()}>
+          CONFIRM
+        </button>
+        <button className="term-btn hover:text-[var(--down)]" disabled={busy} onClick={() => reject.mutate()}>
+          REJECT
+        </button>
+        {confirm.error && <span className="down text-[11px]">{(confirm.error as Error).message}</span>}
+        {reject.error && <span className="down text-[11px]">{(reject.error as Error).message}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** A proposed Transaction ADD, EDIT or DELETE. */
+function TransactionProposalCard({ pa, pid, onDone }: CardProps) {
   const qc = useQueryClient();
   const payload = JSON.parse(pa.payload) as TxPayload;
   const [form, setForm] = useState<Form>(() => formFromPayload(payload));
@@ -138,7 +227,8 @@ export function PendingActionCard({ pa, pid, onDone }: { pa: PendingAction; pid:
         pa.operation === "DELETE"
           ? {}
           : form.instrument_type === "OPTION"
-          ? { ...base, option_type: form.option_type, strike: Number(form.strike), expiration: form.expiration }
+          ? // The Leg's spread_id goes back as proposed: without it the Leg is no part of its spread.
+            { ...base, option_type: form.option_type, strike: Number(form.strike), expiration: form.expiration, spread_id: payload.spread_id ?? null }
           : base;
       return apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/confirm`, body);
     },
@@ -164,6 +254,7 @@ export function PendingActionCard({ pa, pid, onDone }: { pa: PendingAction; pid:
         <span className="amber font-bold">{pa.operation}</span>
         <span className="dim">proposed {new Date(pa.created_at).toLocaleString()}</span>
         {pa.operation !== "ADD" && <span className="dim">tx #{pa.transaction_id}</span>}
+        {payload.spread_id && <span className="dim">Credit Spread Leg</span>}
       </div>
 
       {pa.operation === "DELETE" ? (

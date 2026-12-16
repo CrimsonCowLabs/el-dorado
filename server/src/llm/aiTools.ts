@@ -11,6 +11,8 @@ import {
   runGetTransactionHistoryTool,
   PROPOSE_CASH_BALANCE_TOOL,
   runProposeCashBalanceTool,
+  PROPOSE_CLOSE_CREDIT_SPREAD_TOOL,
+  runProposeCloseCreditSpreadTool,
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
@@ -36,3 +38,5 @@ aiToolRegistry.register({ def: PROPOSE_CASH_BALANCE_TOOL, run: runProposeCashBal
 aiToolRegistry.register({ def: GET_VALUATION_HISTORY_TOOL, run: runGetValuationHistoryTool });
 // A statement is imported only as Pending Actions: opening Transactions and a SET_CASH (ADR-0019, #59).
 aiToolRegistry.register({ def: PROPOSE_STATEMENT_IMPORT_TOOL, run: runProposeStatementImportTool });
+// A Credit Spread is closed at one net debit, as a Broker fills it, only as a CLOSE_SPREAD Pending Action (ADR-0022).
+aiToolRegistry.register({ def: PROPOSE_CLOSE_CREDIT_SPREAD_TOOL, run: runProposeCloseCreditSpreadTool });

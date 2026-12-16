@@ -14,6 +14,7 @@ const equity: SingleLegPositionSnapshot = {
 };
 
 const creditSpread: CreditSpreadPositionSnapshot = {
+  spreadId: "spread-1",
   symbol: "SPY",
   instrumentType: "CREDIT_SPREAD",
   optionType: "PUT",

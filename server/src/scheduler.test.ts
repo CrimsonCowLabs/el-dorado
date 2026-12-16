@@ -386,6 +386,7 @@ describe("scheduler on an early-close day", () => {
 describe("runManagementEvaluationSweep", () => {
   function fakePosition(overrides: Partial<CreditSpreadPosition> = {}): CreditSpreadPosition {
     return {
+      spreadId: "spread-1",
       symbol: "SPY",
       instrumentType: "CREDIT_SPREAD",
       optionType: "CALL",

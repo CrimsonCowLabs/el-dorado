@@ -21,6 +21,8 @@ export type SingleLegPositionSnapshot = {
   multiplier: number;
 };
 export type CreditSpreadPositionSnapshot = {
+  /** Its Legs' shared spread_id: what the model names to close it (ADR-0022). */
+  spreadId: string;
   symbol: string;
   instrumentType: "CREDIT_SPREAD";
   optionType: "CALL" | "PUT" | null;

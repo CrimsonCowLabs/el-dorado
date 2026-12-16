@@ -136,21 +136,22 @@ const PORTFOLIO_COLUMNS = [
   { name: "cash_updated_at", ddl: "cash_updated_at TEXT" },
 ];
 
-// A Pending Action's operations: a Transaction's ADD, EDIT or DELETE (ADR-0002), or SET_CASH, a
-// proposed Cash Balance (ADR-0019, #55). Shared by the CREATE TABLE below and the rebuild that
-// widens the CHECK for SET_CASH further down, so the two can't drift apart.
+// A Pending Action's operations: a Transaction's ADD, EDIT or DELETE (ADR-0002), SET_CASH, a
+// proposed Cash Balance (ADR-0019, #55), or CLOSE_SPREAD, a proposed Spread Close (ADR-0022).
+// Shared by the CREATE TABLE below and the rebuild that widens the CHECK further down, so the
+// two can't drift apart.
 const pendingActionsTableSql = (name: string, { ifNotExists = false } = {}) => `
 CREATE TABLE ${ifNotExists ? "IF NOT EXISTS " : ""}${name} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
-  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH')),
+  operation TEXT NOT NULL CHECK (operation IN ('ADD','EDIT','DELETE','SET_CASH','CLOSE_SPREAD')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','rejected')),
   -- ON DELETE SET NULL (not the default NO ACTION): confirming a DELETE Pending
   -- Action actually deletes the target transactions row, and this table's own
   -- row must survive that (Pending Actions never auto-expire or get deleted) —
   -- the payload JSON snapshot below is what keeps it self-contained afterwards.
-  transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD and SET_CASH
-  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, or SET_CASH's { cash }
+  transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, -- target tx for EDIT/DELETE; NULL for ADD, SET_CASH and CLOSE_SPREAD
+  payload TEXT NOT NULL, -- JSON snapshot of the proposed (or, for DELETE, current) transaction fields, SET_CASH's { cash }, or CLOSE_SPREAD's Spread Close
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT,
   ${USER_ID_COLUMN_DDL}
@@ -177,6 +178,22 @@ db.exec(`
 ${portfoliosTableSql("portfolios", { ifNotExists: true })};
 ${pendingActionsTableSql("pending_actions", { ifNotExists: true })};
 ${transactionsTableSql("transactions", { ifNotExists: true })};
+-- A Spread Close (ADR-0022): closing some or all of a hand-entered Credit Spread at one net debit
+-- per share for both Legs, as a Broker fills a spread's closing order, with no per-Leg price.
+-- Keyed by the spread's spread_id (no FK: spread_id isn't a key of any table, ADR-0004).
+CREATE TABLE IF NOT EXISTS spread_closes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  spread_id TEXT NOT NULL,
+  quantity REAL NOT NULL CHECK (quantity > 0),
+  price REAL NOT NULL CHECK (price >= 0),
+  executed_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual','ai')),
+  pending_action_id INTEGER REFERENCES pending_actions(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ${USER_ID_COLUMN_DDL}
+);
+CREATE INDEX IF NOT EXISTS spread_closes_portfolio_idx ON spread_closes(portfolio_id, spread_id);
 -- A Memory Entry (see CONTEXT.md): a distilled, AI-authored note the assistant
 -- saves on its own via the write_memory tool, with no propose/confirm gate.
 -- Not portfolio-scoped (memory is per User, ADR-0021, not per-portfolio) and no updated_at/
@@ -314,6 +331,7 @@ ${DAILY_VALUATION_TABLES_SQL}
 export const OWNED_TABLES = [
   "portfolios",
   "transactions",
+  "spread_closes",
   "pending_actions",
   "portfolio_links",
   "orders",
@@ -421,22 +439,23 @@ for (const col of PORTFOLIO_COLUMNS) {
   if (!portfolioColumns.has(col.name)) db.exec(`ALTER TABLE portfolios ADD COLUMN ${col.ddl}`);
 }
 
-// Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55), rebuilt the
-// way the transactions table is above, since transactions.pending_action_id points at it. A
-// no-op on a fresh DB, whose CREATE TABLE already has SET_CASH.
+// Migration for a pending_actions table whose operation CHECK predates SET_CASH (#55) or
+// CLOSE_SPREAD (ADR-0022), rebuilt the way the transactions table is above, since
+// transactions.pending_action_id and spread_closes.pending_action_id point at it. A no-op on a
+// fresh DB, whose CREATE TABLE already has both.
 const pendingActionsSql = (
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'").get() as { sql: string }
 ).sql;
-if (!pendingActionsSql.includes("'SET_CASH'")) {
+if (!pendingActionsSql.includes("'CLOSE_SPREAD'")) {
   const columns = "id, portfolio_id, operation, status, transaction_id, payload, created_at, resolved_at, user_id";
   db.pragma("foreign_keys = OFF");
   try {
     db.transaction(() => {
       db.exec(`
-        ${pendingActionsTableSql("pending_actions_with_set_cash")};
-        INSERT INTO pending_actions_with_set_cash (${columns}) SELECT ${columns} FROM pending_actions;
+        ${pendingActionsTableSql("pending_actions_widened")};
+        INSERT INTO pending_actions_widened (${columns}) SELECT ${columns} FROM pending_actions;
         DROP TABLE pending_actions;
-        ALTER TABLE pending_actions_with_set_cash RENAME TO pending_actions;
+        ALTER TABLE pending_actions_widened RENAME TO pending_actions;
       `);
       const broken = db.pragma("foreign_key_check") as unknown[];
       if (broken.length > 0) throw new Error(`pending_actions migration broke ${broken.length} foreign key(s)`);

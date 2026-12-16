@@ -6,6 +6,8 @@ import { isLinkedPortfolio, refuseIfLinked } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
 import { onlyOwnPortfolio, PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
 import { z } from "zod";
+import { spreadCloseSchema } from "../schemas/spreadClose.js";
+import { openHandEnteredSpread } from "./portfolio.js";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human
 // review. This router is mounted on the same "/api/portfolios" prefix as
@@ -21,7 +23,7 @@ type PendingActionRow = {
   portfolio_id: number;
   /** Its Portfolio's User, whose Audit Log its lifecycle goes in. */
   user_id: number;
-  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH";
+  operation: "ADD" | "EDIT" | "DELETE" | "SET_CASH" | "CLOSE_SPREAD";
   status: "pending" | "confirmed" | "rejected";
   transaction_id: number | null;
   payload: string;
@@ -103,6 +105,46 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   }
   if (refuseIfLinked(res, req.params.id)) return;
 
+  // CLOSE_SPREAD (ADR-0022) records a Spread Close of the quantity, net debit and time confirmed,
+  // which the user may have changed from the ones proposed. Checked again against the spread as
+  // it is now, since it may have been closed since: left pending, like a gone target below.
+  if (pa.operation === "CLOSE_SPREAD") {
+    const parsed = spreadCloseSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
+    const close = parsed.data;
+    const spread = openHandEnteredSpread(req.params.id, close.spread_id);
+    if (!spread || close.quantity > spread.quantity) {
+      return res.status(409).json({
+        error: spread
+          ? `only ${spread.quantity} contract(s) of that spread are open, not ${close.quantity}`
+          : "that Credit Spread is no longer open; reject this pending action",
+      });
+    }
+    const info = db.transaction(() => {
+      const inserted = db
+        .prepare(
+          `INSERT INTO spread_closes (portfolio_id, user_id, spread_id, quantity, price, executed_at, source, pending_action_id)
+           VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, 'ai', ?)`
+        )
+        .run(req.params.id, req.params.id, close.spread_id, close.quantity, close.price, close.executed_at, pa.id);
+      resolvePendingAction(pa.id, "confirmed");
+      return inserted;
+    })();
+    writeAuditLog({
+      userId: pa.user_id,
+      eventType: "pending_action",
+      summary: `confirmed CLOSE_SPREAD (pending action #${pa.id})`,
+      detail: {
+        action: "confirmed",
+        operation: pa.operation,
+        pendingActionId: pa.id,
+        before: JSON.parse(pa.payload),
+        after: { spreadCloseId: info.lastInsertRowid, source: "ai", ...close },
+      },
+    });
+    return res.status(201).json({ id: info.lastInsertRowid, ...close });
+  }
+
   if (pa.operation === "DELETE") {
     const info = db.prepare("DELETE FROM transactions WHERE id = ? AND portfolio_id = ?").run(pa.transaction_id, req.params.id);
     if (info.changes === 0) return respondTargetGone(res, pa);
@@ -129,8 +171,8 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
   if (pa.operation === "ADD") {
     const info = db
       .prepare(
-        `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, source, pending_action_id)
-         VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?)`
+        `INSERT INTO transactions (portfolio_id, user_id, symbol, side, quantity, price, executed_at, instrument_type, option_type, strike, expiration, spread_id, source, pending_action_id)
+         VALUES (?, ${PORTFOLIO_USER_SQL}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?)`
       )
       .run(
         req.params.id,
@@ -144,6 +186,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
         t.option_type,
         t.strike,
         t.expiration,
+        t.spread_id,
         pa.id
       );
     resolvePendingAction(pa.id, "confirmed");
@@ -164,10 +207,11 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
 
   // EDIT: also re-tags the edited row with source='ai' + pending_action_id so
   // the row documents that its current values came from an AI-confirmed edit,
-  // same provenance contract as ADD above.
+  // same provenance contract as ADD above. A spread_id confirmed links the row to that Credit
+  // Spread; none keeps the one it has, so editing a Leg's price never unlinks it from its spread.
   const editInfo = db
     .prepare(
-      "UPDATE transactions SET symbol = ?, side = ?, quantity = ?, price = ?, executed_at = ?, instrument_type = ?, option_type = ?, strike = ?, expiration = ?, source = 'ai', pending_action_id = ? WHERE id = ? AND portfolio_id = ?"
+      "UPDATE transactions SET symbol = ?, side = ?, quantity = ?, price = ?, executed_at = ?, instrument_type = ?, option_type = ?, strike = ?, expiration = ?, spread_id = COALESCE(?, spread_id), source = 'ai', pending_action_id = ? WHERE id = ? AND portfolio_id = ?"
     )
     .run(
       t.symbol,
@@ -179,6 +223,7 @@ pendingActionsRouter.post("/:id/pending-actions/:paId/confirm", (req, res) => {
       t.option_type,
       t.strike,
       t.expiration,
+      t.spread_id,
       pa.id,
       pa.transaction_id,
       req.params.id

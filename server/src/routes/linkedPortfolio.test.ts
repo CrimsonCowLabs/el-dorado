@@ -565,6 +565,7 @@ describe("unlinking a Linked Portfolio (eodgooch/OpenTerminal#198)", () => {
     ]);
     expect(body).toEqual([
       {
+        spreadId: "broker-order:O-1",
         symbol: "SPY",
         instrumentType: "CREDIT_SPREAD",
         optionType: "PUT",

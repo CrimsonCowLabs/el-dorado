@@ -100,6 +100,7 @@ describe("recommendAction", () => {
 
 function position(overrides: Partial<CreditSpreadPosition> = {}): CreditSpreadPosition {
   return {
+    spreadId: "spread-1",
     symbol: "SPY",
     instrumentType: "CREDIT_SPREAD",
     optionType: "CALL",

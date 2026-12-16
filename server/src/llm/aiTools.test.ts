@@ -9,6 +9,8 @@ import {
   runGetTransactionHistoryTool,
   PROPOSE_CASH_BALANCE_TOOL,
   runProposeCashBalanceTool,
+  PROPOSE_CLOSE_CREDIT_SPREAD_TOOL,
+  runProposeCloseCreditSpreadTool,
 } from "./transactionTools.js";
 import { GET_QUOTE_TOOL, runGetQuoteTool, GET_OPTION_CHAIN_TOOL, runGetOptionChainTool } from "./marketTools.js";
 import { PROPOSE_ORDER_TOOL, runProposeOrderTool } from "./orderTools.js";
@@ -32,6 +34,7 @@ describe("aiToolRegistry (built-ins)", () => {
       PROPOSE_CASH_BALANCE_TOOL,
       GET_VALUATION_HISTORY_TOOL,
       PROPOSE_STATEMENT_IMPORT_TOOL,
+      PROPOSE_CLOSE_CREDIT_SPREAD_TOOL,
     ]);
   });
 
@@ -47,5 +50,6 @@ describe("aiToolRegistry (built-ins)", () => {
     expect(aiToolRegistry.get(PROPOSE_CASH_BALANCE_TOOL.name)?.run).toBe(runProposeCashBalanceTool);
     expect(aiToolRegistry.get(GET_VALUATION_HISTORY_TOOL.name)?.run).toBe(runGetValuationHistoryTool);
     expect(aiToolRegistry.get(PROPOSE_STATEMENT_IMPORT_TOOL.name)?.run).toBe(runProposeStatementImportTool);
+    expect(aiToolRegistry.get(PROPOSE_CLOSE_CREDIT_SPREAD_TOOL.name)?.run).toBe(runProposeCloseCreditSpreadTool);
   });
 });

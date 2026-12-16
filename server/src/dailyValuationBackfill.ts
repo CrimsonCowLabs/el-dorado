@@ -20,7 +20,7 @@ import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { valuePortfolio } from "./dailyValuation.js";
 import { MARKET_CALENDAR, type ValuationCalendar } from "./dailyValuationJob.js";
 import type { DailyValuationStore, ValuedPosition } from "./dailyValuationStore.js";
-import { foldPositions, type CreditSpreadPosition, type Position, type SingleLegPosition, type TxRow } from "./routes/portfolio.js";
+import { foldPositions, type CreditSpreadPosition, type Position, type SingleLegPosition, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
 
 /** The ET trading day (YYYY-MM-DD) a Transaction's `executed_at` falls on. */
 export function transactionDay(executedAt: string): string {
@@ -97,6 +97,8 @@ export interface BackfillDeps {
   isLinked(portfolioId: number): boolean;
   /** A Portfolio's Transactions, oldest first. */
   transactions(portfolioId: number): TxRow[];
+  /** A Portfolio's Spread Closes (ADR-0022), oldest first; none when left out. */
+  spreadCloses?(portfolioId: number): SpreadCloseRow[];
   /** A manual Portfolio's current Cash Balance, or null when it's gone. */
   cashBalance(portfolioId: number): number | null;
   /** Each of `symbols`' daily closes from `from` (YYYY-MM-DD) on, by date. A symbol that fails is left out. */
@@ -127,12 +129,16 @@ export async function backfillPortfolio(portfolioId: number, dates: readonly str
   if (todo.length === 0) return result;
 
   const txs = deps.transactions(portfolioId).map((tx) => ({ tx, day: transactionDay(tx.executed_at) }));
+  const spreadCloses = (deps.spreadCloses?.(portfolioId) ?? []).map((close) => ({ close, day: transactionDay(close.executed_at) }));
   const last = todo[todo.length - 1];
   const symbols = [...new Set(txs.filter(({ tx, day }) => day <= last && tx.instrument_type !== "OPTION").map(({ tx }) => tx.symbol.trim().toUpperCase()))];
   const closes = symbols.length > 0 ? await deps.dailyCloses(symbols, todo[0]) : new Map<string, Map<string, number>>();
 
   for (const date of todo) {
-    const positions = foldPositions(txs.filter(({ day }) => day <= date).map(({ tx }) => tx));
+    const positions = foldPositions(
+      txs.filter(({ day }) => day <= date).map(({ tx }) => tx),
+      spreadCloses.filter(({ day }) => day <= date).map(({ close }) => close)
+    );
     const valued = backfillValuation(
       date,
       { positions, cash },

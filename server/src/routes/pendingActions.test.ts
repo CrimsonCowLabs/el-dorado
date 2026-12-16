@@ -168,6 +168,38 @@ describe("POST /:id/pending-actions/:paId/confirm", () => {
     expect(pa.status).toBe("confirmed");
   });
 
+  // A confirmed Leg keeps the Credit Spread it was proposed for: without its spread_id, a buy-back
+  // of a spread's short Leg opened a stray long option and left the spread open.
+  const LEG = {
+    symbol: "NVDA", side: "BUY", quantity: 1, price: 1.2, executed_at: "2026-12-10T00:00:00Z",
+    instrument_type: "OPTION", option_type: "PUT", strike: 170, expiration: "2027-01-15",
+  };
+  async function confirm(paId: number, body: unknown) {
+    const res = fakeRes();
+    await getHandler(pendingActionsRouter, "/:id/pending-actions/:paId/confirm", "post")(
+      { params: { id: String(portfolioId), paId: String(paId) }, body } as unknown as Request, res, () => {}
+    );
+    return res;
+  }
+
+  it("ADD: keeps the spread_id it was confirmed with", async () => {
+    const payload = { ...LEG, spread_id: "spread-add" };
+    const res = await confirm(insertPendingAction("ADD", null, payload), payload);
+
+    const { id } = (res.json as any).mock.calls[0][0];
+    expect(db.prepare("SELECT spread_id FROM transactions WHERE id = ?").get(id)).toEqual({ spread_id: "spread-add" });
+  });
+
+  it("EDIT: sets the spread_id it was confirmed with, and keeps the row's own when confirmed with none", async () => {
+    const txId = await addTransaction({ ...LEG, side: "SELL", spread_id: "spread-edit" });
+
+    await confirm(insertPendingAction("EDIT", txId, { ...LEG, side: "SELL", price: 4 }), { ...LEG, side: "SELL", price: 4 });
+    expect(db.prepare("SELECT price, spread_id FROM transactions WHERE id = ?").get(txId)).toEqual({ price: 4, spread_id: "spread-edit" });
+
+    await confirm(insertPendingAction("EDIT", txId, { ...LEG, side: "SELL", spread_id: "spread-other" }), { ...LEG, side: "SELL", spread_id: "spread-other" });
+    expect(db.prepare("SELECT spread_id FROM transactions WHERE id = ?").get(txId)).toEqual({ spread_id: "spread-other" });
+  });
+
   it("DELETE: removes the right row and needs no request body", async () => {
     const txId = await addTransaction({
       symbol: "tsla",

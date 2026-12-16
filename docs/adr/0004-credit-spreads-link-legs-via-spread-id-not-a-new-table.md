@@ -9,3 +9,5 @@ Two Transactions sharing a `spread_id` must satisfy these invariants to be a val
 (Amended with ADR-0011: the Legs of any multi-leg order filled at a Broker, up to 4, now share a `spread_id` when imported into a Linked Portfolio. That grouping is for display only, because the Broker still reports one Position per option. The 2-leg invariants above still apply to Credit Spreads entered by hand.)
 
 (Amended again with #198: once a Linked Portfolio is unlinked, its `broker-order:` groups are still orders, not spreads. Only a two-Leg order meeting the invariants above makes a Credit Spread Position, paired from the two instruments' net holdings, so the order that later closed it nets it out.)
+
+(Amended with ADR-0022: a hand-entered Credit Spread can also be closed, in whole or in part, by a Spread Close: one net debit for both Legs, kept in its own `spread_closes` table, as a brokerage reports the closing order.)
