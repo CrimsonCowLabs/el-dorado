@@ -128,9 +128,14 @@
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
+/* The empty and loading states hold the plot's height, so the page doesn't jump when it draws */
 .accounts-board .accounts-chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
   margin: 0;
-  padding: 40px 0;
+  padding: 0 12px;
   text-align: center;
   font-size: 14px;
   color: var(--so-text-muted);
@@ -192,9 +197,9 @@
   font-size: 18px;
   color: var(--so-text);
 }
-/* An empty group's tile: dimmed by its colours, never by fading its text, so it stays readable */
+/* An empty group's tile: dimmed by a dashed edge, no face and a muted value, never by fading its text, so it stays readable */
 .accounts-board .accounts-tile[data-empty] {
-  border-color: var(--so-rule);
+  border-style: dashed;
   background: transparent;
 }
 .accounts-board .accounts-tile[data-empty] .accounts-tile-value {
@@ -205,6 +210,9 @@
 }
 
 @media (max-width: 799.98px) {
+  .accounts-board .accounts-chart-empty {
+    min-height: 160px;
+  }
   .accounts-board .accounts-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -243,11 +251,13 @@
 .accounts-board .dim {
   color: var(--so-text-muted);
 }
-/* No green for a gain (or a BUY) on this page */
-.accounts-board .up {
+/* No green or red for a gain, a loss, a BUY or a SELL on this page (the Two Lamps Rule). The
+   shared AI chat, statement import and Pending Action card also mark their errors "down" (a
+   block, or text at their small sizes): those keep the board's red, since an error is a refusal. */
+.accounts-board :is(.up, .down) {
   color: inherit;
 }
-.accounts-board .down {
+.accounts-board :is(div.down, .down.text-xs, .down.text-\[11px\]) {
   color: var(--so-red);
 }
 .accounts-board button.term-btn {
@@ -264,6 +274,10 @@
 .accounts-board button.term-btn:hover {
   border-color: var(--so-steel-hi);
   color: var(--so-text);
+}
+/* A Cash Balance in the board's 16px face, cents included */
+.accounts-board input[inputmode="decimal"] {
+  width: 9.5rem;
 }
 .accounts-board select {
   min-height: 36px;

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 // Settings, the Workspace and the TopBar are unchanged, and it gives gains and losses no colour.
 
 const css = readFileSync(fileURLToPath(new URL("./accountsBoard.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-const selectors = [...css.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{/g)].flatMap((m) => m[1].split(",").map((s) => s.trim()));
+const selectors = [...css.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{/g)].flatMap((m) => m[1].split(/,(?![^(]*\))/).map((s) => s.trim()));
 
 describe("accountsBoard.css", () => {
   it("keeps every rule under .accounts-board", () => {

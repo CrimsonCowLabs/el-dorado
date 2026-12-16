@@ -93,15 +93,18 @@ export default function AccountsList() {
 
   return (
     <div className="accounts-list" data-testid="accounts-list">
+      {/* While the Portfolios load the chart's frame holds the page's top, saying so. */}
+      {(portfoliosQuery.isLoading || portfolios.length > 0) && (
+        <ValuationChart
+          label={chartLabel}
+          points={selectedSeries(valuationHistory, selection)}
+          range={range}
+          onRange={setRange}
+          loading={portfoliosQuery.isLoading || valuationHistoryQuery.isLoading}
+        />
+      )}
       {portfolios.length > 0 && (
         <>
-          <ValuationChart
-            label={chartLabel}
-            points={selectedSeries(valuationHistory, selection)}
-            range={range}
-            onRange={setRange}
-            loading={valuationHistoryQuery.isLoading}
-          />
           {valuationHistoryQuery.error && <BoardError error={valuationHistoryQuery.error} />}
           <SelectorTiles tiles={tiles} selection={selection} onSelect={setSelection} />
           {valuesQuery.error && <BoardError error={valuesQuery.error} />}
