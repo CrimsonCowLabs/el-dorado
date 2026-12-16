@@ -127,8 +127,8 @@ export function settingsItemOf(
 // ---- The board ----
 
 /**
- * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set and working (a check not run yet
- * counts as working); `unlit`, not set or off; `failing` red, a failed check or a refused key;
+ * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set, and no check has failed (a row set
+ * but not checked yet stays lit, its value reading "not checked yet"); `unlit`, not set or off; `failing` red, a failed check or a refused key;
  * `checking`, a check is running; `saving`, its panel is saving it, the lamp dimmed to glass
  * until it relights (#87); `locked`, set by environment, so it can't be changed here; `unknown`,
  * what it shows couldn't be loaded, so the lamp claims nothing, held dim in glass (#91). A save
@@ -211,7 +211,7 @@ export type SettingsBoardInput = {
 type RowState = {
   label: string;
   value: string;
-  /** Its base lamp: whether it is set (and working, as far as is known). */
+  /** Its base lamp: whether it is set (lit unless a check has failed). */
   on: boolean;
   failing?: boolean;
   /** What it shows couldn't be loaded (#91). */

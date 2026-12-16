@@ -413,4 +413,25 @@ describe("SettingsShell", () => {
     expect(valueOf("tasty")).toBe("Credentials refused.");
     expect(fetchMock.mock.calls.filter(([path]) => path === "/api/settings/plugins/tasty/check-on-load")).toHaveLength(1);
   });
+
+  // #89: a lit lamp means set, and no check has failed. A Broker whose on-load check came back
+  // without checking (the server didn't find it ready) is set and not checked yet: lit, and its
+  // value cell says so.
+  it("keeps a set Broker whose connection hasn't been checked lit, reading not checked yet", async () => {
+    const token = { key: "token", label: "Token", description: "", source: "stored", editable: true, required: true, missing: false, perUser: true, type: "secret", set: true, last4: "1234" };
+    const broker = { ...plugin("tasty"), settings: [token], connection: { state: "not-checked" } } as PluginView;
+    const fetchMock = vi.fn((path: string) => {
+      // The server answers with the list as it is: the connection still not checked.
+      if (path === "/api/settings/plugins/tasty/check-on-load") return Promise.resolve(json({ plugins: [broker] }));
+      if (path === "/api/settings/plugins") return Promise.resolve(json({ plugins: [broker] }));
+      return new Promise<Response>(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderAt("/settings/passkeys", { role: "user", plugins: [broker] });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const row = link("tasty").closest("tr")!;
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/settings/plugins/tasty/check-on-load")).toHaveLength(1);
+    expect(row.querySelector(".so-lamp")!.getAttribute("data-lamp")).toBe("lit");
+    expect(row.querySelector(".settings-col-value")!.getAttribute("title")).toBe("not checked yet");
+  });
 });
