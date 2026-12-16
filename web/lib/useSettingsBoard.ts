@@ -26,7 +26,7 @@ import {
   settingsBoard,
   type SettingsBoardGroup,
   type SettingsBoardInput,
-  type SettingsBoardSource,
+  type SettingsBoardFeed,
   type SettingsItemId,
 } from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
@@ -89,7 +89,10 @@ export function useSettingsBoard(
   // Plugins list, which no longer shows it due.
   const queryClient = useQueryClient();
   const now = Date.now();
-  const dueBrokers = brokersPagePlugins(plugins.data?.plugins ?? []).filter((p) => brokerNeedsOnLoadCheck(p, now));
+  // None while the Plugins list couldn't load: its rows say so (#91), and a held answer may be stale.
+  const dueBrokers = plugins.error
+    ? []
+    : brokersPagePlugins(plugins.data?.plugins ?? []).filter((p) => brokerNeedsOnLoadCheck(p, now));
   const brokerChecks = useQueries({
     queries: dueBrokers.map((p) => ({
       queryKey: ["broker-check-on-load", p.id],
@@ -122,17 +125,19 @@ export function useSettingsBoard(
     enabled: admin === true,
   });
 
-  // Each answer whose last load failed: the rows it feeds say "couldn't load" (#91).
-  const sources: Array<[SettingsBoardSource, { error: unknown }]> = [
-    ["settings", settings],
-    ["plugins", plugins],
-    ["ai", ai],
-    ["providerSignIn", providerSignIn],
-    ["apiTokens", apiTokens],
-    ["users", users],
-    ["marketData", marketData],
+  // Each answer whose last load failed: the rows it feeds say "couldn't load" (#91), and a line
+  // above the board says what couldn't be loaded and why.
+  const feeds: Array<[SettingsBoardFeed, { error: unknown }, string]> = [
+    ["settings", settings, "settings"],
+    ["plugins", plugins, "plugins"],
+    ["ai", ai, "whether Shared AI lends the server's LLM Provider"],
+    ["providerSignIn", providerSignIn, "the ChatGPT sign-in"],
+    ["apiTokens", apiTokens, "your API Tokens"],
+    ["users", users, "the Users"],
+    ["marketData", marketData, "the Market Data Sources"],
   ];
-  const failed = sources.filter(([, q]) => q.error).map(([source]) => source);
+  const failedFeeds = feeds.filter(([, q]) => q.error);
+  const failed = failedFeeds.map(([feed]) => feed);
 
   const groups = settingsBoard({
     admin,
@@ -151,13 +156,9 @@ export function useSettingsBoard(
     checking: [...(activity.checking ?? []), ...brokersChecking],
   });
 
-  const errors: string[] = [];
-  if (settings.error) errors.push(`Couldn't load settings: ${messageOf(settings.error)}`);
-  if (plugins.error) errors.push(`Couldn't load plugins: ${messageOf(plugins.error)}`);
+  const errors = failedFeeds.map(([, q, what]) => `Couldn't load ${what}: ${messageOf(q.error)}`);
+  // The passkeys' fetch answers null rather than failing (passkeys.ts), which the board reads too.
   if (passkeys.data === null) errors.push("Couldn't load your passkeys.");
-  if (apiTokens.error) errors.push(`Couldn't load your API Tokens: ${messageOf(apiTokens.error)}`);
-  if (users.error) errors.push(`Couldn't load the Users: ${messageOf(users.error)}`);
-  if (marketData.error) errors.push(`Couldn't load the Market Data Sources: ${messageOf(marketData.error)}`);
 
   return {
     admin,

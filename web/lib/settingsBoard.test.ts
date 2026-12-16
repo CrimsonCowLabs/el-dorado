@@ -667,6 +667,9 @@ describe("settingsBoard: data that couldn't load", () => {
   it("shows the LLM Provider unknown without a key of its own while Shared AI's lending couldn't load", () => {
     const noKey = anthropic({ key: secret("ANTHROPIC_API_KEY", false) });
     expect(row({ settings: noKey, failed: ["ai"] }, "llm-provider")).toMatchObject(unknown);
+    // Even over a held answer that it did.
+    const shared = { available: true, source: "shared" as const, sharedAi: true, ownIsServers: false };
+    expect(row({ settings: noKey, ai: shared, failed: ["ai"] }, "llm-provider")).toMatchObject(unknown);
     // With a key of its own, Shared AI doesn't matter.
     expect(row({ settings: anthropic(), failed: ["ai"] }, "llm-provider").lamp).toBe("lit");
   });

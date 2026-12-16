@@ -47,6 +47,9 @@ vi.mock("./SettingsPanel", () => ({
   },
 }));
 
+/** A fetch answer of 200 with this JSON body. */
+const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+
 const plugin = (id: string): PluginView => ({
   id,
   name: id,
@@ -294,7 +297,6 @@ describe("SettingsShell", () => {
     vi.stubGlobal("matchMedia", media as unknown as typeof window.matchMedia);
     // The board's queries answer so it has settled: nothing flips while it loads. The Plugins
     // list, which this row shows, loads; the rest fail.
-    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) =>
@@ -319,7 +321,6 @@ describe("SettingsShell", () => {
   // #91: a row whose data failed to load claims nothing: "couldn't load" under the `unknown`
   // lamp, the error line above the board, and its real state once the data loads.
   it("shows rows whose data couldn't load as unknown, then their real state once it loads", async () => {
-    const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
     const settings = [
       { name: "LLM_PROVIDER", tier: "setup", source: "stored", editable: true, secret: false, value: "anthropic" },
       { name: "ANTHROPIC_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
@@ -329,6 +330,8 @@ describe("SettingsShell", () => {
       "fetch",
       vi.fn((path: string) => {
         if (!up && (path === "/api/settings" || path === "/api/settings/plugins")) return Promise.reject(new Error("down"));
+        // Whether Shared AI lends one never loads; with a key of the User's own it doesn't matter.
+        if (path === "/api/settings/ai") return Promise.reject(new Error("down"));
         if (path === "/api/settings") return Promise.resolve(json({ settings }));
         if (path === "/api/settings/plugins") return Promise.resolve(json({ plugins: [plugin("news")] }));
         const ok = { state: "ok", message: "", checkedAt: "2026-12-15T00:00:00Z" };
@@ -349,6 +352,9 @@ describe("SettingsShell", () => {
     const alerts = screen.getAllByRole("alert").map((a) => a.textContent);
     expect(alerts).toEqual(expect.arrayContaining([expect.stringContaining("Couldn't load settings: down")]));
     expect(alerts).toEqual(expect.arrayContaining([expect.stringContaining("Couldn't load plugins: down")]));
+    expect(alerts).toEqual(
+      expect.arrayContaining([expect.stringContaining("Couldn't load whether Shared AI lends the server's LLM Provider: down")])
+    );
 
     // The server comes back and the board asks again (a retry, or a reload's fresh answers).
     up = true;
@@ -376,7 +382,6 @@ describe("SettingsShell", () => {
     const broker = { ...plugin("tasty"), settings: [token], connection: { state: "not-checked" } } as PluginView;
     const failedBroker = { ...broker, connection: { state: "failed", message: "Credentials refused.", checkedAt: new Date().toISOString() } };
     const fetchMock = vi.fn((path: string) => {
-      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
       if (path === "/api/settings/llm-checks") {
         return new Promise<Response>((resolve) => {
           answerLlm = () =>

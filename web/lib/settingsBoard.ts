@@ -132,7 +132,7 @@ export function settingsItemOf(
  * `checking`, a check is running; `saving`, its panel is saving it, the lamp dimmed to glass
  * until it relights (#87); `locked`, set by environment, so it can't be changed here; `unknown`,
  * what it shows couldn't be loaded, so the lamp claims nothing, held dim in glass (#91). A save
- * under way wins, then a running check, then a failure, then the environment.
+ * under way wins, then a running check, then unknown, then a failure, then the environment.
  */
 export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" | "locked" | "unknown";
 
@@ -140,7 +140,7 @@ export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" |
 export const COULDNT_LOAD = "couldn't load";
 
 /** The answers the board is drawn from that can fail to load (each a field of SettingsBoardInput). */
-export type SettingsBoardSource =
+export type SettingsBoardFeed =
   | "settings"
   | "plugins"
   | "ai"
@@ -202,7 +202,7 @@ export type SettingsBoardInput = {
   saving?: readonly SettingsItemId[];
   /** The answers whose last load failed (#91), even over an earlier answer still held: each row
    * they feed is `unknown` rather than shown from data that may no longer be so. */
-  failed?: readonly SettingsBoardSource[];
+  failed?: readonly SettingsBoardFeed[];
   /** Now, for whether an API Token has expired. */
   now?: number;
 };
@@ -231,10 +231,10 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   const plugins = input.plugins ?? [];
   const find = (name: string) => settings.find((s) => s.name === name);
   const loaded = input.settings !== undefined;
-  const failed = new Set<SettingsBoardSource>(input.failed ?? []);
+  const failed = new Set<SettingsBoardFeed>(input.failed ?? []);
   if (input.passkeys === null) failed.add("passkeys");
   // A row fed by an answer that couldn't load shows only that (#91), whatever was there before.
-  const from = (source: SettingsBoardSource, state: RowState): RowState => (failed.has(source) ? unknownRow(state) : state);
+  const from = (source: SettingsBoardFeed, state: RowState): RowState => (failed.has(source) ? unknownRow(state) : state);
   const fromSettings = (state: RowState) => from("settings", state);
 
   const personal: Array<[SettingsItemId, RowState]> = [
@@ -338,7 +338,7 @@ function llmProviderRow(
   input: SettingsBoardInput,
   find: Find,
   loaded: boolean,
-  failed: ReadonlySet<SettingsBoardSource>
+  failed: ReadonlySet<SettingsBoardFeed>
 ): RowState {
   const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS };
   if (!loaded) return { ...base, value: "", on: false };
@@ -362,10 +362,10 @@ function llmProviderRow(
   }
 
   if (missing) {
+    // Whether Shared AI lends one couldn't be loaded, so neither is known, even from a held answer.
+    if (failed.has("ai")) return unknownRow(base);
     // Shared AI lends the server's LLM Provider to a User without one of their own (#69).
     if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, showAsServer: true };
-    // Whether Shared AI lends one couldn't be loaded, so neither is known.
-    if (failed.has("ai")) return unknownRow(base);
     return { ...base, value: provider === "none" ? missing : `${shortProviderLabel(provider)} · ${missing}`, on: false, sources };
   }
   const name = shortProviderLabel(provider);
@@ -510,7 +510,7 @@ function signUpRow(
   mode: SettingView | undefined,
   maxUsers: SettingView | undefined,
   users: UsersList | undefined,
-  failed: ReadonlySet<SettingsBoardSource>
+  failed: ReadonlySet<SettingsBoardFeed>
 ): RowState {
   const label = "Sign-up";
   const settingLabels = ["Sign-up mode", "Maximum Users", "Invite links"];
