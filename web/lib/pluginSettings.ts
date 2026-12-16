@@ -262,12 +262,12 @@ export function serverPluginSettings(plugin: PluginView): PluginSettingView[] {
 /** The Plugins listed in Settings › Brokers (#65): each switched-on one with per-user Settings
  * (a Broker's credentials) or a Trade Grant to give, in `plugins` config order. */
 export function brokersPagePlugins(plugins: PluginView[]): PluginView[] {
-  return plugins.filter((p) => p.enabled && hasSomethingPersonal(p));
+  return plugins.filter((p) => p.enabled && isBrokerPlugin(p));
 }
 
 /** Whether a Plugin has something for each User to give it: per-user Settings or a Trade Grant.
  * Such a Plugin is a Broker Plugin, with a Broker row while it is on. */
-export function hasSomethingPersonal(plugin: PluginView): boolean {
+export function isBrokerPlugin(plugin: PluginView): boolean {
   return plugin.tradeGrant !== undefined || personalPluginSettings(plugin).length > 0;
 }
 
@@ -283,7 +283,7 @@ export type BrokerPanelLookup = { state: "on"; plugin: PluginView } | { state: "
  */
 export function brokerPanelLookup(plugins: PluginView[], brokers: readonly { id: string }[], pluginId: string): BrokerPanelLookup {
   const plugin = plugins.find((p) => p.id === pluginId);
-  if (!plugin || !(brokers.some((b) => b.id === pluginId) || hasSomethingPersonal(plugin))) return { state: "missing" };
+  if (!plugin || !(brokers.some((b) => b.id === pluginId) || isBrokerPlugin(plugin))) return { state: "missing" };
   return plugin.enabled ? { state: "on", plugin } : { state: "off" };
 }
 

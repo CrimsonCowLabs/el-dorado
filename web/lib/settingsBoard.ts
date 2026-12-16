@@ -15,7 +15,7 @@ import { describeMarketDataKind, type MarketDataKindView } from "./marketDataSou
 import type { PasskeySummary } from "./passkeys";
 import {
   brokersPagePlugins,
-  hasSomethingPersonal,
+  isBrokerPlugin,
   personalPluginSettings,
   serverPluginSettings,
   type PluginSettingView,
@@ -494,7 +494,7 @@ function pluginRow(plugin: PluginView): RowState {
     ...names,
     // A Broker Plugin's Broker row keeps the short name; this one says it is the Plugin (#92), on
     // or off, so no two rows share a name.
-    label: hasSomethingPersonal(plugin) ? `${names.label} Plugin` : names.label,
+    label: isBrokerPlugin(plugin) ? `${names.label} Plugin` : names.label,
     value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
     on: dot !== "off" && dot !== "needs-setup",
     failing: dot === "failed",

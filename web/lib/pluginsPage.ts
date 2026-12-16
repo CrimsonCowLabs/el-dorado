@@ -3,7 +3,7 @@
 // state, what its switches send, its required Settings' tags and its setup guide, and the
 // question before unsaved edits are left behind, kept free of React like pluginSettings.ts.
 
-import type { PluginSettingView, PluginsUpdate, PluginView } from "./pluginSettings";
+import type { PluginSettingView, PluginSetupStepView, PluginsUpdate, PluginView } from "./pluginSettings";
 
 /** Where the Plugins page lives. */
 export const PLUGINS_PAGE_PATH = "/settings/plugins";
@@ -89,7 +89,7 @@ export type PluginSetupGuide = {
 export function pluginSetupGuide(plugin: PluginView): PluginSetupGuide | null {
   if (!plugin.setupSteps?.length) return null;
   const connectionFailed = plugin.connection?.state === "failed";
-  const tickOf = (step: NonNullable<PluginView["setupSteps"]>[number]): PluginSetupTick => {
+  const tickOf = (step: PluginSetupStepView): PluginSetupTick => {
     if (step.kind === "info") return "info";
     if (step.done) return "done";
     return step.kind === "connected" && connectionFailed ? "failed" : "todo";

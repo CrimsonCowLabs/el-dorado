@@ -24,6 +24,8 @@ const TICKS: Record<PluginSetupTick, { lamp: SettingsLamp | null; label: string 
  * (nobody ticks one here) and shown with the board's lamps, with a step's `url` as **Open ↗**
  * after its sentence, rendered by the core in a new tab. Once every step that can tick has, it
  * collapses to one line, a lit lamp and "Setup complete — show steps", which expands it again.
+ * Its lamps take their colours from settingsBoard.css, so it draws right only inside the Settings
+ * board (a Plugin's or a Broker's panel), where it is rendered today.
  */
 export default function SetupGuide({ pluginId, guide }: Props) {
   const [expanded, setExpanded] = useState(false);
