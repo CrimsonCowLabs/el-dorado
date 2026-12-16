@@ -418,7 +418,7 @@ export default function PendingActionsWidget() {
       )}
       {recorded.length > 0 && (
         <>
-          <div className="amber font-bold text-[11px] px-2 pt-2">RECORDED BY AI · from your broker's fills</div>
+          <div className="amber font-bold text-[11px] px-2 pt-2">RECORDED BY AI · from your broker&apos;s fills</div>
           {recorded.map((pa) => (
             <RecordedFillCard key={pa.id} pa={pa} pid={pid} />
           ))}
