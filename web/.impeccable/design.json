@@ -601,7 +601,7 @@
       {
         "name": "accounts-table-columns",
         "value": "container: 880px cash, 840px cash as of, 680px Account Type, 580px sparkline, 460px whole dollars",
-        "purpose": "The Portfolio table drops columns by its own width (container query on .accounts-table-frame); name, value and change always stay. At 1000px and up the name column takes 18em."
+        "purpose": "The Portfolio table drops columns by its own width (container query on .accounts-table-frame); name, value and change always stay. At 1200px and up the name column takes 18em."
       }
     ]
   },

@@ -17,8 +17,8 @@ import { Sparkline } from "./ValuationChart";
  */
 const formatWhen = (iso: string) => {
   const at = new Date(iso);
-  const whole = (part: string) => part.replace(/\s/g, "\u00a0");
-  return `${whole(at.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}, ${whole(at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}`;
+  const unbroken = (part: string) => part.replace(/\s/g, "\u00a0");
+  return `${unbroken(at.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}, ${unbroken(at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}`;
 };
 
 /** What a screen reader hears for a row's lamp; an unlit lamp says nothing. */
