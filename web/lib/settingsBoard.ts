@@ -1,0 +1,449 @@
+// The Settings board (#81, #83): every row of the Settings page, kept free of React like
+// settingsPage.ts, which it is to replace. A row is one thing you change together, not one
+// Setting: the LLM Provider with its key and model, the Trading Switch, one Broker Plugin, the
+// passkeys. This module says which rows a User sees, in which groups, what each shows (its
+// value, Setting Source and lamp), which rows a filter keeps, and each row's URL.
+//
+// Rows fall in the same two groups as the sections did (ADR-0021, #64): Personal, every User's
+// own, and Server, which only an Admin sees.
+
+import type { AiAvailability } from "./aiAvailability";
+import { isExpired, type ApiToken } from "./apiTokens";
+import type { ConnectionTestResult } from "./connectionTest";
+import { describeMarketDataKind, type MarketDataKindView } from "./marketDataSourceOrder";
+import type { PasskeySummary } from "./passkeys";
+import {
+  brokersPagePlugins,
+  personalPluginSettings,
+  serverPluginSettings,
+  type PluginSettingView,
+  type PluginView,
+} from "./pluginSettings";
+import { describePluginStatusDot, pluginStatusDot } from "./pluginsPage";
+import type { ProviderSignInStatus } from "./providerSignIn";
+import {
+  AI_ADVANCED_FIELDS,
+  LICENSE_KEY_SETTING,
+  LLM_PROVIDER_CHOICES,
+  SETTING_FIELDS,
+  type SettingView,
+} from "./settingsForm";
+import { SETTINGS_GROUPS, type SettingsGroupId } from "./settingsPage";
+import { SIGN_UP_MODES, type UsersList } from "./users";
+
+export const SETTINGS_PATH = "/settings";
+
+/**
+ * An item's id is its path under /settings: a fixed slug (`llm-provider`, `passkeys`, …),
+ * `brokers/<plugin id>` for a Broker Plugin's personal row, or `plugins/<plugin id>` for a
+ * Plugin's server row. The Plugin id is raw here and encoded in its URL.
+ */
+export type SettingsItemId = string;
+
+/** The item /settings itself opens: the first Personal row, which every User sees. */
+export const FIRST_SETTINGS_ITEM: SettingsItemId = "llm-provider";
+
+const BROKER_PREFIX = "brokers/";
+const PLUGIN_PREFIX = "plugins/";
+
+/** Today's section URLs (#51), each sent to its first item. `plugins` depends on what is
+ * installed (see settingsItemOf); `users` is also the Users item's own URL, so it isn't here. */
+const SECTION_FIRST_ITEMS: Record<string, SettingsItemId> = {
+  ai: "llm-provider",
+  profile: "passkeys",
+  brokers: "trading-switch",
+  "market-data": "finnhub",
+  advanced: "shared-ai",
+};
+
+/** The Plugins page's General items (pluginsPage.ts), now items of their own. */
+const PLUGINS_PAGE_ITEMS: Record<string, SettingsItemId> = {
+  "license-key": "license-key",
+  "market-data": "market-data-order",
+};
+
+/** The items with a fixed slug, each group's in board order. Broker Plugins go after the Trading
+ * Switch, and Plugins after the Market data order (see settingsBoard). */
+export const PERSONAL_ITEMS: readonly SettingsItemId[] = [
+  "llm-provider",
+  "llm-advanced",
+  "trading-switch",
+  "passkeys",
+  "password",
+  "sessions",
+  "api-tokens",
+];
+export const SERVER_ITEMS: readonly SettingsItemId[] = [
+  "finnhub",
+  "market-data-order",
+  "license-key",
+  "sign-up",
+  "users",
+  "shared-ai",
+  "bargo",
+];
+
+/** An item's URL. */
+export function settingsItemHref(id: SettingsItemId): string {
+  for (const prefix of [BROKER_PREFIX, PLUGIN_PREFIX]) {
+    if (id.startsWith(prefix)) return `${SETTINGS_PATH}/${prefix}${encodeURIComponent(id.slice(prefix.length))}`;
+  }
+  return `${SETTINGS_PATH}/${id}`;
+}
+
+/** Which group an item is in. */
+export function settingsItemGroup(id: SettingsItemId): SettingsGroupId {
+  return id.startsWith(PLUGIN_PREFIX) || SERVER_ITEMS.includes(id) ? "server" : "personal";
+}
+
+/**
+ * The item a path opens, and where to send the browser when the path isn't that item's own URL
+ * (one of today's section URLs, or a Plugins page General item). `/settings` opens the first
+ * item without a redirect. `/settings/plugins` goes to the first Plugin among `itemIds` (the
+ * board's, in order), else the License Key. A Plugin or Broker URL names its item whether or not
+ * that Plugin is installed, so the page can say it isn't. Undefined for any other path.
+ */
+export function settingsItemOf(
+  pathname: string,
+  itemIds: readonly SettingsItemId[] = []
+): { id: SettingsItemId; redirect?: string } | undefined {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === SETTINGS_PATH) return { id: FIRST_SETTINGS_ITEM };
+  if (!path.startsWith(`${SETTINGS_PATH}/`)) return undefined;
+  const [first, ...rest] = path.slice(SETTINGS_PATH.length + 1).split("/");
+  const redirectTo = (id: SettingsItemId) => ({ id, redirect: settingsItemHref(id) });
+
+  if (rest.length > 0) {
+    if (first !== "plugins" && first !== "brokers") return undefined;
+    const pluginId = rest.map(decodeSegment).join("/");
+    if (first === "plugins" && PLUGINS_PAGE_ITEMS[pluginId]) return redirectTo(PLUGINS_PAGE_ITEMS[pluginId]);
+    return { id: `${first}/${pluginId}` };
+  }
+  if (first === "plugins") return redirectTo(itemIds.find((id) => id.startsWith(PLUGIN_PREFIX)) ?? "license-key");
+  if (SECTION_FIRST_ITEMS[first]) return redirectTo(SECTION_FIRST_ITEMS[first]);
+  if (PERSONAL_ITEMS.includes(first) || SERVER_ITEMS.includes(first)) return { id: first };
+  return undefined;
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+// ---- The board ----
+
+/**
+ * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set and working (a check not run yet
+ * counts as working); `unlit`, not set or off; `failing` red, a failed check or a refused key;
+ * `checking`, a check is running; `locked`, set by environment, so it can't be changed here.
+ * A running check wins, then a failure, then the environment.
+ */
+export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "locked";
+
+/** Whose value a row shows: the User's own, the environment's, or the server's. */
+export type SettingsRowSource = "own" | "env" | "server";
+
+export type SettingsBoardRow = {
+  id: SettingsItemId;
+  group: SettingsGroupId;
+  label: string;
+  /** Its current value as one short string ("Anthropic · claude-…", "connected", "set", "2
+   * passkeys"), "" while what it shows hasn't loaded. Never a secret's value. */
+  value: string;
+  source: SettingsRowSource;
+  lamp: SettingsLamp;
+  href: string;
+  /** The labels of the Settings inside it, which a filter matches too. */
+  settingLabels: string[];
+};
+
+export type SettingsBoardGroup = { id: SettingsGroupId; label: string; rows: SettingsBoardRow[] };
+
+/**
+ * What the board is drawn from, each as its API answers (undefined while it loads). Only `admin`
+ * is required: the board shows Server rows only when it is true (ADR-0021).
+ */
+export type SettingsBoardInput = {
+  admin: boolean | undefined;
+  /** GET /api/settings. */
+  settings?: SettingView[];
+  /** GET /api/settings/plugins. */
+  plugins?: PluginView[];
+  /** GET /api/settings/ai: whether Shared AI lends the server's LLM Provider. */
+  ai?: AiAvailability;
+  /** The OpenAI Codex Provider Sign-in's status. */
+  providerSignIn?: ProviderSignInStatus;
+  /** The last Test connection of the User's LLM Provider, if one ran. */
+  llmCheck?: ConnectionTestResult | null;
+  /** The User's passkeys; null when they can't be loaded. */
+  passkeys?: PasskeySummary[] | null;
+  apiTokens?: ApiToken[];
+  /** GET /api/users, an Admin's. */
+  users?: UsersList;
+  /** GET /api/settings/plugins/market-data-sources. */
+  marketData?: MarketDataKindView[];
+  /** The items with a check running (Test connection, a Plugin's Check). */
+  checking?: readonly SettingsItemId[];
+  /** Now, for whether an API Token has expired. */
+  now?: number;
+};
+
+/** A row before its group, URL and the running checks are known. */
+type RowState = {
+  label: string;
+  value: string;
+  /** Its base lamp: whether it is set (and working, as far as is known). */
+  on: boolean;
+  failing?: boolean;
+  /** The Setting Sources of the Settings in it, which tell env and locked. */
+  sources?: Array<{ source: SettingView["source"]; editable: boolean }>;
+  /** Shown as the server's even in the Personal group (Shared AI lending one). */
+  servers?: boolean;
+  settingLabels?: string[];
+};
+
+/** The board: Personal rows for every User, then Server rows for an Admin, each in order. */
+export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
+  const settings = input.settings ?? [];
+  const plugins = input.plugins ?? [];
+  const find = (name: string) => settings.find((s) => s.name === name);
+  const loaded = input.settings !== undefined;
+
+  const personal: Array<[SettingsItemId, RowState]> = [
+    ["llm-provider", llmProviderRow(input, find, loaded)],
+    ["llm-advanced", llmAdvancedRow(find, loaded)],
+    ["trading-switch", switchRow("Trading Switch", find("TRADING_ENABLED"), loaded)],
+    ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, brokerRow(p)]),
+    ["passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey")],
+    ["password", { label: "Password", value: "set", on: true }],
+    ["sessions", { label: "Sessions", value: "signed in", on: true, settingLabels: ["Sign out other sessions"] }],
+    ["api-tokens", countRow("API Tokens", input.apiTokens?.filter((t) => !isExpired(t, input.now)), "token")],
+  ];
+  const server: Array<[SettingsItemId, RowState]> = [
+    ["finnhub", keyRow("Finnhub key", find("FINNHUB_API_KEY"), loaded)],
+    ["market-data-order", marketDataRow(input.marketData)],
+    ...plugins.map((p): [SettingsItemId, RowState] => [`${PLUGIN_PREFIX}${p.id}`, pluginRow(p)]),
+    ["license-key", licenseKeyRow(find(LICENSE_KEY_SETTING), plugins, loaded)],
+    ["sign-up", signUpRow(find("SIGN_UP_MODE"), find("MAX_USERS"), input.users)],
+    ["users", countRow("Users", input.users?.users, "User")],
+    ["shared-ai", switchRow("Shared AI", find("SHARED_AI"), loaded)],
+    ["bargo", keyRow("Bargo key", find("BARGO_API_KEY"), loaded)],
+  ];
+
+  const checking = new Set(input.checking ?? []);
+  const toRow =
+    (group: SettingsGroupId) =>
+    ([id, state]: [SettingsItemId, RowState]): SettingsBoardRow => {
+      const sources = state.sources ?? [];
+      const env = sources.some((s) => s.source === "env");
+      const locked = sources.length > 0 && sources.every((s) => !s.editable);
+      let lamp: SettingsLamp = state.on ? "lit" : "unlit";
+      if (locked) lamp = "locked";
+      if (state.failing) lamp = "failing";
+      if (checking.has(id)) lamp = "checking";
+      const source: SettingsRowSource = env ? "env" : group === "server" || state.servers ? "server" : "own";
+      return {
+        id,
+        group,
+        label: state.label,
+        value: state.value,
+        source,
+        lamp,
+        href: settingsItemHref(id),
+        settingLabels: state.settingLabels ?? [],
+      };
+    };
+
+  return SETTINGS_GROUPS.filter((g) => g.id === "personal" || input.admin === true).map((g) => ({
+    ...g,
+    rows: (g.id === "personal" ? personal : server).map(toRow(g.id)),
+  }));
+}
+
+/** The board with only the rows a filter matches: by label, the labels of the Settings inside,
+ * or value, ignoring case. Groups keep their order, and an empty one drops out. */
+export function filterSettingsBoard(groups: SettingsBoardGroup[], query: string): SettingsBoardGroup[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return groups;
+  const matches = (row: SettingsBoardRow) =>
+    [row.label, row.value, ...row.settingLabels].some((text) => text.toLowerCase().includes(q));
+  return groups.map((g) => ({ ...g, rows: g.rows.filter(matches) })).filter((g) => g.rows.length > 0);
+}
+
+// ---- Each item ----
+
+type Find = (name: string) => SettingView | undefined;
+
+const fieldLabel = (name: string) => SETTING_FIELDS[name]?.label ?? name;
+
+const sourceOf = (s: { source: SettingView["source"]; editable: boolean }) => ({ source: s.source, editable: s.editable });
+
+function isSet(setting: SettingView | undefined): boolean {
+  if (!setting) return false;
+  return setting.secret ? setting.set : !!setting.value;
+}
+
+/** "Anthropic", "Ollama", "OpenAI Codex": a choice's label without its parenthesis. */
+function shortProviderLabel(id: string): string {
+  const label = LLM_PROVIDER_CHOICES.find((c) => c.id === id)?.label ?? id;
+  return label.replace(/\s*\(.*\)$/, "");
+}
+
+/** The LLM Provider's Settings: every provider's key or base URL, so a filter for one finds it. */
+const LLM_PROVIDER_LABELS = [
+  ...["LLM_PROVIDER", ...LLM_PROVIDER_CHOICES.flatMap((c) => (c.connectionSetting ? [c.connectionSetting] : [])), "LLM_MODEL"].map(
+    fieldLabel
+  ),
+  "Sign in with ChatGPT",
+];
+
+function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean): RowState {
+  const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS };
+  if (!loaded) return { ...base, value: "", on: false };
+  const providerSetting = find("LLM_PROVIDER");
+  // The server always reports LLM_PROVIDER, with its default; see chosenProvider.
+  const provider = (providerSetting && !providerSetting.secret && providerSetting.value) || "anthropic";
+  const choice = LLM_PROVIDER_CHOICES.find((c) => c.id === provider);
+  const connection = choice?.connectionSetting ? find(choice.connectionSetting) : undefined;
+  const model = find("LLM_MODEL");
+  const sources = [providerSetting, connection, model].filter((s): s is SettingView => !!s).map(sourceOf);
+
+  let missing: string | null = null;
+  if (provider === "none") missing = "AI off";
+  else if (choice?.signIn) {
+    // Until the sign-in's status loads, it counts as not signed in.
+    const signIn = input.providerSignIn?.state;
+    if (signIn !== "signed-in" && signIn !== "expired") missing = "not signed in";
+  } else if (choice?.connectionSetting && !isSet(connection)) {
+    missing = choice.connectionSetting.endsWith("_BASE_URL") ? "no base URL" : "no key";
+  }
+
+  if (missing) {
+    // Shared AI lends the server's LLM Provider to a User without one of their own (#69).
+    if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, servers: true };
+    return { ...base, value: provider === "none" ? missing : `${shortProviderLabel(provider)} · ${missing}`, on: false, sources };
+  }
+  const modelName = model && !model.secret ? model.value : null;
+  return {
+    ...base,
+    value: modelName ? `${shortProviderLabel(provider)} · ${modelName}` : shortProviderLabel(provider),
+    on: true,
+    failing: input.providerSignIn?.state === "expired" || input.llmCheck?.ok === false,
+    sources,
+  };
+}
+
+function llmAdvancedRow(find: Find, loaded: boolean): RowState {
+  const base = { label: "LLM Provider advanced", settingLabels: AI_ADVANCED_FIELDS.map(fieldLabel) };
+  if (!loaded) return { ...base, value: "", on: false };
+  const present = AI_ADVANCED_FIELDS.flatMap((name) => find(name) ?? []);
+  const set = present.filter(isSet);
+  const fallback = set.find((s) => s.name === "FALLBACK_LLM_PROVIDER");
+  let value = set.length > 0 ? `${set.length} set` : "defaults";
+  if (fallback && !fallback.secret && fallback.value) {
+    const others = set.length - 1;
+    const name = shortProviderLabel(fallback.value);
+    value = others > 0 ? `Fallback ${name} · ${others} more` : `Fallback ${name}`;
+  }
+  return { ...base, value, on: set.length > 0, sources: present.map(sourceOf) };
+}
+
+/** A "true"/"false" Setting, on or off. */
+function switchRow(label: string, setting: SettingView | undefined, loaded: boolean): RowState {
+  const base = { label, settingLabels: [label] };
+  if (!loaded || !setting || setting.secret) return { ...base, value: "", on: false };
+  const on = setting.value === "true";
+  return { ...base, value: on ? "on" : "off", on, sources: [sourceOf(setting)] };
+}
+
+/** A secret Setting, set or not. */
+function keyRow(label: string, setting: SettingView | undefined, loaded: boolean): RowState {
+  const settingLabels = setting ? [fieldLabel(setting.name)] : [];
+  if (!loaded || !setting) return { label, value: "", on: false, settingLabels };
+  const set = isSet(setting);
+  return { label, value: set ? "set" : "not set", on: set, sources: [sourceOf(setting)], settingLabels };
+}
+
+function licenseKeyRow(setting: SettingView | undefined, plugins: PluginView[], loaded: boolean): RowState {
+  const row = keyRow("License Key", setting, loaded);
+  // `not-included` is the hosted API's 401 or 403 (hostedApiClient on the server): it refused the key.
+  const refused = plugins.some((p) => p.enabled && p.status === "not-included");
+  return { ...row, failing: row.on && refused };
+}
+
+/** A list the User or Admin keeps, counted: lit with any, unlit with none, blank until it loads. */
+function countRow(label: string, items: unknown[] | undefined, one: string): RowState {
+  if (!items) return { label, value: "", on: false };
+  const n = items.length;
+  return { label, value: n === 0 ? "none" : `${n} ${one}${n === 1 ? "" : "s"}`, on: n > 0 };
+}
+
+const pluginSettingSource = (s: PluginSettingView) => ({ source: s.source, editable: s.editable });
+
+const pluginSettingSet = (s: PluginSettingView) => (s.type === "secret" ? s.set : s.type === "boolean" ? true : !!s.value);
+
+/** A Broker Plugin's personal row: the User's own credentials, connection and Trade Grant (#65). */
+function brokerRow(plugin: PluginView): RowState {
+  const mine = personalPluginSettings(plugin);
+  const settingLabels = [...mine.map((s) => s.label), ...(plugin.tradeGrant !== undefined ? ["Trade Grant"] : [])];
+  // A Trade Grant has no env var: a Broker with one always has something to change here.
+  const sources = [
+    ...mine.map(pluginSettingSource),
+    ...(plugin.tradeGrant !== undefined ? [{ source: "stored" as const, editable: true }] : []),
+  ];
+  const base = { label: plugin.name, settingLabels, sources };
+  if (mine.some((s) => s.required && s.missing)) return { ...base, value: "not set", on: false };
+  switch (plugin.connection?.state) {
+    case "ok":
+      return { ...base, value: "connected", on: true };
+    case "failed":
+      return { ...base, value: "failed", on: true, failing: true };
+    case "not-checked":
+      return { ...base, value: "not checked yet", on: true };
+  }
+  const set = mine.length > 0 ? mine.some(pluginSettingSet) : plugin.tradeGrant === true;
+  return { ...base, value: set ? "set" : "not set", on: set };
+}
+
+/** A Plugin's server row: its switch, its server Settings and its status dot (pluginsPage.ts). */
+function pluginRow(plugin: PluginView): RowState {
+  const mine = serverPluginSettings(plugin);
+  const dot = pluginStatusDot(plugin);
+  return {
+    label: plugin.name,
+    value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
+    on: dot !== "off" && dot !== "needs-setup",
+    failing: dot === "failed",
+    sources: [{ source: plugin.source, editable: plugin.editable }, ...mine.map(pluginSettingSource)],
+    settingLabels: mine.map((s) => s.label),
+  };
+}
+
+function marketDataRow(kinds: MarketDataKindView[] | undefined): RowState {
+  const label = "Market data order";
+  if (!kinds) return { label, value: "", on: false };
+  const settingLabels = [
+    ...kinds.map((k) => describeMarketDataKind(k.kind)),
+    ...new Set(kinds.flatMap((k) => k.sources.map((s) => s.name))),
+  ];
+  if (kinds.length === 0) return { label, value: "no sources", on: false, settingLabels };
+  return { label, value: kinds.some((k) => k.order === "stored") ? "custom" : "default", on: true, settingLabels };
+}
+
+/** Sign-up mode: lit while people can sign up (Invite or Open), unlit while Closed. */
+function signUpRow(mode: SettingView | undefined, maxUsers: SettingView | undefined, users: UsersList | undefined): RowState {
+  const label = "Sign-up";
+  const settingLabels = ["Sign-up mode", "Maximum Users", "Invite links"];
+  const id = (mode && !mode.secret && mode.value) || users?.signUpMode;
+  if (!id) return { label, value: "", on: false, settingLabels };
+  return {
+    label,
+    value: SIGN_UP_MODES.find((m) => m.id === id)?.label ?? id,
+    on: id !== "closed",
+    sources: [mode, maxUsers].filter((s): s is SettingView => !!s).map(sourceOf),
+    settingLabels,
+  };
+}

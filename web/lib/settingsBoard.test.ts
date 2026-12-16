@@ -1,0 +1,515 @@
+import { describe, expect, it } from "vitest";
+import type { PluginView } from "./pluginSettings";
+import type { SettingView } from "./settingsForm";
+import {
+  filterSettingsBoard,
+  settingsBoard,
+  settingsItemGroup,
+  settingsItemHref,
+  settingsItemOf,
+  type SettingsBoardInput,
+  type SettingsBoardRow,
+} from "./settingsBoard";
+
+// The Settings board's URLs (#81, #83): each item at /settings/<item>, Plugins kept at
+// /settings/plugins/[id], and today's section URLs sent to their first item.
+
+describe("settingsItemHref", () => {
+  it("puts an item at /settings/<item>", () => {
+    expect(settingsItemHref("llm-provider")).toBe("/settings/llm-provider");
+    expect(settingsItemHref("api-tokens")).toBe("/settings/api-tokens");
+    expect(settingsItemHref("license-key")).toBe("/settings/license-key");
+  });
+
+  it("keeps a Plugin at /settings/plugins/[id] and a Broker Plugin under /settings/brokers, its id encoded", () => {
+    expect(settingsItemHref("plugins/tastytrade")).toBe("/settings/plugins/tastytrade");
+    expect(settingsItemHref("plugins/@acme/x")).toBe("/settings/plugins/%40acme%2Fx");
+    expect(settingsItemHref("brokers/tastytrade")).toBe("/settings/brokers/tastytrade");
+  });
+});
+
+describe("settingsItemGroup", () => {
+  it("puts Plugins and the server's items in Server, and the rest in Personal", () => {
+    expect(settingsItemGroup("plugins/tastytrade")).toBe("server");
+    expect(settingsItemGroup("users")).toBe("server");
+    expect(settingsItemGroup("brokers/tastytrade")).toBe("personal");
+    expect(settingsItemGroup("passkeys")).toBe("personal");
+  });
+});
+
+describe("settingsItemOf", () => {
+  it("opens the item a URL names, with no redirect", () => {
+    expect(settingsItemOf("/settings/passkeys")).toEqual({ id: "passkeys" });
+    expect(settingsItemOf("/settings/shared-ai/")).toEqual({ id: "shared-ai" });
+    expect(settingsItemOf("/settings/users")).toEqual({ id: "users" });
+  });
+
+  it("opens the first item at /settings", () => {
+    expect(settingsItemOf("/settings")).toEqual({ id: "llm-provider" });
+    expect(settingsItemOf("/settings/")).toEqual({ id: "llm-provider" });
+  });
+
+  it("sends each of today's section URLs to its first item", () => {
+    expect(settingsItemOf("/settings/ai")).toEqual({ id: "llm-provider", redirect: "/settings/llm-provider" });
+    expect(settingsItemOf("/settings/profile")).toEqual({ id: "passkeys", redirect: "/settings/passkeys" });
+    expect(settingsItemOf("/settings/brokers")).toEqual({ id: "trading-switch", redirect: "/settings/trading-switch" });
+    expect(settingsItemOf("/settings/market-data")).toEqual({ id: "finnhub", redirect: "/settings/finnhub" });
+    expect(settingsItemOf("/settings/advanced")).toEqual({ id: "shared-ai", redirect: "/settings/shared-ai" });
+  });
+
+  it("sends /settings/plugins to the first Plugin, or the License Key with none installed", () => {
+    expect(settingsItemOf("/settings/plugins", ["llm-provider", "plugins/alpha", "plugins/beta"])).toEqual({
+      id: "plugins/alpha",
+      redirect: "/settings/plugins/alpha",
+    });
+    expect(settingsItemOf("/settings/plugins", ["llm-provider", "license-key"])).toEqual({
+      id: "license-key",
+      redirect: "/settings/license-key",
+    });
+    expect(settingsItemOf("/settings/plugins")).toEqual({ id: "license-key", redirect: "/settings/license-key" });
+  });
+
+  it("keeps every Plugin URL, decoding its id", () => {
+    expect(settingsItemOf("/settings/plugins/tastytrade")).toEqual({ id: "plugins/tastytrade" });
+    expect(settingsItemOf("/settings/plugins/%40acme%2Fx")).toEqual({ id: "plugins/@acme/x" });
+    expect(settingsItemOf("/settings/brokers/tastytrade")).toEqual({ id: "brokers/tastytrade" });
+  });
+
+  it("sends the Plugins page's General items to their own items", () => {
+    expect(settingsItemOf("/settings/plugins/license-key")).toEqual({ id: "license-key", redirect: "/settings/license-key" });
+    expect(settingsItemOf("/settings/plugins/market-data")).toEqual({
+      id: "market-data-order",
+      redirect: "/settings/market-data-order",
+    });
+  });
+
+  it("names no item for anything else", () => {
+    expect(settingsItemOf("/settings/nope")).toBeUndefined();
+    expect(settingsItemOf("/settings/passkeys/extra")).toBeUndefined();
+    expect(settingsItemOf("/")).toBeUndefined();
+    expect(settingsItemOf("/settingsx")).toBeUndefined();
+  });
+});
+
+// The board's rows: each item's value, Setting Source and lamp.
+
+const plain = (name: string, value: string | null, source: SettingView["source"] = "stored"): SettingView => ({
+  name,
+  tier: "setup",
+  source,
+  editable: source !== "env",
+  secret: false,
+  value,
+});
+const secret = (name: string, set: boolean, source: SettingView["source"] = "stored"): SettingView => ({
+  name,
+  tier: "setup",
+  source: set ? source : "default",
+  editable: source !== "env",
+  secret: true,
+  set,
+  last4: set ? "1234" : null,
+});
+
+const plugin = (id: string, over: Partial<PluginView> = {}): PluginView => ({
+  id,
+  name: `@acme/plugin-${id}`,
+  description: "",
+  enabled: true,
+  source: "stored",
+  editable: true,
+  settings: [],
+  needsSetup: false,
+  ...over,
+});
+
+const brokerPlugin = (id: string, over: Partial<PluginView> = {}): PluginView =>
+  plugin(id, {
+    tradeGrant: false,
+    settings: [
+      {
+        key: "username",
+        label: "Username",
+        description: "",
+        source: "stored",
+        editable: true,
+        required: true,
+        missing: false,
+        perUser: true,
+        type: "text",
+        value: "me",
+      },
+    ],
+    ...over,
+  });
+
+const anthropic = (over: { key?: SettingView; model?: string } = {}): SettingView[] => [
+  plain("LLM_PROVIDER", "anthropic"),
+  over.key ?? secret("ANTHROPIC_API_KEY", true),
+  plain("LLM_MODEL", over.model ?? "claude-sonnet"),
+];
+
+function row(input: Partial<SettingsBoardInput>, id: string): SettingsBoardRow {
+  const found = settingsBoard({ admin: true, ...input })
+    .flatMap((g) => g.rows)
+    .find((r) => r.id === id);
+  if (!found) throw new Error(`no row ${id}`);
+  return found;
+}
+
+const shown = (r: SettingsBoardRow) => ({ value: r.value, source: r.source, lamp: r.lamp });
+
+describe("settingsBoard: groups and Admin gating", () => {
+  it("gives an Admin the Personal rows, then the Server rows, each in order with its Plugins", () => {
+    const groups = settingsBoard({ admin: true, plugins: [brokerPlugin("tasty"), plugin("news")] });
+    expect(groups.map((g) => g.label)).toEqual(["Personal", "Server"]);
+    expect(groups[0].rows.map((r) => r.id)).toEqual([
+      "llm-provider",
+      "llm-advanced",
+      "trading-switch",
+      "brokers/tasty",
+      "passkeys",
+      "password",
+      "sessions",
+      "api-tokens",
+    ]);
+    expect(groups[1].rows.map((r) => r.id)).toEqual([
+      "finnhub",
+      "market-data-order",
+      "plugins/tasty",
+      "plugins/news",
+      "license-key",
+      "sign-up",
+      "users",
+      "shared-ai",
+      "bargo",
+    ]);
+    expect(groups[0].rows.every((r) => r.group === "personal")).toBe(true);
+    expect(groups[1].rows.every((r) => r.group === "server")).toBe(true);
+    expect(groups[0].rows[3]).toMatchObject({ label: "@acme/plugin-tasty", href: "/settings/brokers/tasty" });
+    expect(groups[1].rows[2]).toMatchObject({ label: "@acme/plugin-tasty", href: "/settings/plugins/tasty" });
+  });
+
+  it("gives anyone else only the Personal rows, as it does while it isn't known whether they're an Admin", () => {
+    for (const admin of [false, undefined]) {
+      const groups = settingsBoard({ admin, plugins: [brokerPlugin("tasty")] });
+      expect(groups.map((g) => g.id)).toEqual(["personal"]);
+      expect(groups[0].rows.map((r) => r.id)).toContain("brokers/tasty");
+    }
+  });
+
+  it("lists a Broker Plugin under Personal only while it is on and has something of the User's", () => {
+    const ids = (plugins: PluginView[]) =>
+      settingsBoard({ admin: false, plugins })[0]
+        .rows.map((r) => r.id)
+        .filter((id) => id.startsWith("brokers/"));
+    expect(ids([brokerPlugin("tasty", { enabled: false })])).toEqual([]);
+    expect(ids([plugin("news")])).toEqual([]);
+    expect(ids([plugin("grant-only", { tradeGrant: true })])).toEqual(["brokers/grant-only"]);
+  });
+
+  it("lists every row's URL so settingsItemOf finds it again", () => {
+    const board = settingsBoard({ admin: true, plugins: [brokerPlugin("@acme/tasty")] });
+    for (const r of board.flatMap((g) => g.rows)) expect(settingsItemOf(r.href)).toEqual({ id: r.id });
+  });
+});
+
+describe("settingsBoard: the LLM Provider", () => {
+  it("shows the provider and model, lit, when its key is set", () => {
+    expect(shown(row({ settings: anthropic() }, "llm-provider"))).toEqual({
+      value: "Anthropic · claude-sonnet",
+      source: "own",
+      lamp: "lit",
+    });
+  });
+
+  it("is unlit with no key, and with the AI off", () => {
+    expect(shown(row({ settings: anthropic({ key: secret("ANTHROPIC_API_KEY", false) }) }, "llm-provider"))).toEqual({
+      value: "Anthropic · no key",
+      source: "own",
+      lamp: "unlit",
+    });
+    expect(shown(row({ settings: [plain("LLM_PROVIDER", "none")] }, "llm-provider"))).toEqual({
+      value: "AI off",
+      source: "own",
+      lamp: "unlit",
+    });
+  });
+
+  it("shows the server's through Shared AI while the User has none of their own", () => {
+    const ai = { available: true, source: "shared" as const, sharedAi: true, ownIsServers: false };
+    expect(shown(row({ settings: [plain("LLM_PROVIDER", "none")], ai }, "llm-provider"))).toEqual({
+      value: "Server's, through Shared AI",
+      source: "server",
+      lamp: "lit",
+    });
+  });
+
+  it("takes a base URL or a ChatGPT sign-in as its connection", () => {
+    const ollama = [plain("LLM_PROVIDER", "ollama"), plain("OLLAMA_BASE_URL", null), plain("LLM_MODEL", "")];
+    expect(row({ settings: ollama }, "llm-provider").value).toBe("Ollama · no base URL");
+    const codex = [plain("LLM_PROVIDER", "openai-codex"), plain("LLM_MODEL", "gpt-5")];
+    expect(shown(row({ settings: codex, providerSignIn: { state: "not-signed-in" } }, "llm-provider"))).toMatchObject({
+      value: "OpenAI Codex · not signed in",
+      lamp: "unlit",
+    });
+    const signedIn = { state: "signed-in" as const, email: "a@b.c", plan: "plus" };
+    expect(shown(row({ settings: codex, providerSignIn: signedIn }, "llm-provider"))).toMatchObject({
+      value: "OpenAI Codex · gpt-5",
+      lamp: "lit",
+    });
+    const expired = { state: "expired" as const, email: null, plan: null };
+    expect(row({ settings: codex, providerSignIn: expired }, "llm-provider").lamp).toBe("failing");
+  });
+
+  it("is locked when set by environment", () => {
+    const env = [
+      plain("LLM_PROVIDER", "anthropic", "env"),
+      secret("ANTHROPIC_API_KEY", true, "env"),
+      plain("LLM_MODEL", "claude-sonnet", "env"),
+    ];
+    expect(shown(row({ settings: env }, "llm-provider"))).toEqual({
+      value: "Anthropic · claude-sonnet",
+      source: "env",
+      lamp: "locked",
+    });
+  });
+
+  it("is failing after a failed Test connection, and checking while one runs", () => {
+    const failed = { ok: false as const, reason: "bad-key" as const, message: "Bad key" };
+    expect(row({ settings: anthropic(), llmCheck: failed }, "llm-provider").lamp).toBe("failing");
+    const passed = { ok: true as const, model: "m", message: "ok" };
+    expect(row({ settings: anthropic(), llmCheck: passed }, "llm-provider").lamp).toBe("lit");
+    expect(row({ settings: anthropic(), checking: ["llm-provider"] }, "llm-provider").lamp).toBe("checking");
+  });
+
+  it("names every provider's key and the model among its Settings", () => {
+    const r = row({ settings: anthropic() }, "llm-provider");
+    expect(r.settingLabels).toEqual(expect.arrayContaining(["LLM Provider", "Groq API key", "Ollama base URL", "Model"]));
+  });
+});
+
+describe("settingsBoard: the LLM Provider's advanced settings", () => {
+  const advanced = (...settings: SettingView[]) => row({ settings: [...anthropic(), ...settings] }, "llm-advanced");
+
+  it("is unlit on defaults, and shows the Fallback Provider and how many more are set", () => {
+    expect(shown(advanced(plain("FALLBACK_LLM_PROVIDER", ""), plain("GROQ_VISION_MODEL", null)))).toEqual({
+      value: "defaults",
+      source: "own",
+      lamp: "unlit",
+    });
+    expect(shown(advanced(plain("FALLBACK_LLM_PROVIDER", "groq"), plain("GROQ_VISION_MODEL", "llava")))).toEqual({
+      value: "Fallback Groq · 1 more",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(advanced(plain("FALLBACK_LLM_PROVIDER", ""), plain("GROQ_VISION_MODEL", "llava")).value).toBe("1 set");
+  });
+
+  it("names the Fallback Provider and Vision Models among its Settings", () => {
+    expect(advanced().settingLabels).toEqual(expect.arrayContaining(["Fallback Provider", "Groq Vision Model"]));
+  });
+});
+
+describe("settingsBoard: switches and keys", () => {
+  it("shows the Trading Switch on or off, and locked when set by environment", () => {
+    expect(shown(row({ settings: [plain("TRADING_ENABLED", "true", "default")] }, "trading-switch"))).toEqual({
+      value: "on",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(shown(row({ settings: [plain("TRADING_ENABLED", "false")] }, "trading-switch"))).toEqual({
+      value: "off",
+      source: "own",
+      lamp: "unlit",
+    });
+    expect(shown(row({ settings: [plain("TRADING_ENABLED", "false", "env")] }, "trading-switch"))).toEqual({
+      value: "off",
+      source: "env",
+      lamp: "locked",
+    });
+  });
+
+  it("shows the server's keys set or not", () => {
+    expect(shown(row({ settings: [secret("FINNHUB_API_KEY", true)] }, "finnhub"))).toEqual({
+      value: "set",
+      source: "server",
+      lamp: "lit",
+    });
+    expect(shown(row({ settings: [secret("BARGO_API_KEY", false)] }, "bargo"))).toEqual({
+      value: "not set",
+      source: "server",
+      lamp: "unlit",
+    });
+    expect(shown(row({ settings: [secret("FINNHUB_API_KEY", true, "env")] }, "finnhub"))).toEqual({
+      value: "set",
+      source: "env",
+      lamp: "locked",
+    });
+  });
+
+  it("shows the License Key failing when a Plugin's hosted API refuses it", () => {
+    const key = secret("ELDORADO_LICENSE_KEY", true);
+    expect(row({ settings: [key], plugins: [plugin("paid", { status: "active" })] }, "license-key").lamp).toBe("lit");
+    expect(shown(row({ settings: [key], plugins: [plugin("paid", { status: "not-included" })] }, "license-key"))).toEqual({
+      value: "set",
+      source: "server",
+      lamp: "failing",
+    });
+    expect(row({ settings: [key], checking: ["license-key"] }, "license-key").lamp).toBe("checking");
+  });
+
+  it("shows Shared AI on or off", () => {
+    expect(row({ settings: [plain("SHARED_AI", "true")] }, "shared-ai")).toMatchObject({ value: "on", lamp: "lit" });
+    expect(row({ settings: [plain("SHARED_AI", "false", "default")] }, "shared-ai")).toMatchObject({
+      value: "off",
+      lamp: "unlit",
+      source: "server",
+    });
+  });
+
+  it("shows nothing and an unlit lamp while the Settings haven't loaded", () => {
+    expect(shown(row({}, "finnhub"))).toEqual({ value: "", source: "server", lamp: "unlit" });
+    expect(shown(row({}, "llm-provider"))).toEqual({ value: "", source: "own", lamp: "unlit" });
+  });
+});
+
+describe("settingsBoard: Plugins", () => {
+  const at = "2026-12-01T00:00:00Z";
+
+  it("shows a Broker Plugin's connection as the User's own", () => {
+    const broker = (over: Partial<PluginView>) => row({ plugins: [brokerPlugin("tasty", over)] }, "brokers/tasty");
+    expect(shown(broker({ connection: { state: "ok", message: "", checkedAt: at } }))).toEqual({
+      value: "connected",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(shown(broker({ connection: { state: "failed", message: "401", checkedAt: at } }))).toEqual({
+      value: "failed",
+      source: "own",
+      lamp: "failing",
+    });
+    expect(shown(broker({ connection: { state: "not-checked" } }))).toEqual({
+      value: "not checked yet",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(broker({}).settingLabels).toEqual(["Username", "Trade Grant"]);
+    expect(row({ plugins: [brokerPlugin("tasty")], checking: ["brokers/tasty"] }, "brokers/tasty").lamp).toBe("checking");
+  });
+
+  it("shows a Broker Plugin missing the User's credentials unlit, and one set by environment locked", () => {
+    const base = brokerPlugin("tasty");
+    const [username] = base.settings;
+    const missing = { ...base, settings: [{ ...username, missing: true, value: null }] } as PluginView;
+    expect(shown(row({ plugins: [missing] }, "brokers/tasty"))).toEqual({ value: "not set", source: "own", lamp: "unlit" });
+    const env = { ...base, tradeGrant: undefined, settings: [{ ...username, source: "env", editable: false }] } as PluginView;
+    expect(shown(row({ plugins: [env] }, "brokers/tasty"))).toEqual({ value: "set", source: "env", lamp: "locked" });
+  });
+
+  it("shows a Plugin's server row from its switch and status", () => {
+    const server = (over: Partial<PluginView>) => shown(row({ plugins: [plugin("news", over)] }, "plugins/news"));
+    expect(server({ enabled: false })).toEqual({ value: "off", source: "server", lamp: "unlit" });
+    expect(server({ needsSetup: true })).toEqual({ value: "needs setup", source: "server", lamp: "unlit" });
+    expect(server({ connection: { state: "ok", message: "", checkedAt: at } })).toEqual({
+      value: "connected",
+      source: "server",
+      lamp: "lit",
+    });
+    expect(server({ connection: { state: "not-checked" } })).toEqual({
+      value: "on, not checked",
+      source: "server",
+      lamp: "lit",
+    });
+    expect(server({ status: "unreachable" })).toEqual({ value: "failed", source: "server", lamp: "failing" });
+    expect(server({ source: "env", editable: false })).toEqual({ value: "on", source: "env", lamp: "locked" });
+    expect(row({ plugins: [plugin("news")], checking: ["plugins/news"] }, "plugins/news").lamp).toBe("checking");
+  });
+});
+
+describe("settingsBoard: Profile and Users", () => {
+  it("counts passkeys and API Tokens, unlit with none", () => {
+    const passkey = { id: "p", name: "Mac", addedAt: "2026-01-01", lastUsedAt: null };
+    expect(shown(row({ passkeys: [passkey, { ...passkey, id: "q" }] }, "passkeys"))).toEqual({
+      value: "2 passkeys",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(row({ passkeys: [] }, "passkeys")).toMatchObject({ value: "none", lamp: "unlit" });
+    const token = { id: 1, name: "t", scope: "read" as const, createdAt: "2026-01-01", expiresAt: null, lastUsedAt: null };
+    const expired = { ...token, id: 2, expiresAt: "2026-01-02T00:00:00Z" };
+    expect(row({ apiTokens: [token, expired], now: Date.parse("2026-06-01") }, "api-tokens")).toMatchObject({
+      value: "1 token",
+      lamp: "lit",
+    });
+    expect(row({ apiTokens: [] }, "api-tokens")).toMatchObject({ value: "none", lamp: "unlit" });
+  });
+
+  it("always has a password and this session", () => {
+    expect(shown(row({}, "password"))).toEqual({ value: "set", source: "own", lamp: "lit" });
+    expect(shown(row({}, "sessions"))).toEqual({ value: "signed in", source: "own", lamp: "lit" });
+  });
+
+  it("shows Sign-up mode, lit while people can sign up", () => {
+    expect(shown(row({ settings: [plain("SIGN_UP_MODE", "closed", "default")] }, "sign-up"))).toEqual({
+      value: "Closed",
+      source: "server",
+      lamp: "unlit",
+    });
+    expect(row({ settings: [plain("SIGN_UP_MODE", "invite")] }, "sign-up")).toMatchObject({ value: "Invite", lamp: "lit" });
+    expect(row({ settings: [plain("SIGN_UP_MODE", "open", "env")] }, "sign-up")).toMatchObject({
+      value: "Open",
+      source: "env",
+      lamp: "locked",
+    });
+  });
+
+  it("counts the Users", () => {
+    const user = { id: 1, username: "a", role: "admin" as const, disabled: false, mustChangePassword: false, createdAt: "" };
+    const users = { users: [user, { ...user, id: 2 }], signUpMode: "closed" as const, maxUsers: { value: null, editable: true } };
+    expect(shown(row({ users }, "users"))).toEqual({ value: "2 Users", source: "server", lamp: "lit" });
+  });
+
+  it("shows the Market data order as the plugins config's or a custom one", () => {
+    const kind = { kind: "quotes" as const, order: "default" as const, sources: [{ id: "y", name: "Yahoo", enabled: true }] };
+    expect(shown(row({ marketData: [kind] }, "market-data-order"))).toEqual({
+      value: "default",
+      source: "server",
+      lamp: "lit",
+    });
+    expect(row({ marketData: [{ ...kind, order: "stored" }] }, "market-data-order").value).toBe("custom");
+    expect(row({ marketData: [] }, "market-data-order")).toMatchObject({ value: "no sources", lamp: "unlit" });
+    expect(row({ marketData: [kind] }, "market-data-order").settingLabels).toEqual(["Quotes", "Yahoo"]);
+  });
+});
+
+describe("filterSettingsBoard", () => {
+  const board = settingsBoard({
+    admin: true,
+    settings: [...anthropic(), secret("FINNHUB_API_KEY", true), plain("SIGN_UP_MODE", "invite")],
+    plugins: [plugin("news")],
+  });
+  const ids = (query: string) => filterSettingsBoard(board, query).map((g) => [g.id, g.rows.map((r) => r.id)]);
+
+  it("keeps the whole board for an empty query", () => {
+    expect(filterSettingsBoard(board, "  ")).toEqual(board);
+  });
+
+  it("matches an item's label, ignoring case", () => {
+    expect(ids("PASSKEY")).toEqual([["personal", ["passkeys"]]]);
+  });
+
+  it("matches the label of a Setting inside an item", () => {
+    expect(ids("groq api")).toEqual([["personal", ["llm-provider"]]]);
+  });
+
+  it("matches an item's value, keeping groups in order and dropping empty ones", () => {
+    expect(ids("invite")).toEqual([["server", ["sign-up"]]]);
+    expect(ids("claude-sonnet")).toEqual([["personal", ["llm-provider"]]]);
+    expect(ids("key").map(([g]) => g)).toEqual(["personal", "server"]);
+  });
+
+  it("keeps nothing when nothing matches", () => {
+    expect(ids("zzz")).toEqual([]);
+  });
+});
