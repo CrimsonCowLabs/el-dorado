@@ -45,20 +45,20 @@ export default function StatementImport() {
   };
 
   return (
-    <details className="border-b border-[var(--border)] px-2 py-1 shrink-0" data-testid="statement-import">
-      <summary className="cursor-pointer amber">IMPORT A STATEMENT</summary>
+    <details className="accounts-import" data-testid="statement-import">
+      <summary>Import a statement</summary>
       {choices.length === 0 ? (
-        <p className="dim">A statement goes into a manual Portfolio; a Linked Portfolio&apos;s holdings and cash come from its Broker.</p>
+        <p className="so-note">A statement goes into a manual Portfolio; a Linked Portfolio&apos;s holdings and cash come from its Broker.</p>
       ) : (
         <form
-          className="flex flex-col gap-1 mt-1"
+          className="accounts-import-form"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
-          <label className="flex gap-1 items-center">
-            <span className="dim">Into</span>
+          <label className="so-field">
+            Into
             <select aria-label="Portfolio to import into" value={portfolio?.id} onChange={(e) => setChosen(Number(e.target.value))}>
               {choices.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -67,8 +67,8 @@ export default function StatementImport() {
               ))}
             </select>
           </label>
-          <label className="flex gap-1 items-center">
-            <span className="dim">Screenshot</span>
+          <label className="so-field">
+            Screenshot
             <input
               key={fileKey}
               type="file"
@@ -77,20 +77,24 @@ export default function StatementImport() {
               onChange={(e) => void chooseFile(e.target.files?.[0])}
             />
           </label>
-          {imageError && <span className="down text-xs">{imageError}</span>}
-          <textarea
-            aria-label="Statement text"
-            className="h-16"
-            placeholder="…or paste the statement's text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <div className="flex gap-2 items-center">
-            <button className="term-btn" type="submit" disabled={!ready}>
-              IMPORT
-            </button>
-            <span className="dim text-xs">The AI proposes each holding and the cash; confirm them on the Portfolio&apos;s row.</span>
-          </div>
+          {imageError && (
+            <p className="so-error" role="alert">
+              {imageError}
+            </p>
+          )}
+          <label className="so-field">
+            Or its text
+            <textarea
+              aria-label="Statement text"
+              placeholder="Paste the statement's text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </label>
+          <p className="accounts-import-hint">The AI proposes each holding and the cash; confirm them in the Portfolio&apos;s Edit panel.</p>
+          <button className="so-btn so-btn-primary" type="submit" disabled={!ready}>
+            IMPORT
+          </button>
         </form>
       )}
     </details>

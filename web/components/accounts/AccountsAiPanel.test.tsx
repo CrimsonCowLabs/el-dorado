@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { apiGet, apiPost } from "../../lib/api";
 import { useAiChat } from "../../store/aiChat";
+import { ACCOUNTS_AI_KEY, useAccountsAi } from "../../store/accountsAi";
 import AiWidget from "../widgets/AiWidget";
 import AccountsAiPanel from "./AccountsAiPanel";
 
@@ -27,7 +28,7 @@ const values = [
 
 function renderBoth() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <div data-testid="widget">
         <AiWidget />
@@ -41,6 +42,8 @@ const transcript = (container: HTMLElement) => within(container).queryAllByTestI
 
 describe("AccountsAiPanel", () => {
   beforeEach(() => {
+    window.localStorage.clear();
+    useAccountsAi.setState({ collapsed: false });
     useAiChat.setState({ messages: [], pending: false, error: null });
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/status") return { ai: true };
@@ -145,6 +148,74 @@ describe("AccountsAiPanel", () => {
       });
       expect(await within(importer).findByText('Unsupported image type "application/pdf".')).toBeTruthy();
       expect((within(importer).getByText("IMPORT") as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
+
+  describe("collapsing the column (#99)", () => {
+    const toggle = () => within(screen.getByTestId("accounts-ai-panel")).getByRole("button", { name: /the AI panel$/ });
+    const body = () => screen.getByTestId("accounts-ai-body");
+
+    it("hides the import and the chat behind a labelled button, and opens them again", async () => {
+      renderBoth();
+      const panel = screen.getByTestId("accounts-ai-panel");
+      expect(toggle().getAttribute("aria-expanded")).toBe("true");
+      expect(toggle().getAttribute("aria-controls")).toBe(body().id);
+      expect(body().hidden).toBe(false);
+
+      fireEvent.click(within(panel).getByRole("button", { name: "Hide the AI panel" }));
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+      expect(toggle().textContent).toBe("Show");
+      expect(body().hidden).toBe(true);
+      expect(panel.hasAttribute("data-collapsed")).toBe(true);
+      // The heading still names the strip.
+      expect(within(panel).getByRole("heading", { name: "AI" })).toBeTruthy();
+
+      fireEvent.click(within(panel).getByRole("button", { name: "Show the AI panel" }));
+      expect(body().hidden).toBe(false);
+      expect(panel.hasAttribute("data-collapsed")).toBe(false);
+    });
+
+    it("keeps focus on the button, so the keyboard can open it again at once", () => {
+      renderBoth();
+      const button = toggle();
+      button.focus();
+      fireEvent.click(button);
+      expect(document.activeElement).toBe(toggle());
+      expect(toggle()).toBe(button);
+    });
+
+    it("keeps what was typed in the chat while collapsed", () => {
+      renderBoth();
+      const panel = screen.getByTestId("accounts-ai-panel");
+      fireEvent.change(within(panel).getByPlaceholderText("Ask about your Portfolios…"), { target: { value: "half-typed" } });
+      fireEvent.click(toggle());
+      fireEvent.click(toggle());
+      expect((within(panel).getByPlaceholderText("Ask about your Portfolios…") as HTMLInputElement).value).toBe("half-typed");
+    });
+
+    it("remembers being collapsed on this device, across a reload", async () => {
+      const first = renderBoth();
+      fireEvent.click(toggle());
+      expect(JSON.parse(window.localStorage.getItem(ACCOUNTS_AI_KEY) ?? "{}").state).toEqual({ collapsed: true });
+      first.unmount();
+
+      // A reload: the store starts open, as the server renders it, then reads what this device kept.
+      // (Setting the state writes it through, so what was kept is put back after.)
+      const kept = window.localStorage.getItem(ACCOUNTS_AI_KEY);
+      useAccountsAi.setState({ collapsed: false });
+      window.localStorage.setItem(ACCOUNTS_AI_KEY, kept ?? "");
+      renderBoth();
+      await waitFor(() => expect(body().hidden).toBe(true));
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+      fireEvent.click(toggle());
+      expect(JSON.parse(window.localStorage.getItem(ACCOUNTS_AI_KEY) ?? "{}").state).toEqual({ collapsed: false });
+    });
+
+    it("opens by default when nothing is remembered", async () => {
+      renderBoth();
+      await act(async () => {});
+      expect(body().hidden).toBe(false);
     });
   });
 
