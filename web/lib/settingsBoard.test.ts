@@ -3,6 +3,8 @@ import type { PluginView } from "./pluginSettings";
 import type { SettingView } from "./settingsForm";
 import {
   filterSettingsBoard,
+  PERSONAL_ITEMS,
+  SERVER_ITEMS,
   settingsBoard,
   settingsItemGroup,
   settingsItemHref,
@@ -215,7 +217,7 @@ describe("settingsBoard: groups and Admin gating", () => {
 });
 
 describe("settingsBoard: the LLM Provider", () => {
-  it("shows the provider and model, lit, when its key is set", () => {
+  it("shows the LLM Provider and model, lit, when its key is set", () => {
     expect(shown(row({ settings: anthropic() }, "llm-provider"))).toEqual({
       value: "Anthropic · claude-sonnet",
       source: "own",
@@ -283,7 +285,7 @@ describe("settingsBoard: the LLM Provider", () => {
     expect(row({ settings: anthropic(), checking: ["llm-provider"] }, "llm-provider").lamp).toBe("checking");
   });
 
-  it("names every provider's key and the model among its Settings", () => {
+  it("names every LLM Provider's key and the model among its Settings", () => {
     const r = row({ settings: anthropic() }, "llm-provider");
     expect(r.settingLabels).toEqual(expect.arrayContaining(["LLM Provider", "Groq API key", "Ollama base URL", "Model"]));
   });
@@ -511,5 +513,49 @@ describe("filterSettingsBoard", () => {
 
   it("keeps nothing when nothing matches", () => {
     expect(ids("zzz")).toEqual([]);
+  });
+});
+
+describe("settingsBoard: every row", () => {
+  const everything = settingsBoard({ admin: true, plugins: [brokerPlugin("tasty"), plugin("news")] });
+  const rows = everything.flatMap((g) => g.rows);
+
+  it("lists the fixed items in PERSONAL_ITEMS and SERVER_ITEMS order, which settingsItemOf knows", () => {
+    const fixed = (group: string) => rows.filter((r) => r.group === group && !r.id.includes("/")).map((r) => r.id);
+    expect(fixed("personal")).toEqual(PERSONAL_ITEMS);
+    expect(fixed("server")).toEqual(SERVER_ITEMS);
+  });
+
+  it("shows checking on any row while its check runs", () => {
+    const ids = rows.map((r) => r.id);
+    const checked = settingsBoard({ admin: true, plugins: [brokerPlugin("tasty"), plugin("news")], checking: ids });
+    expect(checked.flatMap((g) => g.rows).every((r) => r.lamp === "checking")).toBe(true);
+  });
+});
+
+describe("settingsBoard: set by environment", () => {
+  it("locks each Setting-backed row whose Settings all come from the environment", () => {
+    const env = [
+      plain("FALLBACK_LLM_PROVIDER", "groq", "env"),
+      plain("SHARED_AI", "true", "env"),
+      secret("BARGO_API_KEY", true, "env"),
+      secret("ELDORADO_LICENSE_KEY", true, "env"),
+      plain("SIGN_UP_MODE", "invite", "env"),
+      plain("MAX_USERS", "10", "env"),
+    ];
+    for (const id of ["llm-advanced", "shared-ai", "bargo", "license-key", "sign-up"]) {
+      expect(row({ settings: env }, id)).toMatchObject({ source: "env", lamp: "locked" });
+    }
+  });
+
+  it("keeps a row the User's own while something in it can still be changed", () => {
+    const settings = [
+      plain("LLM_PROVIDER", "anthropic", "env"),
+      secret("ANTHROPIC_API_KEY", true, "env"),
+      plain("LLM_MODEL", null, "default"),
+    ];
+    expect(shown(row({ settings }, "llm-provider"))).toEqual({ value: "Anthropic", source: "own", lamp: "lit" });
+    const signUp = [plain("SIGN_UP_MODE", "open", "env"), plain("MAX_USERS", null, "default")];
+    expect(row({ settings: signUp }, "sign-up")).toMatchObject({ source: "server", lamp: "lit" });
   });
 });

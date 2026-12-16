@@ -19,7 +19,7 @@ import {
   type PluginSettingView,
   type PluginView,
 } from "./pluginSettings";
-import { describePluginStatusDot, pluginStatusDot } from "./pluginsPage";
+import { describePluginStatusDot, pluginsPageItemId, pluginStatusDot } from "./pluginsPage";
 import type { ProviderSignInStatus } from "./providerSignIn";
 import {
   AI_ADVANCED_FIELDS,
@@ -28,10 +28,8 @@ import {
   SETTING_FIELDS,
   type SettingView,
 } from "./settingsForm";
-import { SETTINGS_GROUPS, type SettingsGroupId } from "./settingsPage";
+import { SETTINGS_GROUPS, SETTINGS_PATH, type SettingsGroupId } from "./settingsPage";
 import { SIGN_UP_MODES, type UsersList } from "./users";
-
-export const SETTINGS_PATH = "/settings";
 
 /**
  * An item's id is its path under /settings: a fixed slug (`llm-provider`, `passkeys`, …),
@@ -115,7 +113,7 @@ export function settingsItemOf(
 
   if (rest.length > 0) {
     if (first !== "plugins" && first !== "brokers") return undefined;
-    const pluginId = rest.map(decodeSegment).join("/");
+    const pluginId = pluginsPageItemId(rest) ?? "";
     if (first === "plugins" && PLUGINS_PAGE_ITEMS[pluginId]) return redirectTo(PLUGINS_PAGE_ITEMS[pluginId]);
     return { id: `${first}/${pluginId}` };
   }
@@ -123,14 +121,6 @@ export function settingsItemOf(
   if (SECTION_FIRST_ITEMS[first]) return redirectTo(SECTION_FIRST_ITEMS[first]);
   if (PERSONAL_ITEMS.includes(first) || SERVER_ITEMS.includes(first)) return { id: first };
   return undefined;
-}
-
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
 }
 
 // ---- The board ----
@@ -198,10 +188,10 @@ type RowState = {
   /** Its base lamp: whether it is set (and working, as far as is known). */
   on: boolean;
   failing?: boolean;
-  /** The Setting Sources of the Settings in it, which tell env and locked. */
-  sources?: Array<{ source: SettingView["source"]; editable: boolean }>;
+  /** Whether each Setting in it can be changed here (not set by environment). */
+  sources?: Array<{ editable: boolean }>;
   /** Shown as the server's even in the Personal group (Shared AI lending one). */
-  servers?: boolean;
+  showAsServer?: boolean;
   settingLabels?: string[];
 };
 
@@ -237,14 +227,15 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   const toRow =
     (group: SettingsGroupId) =>
     ([id, state]: [SettingsItemId, RowState]): SettingsBoardRow => {
+      // Set by environment only when nothing in it can be changed here, so the source column and
+      // the lamp always agree: a row with one env Setting and others to edit is still the User's.
       const sources = state.sources ?? [];
-      const env = sources.some((s) => s.source === "env");
       const locked = sources.length > 0 && sources.every((s) => !s.editable);
       let lamp: SettingsLamp = state.on ? "lit" : "unlit";
       if (locked) lamp = "locked";
       if (state.failing) lamp = "failing";
       if (checking.has(id)) lamp = "checking";
-      const source: SettingsRowSource = env ? "env" : group === "server" || state.servers ? "server" : "own";
+      const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
       return {
         id,
         group,
@@ -279,20 +270,20 @@ type Find = (name: string) => SettingView | undefined;
 
 const fieldLabel = (name: string) => SETTING_FIELDS[name]?.label ?? name;
 
-const sourceOf = (s: { source: SettingView["source"]; editable: boolean }) => ({ source: s.source, editable: s.editable });
+const editableOf = (s: { editable: boolean }) => ({ editable: s.editable });
 
 function isSet(setting: SettingView | undefined): boolean {
   if (!setting) return false;
   return setting.secret ? setting.set : !!setting.value;
 }
 
-/** "Anthropic", "Ollama", "OpenAI Codex": a choice's label without its parenthesis. */
+/** An LLM Provider's short name ("Anthropic", "Ollama", "OpenAI Codex"): its choice's label without the parenthesis. */
 function shortProviderLabel(id: string): string {
   const label = LLM_PROVIDER_CHOICES.find((c) => c.id === id)?.label ?? id;
   return label.replace(/\s*\(.*\)$/, "");
 }
 
-/** The LLM Provider's Settings: every provider's key or base URL, so a filter for one finds it. */
+/** The LLM Provider's Settings: every LLM Provider's key or base URL, so a filter for one finds the row. */
 const LLM_PROVIDER_LABELS = [
   ...["LLM_PROVIDER", ...LLM_PROVIDER_CHOICES.flatMap((c) => (c.connectionSetting ? [c.connectionSetting] : [])), "LLM_MODEL"].map(
     fieldLabel
@@ -309,7 +300,7 @@ function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean):
   const choice = LLM_PROVIDER_CHOICES.find((c) => c.id === provider);
   const connection = choice?.connectionSetting ? find(choice.connectionSetting) : undefined;
   const model = find("LLM_MODEL");
-  const sources = [providerSetting, connection, model].filter((s): s is SettingView => !!s).map(sourceOf);
+  const sources = [providerSetting, connection, model].filter((s): s is SettingView => !!s).map(editableOf);
 
   let missing: string | null = null;
   if (provider === "none") missing = "AI off";
@@ -323,7 +314,7 @@ function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean):
 
   if (missing) {
     // Shared AI lends the server's LLM Provider to a User without one of their own (#69).
-    if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, servers: true };
+    if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, showAsServer: true };
     return { ...base, value: provider === "none" ? missing : `${shortProviderLabel(provider)} · ${missing}`, on: false, sources };
   }
   const modelName = model && !model.secret ? model.value : null;
@@ -348,7 +339,7 @@ function llmAdvancedRow(find: Find, loaded: boolean): RowState {
     const name = shortProviderLabel(fallback.value);
     value = others > 0 ? `Fallback ${name} · ${others} more` : `Fallback ${name}`;
   }
-  return { ...base, value, on: set.length > 0, sources: present.map(sourceOf) };
+  return { ...base, value, on: set.length > 0, sources: present.map(editableOf) };
 }
 
 /** A "true"/"false" Setting, on or off. */
@@ -356,7 +347,7 @@ function switchRow(label: string, setting: SettingView | undefined, loaded: bool
   const base = { label, settingLabels: [label] };
   if (!loaded || !setting || setting.secret) return { ...base, value: "", on: false };
   const on = setting.value === "true";
-  return { ...base, value: on ? "on" : "off", on, sources: [sourceOf(setting)] };
+  return { ...base, value: on ? "on" : "off", on, sources: [editableOf(setting)] };
 }
 
 /** A secret Setting, set or not. */
@@ -364,7 +355,7 @@ function keyRow(label: string, setting: SettingView | undefined, loaded: boolean
   const settingLabels = setting ? [fieldLabel(setting.name)] : [];
   if (!loaded || !setting) return { label, value: "", on: false, settingLabels };
   const set = isSet(setting);
-  return { label, value: set ? "set" : "not set", on: set, sources: [sourceOf(setting)], settingLabels };
+  return { label, value: set ? "set" : "not set", on: set, sources: [editableOf(setting)], settingLabels };
 }
 
 function licenseKeyRow(setting: SettingView | undefined, plugins: PluginView[], loaded: boolean): RowState {
@@ -375,27 +366,25 @@ function licenseKeyRow(setting: SettingView | undefined, plugins: PluginView[], 
 }
 
 /** A list the User or Admin keeps, counted: lit with any, unlit with none, blank until it loads. */
-function countRow(label: string, items: unknown[] | undefined, one: string): RowState {
+function countRow(label: string, items: unknown[] | undefined, noun: string): RowState {
   if (!items) return { label, value: "", on: false };
   const n = items.length;
-  return { label, value: n === 0 ? "none" : `${n} ${one}${n === 1 ? "" : "s"}`, on: n > 0 };
+  return { label, value: n === 0 ? "none" : `${n} ${noun}${n === 1 ? "" : "s"}`, on: n > 0 };
 }
-
-const pluginSettingSource = (s: PluginSettingView) => ({ source: s.source, editable: s.editable });
 
 const pluginSettingSet = (s: PluginSettingView) => (s.type === "secret" ? s.set : s.type === "boolean" ? true : !!s.value);
 
 /** A Broker Plugin's personal row: the User's own credentials, connection and Trade Grant (#65). */
 function brokerRow(plugin: PluginView): RowState {
-  const mine = personalPluginSettings(plugin);
-  const settingLabels = [...mine.map((s) => s.label), ...(plugin.tradeGrant !== undefined ? ["Trade Grant"] : [])];
+  const personal = personalPluginSettings(plugin);
+  const settingLabels = [...personal.map((s) => s.label), ...(plugin.tradeGrant !== undefined ? ["Trade Grant"] : [])];
   // A Trade Grant has no env var: a Broker with one always has something to change here.
   const sources = [
-    ...mine.map(pluginSettingSource),
-    ...(plugin.tradeGrant !== undefined ? [{ source: "stored" as const, editable: true }] : []),
+    ...personal.map(editableOf),
+    ...(plugin.tradeGrant !== undefined ? [{ editable: true }] : []),
   ];
   const base = { label: plugin.name, settingLabels, sources };
-  if (mine.some((s) => s.required && s.missing)) return { ...base, value: "not set", on: false };
+  if (personal.some((s) => s.required && s.missing)) return { ...base, value: "not set", on: false };
   switch (plugin.connection?.state) {
     case "ok":
       return { ...base, value: "connected", on: true };
@@ -404,21 +393,21 @@ function brokerRow(plugin: PluginView): RowState {
     case "not-checked":
       return { ...base, value: "not checked yet", on: true };
   }
-  const set = mine.length > 0 ? mine.some(pluginSettingSet) : plugin.tradeGrant === true;
+  const set = personal.length > 0 ? personal.some(pluginSettingSet) : plugin.tradeGrant === true;
   return { ...base, value: set ? "set" : "not set", on: set };
 }
 
 /** A Plugin's server row: its switch, its server Settings and its status dot (pluginsPage.ts). */
 function pluginRow(plugin: PluginView): RowState {
-  const mine = serverPluginSettings(plugin);
+  const serverSettings = serverPluginSettings(plugin);
   const dot = pluginStatusDot(plugin);
   return {
     label: plugin.name,
     value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
     on: dot !== "off" && dot !== "needs-setup",
     failing: dot === "failed",
-    sources: [{ source: plugin.source, editable: plugin.editable }, ...mine.map(pluginSettingSource)],
-    settingLabels: mine.map((s) => s.label),
+    sources: [editableOf(plugin), ...serverSettings.map(editableOf)],
+    settingLabels: serverSettings.map((s) => s.label),
   };
 }
 
@@ -443,7 +432,7 @@ function signUpRow(mode: SettingView | undefined, maxUsers: SettingView | undefi
     label,
     value: SIGN_UP_MODES.find((m) => m.id === id)?.label ?? id,
     on: id !== "closed",
-    sources: [mode, maxUsers].filter((s): s is SettingView => !!s).map(sourceOf),
+    sources: [mode, maxUsers].filter((s): s is SettingView => !!s).map(editableOf),
     settingLabels,
   };
 }
