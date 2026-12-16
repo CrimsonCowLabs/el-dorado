@@ -10,6 +10,7 @@
 import type { AiAvailability } from "./aiAvailability";
 import { isExpired, type ApiToken } from "./apiTokens";
 import type { ConnectionTestResult } from "./connectionTest";
+import { llmFailureText, NOT_CHECKED_ON_LOAD, type LlmOnLoadChecks } from "./llmChecks";
 import { describeMarketDataKind, type MarketDataKindView } from "./marketDataSourceOrder";
 import type { PasskeySummary } from "./passkeys";
 import {
@@ -167,8 +168,12 @@ export type SettingsBoardInput = {
   ai?: AiAvailability;
   /** The OpenAI Codex Provider Sign-in's status. */
   providerSignIn?: ProviderSignInStatus;
-  /** The last Test connection of the User's LLM Provider, if one ran. */
+  /** The last Test connection of the User's LLM Provider, if one ran. It wins over `llmOnLoad`. */
   llmCheck?: ConnectionTestResult | null;
+  /** GET /api/settings/llm-checks: the on-load check of the LLM Provider and the Fallback Provider (#88). */
+  llmOnLoad?: LlmOnLoadChecks;
+  /** Whether that check is still running, so each row it checks shows the `checking` lamp. */
+  llmOnLoadChecking?: boolean;
   /** The User's passkeys; null when they can't be loaded. */
   passkeys?: PasskeySummary[] | null;
   apiTokens?: ApiToken[];
@@ -191,6 +196,8 @@ type RowState = {
   /** Its base lamp: whether it is set (and working, as far as is known). */
   on: boolean;
   failing?: boolean;
+  /** A check of it is running (the on-load check, #88). */
+  checking?: boolean;
   /** Whether each Setting in it can be changed here (not set by environment). */
   sources?: Array<{ editable: boolean }>;
   /** Shown as the server's even in the Personal group (Shared AI lending one). */
@@ -207,7 +214,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
 
   const personal: Array<[SettingsItemId, RowState]> = [
     ["llm-provider", llmProviderRow(input, find, loaded)],
-    ["llm-advanced", llmAdvancedRow(find, loaded)],
+    ["llm-advanced", llmAdvancedRow(input, find, loaded)],
     ["trading-switch", switchRow("Trading Switch", find("TRADING_ENABLED"), loaded)],
     ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, brokerRow(p)]),
     ["passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey")],
@@ -238,7 +245,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
       let lamp: SettingsLamp = state.on ? "lit" : "unlit";
       if (locked) lamp = "locked";
       if (state.failing) lamp = "failing";
-      if (checking.has(id)) lamp = "checking";
+      if (checking.has(id) || state.checking) lamp = "checking";
       if (saving.has(id)) lamp = "saving";
       const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
       return {
@@ -322,29 +329,41 @@ function llmProviderRow(input: SettingsBoardInput, find: Find, loaded: boolean):
     if (input.ai?.source === "shared") return { ...base, value: "Server's, through Shared AI", on: true, showAsServer: true };
     return { ...base, value: provider === "none" ? missing : `${shortProviderLabel(provider)} · ${missing}`, on: false, sources };
   }
+  const name = shortProviderLabel(provider);
   const modelName = model && !model.secret ? model.value : null;
-  return {
-    ...base,
-    value: modelName ? `${shortProviderLabel(provider)} · ${modelName}` : shortProviderLabel(provider),
-    on: true,
-    failing: input.providerSignIn?.state === "expired" || input.llmCheck?.ok === false,
-    sources,
-  };
+  const working = { ...base, value: modelName ? `${name} · ${modelName}` : name, on: true, sources };
+  const expired = input.providerSignIn?.state === "expired";
+  // A Test connection run in this visit is the latest word; else the on-load check's (#88).
+  const tested = input.llmCheck;
+  if (tested) {
+    return tested.ok
+      ? { ...working, failing: expired }
+      : { ...working, value: `${name} · ${llmFailureText(tested.reason)}`, failing: true };
+  }
+  // Its probe costs tokens, so it waits for Test connection.
+  if (NOT_CHECKED_ON_LOAD.includes(provider)) return { ...working, value: `${name} · not checked yet`, failing: expired };
+  const onLoad = input.llmOnLoad?.provider;
+  if (onLoad?.state === "failed") return { ...working, value: `${name} · ${llmFailureText(onLoad.reason)}`, failing: true };
+  return { ...working, failing: expired, checking: !!input.llmOnLoadChecking };
 }
 
-function llmAdvancedRow(find: Find, loaded: boolean): RowState {
+function llmAdvancedRow(input: SettingsBoardInput, find: Find, loaded: boolean): RowState {
   const base = { label: "LLM Provider advanced", settingLabels: AI_ADVANCED_FIELDS.map(fieldLabel) };
   if (!loaded) return { ...base, value: "", on: false };
   const present = AI_ADVANCED_FIELDS.flatMap((name) => find(name) ?? []);
   const set = present.filter(isSet);
   const fallback = set.find((s) => s.name === "FALLBACK_LLM_PROVIDER");
   let value = set.length > 0 ? `${set.length} set` : "defaults";
-  if (fallback && !fallback.secret && fallback.value) {
-    const others = set.length - 1;
-    const name = shortProviderLabel(fallback.value);
-    value = others > 0 ? `Fallback ${name} · ${others} more` : `Fallback ${name}`;
-  }
-  return { ...base, value, on: set.length > 0, sources: present.map(editableOf) };
+  const state = { ...base, on: set.length > 0, sources: present.map(editableOf) };
+  if (!fallback || fallback.secret || !fallback.value) return { ...state, value };
+  const others = set.length - 1;
+  const name = shortProviderLabel(fallback.value);
+  value = others > 0 ? `Fallback ${name} · ${others} more` : `Fallback ${name}`;
+  // The Fallback Provider's on-load check (#88): red with its reason when it fails.
+  const onLoad = input.llmOnLoad?.fallback;
+  if (onLoad?.state === "failed") return { ...state, value: `Fallback ${name} · ${llmFailureText(onLoad.reason)}`, failing: true };
+  const checking = !!input.llmOnLoadChecking && !NOT_CHECKED_ON_LOAD.includes(fallback.value);
+  return { ...state, value, checking };
 }
 
 /** A "true"/"false" Setting, on or off. */
@@ -410,7 +429,8 @@ function brokerRow(plugin: PluginView): RowState {
     case "ok":
       return { ...base, value: "connected", on: true };
     case "failed":
-      return { ...base, value: "failed", on: true, failing: true };
+      // Its reason (#88): "unreachable" for a check that gave no answer in time, else the check's own words.
+      return { ...base, value: plugin.connection.reason ?? (plugin.connection.message || "failed"), on: true, failing: true };
     case "not-checked":
       return { ...base, value: "not checked yet", on: true };
   }

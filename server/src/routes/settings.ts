@@ -26,6 +26,11 @@
 // User who isn't an Admin is served only their own (per-User) Settings, and a PUT from them naming
 // one of the server's is refused with 403 and saves nothing.
 //
+//   GET /api/settings/llm-checks  -> LlmOnLoadChecks: the User's LLM Provider and Fallback Provider,
+//        each checked with Test connection's probe when the Settings board loads (#88), or the
+//        answer kept from a check in the last 5 minutes (see llm/onLoadCheck.ts). A PUT that saves
+//        one of their LLM Settings forgets it.
+//
 //   GET /api/settings/ai  -> AiAvailability: whether the User's AI assistant can answer, and
 //        with whose LLM Provider (their own, or the server's through Shared AI, #69)
 import express, { Router, type Express, type Request } from "express";
@@ -53,6 +58,7 @@ import {
   testLlmConnection,
   type ConnectionTestValues,
 } from "../llm/connectionTest.js";
+import { forgetLlmOnLoadChecks, llmOnLoadChecks } from "../llm/onLoadCheck.js";
 
 /** The tiers this API reads and writes. */
 const SERVED_TIERS: readonly SettingTier[] = ["setup", "advanced", "plugins"];
@@ -180,8 +186,21 @@ settingsRouter.get("/ai", (req, res) => {
 settingsRouter.put("/", (req, res) => {
   const parsed = parseChanges(req);
   if ("error" in parsed) return res.status(parsed.status).json({ error: parsed.error });
-  for (const { name, value } of parsed.changes) setStoredSetting(name, value, currentUser(req).id);
+  const userId = currentUser(req).id;
+  for (const { name, value } of parsed.changes) setStoredSetting(name, value, userId);
+  // Saving an LLM Provider row forgets its on-load answer, so the board's next load checks again (#88).
+  if (parsed.changes.some(({ name }) => LLM_SETTING_NAMES.has(name))) forgetLlmOnLoadChecks(userId);
   res.json({ settings: listSettingViews(req) });
+});
+
+// The on-load check of the User's own LLM Provider and Fallback Provider (#88). Always 200: a
+// failed check is an answer, not an error.
+settingsRouter.get("/llm-checks", async (req, res, next) => {
+  try {
+    res.json(await llmOnLoadChecks(currentUser(req).id));
+  } catch (err) {
+    next(err);
+  }
 });
 
 /** The Settings a Test connection body may name: the provider, the model, and each LLM
@@ -190,6 +209,14 @@ const TEST_CONNECTION_NAMES: ReadonlySet<string> = new Set<string>([
   "LLM_PROVIDER",
   "LLM_MODEL",
   ...Object.values(CONNECTION_CHECKS).flatMap((c) => Object.values(c.settings)),
+]);
+
+/** The Settings an LLM Provider row saves, which an on-load check reads (#88). */
+const LLM_SETTING_NAMES: ReadonlySet<string> = new Set<string>([
+  ...TEST_CONNECTION_NAMES,
+  "FALLBACK_LLM_PROVIDER",
+  "OLLAMA_VISION_MODEL",
+  "GROQ_VISION_MODEL",
 ]);
 
 /**

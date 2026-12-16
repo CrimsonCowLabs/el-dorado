@@ -10,6 +10,7 @@ import SettingField from "./SettingField";
 import { useUnsavedEdits } from "./unsavedEdits";
 import { aiAvailabilityQuery, aiSourceNote } from "../../lib/aiAvailability";
 import { apiGet, apiPut } from "../../lib/api";
+import { LLM_CHECKS_QUERY_KEY } from "../../lib/llmChecks";
 import { PLUGIN_SETTINGS_QUERY_KEY } from "../../lib/pluginSettings";
 import type { SettingsItemId } from "../../lib/settingsBoard";
 import {
@@ -59,6 +60,9 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
       void queryClient.invalidateQueries({ queryKey: ["status"] });
       // A new License Key changes what the paid Plugins' hosted APIs answer, so their rows' lamps.
       if (id === "license-key") void queryClient.invalidateQueries({ queryKey: PLUGIN_SETTINGS_QUERY_KEY });
+      // The save forgot the LLM Provider rows' on-load answer on the server: check again now, with
+      // the row's lamp `checking` until it answers (#88).
+      if (id === "llm-provider" || id === "llm-advanced") void queryClient.resetQueries({ queryKey: LLM_CHECKS_QUERY_KEY });
     },
   });
   // Only the LLM Provider's panel tests a connection: with this draft, so with the saved advanced Settings.

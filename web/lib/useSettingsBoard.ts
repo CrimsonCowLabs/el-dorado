@@ -1,8 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { aiAvailabilityQuery } from "./aiAvailability";
-import { apiGet } from "./api";
+import { apiGet, apiPost } from "./api";
 import { apiTokensQueryKey, fetchApiTokens } from "./apiTokens";
 import {
   MARKET_DATA_SOURCES_PATH,
@@ -10,9 +10,18 @@ import {
   type MarketDataSourcesResponse,
 } from "./marketDataSourceOrder";
 import { fetchRegisteredPasskeys, PASSKEYS_QUERY_KEY } from "./passkeys";
-import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, pluginsNeedRefresh, type PluginsResponse } from "./pluginSettings";
+import { LLM_CHECKS_PATH, LLM_CHECKS_QUERY_KEY, type LlmOnLoadChecks } from "./llmChecks";
+import {
+  brokerNeedsOnLoadCheck,
+  brokersPagePlugins,
+  PLUGIN_SETTINGS_QUERY_KEY,
+  pluginCheckOnLoadPath,
+  PLUGINS_PATH,
+  pluginsNeedRefresh,
+  type PluginsResponse,
+} from "./pluginSettings";
 import { PROVIDER_SIGN_IN_PATH, PROVIDER_SIGN_IN_QUERY_KEY, type ProviderSignInResponse } from "./providerSignIn";
-import { settingsBoard, type SettingsBoardGroup, type SettingsBoardInput } from "./settingsBoard";
+import { settingsBoard, type SettingsBoardGroup, type SettingsBoardInput, type SettingsItemId } from "./settingsBoard";
 import { SETTINGS_QUERY_KEY, signsIn, type SettingsResponse } from "./settingsForm";
 import { fetchUsers, usersQueryKey } from "./users";
 import { useIsAdmin } from "./useWebSession";
@@ -40,6 +49,11 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
  * when a connection check does. Server rows' sources (Users, Market Data Sources) are only asked
  * for when the User is an Admin. `activity` is what the panels say they are doing (#87): which
  * items save or check, and the LLM Provider's last Test connection.
+ *
+ * As it loads, the board checks what it can for free (#88): the LLM Provider and the Fallback
+ * Provider (GET /api/settings/llm-checks, which answers from a check in the last 5 minutes), and
+ * each Broker whose last answer is not checked yet or over 5 minutes old, with the User's own
+ * credentials. Each row shows the `checking` lamp until its answer comes back.
  */
 export function useSettingsBoard(
   activity: Pick<SettingsBoardInput, "saving" | "checking" | "llmCheck"> = {}
@@ -57,6 +71,31 @@ export function useSettingsBoard(
     refetchInterval: (query) => (query.state.data && pluginsNeedRefresh(query.state.data.plugins) ? 5000 : false),
   });
   const ai = useQuery(aiAvailabilityQuery);
+  const llmChecks = useQuery({
+    queryKey: LLM_CHECKS_QUERY_KEY,
+    queryFn: () => apiGet<LlmOnLoadChecks>(LLM_CHECKS_PATH),
+    // The server keeps each answer for 5 minutes; asking again sooner only repeats it.
+    staleTime: 60_000,
+    retry: false,
+  });
+  // Each Broker due a check, once per Broker while the page is open: its answer lands in the
+  // Plugins list, which no longer shows it due.
+  const queryClient = useQueryClient();
+  const now = Date.now();
+  const dueBrokers = brokersPagePlugins(plugins.data?.plugins ?? []).filter((p) => brokerNeedsOnLoadCheck(p, now));
+  const brokerChecks = useQueries({
+    queries: dueBrokers.map((p) => ({
+      queryKey: ["broker-check-on-load", p.id],
+      queryFn: async () => {
+        const list = await apiPost<PluginsResponse>(pluginCheckOnLoadPath(p.id), {});
+        queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list);
+        return true;
+      },
+      staleTime: Infinity,
+      retry: false,
+    })),
+  });
+  const brokersChecking: SettingsItemId[] = dueBrokers.filter((_, i) => brokerChecks[i]?.isFetching).map((p) => `brokers/${p.id}`);
   const provider = settings.data?.settings.find((s) => s.name === "LLM_PROVIDER");
   const providerSignIn = useQuery({
     queryKey: PROVIDER_SIGN_IN_QUERY_KEY,
@@ -84,7 +123,10 @@ export function useSettingsBoard(
     apiTokens: apiTokens.data,
     users: users.data,
     marketData: marketData.data?.kinds,
+    llmOnLoad: llmChecks.data,
+    llmOnLoadChecking: llmChecks.isLoading,
     ...activity,
+    checking: [...(activity.checking ?? []), ...brokersChecking],
   });
 
   const errors: string[] = [];

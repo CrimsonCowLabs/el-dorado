@@ -304,4 +304,50 @@ describe("SettingsShell", () => {
     expect(chars.map((c) => c.textContent).join("")).toBe("on");
     expect(chars.every((c) => c.hasAttribute("data-flip"))).toBe(true);
   });
+
+  // #88: as the board loads, it checks the LLM Provider and each Broker due a check, each row
+  // `checking` until its answer comes back, then red with its reason, without opening the row.
+  it("checks the LLM Provider and a Broker on load, showing each red with its reason", async () => {
+    let answerLlm!: () => void;
+    let answerBroker!: () => void;
+    const settings = [
+      { name: "LLM_PROVIDER", tier: "setup", source: "stored", editable: true, secret: false, value: "anthropic" },
+      { name: "ANTHROPIC_API_KEY", tier: "setup", source: "stored", editable: true, secret: true, set: true, last4: "WXYZ" },
+    ];
+    const token = { key: "token", label: "Token", description: "", source: "stored", editable: true, required: true, missing: false, perUser: true, type: "secret", set: true, last4: "1234" };
+    const broker = { ...plugin("tasty"), settings: [token], connection: { state: "not-checked" } } as PluginView;
+    const failedBroker = { ...broker, connection: { state: "failed", message: "Credentials refused.", checkedAt: new Date().toISOString() } };
+    const fetchMock = vi.fn((path: string) => {
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (path === "/api/settings/llm-checks") {
+        return new Promise<Response>((resolve) => {
+          answerLlm = () =>
+            resolve(json({ provider: { state: "failed", reason: "bad-key", message: "x", checkedAt: "2026-12-15T00:00:00Z" }, fallback: { state: "none" } }));
+        });
+      }
+      if (path === "/api/settings/plugins/tasty/check-on-load") {
+        return new Promise<Response>((resolve) => (answerBroker = () => resolve(json({ plugins: [failedBroker] }))));
+      }
+      if (path === "/api/settings/plugins") return Promise.resolve(json({ plugins: [broker] }));
+      if (path === "/api/settings") return Promise.resolve(json({ settings }));
+      return new Promise<Response>(() => {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderAt("/settings/passkeys", { role: "user", plugins: [broker] });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const lampOf = (name: string) => link(name).closest("tr")!.querySelector(".so-lamp")!.getAttribute("data-lamp");
+    const valueOf = (name: string) => link(name).closest("tr")!.querySelector(".settings-col-value")!.getAttribute("title");
+    expect(lampOf("LLM Provider")).toBe("checking");
+    expect(lampOf("tasty")).toBe("checking");
+    await act(async () => {
+      answerLlm();
+      answerBroker();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(lampOf("LLM Provider")).toBe("failing");
+    expect(valueOf("LLM Provider")).toBe("Anthropic · key refused");
+    expect(lampOf("tasty")).toBe("failing");
+    expect(valueOf("tasty")).toBe("Credentials refused.");
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/settings/plugins/tasty/check-on-load")).toHaveLength(1);
+  });
 });

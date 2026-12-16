@@ -252,4 +252,16 @@ describe("a Broker with per-user credentials", () => {
     expect((await pluginAs("ann-session")).connection).toMatchObject({ state: "ok", message: "signed in as ann" });
     expect((await pluginAs("bea-session")).connection).toMatchObject({ message: "signed in as bea" });
   });
+
+  it("is checked on load with each User's own credentials, never answered from another User's check (#88)", async () => {
+    const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
+    resetPluginConnections();
+    await call("POST", "/api/settings/plugins/fake-broker/check", "ann-session");
+    const beas = await call("POST", "/api/settings/plugins/fake-broker/check-on-load", "bea-session");
+    expect(beas.body.plugins.find((p: PluginView) => p.id === "fake-broker").connection).toMatchObject({
+      state: "ok",
+      message: "signed in as bea",
+    });
+    expect((await pluginAs("ann-session")).connection).toMatchObject({ message: "signed in as ann" });
+  });
 });

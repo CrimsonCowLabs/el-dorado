@@ -85,10 +85,36 @@ export type PluginSetupStepView = {
   done: boolean;
 };
 
-/** A Plugin's connection as its own check last reported it (see connectionChecks.ts on the server). */
+/** A Plugin's connection as its own check last reported it (see connectionChecks.ts on the
+ * server). A failed check that gave no answer in time has `reason: "unreachable"` (#88). */
 export type PluginConnection =
   | { state: "not-checked" }
-  | { state: "ok" | "failed"; message: string; checkedAt: string };
+  | { state: "ok"; message: string; checkedAt: string }
+  | { state: "failed"; message: string; checkedAt: string; reason?: "unreachable" };
+
+/** How old a Broker's last answer may be before the Settings board checks it again on load (#88);
+ * the server keeps to the same rule (ON_LOAD_CHECK_MAX_AGE_MS in connectionChecks.ts). */
+export const BROKER_ON_LOAD_CHECK_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * Whether the Settings board, as it loads, asks the server to check a Broker Plugin with the
+ * User's own credentials (#88): one with per-user Settings and a connection check, switched on,
+ * with no required Setting missing, whose last answer is "not checked yet" or older than
+ * BROKER_ON_LOAD_CHECK_MAX_AGE_MS at `now`.
+ */
+export function brokerNeedsOnLoadCheck(plugin: PluginView, now: number): boolean {
+  const { connection } = plugin;
+  if (!plugin.enabled || !connection || !plugin.settings.some((s) => s.perUser)) return false;
+  if (plugin.settings.some((s) => s.perUser && s.required && s.missing)) return false;
+  if (connection.state === "not-checked") return true;
+  const checkedAt = Date.parse(connection.checkedAt);
+  return Number.isNaN(checkedAt) || now - checkedAt >= BROKER_ON_LOAD_CHECK_MAX_AGE_MS;
+}
+
+/** Where the Settings board asks for a Broker's on-load check (#88). */
+export function pluginCheckOnLoadPath(id: string): string {
+  return `${PLUGINS_PATH}/${encodeURIComponent(id)}/check-on-load`;
+}
 
 /** The connection's state in words; the check's own message is shown beside it. */
 export function describePluginConnection(connection: PluginConnection): string {

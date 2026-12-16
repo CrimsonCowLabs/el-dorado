@@ -6,6 +6,7 @@
 //                                         "<key>"?: value | null }, ... }
 //                              -> { plugins: PluginView[] }
 //   POST /api/settings/plugins/:id/check -> { plugins: PluginView[] }
+//   POST /api/settings/plugins/:id/check-on-load -> { plugins: PluginView[] }
 //   GET /api/settings/plugins/market-data-sources -> { kinds: MarketDataKindView[] }
 //   PUT /api/settings/plugins/market-data-sources  { "<kind>": ["<id>", ...] | null, ... }
 //                              -> { kinds: MarketDataKindView[] }
@@ -49,7 +50,10 @@
 // listed with `perUser: true` as the User asking has it, and saved by any User, for themselves
 // alone. Its env var is the first Admin's only. A Plugin with one is checked with each User's own
 // Settings: any User may Check it, which runs its connection check for them, and its `connection`
-// is theirs alone, never the server's. Check of any other Plugin, and of a paid Plugin's hosted-API
+// is theirs alone, never the server's. The Settings board checks such a Plugin when it loads
+// (check-on-load, #88): switched on, with every required Setting of the User's set, and only when
+// their last answer is "not checked yet" or more than 5 minutes old (see
+// plugins/connectionChecks.ts); otherwise it answers with the list as it is. Check of any other Plugin, and of a paid Plugin's hosted-API
 // status, is the server's, so only an Admin's. `needsSetup` and `setupSteps` are judged from the
 // asking User's own values of the per-user Settings.
 //
@@ -89,7 +93,12 @@ import {
   type SettingSource,
 } from "../config.js";
 import { checkHostedApiStatus, hostedApiStatus, type HostedApiStatus } from "../plugins/hostedApiClient.js";
-import { pluginConnectionStatus, runConnectionCheck, type PluginConnectionStatus } from "../plugins/connectionChecks.js";
+import {
+  pluginConnectionStatus,
+  runConnectionCheck,
+  runOnLoadConnectionCheck,
+  type PluginConnectionStatus,
+} from "../plugins/connectionChecks.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { marketDataSourceRegistry, type MarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import {
@@ -431,6 +440,23 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
       statusProbe && admin ? checkHostedApiStatus(plugin.id, statusProbe.baseUrl, statusProbe.statusPath) : undefined,
       connectionCheck ? runConnectionCheck(plugin.id, connectionCheck, { userId }) : undefined,
     ]);
+    res.json(list(req));
+  });
+  router.post("/:id/check-on-load", async (req, res) => {
+    const plugin = plugins.find((p) => p.id === req.params.id);
+    // Only a Broker's, with the User's own credentials: nothing of the server's is checked on load.
+    if (!plugin?.connectionCheck || !hasPerUserSettings(plugin.settings)) {
+      return res.status(404).json({ error: `${req.params.id} has no connection to check on load.` });
+    }
+    const userId = currentUser(req).id;
+    const valueOf = (key: string) => {
+      const setting = plugin.settings.find((s) => s.key === key);
+      return setting ? resolveDeclaredPluginSetting(plugin.id, setting, userId).value : undefined;
+    };
+    const ready =
+      resolvePluginEnabled(plugin.id, plugin.enabledByDefault).enabled &&
+      missingRequiredPluginSettings(plugin.settings, valueOf).length === 0;
+    if (ready) await runOnLoadConnectionCheck(plugin.id, plugin.connectionCheck, { userId });
     res.json(list(req));
   });
   return router;

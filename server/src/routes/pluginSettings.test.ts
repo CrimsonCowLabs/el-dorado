@@ -833,3 +833,88 @@ describe("connection checks in /api/settings/plugins (Plugin API 1.2.0, eodgooch
     expect((await call("/api/settings/plugins/example/check", "POST", {})).status).toBe(404);
   });
 });
+
+describe("a Broker's check when the Settings board loads (#88)", () => {
+  afterEach(async () => {
+    vi.useRealTimers();
+    const { resetPluginConnections } = await import("../plugins/connectionChecks.js");
+    resetPluginConnections();
+  });
+
+  /** A Broker Plugin: per-user credentials, switched on, with a connection check. */
+  function broker(connectionCheck: LoadedPlugin["connectionCheck"], { enabled = true, required = false } = {}): LoadedPlugin {
+    return {
+      name: "@acme/plugin-broker",
+      id: "broker",
+      description: "",
+      enabledByDefault: enabled,
+      trades: false,
+      settings: [definePluginSetting({ key: "token", label: "Token", type: "secret", perUser: true, required })],
+      connectionCheck,
+    };
+  }
+  const onLoad = () => call("/api/settings/plugins/broker/check-on-load", "POST", {});
+
+  it("checks a Broker not checked yet, and shows a refused check as failed with its message", async () => {
+    const check = vi.fn(async () => ({ ok: false as const, message: "tastytrade refused the credentials." }));
+    appWith([broker(check)]);
+    const res = await onLoad();
+    expect(res.status).toBe(200);
+    expect(res.body.plugins[0].connection).toMatchObject({ state: "failed", message: "tastytrade refused the credentials." });
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't check again within 5 minutes, but does after, and Check always does", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const check = vi.fn(async () => ({ ok: true as const }));
+    appWith([broker(check)]);
+    await onLoad();
+    vi.setSystemTime(Date.now() + 4 * 60_000);
+    expect((await onLoad()).body.plugins[0].connection.state).toBe("ok");
+    expect(check).toHaveBeenCalledTimes(1);
+    await call("/api/settings/plugins/broker/check", "POST", {});
+    expect(check).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await onLoad();
+    expect(check).toHaveBeenCalledTimes(3);
+  });
+
+  it("runs one check for two loads at once", async () => {
+    let answer!: (value: { ok: true }) => void;
+    const check = vi.fn(() => new Promise<{ ok: true }>((resolve) => (answer = resolve)));
+    appWith([broker(check)]);
+    const both = Promise.all([onLoad(), onLoad()]);
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    // Give the second request time to reach the server and join the first check.
+    await new Promise((r) => setTimeout(r, 50));
+    answer({ ok: true });
+    const [first, second] = await both;
+    expect(check).toHaveBeenCalledTimes(1);
+    expect([first.body.plugins[0].connection.state, second.body.plugins[0].connection.state]).toEqual(["ok", "ok"]);
+  });
+
+  it("shows a check that gives no answer in time as unreachable", async () => {
+    const { runConnectionCheck } = await import("../plugins/connectionChecks.js");
+    const status = await runConnectionCheck("broker", () => new Promise(() => {}), { userId: 1, timeoutMs: 10 });
+    expect(status).toMatchObject({ state: "failed", reason: "unreachable" });
+  });
+
+  it("checks nothing while the Broker is off or the User's credentials are missing", async () => {
+    const check = vi.fn(async () => ({ ok: true as const }));
+    for (const plugin of [broker(check, { enabled: false }), broker(check, { required: true })]) {
+      appWith([plugin]);
+      const res = await onLoad();
+      expect(res.status).toBe(200);
+      expect(res.body.plugins[0].connection).toEqual({ state: "not-checked" });
+    }
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 for a Plugin that isn't a Broker with a check: nothing of the server's is checked on load", async () => {
+    const check = vi.fn(async () => ({ ok: true as const }));
+    appWith([{ ...broker(check), settings: [] }, EXAMPLE]);
+    expect((await onLoad()).status).toBe(404);
+    expect((await call("/api/settings/plugins/example/check-on-load", "POST", {})).status).toBe(404);
+    expect(check).not.toHaveBeenCalled();
+  });
+});

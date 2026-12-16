@@ -323,6 +323,12 @@ export type PluginConnectionCheckResult = { ok: true; message?: string } | { ok:
  * clicks Check under the plugin on the Plugins page, whether or not the plugin is switched on
  * (so credentials can be checked before switching it on). A check that throws, or takes longer
  * than 15 seconds, is shown as failed.
+ *
+ * A connection check must be read-only. It may sign in or read the account, but it must never
+ * place, change or cancel anything, nor do anything that costs the user money or usage. The core
+ * runs it without anyone pressing Check: the Settings board checks a plugin with a `perUser`
+ * Setting (a Broker) with each User's own credentials when the page loads, if that User's last
+ * answer is "not checked yet" or more than 5 minutes old (#88).
  */
 export type PluginConnectionCheck = () => Promise<PluginConnectionCheckResult>;
 
@@ -972,6 +978,7 @@ export interface ServerPluginApi {
    * Call it while the entry runs. At most one per plugin. The Plugins page then shows the
    * plugin's connection (not checked yet, connected, or failed, with the check's message and when
    * it ran) and a Check button that runs it. The core keeps only the last answer, in memory.
+   * The check must be read-only, since the core also runs it unasked (see `PluginConnectionCheck`).
    *
    * A plugin with a `perUser` Setting (Plugin API 2.6.0, #65) is checked with each User's own:
    * any User may press Check, in Settings › Brokers, and the check runs for them (see

@@ -563,3 +563,115 @@ describe("POST /api/settings/test-connection", () => {
     expect((await testConnection(["groq"])).status).toBe(400);
   });
 });
+
+describe("GET /api/settings/llm-checks (#88)", () => {
+  const SECRET = "gsk_live_secret_value_WXYZ";
+  const llmChecks = () => callAt("/api/settings/llm-checks", "GET");
+
+  /** Stubs every LLM Provider's HTTP API with one answer, and records what it was sent. */
+  function providerAnswers(status: number, body: unknown = {}) {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    (await import("../llm/onLoadCheck.js")).resetLlmOnLoadChecks();
+  });
+
+  it("shows a refused key as failed, with no key or response body in the answer", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    providerAnswers(401, { error: { message: `bad key ${SECRET}` } });
+    const res = await llmChecks();
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      provider: { state: "failed", reason: "bad-key", message: expect.any(String), checkedAt: expect.any(String) },
+      fallback: { state: "none" },
+    });
+    expect(res.text).not.toContain(SECRET);
+    expect(res.text).not.toContain("bad key");
+  });
+
+  it("checks the Fallback Provider with its own Settings", async () => {
+    await call("PUT", { LLM_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://ollama:11434", LLM_MODEL: "m", FALLBACK_LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    const fetchMock = vi.fn(async (url: string) =>
+      url.startsWith("http://ollama")
+        ? { ok: true, status: 200, json: async () => ({ models: [{ name: "m:latest" }] }) }
+        : { ok: false, status: 401, json: async () => ({}) }
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { body } = await llmChecks();
+    expect(body.provider).toMatchObject({ state: "ok" });
+    expect(body.fallback).toMatchObject({ state: "failed", reason: "bad-key" });
+    expect(fetchMock.mock.calls.map((c) => c[0])).toContain("https://api.groq.com/openai/v1/models");
+  });
+
+  it("never probes ollama-cloud, whose probe costs tokens: it stays not checked yet", async () => {
+    await call("PUT", { LLM_PROVIDER: "ollama-cloud", OLLAMA_API_KEY: SECRET, FALLBACK_LLM_PROVIDER: "ollama-cloud" });
+    const fetchMock = providerAnswers(200);
+    expect((await llmChecks()).body).toEqual({ provider: { state: "not-checked" }, fallback: { state: "not-checked" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("has nothing to check with the AI assistant off and no Fallback Provider", async () => {
+    await call("PUT", { LLM_PROVIDER: "none" });
+    const fetchMock = providerAnswers(200);
+    expect((await llmChecks()).body).toEqual({ provider: { state: "none" }, fallback: { state: "none" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a reload within 5 minutes from the last check, and checks again after", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(200, { data: [{ id: "openai/gpt-oss-120b" }, { id: "m" }] });
+    await call("PUT", { LLM_MODEL: "m" });
+    expect((await llmChecks()).body.provider.state).toBe("ok");
+    vi.setSystemTime(Date.now() + 4 * 60_000);
+    expect((await llmChecks()).body.provider.state).toBe("ok");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    await llmChecks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets the answer when the row is saved, even unchanged, so the next load checks again", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(401);
+    expect((await llmChecks()).body.provider.reason).toBe("bad-key");
+    await call("PUT", { LLM_PROVIDER: "groq" });
+    providerAnswers(200, { data: [{ id: "openai/gpt-oss-120b" }] });
+    await llmChecks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await llmChecks()).body.provider.state).not.toBe("failed");
+  });
+
+  it("keeps the answer when a Setting the row doesn't hold is saved", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(401);
+    await llmChecks();
+    await call("PUT", { TRADING_ENABLED: "false" });
+    await llmChecks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never answers Test connection from it", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    const fetchMock = providerAnswers(401);
+    await llmChecks();
+    await callAt("/api/settings/test-connection", "POST", {});
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a provider that doesn't answer in time, or can't be reached, as unreachable", async () => {
+    await call("PUT", { LLM_PROVIDER: "groq", GROQ_API_KEY: SECRET });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Object.assign(new Error("timed out"), { name: "TimeoutError" })));
+    expect((await llmChecks()).body.provider).toMatchObject({ state: "failed", reason: "unreachable" });
+  });
+});

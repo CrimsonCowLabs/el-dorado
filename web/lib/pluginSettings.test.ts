@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  brokerNeedsOnLoadCheck,
   buildPluginsUpdate,
   describePluginSource,
   disabledPluginIds,
   pluginsNeedRefresh,
   isPluginOnInForm,
   isTradeGrantedInForm,
+  pluginCheckOnLoadPath,
   pluginCheckPath,
   pluginSettingAsSettingView,
   pluginSettingFieldMeta,
@@ -32,6 +34,35 @@ const FIELDS: PluginSettingView[] = [
   { ...base, key: "loud", type: "boolean", value: false },
 ];
 const withFields = (settings: PluginSettingView[] = FIELDS): PluginView => ({ ...plugin("a", true), settings });
+
+describe("brokerNeedsOnLoadCheck (#88)", () => {
+  const NOW = Date.parse("2026-12-15T12:00:00Z");
+  const token: PluginSettingView = { ...base, key: "token", type: "secret", set: true, last4: "1234", perUser: true, required: true };
+  const broker = (over: Partial<PluginView> = {}): PluginView => ({
+    ...plugin("tasty", true),
+    settings: [token],
+    connection: { state: "not-checked" },
+    ...over,
+  });
+  const checkedAgo = (ms: number) => ({ state: "ok" as const, message: "", checkedAt: new Date(NOW - ms).toISOString() });
+
+  it("is due when not checked yet, or last checked 5 minutes ago or more", () => {
+    expect(brokerNeedsOnLoadCheck(broker(), NOW)).toBe(true);
+    expect(brokerNeedsOnLoadCheck(broker({ connection: checkedAgo(4 * 60_000) }), NOW)).toBe(false);
+    expect(brokerNeedsOnLoadCheck(broker({ connection: checkedAgo(5 * 60_000) }), NOW)).toBe(true);
+  });
+
+  it("isn't due while off, missing the User's credentials, without a check, or with no per-user Settings", () => {
+    expect(brokerNeedsOnLoadCheck(broker({ enabled: false }), NOW)).toBe(false);
+    expect(brokerNeedsOnLoadCheck(broker({ settings: [{ ...token, set: false, missing: true }] }), NOW)).toBe(false);
+    expect(brokerNeedsOnLoadCheck(broker({ connection: undefined }), NOW)).toBe(false);
+    expect(brokerNeedsOnLoadCheck(broker({ settings: [{ ...token, perUser: false }] }), NOW)).toBe(false);
+  });
+
+  it("is asked for at the Plugin's own check-on-load path", () => {
+    expect(pluginCheckOnLoadPath("a/b")).toBe("/api/settings/plugins/a%2Fb/check-on-load");
+  });
+});
 
 describe("isPluginOnInForm", () => {
   it("shows the draft's choice, else what the server says", () => {

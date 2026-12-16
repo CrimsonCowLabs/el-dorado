@@ -285,6 +285,46 @@ describe("settingsBoard: the LLM Provider", () => {
     expect(row({ settings: anthropic(), checking: ["llm-provider"] }, "llm-provider").lamp).toBe("checking");
   });
 
+  it("shows the on-load check's failure red, with its reason, and checking while it runs (#88)", () => {
+    const failed = (reason: "bad-key" | "unreachable" | "unknown-model") => ({
+      provider: { state: "failed" as const, reason, message: "m", checkedAt: "2026-12-01T00:00:00Z" },
+      fallback: { state: "none" as const },
+    });
+    expect(shown(row({ settings: anthropic(), llmOnLoad: failed("bad-key") }, "llm-provider"))).toEqual({
+      value: "Anthropic · key refused",
+      source: "own",
+      lamp: "failing",
+    });
+    expect(row({ settings: anthropic(), llmOnLoad: failed("unreachable") }, "llm-provider").value).toBe("Anthropic · unreachable");
+    expect(row({ settings: anthropic(), llmOnLoad: failed("unknown-model") }, "llm-provider").value).toBe("Anthropic · unknown model");
+    expect(row({ settings: anthropic(), llmOnLoadChecking: true }, "llm-provider").lamp).toBe("checking");
+    const ok = { provider: { state: "ok" as const, message: "m", checkedAt: "2026-12-01T00:00:00Z" }, fallback: { state: "none" as const } };
+    expect(row({ settings: anthropic(), llmOnLoad: ok }, "llm-provider").lamp).toBe("lit");
+    // A row with nothing to check never shows it checking.
+    expect(row({ settings: anthropic({ key: secret("ANTHROPIC_API_KEY", false) }), llmOnLoadChecking: true }, "llm-provider").lamp).toBe(
+      "unlit"
+    );
+  });
+
+  it("lets a Test connection run since the page loaded win over the on-load check, and names its reason", () => {
+    const onLoad = {
+      provider: { state: "failed" as const, reason: "bad-key" as const, message: "m", checkedAt: "2026-12-01T00:00:00Z" },
+      fallback: { state: "none" as const },
+    };
+    const passed = { ok: true as const, model: "m", message: "ok" };
+    expect(row({ settings: anthropic(), llmOnLoad: onLoad, llmCheck: passed }, "llm-provider").lamp).toBe("lit");
+    const down = { ok: false as const, reason: "provider-error" as const, message: "down" };
+    expect(row({ settings: anthropic(), llmCheck: down }, "llm-provider").value).toBe("Anthropic · provider error");
+  });
+
+  it("reads not checked yet for ollama-cloud, never checked on load, until Test connection runs", () => {
+    const cloud = [plain("LLM_PROVIDER", "ollama-cloud"), secret("OLLAMA_API_KEY", true), plain("LLM_MODEL", "gpt-oss:120b")];
+    const loading = row({ settings: cloud, llmOnLoadChecking: true }, "llm-provider");
+    expect(shown(loading)).toEqual({ value: "Ollama Cloud · not checked yet", source: "own", lamp: "lit" });
+    const passed = { ok: true as const, model: "gpt-oss:120b", message: "ok" };
+    expect(row({ settings: cloud, llmCheck: passed }, "llm-provider").value).toBe("Ollama Cloud · gpt-oss:120b");
+  });
+
   it("names every LLM Provider's key and the model among its Settings", () => {
     const r = row({ settings: anthropic() }, "llm-provider");
     expect(r.settingLabels).toEqual(expect.arrayContaining(["LLM Provider", "Groq API key", "Ollama base URL", "Model"]));
@@ -306,6 +346,19 @@ describe("settingsBoard: the LLM Provider's advanced settings", () => {
       lamp: "lit",
     });
     expect(advanced(plain("FALLBACK_LLM_PROVIDER", ""), plain("GROQ_VISION_MODEL", "llava")).value).toBe("1 set");
+  });
+
+  it("shows the Fallback Provider's failed on-load check red, with its reason, and checking while it runs (#88)", () => {
+    const settings = [...anthropic(), plain("FALLBACK_LLM_PROVIDER", "groq")];
+    const llmOnLoad = {
+      provider: { state: "ok" as const, message: "m", checkedAt: "2026-12-01T00:00:00Z" },
+      fallback: { state: "failed" as const, reason: "bad-key" as const, message: "m", checkedAt: "2026-12-01T00:00:00Z" },
+    };
+    expect(shown(row({ settings, llmOnLoad }, "llm-advanced"))).toEqual({ value: "Fallback Groq · key refused", source: "own", lamp: "failing" });
+    expect(row({ settings, llmOnLoadChecking: true }, "llm-advanced").lamp).toBe("checking");
+    const cloud = [...anthropic(), plain("FALLBACK_LLM_PROVIDER", "ollama-cloud")];
+    expect(row({ settings: cloud, llmOnLoadChecking: true }, "llm-advanced").lamp).toBe("lit");
+    expect(row({ settings: anthropic(), llmOnLoadChecking: true }, "llm-advanced").lamp).not.toBe("checking");
   });
 
   it("names the Fallback Provider and Vision Models among its Settings", () => {
@@ -401,11 +454,14 @@ describe("settingsBoard: Plugins", () => {
       source: "own",
       lamp: "lit",
     });
-    expect(shown(broker({ connection: { state: "failed", message: "401", checkedAt: at } }))).toEqual({
-      value: "failed",
+    expect(shown(broker({ connection: { state: "failed", message: "tastytrade refused the credentials.", checkedAt: at } }))).toEqual({
+      value: "tastytrade refused the credentials.",
       source: "own",
       lamp: "failing",
     });
+    // A check that gave no answer in time (#88).
+    const timedOut = { state: "failed" as const, message: "The check failed: no answer within 15 seconds", checkedAt: at, reason: "unreachable" as const };
+    expect(shown(broker({ connection: timedOut }))).toEqual({ value: "unreachable", source: "own", lamp: "failing" });
     expect(shown(broker({ connection: { state: "not-checked" } }))).toEqual({
       value: "not checked yet",
       source: "own",

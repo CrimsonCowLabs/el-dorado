@@ -13,6 +13,7 @@ import { rmSync } from "node:fs";
 import type Database from "better-sqlite3";
 import { OWNED_TABLES } from "./db.js";
 import { userImagesDir } from "./imageStore.js";
+import { forgetLlmOnLoadChecks } from "./llm/onLoadCheck.js";
 import { notifyPluginsUserRemoved } from "./plugins/loader.js";
 
 /** The name of the Portfolio a new User starts with. */
@@ -65,5 +66,6 @@ export function afterUserDeleted(userId: number, log: (line: string) => void = c
   } catch (err) {
     log(`[users] Couldn't delete the Stored Images of deleted User ${userId}: ${err instanceof Error ? err.message : String(err)}`);
   }
+  forgetLlmOnLoadChecks(userId);
   notifyPluginsUserRemoved(userId, log);
 }

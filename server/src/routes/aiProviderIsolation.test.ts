@@ -160,6 +160,19 @@ describe("Bea's own LLM Provider", () => {
     expect((await asBea("DELETE", "/api/provider-sign-in/openai-codex")).status).toBe(200);
     expect((await asAnn("GET", "/api/provider-sign-in/openai-codex")).body.signIn.state).toBe("signed-in");
   });
+
+  it("is what the Settings board checks for her on load, and its answer is hers alone (#88)", async () => {
+    (await import("../llm/onLoadCheck.js")).resetLlmOnLoadChecks();
+    config.setStoredSetting("LLM_MODEL", "llama", ANN);
+    config.setStoredSetting("LLM_MODEL", "llama", BEA);
+    expect((await asAnn("GET", "/api/settings/llm-checks")).body.provider).toMatchObject({ state: "ok" });
+    // Bea's own Groq has no key: Ann's answer is never hers.
+    config.setStoredSetting("LLM_PROVIDER", "groq", BEA);
+    expect((await asBea("GET", "/api/settings/llm-checks")).body.provider).toMatchObject({ state: "failed", reason: "missing-key" });
+    config.setStoredSetting("GROQ_API_KEY", BEAS_KEY, BEA);
+    expect((await asBea("GET", "/api/settings/llm-checks")).body.provider).toMatchObject({ state: "ok" });
+    expect(keysSent).toEqual([ANNS_KEY, BEAS_KEY]);
+  });
 });
 
 describe("with Shared AI off, the default", () => {
