@@ -185,12 +185,14 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
         if (file) attachImageFile(file);
       }}
     >
-      <div ref={scrollRef} className="flex-1 overflow-auto p-2 space-y-2 min-h-0">
+      {/* ai-chat-log, ai-chat-speaker and ai-chat-compose carry no style of their own: they name the
+          parts a page may restyle (the Accounts board, accountsBoard.css), not Tailwind's classes */}
+      <div ref={scrollRef} className="ai-chat-log flex-1 overflow-auto p-2 space-y-2 min-h-0">
         <AiSetUpNotice aiConfigured={ai?.available} />
         {messages.length === 0 && <div className="dim">{intro}</div>}
         {messages.map((m, i) => (
           <div key={i} data-testid="ai-message">
-            <span className={m.role === "user" ? "amber" : "up"}>{m.role === "user" ? "YOU" : "AI"} ›</span>{" "}
+            <span className={`ai-chat-speaker ${m.role === "user" ? "amber" : "up"}`}>{m.role === "user" ? "YOU" : "AI"} ›</span>{" "}
             {m.image && (
               // A data: URL of a pasted screenshot; next/image has nothing to optimise.
               // eslint-disable-next-line @next/next/no-img-element
@@ -235,7 +237,7 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
           </button>
         </div>
       )}
-      <div className="flex gap-1 p-1 border-t border-[var(--border)] shrink-0">
+      <div className="ai-chat-compose flex gap-1 p-1 border-t border-[var(--border)] shrink-0">
         <input
           className="flex-1"
           value={input}

@@ -11,8 +11,15 @@ import PortfolioEditPanel, { usePendingActions, type PortfolioRow } from "./Port
 import FlapText from "../auth/FlapText";
 import { Sparkline } from "./ValuationChart";
 
-/** When cash was set or synced, short enough for its column: "Dec 14, 3:00 PM". */
-const formatWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/**
+ * When cash was set or synced, short enough for its column: "Dec 14, 3:00 PM". The date and the
+ * time each hold together (no-break spaces), so a narrow column wraps it once, between them (#100).
+ */
+const formatWhen = (iso: string) => {
+  const at = new Date(iso);
+  const whole = (part: string) => part.replace(/\s/g, "\u00a0");
+  return `${whole(at.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}, ${whole(at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}`;
+};
 
 /** What a screen reader hears for a row's lamp; an unlit lamp says nothing. */
 const LAMP_TEXT: Record<PortfolioLamp, string> = { lit: "AI proposals waiting", unknown: "Value couldn't load", unlit: "" };
@@ -224,7 +231,7 @@ function PortfolioTableRow({
         <td className="accounts-col-num accounts-col-change" data-testid="account-change">
           {parts ? (
             <>
-              <span>
+              <span className="accounts-change-amount">
                 <Figure text={parts.amount} />
               </span>
               {parts.percent && <span className="accounts-change-pct"> {parts.percent}</span>}

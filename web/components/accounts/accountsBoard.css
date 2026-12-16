@@ -375,9 +375,8 @@
   white-space: nowrap;
   color: var(--so-text);
 }
-/* A change's arrow may go under its amount when the column is tight */
+/* A change's amount keeps its arrow beside it; only the percent goes under it */
 .accounts-board .accounts-table td.accounts-col-change {
-  white-space: normal;
   color: var(--so-flap-text);
 }
 /* The percent under the amount, so the column stays narrow */
@@ -389,6 +388,17 @@
 }
 .accounts-board .accounts-sparkline {
   display: block;
+}
+/* In a wide table (the AI column collapsed) the name's column takes a fair share, so the spare
+   width goes between the figures rather than between a name and its row (#100) */
+@container accounts-table (min-width: 1200px) {
+  .accounts-board .accounts-table th.accounts-col-name {
+    width: 18em;
+  }
+}
+/* A left-aligned column after a right-aligned one keeps clear of it, so their heads read apart */
+.accounts-board .accounts-table :is(th, td):is(.accounts-col-trend, .accounts-col-asof) {
+  padding-left: 24px;
 }
 .accounts-board .accounts-table .accounts-col-edit {
   width: 1%;
@@ -542,7 +552,7 @@
     display: none;
   }
 }
-@container accounts-table (max-width: 780px) {
+@container accounts-table (max-width: 840px) {
   .accounts-board .accounts-table .accounts-col-asof {
     display: none;
   }
@@ -563,7 +573,8 @@
     display: none;
   }
   .accounts-board .accounts-row-name {
-    min-width: 5.5em;
+    min-width: 6em;
+    letter-spacing: 0.02em;
   }
   .accounts-board .accounts-table-face {
     padding: 4px 6px 8px;
@@ -583,7 +594,7 @@
     font-size: 15px;
   }
   .accounts-board .accounts-table td.accounts-col-num {
-    font-size: 13px;
+    font-size: 12px;
   }
   .accounts-board .accounts-change-pct {
     font-size: 12px;
@@ -736,15 +747,15 @@
   flex: 1;
   min-height: 0;
 }
-.accounts-board .accounts-ai-chat [data-testid="ai-message"] > span:first-child {
+.accounts-board .accounts-ai-chat .ai-chat-speaker {
   font-family: var(--so-face-board);
   font-weight: 600;
   letter-spacing: 0.06em;
 }
-.accounts-board .accounts-ai-chat .overflow-auto {
+.accounts-board .accounts-ai-chat .ai-chat-log {
   padding: 12px 16px;
 }
-.accounts-board .accounts-ai-chat .border-t {
+.accounts-board .accounts-ai-chat .ai-chat-compose {
   gap: 8px;
   padding: 8px;
 }
@@ -752,7 +763,7 @@
   min-width: 0;
 }
 /* SEND, beside the input: as tall as its well (the small REMOVE of an attached image keeps its size) */
-.accounts-board .accounts-ai-chat .border-t button.term-btn {
+.accounts-board .accounts-ai-chat .ai-chat-compose button.term-btn {
   min-height: 42px;
   padding: 0 14px;
 }
