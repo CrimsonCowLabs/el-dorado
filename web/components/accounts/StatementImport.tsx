@@ -8,6 +8,7 @@ import type { Portfolio } from "../../lib/linkedPortfolio";
 import { importablePortfolios, statementImportTurn } from "../../lib/statementImport";
 import { useAiChat } from "../../store/aiChat";
 import { readChatImage, SUPPORTED_IMAGE_TYPES, useSendChatTurn } from "../AiChat";
+import BoardError from "./BoardError";
 
 /**
  * Importing a statement (ADR-0019, #59), above the Accounts page's AI chat: the user picks a manual
@@ -77,11 +78,7 @@ export default function StatementImport() {
               onChange={(e) => void chooseFile(e.target.files?.[0])}
             />
           </label>
-          {imageError && (
-            <p className="so-error" role="alert">
-              {imageError}
-            </p>
-          )}
+          {imageError && <BoardError error={imageError} />}
           <label className="so-field">
             Or its text
             <textarea

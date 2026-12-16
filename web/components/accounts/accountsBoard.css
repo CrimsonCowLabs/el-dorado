@@ -732,7 +732,8 @@
 .accounts-board .accounts-ai-chat input {
   min-width: 0;
 }
-.accounts-board .accounts-ai-chat button.term-btn {
+/* SEND, beside the input: as tall as its well (the small REMOVE of an attached image keeps its size) */
+.accounts-board .accounts-ai-chat .border-t button.term-btn {
   min-height: 42px;
   padding: 0 14px;
 }
@@ -741,7 +742,8 @@
   .accounts-board .accounts-ai {
     width: 380px;
   }
-  /* The face fills the screen under the TopBar (32px) and the column's sticky offset */
+  /* The face fills the screen under the TopBar: 32px of it, the column's 20px sticky offset, its
+     12px frame and a 32px gap below, like the page's bottom padding */
   .accounts-board .accounts-ai-face {
     height: min(780px, calc(100dvh - 96px));
   }
