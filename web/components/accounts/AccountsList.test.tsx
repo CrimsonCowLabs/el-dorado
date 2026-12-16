@@ -373,6 +373,22 @@ describe("AccountsList", () => {
       });
     });
 
+    it("keeps an Edit panel open, saying it saved, when its new Account Type moves the row to another group", async () => {
+      vi.mocked(apiPatch).mockImplementation(async (_path, body) => {
+        portfolios = portfolios.map((p) => ((p as { id: number }).id === 1 ? { ...(p as object), ...(body as object) } : p));
+        return portfolios[0];
+      });
+      renderList();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit Main" }));
+      fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(within(screen.getByTestId("account-group-retirement")).queryByRole("button", { name: "Main" })).toBeTruthy());
+      const panel = screen.getByTestId("edit-panel");
+      expect(panel.closest("tbody")).toBe(screen.getByTestId("account-group-retirement"));
+      expect(within(panel).getByRole("status").textContent).toBe("✓ Saved");
+      expect((screen.getByLabelText("Main's Account Type") as HTMLSelectElement).value).toBe("401k");
+    });
+
     it("with no Portfolios, explains them in one line, with New Portfolio's panel open and no chart or tiles", async () => {
       portfolios = [];
       values = [];
@@ -387,6 +403,18 @@ describe("AccountsList", () => {
       expect(screen.queryByTestId("valuation-chart")).toBeNull();
       expect(screen.queryByRole("radiogroup")).toBeNull();
       expect(screen.queryByRole("table")).toBeNull();
+
+      // Adding the first Portfolio lists it, and the panel stays open saying so.
+      vi.mocked(apiPost).mockImplementation(async (_path, body) => {
+        const made = { id: 5, ...manual, ...(body as object) };
+        portfolios = [made];
+        return made;
+      });
+      fireEvent.change(screen.getByLabelText("New Portfolio's name"), { target: { value: "Main" } });
+      fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
+      await screen.findByRole("table");
+      expect(screen.queryByTestId("accounts-empty")).toBeNull();
+      expect(within(screen.getByTestId("new-portfolio")).getByRole("status").textContent).toBe("✓ Added Main.");
     });
   });
 });

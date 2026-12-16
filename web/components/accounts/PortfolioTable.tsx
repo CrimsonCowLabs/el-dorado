@@ -118,10 +118,7 @@ export default function PortfolioTable({
                   history={history}
                   selected={sameSelection(selection, ownSelection(p))}
                   onSelect={() => onSelect(ownSelection(p))}
-                  editing={panels.open === p.id}
-                  unsaved={panels.unsaved === p.id}
-                  go={panels.go}
-                  report={panels.report}
+                  panels={panels}
                   onChanged={onChanged}
                   onRebuilt={onRebuilt}
                 />
@@ -142,10 +139,7 @@ function PortfolioTableRow({
   history,
   selected,
   onSelect,
-  editing,
-  unsaved,
-  go,
-  report,
+  panels: { open, unsaved, saved, go, report, markSaved },
   onChanged,
   onRebuilt,
 }: {
@@ -155,13 +149,11 @@ function PortfolioTableRow({
   history: ValuationHistory | undefined;
   selected: boolean;
   onSelect: () => void;
-  editing: boolean;
-  unsaved: boolean;
-  go: PanelSwitch["go"];
-  report: PanelSwitch["report"];
+  panels: PanelSwitch;
   onChanged: () => void;
   onRebuilt: () => void;
 }) {
+  const editing = open === p.id;
   const proposals = usePendingActions(p);
   const lamp = portfolioLamp({ proposals: proposals.length, value: p.value, valuesFailed });
   const points = selectedSeries(history, ownSelection(p));
@@ -170,6 +162,7 @@ function PortfolioTableRow({
   const panelId = `accounts-edit-${p.id}`;
   const editRef = useRef<HTMLButtonElement>(null);
   const onUnsaved = useCallback((edits: boolean) => report(p.id, edits), [report, p.id]);
+  const onSaved = useCallback((done: boolean) => markSaved(p.id, done), [markSaved, p.id]);
   // Esc or Close: the row's Edit button has focus again, unless leaving the edits was refused.
   const close = () => {
     if (go(null)) editRef.current?.focus();
@@ -196,7 +189,7 @@ function PortfolioTableRow({
             {p.name}
           </button>
           {p.link && <span className="accounts-row-link">LINKED · {describeLink(p.link, brokers)}</span>}
-          {unsaved && <span className="accounts-unsaved">Unsaved edits</span>}
+          {unsaved === p.id && <span className="accounts-unsaved">Unsaved edits</span>}
         </th>
         <td className="accounts-col-type" data-testid="account-type">
           {ACCOUNT_TYPE_LABELS[p.accountType]}
@@ -245,6 +238,8 @@ function PortfolioTableRow({
               autoFocus
               onClose={close}
               onUnsaved={onUnsaved}
+              saved={saved === p.id}
+              onSaved={onSaved}
               onChanged={onChanged}
               onRebuilt={onRebuilt}
               when={formatWhen}

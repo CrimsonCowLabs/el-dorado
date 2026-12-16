@@ -39,6 +39,8 @@ export default function PortfolioEditPanel({
   autoFocus,
   onClose,
   onUnsaved,
+  saved,
+  onSaved,
   onChanged,
   onRebuilt,
   when,
@@ -47,6 +49,11 @@ export default function PortfolioEditPanel({
   autoFocus: boolean;
   onClose: () => void;
   onUnsaved: (unsaved: boolean) => void;
+  /** Its last save worked and it hasn't been edited since: kept by the page (usePanelSwitch), as
+   * a new Account Type moves the panel to another group, which mounts it anew. */
+  saved: boolean;
+  /** Says its save worked (true), or that it has been edited since (false). */
+  onSaved: (saved: boolean) => void;
   /** After its Account Type or cash changes. */
   onChanged: () => void;
   /** After its history is rebuilt. */
@@ -70,17 +77,25 @@ export default function PortfolioEditPanel({
       // Show what's stored at once, before the Portfolios are listed again.
       if (saved?.id === p.id) qc.setQueryData<Portfolio[]>(["portfolios"], (list) => list?.map((q) => (q.id === saved.id ? saved : q)));
       setDraft({});
+      onSaved(true);
       onChanged();
     },
   });
   const change = (next: PortfolioDraft) => {
     // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.
     if (!save.isPending) save.reset();
+    onSaved(false);
     setDraft((d) => ({ ...d, ...next }));
   };
   const discard = () => {
     setDraft({});
     save.reset();
+    onSaved(false);
+  };
+  // A confirmed cash proposal sets the Cash Balance, so a Cash Balance drafted before it is dropped.
+  const cashConfirmed = () => {
+    setDraft(({ cash: _, ...rest }) => rest);
+    onChanged();
   };
 
   const linkedCash = p.link ? `${p.value ? money(p.value.cash) : "—"} · ${cashAsOfText({ linked: true, cashUpdatedAt: null }, p.value, when)}` : null;
@@ -132,16 +147,17 @@ export default function PortfolioEditPanel({
               ? { kind: "error", text: (save.error as Error).message }
               : edit.cashInvalid
                 ? { kind: "warning", text: "The Cash Balance isn't a number." }
-                : save.isSuccess && !edit.dirty
+                : (save.isSuccess || saved) && !edit.dirty
                   ? { kind: "saved", text: "Saved" }
                   : { kind: "hint", text: p.link ? "Save changes the Account Type." : "Save changes the Account Type and Cash Balance together." }
           }
-          dirty={edit.dirty && !edit.cashInvalid}
+          dirty={edit.dirty}
+          invalid={edit.cashInvalid}
           saving={save.isPending}
           onDiscard={discard}
         />
       </form>
-      <ActsAtOnce portfolio={p} onDone={setDone} onChanged={onChanged} onRebuilt={onRebuilt} />
+      <ActsAtOnce portfolio={p} onDone={setDone} onCashConfirmed={cashConfirmed} onRebuilt={onRebuilt} />
       <div className="accounts-panel-done">
         <ResultLine result={done} />
       </div>
@@ -153,12 +169,12 @@ export default function PortfolioEditPanel({
 function ActsAtOnce({
   portfolio: p,
   onDone,
-  onChanged,
+  onCashConfirmed,
   onRebuilt,
 }: {
   portfolio: PortfolioRow;
   onDone: (result: ActionResult) => void;
-  onChanged: () => void;
+  onCashConfirmed: () => void;
   onRebuilt: () => void;
 }) {
   const proposals = usePendingActions(p);
@@ -176,7 +192,7 @@ function ActsAtOnce({
             AI proposes {proposals.length} change{proposals.length === 1 ? "" : "s"}
           </h3>
           {cash.map((pa) => (
-            <CashProposal key={pa.id} portfolio={p} pa={pa} onDone={onDone} onConfirmed={onChanged} />
+            <CashProposal key={pa.id} portfolio={p} pa={pa} onDone={onDone} onConfirmed={onCashConfirmed} />
           ))}
           {transactions.length > 0 && (
             <div data-testid="transaction-proposals">

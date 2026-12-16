@@ -150,7 +150,11 @@ export default function AccountsList() {
                 }
           }
           onUnsaved={reportNew}
-          onCreated={refresh}
+          onCreated={() => {
+            // The empty page's panel stays open, saying what it added, once the page has a Portfolio.
+            panels.keep("new");
+            refresh();
+          }}
         />
       )}
     </div>

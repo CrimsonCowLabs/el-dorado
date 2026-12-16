@@ -17,6 +17,15 @@ export type PanelSwitch = {
   go: (to: PanelId | null) => boolean;
   /** A panel says whether it has unsaved edits; the same function each time. */
   report: (id: PanelId, unsaved: boolean) => void;
+  /** Makes a panel the open one without asking: one the page already shows, such as the empty
+   * page's New Portfolio once it has added the first Portfolio, so it stays. */
+  keep: (id: PanelId) => void;
+  /** The open panel whose last save worked and which hasn't been edited since, if any. Kept here,
+   * not in the panel, since a new Account Type moves a Portfolio's row, and its panel with it,
+   * to another group, which mounts the panel anew. */
+  saved: PanelId | null;
+  /** A panel says its save worked (true), or that it has been edited since (false). */
+  markSaved: (id: PanelId, saved: boolean) => void;
 };
 
 /**
@@ -28,16 +37,22 @@ export type PanelSwitch = {
 export function usePanelSwitch(): PanelSwitch {
   const [open, setOpen] = useState<PanelId | null>(null);
   const [unsaved, setUnsaved] = useState<PanelId | null>(null);
+  const [saved, setSaved] = useState<PanelId | null>(null);
   useUnsavedEdits(unsaved !== null);
   const go = (to: PanelId | null) => {
     if (to === open) return true;
     if (!confirmLeaving(unsaved !== null, (q) => window.confirm(q))) return false;
     setOpen(to);
+    setSaved(null);
     return true;
   };
   const report = useCallback(
     (id: PanelId, edits: boolean) => setUnsaved((current) => (edits ? id : current === id ? null : current)),
     []
   );
-  return { open, unsaved, go, report };
+  const markSaved = useCallback(
+    (id: PanelId, done: boolean) => setSaved((current) => (done ? id : current === id ? null : current)),
+    []
+  );
+  return { open, unsaved, go, report, keep: setOpen, saved, markSaved };
 }

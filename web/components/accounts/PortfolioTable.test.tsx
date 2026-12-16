@@ -335,6 +335,9 @@ describe("PortfolioTable", () => {
       fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "lots" } });
       expect(button("Save").disabled).toBe(true);
       expect(within(panel()).getByRole("alert").textContent).toBe("The Cash Balance isn't a number.");
+      // It still differs, so Discard drops it.
+      fireEvent.click(button("Discard"));
+      expect((screen.getByLabelText("Main's Cash Balance") as HTMLInputElement).value).toBe("500");
     });
 
     it("drops the draft on Discard", () => {

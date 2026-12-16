@@ -9,6 +9,9 @@ type Props = {
   /** Something in the panel differs from what's saved. */
   dirty: boolean;
   saving: boolean;
+  /** Something differs but can't be saved as it is (an Accounts Cash Balance that isn't a
+   * number, #98): Save is disabled, Discard isn't. */
+  invalid?: boolean;
   /** Drops the panel's unsaved edits, so it shows what's saved again. */
   onDiscard: () => void;
   /** Secondary actions, such as Test connection or a Broker's Check: steel-bordered buttons. */
@@ -22,11 +25,11 @@ type Props = {
  * disabled while nothing differs from what's saved, and Save while it saves. It replaces the
  * Settings page's footer (#51).
  */
-export default function PanelFoot({ status, dirty, saving, onDiscard, actions }: Props) {
+export default function PanelFoot({ status, dirty, saving, invalid = false, onDiscard, actions }: Props) {
   return (
     <div className="so-panel-foot settings-panel-foot">
       <div className="settings-panel-actions">
-        <button type="submit" className="so-btn so-btn-primary" disabled={!dirty || saving}>
+        <button type="submit" className="so-btn so-btn-primary" disabled={!dirty || saving || invalid}>
           {saving ? "Saving…" : "Save"}
         </button>
         <button type="button" className="so-btn" onClick={onDiscard} disabled={!dirty || saving}>
