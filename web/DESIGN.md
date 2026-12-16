@@ -1,6 +1,6 @@
 ---
 name: El Dorado
-description: A split-flap departure board in a brushed-steel frame; today the signed-out pages, later the Workspace's type, palette, density and flip.
+description: A split-flap departure board in a brushed-steel frame; today the signed-out pages and Settings, later the Workspace's type, palette, density and flip.
 colors:
   ground: "#121417"
   steel-hi: "#c4c9cf"
@@ -171,7 +171,7 @@ components:
 
 El Dorado's newest world is a split-flap departure board hung on a dark concourse wall: matte near-black flap faces carrying off-white capitals, each character cell split by a hinge line, framed in cool brushed steel. Amber lamps say *now* and *attention*; a dim red says *closed* and *refused*. Everything else stays quiet so those two signals carry. The direction came from the Impeccable catalog world `signals-instruments-split-flap-concourse`; this document records how it actually landed in the build, not the catalog's description.
 
-**Scope today.** This world ships only on the signed-out pages: `/sign-in`, `/sign-up`, `/setup`'s first step, the passkey offer, and `/change-password`. Every token lives under the `.signed-out` root (`web/components/auth/signedOut.css`, custom properties prefixed `--so-`, classes prefixed `so-`), and that file is imported only by `AuthScreen`. The Workspace, Accounts and Settings still use the older monospace terminal look in `web/app/globals.css` and are visually unchanged; that stylesheet is not this world. This document is the system a later Workspace restyle inherits: the type pairing, the palette, the density and the flip. Per PRODUCT.md, that restyle changes how the Workspace looks, not how it is laid out (sticky header over a grid of widgets).
+**Scope today.** This world covers the signed-out pages (`/sign-in`, `/sign-up`, `/setup`'s first step, the passkey offer, and `/change-password`) and Settings (`/settings`, #81). Its faces, tokens and shared classes (panel, field and input, buttons, link, `so-error`, `so-note`, flap cells and lamp) live in `web/components/board/board.css` under the `.board-world` root class, custom properties prefixed `--so-` and classes prefixed `so-`. A page opts in with that one class on its root and an import of the file, with no `.signed-out` ancestor. The signed-out pages' shell (the screen grid, the wordmark and welcome, the session board) stays in `web/components/auth/signedOut.css`, every rule under `.signed-out`; `AuthScreen`'s root carries both classes. The Workspace, Accounts and the TopBar don't opt in: they still use the older monospace terminal look in `web/app/globals.css` and are visually unchanged; that stylesheet is not this world. This document is the system a later Workspace restyle inherits: the type pairing, the palette, the density and the flip. Per PRODUCT.md, that restyle changes how the Workspace looks, not how it is laid out (sticky header over a grid of widgets).
 
 The board is information, not decoration. On `/sign-in` it is a real semantic table of the calendar's Market Sessions, read from the market calendar package in the browser, with no API call. The type is caps and condensed where the board speaks (wordmark, headings, labels, buttons) and a plain workhorse sans with tabular figures where the reader types or reads sentences. Corners are square, rules are hairlines, and the only glow anywhere is a lit lamp.
 
@@ -219,7 +219,7 @@ A near-black, slightly blue steel palette with exactly two signal hues, amber an
 **Form Font:** Public Sans (variable, 100–900), fallback system-ui. Sentence case, tabular figures on by default (`font-variant-numeric: tabular-nums` on the root), for everything the reader reads as prose or types.
 **Code:** ui-monospace stack at 0.9em, only for a command to type (the password-reset command), never for prose.
 
-Both faces are self-hosted from `web/components/auth/fonts/` (latin and latin-ext subsets, `font-display: swap`) under the SIL Open Font License 1.1.
+Both faces are self-hosted from `web/components/board/fonts/` (latin and latin-ext subsets, `font-display: swap`) under the SIL Open Font License 1.1.
 
 ### Hierarchy
 - **Display** (Barlow Condensed 700, 46px at 800px and up, 30px below, line-height 1, set in flap cells): the EL DORADO wordmark only.
@@ -293,7 +293,7 @@ A semantic `<table>` in a 6px steel frame on Board Well, captioned "Market Sessi
 ## Do's and Don'ts
 
 ### Do:
-- **Do** scope every token of this world under `.signed-out` until the Workspace restyle adopts it on purpose; the Workspace, Accounts and Settings keep `globals.css` until then.
+- **Do** declare every token of this world on the `.board-world` root in `board.css`, and opt a page in with that one class; keep rules only the signed-out pages need under `.signed-out` in `signedOut.css`. The Workspace, Accounts and the TopBar keep `globals.css` until the Workspace restyle adopts this world on purpose.
 - **Do** keep amber (#ffb020) for now and for the one primary action, and red (#f0706a, lamp #b0453e) for closed and refused.
 - **Do** show errors in place in the panel as `so-error` with its red lamp dot and `role="alert"`, never as toasts.
 - **Do** set the board's voice (titles, labels, buttons, board text) in Barlow Condensed caps and prose and inputs in Public Sans with tabular figures.

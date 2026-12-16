@@ -103,9 +103,10 @@ describe("SignInView", () => {
     expect(html).toMatch(/<button type="button" class="so-btn so-btn-primary so-btn-wide" autofocus="">Sign in with passkey<\/button>/);
   });
 
-  // #74: the signed-out look is scoped to the signed-out screen, so no signed-in page changes.
-  it("draws inside the .signed-out scope", () => {
+  // #74, #82: the signed-out screen's root opts into the board world and scopes its own shell,
+  // so a page without that root keeps globals.css's look.
+  it("draws inside the .board-world and .signed-out scopes", () => {
     const html = renderToStaticMarkup(<SignInView choice={{ usable: true }} usePassword={false} />);
-    expect(html.startsWith('<div class="signed-out">')).toBe(true);
+    expect(html.startsWith('<div class="board-world signed-out">')).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 
 /** How far apart neighbouring cells start their flip. */
 const FLIP_STAGGER_MS = 55;
-/** One cell's flip; signedOut.css reads it as --so-flip-ms. */
+/** One cell's flip; board.css reads it as --so-flip-ms. */
 const FLIP_MS = 300;
 
 /**
@@ -74,9 +74,9 @@ function nextFace(face: Face, text: string, chars: string[], cells: number, cue:
  * When `text` changes, the cells whose character changed flip into place one after another, as
  * a departure board's do (#75). With `flipIn` every cell with a letter flips in on load, from the
  * server's markup on; with `flipOn` they all flip again whenever it turns true. The flip animates
- * only the cells' transform and opacity (signedOut.css), and `cells` pads the text with blank
+ * only the cells' transform and opacity (board.css), and `cells` pads the text with blank
  * cells so a longer or shorter text never moves its neighbours. When the reader prefers reduced
- * motion the text swaps in one step: no cell is marked to flip on a change, and signedOut.css
+ * motion the text swaps in one step: no cell is marked to flip on a change, and board.css
  * animates no cell, the flip-in's included.
  */
 export default function FlapText({
