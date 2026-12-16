@@ -138,27 +138,21 @@ export function ValuationChart({
   );
 }
 
-/** A Portfolio's value over the chosen range, small, on its row; a button that charts it. Steel, amber when charted (#96). */
-export function Sparkline({ label, points, selected, onSelect }: { label: string; points: readonly HistoryPoint[]; selected: boolean; onSelect: () => void }) {
+/**
+ * A Portfolio's value over the chosen range, small, on its table row (#97), whose click charts
+ * it. Steel, amber when charted, never green or red (#96). Decorative: the row says the change.
+ */
+export function Sparkline({ points, selected }: { points: readonly HistoryPoint[]; selected: boolean }) {
   const width = 80;
   const height = 20;
   const geometry = chartGeometry(points, width, height, 2);
   const stroke = selected ? "var(--so-amber)" : "var(--so-steel)";
   return (
-    <button
-      type="button"
-      className="accounts-sparkline"
-      aria-label={`Chart ${label}'s value`}
-      aria-pressed={selected}
-      onClick={onSelect}
-      data-testid="account-sparkline"
-    >
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        {geometry.runs.map((run, i) => (
-          <path key={i} d={run.d} fill="none" stroke={stroke} strokeWidth={1.5} strokeDasharray={run.backfilled ? "3 2" : undefined} />
-        ))}
-        {geometry.points.length === 1 && <circle cx={geometry.points[0].x} cy={geometry.points[0].y} r={2} fill={stroke} />}
-      </svg>
-    </button>
+    <svg className="accounts-sparkline" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" data-testid="account-sparkline">
+      {geometry.runs.map((run, i) => (
+        <path key={i} d={run.d} fill="none" stroke={stroke} strokeWidth={1.5} strokeDasharray={run.backfilled ? "3 2" : undefined} />
+      ))}
+      {geometry.points.length === 1 && <circle cx={geometry.points[0].x} cy={geometry.points[0].y} r={2} fill={stroke} />}
+    </svg>
   );
 }

@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import AccountsList from "./AccountsList";
 
-// The Accounts page's Portfolios under their Account Type groups (ADR-0019, #54), each type
-// changed in place, a Linked Portfolio's included: the real list in happy-dom against a stubbed API.
+// The Accounts page's chart, selector tiles and Portfolio table together (#56, #96, #97): the real
+// list in happy-dom against a stubbed API. The table's own rows are PortfolioTable.test.tsx's.
 
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
@@ -66,10 +66,8 @@ function renderList() {
 const tileValue = (id: string) => within(screen.getByTestId(`account-tile-${id}`)).getByTestId("account-tile-value").textContent;
 const tile = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}`) });
 
-const namesIn = (groupId: string) =>
-  within(screen.getByTestId(`account-group-${groupId}`))
-    .getAllByTestId("account-row")
-    .map((row) => row.querySelector(".font-bold")?.textContent);
+/** A Portfolio's row in the table (#97). */
+const rowOf = (name: string) => screen.getByRole("button", { name: `Chart ${name}` }).closest("tr")!;
 
 describe("AccountsList", () => {
   beforeEach(() => {
@@ -100,50 +98,50 @@ describe("AccountsList", () => {
     vi.clearAllMocks();
   });
 
-  it("lists the Portfolios under Taxable, Retirement and Other, each with its Account Type", async () => {
-    renderList();
-    await screen.findByTestId("account-group-taxable");
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["TAXABLE", "RETIREMENT", "OTHER"]);
-    expect(namesIn("taxable")).toEqual(["Main"]);
-    expect(namesIn("retirement")).toEqual(["Paper IRA", "My Roth"]);
-    expect(namesIn("other")).toEqual(["Kids"]);
-    expect((screen.getByLabelText("My Roth's Account Type") as HTMLSelectElement).value).toBe("roth_ira");
-    expect((screen.getByLabelText("Kids's Account Type") as HTMLSelectElement).value).toBe("529");
-    // A Linked Portfolio says which Broker account it follows.
-    expect(screen.getByText("LINKED · Paper broker · Paper IRA (sandbox)")).toBeTruthy();
-  });
-
-  it("leaves out a group with no Portfolios", async () => {
-    portfolios = [{ id: 1, name: "Main", accountType: "taxable", ...manual }];
-    values = [value(1, 0, 0)];
-    renderList();
-    await screen.findByTestId("account-group-taxable");
-    expect(screen.queryByTestId("account-group-retirement")).toBeNull();
-    expect(screen.queryByTestId("account-group-other")).toBeNull();
-  });
-
-  it("changes a Portfolio's type, a Linked Portfolio's included, and lists it again", async () => {
-    renderList();
-    fireEvent.change(await screen.findByLabelText("Paper IRA's Account Type"), { target: { value: "roth_ira" } });
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/2", { accountType: "roth_ira" }));
-    await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p === "/api/portfolios").length).toBeGreaterThan(1));
-  });
-
-  it("shows the balance, each group's subtotal, and each Portfolio's value (#55)", async () => {
+  it("shows the balance and each group's subtotal on the tiles and the table's group heads (#55, #97)", async () => {
     renderList();
     await waitFor(() => expect(tileValue("total")).toBe("$3,960.00"));
     expect(tileValue("taxable")).toBe("$2,500.00");
     expect(tileValue("retirement")).toBe("$1,460.00");
     expect(tileValue("other")).toBe("$0.00");
-    const rowOf = (name: string) => screen.getAllByTestId("account-row").find((r) => r.querySelector(".font-bold")?.textContent === name)!;
+    expect(screen.getAllByTestId("account-group-head").map((h) => h.textContent)).toEqual(["Taxable$2,500.00", "Retirement$1,460.00", "Other$0.00"]);
     expect(within(rowOf("My Roth")).getByTestId("account-value").textContent).toBe("-$250.00");
-    expect(within(rowOf("Kids")).getByTestId("account-value").textContent).toBe("$0.00");
-    // A Linked Portfolio's cash is its Broker's, with when it was synced, and can't be set here.
-    expect(within(rowOf("Paper IRA")).getByTestId("account-cash").textContent).toMatch(/^cash \$1,000\.00 · synced /);
-    expect(screen.queryByLabelText("Paper IRA's Cash Balance")).toBeNull();
-    // A manual one's says when it was set, or that it never was.
-    expect(within(rowOf("Main")).getByTestId("account-cash").textContent).toMatch(/set /);
-    expect(within(rowOf("Kids")).getByTestId("account-cash").textContent).toMatch(/never set/);
+  });
+
+  it("charts a Portfolio when its row is chosen, by click or by Enter, sharing one selection with the tiles (#97)", async () => {
+    renderList();
+    const main = await screen.findByRole("button", { name: "Chart Main" });
+    // Anywhere on the row.
+    fireEvent.click(within(rowOf("Main")).getByTestId("account-value"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
+    expect(main.getAttribute("aria-pressed")).toBe("true");
+    expect(rowOf("Main").hasAttribute("data-selected")).toBe(true);
+    expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
+
+    // The keyboard: the row's name is a button, which Enter presses (a click, in the DOM).
+    screen.getByRole("button", { name: "Chart Paper IRA" }).focus();
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("PAPER IRA"));
+    expect(main.getAttribute("aria-pressed")).toBe("false");
+
+    // A tile takes the selection back from the table.
+    fireEvent.click(tile("Retirement"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
+    expect(screen.getAllByTestId("account-row").filter((r) => r.hasAttribute("data-selected"))).toEqual([]);
+  });
+
+  it("brings the chart into view when a row is chosen, only as far as it is off screen (#97)", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    onTestFinished(() => scrollIntoView.mockRestore());
+    renderList();
+    fireEvent.click(await screen.findByRole("button", { name: "Chart Kids" }));
+    // "nearest" scrolls nothing while the chart is wholly in view.
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByTestId("valuation-chart").parentElement);
+    expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: "nearest" });
+    // A tile is under the chart already: choosing one doesn't scroll.
+    fireEvent.click(tile("Taxable"));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it("chooses what the chart shows from one radio group of tiles, the chosen tile's lamp lit (#96)", async () => {
@@ -196,7 +194,7 @@ describe("AccountsList", () => {
 
   it("checks no tile while a Portfolio is charted, and keeps the group's tab stop on Balance (#96)", async () => {
     renderList();
-    fireEvent.click(await screen.findByRole("button", { name: "Chart Main's value" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chart Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
     expect(screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true")).toEqual([]);
     expect(screen.getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([tile("Balance")]);
@@ -268,11 +266,11 @@ describe("AccountsList", () => {
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
     expect(screen.getByTestId("valuation-chart-change").textContent).toBe("-$200.00 ▼ (-20.00%)");
 
-    fireEvent.click(screen.getByRole("button", { name: "Chart Main's value" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chart Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
     expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 ▲ (+25.00%)");
 
-    fireEvent.click(screen.getByRole("button", { name: "Chart My Roth's value" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chart My Roth" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-empty")).toBeTruthy());
 
     fireEvent.click(screen.getByRole("button", { name: "YTD" }));
@@ -295,79 +293,6 @@ describe("AccountsList", () => {
     // The latest day is live; the legend says what the dashes mean.
     expect(screen.queryByTestId("valuation-chart-approximate")).toBeNull();
     expect(screen.getByText("dashed: backfilled, approximate")).toBeTruthy();
-  });
-
-  it("rebuilds a manual Portfolio's history, not a Linked one's, and charts it again (#57)", async () => {
-    vi.mocked(apiPost).mockImplementation(async () => ({ stored: ["2026-12-01", "2026-12-02"], skipped: [] }));
-    renderList();
-    fireEvent.click(await screen.findByRole("button", { name: "Rebuild Main's history" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/valuations/1/rebuild", {}));
-    expect(await screen.findByText("Rebuilt 2 trading days.")).toBeTruthy();
-    await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p.startsWith("/api/portfolios/valuations")).length).toBeGreaterThan(1));
-    expect(screen.queryByRole("button", { name: "Rebuild Paper IRA's history" })).toBeNull();
-  });
-
-  it("sets a manual Portfolio's Cash Balance, a negative one included, and asks for the values again", async () => {
-    renderList();
-    const input = await screen.findByLabelText("My Roth's Cash Balance");
-    fireEvent.change(input, { target: { value: "-1,250.50" } });
-    fireEvent.click(within(input.closest("form")!).getByRole("button", { name: "SET" }));
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/3", { cashBalance: -1250.5 }));
-    await waitFor(() => expect(vi.mocked(apiGet).mock.calls.filter(([p]) => p === "/api/portfolios/values").length).toBeGreaterThan(1));
-  });
-
-  it("confirms an AI-proposed Cash Balance, as changed, or rejects it", async () => {
-    pendingActions = {
-      3: [
-        { id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" },
-        { id: 8, operation: "ADD", payload: "{}", created_at: "x" },
-      ],
-      4: [{ id: 9, operation: "SET_CASH", payload: '{"cash":10}', created_at: "x" }],
-    };
-    renderList();
-    const proposed = await screen.findByLabelText("My Roth's proposed Cash Balance");
-    expect((proposed as HTMLInputElement).value).toBe("12000");
-    expect(screen.getAllByTestId("cash-proposal")).toHaveLength(2);
-    fireEvent.change(proposed, { target: { value: "11500" } });
-    fireEvent.click(within(proposed.closest("[data-testid=cash-proposal]") as HTMLElement).getByRole("button", { name: "CONFIRM" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/7/confirm", { cash: 11500 }));
-    const kids = (await screen.findByLabelText("Kids's proposed Cash Balance")).closest("[data-testid=cash-proposal]") as HTMLElement;
-    fireEvent.click(within(kids).getByRole("button", { name: "REJECT" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/4/pending-actions/9/reject", {}));
-  });
-
-  it("lists a statement's opening Transactions on the Portfolio's row, to confirm as changed or reject (#59)", async () => {
-    const opening = (symbol: string, quantity: number, price: number) =>
-      JSON.stringify({ symbol, side: "BUY", quantity, price, executed_at: "2026-03-31T12:00:00.000Z", instrument_type: "EQUITY", option_type: null, strike: null, expiration: null });
-    pendingActions = {
-      3: [
-        { id: 11, operation: "ADD", payload: opening("AAPL", 10, 150), created_at: "2026-04-01T00:00:00Z" },
-        { id: 12, operation: "ADD", payload: opening("VTI", 25.5, 200), created_at: "2026-04-01T00:00:00Z" },
-        { id: 13, operation: "SET_CASH", payload: '{"cash":12345.67}', created_at: "2026-04-01T00:00:00Z" },
-      ],
-    };
-    renderList();
-    const proposals = await screen.findByTestId("transaction-proposals");
-    expect(proposals.closest("[data-testid=account-row]")?.textContent).toContain("My Roth");
-    expect(within(proposals).getByText("AI proposes 2 Transaction changes")).toBeTruthy();
-    expect(screen.getAllByTestId("transaction-proposals")).toHaveLength(1);
-    expect(screen.getAllByTestId("cash-proposal")).toHaveLength(1);
-
-    const [aapl] = within(proposals).getAllByRole("button", { name: "CONFIRM" });
-    fireEvent.change(within(proposals).getByDisplayValue("150"), { target: { value: "151.5" } });
-    fireEvent.click(aapl);
-    await waitFor(() =>
-      expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/11/confirm", {
-        symbol: "AAPL",
-        side: "BUY",
-        quantity: 10,
-        price: 151.5,
-        executed_at: "2026-03-31T12:00:00.000Z",
-        instrument_type: "EQUITY",
-      })
-    );
-    fireEvent.click(within(proposals).getAllByRole("button", { name: "REJECT" })[1]);
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/12/reject", {}));
   });
 
   it("makes a new Portfolio of the type chosen, taxable unless another is", async () => {

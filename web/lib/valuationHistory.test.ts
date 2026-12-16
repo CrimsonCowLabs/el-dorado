@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartGeometry, describeChange, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+import { changeParts, chartGeometry, describeChange, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
 
 const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
 
@@ -23,6 +23,14 @@ describe("describeChange", () => {
   it("gives no change neither sign nor arrow, and leaves out a percent there is none of", () => {
     expect(describeChange({ change: 0, percent: 0 })).toBe("$0.00 (0.00%)");
     expect(describeChange({ change: 50, percent: null })).toBe("+$50.00 ▲");
+  });
+});
+
+describe("changeParts", () => {
+  it("splits a change into its signed amount with its arrow, and its percent, for the table's columns (#97)", () => {
+    expect(changeParts({ change: 1204, percent: 0.2934 })).toEqual({ amount: "+$1,204.00 ▲", percent: "+0.29%" });
+    expect(changeParts({ change: -310.5, percent: -1.5 })).toEqual({ amount: "-$310.50 ▼", percent: "-1.50%" });
+    expect(changeParts({ change: 50, percent: null })).toEqual({ amount: "+$50.00 ▲", percent: null });
   });
 });
 

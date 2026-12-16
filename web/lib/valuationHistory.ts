@@ -51,11 +51,22 @@ export function rangeChange(points: readonly HistoryPoint[]): { change: number; 
  * A change over a range as the board says it (#96): by sign and arrow, never by colour, so a
  * gain reads "+$1,204.00 ▲ (+0.29%)" and a loss "-$310.50 ▼ (-1.50%)". No change has neither.
  */
-export function describeChange({ change, percent }: { change: number; percent: number | null }): string {
+export function describeChange(change: { change: number; percent: number | null }): string {
+  const { amount, percent } = changeParts(change);
+  return percent === null ? amount : `${amount} (${percent})`;
+}
+
+/**
+ * describeChange's two parts, for the Portfolio table (#97), whose narrow layout drops the
+ * percent: "+$1,204.00 ▲" and "+0.29%" (null when there is no percent).
+ */
+export function changeParts({ change, percent }: { change: number; percent: number | null }): { amount: string; percent: string | null } {
   const sign = change > 0 ? "+" : change < 0 ? "-" : "";
   const arrow = change > 0 ? " ▲" : change < 0 ? " ▼" : "";
-  const pct = percent === null ? "" : ` (${sign}${Math.abs(percent).toFixed(2)}%)`;
-  return `${sign}$${fmt(Math.abs(change))}${arrow}${pct}`;
+  return {
+    amount: `${sign}$${fmt(Math.abs(change))}${arrow}`,
+    percent: percent === null ? null : `${sign}${Math.abs(percent).toFixed(2)}%`,
+  };
 }
 
 const dayMs = (date: string) => Date.parse(`${date}T00:00:00Z`);

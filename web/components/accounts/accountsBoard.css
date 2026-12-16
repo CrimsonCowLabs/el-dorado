@@ -225,26 +225,259 @@
   }
 }
 
-/* ---- The Portfolios, the AI panel and New Portfolio, until #97–#99 replace them: the terminal
-   pieces read on the board's ground, in its faces and its two lamps ------------------------------ */
+/* ---- The Portfolio table (#97): a semantic table in the Session Board's steel frame -------------- */
 
-.accounts-board .accounts-group-head {
-  display: flex;
-  align-items: baseline;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--so-rule);
+.accounts-board .accounts-table-frame {
+  /* The table drops columns by its own width, whatever the page's layout gives it */
+  container: accounts-table / inline-size;
+  padding: 6px;
+  background: var(--so-steel-fill);
+  border: 1px solid var(--so-steel-edge);
+}
+.accounts-board .accounts-table-face {
+  /* A last resort: the columns drop before it comes to this */
+  overflow-x: auto;
+  padding: 4px 12px 8px;
+  background: var(--so-board-well);
+}
+.accounts-board .accounts-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.accounts-board .accounts-table caption {
+  padding: 8px 0 6px;
+  text-align: left;
   font-family: var(--so-face-board);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--so-text-muted);
 }
-.accounts-board .accounts-group-head > :last-child {
-  margin-left: auto;
+.accounts-board .accounts-table thead th {
+  padding: 0 0 6px 12px;
+  border-bottom: 1px solid var(--so-rule);
+  text-align: left;
+  white-space: nowrap;
+  font-family: var(--so-face-board);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-table thead th.accounts-col-lamp {
+  padding-left: 4px;
+}
+.accounts-board .accounts-table thead th.accounts-col-num {
+  text-align: right;
+}
+/* A group's heading row: its name in board caps, its subtotal at the right in the form's face */
+.accounts-board .accounts-group-row th {
+  padding: 16px 0 6px;
+  border-bottom: 1px solid var(--so-rule);
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-group-row th > span {
+  display: inline-block;
+}
+.accounts-board .accounts-group-subtotal {
+  float: right;
   font-family: var(--so-face-form);
+  font-size: 15px;
+  font-weight: 400;
   letter-spacing: normal;
+  text-transform: none;
   color: var(--so-text);
 }
+.accounts-board .accounts-row > * {
+  height: 44px;
+  padding: 6px 0 6px 12px;
+  border-bottom: 1px solid var(--so-row-rule);
+  text-align: left;
+  font-weight: inherit;
+  vertical-align: middle;
+}
+.accounts-board .accounts-row {
+  cursor: pointer;
+}
+.accounts-board .accounts-row:hover {
+  background: var(--so-flap);
+}
+/* The charted row, marked as the Settings board marks the row its panel shows */
+.accounts-board .accounts-row[data-selected] {
+  background: var(--so-flap-top);
+}
+.accounts-board .accounts-row > .accounts-col-lamp {
+  width: 28px;
+  padding-left: 4px;
+}
+.accounts-board .accounts-row .so-lamp {
+  display: block;
+}
+/* Unlit is Amber Glass; a value that couldn't load is the glass held dim (Settings' unknown): it claims nothing */
+.accounts-board .so-lamp[data-lamp="unknown"] {
+  background: var(--so-amber-glass);
+  opacity: 0.45;
+}
+/* The name: board caps, a button so the keyboard can chart it, read as the row's text */
+.accounts-board .accounts-row-name {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  /* A long name wraps at its spaces, and only a word too long for the column is broken */
+  overflow-wrap: break-word;
+  hyphens: auto;
+  text-align: left;
+  line-height: 1.15;
+  font-family: var(--so-face-board);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--so-flap-text);
+  cursor: pointer;
+}
+.accounts-board .accounts-row[data-selected] .accounts-row-name {
+  color: var(--so-amber);
+}
+.accounts-board .accounts-row-link {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: break-word;
+  font-size: 12px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-table .accounts-col-type,
+.accounts-board .accounts-table .accounts-col-asof {
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-table td.accounts-col-asof {
+  white-space: nowrap;
+}
+/* Figures: right-aligned, tabular, whole. A change reads by sign and arrow in off-white, never by colour */
+.accounts-board .accounts-table td.accounts-col-num {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--so-text);
+}
+.accounts-board .accounts-table td.accounts-col-change {
+  color: var(--so-flap-text);
+}
+/* The percent under the amount, so the column stays narrow */
+.accounts-board .accounts-change-pct {
+  display: block;
+  font-size: 13px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-sparkline {
+  display: block;
+}
+.accounts-board .accounts-table .accounts-col-edit {
+  width: 1%;
+  padding-right: 4px;
+  text-align: right;
+}
+.accounts-board .accounts-edit-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.accounts-board .accounts-edit-btn[aria-expanded="true"] {
+  border-color: var(--so-steel-hi);
+  background: var(--so-flap-top);
+}
+/* Until the Edit panel (#98): a row's controls, under it on the panel's face */
+.accounts-board .accounts-tools-row > td {
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid var(--so-row-rule);
+  background: var(--so-face);
+}
+.accounts-board .accounts-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.accounts-board .accounts-tools-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.accounts-board .accounts-proposals {
+  border: 1px solid var(--so-rule);
+}
+.accounts-board .accounts-proposals > .amber {
+  padding: 4px 8px 0;
+}
+
+/* Narrow tables drop columns by priority: cash, then how old it is, then Account Type, then the
+   sparkline and the change's percent. Name, value and change always stay. */
+@container accounts-table (max-width: 880px) {
+  .accounts-board .accounts-table .accounts-col-cash {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 740px) {
+  .accounts-board .accounts-table .accounts-col-asof {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 600px) {
+  .accounts-board .accounts-table .accounts-col-type {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 460px) {
+  .accounts-board .accounts-table .accounts-col-trend {
+    display: none;
+  }
+  .accounts-board .accounts-table-face {
+    padding: 4px 6px 8px;
+  }
+  .accounts-board .accounts-table :is(thead th, .accounts-row > *) {
+    padding-left: 6px;
+  }
+  .accounts-board .accounts-table .accounts-col-lamp {
+    width: 18px;
+    padding-left: 2px;
+  }
+  .accounts-board .accounts-row .so-lamp {
+    width: 10px;
+    height: 10px;
+  }
+  .accounts-board .accounts-row-name {
+    font-size: 15px;
+  }
+  .accounts-board .accounts-table td.accounts-col-num {
+    font-size: 13px;
+  }
+  .accounts-board .accounts-change-pct {
+    font-size: 12px;
+  }
+  .accounts-board .accounts-table .accounts-col-edit {
+    padding-right: 0;
+  }
+  .accounts-board .accounts-edit-btn {
+    min-height: 28px;
+    padding: 0 4px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* ---- The AI panel and New Portfolio, until #99–#100 replace them, and the Portfolio table's
+   interim controls: the terminal pieces read on the board's ground, in its faces and its two lamps */
+
 .accounts-board .amber {
   color: var(--so-amber);
 }
@@ -291,16 +524,4 @@
 }
 .accounts-board select:focus {
   border-color: var(--so-amber);
-}
-.accounts-board .accounts-sparkline {
-  padding: 1px;
-  border: 1px solid transparent;
-  background: none;
-  cursor: pointer;
-}
-.accounts-board .accounts-sparkline[aria-pressed="true"] {
-  border-color: var(--so-amber);
-}
-.accounts-board .accounts-sparkline svg {
-  display: block;
 }
