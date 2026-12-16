@@ -35,16 +35,15 @@ type Props = {
   /** Unsaved edits of this Plugin's own Settings (eodgooch/OpenTerminal#177), by key. */
   settingsDraft: Record<string, PluginSettingEdit>;
   onSettingChange: (key: string, value: PluginSettingEdit) => void;
-  /** Switches the Plugin on or off at once. */
+  /** The unsaved choice of its On switch (#90), or undefined for what's saved. */
+  switchDraft?: boolean;
+  /** Drafts the Plugin switched on or off, saved with the panel's Save (#90). */
   onSwitch: (on: boolean) => void;
-  /** Its switch is being saved. */
-  switching?: boolean;
-  switchError?: Error | null;
   /** Asks a paid Plugin's hosted API for its status again (eodgooch/OpenTerminal#180), and runs its connection check (eodgooch/OpenTerminal#204). */
   onCheck: () => void;
   checking?: boolean;
   checkError?: Error | null;
-  /** Its Plugin Settings' Save. */
+  /** Its Save, of its switch and its server Settings together (#90). */
   dirty: boolean;
   saving: boolean;
   /** Saved, with no edit since. */
@@ -70,7 +69,8 @@ const failedStatus = (status: NonNullable<PluginView["status"]>) => status !== "
 /**
  * One Plugin's panel, an Admin's (`/settings/plugins/<id>`; formerly the Plugins page,
  * eodgooch/OpenTerminal#252, ADR-0010), in the board look since #86. At its top, the Plugin's
- * on/off switch, which applies at once, its state as its row's lamp shows it, and its package
+ * on/off switch, a drafted field saved with the panel's Save (#90), its state as its row's lamp
+ * shows it (what's saved), and its package
  * `homepage`, when an `https:` URL, as a **Docs ↗** link (#41).
  *
  * A Plugin that declared setup steps (Plugin API 2.4.0, #42) has its setup guide right under
@@ -89,15 +89,15 @@ const failedStatus = (status: NonNullable<PluginView["status"]>) => status !== "
  *
  * Below are the Settings the Plugin declared (Plugin API 1.1.0, eodgooch/OpenTerminal#177), drawn from their declared
  * type (a Plugin can't supply its own settings UI), each one's `description` behind an ⓘ beside
- * it (eodgooch/OpenTerminal#253), saved with the panel's one amber Save (#85).
+ * it (eodgooch/OpenTerminal#253). The panel's one amber Save (#85) saves them and the switch
+ * together, all or nothing (#90); a panel with neither a switch to change nor a Setting has none.
  */
 export default function PluginPane({
   plugin,
   settingsDraft,
   onSettingChange,
+  switchDraft,
   onSwitch,
-  switching = false,
-  switchError = null,
   onCheck,
   checking = false,
   checkError = null,
@@ -114,7 +114,7 @@ export default function PluginPane({
   const dot = pluginStatusDot(plugin);
   const checkable = plugin.status !== undefined || plugin.connection !== undefined;
   const check = checkable && <CheckButton checking={checking} onClick={onCheck} />;
-  const hasSave = serverSettings.length > 0;
+  const hasSave = plugin.editable || serverSettings.length > 0;
 
   const body = (
     <PanelBody data-plugin={plugin.id}>
@@ -123,8 +123,8 @@ export default function PluginPane({
           <input
             id={`plugin-${plugin.id}-enabled`}
             type="checkbox"
-            checked={plugin.enabled}
-            disabled={!plugin.editable || switching}
+            checked={switchDraft ?? plugin.enabled}
+            disabled={!plugin.editable}
             onChange={(e) => onSwitch(e.target.checked)}
           />
           On
@@ -144,14 +144,9 @@ export default function PluginPane({
       {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
       {plugin.description.trim() && <p className="so-intro">{plugin.description}</p>}
       <p className="settings-field-note">
-        Switching it on or off applies to its routes and AI tools at once, and to its
+        Switching it on or off applies to its routes and AI tools once saved, and to its
         widgets when you go back to the workspace.
       </p>
-      {switchError && (
-        <p className="so-error" role="alert">
-          Couldn&apos;t change it: {switchError.message}
-        </p>
-      )}
       {(personal || plugin.tradeGrant !== undefined) && (
         <p className="settings-field-note" data-personal-note>
           {personal ? "Each User signs in with their own credentials" : "Each User gives it their own Trade Grant"} in{" "}

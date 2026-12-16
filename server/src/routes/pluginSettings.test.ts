@@ -225,6 +225,48 @@ describe("Plugin Settings in /api/settings/plugins", () => {
     expect(sqlite.prepare("SELECT value FROM settings WHERE name = ?").get("plugin.all.topic")).toEqual({ value: "risk" });
   });
 
+  // #90: a Plugin's panel saves its switch and its server Settings with one Save, all or nothing.
+  describe("one Save of the switch and the Settings together (#90)", () => {
+    const storedNames = () => sqlite.prepare("SELECT name FROM settings ORDER BY name").all();
+
+    it("applies the switch and the Settings as one change", async () => {
+      appWith([ALL_TYPES]);
+      const res = await call("/api/settings/plugins", "PUT", { all: { enabled: false, topic: "risk" } });
+      expect(res.status).toBe(200);
+      expect(res.body.plugins[0]).toMatchObject({ enabled: false, source: "stored" });
+      expect(settingsOf(res.body, "all")[2]).toMatchObject({ key: "topic", value: "risk", source: "stored" });
+    });
+
+    it("applies neither when a Setting is refused, before anything is written", async () => {
+      appWith([ALL_TYPES]);
+      process.env.ELDORADO_PLUGIN_ALL_NAME = "env name";
+      const envSet = await call("/api/settings/plugins", "PUT", { all: { enabled: false, name: "again" } });
+      expect(envSet.status).toBe(409);
+      const bad = await call("/api/settings/plugins", "PUT", { all: { enabled: false, topic: "nope" } });
+      expect(bad.status).toBe(400);
+      expect(storedNames()).toEqual([]);
+      expect((await call("/api/settings/plugins")).body.plugins[0]).toMatchObject({ enabled: true, source: "default" });
+    });
+
+    it("applies neither when the switch is refused", async () => {
+      appWith([ALL_TYPES]);
+      process.env.ELDORADO_PLUGIN_ALL_ENABLED = "true";
+      const res = await call("/api/settings/plugins", "PUT", { all: { topic: "risk", enabled: false } });
+      expect(res.status).toBe(409);
+      expect(storedNames()).toEqual([]);
+    });
+
+    it("undoes the switch when writing a Setting fails part way", async () => {
+      appWith([ALL_TYPES]);
+      sqlite.exec(`CREATE TRIGGER refuse_topic BEFORE INSERT ON settings WHEN NEW.name = 'plugin.all.topic'
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+      const res = await call("/api/settings/plugins", "PUT", { all: { enabled: false, name: "Ada", topic: "risk" } });
+      expect(res.status).toBe(500);
+      expect(storedNames()).toEqual([]);
+      expect((await call("/api/settings/plugins")).body.plugins[0]).toMatchObject({ enabled: true, source: "default" });
+    });
+  });
+
   it("never returns a secret, and shows no characters of a short one", async () => {
     appWith([ALL_TYPES]);
     const res = await call("/api/settings/plugins", "PUT", { all: { token: "short1" } });

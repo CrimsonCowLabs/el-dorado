@@ -396,7 +396,10 @@ describe("the Server items' panels (#86)", () => {
       expect(screen.getByText(/1\. Make an account\./)).toBeTruthy();
     });
 
-    it("switches it on at once, with no Save, and its row's lamp follows", async () => {
+    // #90: the switch is drafted like the Plugin's server Settings, and saved with them by the one Save.
+    const valueOf = (name: string) => rowOf(name).querySelector(".settings-col-value")!.getAttribute("title");
+
+    it("drafts its switch, saving nothing until Save, then flips its row's value and relights its lamp", async () => {
       vi.mocked(apiPut).mockImplementation(async () => {
         plugins = [news({ enabled: true })];
         return { plugins };
@@ -406,17 +409,77 @@ describe("the Server items' panels (#86)", () => {
       expect(on.checked).toBe(false);
       expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("unlit");
       fireEvent.click(on);
-      await waitFor(() => expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("lit"));
+      expect(on.checked).toBe(true);
+      expect(apiPut).not.toHaveBeenCalled();
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(true);
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("unlit");
+      expect(document.querySelectorAll(".so-btn-primary")).toHaveLength(1);
+
+      click(button("Save"));
+      await screen.findByText("✓ Saved");
+      expect(apiPut).toHaveBeenCalledTimes(1);
       expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins", { news: { enabled: true } });
+      await waitFor(() => expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("lit"));
+      expect(valueOf("Newsfeed")).toBe("on");
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(false);
       expect((screen.getByLabelText("On") as HTMLInputElement).checked).toBe(true);
-      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     });
 
-    it("shows a refused switch in place", async () => {
-      vi.mocked(apiPut).mockRejectedValue(new Error("Plugins can't be switched here"));
+    it("saves its switch and its server Settings together, with one Save", async () => {
+      plugins = [news({ settings: [topic] })];
+      vi.mocked(apiPut).mockImplementation(async () => {
+        plugins = [news({ enabled: true, settings: [{ ...topic, value: "risk", source: "stored" }] })];
+        return { plugins };
+      });
       renderAt("/settings/plugins/news");
       fireEvent.click(await screen.findByLabelText("On"));
-      expect((await screen.findByRole("alert")).textContent).toContain("Plugins can't be switched here");
+      fireEvent.change(screen.getByLabelText("Proverb topic"), { target: { value: "risk" } });
+      expect(document.querySelectorAll(".so-btn-primary")).toHaveLength(1);
+      click(button("Save"));
+      await screen.findByText("✓ Saved");
+      expect(apiPut).toHaveBeenCalledTimes(1);
+      expect(apiPut).toHaveBeenCalledWith("/api/settings/plugins", { news: { enabled: true, topic: "risk" } });
+      await waitFor(() => expect(valueOf("Newsfeed")).toBe("on"));
+    });
+
+    it("keeps the draft and shows the error in place when the Save is refused, changing nothing", async () => {
+      plugins = [news({ settings: [topic] })];
+      vi.mocked(apiPut).mockRejectedValue(new Error("news.topic is set by environment, so it can't be changed here."));
+      renderAt("/settings/plugins/news");
+      const on = (await screen.findByLabelText("On")) as HTMLInputElement;
+      fireEvent.click(on);
+      fireEvent.change(screen.getByLabelText("Proverb topic"), { target: { value: "risk" } });
+      click(button("Save"));
+      const error = await screen.findByRole("alert");
+      expect(error.className).toBe("so-error");
+      expect(error.textContent).toContain("set by environment");
+      expect(on.checked).toBe(true);
+      expect((screen.getByLabelText("Proverb topic") as HTMLInputElement).value).toBe("risk");
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(true);
+      expect(rowOf("Newsfeed").getAttribute("data-lamp")).toBe("unlit");
+      expect(valueOf("Newsfeed")).not.toBe("on");
+      expect(button("Save").disabled).toBe(false);
+    });
+
+    it("asks before its row or the page is left with only the switch changed, and not after Discard", async () => {
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal("confirm", confirm);
+      renderAt("/settings/plugins/news");
+      const on = (await screen.findByLabelText("On")) as HTMLInputElement;
+      fireEvent.click(on);
+      expect(click(link("Passkeys"))).toBe(false);
+      expect(confirm).toHaveBeenCalledWith(UNSAVED_EDITS_QUESTION);
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+
+      confirm.mockClear();
+      click(button("Discard"));
+      expect(on.checked).toBe(false);
+      expect(rowOf("Newsfeed").hasAttribute("data-unsaved")).toBe(false);
+      expect(click(link("Passkeys"))).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(apiPut).not.toHaveBeenCalled();
     });
 
     it("checks its connection again with Check, a steel button, and shows the answer and the lamp", async () => {

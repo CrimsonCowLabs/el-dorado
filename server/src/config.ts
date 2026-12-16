@@ -97,6 +97,8 @@ export interface SettingsStore {
   deleteForUser(userId: number, name: string): void;
   /** Every User who has a value stored under `name`, with it, by User id. */
   usersWith(name: string): Array<{ userId: number; value: string }>;
+  /** Runs `fn` as one change: whatever it throws undoes every write it made (#90). */
+  transaction<T>(fn: () => T): T;
 }
 
 /** The `settings` table, created by db.ts with the rest of terminal.db's schema, and beside it
@@ -139,6 +141,7 @@ export function openSettingsStore(db: Database.Database): SettingsStore {
     setForUser: (userId, name, value) => void setUserStmt.run(userId, name, value),
     deleteForUser: (userId, name) => void deleteUserStmt.run(userId, name),
     usersWith: (name) => usersWithStmt.all(name) as Array<{ userId: number; value: string }>,
+    transaction: (fn) => db.transaction(fn)(),
   };
 }
 
@@ -159,6 +162,16 @@ export function memorySettingsStore(values: Map<string, string> = new Map()): Se
         .filter(({ match }) => match?.[2] === name)
         .map(({ match, value }) => ({ userId: Number(match![1]), value }))
         .sort((a, b) => a.userId - b.userId),
+    transaction: (fn) => {
+      const before = new Map(values);
+      try {
+        return fn();
+      } catch (error) {
+        values.clear();
+        for (const [key, value] of before) values.set(key, value);
+        throw error;
+      }
+    },
   };
 }
 
@@ -224,6 +237,12 @@ let store: SettingsStore | null = null;
  * startup). With none attached, Settings resolve from env and defaults only. */
 export function setSettingsStore(next: SettingsStore | null): void {
   store = next;
+}
+
+/** Runs `fn` as one change in the attached store, so a write that fails undoes the ones before
+ * it (#90); with no store attached, just runs it. */
+export function inSettingsTransaction<T>(fn: () => T): T {
+  return store ? store.transaction(fn) : fn();
 }
 
 /** Whether a Setting is each User's own, so it is read and written by naming the User. */

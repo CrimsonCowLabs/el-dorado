@@ -9,6 +9,7 @@ import {
   moveLlmProviderToFirstAdmin,
   sharedAi,
   getTradeGrant,
+  inSettingsTransaction,
   isMarkerName,
   listSettings,
   memorySettingsStore,
@@ -298,6 +299,32 @@ describe("each User's own values", () => {
     setMarker(4, "tour.completedAt");
     expect(usersGrantingTrade("trade-bot")).toEqual([4, 12]);
     expect(getMarker(5, "tour.completedAt")).toBeUndefined();
+  });
+});
+
+// #90: one change of several stored values, undone whole when any write fails.
+describe("inSettingsTransaction", () => {
+  const failingPart = () =>
+    inSettingsTransaction(() => {
+      setPluginEnabled("example", false);
+      setTradeGrant(4, "trade-bot", true);
+      throw new Error("refused");
+    });
+
+  it.each([
+    ["terminal.db", () => openSettingsStore(sqlite)],
+    ["the in-memory store", () => memorySettingsStore()],
+  ])("undoes every write in %s when one part throws, and keeps them when none does", (_, open) => {
+    setSettingsStore(open());
+    expect(failingPart).toThrow("refused");
+    expect(resolvePluginEnabled("example", true)).toEqual({ enabled: true, source: "default" });
+    expect(getTradeGrant(4, "trade-bot")).toBe(false);
+    inSettingsTransaction(() => {
+      setPluginEnabled("example", false);
+      setTradeGrant(4, "trade-bot", true);
+    });
+    expect(resolvePluginEnabled("example", true).enabled).toBe(false);
+    expect(getTradeGrant(4, "trade-bot")).toBe(true);
   });
 });
 

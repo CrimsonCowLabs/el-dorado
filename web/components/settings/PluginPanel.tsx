@@ -8,7 +8,6 @@ import { useUnsavedEdits } from "./unsavedEdits";
 import PluginPane from "../plugins/PluginPane";
 import { apiGet, apiPost, apiPut } from "../../lib/api";
 import { MARKET_DATA_SOURCES_QUERY_KEY } from "../../lib/marketDataSourceOrder";
-import { pluginSwitchUpdate } from "../../lib/pluginsPage";
 import {
   buildPluginsUpdate,
   pluginCheckPath,
@@ -26,9 +25,10 @@ import { draftAfterSave } from "../../lib/settingsItemPanel";
  * eodgooch/OpenTerminal#252, until #86), as PluginPane draws it. It reads GET
  * /api/settings/plugins, refreshed every few seconds while a Plugin's connection or a paid
  * Plugin's status is still settling (eodgooch/OpenTerminal#180, #33), so its state and its row's
- * lamp follow. Its switch applies at once with PUT /api/settings/plugins, and so asks for the
- * Market Data Sources again, which it changes; its server Settings save with its one Save, which
- * sends only this Plugin's changes; Check asks again with POST its check path. It reports its
+ * lamp follow. Its switch is drafted like its server Settings (#90), and its one Save sends both,
+ * only this Plugin's changes, in one PUT /api/settings/plugins, which applies them all or none;
+ * a saved switch asks for the Market Data Sources again, which it changes. Check asks again with
+ * POST its check path. It reports its
  * unsaved edits to SettingsShell, which asks before they're left behind, and what it is doing,
  * which its row shows (#87).
  */
@@ -36,6 +36,8 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   const queryClient = useQueryClient();
   const activity = usePanelActivity();
   const [draft, setDraft] = useState<Record<string, PluginSettingEdit>>({});
+  // The On switch's unsaved choice (#90); undefined, what's saved.
+  const [switchDraft, setSwitchDraft] = useState<boolean | undefined>(undefined);
   const plugins = useQuery({
     queryKey: PLUGIN_SETTINGS_QUERY_KEY,
     queryFn: () => apiGet<PluginsResponse>(PLUGINS_PATH),
@@ -47,21 +49,16 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
     apiPut<PluginsResponse>(PLUGINS_PATH, update).then((list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list));
   // The TopBar's AI indicator comes from /api/status.
   const refreshStatus = () => void queryClient.invalidateQueries({ queryKey: ["status"] });
-  const switchPlugin = useMutation({
-    mutationFn: put,
-    onError: activity.saveFailed,
-    onSuccess: () => {
-      activity.saved();
-      refreshStatus();
-      void queryClient.invalidateQueries({ queryKey: MARKET_DATA_SOURCES_QUERY_KEY });
-    },
-  });
   const save = useMutation({
     mutationFn: put,
     onError: activity.saveFailed,
-    onSuccess: () => {
+    onSuccess: (_list, update) => {
       activity.saved();
       refreshStatus();
+      // Switching a Plugin changes which Market Data Sources are on.
+      if (Object.values(update).some((changes) => "enabled" in changes)) {
+        void queryClient.invalidateQueries({ queryKey: MARKET_DATA_SOURCES_QUERY_KEY });
+      }
     },
   });
   const check = useMutation({
@@ -70,10 +67,11 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   });
 
   const plugin = plugins.data?.plugins.find((p) => p.id === pluginId);
-  const update = plugin ? buildPluginsUpdate([plugin], {}, { [plugin.id]: draft }) : {};
+  const switchesDraft = plugin && switchDraft !== undefined ? { [plugin.id]: switchDraft } : {};
+  const update = plugin ? buildPluginsUpdate([plugin], switchesDraft, { [plugin.id]: draft }) : {};
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
-  usePanelBusy(save.isPending || switchPlugin.isPending, check.isPending);
+  usePanelBusy(save.isPending, check.isPending);
 
   if (plugins.error) {
     return (
@@ -104,12 +102,11 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
         if (!save.isPending) save.reset();
         setDraft((d) => ({ ...d, [key]: value }));
       }}
+      switchDraft={switchDraft}
       onSwitch={(on) => {
-        const switchUpdate = pluginSwitchUpdate(plugin, on);
-        if (switchUpdate) switchPlugin.mutate(switchUpdate);
+        if (!save.isPending) save.reset();
+        setSwitchDraft(on);
       }}
-      switching={switchPlugin.isPending}
-      switchError={switchPlugin.error}
       onCheck={() => check.mutate()}
       checking={check.isPending}
       checkError={check.error}
@@ -119,10 +116,18 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
       saveError={save.error}
       onSave={() => {
         const sent = draft;
-        save.mutate(update, { onSuccess: () => setDraft((d) => draftAfterSave(d, sent)) });
+        const sentSwitch = switchDraft;
+        save.mutate(update, {
+          onSuccess: () => {
+            setDraft((d) => draftAfterSave(d, sent));
+            // Saved, the switch shows what's stored again, unless it was flipped again meanwhile.
+            setSwitchDraft((on) => (on === sentSwitch ? undefined : on));
+          },
+        });
       }}
       onDiscard={() => {
         setDraft({});
+        setSwitchDraft(undefined);
         save.reset();
       }}
     />

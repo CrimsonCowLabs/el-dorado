@@ -6,7 +6,6 @@ import {
   pluginSettingRequiredTag,
   pluginsPageHref,
   pluginsPageItemId,
-  pluginSwitchUpdate,
   tradeGrantUpdate,
   UNSAVED_EDITS_QUESTION,
 } from "./pluginsPage";
@@ -93,18 +92,6 @@ describe("pluginStatusDot", () => {
       pluginStatusDot(plugin("a", true, { status: "active", connection: { state: "failed", message: "no", checkedAt: AT } }))
     ).toBe("failed");
     expect(pluginStatusDot(plugin("a", true, { status: "active", connection: { state: "not-checked" } }))).toBe("not-checked");
-  });
-});
-
-describe("pluginSwitchUpdate", () => {
-  it("sends only the Plugin's own switch, at once", () => {
-    expect(pluginSwitchUpdate(plugin("a", false), true)).toEqual({ a: { enabled: true } });
-    expect(pluginSwitchUpdate(plugin("a", true), false)).toEqual({ a: { enabled: false } });
-  });
-
-  it("sends nothing for no change, or a switch set by environment", () => {
-    expect(pluginSwitchUpdate(plugin("a", true), true)).toBeNull();
-    expect(pluginSwitchUpdate(plugin("a", true, { source: "env", editable: false }), false)).toBeNull();
   });
 });
 

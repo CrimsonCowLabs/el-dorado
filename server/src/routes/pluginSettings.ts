@@ -75,7 +75,9 @@
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
 // router. A PUT body is keyed by Plugin id so that each Plugin's own Settings (eodgooch/OpenTerminal#177) can join
 // `enabled` in the same object. As with PUT /api/settings, every change is checked before any
-// is saved, and one set by environment can't be written. A change applies to the next
+// is saved, and one set by environment can't be written. The changes are then saved as one
+// (#90): a write that fails undoes the rest, so a Plugin's switch and its Settings, which its
+// panel saves with one Save, apply together or not at all. A change applies to the next
 // request; the web app picks it up on its next page load.
 import express, { Router, type Express, type Request } from "express";
 import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
@@ -83,6 +85,7 @@ import { truncateSummary, writeAuditLog } from "../audit.js";
 import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey, type CurrentUser } from "../auth.js";
 import {
   getTradeGrant,
+  inSettingsTransaction,
   resolvePluginEnabled,
   setMarketDataSourceOrder,
   setPluginEnabled,
@@ -416,12 +419,16 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     if (!isAdmin(req) && !parsed.changes.every(usersOwn)) {
       return res.status(403).json({ error: ADMIN_ONLY_ERROR });
     }
-    for (const change of parsed.changes) {
-      if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
-      else if ("tradeGrant" in change) saveTradeGrant(userId, change.id, change.tradeGrant);
-      else if (change.perUser) setStoredUserPluginSetting(userId, change.id, change.key, change.value);
-      else setStoredPluginSetting(change.id, change.key, change.value);
-    }
+    // All or nothing (#90): a write that fails undoes the ones before it, so a Plugin's switch and
+    // its Settings, saved with one Save, never apply apart.
+    inSettingsTransaction(() => {
+      for (const change of parsed.changes) {
+        if ("enabled" in change) setPluginEnabled(change.id, change.enabled);
+        else if ("tradeGrant" in change) saveTradeGrant(userId, change.id, change.tradeGrant);
+        else if (change.perUser) setStoredUserPluginSetting(userId, change.id, change.key, change.value);
+        else setStoredPluginSetting(change.id, change.key, change.value);
+      }
+    });
     res.json(list(req));
   });
   router.post("/:id/check", async (req, res) => {

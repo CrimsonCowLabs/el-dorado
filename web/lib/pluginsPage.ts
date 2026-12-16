@@ -94,12 +94,6 @@ export function pluginSetupGuide(plugin: PluginView): PluginSetupGuide | null {
   return { steps, complete: tickable.length > 0 && tickable.every((s) => s.tick === "done") };
 }
 
-/** What a Plugin's switch sends, at once, or null when it has nothing to change. */
-export function pluginSwitchUpdate(plugin: PluginView, on: boolean): PluginsUpdate | null {
-  if (!plugin.editable || plugin.enabled === on) return null;
-  return { [plugin.id]: { enabled: on } };
-}
-
 export function tradeGrantQuestion(plugin: PluginView): string {
   return `Allow ${plugin.name} to place, replace and cancel orders?`;
 }

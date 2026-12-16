@@ -20,7 +20,7 @@ const plugin = (id: string, enabled: boolean, source: PluginView["source"] = "de
 
 const render = (
   p: PluginView,
-  state: { settingsDraft?: Record<string, PluginSettingEdit>; checking?: boolean; switching?: boolean } & Partial<{
+  state: { settingsDraft?: Record<string, PluginSettingEdit>; checking?: boolean; switchDraft?: boolean } & Partial<{
     dirty: boolean;
     saved: boolean;
     saveError: Error | null;
@@ -31,8 +31,8 @@ const render = (
       plugin={p}
       settingsDraft={state.settingsDraft ?? {}}
       onSettingChange={() => {}}
+      switchDraft={state.switchDraft}
       onSwitch={() => {}}
-      switching={state.switching}
       onCheck={() => {}}
       checking={state.checking}
       dirty={state.dirty ?? false}
@@ -72,8 +72,14 @@ describe("PluginPane", () => {
     expect(render(plugin("off", false, "stored"))).toContain("saved");
   });
 
-  it("disables the switch while it is being saved", () => {
-    expect(toggle(render(plugin("example", true), { switching: true }), "example")).toContain("disabled");
+  // #90: the switch is a drafted field, saved with the panel's one Save.
+  it("shows the switch's unsaved choice, and a Save, the panel's one amber button, for it", () => {
+    const html = render(plugin("example", true), { switchDraft: false, dirty: true });
+    expect(toggle(html, "example")).not.toContain("checked");
+    expect(html).toMatch(/<form aria-label="plugin-example settings"/);
+    expect(html).toMatch(/<button type="submit" class="so-btn so-btn-primary">Save<\/button>/);
+    expect(html.match(/so-btn-primary/g)).toHaveLength(1);
+    expect(toggle(render(plugin("off", false), { switchDraft: true, dirty: true }), "off")).toContain("checked");
   });
 
   it("shows one switched by environment as such, and won't let it be switched", () => {
@@ -142,8 +148,15 @@ describe("PluginPane", () => {
     expect(html).not.toContain("aria-describedby");
   });
 
-  it("offers no Save for a Plugin without Settings", () => {
-    expect(render(plugin("example", true))).not.toContain(">Save<");
+  it("offers a Save for a Plugin without Settings, for its switch, but none when the switch is set by environment", () => {
+    expect(render(plugin("example", true))).toContain(">Save<");
+    expect(render(plugin("example", true, "env"))).not.toContain(">Save<");
+  });
+
+  it("keeps one amber button with a Check, a Setting and a switch to save", () => {
+    const html = render({ ...plugin("example", true), settings: [TOPIC], connection: { state: "not-checked" } }, { dirty: true });
+    expect(html.match(/so-btn-primary/g)).toHaveLength(1);
+    expect(html).toMatch(/<button type="button" class="so-btn">Check<\/button>/);
   });
 
   it("shows a Setting set by environment as such, and won't let it be edited", () => {
@@ -171,25 +184,25 @@ describe("PluginPane", () => {
     expect(render({ ...plugin("example", true), settings: [TOPIC] }, { saved: true, dirty: true })).not.toContain("✓ Saved");
   });
 
-  it("shows a failed switch or Check in place", () => {
+  it("shows a failed Save, of the switch or a Setting, or a failed Check in place", () => {
     const html = renderToStaticMarkup(
       <PluginPane
         plugin={plugin("example", true)}
         settingsDraft={{}}
         onSettingChange={() => {}}
+        switchDraft={false}
         onSwitch={() => {}}
-        switchError={new Error("refused")}
         onCheck={() => {}}
         checkError={new Error("timed out")}
-        dirty={false}
+        dirty
         saving={false}
         saved={false}
-        saveError={null}
+        saveError={new Error("refused")}
         onSave={() => {}}
         onDiscard={() => {}}
       />
     );
-    expect(html).toMatch(/<p class="so-error" role="alert">Couldn(&#x27;|')t change it: refused<\/p>/);
+    expect(html).toMatch(/<p class="so-error" role="alert">refused<\/p>/);
     expect(html).toMatch(/<p class="so-error" role="alert">Couldn(&#x27;|')t check: timed out<\/p>/);
   });
 });
