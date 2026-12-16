@@ -204,7 +204,7 @@ export default function PluginPane({
   if (!hasSave) return body;
   return (
     <form
-      aria-label={`${plugin.name} settings`}
+      aria-label={`${pluginBoardName(plugin.name)} settings`}
       className="settings-panel-form"
       onSubmit={(e) => {
         e.preventDefault();

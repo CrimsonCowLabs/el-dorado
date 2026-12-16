@@ -123,6 +123,7 @@ export function MarketDataOrderPanel() {
         await apiPut<MarketDataSourcesResponse>(MARKET_DATA_SOURCES_PATH, update)
       ),
     onSuccess: activity.saved,
+    onError: activity.saveFailed,
   });
   const update = marketData.data ? buildMarketDataOrderUpdate(marketData.data.kinds, draft) : {};
   const dirty = Object.keys(update).length > 0;

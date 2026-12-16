@@ -5,22 +5,27 @@ import type { ConnectionTestResult } from "../../lib/connectionTest";
 import type { SettingsItemId } from "../../lib/settingsBoard";
 
 /**
- * Where a Settings panel says what it is doing, so its board row shows it (#87): its lamp out
- * while it saves, breathing while a check runs, and relit, its value flipped, once a save is
- * done. SettingsShell provides it, bound to the item the panel was opened for, so a save that
- * finishes after the panel has gone still lands on its own row.
+ * What a Settings panel says it is doing, so its board row shows it (#87): its lamp dimmed to
+ * breathing glass while it saves or a check runs, and relit, its value flipped, once a save is
+ * done. A save is the panel's until it ends, even when the panel goes first: its row keeps
+ * saving, its value held, and flips once when the save is done.
  */
 export type PanelActivity = {
-  /** The panel is saving (true) or no longer is (false), and whether a check of it runs. */
-  busy: (state: { saving: boolean; checking: boolean }) => void;
-  /** A save succeeded: the row stops saving and flips, even when its value stayed the same. */
+  /** Whether the panel is saving, and whether a check of it runs; either left out stays as it was. */
+  busy: (state: { saving?: boolean; checking?: boolean }) => void;
+  /** A save succeeded: the row stops saving and flips, even when its value stayed the same. Call
+   * it from useMutation's own onSuccess, which runs even after the panel has gone. */
   saved: () => void;
+  /** A save failed: the row stops saving, and nothing flips. From useMutation's own onError. */
+  saveFailed: () => void;
   /** The LLM Provider's last Test connection result, which its lamp shows; null, none. */
   llmChecked: (result: ConnectionTestResult | null) => void;
 };
 
-const IDLE: PanelActivity = { busy: () => {}, saved: () => {}, llmChecked: () => {} };
+const IDLE: PanelActivity = { busy: () => {}, saved: () => {}, saveFailed: () => {}, llmChecked: () => {} };
 
+/** Where a panel says what it is doing; SettingsShell provides it, bound to the item the panel
+ * was opened for (usePanelActivityState's activityFor). */
 export const PanelActivityContext = createContext<PanelActivity>(IDLE);
 
 type RowActivity = { saving: boolean; checking: boolean; saves: number };
@@ -56,8 +61,10 @@ export function usePanelActivityState(): PanelActivityState {
           : { ...all, [id]: changed };
       });
     const activity: PanelActivity = {
-      busy: ({ saving, checking }) => change((row) => ({ ...row, saving, checking })),
+      busy: ({ saving = undefined, checking = undefined }) =>
+        change((row) => ({ ...row, saving: saving ?? row.saving, checking: checking ?? row.checking })),
       saved: () => change((row) => ({ ...row, saving: false, saves: row.saves + 1 })),
+      saveFailed: () => change((row) => ({ ...row, saving: false })),
       llmChecked: setLlmCheck,
     };
     made.set(id, activity);
@@ -73,16 +80,22 @@ export function usePanelActivityState(): PanelActivityState {
   };
 }
 
-/** The panel's activity, to call `saved` from a save's success. */
+/** The panel's activity, to call `saved` and `saveFailed` from a save's end. */
 export const usePanelActivity = (): PanelActivity => useContext(PanelActivityContext);
 
-/** A Settings panel says whether it is saving, or checking, while it shows; gone, it is neither. */
+/**
+ * A Settings panel says whether it is saving, or checking, while it shows. Gone, it checks
+ * nothing; a save under way is still its row's until `saved` or `saveFailed` says it ended.
+ */
 export function usePanelBusy(saving: boolean, checking = false) {
   const { busy } = usePanelActivity();
   useEffect(() => {
-    busy({ saving, checking });
-  }, [busy, saving, checking]);
-  useEffect(() => () => busy({ saving: false, checking: false }), [busy]);
+    if (saving) busy({ saving });
+  }, [busy, saving]);
+  useEffect(() => {
+    busy({ checking });
+  }, [busy, checking]);
+  useEffect(() => () => busy({ checking: false }), [busy]);
 }
 
 /**

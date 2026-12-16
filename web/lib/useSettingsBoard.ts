@@ -22,6 +22,9 @@ export type SettingsBoardData = {
   groups: SettingsBoardGroup[];
   /** Whether GET /api/settings, which most rows' values come from, is still loading. */
   loading: boolean;
+  /** Whether any of the board's queries is still loading its first answer: until none is, a
+   * row's value may change as each answers, which is no reason to flip it (#87). */
+  settling: boolean;
   /** Whether the Plugins list has answered (or failed), which /settings/plugins waits for. */
   pluginsSettled: boolean;
   /** What couldn't be loaded, each as one line to show in place. */
@@ -96,6 +99,7 @@ export function useSettingsBoard(
     admin,
     groups,
     loading: settings.isLoading,
+    settling: [settings, plugins, ai, providerSignIn, passkeys, apiTokens, users, marketData].some((q) => q.isLoading),
     pluginsSettled: !plugins.isLoading,
     errors,
   };

@@ -54,6 +54,8 @@ type Props = {
   /** A click on a row's link, which may prevent it (unsaved edits). */
   onRowClick?: (e: MouseEvent<HTMLAnchorElement>, row: SettingsBoardRow) => void;
   loading?: boolean;
+  /** The board's queries are still answering for the first time: rows take their values without flipping. */
+  settling?: boolean;
   errors?: string[];
 };
 
@@ -70,8 +72,8 @@ type Props = {
  *
  * The signature move (#87): after a save, or when a check's result changes, a row's value flips
  * character by character to its new value and its lamp relights (settingsRowFace, FlapText).
- * While the row saves its lamp is out and its value holds. With reduced motion the value swaps
- * in one step and the lamp simply changes.
+ * While the row saves its lamp dims to breathing glass and its value holds. With reduced motion
+ * the value swaps in one step and the lamp simply changes.
  */
 export default function SettingsBoard({
   groups,
@@ -81,6 +83,7 @@ export default function SettingsBoard({
   onOpen,
   onRowClick,
   loading = false,
+  settling = false,
   errors = [],
 }: Props) {
   const [query, setQuery] = useState("");
@@ -253,6 +256,7 @@ export default function SettingsBoard({
                       key={row.id}
                       row={row}
                       saves={saves[row.id] ?? 0}
+                      settling={settling}
                       current={row.id === currentId}
                       unsaved={row.id === unsavedId}
                       active={row.id === active?.id}
@@ -274,6 +278,7 @@ export default function SettingsBoard({
 function BoardRow({
   row,
   saves,
+  settling,
   current,
   unsaved,
   active,
@@ -282,15 +287,16 @@ function BoardRow({
 }: {
   row: SettingsBoardRow;
   saves: number;
+  settling: boolean;
   current: boolean;
   unsaved: boolean;
   active: boolean;
   onClick: (e: MouseEvent<HTMLAnchorElement>) => void;
   onKeyDown: (e: KeyboardEvent<HTMLAnchorElement>) => void;
 }) {
-  const [drawn, setFace] = useState<SettingsRowFace>(() => settingsRowFace(undefined, row, saves));
+  const [drawn, setFace] = useState<SettingsRowFace>(() => settingsRowFace(undefined, row, saves, settling));
   // Derived during render, as FlapText's face is, so a flip starts with the frame that shows it.
-  const face = settingsRowFace(drawn, row, saves);
+  const face = settingsRowFace(drawn, row, saves, settling);
   if (face !== drawn) setFace(face);
   return (
     <tr

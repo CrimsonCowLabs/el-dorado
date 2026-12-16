@@ -217,7 +217,7 @@ describe("SettingsBoard", () => {
       expect(lamp().hasAttribute("data-relight")).toBe(false);
     });
 
-    it("holds the value with its lamp out while saving, then flips to the saved value and relights", () => {
+    it("holds the value with its lamp dimmed while saving, then flips to the saved value and relights", () => {
       prefersReducedMotion(false);
       const { rerender } = render(draw(trading("off")));
       rerender(draw(trading("on", true)));

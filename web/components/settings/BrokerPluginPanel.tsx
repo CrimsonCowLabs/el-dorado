@@ -205,8 +205,8 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
   });
   const put = (update: PluginsUpdate) =>
     apiPut<PluginsResponse>(PLUGINS_PATH, update).then((list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list));
-  const save = useMutation({ mutationFn: put, onSuccess: activity.saved });
-  const grant = useMutation({ mutationFn: put, onSuccess: activity.saved });
+  const save = useMutation({ mutationFn: put, onSuccess: activity.saved, onError: activity.saveFailed });
+  const grant = useMutation({ mutationFn: put, onSuccess: activity.saved, onError: activity.saveFailed });
   const check = useMutation({
     mutationFn: () => apiPost<PluginsResponse>(pluginCheckPath(pluginId), {}),
     onSuccess: (list) => queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, list),

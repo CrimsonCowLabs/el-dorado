@@ -52,6 +52,7 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
     mutationFn: async (update: SettingsUpdate) => {
       queryClient.setQueryData(SETTINGS_QUERY_KEY, await apiPut<SettingsResponse>("/api/settings", update));
     },
+    onError: activity.saveFailed,
     onSuccess: () => {
       activity.saved();
       // The TopBar's AI indicator, and whose LLM Provider answers (#69), are under ["status"].

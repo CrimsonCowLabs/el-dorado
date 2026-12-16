@@ -140,6 +140,7 @@ export default function SettingsShell() {
                 onOpen={onOpen}
                 onRowClick={onRowClick}
                 loading={board.loading}
+                settling={board.settling}
                 errors={board.errors}
               />
               <div className="settings-board-panel">

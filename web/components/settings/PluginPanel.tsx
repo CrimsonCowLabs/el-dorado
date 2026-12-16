@@ -49,6 +49,7 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   const refreshStatus = () => void queryClient.invalidateQueries({ queryKey: ["status"] });
   const switchPlugin = useMutation({
     mutationFn: put,
+    onError: activity.saveFailed,
     onSuccess: () => {
       activity.saved();
       refreshStatus();
@@ -57,6 +58,7 @@ export default function PluginPanel({ pluginId }: { pluginId: string }) {
   });
   const save = useMutation({
     mutationFn: put,
+    onError: activity.saveFailed,
     onSuccess: () => {
       activity.saved();
       refreshStatus();

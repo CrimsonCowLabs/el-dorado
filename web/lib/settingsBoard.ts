@@ -128,8 +128,8 @@ export function settingsItemOf(
 /**
  * A row's lamp (DESIGN.md's Two Lamps rule): `lit` amber, set and working (a check not run yet
  * counts as working); `unlit`, not set or off; `failing` red, a failed check or a refused key;
- * `checking`, a check is running; `saving`, its panel is saving it, the lamp out until it
- * relights (#87); `locked`, set by environment, so it can't be changed here. A save under way
+ * `checking`, a check is running; `saving`, its panel is saving it, the lamp dimmed to glass
+ * until it relights (#87); `locked`, set by environment, so it can't be changed here. A save under way
  * wins, then a running check, then a failure, then the environment.
  */
 export type SettingsLamp = "lit" | "unlit" | "failing" | "checking" | "saving" | "locked";

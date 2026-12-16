@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import SettingsShell from "./SettingsShell";
@@ -284,13 +284,16 @@ describe("SettingsShell", () => {
     });
   });
 
-  // #87: what the panel says it is doing shows on its row: the lamp out while it saves, then the
+  // #87: what the panel says it is doing shows on its row: the lamp dimmed while it saves, then the
   // value flipped and the lamp relit.
-  it("shows the open row saving while its panel saves, and flips it when the save is done", () => {
+  it("shows the open row saving while its panel saves, and flips it when the save is done", async () => {
     const noop = () => {};
     const media = (query: string) => ({ matches: false, media: query, addEventListener: noop, removeEventListener: noop });
     vi.stubGlobal("matchMedia", media as unknown as typeof window.matchMedia);
+    // The board's queries answer (here, fail) so it has settled: nothing flips while it loads.
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("down"))));
     renderAt("/settings/plugins/tastytrade", { saving: true, plugins: [plugin("tastytrade")] });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     const row = link("tastytrade").closest("tr")!;
     const lamp = () => row.querySelector(".so-lamp")!;
     expect(lamp().getAttribute("data-lamp")).toBe("saving");

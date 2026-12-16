@@ -95,7 +95,7 @@ describe("PluginPane", () => {
     expect(html).toContain("saved · ••••9876");
     expect(input(html, "setting-plugin.example.loud")).toContain("checked");
     expect(html).toContain("Shout it");
-    expect(html).toMatch(/<form aria-label="@acme\/plugin-example settings"/);
+    expect(html).toMatch(/<form aria-label="plugin-example settings"/);
     expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Save<\/button>/);
     expect(html).toContain('class="so-field"');
     expect(html.match(/so-btn-primary/g)).toHaveLength(1);

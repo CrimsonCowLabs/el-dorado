@@ -6,6 +6,7 @@
 
 import type { SettingsLamp } from "./settingsBoard";
 
+/** What one board row shows now: its value and lamp, and what is needed to tell when it flips. */
 export type SettingsRowFace = {
   /** The value shown. */
   value: string;
@@ -24,8 +25,9 @@ const busy = (lamp: SettingsLamp) => lamp === "saving" || lamp === "checking";
 
 /**
  * The row's face once the row is `row` and has been saved `saves` times, from the face it showed
- * (none on its first render). Nothing flips while the row loads (its value still "") or the first
- * time it shows a value. Afterwards a new turn comes when a save succeeds (`saves` went up), even
+ * (none on its first render). Nothing flips while the row loads (its value still ""), the first
+ * time it shows a value, or while the board is `loading`, its queries answering one after
+ * another (a row's value may change as each does). Afterwards a new turn comes when a save succeeds (`saves` went up), even
  * one that leaves the value as it was, when the value changes, or when the lamp settles somewhere
  * else than it last did, as after a check that failed or passed again. Returns `face` itself
  * when nothing it shows changed.
@@ -33,10 +35,11 @@ const busy = (lamp: SettingsLamp) => lamp === "saving" || lamp === "checking";
 export function settingsRowFace(
   face: SettingsRowFace | undefined,
   row: { value: string; lamp: SettingsLamp },
-  saves: number
+  saves: number,
+  loading = false
 ): SettingsRowFace {
   let next: SettingsRowFace;
-  if (!face || face.value === "") {
+  if (!face || face.value === "" || loading) {
     next = { value: row.value, lamp: row.lamp, settled: busy(row.lamp) ? null : row.lamp, saves, turn: face?.turn ?? 0 };
   } else if (busy(row.lamp)) {
     next = { ...face, lamp: row.lamp };

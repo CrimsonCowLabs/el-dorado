@@ -52,6 +52,15 @@ describe("settingsRowFace", () => {
     expect(turns(run(["connected", "lit"], ["connected", "checking"], ["connected", "lit"]))).toEqual([0, 0, 0]);
   });
 
+  // The board's queries answer one after another as the page loads: the LLM Provider's row may
+  // read "Anthropic · no key" until Shared AI's answer says it is the server's. None of that flips.
+  it("doesn't flip while the board is still loading, but takes what it shows", () => {
+    let face = settingsRowFace(undefined, { value: "Anthropic · no key", lamp: "unlit" }, 0, true);
+    face = settingsRowFace(face, { value: "Server's, through Shared AI", lamp: "lit" }, 0, true);
+    expect(face).toMatchObject({ value: "Server's, through Shared AI", lamp: "lit", turn: 0 });
+    expect(settingsRowFace(face, { value: "Server's, through Shared AI", lamp: "lit" }, 0, false).turn).toBe(0);
+  });
+
   it("keeps the same face when nothing it shows changed", () => {
     const face = settingsRowFace(undefined, { value: "on", lamp: "lit" }, 0);
     expect(settingsRowFace(face, { value: "on", lamp: "lit" }, 0)).toBe(face);
