@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { panelStatus, savesDraft, settingsItemSettings, settingsItemUpdate } from "./settingsItemPanel";
+import { draftAfterSave, panelStatus, savesDraft, settingsItemSettings, settingsItemUpdate } from "./settingsItemPanel";
 import type { SettingView } from "./settingsForm";
 
 // Each Settings item's panel saves on its own (#85): which Settings an item's panel shows, what
@@ -86,6 +86,15 @@ describe("settingsItemUpdate", () => {
   it("never sends a Setting set by environment", () => {
     const env = settings.map((s) => (s.name === "BARGO_API_KEY" ? { ...s, source: "env" as const, editable: false } : s));
     expect(settingsItemUpdate("bargo", env, { BARGO_API_KEY: "new" })).toEqual({});
+  });
+});
+
+describe("draftAfterSave", () => {
+  it("drops the edits a save sent, and keeps one made while it was saving", () => {
+    const sent = { OLLAMA_MODEL: "llama3", OLLAMA_VISION_MODEL: "llava" };
+    const now = { OLLAMA_MODEL: "llama3", OLLAMA_VISION_MODEL: "llava:13b", GROQ_VISION_MODEL: "qwen" };
+    expect(draftAfterSave(now, sent)).toEqual({ OLLAMA_VISION_MODEL: "llava:13b", GROQ_VISION_MODEL: "qwen" });
+    expect(draftAfterSave(sent, sent)).toEqual({});
   });
 });
 

@@ -24,16 +24,18 @@ type Props = {
 
 export type FieldLook = "terminal" | "board";
 
-/** The classes each look draws a field with. */
-const LOOKS = {
+/** The classes each look draws a field with; a Plugin's checkbox Setting (PluginPane) uses them too. */
+export const FIELD_LOOKS = {
   terminal: {
     field: "flex flex-col gap-1",
     head: "flex justify-between",
     label: "amber",
     control: "w-full px-2 py-1",
     secret: "flex-1 px-2 py-1",
+    secretRow: "flex gap-2 items-center",
     button: "term-btn",
     muted: "dim",
+    check: "amber",
   },
   board: {
     field: "settings-field",
@@ -41,8 +43,10 @@ const LOOKS = {
     label: "so-field",
     control: "settings-field-control",
     secret: "settings-field-control",
+    secretRow: "settings-field-secret",
     button: "so-btn",
     muted: "settings-field-note",
+    check: "so-field settings-field-check",
   },
 } as const;
 
@@ -63,7 +67,7 @@ export default function SettingField({
   labelTag,
   look = "terminal",
 }: Props) {
-  const cls = LOOKS[look];
+  const cls = FIELD_LOOKS[look];
   const meta = givenMeta ?? SETTING_FIELDS[setting.name] ?? { label: setting.name };
   const id = `setting-${setting.name}`;
   const locked = !setting.editable;
@@ -87,7 +91,7 @@ export default function SettingField({
   } else if (setting.secret) {
     const clearing = draft === null;
     controlEl = (
-      <div className={look === "board" ? "settings-field-secret" : "flex gap-2 items-center"}>
+      <div className={cls.secretRow}>
         <input
           id={id}
           aria-describedby={describedBy}

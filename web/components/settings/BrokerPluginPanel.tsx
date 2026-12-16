@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import PanelBody from "./PanelBody";
 import PanelFoot from "./PanelFoot";
 import { useUnsavedEdits } from "./unsavedEdits";
 import { PluginSettingField } from "../plugins/PluginPane";
@@ -23,7 +24,7 @@ import {
   type PluginsUpdate,
   type PluginView,
 } from "../../lib/pluginSettings";
-import { panelStatus } from "../../lib/settingsItemPanel";
+import { draftAfterSave, panelStatus } from "../../lib/settingsItemPanel";
 
 /** The status line's hint under a Broker's Save. */
 export const BROKER_HINT = "Your own, seen by no other User. Changes apply to the next request.";
@@ -81,7 +82,7 @@ export function BrokerPluginPanelView({
   const guide = pluginSetupGuide(plugin);
   const settings = personalPluginSettings(plugin);
   const body = (
-    <div className="so-panel-body settings-panel-body" data-broker-plugin={plugin.id}>
+    <PanelBody data-broker-plugin={plugin.id}>
       {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
       {plugin.connection && (
         <div className="settings-broker-connection">
@@ -154,7 +155,7 @@ export function BrokerPluginPanelView({
           )}
         </div>
       )}
-    </div>
+    </PanelBody>
   );
   if (settings.length === 0) return body;
   return (
@@ -217,19 +218,19 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
 
   if (plugins.error) {
     return (
-      <div className="so-panel-body settings-panel-body">
+      <PanelBody>
         <p className="so-error" role="alert">
           Couldn&apos;t load your Brokers: {(plugins.error as Error).message}
         </p>
-      </div>
+      </PanelBody>
     );
   }
-  if (!plugins.data) return <div className="so-panel-body settings-panel-body"><p className="so-note">Loading…</p></div>;
+  if (!plugins.data) return <PanelBody><p className="so-note">Loading…</p></PanelBody>;
   if (!plugin) {
     return (
-      <div className="so-panel-body settings-panel-body">
+      <PanelBody>
         <p className="so-note">This Broker isn&apos;t switched on. An Admin switches Brokers on in Plugins.</p>
-      </div>
+      </PanelBody>
     );
   }
   return (
@@ -238,7 +239,8 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
       linked={portfolios.filter((p) => p.link?.brokerId === plugin.id)}
       settingsDraft={draft}
       onSettingChange={(key, value) => {
-        save.reset();
+        // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.
+        if (!save.isPending) save.reset();
         setDraft((d) => ({ ...d, [key]: value }));
       }}
       onTradeGrant={(granted) => {
@@ -254,7 +256,10 @@ export default function BrokerPluginPanel({ pluginId }: { pluginId: string }) {
       saving={save.isPending}
       saved={save.isSuccess}
       saveError={save.error}
-      onSave={() => save.mutate(update, { onSuccess: () => setDraft({}) })}
+      onSave={() => {
+        const sent = draft;
+        save.mutate(update, { onSuccess: () => setDraft((d) => draftAfterSave(d, sent)) });
+      }}
       onDiscard={() => {
         setDraft({});
         save.reset();

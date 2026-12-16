@@ -95,6 +95,24 @@ describe("an item's panel", () => {
       expect(confirm).not.toHaveBeenCalled();
     });
 
+    it("keeps an edit made while it saves, unsaved, and never saves twice at once", async () => {
+      let answer: (value: { settings: SettingView[] }) => void = () => {};
+      vi.mocked(apiPut).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      renderAt("/settings/llm-provider");
+      const model = await field("Model");
+      fireEvent.change(model, { target: { value: "llama-3.3" } });
+      click(button("Save"));
+      await screen.findByRole("button", { name: "Saving…" });
+      fireEvent.change(model, { target: { value: "llama-4" } });
+      expect(button("Saving…").disabled).toBe(true);
+      answer({ settings: settings.map((s) => (s.name === "LLM_MODEL" ? { ...s, source: "stored" as const, value: "llama-3.3" } : s)) });
+      await screen.findByRole("button", { name: "Save" });
+      expect(apiPut).toHaveBeenCalledTimes(1);
+      expect(model.value).toBe("llama-4");
+      expect(button("Save").disabled).toBe(false);
+      expect(screen.queryByText("✓ Saved")).toBeNull();
+    });
+
     it("never sends another item's unsaved edits", async () => {
       vi.mocked(apiPut).mockResolvedValue({ settings });
       // An edit left in the LLM Provider's panel, dropped on the way to the Trading Switch's.

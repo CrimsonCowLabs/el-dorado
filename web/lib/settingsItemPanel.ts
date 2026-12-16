@@ -49,6 +49,15 @@ export function settingsItemUpdate(id: SettingsItemId, settings: SettingView[], 
   return Object.fromEntries(Object.entries(update).filter(([name]) => own.has(name)));
 }
 
+/**
+ * A panel's draft once a save of `sent` (the draft as it was when Save was pressed) succeeds:
+ * the edits it saved are gone, so the panel shows what's stored, but an edit made while it
+ * was saving stays, unsaved.
+ */
+export function draftAfterSave<T>(draft: Record<string, T>, sent: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(draft).filter(([name, value]) => !(name in sent) || sent[name] !== value));
+}
+
 export type PanelStatus = { kind: "error" | "saved" | "warning" | "ok" | "hint"; text: string };
 
 export const PANEL_HINT = "Changes apply to the next request.";

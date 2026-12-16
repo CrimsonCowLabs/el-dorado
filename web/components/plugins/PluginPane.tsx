@@ -5,7 +5,7 @@ import SaveForm from "./SaveForm";
 import SetupGuide from "./SetupGuide";
 import { StatusDot } from "./PluginsList";
 import FieldHelp from "../settings/FieldHelp";
-import SettingField, { type FieldLook } from "../settings/SettingField";
+import SettingField, { FIELD_LOOKS, type FieldLook } from "../settings/SettingField";
 import { hasFieldHelp, helpPopoverId } from "../../lib/helpPopover";
 import { pluginSettingRequiredTag, pluginSetupGuide, type PluginSettingRequiredTag } from "../../lib/pluginsPage";
 import {
@@ -231,10 +231,11 @@ export function PluginSettingField({ pluginId, setting, requiredTag, edit, onCha
   }
   const id = `setting-${view.name}`;
   const help = hasFieldHelp(meta.hint, meta.helpUrl);
+  const cls = FIELD_LOOKS[look];
   return (
-    <div className={look === "board" ? "settings-field-head relative" : "relative flex justify-between"}>
+    <div className={`${cls.head} relative`}>
       <span className="flex items-center gap-1">
-        <label htmlFor={id} className={`${look === "board" ? "so-field settings-field-check" : "amber"} flex items-center gap-1`}>
+        <label htmlFor={id} className={`${cls.check} flex items-center gap-1`}>
           <input
             id={id}
             type="checkbox"
@@ -248,7 +249,7 @@ export function PluginSettingField({ pluginId, setting, requiredTag, edit, onCha
         {tag}
         {help && <FieldHelp controlId={id} label={meta.label} description={meta.hint ?? ""} helpUrl={meta.helpUrl} />}
       </span>
-      <span className={look === "board" ? "settings-field-note" : "dim"}>{describePluginSource(setting)}</span>
+      <span className={cls.muted}>{describePluginSource(setting)}</span>
     </div>
   );
 }

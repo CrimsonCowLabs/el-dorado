@@ -48,8 +48,9 @@ function StatusLine({ status }: { status: PanelStatus }): ReactNode {
         </p>
       );
     case "saved":
+    case "ok":
       return (
-        <p className="settings-status" data-status="saved" role="status">
+        <p className="settings-status" data-status={status.kind} role="status">
           ✓ {status.text}
         </p>
       );
@@ -57,12 +58,6 @@ function StatusLine({ status }: { status: PanelStatus }): ReactNode {
       return (
         <p className="settings-status" data-status="warning" role="alert">
           ⚠ {status.text}
-        </p>
-      );
-    case "ok":
-      return (
-        <p className="settings-status" data-status="ok" role="status">
-          ✓ {status.text}
         </p>
       );
     default:

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import ChatGptSignIn from "./ChatGptSignIn";
+import PanelBody from "./PanelBody";
 import PanelFoot from "./PanelFoot";
 import SettingField from "./SettingField";
 import { useUnsavedEdits } from "./unsavedEdits";
@@ -18,7 +19,7 @@ import {
   type SettingsResponse,
   type SettingsUpdate,
 } from "../../lib/settingsForm";
-import { PANEL_HINT, panelStatus, settingsItemSettings, settingsItemUpdate } from "../../lib/settingsItemPanel";
+import { draftAfterSave, PANEL_HINT, panelStatus, settingsItemSettings, settingsItemUpdate } from "../../lib/settingsItemPanel";
 import { useConnectionTest } from "../../lib/useConnectionTest";
 
 /**
@@ -61,8 +62,8 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
   useUnsavedEdits(dirty);
 
   const onChange = (name: string, value: string | null | undefined) => {
-    // The next edit ends the save's confirmation (and a failed save's error).
-    save.reset();
+    // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.
+    if (!save.isPending) save.reset();
     setDraft((d) => editDraft(settings, d, name, value));
   };
   const discard = () => {
@@ -71,14 +72,14 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
     connectionTest.reset();
   };
 
-  if (isLoading) return <div className="so-panel-body settings-panel-body"><p className="so-note">Loading settings…</p></div>;
+  if (isLoading) return <PanelBody><p className="so-note">Loading settings…</p></PanelBody>;
   if (error || !data) {
     return (
-      <div className="so-panel-body settings-panel-body">
+      <PanelBody>
         <p className="so-error" role="alert">
           Couldn&apos;t load settings: {error ? (error as Error).message : "no answer"}
         </p>
-      </div>
+      </PanelBody>
     );
   }
 
@@ -97,16 +98,17 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
         e.preventDefault();
         if (!dirty || save.isPending) return;
         // Everything is saved, so the panel shows what's stored again; a secret just saved shows as set.
-        save.mutate(update, { onSuccess: () => setDraft({}) });
+        const sent = draft;
+        save.mutate(update, { onSuccess: () => setDraft((d) => draftAfterSave(d, sent)) });
       }}
     >
-      <div className="so-panel-body settings-panel-body">
+      <PanelBody>
         {note && <p className="so-intro">{note}</p>}
         {fields.length === 0 && <p className="so-note">The server reports nothing to set here.</p>}
         {first !== undefined && renderField(first)}
         {providerSignsIn && <ChatGptSignIn />}
         {rest.map(renderField)}
-      </div>
+      </PanelBody>
       {fields.length > 0 && (
         <PanelFoot
           status={panelStatus({

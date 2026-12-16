@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import "../board/board.css";
 import "./settingsBoard.css";
+import PanelBody from "./PanelBody";
 import SettingsBoard from "./SettingsBoard";
 import SettingsPanel from "./SettingsPanel";
 import { UnsavedEditsContext } from "./unsavedEdits";
@@ -110,9 +111,9 @@ export default function SettingsShell() {
     if (!serverItem || board.admin === true) body = <SettingsPanel key={id} id={id} />;
     else if (board.admin === false) {
       body = (
-        <div className="so-panel-body settings-panel-body">
+        <PanelBody>
           <p className="so-note">Only an Admin can see and change the server&apos;s settings.</p>
-        </div>
+        </PanelBody>
       );
     }
   }

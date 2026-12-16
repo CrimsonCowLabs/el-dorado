@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import ApiTokenSettings from "./ApiTokenSettings";
 import BrokerPluginPanel from "./BrokerPluginPanel";
 import DraftPanel from "./DraftPanel";
+import Body from "./PanelBody";
 import PasskeySettings from "./PasskeySettings";
 import { PasswordSettings, SessionSettings } from "./SignInSettings";
 import UsersSettings from "./UsersSettings";
@@ -46,11 +47,6 @@ const INSTANT: Record<(typeof INSTANT_ITEMS)[number], () => ReactNode> = {
   sessions: () => <SessionSettings />,
   "api-tokens": () => <ApiTokenSettings />,
 };
-
-/** A panel's body when the component inside draws no body of its own. */
-function Body({ children }: { children: ReactNode }) {
-  return <div className="so-panel-body settings-panel-body">{children}</div>;
-}
 
 /**
  * An item's panel inside SettingsShell's steel frame, under its title: its body, and for an item
