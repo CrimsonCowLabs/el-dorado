@@ -1,4 +1,4 @@
-import PageFrame from "../../components/PageFrame";
+import AccountsShell from "../../components/accounts/AccountsShell";
 import AccountsAiPanel from "../../components/accounts/AccountsAiPanel";
 import AccountsList from "../../components/accounts/AccountsList";
 import "../../components/board/board.css";
@@ -13,11 +13,11 @@ import "../../components/accounts/accountsBoard.css";
  *
  * In the board world since #96 (#95): its root carries `.board-world`, and the chart leads the
  * page. Its own layout is accountsBoard.css, every rule under `.accounts-board`. The TopBar keeps
- * the terminal look.
+ * the terminal look. AccountsShell asks before leaving a panel's unsaved edits (#98).
  */
 export default function AccountsPage() {
   return (
-    <PageFrame>
+    <AccountsShell>
       <main className="board-world accounts-board">
         <h1 className="sr-only">Accounts</h1>
         <div className="accounts-board-main">
@@ -27,6 +27,6 @@ export default function AccountsPage() {
           <AccountsAiPanel />
         </aside>
       </main>
-    </PageFrame>
+    </AccountsShell>
   );
 }

@@ -6,13 +6,13 @@ import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { Portfolio } from "../../lib/linkedPortfolio";
 import type { ChartSelection, ValuationHistory } from "../../lib/valuationHistory";
+import { usePanelSwitch } from "./panelSwitch";
 import PortfolioTable from "./PortfolioTable";
 
 // The Accounts page's Portfolio table (#97): one row per Portfolio under Taxable, Retirement and
 // Other, each with its lamp, Account Type, sparkline, value, change over the range, cash and how
-// old that cash is; a row charts its Portfolio. Until the Edit panel (#98), each row's Edit opens
-// its cash, Account Type, Rebuild history and proposal controls under it. Rendered in happy-dom
-// against a stubbed API, as on the page.
+// old that cash is; a row charts its Portfolio, and its Edit button opens its Edit panel under it
+// (#98). Rendered in happy-dom against a stubbed API, with the page's panel switch, as on the page.
 
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
@@ -40,6 +40,13 @@ const value = (id: number, positionsValue: number, cash: number, cashAsOf: strin
   value: positionsValue + cash,
 });
 const point = (date: string, value: number) => ({ date, value, backfilled: false });
+const opening = (symbol: string, quantity: number, price: number) =>
+  JSON.stringify({ symbol, side: "BUY", quantity, price, executed_at: "2026-03-31T12:00:00.000Z", instrument_type: "EQUITY", option_type: null, strike: null, expiration: null });
+
+/** The table with the page's panel switch (AccountsList's), which it is always given. */
+function Table(props: Omit<Parameters<typeof PortfolioTable>[0], "panels">) {
+  return <PortfolioTable {...props} panels={usePanelSwitch()} />;
+}
 
 let portfolios: Portfolio[];
 let values: PortfolioValue[] | null;
@@ -57,7 +64,7 @@ function renderTable({
   const { groups } = accountBalances(portfolios, values ?? []);
   const table = (s: ChartSelection) => (
     <QueryClientProvider client={client}>
-      <PortfolioTable
+      <Table
         groups={groups}
         valuesLoaded={values !== null}
         valuesFailed={valuesFailed}
@@ -243,80 +250,197 @@ describe("PortfolioTable", () => {
     });
   });
 
-  describe("interim editing, until the Edit panel (#98)", () => {
-    it("opens a row's controls under it from its Edit button, and closes them again", () => {
+  describe("the Edit panel (#98)", () => {
+    const panel = () => screen.getByTestId("edit-panel");
+    const button = (name: string) => within(panel()).getByRole("button", { name }) as HTMLButtonElement;
+
+    it("opens a steel panel under its row, which takes focus; Esc or Close gives it back to the row", () => {
       renderTable();
       const edit = screen.getByRole("button", { name: "Edit Main" });
       expect(edit.getAttribute("aria-expanded")).toBe("false");
-      expect(screen.queryByLabelText("Main's Cash Balance")).toBeNull();
       fireEvent.click(edit);
       expect(edit.getAttribute("aria-expanded")).toBe("true");
-      expect(screen.getByLabelText("Main's Cash Balance")).toBeTruthy();
+      expect(panel().closest("tr")?.previousElementSibling).toBe(rowOf("Main"));
+      expect(screen.getByRole("region", { name: "Main" })).toBe(panel());
+      expect(document.activeElement).toBe(within(panel()).getByRole("heading", { name: "Main" }));
+
+      fireEvent.keyDown(screen.getByLabelText("Main's Cash Balance"), { key: "Escape" });
+      expect(screen.queryByTestId("edit-panel")).toBeNull();
+      expect(document.activeElement).toBe(edit);
+
       fireEvent.click(edit);
-      expect(screen.queryByLabelText("Main's Cash Balance")).toBeNull();
+      fireEvent.click(button("Close"));
+      expect(screen.queryByTestId("edit-panel")).toBeNull();
+      expect(document.activeElement).toBe(edit);
     });
 
-    it("changes a Portfolio's type, a Linked Portfolio's included, and lists it again", async () => {
-      const { onChanged } = renderTable();
-      openEdit("Paper IRA");
-      expect((screen.getByLabelText("Paper IRA's Account Type") as HTMLSelectElement).value).toBe("traditional_ira");
-      fireEvent.change(screen.getByLabelText("Paper IRA's Account Type"), { target: { value: "roth_ira" } });
-      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/2", { accountType: "roth_ira" }));
-      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    it("opens one panel at a time, and closes it from its Edit button again", () => {
+      renderTable();
+      openEdit("Main");
+      openEdit("Kids");
+      expect(screen.getAllByTestId("edit-panel")).toHaveLength(1);
+      expect(screen.getByLabelText("Kids's Cash Balance")).toBeTruthy();
+      openEdit("Kids");
+      expect(screen.queryByTestId("edit-panel")).toBeNull();
     });
 
-    it("sets a manual Portfolio's Cash Balance, a negative one included, and asks for the values again", async () => {
-      const { onChanged } = renderTable();
+    it("has exactly one amber button, Save, whatever else it holds", async () => {
+      pendingActions = {
+        3: [
+          { id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" },
+          { id: 8, operation: "ADD", payload: opening("AAPL", 10, 150), created_at: "2026-04-01T00:00:00Z" },
+        ],
+      };
+      renderTable();
       openEdit("My Roth");
-      const input = screen.getByLabelText("My Roth's Cash Balance");
-      fireEvent.change(input, { target: { value: "-1,250.50" } });
-      fireEvent.click(within(input.closest("form")!).getByRole("button", { name: "SET" }));
-      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/3", { cashBalance: -1250.5 }));
-      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+      await within(panel()).findByTestId("cash-proposal");
+      const amber = panel().querySelectorAll(".so-btn-primary, .amber button, button.amber");
+      expect([...amber].map((b) => b.textContent)).toEqual(["Save"]);
     });
 
-    it("doesn't let a Linked Portfolio's cash or history be set here", () => {
+    it("drafts the Account Type and Cash Balance, and its one Save sends them together", async () => {
+      vi.mocked(apiPatch).mockImplementation(async (_path, body) => ({ ...portfolios[0], ...(body as object) }));
+      const { onChanged } = renderTable();
+      openEdit("Main");
+      expect(button("Save").disabled).toBe(true);
+      expect(button("Discard").disabled).toBe(true);
+
+      fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "roth_ira" } });
+      // Picking an Account Type no longer saves it.
+      expect(apiPatch).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "-1,250.50" } });
+      expect(button("Save").disabled).toBe(false);
+      fireEvent.click(button("Save"));
+
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/1", { accountType: "roth_ira", cashBalance: -1250.5 }));
+      expect(apiPatch).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(onChanged).toHaveBeenCalled());
+      expect(await within(panel()).findByText("✓ Saved")).toBeTruthy();
+    });
+
+    it("sends only what differs, and nothing when the draft says what's stored again", async () => {
+      renderTable();
+      openEdit("Main");
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "600" } });
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "500.00" } });
+      expect(button("Save").disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "750" } });
+      fireEvent.click(button("Save"));
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/1", { cashBalance: 750 }));
+    });
+
+    it("can't save a Cash Balance that isn't a number, and says so", () => {
+      renderTable();
+      openEdit("Main");
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "lots" } });
+      expect(button("Save").disabled).toBe(true);
+      expect(within(panel()).getByRole("alert").textContent).toBe("The Cash Balance isn't a number.");
+    });
+
+    it("drops the draft on Discard", () => {
+      renderTable();
+      openEdit("Main");
+      fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+      fireEvent.click(button("Discard"));
+      expect((screen.getByLabelText("Main's Account Type") as HTMLSelectElement).value).toBe("taxable");
+      expect(button("Save").disabled).toBe(true);
+    });
+
+    it("shows a Linked Portfolio's cash read-only, as its Broker synced it, and saves only its Account Type", async () => {
       renderTable();
       openEdit("Paper IRA");
       expect(screen.queryByLabelText("Paper IRA's Cash Balance")).toBeNull();
       expect(screen.queryByRole("button", { name: "Rebuild Paper IRA's history" })).toBeNull();
+      expect(within(panel()).getByTestId("linked-cash").textContent).toMatch(/^\$1,000\.00 · synced /);
+      fireEvent.change(screen.getByLabelText("Paper IRA's Account Type"), { target: { value: "roth_ira" } });
+      fireEvent.click(button("Save"));
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/2", { accountType: "roth_ira" }));
     });
 
-    it("rebuilds a manual Portfolio's history and says what it did (#57)", async () => {
+    it("shows a failed save in place", async () => {
+      vi.mocked(apiPatch).mockRejectedValue(new Error("portfolio is linked"));
+      renderTable();
+      openEdit("Main");
+      fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+      fireEvent.click(button("Save"));
+      expect((await within(panel()).findByRole("alert")).textContent).toBe("portfolio is linked");
+    });
+
+    it("rebuilds a manual Portfolio's history at once and says what it did (#57)", async () => {
       vi.mocked(apiPost).mockImplementation(async () => ({ stored: ["2026-12-01", "2026-12-02"], skipped: [] }));
       const { onRebuilt } = renderTable();
       openEdit("Main");
       fireEvent.click(screen.getByRole("button", { name: "Rebuild Main's history" }));
       await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/valuations/1/rebuild", {}));
-      expect(await screen.findByText("Rebuilt 2 trading days.")).toBeTruthy();
+      expect((await within(panel()).findByRole("status")).textContent).toBe("✓ Rebuilt 2 trading days.");
       expect(onRebuilt).toHaveBeenCalled();
     });
 
-    it("confirms an AI-proposed Cash Balance, as changed, or rejects it", async () => {
-      pendingActions = {
-        3: [
-          { id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" },
-          { id: 8, operation: "ADD", payload: "{}", created_at: "x" },
-        ],
-        4: [{ id: 9, operation: "SET_CASH", payload: '{"cash":10}', created_at: "x" }],
-      };
-      renderTable();
-      openEdit("My Roth");
-      openEdit("Kids");
-      const proposed = await screen.findByLabelText("My Roth's proposed Cash Balance");
-      expect((proposed as HTMLInputElement).value).toBe("12000");
-      expect(screen.getAllByTestId("cash-proposal")).toHaveLength(2);
-      fireEvent.change(proposed, { target: { value: "11500" } });
-      fireEvent.click(within(proposed.closest("[data-testid=cash-proposal]") as HTMLElement).getByRole("button", { name: "CONFIRM" }));
-      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/7/confirm", { cash: 11500 }));
-      const kids = (await screen.findByLabelText("Kids's proposed Cash Balance")).closest("[data-testid=cash-proposal]") as HTMLElement;
-      fireEvent.click(within(kids).getByRole("button", { name: "REJECT" }));
-      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/4/pending-actions/9/reject", {}));
+    describe("unsaved edits", () => {
+      let confirm: ReturnType<typeof vi.fn>;
+      beforeEach(() => {
+        confirm = vi.fn(() => false);
+        vi.stubGlobal("confirm", confirm);
+      });
+      afterEach(() => vi.unstubAllGlobals());
+
+      it("marks the row, and asks before another row's panel opens; staying keeps the edits", () => {
+        renderTable();
+        openEdit("Main");
+        expect(within(rowOf("Main")).queryByText("Unsaved edits")).toBeNull();
+        fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+        expect(within(rowOf("Main")).getByText("Unsaved edits")).toBeTruthy();
+
+        openEdit("Kids");
+        expect(confirm).toHaveBeenCalledWith("You have unsaved changes. Leave without saving them?");
+        expect((screen.getByLabelText("Main's Account Type") as HTMLSelectElement).value).toBe("401k");
+        fireEvent.keyDown(screen.getByLabelText("Main's Account Type"), { key: "Escape" });
+        expect(screen.getByTestId("edit-panel")).toBeTruthy();
+      });
+
+      it("drops the edits when going on", () => {
+        confirm.mockReturnValue(true);
+        renderTable();
+        openEdit("Main");
+        fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+        openEdit("Kids");
+        expect(screen.getByLabelText("Kids's Cash Balance")).toBeTruthy();
+        expect(within(rowOf("Main")).queryByText("Unsaved edits")).toBeNull();
+        openEdit("Main");
+        expect((screen.getByLabelText("Main's Account Type") as HTMLSelectElement).value).toBe("taxable");
+      });
+
+      it("doesn't ask with nothing unsaved", () => {
+        renderTable();
+        openEdit("Main");
+        openEdit("Kids");
+        expect(confirm).not.toHaveBeenCalled();
+      });
     });
 
-    it("lists a statement's opening Transactions under the Portfolio's row, to confirm as changed or reject (#59)", async () => {
-      const opening = (symbol: string, quantity: number, price: number) =>
-        JSON.stringify({ symbol, side: "BUY", quantity, price, executed_at: "2026-03-31T12:00:00.000Z", instrument_type: "EQUITY", option_type: null, strike: null, expiration: null });
+    it("confirms an AI-proposed Cash Balance, as changed, or rejects it, at once, saying what it did", async () => {
+      pendingActions = {
+        3: [{ id: 7, operation: "SET_CASH", payload: '{"cash":12000}', created_at: "x" }],
+        4: [{ id: 9, operation: "SET_CASH", payload: '{"cash":10}', created_at: "x" }],
+      };
+      const { onChanged } = renderTable();
+      openEdit("My Roth");
+      const proposed = await screen.findByLabelText("My Roth's proposed Cash Balance");
+      expect((proposed as HTMLInputElement).value).toBe("12000");
+      fireEvent.change(proposed, { target: { value: "11500" } });
+      fireEvent.click(within(panel()).getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/7/confirm", { cash: 11500 }));
+      expect((await within(panel()).findByRole("status")).textContent).toBe("✓ Confirmed the Cash Balance: $11,500.00.");
+      expect(onChanged).toHaveBeenCalled();
+
+      openEdit("Kids");
+      await screen.findByLabelText("Kids's proposed Cash Balance");
+      fireEvent.click(within(panel()).getByRole("button", { name: "Reject" }));
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/4/pending-actions/9/reject", {}));
+      expect((await within(panel()).findByRole("status")).textContent).toBe("✓ Rejected the proposed Cash Balance.");
+    });
+
+    it("lists a statement's opening Transactions in the panel, to confirm as changed or reject (#59)", async () => {
       pendingActions = {
         3: [
           { id: 11, operation: "ADD", payload: opening("AAPL", 10, 150), created_at: "2026-04-01T00:00:00Z" },
@@ -326,9 +450,8 @@ describe("PortfolioTable", () => {
       };
       renderTable();
       openEdit("My Roth");
-      const proposals = await screen.findByTestId("transaction-proposals");
-      expect(proposals.closest("tr")?.previousElementSibling).toBe(rowOf("My Roth"));
-      expect(within(proposals).getByText("AI proposes 2 Transaction changes")).toBeTruthy();
+      const proposals = await within(panel()).findByTestId("transaction-proposals");
+      expect(within(panel()).getByText("AI proposes 3 changes")).toBeTruthy();
       expect(screen.getAllByTestId("cash-proposal")).toHaveLength(1);
 
       const [aapl] = within(proposals).getAllByRole("button", { name: "CONFIRM" });
@@ -344,8 +467,10 @@ describe("PortfolioTable", () => {
           instrument_type: "EQUITY",
         })
       );
+      expect((await within(panel()).findByRole("status")).textContent).toBe("✓ Confirmed ADD AAPL.");
       fireEvent.click(within(proposals).getAllByRole("button", { name: "REJECT" })[1]);
       await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/3/pending-actions/12/reject", {}));
+      await waitFor(() => expect(within(panel()).getByRole("status").textContent).toBe("✓ Rejected ADD VTI."));
     });
   });
 });

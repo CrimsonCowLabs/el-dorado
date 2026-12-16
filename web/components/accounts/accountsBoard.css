@@ -395,28 +395,133 @@
   border-color: var(--so-steel-hi);
   background: var(--so-flap-top);
 }
-/* Until the Edit panel (#98): a row's controls, under it on the panel's face */
-.accounts-board .accounts-tools-row > td {
-  padding: 10px 12px 12px;
+/* A row whose Edit panel has unsaved edits: marked in amber, attention, as Settings marks one */
+.accounts-board .accounts-unsaved {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--so-face-board);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-amber);
+}
+
+/* ---- The panels (#98): a Portfolio's Edit panel under its row, and New Portfolio's ------------ */
+
+.accounts-board .accounts-panel-row > td {
+  padding: 6px 0 12px;
   border-bottom: 1px solid var(--so-row-rule);
-  background: var(--so-face);
 }
-.accounts-board .accounts-tools {
+.accounts-board .accounts-panel-head {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--so-rule);
 }
-.accounts-board .accounts-tools-line {
+.accounts-board .accounts-panel-head .so-panel-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-bottom: 0;
+}
+.accounts-board .accounts-panel-close {
+  min-height: 34px;
+  margin-right: 14px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+.accounts-board .accounts-panel .so-panel-body {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: flex-start;
+  gap: 16px 24px;
+}
+.accounts-board .accounts-panel .accounts-panel-now {
+  flex-direction: column;
+  border-top: 1px solid var(--so-rule);
+}
+.accounts-board .accounts-panel select {
+  min-height: 42px;
+}
+/* A Linked Portfolio's cash: read-only, in the form's face */
+.accounts-board .accounts-panel-readonly {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  font-family: var(--so-face-form);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--so-text);
+}
+.accounts-board .accounts-panel-hint {
+  font-family: var(--so-face-form);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-panel-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.accounts-board .accounts-panel-line .accounts-panel-hint {
+  flex: 1 1 16rem;
+  align-self: center;
+}
+/* The foot: the one amber button, Discard and the status line, as Settings' panels have it */
+.accounts-board .accounts-panel :is(.settings-panel-actions, .accounts-panel-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.accounts-board .settings-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+.accounts-board .settings-status:is([data-status="saved"], [data-status="ok"]) {
+  color: var(--so-text);
+}
+/* What a Rebuild, Confirm or Reject did, under them */
+.accounts-board .accounts-panel-done:not(:empty) {
+  padding: 0 20px 16px;
 }
 .accounts-board .accounts-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.accounts-board .accounts-proposals-head {
+  margin: 0;
+  font-family: var(--so-face-board);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--so-text);
+}
+.accounts-board .accounts-proposals [data-testid="transaction-proposals"] {
   border: 1px solid var(--so-rule);
 }
-.accounts-board .accounts-proposals > .amber {
-  padding: 4px 8px 0;
+
+/* ---- New Portfolio, and the empty page's one line ------------------------------------------- */
+
+.accounts-board .accounts-new {
+  display: flex;
+}
+.accounts-board .accounts-new-btn[aria-expanded="true"] {
+  border-color: var(--so-steel-hi);
+  background: var(--so-flap-top);
+}
+.accounts-board .accounts-empty {
+  margin: 0;
+  color: var(--so-text-muted);
 }
 
 /* Narrow tables drop columns by priority: cash, then how old it is, then Account Type, then the
@@ -474,8 +579,8 @@
   }
 }
 
-/* ---- The AI panel and New Portfolio, until #98–#100 replace them, and the Portfolio table's
-   interim controls: the terminal pieces read on the board's ground, in its faces and its two lamps */
+/* ---- The AI panel, until #99 replaces it, and the Edit panel's Transaction proposals (the
+   Pending Action card): the terminal pieces read on the board's ground, in its faces and its two lamps */
 
 .accounts-board .amber {
   color: var(--so-amber);

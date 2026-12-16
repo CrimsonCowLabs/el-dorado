@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect } from "react";
 
-/** Where a Settings panel reports whether it has unsaved edits; SettingsShell provides it. */
+/** Where a Settings panel, or an Accounts page panel (#98), reports whether it has unsaved edits; SettingsShell and AccountsShell provide it. */
 export const UnsavedEditsContext = createContext<(unsaved: boolean) => void>(() => {});
 
 /** A Settings item's panel says whether it has unsaved edits (#85), so leaving it asks first. */

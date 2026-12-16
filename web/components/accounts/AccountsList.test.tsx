@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { apiGet, apiPatch, apiPost } from "../../lib/api";
+import { UnsavedEditsContext } from "../settings/unsavedEdits";
 import AccountsList from "./AccountsList";
 
 // The Accounts page's chart, selector tiles and Portfolio table together (#56, #96, #97): the real
-// list in happy-dom against a stubbed API. The table's own rows are PortfolioTable.test.tsx's.
+// list in happy-dom against a stubbed API, and its panels (#98). The table's own rows, and each
+// Edit panel's, are PortfolioTable.test.tsx's.
 
 vi.mock("../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
@@ -295,13 +297,96 @@ describe("AccountsList", () => {
     expect(screen.getByText("dashed: backfilled, approximate")).toBeTruthy();
   });
 
-  it("makes a new Portfolio of the type chosen, taxable unless another is", async () => {
-    renderList();
-    const typeSelect = (await screen.findByLabelText("New Portfolio's Account Type")) as HTMLSelectElement;
-    expect(typeSelect.value).toBe("taxable");
-    fireEvent.change(screen.getByLabelText("New Portfolio's name"), { target: { value: " Work 401k " } });
-    fireEvent.change(typeSelect, { target: { value: "401k" } });
-    fireEvent.click(screen.getByRole("button", { name: "ADD" }));
-    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios", { name: "Work 401k", accountType: "401k" }));
+  describe("New Portfolio and the panels (#98)", () => {
+    it("opens New Portfolio's panel under the table, which makes a Portfolio of the type chosen, taxable unless another is", async () => {
+      vi.mocked(apiPost).mockImplementation(async (_path, body) => ({ id: 5, ...(body as object) }));
+      renderList();
+      const open = await screen.findByRole("button", { name: "New Portfolio" });
+      expect(screen.queryByTestId("new-portfolio")).toBeNull();
+      fireEvent.click(open);
+      const panel = screen.getByTestId("new-portfolio");
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "New Portfolio" }));
+      const add = within(panel).getByRole("button", { name: "Add" }) as HTMLButtonElement;
+      expect(add.className).toContain("so-btn-primary");
+      expect(panel.querySelectorAll(".so-btn-primary")).toHaveLength(1);
+      expect(add.disabled).toBe(true);
+
+      const typeSelect = screen.getByLabelText("New Portfolio's Account Type") as HTMLSelectElement;
+      expect(typeSelect.value).toBe("taxable");
+      fireEvent.change(screen.getByLabelText("New Portfolio's name"), { target: { value: " Work 401k " } });
+      fireEvent.change(typeSelect, { target: { value: "401k" } });
+      fireEvent.click(add);
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios", { name: "Work 401k", accountType: "401k" }));
+      expect((await within(panel).findByRole("status")).textContent).toBe("✓ Added Work 401k.");
+
+      fireEvent.keyDown(screen.getByLabelText("New Portfolio's name"), { key: "Escape" });
+      expect(screen.queryByTestId("new-portfolio")).toBeNull();
+      expect(document.activeElement).toBe(open);
+    });
+
+    it("keeps one panel open at a time: an Edit panel closes New Portfolio's, asking first while its name is unsaved", async () => {
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal("confirm", confirm);
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      renderList();
+      fireEvent.click(await screen.findByRole("button", { name: "New Portfolio" }));
+      fireEvent.change(screen.getByLabelText("New Portfolio's name"), { target: { value: "Work" } });
+      fireEvent.click(screen.getByRole("button", { name: "Edit Main" }));
+      expect(confirm).toHaveBeenCalled();
+      expect(screen.queryByTestId("edit-panel")).toBeNull();
+      confirm.mockReturnValue(true);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Main" }));
+      expect(screen.getByTestId("edit-panel")).toBeTruthy();
+      expect(screen.queryByTestId("new-portfolio")).toBeNull();
+    });
+
+    it("tells the page's leave guard while a panel has unsaved edits, and when they're gone", async () => {
+      const report = vi.fn();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <UnsavedEditsContext.Provider value={report}>
+          <QueryClientProvider client={client}>
+            <AccountsList />
+          </QueryClientProvider>
+        </UnsavedEditsContext.Provider>
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Edit Main" }));
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "9" } });
+      expect(report).toHaveBeenLastCalledWith(true);
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      expect(report).toHaveBeenLastCalledWith(false);
+    });
+
+    it("saves an Edit panel's Account Type and Cash Balance, then lists the Portfolios, their values and history again", async () => {
+      renderList();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit Main" }));
+      const asked = vi.mocked(apiGet).mock.calls.length;
+      fireEvent.change(screen.getByLabelText("Main's Account Type"), { target: { value: "401k" } });
+      fireEvent.change(screen.getByLabelText("Main's Cash Balance"), { target: { value: "900" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/api/portfolios/1", { accountType: "401k", cashBalance: 900 }));
+      await waitFor(() => {
+        const again = vi.mocked(apiGet).mock.calls.slice(asked).map(([path]) => path);
+        expect(again).toEqual(expect.arrayContaining(["/api/portfolios", "/api/portfolios/values", "/api/portfolios/valuations?range=1Y"]));
+      });
+    });
+
+    it("with no Portfolios, explains them in one line, with New Portfolio's panel open and no chart or tiles", async () => {
+      portfolios = [];
+      values = [];
+      renderList();
+      expect((await screen.findByTestId("accounts-empty")).textContent).toMatch(/^A Portfolio holds/);
+      const panel = screen.getByTestId("new-portfolio");
+      expect(within(panel).getByRole("button", { name: "Add" }).className).toContain("so-btn-primary");
+      // It's the page's one panel: it stays open, and takes no focus on its own.
+      expect(within(panel).queryByRole("button", { name: "Close" })).toBeNull();
+      expect(document.activeElement).toBe(document.body);
+      expect(screen.queryByRole("button", { name: "New Portfolio" })).toBeNull();
+      expect(screen.queryByTestId("valuation-chart")).toBeNull();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(screen.queryByRole("table")).toBeNull();
+    });
   });
 });

@@ -1,14 +1,14 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import { apiGet, apiPost } from "../../lib/api";
-import { DEFAULT_ACCOUNT_TYPE, type AccountType } from "../../lib/accountTypes";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef, useState } from "react";
+import { apiGet } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import { selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
-import AccountTypeSelect from "../AccountTypeSelect";
 import BoardError from "./BoardError";
+import NewPortfolioPanel from "./NewPortfolioPanel";
+import { usePanelSwitch } from "./panelSwitch";
 import PortfolioTable from "./PortfolioTable";
 import SelectorTiles, { type SelectorTile } from "./SelectorTiles";
 import { ValuationChart } from "./ValuationChart";
@@ -27,12 +27,21 @@ const VALUES_REFRESH_MS = 60_000;
  * them, the Portfolio table (#97), whose rows chart their Portfolios: the tiles and the table
  * share one selection. Choosing a row scrolls the chart into view only if it isn't already.
  * Errors show in place as `so-error`.
+ *
+ * Editing is in steel panels (#98), one open at a time (usePanelSwitch): a Portfolio's Edit panel
+ * under its row, and New Portfolio's under the table, opened by its button. With no Portfolios,
+ * there is no chart, tiles or table: one line explains Portfolios, and New Portfolio's panel is
+ * open.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
   const chartRef = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<ValuationRange>("1Y");
   const [selection, setSelection] = useState<ChartSelection>({ kind: "total" });
+  const panels = usePanelSwitch();
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+  const { report } = panels;
+  const reportNew = useCallback((edits: boolean) => report("new", edits), [report]);
   const valuationHistoryQuery = useQuery({
     queryKey: ["valuation-history", range],
     queryFn: () => apiGet<ValuationHistory>(`/api/portfolios/valuations?range=${range}`),
@@ -77,6 +86,7 @@ export default function AccountsList() {
   };
 
   if (portfoliosQuery.error) return <BoardError error={portfoliosQuery.error} />;
+  const empty = !portfoliosQuery.isLoading && portfolios.length === 0;
 
   return (
     <div className="accounts-list" data-testid="accounts-list">
@@ -105,45 +115,44 @@ export default function AccountsList() {
             history={valuationHistory}
             selection={selection}
             onSelect={selectRow}
+            panels={panels}
             onChanged={refresh}
             onRebuilt={() => qc.invalidateQueries({ queryKey: ["valuation-history"] })}
           />
         </>
       )}
-      {!portfoliosQuery.isLoading && portfolios.length === 0 && <p className="dim">No Portfolios yet.</p>}
-      <NewPortfolioForm onCreated={refresh} />
+      {empty && (
+        <p className="accounts-empty" data-testid="accounts-empty">
+          A Portfolio holds an account&apos;s Positions, Transactions and cash. Make your first one below.
+        </p>
+      )}
+      {!portfoliosQuery.isLoading && !empty && (
+        <div className="accounts-new">
+          <button
+            ref={newButtonRef}
+            type="button"
+            className="so-btn accounts-new-btn"
+            aria-expanded={panels.open === "new"}
+            onClick={() => panels.go(panels.open === "new" ? null : "new")}
+          >
+            New Portfolio
+          </button>
+        </div>
+      )}
+      {(empty || panels.open === "new") && (
+        <NewPortfolioPanel
+          autoFocus={!empty}
+          onClose={
+            empty
+              ? undefined
+              : () => {
+                  if (panels.go(null)) newButtonRef.current?.focus();
+                }
+          }
+          onUnsaved={reportNew}
+          onCreated={refresh}
+        />
+      )}
     </div>
-  );
-}
-
-/** Makes a new manual Portfolio of the Account Type chosen, `taxable` unless another is (#54). */
-function NewPortfolioForm({ onCreated }: { onCreated: () => void }) {
-  const [name, setName] = useState("");
-  const [accountType, setAccountType] = useState<AccountType>(DEFAULT_ACCOUNT_TYPE);
-  const create = useMutation({
-    mutationFn: () => apiPost<Portfolio>("/api/portfolios", { name: name.trim(), accountType }),
-    onSuccess: () => {
-      setName("");
-      setAccountType(DEFAULT_ACCOUNT_TYPE);
-      onCreated();
-    },
-  });
-  return (
-    <form
-      className="flex gap-1 items-center flex-wrap"
-      data-testid="new-portfolio"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (name.trim()) create.mutate();
-      }}
-    >
-      <span className="dim">New Portfolio</span>
-      <input aria-label="New Portfolio's name" placeholder="Name" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
-      <AccountTypeSelect label="New Portfolio's Account Type" value={accountType} onChange={setAccountType} />
-      <button className="term-btn" type="submit" disabled={!name.trim() || create.isPending}>
-        ADD
-      </button>
-      {create.error && <BoardError error={create.error} />}
-    </form>
   );
 }

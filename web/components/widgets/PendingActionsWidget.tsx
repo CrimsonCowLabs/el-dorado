@@ -108,9 +108,10 @@ function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
 
 /**
  * A proposed Transaction ADD, EDIT or DELETE: confirmed as it stands or as changed here, or
- * rejected. Also lists a statement's opening Transactions on the Accounts page (#59).
+ * rejected. Also lists a statement's opening Transactions on the Accounts page (#59), whose Edit
+ * panel (#98) is told what each did (`onDone`), since the card goes once it's settled.
  */
-export function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number }) {
+export function PendingActionCard({ pa, pid, onDone }: { pa: PendingAction; pid: number; onDone?: (said: string) => void }) {
   const qc = useQueryClient();
   const payload = JSON.parse(pa.payload) as TxPayload;
   const [form, setForm] = useState<Form>(() => formFromPayload(payload));
@@ -141,12 +142,18 @@ export function PendingActionCard({ pa, pid }: { pa: PendingAction; pid: number 
           : base;
       return apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/confirm`, body);
     },
-    onSuccess: invalidateAll,
+    onSuccess: () => {
+      invalidateAll();
+      onDone?.(`Confirmed ${pa.operation} ${pa.operation === "DELETE" ? payload.symbol : form.symbol}.`);
+    },
   });
 
   const reject = useMutation({
     mutationFn: () => apiPost(`/api/portfolios/${pid}/pending-actions/${pa.id}/reject`, {}),
-    onSuccess: invalidateAll,
+    onSuccess: () => {
+      invalidateAll();
+      onDone?.(`Rejected ${pa.operation} ${payload.symbol}.`);
+    },
   });
 
   const busy = confirm.isPending || reject.isPending;

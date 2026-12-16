@@ -1,25 +1,13 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type MouseEvent } from "react";
-import { apiGet, apiPatch, apiPost } from "../../lib/api";
-import { ACCOUNT_TYPE_LABELS, type AccountType } from "../../lib/accountTypes";
-import { money, parseCash, type AccountBalances } from "../../lib/accountBalances";
+import { useCallback, useRef, type MouseEvent } from "react";
+import { ACCOUNT_TYPE_LABELS } from "../../lib/accountTypes";
+import { money, type AccountBalances } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
 import { cashAsOfText, portfolioLamp, type PortfolioLamp } from "../../lib/portfolioTable";
-import {
-  changeParts,
-  describeRebuild,
-  rangeChange,
-  sameSelection,
-  selectedSeries,
-  type ChartSelection,
-  type RebuildResult,
-  type ValuationHistory,
-} from "../../lib/valuationHistory";
-import AccountTypeSelect from "../AccountTypeSelect";
-import { PendingActionCard, type PendingAction } from "../widgets/PendingActionsWidget";
-import BoardError from "./BoardError";
+import { changeParts, rangeChange, sameSelection, selectedSeries, type ChartSelection, type ValuationHistory } from "../../lib/valuationHistory";
+import type { PanelSwitch } from "./panelSwitch";
+import PortfolioEditPanel, { usePendingActions, type PortfolioRow } from "./PortfolioEditPanel";
 import { Sparkline } from "./ValuationChart";
 
 /** When cash was set or synced, short enough for its column: "Dec 14, 3:00 PM". */
@@ -30,8 +18,6 @@ const LAMP_TEXT: Record<PortfolioLamp, string> = { lit: "AI proposals waiting", 
 
 /** How many columns the table has, for the rows that span them all. */
 const COLUMN_COUNT = 9;
-
-type PortfolioRow = AccountBalances<Portfolio>["groups"][number]["portfolios"][number];
 
 /** What charting a Portfolio selects. */
 const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id: p.id });
@@ -46,9 +32,10 @@ const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id:
  * name's button, charts that Portfolio, and the charted row is marked; the sparkline is steel,
  * amber when charted. Narrow tables drop columns by priority (accountsBoard.css).
  *
- * Until the Edit panel (#98), each row's Edit button opens a row under it holding the controls
- * the old list had: its Account Type (saved when picked), a manual Portfolio's Cash Balance and
- * Rebuild history, and its AI-proposed Cash Balances and Transactions.
+ * Each row's Edit button opens its Portfolio's Edit panel (#98) in a row under it, one panel at a
+ * time (`panels`, shared with New Portfolio's): opening another, or closing one, asks first while
+ * it has unsaved edits, and a row whose panel has some is marked. Closed by Esc or Close, the
+ * panel gives focus back to its row's Edit button.
  */
 export default function PortfolioTable({
   groups,
@@ -58,6 +45,7 @@ export default function PortfolioTable({
   history,
   selection,
   onSelect,
+  panels,
   onChanged,
   onRebuilt,
 }: {
@@ -70,18 +58,13 @@ export default function PortfolioTable({
   history: ValuationHistory | undefined;
   selection: ChartSelection;
   onSelect: (selection: ChartSelection) => void;
+  /** Which panel is open, and which has unsaved edits. */
+  panels: PanelSwitch;
   /** After a Portfolio's Account Type or cash changes. */
   onChanged: () => void;
   /** After a Portfolio's history is rebuilt. */
   onRebuilt: () => void;
 }) {
-  const [editing, setEditing] = useState<ReadonlySet<number>>(new Set());
-  const toggleEdit = (id: number) =>
-    setEditing((open) => {
-      const next = new Set(open);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
   const shown = groups.filter((g) => g.portfolios.length > 0);
 
   return (
@@ -135,8 +118,10 @@ export default function PortfolioTable({
                   history={history}
                   selected={sameSelection(selection, ownSelection(p))}
                   onSelect={() => onSelect(ownSelection(p))}
-                  editing={editing.has(p.id)}
-                  onToggleEdit={() => toggleEdit(p.id)}
+                  editing={panels.open === p.id}
+                  unsaved={panels.unsaved === p.id}
+                  go={panels.go}
+                  report={panels.report}
                   onChanged={onChanged}
                   onRebuilt={onRebuilt}
                 />
@@ -149,7 +134,7 @@ export default function PortfolioTable({
   );
 }
 
-/** A Portfolio's row, and while it is being edited the row of its controls under it. */
+/** A Portfolio's row, and while it is being edited the row of its Edit panel under it. */
 function PortfolioTableRow({
   portfolio: p,
   valuesFailed,
@@ -158,7 +143,9 @@ function PortfolioTableRow({
   selected,
   onSelect,
   editing,
-  onToggleEdit,
+  unsaved,
+  go,
+  report,
   onChanged,
   onRebuilt,
 }: {
@@ -169,7 +156,9 @@ function PortfolioTableRow({
   selected: boolean;
   onSelect: () => void;
   editing: boolean;
-  onToggleEdit: () => void;
+  unsaved: boolean;
+  go: PanelSwitch["go"];
+  report: PanelSwitch["report"];
   onChanged: () => void;
   onRebuilt: () => void;
 }) {
@@ -178,7 +167,13 @@ function PortfolioTableRow({
   const points = selectedSeries(history, ownSelection(p));
   const change = rangeChange(points);
   const parts = change && changeParts(change);
-  const toolsId = `accounts-edit-${p.id}`;
+  const panelId = `accounts-edit-${p.id}`;
+  const editRef = useRef<HTMLButtonElement>(null);
+  const onUnsaved = useCallback((edits: boolean) => report(p.id, edits), [report, p.id]);
+  // Esc or Close: the row's Edit button has focus again, unless leaving the edits was refused.
+  const close = () => {
+    if (go(null)) editRef.current?.focus();
+  };
 
   // The whole row charts its Portfolio; its own controls (Edit) keep their clicks. The name's
   // button (named by the name alone, so it stays the row's header) is the row's keyboard way in,
@@ -201,6 +196,7 @@ function PortfolioTableRow({
             {p.name}
           </button>
           {p.link && <span className="accounts-row-link">LINKED · {describeLink(p.link, brokers)}</span>}
+          {unsaved && <span className="accounts-unsaved">Unsaved edits</span>}
         </th>
         <td className="accounts-col-type" data-testid="account-type">
           {ACCOUNT_TYPE_LABELS[p.accountType]}
@@ -229,177 +225,33 @@ function PortfolioTableRow({
         </td>
         <td className="accounts-col-edit">
           <button
+            ref={editRef}
             type="button"
             className="so-btn accounts-edit-btn"
             aria-label={`Edit ${p.name}`}
             aria-expanded={editing}
-            aria-controls={editing ? toolsId : undefined}
-            onClick={onToggleEdit}
+            aria-controls={editing ? panelId : undefined}
+            onClick={() => go(editing ? null : p.id)}
           >
             Edit
           </button>
         </td>
       </tr>
       {editing && (
-        <tr className="accounts-tools-row" id={toolsId}>
+        <tr className="accounts-panel-row" id={panelId}>
           <td colSpan={COLUMN_COUNT}>
-            <PortfolioTools portfolio={p} onChanged={onChanged} onRebuilt={onRebuilt} />
+            <PortfolioEditPanel
+              portfolio={p}
+              autoFocus
+              onClose={close}
+              onUnsaved={onUnsaved}
+              onChanged={onChanged}
+              onRebuilt={onRebuilt}
+              when={formatWhen}
+            />
           </td>
         </tr>
       )}
     </>
-  );
-}
-
-/** A Portfolio's controls, under its row until the Edit panel (#98) replaces them. */
-function PortfolioTools({ portfolio: p, onChanged, onRebuilt }: { portfolio: PortfolioRow; onChanged: () => void; onRebuilt: () => void }) {
-  const changeType = useMutation({
-    mutationFn: (accountType: AccountType) => apiPatch<Portfolio>(`/api/portfolios/${p.id}`, { accountType }),
-    onSuccess: onChanged,
-  });
-  return (
-    <div className="accounts-tools">
-      <div className="accounts-tools-line">
-        <AccountTypeSelect
-          label={`${p.name}'s Account Type`}
-          value={p.accountType}
-          disabled={changeType.isPending}
-          onChange={(accountType) => changeType.mutate(accountType)}
-        />
-        {changeType.error && <BoardError error={changeType.error} />}
-        {!p.link && (
-          <>
-            <CashBalanceEditor key={`${p.id}-${p.cashUpdatedAt}`} portfolio={p} onSaved={onChanged} />
-            <RebuildHistory portfolio={p} onRebuilt={onRebuilt} />
-          </>
-        )}
-      </div>
-      {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
-      <CashProposals portfolio={p} onConfirmed={onChanged} />
-      <TransactionProposals portfolio={p} />
-    </div>
-  );
-}
-
-/** Sets a manual Portfolio's Cash Balance (#55), negative allowed. */
-function CashBalanceEditor({ portfolio, onSaved }: { portfolio: Portfolio; onSaved: () => void }) {
-  const [text, setText] = useState(String(portfolio.cashBalance ?? 0));
-  const cash = parseCash(text);
-  const save = useMutation({
-    mutationFn: (cashBalance: number) => apiPatch<Portfolio>(`/api/portfolios/${portfolio.id}`, { cashBalance }),
-    onSuccess: onSaved,
-  });
-  return (
-    <form
-      className="accounts-tools-line"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (cash !== null) save.mutate(cash);
-      }}
-    >
-      <span className="dim">cash $</span>
-      <input aria-label={`${portfolio.name}'s Cash Balance`} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="term-btn" type="submit" disabled={cash === null || save.isPending}>
-        SET
-      </button>
-      {save.error && <BoardError error={save.error} />}
-    </form>
-  );
-}
-
-/**
- * Rebuild history (ADR-0020, #57): backfills a manual Portfolio's every trading day from its first
- * Transaction, replacing backfilled Daily Valuations and never a live one, then says what it did.
- */
-function RebuildHistory({ portfolio, onRebuilt }: { portfolio: Portfolio; onRebuilt: () => void }) {
-  const rebuild = useMutation({
-    mutationFn: () => apiPost<RebuildResult>(`/api/portfolios/valuations/${portfolio.id}/rebuild`, {}),
-    onSuccess: onRebuilt,
-  });
-  return (
-    <span className="accounts-tools-line" data-testid="rebuild-history">
-      <button
-        type="button"
-        className="term-btn"
-        disabled={rebuild.isPending}
-        aria-label={`Rebuild ${portfolio.name}'s history`}
-        title="Recompute this Portfolio's value on every trading day since its first Transaction. Rebuilt days are approximate (today's cash, options without a stored price left out) and never replace a Daily Valuation taken at the close."
-        onClick={() => rebuild.mutate()}
-      >
-        {rebuild.isPending ? "REBUILDING…" : "REBUILD HISTORY"}
-      </button>
-      {rebuild.data && <span className="dim">{describeRebuild(rebuild.data)}</span>}
-      {rebuild.error && <BoardError error={rebuild.error} />}
-    </span>
-  );
-}
-
-/** A Portfolio's open Pending Actions, shared by its lamp and its cash and Transaction proposals. */
-const usePendingActions = (portfolio: Portfolio) =>
-  useQuery({
-    queryKey: ["pending-actions", portfolio.id],
-    queryFn: () => apiGet<PendingAction[]>(`/api/portfolios/${portfolio.id}/pending-actions`),
-  }).data ?? [];
-
-/**
- * A Portfolio's AI-proposed Transactions, such as a statement's opening ones (#59): each confirmed,
- * perhaps changed, or rejected, as in the Workspace's Pending Actions widget.
- */
-function TransactionProposals({ portfolio }: { portfolio: Portfolio }) {
-  const proposals = usePendingActions(portfolio).filter((pa) => pa.operation !== "SET_CASH");
-  if (proposals.length === 0) return null;
-  return (
-    <div className="accounts-proposals" data-testid="transaction-proposals">
-      <div className="amber">
-        AI proposes {proposals.length} Transaction change{proposals.length === 1 ? "" : "s"}
-      </div>
-      {proposals.map((pa) => (
-        <PendingActionCard key={pa.id} pa={pa} pid={portfolio.id} />
-      ))}
-    </div>
-  );
-}
-
-/** A Portfolio's AI-proposed Cash Balances (SET_CASH Pending Actions, #55): each confirmed, perhaps changed, or rejected. */
-function CashProposals({ portfolio, onConfirmed }: { portfolio: Portfolio; onConfirmed: () => void }) {
-  const proposals = usePendingActions(portfolio).filter((pa) => pa.operation === "SET_CASH");
-  return (
-    <>
-      {proposals.map((pa) => (
-        <CashProposal key={pa.id} portfolio={portfolio} pa={pa} onConfirmed={onConfirmed} />
-      ))}
-    </>
-  );
-}
-
-function CashProposal({ portfolio, pa, onConfirmed }: { portfolio: Portfolio; pa: PendingAction; onConfirmed: () => void }) {
-  const qc = useQueryClient();
-  const [text, setText] = useState(() => String((JSON.parse(pa.payload) as { cash: number }).cash));
-  const cash = parseCash(text);
-  const settled = () => qc.invalidateQueries({ queryKey: ["pending-actions", portfolio.id] });
-  const confirm = useMutation({
-    mutationFn: (value: number) => apiPost(`/api/portfolios/${portfolio.id}/pending-actions/${pa.id}/confirm`, { cash: value }),
-    onSuccess: () => {
-      settled();
-      onConfirmed();
-    },
-  });
-  const reject = useMutation({
-    mutationFn: () => apiPost(`/api/portfolios/${portfolio.id}/pending-actions/${pa.id}/reject`, {}),
-    onSuccess: settled,
-  });
-  const busy = confirm.isPending || reject.isPending;
-  return (
-    <span className="accounts-tools-line" data-testid="cash-proposal">
-      <span className="amber">AI proposes cash $</span>
-      <input aria-label={`${portfolio.name}'s proposed Cash Balance`} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
-      <button type="button" className="term-btn" disabled={busy || cash === null} onClick={() => cash !== null && confirm.mutate(cash)}>
-        CONFIRM
-      </button>
-      <button type="button" className="term-btn" disabled={busy} onClick={() => reject.mutate()}>
-        REJECT
-      </button>
-      {(confirm.error || reject.error) && <BoardError error={confirm.error ?? reject.error} />}
-    </span>
   );
 }
