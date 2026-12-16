@@ -663,6 +663,47 @@ describe("GET /options/:symbol", () => {
     expect(response.puts[0].delta).toBeGreaterThanOrEqual(-1);
   });
 
+  it("serves the requested expiry from Nasdaq's real shape: a 'December 18, 2026' group row, then 'Dec 18' rows", async () => {
+    // Nasdaq dates its rows "Dec 18", with no year, under a header row per expiry. A chain keyed by
+    // that never matched an ISO expiry, so every dated lookup got the front month back.
+    const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const long = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const short = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const [front, wanted] = [at(10), at(40)];
+    const group = (d: Date, strike: string) => [
+      { expirygroup: long(d), expiryDate: null, strike: null },
+      { expirygroup: "", expiryDate: short(d), strike, c_Last: "1.00", c_Bid: "0.90", c_Ask: "1.10", p_Last: "1.00", p_Bid: "0.90", p_Ask: "1.10" },
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("option-chain")) {
+        return Promise.resolve({ ok: true, json: async () => ({ data: { lastTrade: "$100.00", table: { rows: [...group(front, "90.00"), ...group(wanted, "110.00")] } } }) });
+      }
+      return Promise.resolve({ ok: false, status: 404 });
+    }));
+
+    const chain = await getOptionChain("NASDAQSHAPE", iso(wanted));
+
+    expect(chain.selectedDate).toBe(iso(wanted));
+    expect(chain.expirationDates).toEqual([iso(front), iso(wanted)]);
+    expect(chain.calls.map((r) => r.strike)).toEqual([110]);
+  });
+
+  it("asks Nasdaq for an ETF's chain as an ETF, which it doesn't serve as a stock", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api/autocomplete")) return Promise.resolve({ ok: true, json: async () => ({ data: [{ symbol: "ETFCHAIN", asset: "ETF" }] }) });
+      if (url.includes("option-chain") && url.includes("assetclass=etf")) return mockOptionChainFetch()(url);
+      if (url.includes("option-chain")) return Promise.resolve({ ok: true, json: async () => ({ data: null, status: { rCode: 400 } }) });
+      return Promise.resolve({ ok: false, status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chain = await getOptionChain("ETFCHAIN", nearExpiry);
+
+    expect(chain.selectedDate).toBe(nearExpiry);
+    expect(chain.calls.map((r) => r.strike)).toEqual([100]);
+  });
+
   it("falls back to a default risk-free rate (still annotating delta) when FRED is unavailable", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("fred.stlouisfed.org")) return Promise.resolve({ ok: false, status: 503 });

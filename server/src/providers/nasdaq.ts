@@ -286,20 +286,40 @@ export type OptionChainSet = {
   chains: Record<string, ExpiryChain>;
 };
 
+/** "December 18, 2026" (a Nasdaq expiry group's header) as 2026-12-18, or null. */
+function groupDate(group: unknown): string | null {
+  if (typeof group !== "string") return null;
+  const m = group.match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/);
+  if (!m) return null;
+  const month = new Date(`${m[1]} 1, 2000 UTC`).getUTCMonth();
+  if (Number.isNaN(month)) return null;
+  return `${m[3]}-${String(month + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+
 /**
  * One Nasdaq request returns every expiry from today to +60 days, so this
  * fetches them all at once: callers wanting several expiries for a symbol
  * should fetch (and cache) this once and selectExpiry() from it.
+ *
+ * Expiries are keyed YYYY-MM-DD, like every expiration elsewhere. Nasdaq dates
+ * its rows "Dec 18", with no year, under a header row per expiry
+ * ("December 18, 2026", with no strike), so each row takes its header's date.
  */
 export async function optionChainSet(symbol: string): Promise<OptionChainSet> {
   const to = new Date(Date.now() + 60 * 86_400_000);
+  const assetclass = await resolveAssetClass(symbol);
   const data = await nfetch(
-    `https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/option-chain?assetclass=stocks&limit=2000&fromdate=${fmtDate(new Date())}&todate=${fmtDate(to)}`
+    `https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/option-chain?assetclass=${assetclass}&limit=2000&fromdate=${fmtDate(new Date())}&todate=${fmtDate(to)}`
   );
-  const rows: any[] = (data.table?.rows ?? []).filter((r: any) => r.strike);
   const chains: OptionChainSet["chains"] = {};
-  for (const r of rows) {
-    const chain = (chains[r.expiryDate] ??= { calls: [], puts: [] });
+  let group: string | null = null;
+  for (const r of (data.table?.rows ?? []) as any[]) {
+    group = groupDate(r.expirygroup) ?? group;
+    if (!r.strike) continue;
+    const expiry = /^\d{4}-\d{2}-\d{2}$/.test(r.expiryDate) ? r.expiryDate : group;
+    // A row with no date to key it by can't be told apart from another expiry's: left out.
+    if (expiry === null) continue;
+    const chain = (chains[expiry] ??= { calls: [], puts: [] });
     const strike = num(r.strike);
     chain.calls.push({
       strike, lastPrice: num(r.c_Last), bid: num(r.c_Bid), ask: num(r.c_Ask),
