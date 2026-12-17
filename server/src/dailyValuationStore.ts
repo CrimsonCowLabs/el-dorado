@@ -118,6 +118,8 @@ export interface DailyValuationStore {
     contract: { symbol: string; optionType: string | null; strike: number; expiration: string | null },
     before: string
   ): number | null;
+  /** A stock's or fund's price in the Portfolio's latest Daily Valuation before `date` that holds it, or null. */
+  lastEquityPrice(portfolioId: number, symbol: string, before: string): number | null;
   /** The job's record of `date`, or null if it hasn't run for it. */
   run(date: string): ValuationRun | null;
   /** The job's record of every trading day it tried, oldest first (#57 finds the days it missed from them). */
@@ -255,6 +257,16 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
            ORDER BY v.date DESC, p.id DESC LIMIT 1`
         )
         .get(portfolioId, before, c.symbol, c.optionType, c.strike, c.expiration) as { price: number } | undefined;
+      return row?.price ?? null;
+    },
+    lastEquityPrice(portfolioId, symbol, before) {
+      const row = db
+        .prepare(
+          `SELECT p.price FROM daily_valuation_positions p JOIN daily_valuations v ON v.id = p.valuation_id
+           WHERE v.portfolio_id = ? AND v.date < ? AND p.instrument_type = 'EQUITY' AND p.symbol = ?
+           ORDER BY v.date DESC, p.id DESC LIMIT 1`
+        )
+        .get(portfolioId, before, symbol) as { price: number } | undefined;
       return row?.price ?? null;
     },
     run(date) {

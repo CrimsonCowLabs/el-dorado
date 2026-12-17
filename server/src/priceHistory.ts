@@ -345,8 +345,10 @@ export async function appendTodaysBar(
     const q = cachedQuote ?? (await nasdaq.quote(symbol));
     if (!cachedQuote) cacheStore(`quote:${symbol}`, q, QUOTE_TTL);
     if (q.price === null) return candles;
-    const open = q.open ?? q.previousClose ?? q.price;
     const time = todaysBarTime(now);
+    // A quote dated before today (a mutual fund's NAV until today's posts, #102) isn't today's price.
+    if (q.time !== null && etClock(new Date(q.time * 1000)).date < etClock(now).date) return candles;
+    const open = q.open ?? q.previousClose ?? q.price;
     return [
       ...candles,
       {

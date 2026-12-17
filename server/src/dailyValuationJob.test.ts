@@ -193,6 +193,34 @@ describe("tickDailyValuation", () => {
     expect(await tick("2026-11-25T17:30")).toBeNull();
   });
 
+  // #102: a mutual fund's NAV posts after the close, maybe after every try. With none by the last
+  // one, the fund is valued at its price in the Portfolio's last Daily Valuation, stale.
+  it("values a holding with no close by the last try at its last Daily Valuation's price, stale", async () => {
+    deps.holdings = (id) => (id === 1 ? { positions: [stock("AAPL", 2), stock("FXAIX", 10)], cash: 100 } : null);
+    closes.FXAIX = 230;
+    await tick("2026-11-25T16:30");
+    delete closes.FXAIX;
+    // 2026-11-27 closes early: tries at 13:30, 14:00 and 14:30, then the last at 15:00.
+    for (const time of ["13:30", "14:00", "14:30"]) {
+      expect(await tick(`2026-11-27T${time}`)).toMatchObject({ result: { valued: [], failed: [{ problem: "no close for FXAIX" }] } });
+    }
+    expect(await tick("2026-11-27T15:00")).toMatchObject({ result: { valued: [1], failed: [] } });
+    expect(store.get(1, "2026-11-27")).toMatchObject({
+      value: 100 + 400 + 2300,
+      positions: [
+        { symbol: "AAPL", price: 200, stale: false },
+        { symbol: "FXAIX", price: 230, value: 2300, stale: true },
+      ],
+    });
+  });
+
+  it("still leaves a holding with no close and no earlier Daily Valuation out on the last try", async () => {
+    deps.holdings = (id) => (id === 1 ? { positions: [stock("FXAIX", 10)], cash: 100 } : null);
+    for (const time of ["16:30", "17:00", "17:30", "18:00"]) await tick(`2026-11-25T${time}`);
+    expect(store.run("2026-11-25")).toMatchObject({ attempts: DAILY_VALUATION_MAX_ATTEMPTS, finishedAt: expect.any(String) });
+    expect(store.valuedOn("2026-11-25")).toEqual(new Set());
+  });
+
   it("never throws, and tries again later when a run fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     deps.refreshDailyCloses = async () => {

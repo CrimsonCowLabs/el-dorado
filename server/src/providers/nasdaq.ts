@@ -118,11 +118,27 @@ const KNOWN_ETFS = new Set([
   "FEZ", "IEUR", "EWG", "EWU", "EWQ", "EWI",
 ]);
 
+/** The asset classes Nasdaq's quote and chart endpoints are asked under. A US mutual fund
+ * (FXAIX and the like, #102) is priced once a day, at its NAV. */
+type AssetClass = "stocks" | "etf" | "mutualfunds";
+
+/** The asset class for the symbol lookup's `asset` ("STOCKS", "ETF", "MUTUALFUNDS", ...). */
+function assetClassOf(asset: unknown): AssetClass {
+  switch (String(asset).toUpperCase()) {
+    case "ETF":
+      return "etf";
+    case "MUTUALFUNDS":
+      return "mutualfunds";
+    default:
+      return "stocks";
+  }
+}
+
 // Asset class is effectively static per symbol, so resolutions are memoized for
 // the process lifetime to avoid a lookup on every quote/history request.
-const assetClassCache = new Map<string, "stocks" | "etf">();
+const assetClassCache = new Map<string, AssetClass>();
 
-async function resolveAssetClass(symbol: string): Promise<"stocks" | "etf"> {
+async function resolveAssetClass(symbol: string): Promise<AssetClass> {
   const sym = symbol.toUpperCase();
   const cached = assetClassCache.get(sym);
   if (cached) return cached;
@@ -132,7 +148,7 @@ async function resolveAssetClass(symbol: string): Promise<"stocks" | "etf"> {
     );
     const match = rows.find((r) => String(r.symbol).toUpperCase() === sym);
     if (match) {
-      const assetclass = String(match.asset).toUpperCase() === "ETF" ? "etf" : "stocks";
+      const assetclass = assetClassOf(match.asset);
       assetClassCache.set(sym, assetclass);
       return assetclass;
     }
@@ -140,6 +156,20 @@ async function resolveAssetClass(symbol: string): Promise<"stocks" | "etf"> {
     // Lookup unavailable — fall through to the static hint below.
   }
   return KNOWN_ETFS.has(sym) ? "etf" : "stocks";
+}
+
+/**
+ * A mutual fund's quote is its latest NAV, which posts after the close and is
+ * dated ("DATA AS OF Dec 15, 2026"). The day it is for becomes the quote's time,
+ * 21:00 UTC on it (16:00 or 17:00 ET, the same ET day either way), so a NAV still
+ * yesterday's is never taken for today's close. Null when there's no date.
+ */
+function navTime(timestamp: unknown): number | null {
+  const m = String(timestamp ?? "").match(/([A-Za-z]{3})[a-z]* (\d{1,2}), (\d{4})/);
+  if (!m) return null;
+  const month = new Date(`${m[1]} 1, 2000 UTC`).getUTCMonth();
+  if (Number.isNaN(month)) return null;
+  return Date.UTC(Number(m[3]), month, Number(m[2]), 21) / 1000;
 }
 
 export async function quote(symbol: string): Promise<Quote> {
@@ -188,7 +218,7 @@ export async function quote(symbol: string): Promise<Quote> {
     currency: "USD",
     exchange: info.exchange ?? null,
     marketState: info.marketStatus ?? null,
-    time: null,
+    time: assetclass === "mutualfunds" ? navTime(info.primaryData?.lastTradeTimestamp) : null,
     source: "nasdaq",
   };
 }
@@ -223,6 +253,12 @@ async function chartBetween(symbol: string, from: Date, to: Date): Promise<Candl
   const candles: Candle[] = [];
   for (const p of points) {
     const z = p.z ?? {};
+    if (assetclass === "mutualfunds") {
+      // A fund's chart has one value a day, its NAV, and no open, high, low or close.
+      const nav = money(z.value);
+      if (nav !== null) candles.push({ time: Math.round(p.x / 1000), open: nav, high: nav, low: nav, close: nav, volume: 0 });
+      continue;
+    }
     const o = money(z.open);
     const h = money(z.high);
     const l = money(z.low);

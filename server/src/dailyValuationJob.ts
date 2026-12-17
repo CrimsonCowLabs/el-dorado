@@ -5,7 +5,9 @@
 // values one). It runs once per trading day: the day's run is recorded in terminal.db before it starts,
 // so a restart after it ran doesn't run it again. A Portfolio that can't be valued (its Broker
 // unreachable, no price for a holding) is retried every RETRY_MINUTES that evening, up to
-// MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day.
+// MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day. On the last try, a
+// stock or fund still without a close (a mutual fund whose NAV hasn't posted, #102) is valued at
+// its price in the Portfolio's last Daily Valuation, stale, rather than leave the Portfolio out.
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
@@ -70,12 +72,26 @@ export interface DailyValuationResult {
 }
 
 /**
+ * The price a stock or fund with no close by the day's last try is valued at, stale, rather than
+ * leave its Portfolio without a row (#102): a mutual fund's NAV posts after the close, sometimes
+ * after every try. Its price in the Portfolio's last Daily Valuation, or null. A Positions
+ * Import's latest price for it (ADR-0024, #103) goes ahead of that once there is one.
+ */
+function fallbackPrice(deps: DailyValuationDeps, portfolioId: number, symbol: string, date: string): number | null {
+  return deps.store.lastEquityPrice(portfolioId, symbol, date);
+}
+
+/**
  * Values every Portfolio not yet valued on `date` and stores each one that could be as a live
  * Daily Valuation. First the daily Price Bars are brought up to date for the symbols those
  * Portfolios hold and every watched one (on every try, so one a failed try missed is caught up),
  * and Linked Portfolios synced.
  */
-export async function runDailyValuation(date: string, deps: DailyValuationDeps): Promise<DailyValuationResult> {
+export async function runDailyValuation(
+  date: string,
+  deps: DailyValuationDeps,
+  { lastTry = false }: { lastTry?: boolean } = {}
+): Promise<DailyValuationResult> {
   const valued = deps.store.valuedOn(date);
   const ids = deps.portfolioIds().filter((id) => !valued.has(id));
   const failed: DailyValuationResult["failed"] = [];
@@ -102,6 +118,7 @@ export async function runDailyValuation(date: string, deps: DailyValuationDeps):
         close: (symbol) => closes.get(symbol.toUpperCase()) ?? null,
         optionQuote: quotes,
         lastMark: (symbol, expiration, optionType, strike) => deps.store.lastOptionPrice(p.id, { symbol, expiration, optionType, strike }, date),
+        fallbackPrice: (symbol) => (lastTry ? fallbackPrice(deps, p.id, symbol, date) : null),
       }
     );
     if (!result.ok) {
@@ -129,7 +146,7 @@ export async function tickDailyValuation(
     date = dailyValuationDue(now, (d) => deps.store.run(d), calendar);
     if (date === null) return null;
     const run = deps.store.recordAttempt(date, now.toISOString());
-    const result = await runDailyValuation(date, deps);
+    const result = await runDailyValuation(date, deps, { lastTry: run.attempts >= DAILY_VALUATION_MAX_ATTEMPTS });
     for (const f of result.failed) console.warn(`[daily-valuation] ${date}: Portfolio ${f.portfolioId} not valued (try ${run.attempts}): ${f.problem}`);
     if (result.failed.length === 0 || run.attempts >= DAILY_VALUATION_MAX_ATTEMPTS) deps.store.finishRun(date, new Date().toISOString());
     return { date, result };

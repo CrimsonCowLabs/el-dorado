@@ -1,7 +1,8 @@
 // Valuing one Portfolio at the close (ADR-0020, #56), kept free of I/O: the end-of-day job
 // (dailyValuationJob.ts) gathers the closes and quotes, and this works out each Position's
-// closing price and the Portfolio's value. A stock is valued at that day's daily close (a Linked
-// Portfolio's Broker mark, flagged stale, when there is none). An option is valued at its mid;
+// closing price and the Portfolio's value. A stock or fund is valued at that day's daily close (a
+// Linked Portfolio's Broker mark, else the caller's fallback price, flagged stale, when there is
+// none). An option is valued at its mid;
 // with no quote, at its last known mark (the Broker's, else its price in the Portfolio's last
 // Daily Valuation, else its last trade), flagged stale; one already expired at its intrinsic value
 // from the underlying's close. A Credit Spread is valued as its two Legs. A Position with no price
@@ -18,6 +19,11 @@ export interface ClosingPrices {
   optionQuote(symbol: string, expiration: string | null, optionType: string | null, strike: number): OptionQuote | null;
   /** One option contract's price in the Portfolio's last Daily Valuation before this day, or null. */
   lastMark(symbol: string, expiration: string | null, optionType: string | null, strike: number): number | null;
+  /**
+   * A stock's or fund's price to value it at, flagged stale, when it has neither a close nor a
+   * Broker's mark (#102), or null when there's none to fall back on.
+   */
+  fallbackPrice(symbol: string): number | null;
 }
 
 export type PortfolioValuation =
@@ -49,7 +55,8 @@ function optionPrice(
 function equityPrice(p: SingleLegPosition, prices: ClosingPrices): Priced | null {
   const close = prices.close(p.symbol);
   if (close !== null) return { price: close, stale: false };
-  return p.markPrice === undefined ? null : { price: p.markPrice, stale: true };
+  const fallback = p.markPrice ?? prices.fallbackPrice(p.symbol);
+  return fallback === null ? null : { price: fallback, stale: true };
 }
 
 const describe = (p: { symbol: string; expiration: string | null; optionType: string | null }, strike: number | null) =>

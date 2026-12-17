@@ -83,7 +83,8 @@ export function backfillValuation(date: string, holdings: { positions: readonly 
   const result = valuePortfolio(
     date,
     { positions: kept, cash: holdings.cash },
-    { close: prices.close, optionQuote: () => null, lastMark: prices.storedOptionPrice }
+    // A day with no close for a stock held gets no row: there's no fallback price.
+    { close: prices.close, optionQuote: () => null, lastMark: prices.storedOptionPrice, fallbackPrice: () => null }
   );
   return result.ok ? { ...result, incomplete } : result;
 }

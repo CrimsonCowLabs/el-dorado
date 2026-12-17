@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import { readFileSync } from "node:fs";
 import {
   marketRouter,
   missingTodaysBar,
@@ -268,6 +269,39 @@ describe("appendTodaysBar", () => {
 
     expect(patched).toHaveLength(2);
     expect(patched[1]).toMatchObject({ time: Date.UTC(2026, 6, 17) / 1000, close: 150 });
+  });
+
+  // #102: a mutual fund's quote is its NAV, which posts after the close. Until today's has, the
+  // quote is still yesterday's, and must not be stored as today's bar.
+  describe("for a mutual fund, from Nasdaq's recorded NAV dated Dec 15", () => {
+    const fixtures = new URL("../providers/__fixtures__/nasdaq/", import.meta.url);
+    const read = (name: string) => JSON.parse(readFileSync(new URL(name, fixtures), "utf8"));
+    beforeEach(() => {
+      cacheModule.cacheDeletePrefix("quote:FXAIX");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => ({
+          ok: true,
+          status: 200,
+          json: async () =>
+            url.includes("/autocomplete/") ? read("slookup-FXAIX.json")
+            : url.includes("/info") ? read("info-FXAIX-mutualfunds.json")
+            : read("summary-FXAIX-mutualfunds.json"),
+        }))
+      );
+    });
+
+    it("appends nothing while the NAV is still yesterday's", async () => {
+      const now = new Date("2026-12-16T21:30:00Z"); // Wednesday Dec 16, 16:30 EST
+      const bars = [dayBar("2026-12-15T00:00:00Z")];
+      expect(await appendTodaysBar("FXAIX", bars, now)).toBe(bars);
+    });
+
+    it("appends today's bar at the NAV once it is today's", async () => {
+      const now = new Date("2026-12-15T23:30:00Z"); // Tuesday Dec 15, 18:30 EST
+      const patched = await appendTodaysBar("FXAIX", [dayBar("2026-12-14T00:00:00Z")], now);
+      expect(patched[1]).toMatchObject({ time: Date.UTC(2026, 11, 15) / 1000, close: 231.47 });
+    });
   });
 
   it("appends nothing on a trading day at 20:30 EDT when today's bar is present", async () => {

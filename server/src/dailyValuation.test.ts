@@ -43,16 +43,19 @@ function prices({
   closes = {},
   quotes = {},
   marks = {},
+  fallbacks = {},
 }: {
   closes?: Record<string, number>;
   quotes?: Record<string, OptionQuote>;
   marks?: Record<string, number>;
+  fallbacks?: Record<string, number>;
 } = {}): ClosingPrices {
   const k = (symbol: string, strike: number) => `${symbol} ${strike}`;
   return {
     close: (symbol) => closes[symbol] ?? null,
     optionQuote: (symbol, _exp, _type, strike) => quotes[k(symbol, strike)] ?? null,
     lastMark: (symbol, _exp, _type, strike) => marks[k(symbol, strike)] ?? null,
+    fallbackPrice: (symbol) => fallbacks[symbol] ?? null,
   };
 }
 
@@ -91,6 +94,13 @@ describe("valuePortfolio", () => {
     expect(valuePortfolio(DAY, { positions: [equity()], cash: 0 }, prices())).toEqual({ ok: false, problem: "no close for AAPL" });
     const linked = valuePortfolio(DAY, { positions: [equity({ markPrice: 205 })], cash: 0 }, prices());
     expect(linked.ok && linked.positions[0]).toMatchObject({ price: 205, value: 2050, stale: true });
+  });
+
+  it("values a stock or fund with no close and no mark at the fallback price, stale (#102)", () => {
+    const r = valuePortfolio(DAY, { positions: [equity()], cash: 10 }, prices({ fallbacks: { AAPL: 190 } }));
+    expect(r).toMatchObject({ ok: true, value: 1910, positions: [{ price: 190, value: 1900, stale: true }] });
+    const marked = valuePortfolio(DAY, { positions: [equity({ markPrice: 205 })], cash: 0 }, prices({ fallbacks: { AAPL: 190 } }));
+    expect(marked.ok && marked.positions[0]).toMatchObject({ price: 205, stale: true });
   });
 
   it("values an option at its mid", () => {
