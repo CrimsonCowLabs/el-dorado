@@ -86,6 +86,7 @@ let brokerUp: boolean;
 let closes: Record<string, number>;
 let refreshed: string[][];
 let imported: Record<string, number>;
+let funds: Set<string>;
 let deps: DailyValuationDeps;
 
 afterEach(() => vi.restoreAllMocks());
@@ -101,6 +102,7 @@ beforeEach(() => {
   closes = { AAPL: 200, MSFT: 400 };
   refreshed = [];
   imported = {};
+  funds = new Set(["FXAIX", "QZFUX"]);
   const holdings: Record<number, { positions: SingleLegPosition[]; cash: number }> = {
     1: { positions: [stock("AAPL", 2)], cash: 100 },
     2: { positions: [stock("MSFT", 1)], cash: 50 },
@@ -118,6 +120,7 @@ beforeEach(() => {
     },
     optionQuotes: async () => () => null,
     importedPrice: (id, symbol, onOrBefore) => (id === 1 && onOrBefore === "2026-11-27" ? (imported[symbol] ?? null) : null),
+    isMutualFund: async (symbol) => funds.has(symbol),
   };
 });
 
@@ -198,7 +201,7 @@ describe("tickDailyValuation", () => {
 
   // #102: a mutual fund's NAV posts after the close, maybe after every try. With none by the last
   // one, the fund is valued at its price in the Portfolio's last Daily Valuation, stale.
-  it("values a holding with no close by the last try at its last Daily Valuation's price, stale", async () => {
+  it("values a mutual fund with no close by the last try at its last Daily Valuation's price, stale", async () => {
     deps.holdings = (id) => (id === 1 ? { positions: [stock("AAPL", 2), stock("FXAIX", 10)], cash: 100 } : null);
     closes.FXAIX = 230;
     await tick("2026-11-25T16:30");
@@ -217,8 +220,8 @@ describe("tickDailyValuation", () => {
     });
   });
 
-  // #103: a Positions Import's latest price for the holding goes ahead of the last Daily Valuation's.
-  it("prefers the holding's latest imported price, stale, to its last Daily Valuation's on the last try", async () => {
+  // #103: a Positions Import's latest price for the fund goes ahead of the last Daily Valuation's.
+  it("prefers a mutual fund's latest imported price, stale, to its last Daily Valuation's on the last try", async () => {
     deps.holdings = (id) => (id === 1 ? { positions: [stock("FXAIX", 10), stock("QZFUX", 2)], cash: 0 } : null);
     closes.FXAIX = 230;
     await tick("2026-11-25T16:30");
@@ -231,7 +234,32 @@ describe("tickDailyValuation", () => {
     ]);
   });
 
-  it("still leaves a holding with no close and no earlier Daily Valuation out on the last try", async () => {
+  // Only a mutual fund's NAV is expected late: a stock or ETF with no close by the last try leaves
+  // its Portfolio out that day, whatever earlier or imported price it has.
+  it("leaves a Portfolio out on the last try when a stock has no close, even with an earlier or imported price", async () => {
+    await tick("2026-11-25T16:30");
+    delete closes.AAPL;
+    imported = { AAPL: 201 };
+    for (const time of ["13:30", "14:00", "14:30"]) await tick(`2026-11-27T${time}`);
+    expect(await tick("2026-11-27T15:00")).toMatchObject({ result: { valued: [], failed: [{ portfolioId: 1, problem: "no close for AAPL" }] } });
+    expect(store.valuedOn("2026-11-27")).toEqual(new Set([2]));
+  });
+
+  it("doesn't fall back for a holding whose asset class can't be found", async () => {
+    deps.holdings = (id) => (id === 1 ? { positions: [stock("FXAIX", 10)], cash: 0 } : id === 2 ? { positions: [stock("MSFT", 1)], cash: 50 } : null);
+    closes.FXAIX = 230;
+    await tick("2026-11-25T16:30");
+    delete closes.FXAIX;
+    imported = { FXAIX: 231.5 };
+    deps.isMutualFund = async () => {
+      throw new Error("lookup down");
+    };
+    for (const time of ["13:30", "14:00", "14:30"]) await tick(`2026-11-27T${time}`);
+    expect(await tick("2026-11-27T15:00")).toMatchObject({ result: { valued: [], failed: [{ portfolioId: 1, problem: "no close for FXAIX" }] } });
+    expect(store.valuedOn("2026-11-27")).toEqual(new Set([2]));
+  });
+
+  it("still leaves a mutual fund with no close and no earlier Daily Valuation out on the last try", async () => {
     deps.holdings = (id) => (id === 1 ? { positions: [stock("FXAIX", 10)], cash: 100 } : null);
     for (const time of ["16:30", "17:00", "17:30", "18:00"]) await tick(`2026-11-25T${time}`);
     expect(store.run("2026-11-25")).toMatchObject({ attempts: DAILY_VALUATION_MAX_ATTEMPTS, finishedAt: expect.any(String) });

@@ -14,6 +14,7 @@ import { brokerRegistry } from "./plugins/brokers.js";
 import { lastImportedPrice } from "./positionsImport/service.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
+import * as nasdaq from "./providers/nasdaq.js";
 import { computePositions, portfolioSpreadCloses, portfolioTransactions } from "./routes/portfolio.js";
 import type { WorkspaceStore } from "./workspace.js";
 
@@ -61,6 +62,7 @@ export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuatio
     refreshDailyCloses,
     optionQuotes: fetchOptionQuotes,
     importedPrice: lastImportedPrice,
+    isMutualFund: nasdaq.isMutualFund,
   };
 }
 

@@ -103,3 +103,36 @@ describe("a stock and an ETF from Nasdaq, as before", () => {
     expect(assetClassesAsked("info")).toEqual(["etf"]);
   });
 });
+
+// The Daily Valuation job's last try falls back to a stale price for a mutual fund only (#102), so
+// it must know a fund for one even when nothing has quoted or charted it through Nasdaq since the
+// server started (each test here starts with a fresh module, as a restart does): Nasdaq's symbol
+// lookup answers then. A symbol whose asset class can't be found is never taken for a fund.
+describe("whether a symbol is a mutual fund", () => {
+  const lookups = () => requested.filter((u) => u.pathname.startsWith("/api/autocomplete/slookup")).length;
+
+  it("asks Nasdaq's symbol lookup when nothing has quoted it since the server started", async () => {
+    expect(await nasdaq.isMutualFund("fxaix")).toBe(true);
+    expect(await nasdaq.isMutualFund("AAPL")).toBe(false);
+    expect(await nasdaq.isMutualFund("SPY")).toBe(false);
+    expect(lookups()).toBe(3);
+  });
+
+  it("doesn't ask again for a symbol Nasdaq has already found the asset class of", async () => {
+    await nasdaq.quote("FXAIX");
+    const before = lookups();
+    expect(await nasdaq.isMutualFund("FXAIX")).toBe(true);
+    expect(lookups()).toBe(before);
+  });
+
+  it("is false when the lookup doesn't know the symbol or can't be reached", async () => {
+    expect(await nasdaq.isMutualFund("QZFUX")).toBe(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      })
+    );
+    expect(await nasdaq.isMutualFund("VFIAX")).toBe(false);
+  });
+});

@@ -6,9 +6,10 @@
 // so a restart after it ran doesn't run it again. A Portfolio that can't be valued (its Broker
 // unreachable, no price for a holding) is retried every RETRY_MINUTES that evening, up to
 // MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day. On the last try, a
-// stock or fund still without a close (a mutual fund whose NAV hasn't posted, #102) is valued at
-// its latest price from a Positions Import (#103), else its price in the Portfolio's last Daily
-// Valuation, stale, rather than leave the Portfolio out.
+// US mutual fund still without a close (its NAV hasn't posted, #102) is valued at its latest price
+// from a Positions Import (#103), else its price in the Portfolio's last Daily Valuation, stale,
+// rather than leave the Portfolio out. A stock or ETF without one, or a holding whose asset class
+// can't be found, still leaves its Portfolio out.
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
@@ -67,6 +68,11 @@ export interface DailyValuationDeps {
   optionQuotes(positions: Position[]): Promise<OptionQuotes>;
   /** A stock's or fund's last price in the Portfolio's latest Positions Import on or before `onOrBefore` that lists it (#103), or null. */
   importedPrice(portfolioId: number, symbol: string, onOrBefore: string): number | null;
+  /**
+   * Whether `symbol` is a US mutual fund (#102), even with nothing about it in memory yet (after a
+   * restart); false, or a rejection, when that can't be told.
+   */
+  isMutualFund(symbol: string): Promise<boolean>;
 }
 
 export interface DailyValuationResult {
@@ -75,13 +81,30 @@ export interface DailyValuationResult {
 }
 
 /**
- * The price a stock or fund with no close by the day's last try is valued at, stale, rather than
- * leave its Portfolio without a row (#102): a mutual fund's NAV posts after the close, sometimes
- * after every try. Its latest price from a Positions Import (ADR-0024, #103) on or before the
- * day, else its price in the Portfolio's last Daily Valuation, else null.
+ * The price a mutual fund with no close by the day's last try is valued at, stale, rather than
+ * leave its Portfolio without a row (#102): a fund's NAV posts after the close, sometimes after
+ * every try. Its latest price from a Positions Import (ADR-0024, #103) on or before the day, else
+ * its price in the Portfolio's last Daily Valuation, else null.
  */
 function fallbackPrice(deps: DailyValuationDeps, portfolioId: number, symbol: string, date: string): number | null {
   return deps.importedPrice(portfolioId, symbol, date) ?? deps.store.lastEquityPrice(portfolioId, symbol, date);
+}
+
+/**
+ * Which of the stocks and funds held without a close are mutual funds, the only holdings the last
+ * try falls back for. One whose asset class can't be found is not taken for a fund.
+ */
+async function mutualFundsWithoutClose(deps: DailyValuationDeps, positions: Position[], closes: Map<string, number>): Promise<Set<string>> {
+  const missing = [
+    ...new Set(
+      positions
+        .filter((p) => p.instrumentType !== "OPTION" && p.instrumentType !== "CREDIT_SPREAD")
+        .map((p) => p.symbol.toUpperCase())
+        .filter((s) => !closes.has(s))
+    ),
+  ];
+  const funds = await Promise.all(missing.map((s) => deps.isMutualFund(s).catch(() => false)));
+  return new Set(missing.filter((_, i) => funds[i]));
 }
 
 /**
@@ -111,6 +134,7 @@ export async function runDailyValuation(
   const held = positions.map((p) => p.symbol);
   const symbols = [...new Set([...held, ...deps.watchlist()].map((s) => s.trim().toUpperCase()).filter(Boolean))];
   const [closes, quotes] = await Promise.all([deps.refreshDailyCloses(symbols, date), deps.optionQuotes(positions)]);
+  const funds = lastTry ? await mutualFundsWithoutClose(deps, positions, closes) : new Set<string>();
 
   const done: number[] = [];
   for (const p of toValue) {
@@ -121,7 +145,7 @@ export async function runDailyValuation(
         close: (symbol) => closes.get(symbol.toUpperCase()) ?? null,
         optionQuote: quotes,
         lastMark: (symbol, expiration, optionType, strike) => deps.store.lastOptionPrice(p.id, { symbol, expiration, optionType, strike }, date),
-        fallbackPrice: (symbol) => (lastTry ? fallbackPrice(deps, p.id, symbol, date) : null),
+        fallbackPrice: (symbol) => (funds.has(symbol.toUpperCase()) ? fallbackPrice(deps, p.id, symbol, date) : null),
       }
     );
     if (!result.ok) {

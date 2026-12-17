@@ -146,13 +146,17 @@ export function isNavPriced(symbol: string): boolean {
   return assetClassCache.get(symbol.toUpperCase()) === "mutualfunds";
 }
 
-async function resolveAssetClass(symbol: string): Promise<AssetClass> {
+/**
+ * The asset class Nasdaq's symbol lookup reports for `symbol` (memoized), or null when the lookup
+ * doesn't list it or can't be reached.
+ */
+async function lookUpAssetClass(symbol: string): Promise<AssetClass | null> {
   const sym = symbol.toUpperCase();
   const cached = assetClassCache.get(sym);
   if (cached) return cached;
   try {
     const rows: any[] = await nfetch(
-      `https://api.nasdaq.com/api/autocomplete/slookup/10?search=${encodeURIComponent(symbol)}&limit=10`
+      `https://api.nasdaq.com/api/autocomplete/slookup/10?search=${encodeURIComponent(sym)}&limit=10`
     );
     const match = rows.find((r) => String(r.symbol).toUpperCase() === sym);
     if (match) {
@@ -161,9 +165,22 @@ async function resolveAssetClass(symbol: string): Promise<AssetClass> {
       return assetclass;
     }
   } catch {
-    // Lookup unavailable — fall through to the static hint below.
+    // Lookup unavailable: the asset class is unknown.
   }
-  return KNOWN_ETFS.has(sym) ? "etf" : "stocks";
+  return null;
+}
+
+/**
+ * Whether `symbol` is a US mutual fund, priced once a day at its NAV (#102), asking Nasdaq's
+ * symbol lookup when it hasn't been found yet (as after a restart, or when another quote source
+ * answered first). False when the lookup can't tell: unknown is never taken for a fund.
+ */
+export async function isMutualFund(symbol: string): Promise<boolean> {
+  return (await lookUpAssetClass(symbol)) === "mutualfunds";
+}
+
+async function resolveAssetClass(symbol: string): Promise<AssetClass> {
+  return (await lookUpAssetClass(symbol)) ?? (KNOWN_ETFS.has(symbol.toUpperCase()) ? "etf" : "stocks");
 }
 
 /**

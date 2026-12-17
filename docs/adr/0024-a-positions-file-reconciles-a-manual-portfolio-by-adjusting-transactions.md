@@ -31,4 +31,4 @@ A manual Portfolio's Positions are not stored. They are folded from its Transact
 
 - A sell written to reconcile is not a real trade. Its realized gain or loss is approximate. The file's cost basis is what the Portfolio matches, not its trade history.
 - The Portfolio's history starts at its first import. The balance and Account Type group series jump that day, and the Accounts chart marks the day.
-- The import's last prices are kept, so a holding with no market price can fall back to its latest imported price (stale) rather than leave the Portfolio out of a Daily Valuation. Mutual funds, the commonest IRA holding, needed their own pricing fix for the same reason.
+- The import's last prices are kept, so a holding with no market price can fall back to its latest imported price (stale) rather than leave the Portfolio out of a Daily Valuation. Mutual funds, the commonest IRA holding, needed their own pricing fix for the same reason. (Amended with #102: that fallback is for mutual funds only; see ADR-0020.)
