@@ -15,7 +15,7 @@ import { Sparkline } from "./ValuationChart";
  * When cash was set or synced, short enough for its column: "Dec 14, 3:00 PM". The date and the
  * time each hold together (no-break spaces), so a narrow column wraps it once, between them (#100).
  */
-const formatWhen = (iso: string) => {
+export const formatWhen = (iso: string) => {
   const at = new Date(iso);
   const unbroken = (part: string) => part.replace(/\s/g, "\u00a0");
   return `${unbroken(at.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}, ${unbroken(at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}`;
@@ -146,7 +146,7 @@ export default function PortfolioTable({
  * value still fits on a phone (#100, accountsBoard.css). With `flips`, a new figure's changed
  * characters flip in (FlapText's plain flip).
  */
-function Figure({ text, flips = false }: { text: string; flips?: boolean }) {
+export function Figure({ text, flips = false }: { text: string; flips?: boolean }) {
   const [whole, cents, rest] = centsApart(text);
   const part = (t: string) => (flips ? <FlapText text={t} plain /> : t);
   return (

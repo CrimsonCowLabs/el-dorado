@@ -16,30 +16,45 @@ export interface Prices {
 /** Prices nothing, so every Position counts at its Broker mark or its cost. */
 export const NO_PRICES: Prices = { equity: () => null, option: () => null };
 
-function singleLegValue(p: SingleLegPosition, prices: Prices): number {
+/**
+ * Where a Position's value came from (#104): a live quote or chain price, a Linked Portfolio's
+ * Broker mark, or its own cost (a Credit Spread's net credit) when nothing else prices it.
+ */
+export type PriceSource = "live" | "mark" | "cost";
+
+/** A Position's market value at `prices`, and which price it took. */
+export interface PricedValue {
+  value: number;
+  priced: PriceSource;
+}
+
+function singleLegValue(p: SingleLegPosition, prices: Prices): PricedValue {
   const live =
     p.instrumentType === "OPTION"
       ? p.strike === null
         ? null
         : prices.option(p.symbol, p.expiration, p.optionType, p.strike)
       : prices.equity(p.symbol);
-  return (live ?? p.markPrice ?? p.avgCost) * p.quantity * p.multiplier;
+  const mark = p.markPrice ?? null;
+  const [price, priced]: [number, PriceSource] = live !== null ? [live, "live"] : mark !== null ? [mark, "mark"] : [p.avgCost, "cost"];
+  return { value: price * p.quantity * p.multiplier, priced };
 }
 
-function creditSpreadValue(p: CreditSpreadPosition, prices: Prices): number {
+function creditSpreadValue(p: CreditSpreadPosition, prices: Prices): PricedValue {
   const short = prices.option(p.symbol, p.expiration, p.optionType, p.shortStrike);
   const long = prices.option(p.symbol, p.expiration, p.optionType, p.longStrike);
-  if (short === null || long === null) return -p.netCredit;
-  return -(short - long) * p.multiplier * p.quantity;
+  if (short === null || long === null) return { value: -p.netCredit, priced: "cost" };
+  return { value: -(short - long) * p.multiplier * p.quantity, priced: "live" };
+}
+
+/** One Position's market value at `prices`, and which price it took. */
+export function pricedPosition(p: Position, prices: Prices): PricedValue {
+  return p.instrumentType === "CREDIT_SPREAD" ? creditSpreadValue(p as CreditSpreadPosition, prices) : singleLegValue(p as SingleLegPosition, prices);
 }
 
 /** The market value of `positions`, at `prices`. Zero for none. */
 export function positionsValue(positions: readonly Position[], prices: Prices): number {
-  return positions.reduce(
-    (sum, p) =>
-      sum + (p.instrumentType === "CREDIT_SPREAD" ? creditSpreadValue(p as CreditSpreadPosition, prices) : singleLegValue(p as SingleLegPosition, prices)),
-    0
-  );
+  return positions.reduce((sum, p) => sum + pricedPosition(p, prices).value, 0);
 }
 
 /** A Portfolio's value, as `GET /api/portfolios/values` lists it. */

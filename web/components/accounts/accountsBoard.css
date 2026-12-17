@@ -651,6 +651,105 @@
   }
 }
 
+/* ---- Holdings (#104): every Position across the shown Portfolios, in the Portfolio table's look -- */
+
+.accounts-board .accounts-holdings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* A sortable heading is a button that reads as the heading: same face, no frame */
+.accounts-board .accounts-holdings-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.accounts-board .accounts-holdings-table th[aria-sort] .accounts-holdings-sort {
+  color: var(--so-amber);
+}
+/* Only a row that opens (a merged stock, cash) acts on a click */
+.accounts-board .accounts-holdings-row:not([data-opens]),
+.accounts-board .accounts-holdings-line {
+  cursor: default;
+}
+.accounts-board .accounts-holdings-row:not([data-opens]) .accounts-row-name {
+  cursor: text;
+}
+.accounts-board .accounts-holdings-row[data-open] {
+  background: var(--so-flap-top);
+}
+.accounts-board .accounts-holdings-table .accounts-col-portfolio {
+  font-size: 14px;
+  color: var(--so-text-muted);
+}
+/* A Portfolio's line under an open holding: its name indented, in the form's face */
+.accounts-board .accounts-holdings-line > * {
+  height: 36px;
+  font-size: 13px;
+}
+.accounts-board .accounts-holdings-line-name {
+  display: block;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+  color: var(--so-text-muted);
+}
+/* A value priced by a fallback says so under it, muted */
+.accounts-board .accounts-holdings-note {
+  display: block;
+  font-size: 12px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-holdings-empty {
+  padding: 12px;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-holdings-total > * {
+  padding: 10px 0 4px 12px;
+  border-top: 1px solid var(--so-rule);
+  text-align: left;
+  font-family: var(--so-face-board);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--so-text-muted);
+}
+.accounts-board .accounts-holdings-total td.accounts-col-num {
+  text-align: right;
+  font-family: var(--so-face-form);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--so-text);
+}
+/* Narrow tables drop Holdings' columns by priority: average cost, quantity, share, then Portfolio.
+   Holding, value and gain always stay. */
+@container accounts-table (max-width: 880px) {
+  .accounts-board .accounts-holdings-table .accounts-col-avg {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 760px) {
+  .accounts-board .accounts-holdings-table .accounts-col-qty {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 620px) {
+  .accounts-board .accounts-holdings-table .accounts-col-share {
+    display: none;
+  }
+}
+@container accounts-table (max-width: 520px) {
+  .accounts-board .accounts-holdings-table .accounts-col-portfolio {
+    display: none;
+  }
+}
+
 /* ---- The AI column (#99): a steel panel, statement import above the chat, collapsible --------- */
 
 .accounts-board .accounts-ai {

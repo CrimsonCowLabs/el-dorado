@@ -6,7 +6,9 @@ import { apiGet } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import { selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import { holdingsPath, type Holdings } from "../../lib/holdings";
 import BoardError from "./BoardError";
+import HoldingsTable from "./HoldingsTable";
 import NewPortfolioPanel from "./NewPortfolioPanel";
 import { usePanelSwitch } from "./panelSwitch";
 import PortfolioTable from "./PortfolioTable";
@@ -37,6 +39,10 @@ const VALUES_REFRESH_MS = 60_000;
  * Beside New Portfolio, Import positions CSV (#103) opens its panel under the table: a broker's
  * positions file makes each of its accounts' manual Portfolios match it (ADR-0024). The chart marks
  * the day a Portfolio's first import landed, where its series starts.
+ *
+ * Under the Portfolio table, Holdings (#104): every Position across the Portfolios the chosen tile
+ * shows (every one on Balance, and while a Portfolio is charted), merged and priced by the server
+ * as the values are and refreshed with them, so its total is the tile's value.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
@@ -57,6 +63,11 @@ export default function AccountsList() {
   const valuesQuery = useQuery({
     queryKey: ["portfolio-values"],
     queryFn: () => apiGet<PortfolioValue[]>("/api/portfolios/values"),
+    refetchInterval: VALUES_REFRESH_MS,
+  });
+  const holdingsQuery = useQuery({
+    queryKey: ["holdings", holdingsPath(selection)],
+    queryFn: () => apiGet<Holdings>(holdingsPath(selection)),
     refetchInterval: VALUES_REFRESH_MS,
   });
   const { data: brokers = [] } = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
@@ -81,6 +92,7 @@ export default function AccountsList() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["portfolios"] });
     qc.invalidateQueries({ queryKey: ["portfolio-values"] });
+    qc.invalidateQueries({ queryKey: ["holdings"] });
     // A changed Account Type moves a Portfolio's history to another group.
     qc.invalidateQueries({ queryKey: ["valuation-history"] });
   };
@@ -125,6 +137,12 @@ export default function AccountsList() {
             panels={panels}
             onChanged={refresh}
             onRebuilt={() => qc.invalidateQueries({ queryKey: ["valuation-history"] })}
+          />
+          <HoldingsTable
+            holdings={holdingsQuery.data}
+            label={selection.kind === "group" ? chartLabel : "Balance"}
+            loading={holdingsQuery.isLoading}
+            error={holdingsQuery.error}
           />
         </>
       )}

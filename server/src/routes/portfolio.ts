@@ -2,7 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.js";
-import { accountTypeSchema, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../accountTypes.js";
+import { accountTypeGroupOf, accountTypeSchema, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../accountTypes.js";
 import { txSchema } from "../schemas/transaction.js";
 import { creditSpreadRequestSchema, validateCreditSpreadLegs } from "../schemas/creditSpread.js";
 import { heldPairKey } from "../creditSpreadScanner.js";
@@ -12,6 +12,7 @@ import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, portfolioCash, setCashBalance } from "../cashBalance.js";
 import { fetchPrices, portfolioValue } from "../portfolioValues.js";
+import { holdings } from "../holdings.js";
 import { currentUser } from "../auth.js";
 import { onlyOwnPortfolio, PORTFOLIO_USER_SQL, usersPortfolios } from "../portfolioOwnership.js";
 // Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): refuseIfLinked guards every hand-entered ledger write.
@@ -79,15 +80,39 @@ portfolioRouter.get("/", (req, res) => {
  * reached. The Accounts page totals these into the balance and its Account Type groups.
  */
 portfolioRouter.get("/values", async (req, res) => {
-  const ids = usersPortfolios(currentUser(req).id).map((p) => p.id);
-  await Promise.all(ids.map((id) => syncLinkedPortfolio(brokerRegistry, id)));
-  const portfolios = ids.map((id) => {
-    const { cash, asOf } = portfolioCash(id) ?? { cash: 0, asOf: null };
-    return { id, positions: computePositions(id), cash, cashAsOf: asOf };
-  });
-  const prices = await fetchPrices(portfolios.flatMap((p) => p.positions));
+  const { portfolios, prices } = await pricedPortfolios(usersPortfolios(currentUser(req).id));
   res.json(portfolios.map((p) => portfolioValue(p, prices)));
 });
+
+/**
+ * GET /holdings[?group=taxable|retirement|other] (#104): the Accounts page's Holdings, every
+ * Position across the User's Portfolios, or only those of one Account Type group's, a stock or
+ * fund held in several merged into one row, with one cash row (see holdings.ts). Priced and
+ * synced as GET /values is, so the rows total what that group's tile shows. 400 for a group
+ * that isn't one.
+ */
+portfolioRouter.get("/holdings", async (req, res) => {
+  const group = z.enum(["taxable", "retirement", "other"]).optional().safeParse(req.query.group);
+  if (!group.success) return res.status(400).json({ error: "group must be taxable, retirement or other" });
+  const shown = usersPortfolios(currentUser(req).id).filter((p) => group.data === undefined || accountTypeGroupOf(p.accountType) === group.data);
+  const links = allPortfolioLinks();
+  const { portfolios, prices } = await pricedPortfolios(shown);
+  res.json(holdings(portfolios.map((p) => ({ ...p, linked: links.has(p.id) })), prices));
+});
+
+/**
+ * Portfolios with their Positions and cash, Linked ones synced from their Brokers first (keeping
+ * their last sync when one can't be reached), and the live prices of all their Positions.
+ */
+async function pricedPortfolios<P extends { id: number }>(list: readonly P[]) {
+  await Promise.all(list.map((p) => syncLinkedPortfolio(brokerRegistry, p.id)));
+  const portfolios = list.map((p) => {
+    const { cash, asOf } = portfolioCash(p.id) ?? { cash: 0, asOf: null };
+    return { ...p, positions: computePositions(p.id), cash, cashAsOf: asOf };
+  });
+  const prices = await fetchPrices(portfolios.flatMap((p) => p.positions));
+  return { portfolios, prices };
+}
 
 /**
  * POST /linked (ADR-0011, eodgooch/OpenTerminal#196): links one account at a registered Broker as a new Linked

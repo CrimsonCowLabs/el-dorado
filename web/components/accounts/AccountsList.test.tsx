@@ -55,6 +55,28 @@ const value = (id: number, positionsValue: number, cash: number, cashAsOf: strin
   value: positionsValue + cash,
 });
 
+// Holdings (#104), as the server merges them: VTI in Main ($2,000) and the Linked IRA ($710), and
+// every shown Portfolio's cash, so each total is its tile's value.
+const vtiLine = (portfolioId: number, portfolioName: string, value: number) => ({ portfolioId, portfolioName, quantity: value / 10, value, cost: value, priced: "live" });
+const cashLine = (portfolioId: number, portfolioName: string, cash: number, linked = false) => ({ portfolioId, portfolioName, linked, cash, asOf: null });
+const holdingsFor = (path: string) => {
+  const retirement = path.endsWith("?group=retirement");
+  const lines = retirement ? [vtiLine(2, "Paper IRA", 710)] : [vtiLine(1, "Main", 2000), vtiLine(2, "Paper IRA", 710)];
+  const cash = retirement
+    ? [cashLine(2, "Paper IRA", 1000, true), cashLine(3, "My Roth", -250)]
+    : [cashLine(2, "Paper IRA", 1000, true), cashLine(1, "Main", 500), cashLine(4, "Kids", 0), cashLine(3, "My Roth", -250)];
+  const vti = lines.reduce((sum, l) => sum + l.value, 0);
+  const cashTotal = cash.reduce((sum, l) => sum + l.cash, 0);
+  const total = vti + cashTotal;
+  return {
+    total,
+    rows: [
+      { kind: "stock", key: "stock:VTI", symbol: "VTI", quantity: vti / 10, avgCost: 10, value: vti, cost: vti, gain: 0, gainPct: 0, share: vti / total, priced: "live", lines },
+      { kind: "cash", key: "cash", value: cashTotal, share: cashTotal / total, lines: cash },
+    ],
+  };
+};
+
 function renderList() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -88,6 +110,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios/values") return values;
       if (path === "/api/brokers") return [{ id: "paper-broker", name: "Paper broker", enabled: true }];
       if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, range: path.split("=")[1] };
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       const pending = /^\/api\/portfolios\/(\d+)\/pending-actions$/.exec(path);
       if (pending) return pendingActions[Number(pending[1])] ?? [];
       return undefined;
@@ -167,6 +190,30 @@ describe("AccountsList", () => {
     expect(tile("Taxable").querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("lit");
   });
 
+  it("lists Holdings under the table, following the tiles, its total the chosen tile's value (#104)", async () => {
+    renderList();
+    await waitFor(() => expect(screen.getByTestId("holdings-total").textContent).toBe("$3,960.00"));
+    expect(screen.getByTestId("holdings-total").textContent).toBe(tileValue("total"));
+    expect(screen.getByRole("table", { name: "Holdings · Balance" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "VTI" }));
+    expect(screen.getAllByTestId("holding-line").map((l) => l.querySelector("th")?.textContent)).toEqual(["Main", "Paper IRA"]);
+
+    fireEvent.click(tile("Retirement"));
+    await screen.findByRole("table", { name: "Holdings · Retirement" });
+    expect(apiGet).toHaveBeenCalledWith("/api/portfolios/holdings?group=retirement");
+    await waitFor(() => expect(screen.getByTestId("holdings-total").textContent).toBe("$1,460.00"));
+    expect(screen.getByTestId("holdings-total").textContent).toBe(tileValue("retirement"));
+    // Only the IRA's share of VTI, and the cash row is the group's cash.
+    expect(within(screen.getByTestId("holdings")).getAllByTestId("holding-row").map((r) => r.querySelector("td.accounts-col-num:nth-of-type(4)")?.textContent)).toEqual([
+      "$750.00",
+      "$710.00",
+    ]);
+
+    // Charting a Portfolio leaves no tile chosen: Balance's Holdings again.
+    fireEvent.click(screen.getByRole("button", { name: "Kids" }));
+    await screen.findByRole("table", { name: "Holdings · Balance" });
+  });
+
   it("moves the choice among the tiles with the arrow keys, one tab stop for the group (#96)", async () => {
     renderList();
     await screen.findByRole("radiogroup", { name: "Chart" });
@@ -209,6 +256,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return new Promise((resolve) => (loadValues = resolve));
       if (path.startsWith("/api/portfolios/valuations?range=")) return history;
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -227,6 +275,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: [point("2026-12-01", 3000), point("2026-12-04", 2700)] };
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -243,6 +292,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range=")) throw new Error("History unavailable");
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -285,6 +335,7 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: backfilled };
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -412,7 +463,7 @@ describe("AccountsList", () => {
       });
       fireEvent.change(screen.getByLabelText("New Portfolio's name"), { target: { value: "Main" } });
       fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
-      await screen.findByRole("table");
+      await screen.findByRole("table", { name: "Portfolios" });
       expect(screen.queryByTestId("accounts-empty")).toBeNull();
       expect(within(screen.getByTestId("new-portfolio")).getByRole("status").textContent).toBe("✓ Added Main.");
     });
@@ -436,6 +487,7 @@ describe("AccountsList", () => {
         if (path === "/api/portfolios/values") return values;
         if (path === "/api/brokers") return [];
         if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, marks: [{ portfolioId: 3, date: "2026-12-02", label: "My Roth added" }] };
+        if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
         return [];
       });
       renderList();

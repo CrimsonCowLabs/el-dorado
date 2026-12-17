@@ -192,7 +192,7 @@ Making a manual Portfolio match a broker's positions file, for a broker El Dorad
 _Avoid_: "sync" (that is a Linked Portfolio's Broker), "statement import" (the AI's, proposing Pending Actions); "account" for the Portfolio (the file's "Account number" is the broker's account)
 
 **Holdings**:
-The Accounts page's list of every Position across the User's Portfolios, following its selector tiles (Balance, Taxable, Retirement, Other). A stock or fund held in several Portfolios is one row: total quantity, value, cost-weighted average cost, gain or loss and share of the total. It opens to one line per Portfolio. Options and Credit Spreads are a row per contract or spread, never merged into their underlying. Cash is one row that opens to each Portfolio's cash.
+The Accounts page's list of every Position across the User's Portfolios, following its selector tiles (Balance, Taxable, Retirement, Other). A stock or fund held in several Portfolios is one row: total quantity, value, cost-weighted average cost, gain or loss and share of the total. It opens to one line per Portfolio. Options and Credit Spreads are a row per contract or spread, never merged into their underlying. Cash is one row that opens to each Portfolio's cash. Each Position is priced as a Portfolio's value is (live quote, else Broker mark, else average cost), and a value from a fallback says so, so the Holdings total is the chosen tile's value. Listed by `GET /api/portfolios/holdings[?group=taxable|retirement|other]` (#104), code in `server/src/holdings.ts`.
 _Avoid_: "positions" for the combined list (a Position is one Portfolio's)
 
 **User**:

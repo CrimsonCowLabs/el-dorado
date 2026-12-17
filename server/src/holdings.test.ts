@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import type { CreditSpreadPosition, SingleLegPosition } from "./routes/portfolio.js";
+import { holdings, type HoldingsPortfolio } from "./holdings.js";
+import { NO_PRICES, type Prices } from "./portfolioValues.js";
+
+// Holdings (#104): every Position across the Portfolios given, a stock or fund held in several
+// Portfolios merged into one row, options and Credit Spreads one row each, and one cash row.
+const stock = (symbol: string, quantity: number, avgCost: number, over: Partial<SingleLegPosition> = {}): SingleLegPosition => ({
+  symbol,
+  instrumentType: "EQUITY",
+  optionType: null,
+  strike: null,
+  expiration: null,
+  quantity,
+  avgCost,
+  realizedPnl: 0,
+  multiplier: 1,
+  ...over,
+});
+const put = (symbol: string, strike: number, quantity: number, avgCost: number): SingleLegPosition =>
+  stock(symbol, quantity, avgCost, { instrumentType: "OPTION", optionType: "PUT", strike, expiration: "2027-01-15", multiplier: 100 });
+const spread: CreditSpreadPosition = {
+  spreadId: "spread-1",
+  symbol: "SPY",
+  instrumentType: "CREDIT_SPREAD",
+  optionType: "PUT",
+  expiration: "2027-01-15",
+  shortStrike: 500,
+  longStrike: 495,
+  quantity: 1,
+  shortQuantity: 1,
+  longQuantity: 1,
+  netCredit: 150,
+  maxRisk: 350,
+  realizedPnl: 0,
+  multiplier: 100,
+};
+const portfolio = (id: number, name: string, over: Partial<HoldingsPortfolio> = {}): HoldingsPortfolio => ({
+  id,
+  name,
+  linked: false,
+  positions: [],
+  cash: 0,
+  cashAsOf: null,
+  ...over,
+});
+const prices: Prices = {
+  equity: (s) => ({ VTI: 300, AAPL: 200 } as Record<string, number>)[s] ?? null,
+  option: (_s, _e, type, strike) => (type === "PUT" ? ({ 90: 5, 500: 2, 495: 1 } as Record<number, number>)[strike] ?? null : null),
+};
+
+describe("holdings", () => {
+  it("merges a stock held in two Portfolios into one row, cost-weighted, opening to each Portfolio's share", () => {
+    const taxable = portfolio(1, "Brokerage", { positions: [stock("VTI", 10, 200)] });
+    const ira = portfolio(2, "Rollover IRA", { positions: [stock("VTI", 30, 240)] });
+    const { rows, total } = holdings([taxable, ira], prices);
+    expect(total).toBe(12000);
+    expect(rows.map((r) => r.kind)).toEqual(["stock", "cash"]);
+    expect(rows[0]).toMatchObject({
+      kind: "stock",
+      symbol: "VTI",
+      quantity: 40,
+      value: 12000,
+      cost: 2000 + 7200,
+      avgCost: 230,
+      gain: 2800,
+      share: 1,
+      priced: "live",
+    });
+    expect(rows[0].kind === "stock" && rows[0].lines).toEqual([
+      { portfolioId: 2, portfolioName: "Rollover IRA", quantity: 30, value: 9000, cost: 7200, priced: "live" },
+      { portfolioId: 1, portfolioName: "Brokerage", quantity: 10, value: 3000, cost: 2000, priced: "live" },
+    ]);
+    expect(rows[0].kind === "stock" && rows[0].gainPct).toBeCloseTo(2800 / 9200);
+  });
+
+  it("keeps each option and Credit Spread its own row, labelled with its Portfolio, never merged into its underlying", () => {
+    const a = portfolio(1, "Brokerage", { positions: [stock("SPY", 1, 400, { markPrice: 410 }), put("SPY", 90, 2, 3), spread] });
+    const b = portfolio(2, "IRA", { positions: [put("SPY", 90, 1, 4)] });
+    const { rows } = holdings([a, b], prices);
+    // Sorted by value, the (empty) cash row among them.
+    expect(rows.map((r) => [r.kind, r.kind === "stock" || r.kind === "cash" ? null : r.portfolioName, r.value])).toEqual([
+      ["option", "Brokerage", 1000],
+      ["option", "IRA", 500],
+      ["stock", null, 410],
+      ["cash", null, 0],
+      ["credit_spread", "Brokerage", -100],
+    ]);
+    expect(rows[0]).toMatchObject({ kind: "option", symbol: "SPY", optionType: "PUT", strike: 90, expiration: "2027-01-15", quantity: 2, cost: 600, gain: 400, priced: "live" });
+    expect(rows[2]).toMatchObject({ kind: "stock", priced: "mark" });
+    // Closing the spread costs $100 against $150 of credit received.
+    expect(rows[4]).toMatchObject({ kind: "credit_spread", shortStrike: 500, longStrike: 495, quantity: 1, cost: -150, gain: 50, priced: "live" });
+  });
+
+  it("marks a value priced by a fallback: a Broker mark, or average cost (a spread's credit) when nothing prices it", () => {
+    const a = portfolio(1, "Brokerage", { positions: [stock("MSFT", 2, 300, { markPrice: 310 }), stock("XYZ", 5, 10), spread] });
+    const b = portfolio(2, "IRA", { positions: [stock("MSFT", 1, 290)] });
+    const { rows } = holdings([a, b], NO_PRICES);
+    const msft = rows.find((r) => r.kind === "stock" && r.symbol === "MSFT");
+    // The row is as unsure as its least sure line.
+    expect(msft).toMatchObject({ value: 620 + 290, priced: "cost" });
+    expect(msft?.kind === "stock" && msft.lines.map((l) => l.priced)).toEqual(["mark", "cost"]);
+    expect(rows.find((r) => r.kind === "stock" && r.symbol === "XYZ")).toMatchObject({ value: 50, priced: "cost", gain: 0 });
+    expect(rows.find((r) => r.kind === "credit_spread")).toMatchObject({ value: -150, priced: "cost", gain: 0 });
+  });
+
+  it("has one cash row, the sum of every Portfolio's cash, opening to each one's", () => {
+    const a = portfolio(1, "Brokerage", { positions: [stock("AAPL", 10, 150)], cash: 500, cashAsOf: "2026-12-01T00:00:00.000Z" });
+    const b = portfolio(2, "Broker", { linked: true, cash: 1500, cashAsOf: "2026-12-15T00:00:00.000Z" });
+    const c = portfolio(3, "Empty");
+    const { rows, total } = holdings([a, b, c], prices);
+    expect(total).toBe(2000 + 2000);
+    const cash = rows.find((r) => r.kind === "cash");
+    expect(cash).toEqual({
+      kind: "cash",
+      key: "cash",
+      value: 2000,
+      share: 0.5,
+      lines: [
+        { portfolioId: 2, portfolioName: "Broker", linked: true, cash: 1500, asOf: "2026-12-15T00:00:00.000Z" },
+        { portfolioId: 1, portfolioName: "Brokerage", linked: false, cash: 500, asOf: "2026-12-01T00:00:00.000Z" },
+        { portfolioId: 3, portfolioName: "Empty", linked: false, cash: 0, asOf: null },
+      ],
+    });
+    expect(rows[0]).toMatchObject({ kind: "stock", symbol: "AAPL", share: 0.5 });
+  });
+
+  it("totals to the sum of the Portfolios' values, sorted by value, and has no rows and no share when empty", () => {
+    expect(holdings([], prices)).toEqual({ total: 0, rows: [] });
+    const { rows } = holdings([portfolio(1, "Empty")], prices);
+    expect(rows).toEqual([{ kind: "cash", key: "cash", value: 0, share: null, lines: [{ portfolioId: 1, portfolioName: "Empty", linked: false, cash: 0, asOf: null }] }]);
+  });
+});

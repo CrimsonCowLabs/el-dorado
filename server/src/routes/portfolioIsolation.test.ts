@@ -129,6 +129,7 @@ describe("another User's Portfolios (#61)", () => {
   it("aren't listed or valued for Bea", async () => {
     expect(await asBea("GET", "/api/portfolios")).toEqual({ status: 200, body: [] });
     expect(await asBea("GET", "/api/portfolios/values")).toEqual({ status: 200, body: [] });
+    expect(await asBea("GET", "/api/portfolios/holdings")).toEqual({ status: 200, body: { total: 0, rows: [] } });
     const history = await asBea("GET", "/api/portfolios/valuations?range=ALL");
     expect(history.status).toBe(200);
     expect(history.body.portfolios).toEqual([]);
