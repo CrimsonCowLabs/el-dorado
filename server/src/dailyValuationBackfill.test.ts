@@ -193,6 +193,24 @@ describe("rebuildHistory", () => {
     expect(await rebuildHistory(3, "2026-12-07", deps)).toEqual({ stored: [], skipped: [] });
   });
 
+  it("values an option held past its expiration at its intrinsic value from the underlying's close (#107)", async () => {
+    transactions[3] = [tx({ symbol: "TSLA", side: "BUY", quantity: 1, price: 4, executed_at: "2026-12-01T15:00:00Z", instrument_type: "OPTION", option_type: "CALL", strike: 300, expiration: "2026-12-02" })];
+    closes.TSLA = { "2026-12-03": 310, "2026-12-04": 290 };
+    try {
+      await rebuildHistory(3, "2026-12-07", deps);
+    } finally {
+      delete closes.TSLA;
+    }
+    // Unexpired, with no stored price, it is left out; once expired it is worth max(0, close − 300) × 100.
+    expect(store.list({ portfolioIds: [3] }).map(({ date, value, incomplete }) => [date, value, incomplete])).toEqual([
+      ["2026-12-01", 1000, true],
+      ["2026-12-02", 1000, true],
+      ["2026-12-03", 2000, false],
+      ["2026-12-04", 1000, false],
+    ]);
+    expect(store.get(3, "2026-12-03")?.positions).toMatchObject([{ symbol: "TSLA", price: 10, value: 1000, stale: false }]);
+  });
+
   it("holds a Credit Spread until the day of its Spread Close (ADR-0022), and not after", async () => {
     const put = { instrument_type: "OPTION", option_type: "PUT", expiration: "2027-01-15", spread_id: "spread-1", quantity: 2, executed_at: "2026-12-01T15:00:00Z" } as const;
     transactions[3] = [tx({ ...put, symbol: "NVDA", side: "SELL", strike: 170, price: 4 }), tx({ ...put, symbol: "NVDA", side: "BUY", strike: 160, price: 1.5 })];

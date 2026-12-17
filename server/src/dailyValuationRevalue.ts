@@ -10,14 +10,14 @@
 // its cash as stored. Its prices are the day's own: a stock's from that day's row, else that day's
 // daily close; an option's from that day's row, else its price in the Portfolio's last Daily
 // Valuation before it (stale), else it is left out and the day flagged incomplete, as a backfilled
-// day's is. A day left holding a stock with no price that day is deleted rather than kept wrong,
+// day's is; one already expired at its intrinsic value from its underlying's price that day (#107). A day left holding a stock with no price that day is deleted rather than kept wrong,
 // so charts draw straight across it. A Linked Portfolio's value is its Broker's, so its changes
 // are dropped.
 //
 // Everything it reads and writes comes in through RevalueDeps, so it is tested without a market;
 // dailyValuationLive.ts wires the real ones.
-import { transactionDay } from "./dailyValuationBackfill.js";
-import { openPositions, valuePortfolio, type ClosingPrices, type Price } from "./dailyValuation.js";
+import { symbolsNeedingCloses, transactionDay } from "./dailyValuationBackfill.js";
+import { expiredBefore, openPositions, valuePortfolio, type ClosingPrices, type Price } from "./dailyValuation.js";
 import type { DailyValuationStore } from "./dailyValuationStore.js";
 import { contractKey } from "./portfolioValues.js";
 import { foldPositions, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
@@ -40,8 +40,12 @@ async function revaluePortfolio(portfolioId: number, from: string, deps: Revalue
   if (days.length === 0) return;
   const txs = deps.transactions(portfolioId).map((tx) => ({ tx, day: transactionDay(tx.executed_at) }));
   const closes = deps.spreadCloses(portfolioId).map((close) => ({ close, day: transactionDay(close.executed_at) }));
-  const symbols = [...new Set(txs.filter(({ tx }) => tx.instrument_type !== "OPTION").map(({ tx }) => tx.symbol.trim().toUpperCase()))];
-  // Only fetched when a day holds a stock its own row has no price for, such as one bought back-dated.
+  const symbols = symbolsNeedingCloses(
+    txs.map(({ tx }) => tx),
+    days[days.length - 1].date
+  );
+  // Only fetched when a day holds a stock its own row has no price for, such as one bought back-dated,
+  // or an expired option whose underlying it has none for.
   let barCloses: Map<string, Map<string, number>> | null = null;
   const barClose = async (symbol: string, date: string) => {
     barCloses ??= symbols.length > 0 ? await deps.dailyCloses(symbols, days[0].date) : new Map();
@@ -64,11 +68,14 @@ async function revaluePortfolio(portfolioId: number, from: string, deps: Revalue
       if (p.instrumentType === "EQUITY") ownStocks.set(p.symbol.toUpperCase(), price);
       else if (p.strike !== null) ownOptions.set(contractKey({ ...p, strike: p.strike }), price);
     }
-    // A stock its own row has no price for (bought back-dated) takes that day's daily close.
+    // A stock its own row has no price for (bought back-dated) takes that day's daily close, as
+    // does an expired option's underlying, which values it (#107).
     const stockPrices = new Map<string, Price>();
     for (const p of openPositions(positions)) {
-      if (p.instrumentType !== "EQUITY") continue;
+      const needsClose = p.instrumentType === "EQUITY" || expiredBefore(p.expiration, date);
+      if (!needsClose) continue;
       const symbol = p.symbol.toUpperCase();
+      if (stockPrices.has(symbol)) continue;
       const own = ownStocks.get(symbol);
       if (own) {
         stockPrices.set(symbol, own);

@@ -11,13 +11,14 @@
 // has no past. A stock is valued at that day's daily close; a day without one for a stock held is
 // left without a row, never given a made-up one. An option (or a Credit Spread's Legs) is valued
 // at its price in the Portfolio's last Daily Valuation before that day, flagged stale; one with no
-// stored price is left out and the row flagged incomplete. A Linked Portfolio is never backfilled:
+// stored price is left out and the row flagged incomplete. One already expired is valued at its
+// intrinsic value from its underlying's close that day, when there is one (#107). A Linked Portfolio is never backfilled:
 // its history exists only at its Broker, so it has a gap that charts draw straight across.
 //
 // Everything it reads and writes comes in through BackfillDeps, so it is tested with a fake
 // calendar and closes; dailyValuationLive.ts wires the real ones.
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { valuePortfolio, type ClosingPrices, type PortfolioValuation } from "./dailyValuation.js";
+import { expiredBefore, valuePortfolio, type ClosingPrices, type PortfolioValuation } from "./dailyValuation.js";
 import { MARKET_CALENDAR, type ValuationCalendar } from "./dailyValuationJob.js";
 import type { DailyValuationStore } from "./dailyValuationStore.js";
 import { foldPositions, type Position, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
@@ -36,6 +37,15 @@ export function transactionDay(executedAt: string): string {
 /** The calendar date `days` after `date` (before, when negative). */
 const shiftDay = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const earliest = (dates: readonly string[]) => dates.reduce((a, b) => (b < a ? b : a));
+
+/**
+ * The symbols whose daily closes value `txs`' Positions up to `lastDay`, upper-cased: every stock's,
+ * and the underlying of every option that expired before it, which values it from then on (#107).
+ */
+export function symbolsNeedingCloses(txs: readonly TxRow[], lastDay: string): string[] {
+  const needed = txs.filter((tx) => tx.instrument_type !== "OPTION" || expiredBefore(tx.expiration, lastDay));
+  return [...new Set(needed.map((tx) => tx.symbol.trim().toUpperCase()))];
+}
 
 /** The trading days from `from` to `to`, both inclusive, by the market calendar. */
 export function tradingDays(from: string, to: string, calendar: ValuationCalendar = MARKET_CALENDAR): string[] {
@@ -116,7 +126,10 @@ export async function backfillPortfolio(portfolioId: number, dates: readonly str
   const txs = deps.transactions(portfolioId).map((tx) => ({ tx, day: transactionDay(tx.executed_at) }));
   const spreadCloses = (deps.spreadCloses?.(portfolioId) ?? []).map((close) => ({ close, day: transactionDay(close.executed_at) }));
   const last = todo[todo.length - 1];
-  const symbols = [...new Set(txs.filter(({ tx, day }) => day <= last && tx.instrument_type !== "OPTION").map(({ tx }) => tx.symbol.trim().toUpperCase()))];
+  const symbols = symbolsNeedingCloses(
+    txs.filter(({ day }) => day <= last).map(({ tx }) => tx),
+    last
+  );
   const closes = symbols.length > 0 ? await deps.dailyCloses(symbols, todo[0]) : new Map<string, Map<string, number>>();
 
   for (const date of todo) {

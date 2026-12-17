@@ -171,6 +171,26 @@ describe("runDailyValuation", () => {
     expect(store.get(1, "2026-11-25")?.positions.map((p) => p.symbol)).toEqual(["AAPL"]);
   });
 
+  it("values an option held past its expiration at its intrinsic value from the underlying's close (#107)", async () => {
+    const expiredCall: SingleLegPosition = {
+      symbol: "TSLA",
+      instrumentType: "OPTION",
+      optionType: "CALL",
+      strike: 300,
+      expiration: "2026-11-20",
+      quantity: 1,
+      avgCost: 5,
+      realizedPnl: 0,
+      multiplier: 100,
+    };
+    closes.TSLA = 312;
+    deps.holdings = (id) => (id === 1 ? { positions: [expiredCall], cash: 100 } : null);
+    const result = await runDailyValuation("2026-11-25", deps);
+    expect(result).toEqual({ valued: [1], failed: [] });
+    expect(refreshed[0]).toContain("TSLA");
+    expect(store.get(1, "2026-11-25")).toMatchObject({ value: 1300, positions: [{ symbol: "TSLA", price: 12, value: 1200, stale: false }] });
+  });
+
   it("values only the Portfolios not yet valued that day, refreshing the watchlist again", async () => {
     brokerUp = false;
     await runDailyValuation("2026-11-25", deps);

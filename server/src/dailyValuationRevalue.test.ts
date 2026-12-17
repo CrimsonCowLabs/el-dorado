@@ -156,4 +156,25 @@ describe("settleLedgerChanges", () => {
       ["OPTION", 4, true],
     ]);
   });
+
+  it("values an option held past its expiration at its intrinsic value from the underlying's close (#107)", async () => {
+    store.save(day("2026-12-02", [row({ symbol: "AAPL", quantity: 10, price: 105 })]));
+    store.save(day("2026-12-03", [row({ symbol: "AAPL", quantity: 10, price: 110 })]));
+    closes.TSLA = { "2026-12-03": 310 };
+    const tsla = { instrument_type: "OPTION", option_type: "CALL", strike: 300, expiration: "2026-12-02" } as const;
+    transactions = [aaplBuy, tx({ symbol: "TSLA", side: "BUY", quantity: 1, price: 4, executed_at: "2026-12-01T15:00:00Z", ...tsla })];
+    changed("2026-12-01T15:00:00Z");
+
+    await settleLedgerChanges(deps);
+
+    // Unexpired on Dec 2 with no stored price, it is left out; expired on Dec 3, worth (310 − 300) × 100.
+    expect(store.list().map((v) => [v.date, v.value, v.incomplete])).toEqual([
+      ["2026-12-02", 1050 + 1000, true],
+      ["2026-12-03", 1100 + 1000 + 1000, false],
+    ]);
+    expect(store.get(1, "2026-12-03")?.positions.map((p) => [p.symbol, p.price, p.stale])).toEqual([
+      ["AAPL", 110, false],
+      ["TSLA", 10, false],
+    ]);
+  });
 });

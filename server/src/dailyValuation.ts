@@ -8,15 +8,16 @@
 // - A closed Position (quantity 0, #105) is skipped: it needs no price and has no row.
 // - A stock or option is valued at the source's price for that day, if it has a fresh one; else at
 //   a Linked Portfolio's Broker mark on the Position, stale; else at the source's stale price.
+// - An option already past its expiration (one held through it, or a Credit Spread's Leg) is valued
+//   at its intrinsic value from its underlying's fresh close that day (#107): a call at
+//   max(0, close − strike), a put at max(0, strike − close), not stale, ahead of any quote or mark.
+//   With no fresh close for the underlying it is priced as an unexpired one is.
 // - A Credit Spread is valued as its two Legs, the sold one short, sharing a `spread` name.
 // - A stock with no price at all means the Portfolio can't be valued that day: no made-up row.
 // - An option (or either Leg of a Credit Spread) with no price fails the day too, unless the
 //   caller's policy leaves it out, in which case the whole Position is left out and the day is
 //   flagged incomplete.
 // - The total is the Positions' value, summed as portfolioValues.ts sums it, plus cash.
-//
-// An option still held past its expiration is priced like any other, by the source (#107 will
-// value one at its intrinsic value here).
 import type { ValuedPosition } from "./dailyValuationStore.js";
 import type { OptionQuote } from "./portfolioValues.js";
 import type { CreditSpreadPosition, Position, SingleLegPosition } from "./routes/portfolio.js";
@@ -37,7 +38,7 @@ export interface OptionContract {
 
 /** Where a day's prices come from: each instrument's price and whether it is stale, or null for none. */
 export interface ClosingPrices {
-  /** A stock's or fund's price on the day, or null. */
+  /** A stock's or fund's price on the day, or null. Also asked for an expired option's underlying. */
   equity(symbol: string): Price | null;
   /** One option contract's price on the day, or null. */
   option(contract: OptionContract): Price | null;
@@ -55,6 +56,26 @@ export function optionMid(quote: OptionQuote | null): number | null {
   if (!quote || quote.bid === null || quote.ask === null) return null;
   if (quote.bid < 0 || quote.ask <= 0 || quote.ask < quote.bid) return null;
   return (quote.bid + quote.ask) / 2;
+}
+
+/** Whether an option with this expiration (YYYY-MM-DD) expired before `date`: on its expiration day it hasn't yet. */
+export function expiredBefore(expiration: string | null, date: string): boolean {
+  return expiration !== null && expiration < date;
+}
+
+/**
+ * An option contract's intrinsic value on `date` when it expired before that day and its
+ * underlying has a fresh close: a call's max(0, close − strike), a put's max(0, strike − close).
+ * Else null: it is priced as an unexpired one is.
+ */
+function intrinsicValueIfExpired(date: string, contract: OptionContract, prices: ClosingPrices): Price | null {
+  if (!expiredBefore(contract.expiration, date)) return null;
+  const type = contract.optionType?.toUpperCase();
+  if (type !== "CALL" && type !== "PUT") return null;
+  const close = prices.equity(contract.symbol);
+  if (!close || close.stale) return null;
+  const intrinsic = type === "CALL" ? close.price - contract.strike : contract.strike - close.price;
+  return { price: Math.max(0, intrinsic), stale: false };
 }
 
 /** The source's fresh price, else the Broker's mark (stale), else the source's stale price. */
@@ -85,13 +106,14 @@ function optionRow(contract: OptionContract, price: Price, quantity: number, mul
   };
 }
 
-function valueSpread(s: CreditSpreadPosition, prices: ClosingPrices): Valued {
+function valueSpread(date: string, s: CreditSpreadPosition, prices: ClosingPrices): Valued {
   const leg = (strike: number) => ({ symbol: s.symbol, expiration: s.expiration, optionType: s.optionType, strike });
   const short = leg(s.shortStrike);
   const long = leg(s.longStrike);
-  const shortPrice = prices.option(short);
+  const legPrice = (contract: OptionContract) => intrinsicValueIfExpired(date, contract, prices) ?? prices.option(contract);
+  const shortPrice = legPrice(short);
   if (!shortPrice) return { problem: `no price for ${describe(s, s.shortStrike)}`, unpricedOption: true };
-  const longPrice = prices.option(long);
+  const longPrice = legPrice(long);
   if (!longPrice) return { problem: `no price for ${describe(s, s.longStrike)}`, unpricedOption: true };
   const name = describe(s, `${s.shortStrike}/${s.longStrike}`);
   return {
@@ -101,10 +123,10 @@ function valueSpread(s: CreditSpreadPosition, prices: ClosingPrices): Valued {
   };
 }
 
-function valueOption(o: SingleLegPosition, prices: ClosingPrices): Valued {
+function valueOption(date: string, o: SingleLegPosition, prices: ClosingPrices): Valued {
   if (o.strike === null) return { problem: `no strike for option ${o.symbol}`, unpricedOption: true };
   const contract = { symbol: o.symbol, expiration: o.expiration, optionType: o.optionType, strike: o.strike };
-  const found = withBrokerMark(prices.option(contract), o.markPrice);
+  const found = intrinsicValueIfExpired(date, contract, prices) ?? withBrokerMark(prices.option(contract), o.markPrice);
   if (!found) return { problem: `no price for ${describe(o, o.strike)}`, unpricedOption: true };
   const row = optionRow(contract, found, o.quantity, o.multiplier, null);
   return { rows: [row], value: row.value };
@@ -143,9 +165,9 @@ export function valuePortfolio(
   for (const p of openPositions(holdings.positions)) {
     const valued =
       p.instrumentType === "CREDIT_SPREAD"
-        ? valueSpread(p as CreditSpreadPosition, prices)
+        ? valueSpread(date, p as CreditSpreadPosition, prices)
         : p.instrumentType === "OPTION"
-          ? valueOption(p as SingleLegPosition, prices)
+          ? valueOption(date, p as SingleLegPosition, prices)
           : valueEquity(p as SingleLegPosition, prices);
     if ("problem" in valued) {
       if (valued.unpricedOption && unpricedOptions === "leave out") {

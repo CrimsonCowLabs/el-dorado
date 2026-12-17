@@ -126,10 +126,55 @@ describe("valuePortfolio", () => {
     expect(at(prices())).toEqual({ ok: false, problem: "no price for MSFT 2027-01-15 400 PUT" });
   });
 
-  it("values an option still held past its expiration like any unquoted one, at its last known mark", () => {
+  it("values an option still held past its expiration at its intrinsic value from the underlying's close, not its mark (#107)", () => {
+    const expiredPut = { ...put, expiration: "2026-12-11", markPrice: 7 };
+    const r = valuePortfolio(DAY, { positions: [expiredPut], cash: 0 }, prices({ closes: { MSFT: 390 }, marks: { "MSFT 400": 9.5 } }));
+    // A put: max(0, 400 − 390) × 2 × 100.
+    expect(r.ok && r.positions[0]).toMatchObject({ price: 10, value: 2000, stale: false });
+    const expiredCall = { ...put, optionType: "CALL", strike: 380, expiration: "2026-12-11" };
+    const call = valuePortfolio(DAY, { positions: [expiredCall], cash: 0 }, prices({ closes: { MSFT: 390 }, quotes: { "MSFT 380": { bid: 1, ask: 2, last: 1 } } }));
+    expect(call.ok && call.positions[0]).toMatchObject({ price: 10, value: 2000, stale: false });
+    // Out of the money it is worthless.
+    const otm = valuePortfolio(DAY, { positions: [{ ...expiredCall, strike: 395 }], cash: 0 }, prices({ closes: { MSFT: 390 } }));
+    expect(otm).toMatchObject({ ok: true, value: 0, positions: [{ price: 0, value: 0, stale: false }] });
+    // A short one is a liability: 2 written puts, 10 in the money, cost 2000 to close.
+    const short = valuePortfolio(DAY, { positions: [{ ...expiredPut, quantity: -2 }], cash: 0 }, prices({ closes: { MSFT: 390 } }));
+    expect(short).toMatchObject({ ok: true, value: -2000, positions: [{ price: 10, quantity: -2, value: -2000, stale: false }] });
+  });
+
+  it("values an option on its expiration day like any other, from its quote", () => {
+    const today = { ...put, expiration: DAY };
+    const r = valuePortfolio(DAY, { positions: [today], cash: 0 }, prices({ closes: { MSFT: 390 }, quotes: { "MSFT 400": { bid: 9, ask: 9.2, last: 3 } } }));
+    expect(r.ok && r.positions[0]).toMatchObject({ price: 9.1, stale: false });
+  });
+
+  it("values an expired option whose underlying has no close that day as an unexpired one, at its last known mark", () => {
     const expired = { ...put, expiration: "2026-12-11" };
-    const r = valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices({ closes: { MSFT: 390 }, marks: { "MSFT 400": 9.5 } }));
+    const r = valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices({ marks: { "MSFT 400": 9.5 } }));
     expect(r.ok && r.positions[0]).toMatchObject({ price: 9.5, value: 1900, stale: true });
+    expect(valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices())).toEqual({ ok: false, problem: "no price for MSFT 2026-12-11 400 PUT" });
+  });
+
+  it("doesn't take an underlying's stale price for its close when valuing an expired option", () => {
+    const expired = { ...put, expiration: "2026-12-11" };
+    const r = valuePortfolio(DAY, { positions: [expired], cash: 0 }, prices({ fallbacks: { MSFT: 390 }, marks: { "MSFT 400": 9.5 } }));
+    expect(r.ok && r.positions[0]).toMatchObject({ price: 9.5, stale: true });
+  });
+
+  it("values an expired Credit Spread from its two Legs' intrinsic values", () => {
+    const expired = { ...spread, expiration: "2026-12-11" };
+    const r = valuePortfolio(DAY, { positions: [expired], cash: 1000 }, prices({ closes: { SPY: 497 }, marks: { "SPY 500": 9, "SPY 495": 1 } }));
+    expect(r).toEqual({
+      ok: true,
+      // The short 500 put is worth 3, the long 495 put nothing: closing it would cost 3 × 100 × 2 = 600.
+      value: 400,
+      cash: 1000,
+      incomplete: false,
+      positions: [
+        { symbol: "SPY", instrumentType: "OPTION", optionType: "PUT", strike: 500, expiration: "2026-12-11", quantity: -2, price: 3, value: -600, stale: false, spread: "SPY 2026-12-11 500/495 PUT" },
+        { symbol: "SPY", instrumentType: "OPTION", optionType: "PUT", strike: 495, expiration: "2026-12-11", quantity: 2, price: 0, value: 0, stale: false, spread: "SPY 2026-12-11 500/495 PUT" },
+      ],
+    });
   });
 
   it("values a Credit Spread as its two Legs, the sold one short", () => {
