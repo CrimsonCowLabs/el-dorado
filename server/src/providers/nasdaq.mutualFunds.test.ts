@@ -51,6 +51,10 @@ describe("a mutual fund's quote from Nasdaq", () => {
       change: 1.12,
       changePercent: 0.49,
       previousClose: 230.35,
+      // A NAV is the day's one price: its open, high and low too.
+      open: 231.47,
+      high: 231.47,
+      low: 231.47,
       bid: null,
       ask: null,
       volume: null,
@@ -59,6 +63,7 @@ describe("a mutual fund's quote from Nasdaq", () => {
       source: "nasdaq",
     });
     // The NAV is for Dec 15's close, whenever it is read.
+    expect(nasdaq.isNavPriced("fxaix")).toBe(true);
     expect(new Date(q.time! * 1000).toLocaleDateString("en-CA", { timeZone: "America/New_York" })).toBe("2026-12-15");
   });
 });
@@ -80,7 +85,8 @@ describe("a stock and an ETF from Nasdaq, as before", () => {
   it("asks for a stock as a stock, with its quote as before and no quote time", async () => {
     const q = await nasdaq.quote("AAPL");
     expect(assetClassesAsked("info")).toEqual(["stocks"]);
-    expect(q).toMatchObject({ price: 274.61, bid: 274.6, ask: 274.65, volume: 48213117, low: 272.33, high: 277.88, time: null });
+    expect(nasdaq.isNavPriced("AAPL")).toBe(false);
+    expect(q).toMatchObject({ price: 274.61, open: null, bid: 274.6, ask: 274.65, volume: 48213117, low: 272.33, high: 277.88, time: null });
   });
 
   it("keeps a stock's full bars and still drops a point with no open, high, low or close", async () => {

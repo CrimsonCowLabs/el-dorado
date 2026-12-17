@@ -498,6 +498,21 @@ describe("price-history service: incremental refresh of the stored daily series"
       expect(bars.at(-1)).toMatchObject({ time: TODAY, close: 20 });
     });
 
+    // #102: a mutual fund's only price a day is its NAV, which Nasdaq's series carries once it
+    // posts. Another provider's or a quote's "today" bar could be yesterday's NAV, taken by the
+    // Daily Valuation job for today's close.
+    it("asks for no today bar for a symbol priced at a NAV", async () => {
+      seed("INCFUND");
+      const yahoo = vi.fn(async () => [dayBar(TODAY, 20)]);
+      const { sources: s, calls } = sources({ nasdaq: nasdaqToYesterday, yahoo, navPriced: (symbol) => symbol === "INCFUND" });
+
+      const bars = await refresh(s, "INCFUND", NOW);
+
+      expect(calls).toEqual(["nasdaq"]);
+      expect(s.appendTodaysBar).not.toHaveBeenCalled();
+      expect(bars.at(-1)!.time).toBe(YESTERDAY);
+    });
+
     it("stores no today bar when a live provider answers without one (a market holiday)", async () => {
       seed("INCHOLIDAY");
       const { sources: s } = sources({ nasdaq: nasdaqToYesterday, yahoo: async () => [] });

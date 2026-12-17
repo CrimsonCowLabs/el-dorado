@@ -138,6 +138,14 @@ function assetClassOf(asset: unknown): AssetClass {
 // the process lifetime to avoid a lookup on every quote/history request.
 const assetClassCache = new Map<string, AssetClass>();
 
+/**
+ * Whether Nasdaq has already found `symbol` to be a mutual fund, priced once a day at its NAV
+ * (#102). Asks nothing: a symbol not yet quoted or charted through Nasdaq is false.
+ */
+export function isNavPriced(symbol: string): boolean {
+  return assetClassCache.get(symbol.toUpperCase()) === "mutualfunds";
+}
+
 async function resolveAssetClass(symbol: string): Promise<AssetClass> {
   const sym = symbol.toUpperCase();
   const cached = assetClassCache.get(sym);
@@ -180,6 +188,7 @@ export async function quote(symbol: string): Promise<Quote> {
   ]);
 
   const price = money(info.primaryData?.lastSalePrice);
+  const nav = assetclass === "mutualfunds";
   const prevClose = money(info.primaryData?.previousClose) ?? money(summary?.summaryData?.PreviousClose?.value);
   const change = money(info.primaryData?.netChange);
   const pctChange = typeof info.primaryData?.percentageChange === "string"
@@ -199,9 +208,10 @@ export async function quote(symbol: string): Promise<Quote> {
     price,
     change,
     changePercent: isFinite(pctChange as number) ? pctChange : null,
-    open: null,
-    high: dayHigh ?? null,
-    low: dayLow ?? null,
+    // A fund's NAV is its one price of the day: its open, high and low as well.
+    open: nav ? price : null,
+    high: nav ? price : dayHigh ?? null,
+    low: nav ? price : dayLow ?? null,
     previousClose: prevClose,
     bid: money(info.primaryData?.bidPrice),
     ask: money(info.primaryData?.askPrice),
@@ -218,7 +228,7 @@ export async function quote(symbol: string): Promise<Quote> {
     currency: "USD",
     exchange: info.exchange ?? null,
     marketState: info.marketStatus ?? null,
-    time: assetclass === "mutualfunds" ? navTime(info.primaryData?.lastTradeTimestamp) : null,
+    time: nav ? navTime(info.primaryData?.lastTradeTimestamp) : null,
     source: "nasdaq",
   };
 }

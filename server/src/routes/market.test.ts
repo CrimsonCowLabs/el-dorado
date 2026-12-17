@@ -300,7 +300,7 @@ describe("appendTodaysBar", () => {
     it("appends today's bar at the NAV once it is today's", async () => {
       const now = new Date("2026-12-15T23:30:00Z"); // Tuesday Dec 15, 18:30 EST
       const patched = await appendTodaysBar("FXAIX", [dayBar("2026-12-14T00:00:00Z")], now);
-      expect(patched[1]).toMatchObject({ time: Date.UTC(2026, 11, 15) / 1000, close: 231.47 });
+      expect(patched[1]).toEqual({ time: Date.UTC(2026, 11, 15) / 1000, open: 231.47, high: 231.47, low: 231.47, close: 231.47, volume: 0 });
     });
   });
 

@@ -117,6 +117,9 @@ export type PriceHistorySources = {
    * end-of-day daily series. For the stored daily series this is only the
    * last resort, when no provider returns a real bar for today. */
   appendTodaysBar: (symbol: string, candles: Candle[]) => Promise<Candle[]>;
+  /** Whether the symbol is priced once a day at a NAV (a US mutual fund, #102). Its daily
+   * series never has a forming bar, so no today's bar is asked for or built for it. */
+  navPriced?: (symbol: string) => boolean;
 };
 
 export type PriceHistoryOptions = {
@@ -346,8 +349,9 @@ export async function appendTodaysBar(
     if (!cachedQuote) cacheStore(`quote:${symbol}`, q, QUOTE_TTL);
     if (q.price === null) return candles;
     const time = todaysBarTime(now);
-    // A quote dated before today (a mutual fund's NAV until today's posts, #102) isn't today's price.
-    if (q.time !== null && etClock(new Date(q.time * 1000)).date < etClock(now).date) return candles;
+    // A quote dated before today (a mutual fund's NAV until today's posts, #102) isn't today's
+    // price; nor is a fund's NAV that carries no date.
+    if (q.time === null ? nasdaq.isNavPriced(symbol) : etClock(new Date(q.time * 1000)).date < etClock(now).date) return candles;
     const open = q.open ?? q.previousClose ?? q.price;
     return [
       ...candles,
@@ -872,6 +876,7 @@ const liveSources: PriceHistorySources = {
       : binance.history(symbol, request),
   vix: (_symbol, request) => vixHistory(request),
   appendTodaysBar: (symbol, candles) => appendTodaysBar(symbol, candles),
+  navPriced: (symbol) => nasdaq.isNavPriced(symbol),
 };
 
 export function createPriceHistoryService(
@@ -1231,7 +1236,7 @@ export function createPriceHistoryService(
       for (const b of answered.candles.map(toDailyBar)) if (b.time >= from) byTime.set(b.time, b);
       let bars = [...byTime.values()].sort((a, b) => a.time - b.time);
       const today = todaysBarTime(now());
-      if (marketLikelyOpenedToday(now()) && !byTime.has(today)) {
+      if (marketLikelyOpenedToday(now()) && !byTime.has(today) && !sources.navPriced?.(symbol)) {
         const todayBar = await fetchTodaysBar(symbol, answered.name, bars, today);
         if (todayBar) bars = [...bars, todayBar];
       }
