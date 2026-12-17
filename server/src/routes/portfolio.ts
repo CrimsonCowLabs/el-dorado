@@ -28,6 +28,7 @@ import {
 } from "../linkedPortfolios.js";
 // A Linked Portfolio's Transactions are imported from its Broker's fills (eodgooch/OpenTerminal#197).
 import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
+import { portfolioImportInfo } from "../positionsImport/service.js";
 
 export const portfolioRouter = Router();
 
@@ -42,6 +43,8 @@ const linkOf = (portfolioId: number, links = allPortfolioLinks()) => {
 };
 // A Portfolio as the API lists it: with its Account Type (ADR-0019, #54), its link, and a manual
 // one's Cash Balance and when it was last set (#55); null for a Linked one, whose cash its Broker reports.
+// With `positionsImport` (ADR-0024, #103): the broker account a Positions Import matches it by,
+// masked, and its latest import, which can be undone; null until a positions file's account is matched to it.
 type PortfolioRow = {
   id: number;
   name: string;
@@ -49,9 +52,10 @@ type PortfolioRow = {
   account_type: AccountType;
   cash_balance: number;
   cash_updated_at: string | null;
+  broker_account_number: string | null;
 };
-const PORTFOLIO_ROW_SQL = "SELECT id, name, created_at, account_type, cash_balance, cash_updated_at FROM portfolios";
-const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, ...p }: PortfolioRow, links = allPortfolioLinks()) => {
+const PORTFOLIO_ROW_SQL = "SELECT id, name, created_at, account_type, cash_balance, cash_updated_at, broker_account_number FROM portfolios";
+const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, broker_account_number, ...p }: PortfolioRow, links = allPortfolioLinks()) => {
   const link = linkOf(p.id, links);
   return {
     ...p,
@@ -59,6 +63,7 @@ const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, ...p }: Po
     cashBalance: link ? null : cash_balance,
     cashUpdatedAt: link ? null : cash_updated_at,
     link,
+    positionsImport: portfolioImportInfo({ id: p.id, broker_account_number }),
   };
 };
 portfolioRouter.get("/", (req, res) => {

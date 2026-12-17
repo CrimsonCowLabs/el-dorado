@@ -85,6 +85,7 @@ let store: DailyValuationStore;
 let brokerUp: boolean;
 let closes: Record<string, number>;
 let refreshed: string[][];
+let imported: Record<string, number>;
 let deps: DailyValuationDeps;
 
 afterEach(() => vi.restoreAllMocks());
@@ -99,6 +100,7 @@ beforeEach(() => {
   brokerUp = true;
   closes = { AAPL: 200, MSFT: 400 };
   refreshed = [];
+  imported = {};
   const holdings: Record<number, { positions: SingleLegPosition[]; cash: number }> = {
     1: { positions: [stock("AAPL", 2)], cash: 100 },
     2: { positions: [stock("MSFT", 1)], cash: 50 },
@@ -115,6 +117,7 @@ beforeEach(() => {
       return new Map(symbols.filter((s) => s in closes).map((s) => [s, closes[s]]));
     },
     optionQuotes: async () => () => null,
+    importedPrice: (id, symbol, onOrBefore) => (id === 1 && onOrBefore === "2026-11-27" ? (imported[symbol] ?? null) : null),
   };
 });
 
@@ -212,6 +215,20 @@ describe("tickDailyValuation", () => {
         { symbol: "FXAIX", price: 230, value: 2300, stale: true },
       ],
     });
+  });
+
+  // #103: a Positions Import's latest price for the holding goes ahead of the last Daily Valuation's.
+  it("prefers the holding's latest imported price, stale, to its last Daily Valuation's on the last try", async () => {
+    deps.holdings = (id) => (id === 1 ? { positions: [stock("FXAIX", 10), stock("QZFUX", 2)], cash: 0 } : null);
+    closes.FXAIX = 230;
+    await tick("2026-11-25T16:30");
+    delete closes.FXAIX;
+    imported = { QZFUX: 45.1, FXAIX: 231.5 };
+    for (const time of ["13:30", "14:00", "14:30", "15:00"]) await tick(`2026-11-27T${time}`);
+    expect(store.get(1, "2026-11-27")?.positions).toMatchObject([
+      { symbol: "FXAIX", price: 231.5, stale: true },
+      { symbol: "QZFUX", price: 45.1, value: 90.2, stale: true },
+    ]);
   });
 
   it("still leaves a holding with no close and no earlier Daily Valuation out on the last try", async () => {

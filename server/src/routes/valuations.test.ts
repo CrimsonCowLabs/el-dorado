@@ -173,6 +173,7 @@ describe("Daily Valuations", () => {
         { id: main, points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }] },
         { id: roth, points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }] },
       ],
+      marks: [],
     });
   });
 

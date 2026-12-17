@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { moveLlmProviderToFirstAdmin, moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
 import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
+import { POSITIONS_IMPORTS_TABLE_SQL } from "./positionsImport/store.js";
 import { envString } from "./env.js";
 import { FIRST_ADMIN_ID, USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers, requireUserId } from "./users.js";
 
@@ -63,7 +64,19 @@ const BROKER_FILL_COLUMNS: Array<{ name: string; ddl: string }> = [
 // addUserIdColumn, ahead of every rebuild below, which so carries it across.
 const USER_ID_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "user_id", ddl: USER_ID_COLUMN_DDL }];
 
-const TRANSACTION_COLUMNS = [...OPTION_COLUMNS, ...PENDING_ACTION_COLUMNS, ...SPREAD_COLUMNS, ...BROKER_FILL_COLUMNS, ...USER_ID_COLUMNS];
+// A Transaction a Positions Import wrote (ADR-0024, #103): the positions_imports row whose undo
+// deletes it. NULL for every other Transaction. Not a foreign key, so adding it to an older table
+// needs no rebuild; the import row outlives it (undo only marks the import undone).
+const POSITIONS_IMPORT_COLUMNS: Array<{ name: string; ddl: string }> = [{ name: "positions_import_id", ddl: "positions_import_id INTEGER" }];
+
+const TRANSACTION_COLUMNS = [
+  ...OPTION_COLUMNS,
+  ...PENDING_ACTION_COLUMNS,
+  ...SPREAD_COLUMNS,
+  ...BROKER_FILL_COLUMNS,
+  ...USER_ID_COLUMNS,
+  ...POSITIONS_IMPORT_COLUMNS,
+];
 
 // Shared by the CREATE TABLE below (fresh DBs) and the rebuild that widens the source CHECK
 // on an existing one (further down), so the two can't drift apart.
@@ -127,6 +140,8 @@ END;
 // to ACCOUNT_TYPES later needs the table rebuilt, as the transactions source CHECK was below.
 // Then a manual Portfolio's Cash Balance (ADR-0019, #55): dollars, negative allowed, 0 until set,
 // and when it was last set, NULL until it is. A Linked Portfolio's cash is its Broker's instead.
+// Then the broker's account number a Positions Import matches it by (ADR-0024, #103), NULL until
+// a positions file's account is matched to it; unique among its User's (an index further down).
 const PORTFOLIO_COLUMNS = [
   {
     name: "account_type",
@@ -134,6 +149,7 @@ const PORTFOLIO_COLUMNS = [
   },
   { name: "cash_balance", ddl: "cash_balance REAL NOT NULL DEFAULT 0" },
   { name: "cash_updated_at", ddl: "cash_updated_at TEXT" },
+  { name: "broker_account_number", ddl: "broker_account_number TEXT" },
 ];
 
 // A Pending Action's operations: a Transaction's ADD, EDIT or DELETE (ADR-0002), SET_CASH, a
@@ -320,6 +336,9 @@ ${SETTINGS_TABLE_SQL}
 -- Daily Valuations (ADR-0020, #56): each Portfolio's value on each trading day, with a row per
 -- Position, and the end-of-day job's record of the days it ran. See dailyValuationStore.ts.
 ${DAILY_VALUATION_TABLES_SQL}
+-- Positions Imports (ADR-0024, #103): each positions file account applied to a Portfolio. See
+-- positionsImport/store.ts.
+${POSITIONS_IMPORTS_TABLE_SQL}
 `);
 
 // Users (ADR-0021, #60): the Owner Account becomes the first User and an Admin, with its passkeys
@@ -339,6 +358,7 @@ export const OWNED_TABLES = [
   "pending_orders",
   "daily_valuations",
   "daily_valuation_positions",
+  "positions_imports",
   "memory_entries",
   "audit_log",
 ];
@@ -507,6 +527,12 @@ if (!portfoliosSql.includes(PORTFOLIOS_UNIQUE_DDL)) {
 // user_id was added with the first Admin's id as its default (above, or by a release from #60 on),
 // is rebuilt without it. Last, so each rebuild above has already run on it.
 for (const table of OWNED_TABLES) requireUserId(db, table);
+
+// A broker's account number matches one of a User's Portfolios at most (ADR-0024, #103). Made after
+// every rebuild of portfolios above, which would drop it.
+db.exec(
+  "CREATE UNIQUE INDEX IF NOT EXISTS portfolios_broker_account_idx ON portfolios(user_id, broker_account_number) WHERE broker_account_number IS NOT NULL"
+);
 
 // A fresh database starts with one Portfolio, the first Admin's: the first User /setup makes.
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();

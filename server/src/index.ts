@@ -47,6 +47,8 @@ import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.j
 import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { valuationsRouter } from "./routes/valuations.js";
+import { positionsImportRouter } from "./routes/positionsImport.js";
+import { importMarks } from "./positionsImport/service.js";
 import { usersPortfolios } from "./portfolioOwnership.js";
 import { ordersRouter } from "./routes/orders.js";
 import { pendingOrdersRouter } from "./routes/pendingOrders.js";
@@ -148,6 +150,11 @@ app.use(
 const workspaceStore = openWorkspaceStore(db);
 mountWorkspaceRoutes(app, workspaceStore);
 
+// A Positions Import (ADR-0024, #103): a broker's positions file, previewed, applied and undone.
+// Mounted ahead of the blanket express.json() below, whose 100 KB cap a file of many accounts
+// could pass, with a 2 MB cap of its own.
+app.use("/api/portfolios/positions-import", requireApiKey, express.json({ limit: "2mb" }), positionsImportRouter);
+
 app.use(express.json());
 
 // The auth API (ADR-0016, #17, ADR-0021): each User's username, password and passkeys that sign
@@ -189,6 +196,8 @@ app.use(
   valuationsRouter({
     store: openDailyValuationStore(db),
     portfolios: usersPortfolios,
+    // The day each Portfolio's first Positions Import landed (#103), which the chart marks.
+    marks: importMarks,
     // Rebuild history (#57) on the Accounts page.
     rebuild: (id, today) => rebuildHistory(id, today, liveBackfillDeps()),
   })

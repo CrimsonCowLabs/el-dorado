@@ -96,3 +96,21 @@ describe("the Cash Balance migration (#55)", () => {
     ).toThrow(/FOREIGN KEY/);
   });
 });
+
+// The same old terminal.db gains what a Positions Import needs (ADR-0024, #103).
+describe("the Positions Import migration (#103)", () => {
+  it("gives every Portfolio no broker account number, every Transaction no import, and adds positions_imports", () => {
+    expect(db.prepare("SELECT id, broker_account_number FROM portfolios ORDER BY id").all()).toEqual([
+      { id: 1, broker_account_number: null },
+      { id: 2, broker_account_number: null },
+    ]);
+    expect(db.prepare("SELECT positions_import_id FROM transactions WHERE id = 1").get()).toEqual({ positions_import_id: null });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM positions_imports").get()).toEqual({ n: 0 });
+  });
+
+  it("lets a broker account number match one of a User's Portfolios at most", () => {
+    db.prepare("UPDATE portfolios SET broker_account_number = 'Z90000017' WHERE id = 1").run();
+    expect(() => db.prepare("UPDATE portfolios SET broker_account_number = 'Z90000017' WHERE id = 2").run()).toThrow(/UNIQUE/);
+    db.prepare("UPDATE portfolios SET broker_account_number = NULL").run();
+  });
+});

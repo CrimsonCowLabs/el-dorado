@@ -7,7 +7,8 @@
 // unreachable, no price for a holding) is retried every RETRY_MINUTES that evening, up to
 // MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day. On the last try, a
 // stock or fund still without a close (a mutual fund whose NAV hasn't posted, #102) is valued at
-// its price in the Portfolio's last Daily Valuation, stale, rather than leave the Portfolio out.
+// its latest price from a Positions Import (#103), else its price in the Portfolio's last Daily
+// Valuation, stale, rather than leave the Portfolio out.
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
@@ -64,6 +65,8 @@ export interface DailyValuationDeps {
   refreshDailyCloses(symbols: string[], date: string): Promise<Map<string, number>>;
   /** The quotes of the option contracts in `positions`. */
   optionQuotes(positions: Position[]): Promise<OptionQuotes>;
+  /** A stock's or fund's last price in the Portfolio's latest Positions Import on or before `onOrBefore` that lists it (#103), or null. */
+  importedPrice(portfolioId: number, symbol: string, onOrBefore: string): number | null;
 }
 
 export interface DailyValuationResult {
@@ -74,11 +77,11 @@ export interface DailyValuationResult {
 /**
  * The price a stock or fund with no close by the day's last try is valued at, stale, rather than
  * leave its Portfolio without a row (#102): a mutual fund's NAV posts after the close, sometimes
- * after every try. Its price in the Portfolio's last Daily Valuation, or null. A Positions
- * Import's latest price for it (ADR-0024, #103) goes ahead of that once there is one.
+ * after every try. Its latest price from a Positions Import (ADR-0024, #103) on or before the
+ * day, else its price in the Portfolio's last Daily Valuation, else null.
  */
 function fallbackPrice(deps: DailyValuationDeps, portfolioId: number, symbol: string, date: string): number | null {
-  return deps.store.lastEquityPrice(portfolioId, symbol, date);
+  return deps.importedPrice(portfolioId, symbol, date) ?? deps.store.lastEquityPrice(portfolioId, symbol, date);
 }
 
 /**

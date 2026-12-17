@@ -1,13 +1,15 @@
 // Valuation history (ADR-0020, #56), behind the X-Api-Key check like the rest of /api/portfolios:
 //
 //   GET /api/portfolios/valuations?range=1M|3M|YTD|1Y|ALL   (default 1Y)
-//     -> { range, from, total, groups: [{ id, points }], portfolios: [{ id, points }] }
+//     -> { range, from, total, groups: [{ id, points }], portfolios: [{ id, points }], marks: [{ portfolioId, date, label }] }
 //
 // Each series is a list of { date, value, backfilled } from the stored Daily Valuations: the
 // balance, each Account Type group (taxable, retirement, other) and each Portfolio, counting only
 // the User's own Portfolios (ADR-0021, #61). A day on which a Portfolio was left without a Daily
 // Valuation is missing from its series and from the sums it counts in, so a chart draws straight
-// across it. 400 for a range it doesn't know.
+// across it. `marks` are days the chart marks, whatever the range: the day a Portfolio's first
+// Positions Import landed ("Fidelity Rollover IRA added", ADR-0024, #103), where its series starts
+// with no history before it. 400 for a range it doesn't know.
 //
 //   POST /api/portfolios/valuations/:id/rebuild
 //     -> { stored: [date], skipped: [{ date, problem }] }
@@ -27,6 +29,7 @@ export function valuationsRouter({
   store,
   portfolios,
   rebuild,
+  marks = () => [],
   now = () => new Date(),
 }: {
   store: DailyValuationStore;
@@ -34,6 +37,8 @@ export function valuationsRouter({
   portfolios: (userId: number) => Array<{ id: number; accountType: string }>;
   /** Rebuilds one Portfolio's history up to the day before `today`: rebuildHistory with its deps. */
   rebuild: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
+  /** The User's chart marks: each Portfolio's first Positions Import's day. */
+  marks?: (userId: number) => Array<{ portfolioId: number; date: string; label: string }>;
   now?: () => Date;
 }): Router {
   const router = Router();
@@ -44,7 +49,7 @@ export function valuationsRouter({
     const list = portfolios(currentUser(req).id);
     // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
     const points = store.list({ portfolioIds: list.map((p) => p.id) });
-    res.json(valuationHistory(points, list, range, etClock(now()).date));
+    res.json({ ...valuationHistory(points, list, range, etClock(now()).date), marks: marks(currentUser(req).id) });
   });
   router.post("/:id/rebuild", async (req, res) => {
     const id = Number(req.params.id);

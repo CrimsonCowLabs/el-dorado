@@ -11,6 +11,7 @@ import type { DailyValuationDeps } from "./dailyValuationJob.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { isLinkedPortfolio, syncLinkedPortfolio } from "./linkedPortfolios.js";
 import { brokerRegistry } from "./plugins/brokers.js";
+import { lastImportedPrice } from "./positionsImport/service.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
 import { computePositions, portfolioSpreadCloses, portfolioTransactions } from "./routes/portfolio.js";
@@ -59,6 +60,7 @@ export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuatio
     watchlist: () => workspace.watchlistSymbols(),
     refreshDailyCloses,
     optionQuotes: fetchOptionQuotes,
+    importedPrice: lastImportedPrice,
   };
 }
 
