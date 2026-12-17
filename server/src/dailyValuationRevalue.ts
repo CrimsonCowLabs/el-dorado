@@ -17,9 +17,10 @@
 // Everything it reads and writes comes in through RevalueDeps, so it is tested without a market;
 // dailyValuationLive.ts wires the real ones.
 import { transactionDay } from "./dailyValuationBackfill.js";
-import { valuePortfolio } from "./dailyValuation.js";
-import type { DailyValuationStore, ValuedPosition } from "./dailyValuationStore.js";
-import { foldPositions, type CreditSpreadPosition, type Position, type SingleLegPosition, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
+import { openPositions, valuePortfolio, type ClosingPrices, type Price } from "./dailyValuation.js";
+import type { DailyValuationStore } from "./dailyValuationStore.js";
+import { contractKey } from "./portfolioValues.js";
+import { foldPositions, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
 
 export interface RevalueDeps {
   store: DailyValuationStore;
@@ -31,18 +32,6 @@ export interface RevalueDeps {
   spreadCloses(portfolioId: number): SpreadCloseRow[];
   /** Each of `symbols`' daily closes from `from` (YYYY-MM-DD) on, by date. A symbol that fails is left out. */
   dailyCloses(symbols: string[], from: string): Promise<Map<string, Map<string, number>>>;
-}
-
-const contractKey = (symbol: string, expiration: string | null, optionType: string | null, strike: number | null) =>
-  `${symbol.toUpperCase()}|${expiration ?? ""}|${optionType === "PUT" ? "PUT" : "CALL"}|${strike ?? ""}`;
-
-/** The option strikes a Position is made of: none for a stock. */
-function strikes(p: Position): Array<number | null> {
-  if (p.instrumentType === "CREDIT_SPREAD") {
-    const s = p as CreditSpreadPosition;
-    return [s.shortStrike, s.longStrike];
-  }
-  return p.instrumentType === "OPTION" ? [(p as SingleLegPosition).strike] : [];
 }
 
 /** Re-values one manual Portfolio's stored days from `from` on, against its ledger as it stands. */
@@ -62,57 +51,51 @@ async function revaluePortfolio(portfolioId: number, from: string, deps: Revalue
   for (const { date } of days) {
     const stored = deps.store.get(portfolioId, date);
     if (!stored) continue;
-    const own = new Map<string, ValuedPosition>(stored.positions.map((p) => [contractKey(p.symbol, p.expiration, p.optionType, p.strike), p]));
     const positions = foldPositions(
       txs.filter(({ day }) => day <= date).map(({ tx }) => tx),
       closes.filter(({ day }) => day <= date).map(({ close }) => close)
-    ).filter((p) => p.quantity !== 0);
+    );
 
-    const stockCloses = new Map<string, number>();
-    for (const p of positions) {
-      if (p.instrumentType !== "EQUITY") continue;
-      const close = own.get(contractKey(p.symbol, null, null, null))?.price ?? (await barClose(p.symbol, date));
-      if (close !== null) stockCloses.set(p.symbol.toUpperCase(), close);
+    // The day's own prices, as fresh or stale as they were stored.
+    const ownStocks = new Map<string, Price>();
+    const ownOptions = new Map<string, Price>();
+    for (const p of stored.positions) {
+      const price = { price: p.price, stale: p.stale };
+      if (p.instrumentType === "EQUITY") ownStocks.set(p.symbol.toUpperCase(), price);
+      else if (p.strike !== null) ownOptions.set(contractKey({ ...p, strike: p.strike }), price);
     }
-    const optionPrice = (symbol: string, expiration: string | null, optionType: string | null, strike: number) =>
-      own.get(contractKey(symbol, expiration, optionType, strike)) ?? null;
-    const earlierPrice = (symbol: string, expiration: string | null, optionType: string | null, strike: number) =>
-      deps.store.lastOptionPrice(portfolioId, { symbol, expiration, optionType, strike }, date);
+    // A stock its own row has no price for (bought back-dated) takes that day's daily close.
+    const stockPrices = new Map<string, Price>();
+    for (const p of openPositions(positions)) {
+      if (p.instrumentType !== "EQUITY") continue;
+      const symbol = p.symbol.toUpperCase();
+      const own = ownStocks.get(symbol);
+      if (own) {
+        stockPrices.set(symbol, own);
+        continue;
+      }
+      const close = await barClose(symbol, date);
+      if (close !== null) stockPrices.set(symbol, { price: close, stale: false });
+    }
+    const prices: ClosingPrices = {
+      equity: (symbol) => stockPrices.get(symbol.toUpperCase()) ?? null,
+      // An option's own price, else its price in the Portfolio's last Daily Valuation before the day, stale.
+      option: (contract) => {
+        const own = ownOptions.get(contractKey(contract));
+        if (own) return own;
+        const earlier = deps.store.lastOptionPrice(portfolioId, contract, date);
+        return earlier === null ? null : { price: earlier, stale: true };
+      },
+    };
 
     // An option with no price on the day or before it is left out, as a backfilled day's is.
-    let incomplete = stored.incomplete;
-    const kept = positions.filter((p) => {
-      const priced = strikes(p).every(
-        (strike) => strike !== null && (optionPrice(p.symbol, p.expiration, p.optionType, strike) ?? earlierPrice(p.symbol, p.expiration, p.optionType, strike)) !== null
-      );
-      if (!priced) incomplete = true;
-      return priced;
-    });
-    const valued = valuePortfolio(
-      date,
-      { positions: kept, cash: stored.cash },
-      {
-        close: (symbol) => stockCloses.get(symbol.toUpperCase()) ?? null,
-        // The day's own option price, as fresh or stale as it was stored.
-        optionQuote: (symbol, expiration, optionType, strike) => {
-          const row = optionPrice(symbol, expiration, optionType, strike);
-          return row && !row.stale ? { bid: row.price, ask: row.price, last: null } : null;
-        },
-        lastMark: (symbol, expiration, optionType, strike) =>
-          optionPrice(symbol, expiration, optionType, strike)?.price ?? earlierPrice(symbol, expiration, optionType, strike),
-        fallbackPrice: () => null,
-      }
-    );
+    const valued = valuePortfolio(date, { positions, cash: stored.cash }, prices, { unpricedOptions: "leave out" });
     if (!valued.ok) {
       console.warn(`[daily-valuation] ${date}: Portfolio ${portfolioId} dropped after a ledger change: ${valued.problem}`);
       deps.store.remove(portfolioId, date);
       continue;
     }
-    // A stock's price from its own row keeps that row's stale flag.
-    const rows = valued.positions.map((p) =>
-      p.instrumentType === "EQUITY" ? { ...p, stale: own.get(contractKey(p.symbol, null, null, null))?.stale ?? false } : p
-    );
-    deps.store.revise({ portfolioId, date, value: valued.value, incomplete, positions: rows });
+    deps.store.revise({ portfolioId, date, value: valued.value, incomplete: stored.incomplete || valued.incomplete, positions: valued.positions });
   }
 }
 

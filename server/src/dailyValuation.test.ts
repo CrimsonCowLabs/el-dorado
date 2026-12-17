@@ -3,10 +3,14 @@ import type { CreditSpreadPosition, SingleLegPosition } from "./routes/portfolio
 import type { OptionQuote } from "./portfolioValues.js";
 
 // Valuing a Portfolio at the close (ADR-0020, #56): stocks at the daily close, options at their
-// mid or stale at their last known mark, a Credit Spread as its Legs. No market is reached.
+// mid or stale at their last known mark, a Credit Spread as its Legs. No market is reached. Most
+// of these value through the job's price source (jobClosingPrices); "a price source" ones through
+// a bare one, as backfill and revalue supply theirs (#106).
 vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
 const { optionMid, valuePortfolio } = await import("./dailyValuation.js");
+const { jobClosingPrices } = await import("./dailyValuationJob.js");
 type ClosingPrices = import("./dailyValuation.js").ClosingPrices;
+type Price = import("./dailyValuation.js").Price;
 
 const DAY = "2026-12-14";
 const equity = (over: Partial<SingleLegPosition> = {}): SingleLegPosition => ({
@@ -51,12 +55,12 @@ function prices({
   fallbacks?: Record<string, number>;
 } = {}): ClosingPrices {
   const k = (symbol: string, strike: number) => `${symbol} ${strike}`;
-  return {
-    close: (symbol) => closes[symbol] ?? null,
-    optionQuote: (symbol, _exp, _type, strike) => quotes[k(symbol, strike)] ?? null,
-    lastMark: (symbol, _exp, _type, strike) => marks[k(symbol, strike)] ?? null,
+  return jobClosingPrices({
+    closes: new Map(Object.entries(closes)),
+    quotes: (symbol, _exp, _type, strike) => quotes[k(symbol, strike)] ?? null,
+    lastOptionPrice: ({ symbol, strike }) => marks[k(symbol, strike)] ?? null,
     fallbackPrice: (symbol) => fallbacks[symbol] ?? null,
-  };
+  });
 }
 
 describe("optionMid", () => {
@@ -80,6 +84,7 @@ describe("valuePortfolio", () => {
       ok: true,
       value: 2350,
       cash: 250,
+      incomplete: false,
       positions: [
         { symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 10, price: 210, value: 2100, stale: false, spread: null },
       ],
@@ -87,7 +92,7 @@ describe("valuePortfolio", () => {
   });
 
   it("values a Portfolio with nothing in it at its cash", () => {
-    expect(valuePortfolio(DAY, { positions: [], cash: -50 }, prices())).toEqual({ ok: true, value: -50, cash: -50, positions: [] });
+    expect(valuePortfolio(DAY, { positions: [], cash: -50 }, prices())).toEqual({ ok: true, value: -50, cash: -50, positions: [], incomplete: false });
   });
 
   it("can't value a stock with no close for the day, unless its Broker reported a mark", () => {
@@ -138,6 +143,7 @@ describe("valuePortfolio", () => {
       // Closing it would cost (2.1 - 0.9) × 100 × 2 = 240.
       value: 760,
       cash: 1000,
+      incomplete: false,
       positions: [
         { symbol: "SPY", instrumentType: "OPTION", optionType: "PUT", strike: 500, expiration: "2027-01-15", quantity: -2, price: 2.1, value: expect.closeTo(-420), stale: false, spread: "SPY 2027-01-15 500/495 PUT" },
         { symbol: "SPY", instrumentType: "OPTION", optionType: "PUT", strike: 495, expiration: "2027-01-15", quantity: 2, price: 0.9, value: expect.closeTo(180), stale: true, spread: "SPY 2027-01-15 500/495 PUT" },
@@ -158,5 +164,55 @@ describe("valuePortfolio", () => {
     );
     if (!r.ok) throw new Error(r.problem);
     expect(r.value).toBeCloseTo(r.positions.reduce((s, p) => s + p.value, 0) + 100);
+  });
+});
+
+describe("valuePortfolio, from a price source (#106)", () => {
+  // A bare source, as backfill and revalue supply theirs: each instrument's price and staleness, or none.
+  const source = (equities: Record<string, Price> = {}, options: Record<string, Price> = {}): ClosingPrices => ({
+    equity: (symbol) => equities[symbol] ?? null,
+    option: ({ symbol, strike }) => options[`${symbol} ${strike}`] ?? null,
+  });
+  const fresh = (price: number): Price => ({ price, stale: false });
+  const stale = (price: number): Price => ({ price, stale: true });
+
+  it("skips a closed Position: no price asked, no row", () => {
+    const asked = vi.fn(() => null);
+    const closed = [equity({ quantity: 0 }), { ...put, quantity: 0 }, { ...spread, quantity: 0 }];
+    expect(valuePortfolio(DAY, { positions: closed, cash: 5 }, { equity: asked, option: asked })).toEqual({ ok: true, value: 5, cash: 5, positions: [], incomplete: false });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("takes the source's fresh price over a Broker's mark, and the mark over the source's stale price", () => {
+    const at = (p: Price) => {
+      const r = valuePortfolio(DAY, { positions: [equity({ markPrice: 205 })], cash: 0 }, source({ AAPL: p }));
+      return r.ok && r.positions[0];
+    };
+    expect(at(fresh(210))).toMatchObject({ price: 210, stale: false });
+    expect(at(stale(190))).toMatchObject({ price: 205, stale: true });
+  });
+
+  it("fails on an option with no price by default", () => {
+    expect(valuePortfolio(DAY, { positions: [put], cash: 0 }, source())).toEqual({ ok: false, problem: "no price for MSFT 2027-01-15 400 PUT" });
+  });
+
+  it("leaves out an option, or a whole Credit Spread, with no price when the policy allows, and flags the day incomplete", () => {
+    const r = valuePortfolio(
+      DAY,
+      { positions: [equity(), put, spread, { ...put, strike: null }], cash: 100 },
+      source({ AAPL: fresh(200) }, { "SPY 500": stale(3) }),
+      { unpricedOptions: "leave out" }
+    );
+    expect(r).toEqual({
+      ok: true,
+      value: 2100,
+      cash: 100,
+      positions: [{ symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null, quantity: 10, price: 200, value: 2000, stale: false, spread: null }],
+      incomplete: true,
+    });
+  });
+
+  it("still fails on a stock with no price when options may be left out", () => {
+    expect(valuePortfolio(DAY, { positions: [put, equity()], cash: 0 }, source(), { unpricedOptions: "leave out" })).toEqual({ ok: false, problem: "no close for AAPL" });
   });
 });

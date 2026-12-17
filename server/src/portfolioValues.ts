@@ -80,7 +80,14 @@ export function portfolioValue(
 }
 
 const optionKey = (symbol: string, expiration: string | null) => `${symbol}|${expiration ?? ""}`;
-const contractKey = (optionType: string | null, strike: number) => `${optionType === "PUT" ? "PUT" : "CALL"}|${strike}`;
+
+/**
+ * The one key option contracts are matched by, here and in the Daily Valuation: its symbol
+ * (case-blind), expiration, type (any but PUT is a CALL) and strike.
+ */
+export function contractKey(c: { symbol: string; expiration: string | null; optionType: string | null; strike: number }): string {
+  return `${c.symbol.trim().toUpperCase()}|${c.expiration ?? ""}|${c.optionType === "PUT" ? "PUT" : "CALL"}|${c.strike}`;
+}
 
 /** One option contract's quote from its chain: bid, ask and last trade, each null when the chain has none. */
 export interface OptionQuote {
@@ -102,23 +109,23 @@ export async function fetchOptionQuotes(positions: readonly Position[]): Promise
   for (const p of positions) {
     if (p.instrumentType === "OPTION" || p.instrumentType === "CREDIT_SPREAD") chainKeys.set(optionKey(p.symbol, p.expiration), p);
   }
-  const chains = await Promise.all(
-    [...chainKeys].map(async ([key, { symbol, expiration }]) => {
-      const rows = new Map<string, OptionQuote>();
+  const quotes = new Map<string, OptionQuote>();
+  await Promise.all(
+    [...chainKeys.values()].map(async ({ symbol, expiration }) => {
       try {
         const chain = await getOptionChain(symbol, expiration ?? undefined);
-        if (expiration !== null && chain.selectedDate !== null && chain.selectedDate !== expiration) return [key, rows] as const;
-        for (const [type, list] of [["CALL", chain.calls], ["PUT", chain.puts]] as const) {
-          for (const r of list) if (r.strike !== null) rows.set(contractKey(type, r.strike), { bid: r.bid, ask: r.ask, last: r.lastPrice });
+        if (expiration !== null && chain.selectedDate !== null && chain.selectedDate !== expiration) return;
+        for (const [optionType, list] of [["CALL", chain.calls], ["PUT", chain.puts]] as const) {
+          for (const r of list) {
+            if (r.strike !== null) quotes.set(contractKey({ symbol, expiration, optionType, strike: r.strike }), { bid: r.bid, ask: r.ask, last: r.lastPrice });
+          }
         }
       } catch {
         // Unquoted, like a chain with no rows.
       }
-      return [key, rows] as const;
     })
   );
-  const byChain = new Map(chains);
-  return (symbol, expiration, optionType, strike) => byChain.get(optionKey(symbol, expiration))?.get(contractKey(optionType, strike)) ?? null;
+  return (symbol, expiration, optionType, strike) => quotes.get(contractKey({ symbol, expiration, optionType, strike })) ?? null;
 }
 
 /**

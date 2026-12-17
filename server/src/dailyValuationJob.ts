@@ -15,7 +15,7 @@
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
 import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { valuePortfolio } from "./dailyValuation.js";
+import { openPositions, optionMid, valuePortfolio, type ClosingPrices, type OptionContract } from "./dailyValuation.js";
 import type { DailyValuationStore, ValuationRun } from "./dailyValuationStore.js";
 import type { OptionQuotes } from "./portfolioValues.js";
 import type { Position } from "./routes/portfolio.js";
@@ -91,6 +91,40 @@ function fallbackPrice(deps: DailyValuationDeps, portfolioId: number, symbol: st
   return deps.importedPrice(portfolioId, symbol, date) ?? deps.store.lastEquityPrice(portfolioId, symbol, date);
 }
 
+/** Where the job's prices for one Portfolio on one day come from. */
+export interface JobPriceSources {
+  /** Each symbol's daily close on the day, by upper-cased symbol. */
+  closes: ReadonlyMap<string, number>;
+  /** The option quotes at the time of the job. */
+  quotes: OptionQuotes;
+  /** One option contract's price in the Portfolio's last Daily Valuation before the day, or null. */
+  lastOptionPrice(contract: OptionContract): number | null;
+  /** A stock's or fund's price to fall back on, stale, when it has no close (#102), or null. */
+  fallbackPrice(symbol: string): number | null;
+}
+
+/**
+ * The job's prices: a stock's or fund's daily close, else its fallback price (stale); an option's
+ * mid, else its price in the Portfolio's last Daily Valuation, else its last trade (stale).
+ */
+export function jobClosingPrices({ closes, quotes, lastOptionPrice, fallbackPrice }: JobPriceSources): ClosingPrices {
+  return {
+    equity(symbol) {
+      const close = closes.get(symbol.toUpperCase());
+      if (close !== undefined) return { price: close, stale: false };
+      const fallback = fallbackPrice(symbol);
+      return fallback === null ? null : { price: fallback, stale: true };
+    },
+    option(contract) {
+      const quote = quotes(contract.symbol, contract.expiration, contract.optionType, contract.strike);
+      const mid = optionMid(quote);
+      if (mid !== null) return { price: mid, stale: false };
+      const mark = lastOptionPrice(contract) ?? quote?.last ?? null;
+      return mark === null ? null : { price: mark, stale: true };
+    },
+  };
+}
+
 /**
  * Which of the stocks and funds held without a close are mutual funds, the only holdings the last
  * try falls back for. One whose asset class can't be found is not taken for a fund.
@@ -128,12 +162,11 @@ export async function runDailyValuation(
   ids.forEach((id, i) => {
     if (!synced[i]) return void failed.push({ portfolioId: id, problem: "its Broker couldn't be reached" });
     const holdings = deps.holdings(id);
-    // A closed Position (quantity 0, kept for its realized gain or loss) is worth nothing and needs
-    // no price, as backfilling and revaluing already treat it (#105).
-    if (holdings) toValue.push({ id, positions: holdings.positions.filter((p) => p.quantity !== 0), cash: holdings.cash });
+    if (holdings) toValue.push({ id, ...holdings });
   });
 
-  const positions = toValue.flatMap((p) => p.positions);
+  // Only what's held needs a price: a closed Position's symbol isn't refreshed or quoted for it.
+  const positions = openPositions(toValue.flatMap((p) => p.positions));
   const held = positions.map((p) => p.symbol);
   const symbols = [...new Set([...held, ...deps.watchlist()].map((s) => s.trim().toUpperCase()).filter(Boolean))];
   const [closes, quotes] = await Promise.all([deps.refreshDailyCloses(symbols, date), deps.optionQuotes(positions)]);
@@ -144,12 +177,12 @@ export async function runDailyValuation(
     const result = valuePortfolio(
       date,
       p,
-      {
-        close: (symbol) => closes.get(symbol.toUpperCase()) ?? null,
-        optionQuote: quotes,
-        lastMark: (symbol, expiration, optionType, strike) => deps.store.lastOptionPrice(p.id, { symbol, expiration, optionType, strike }, date),
+      jobClosingPrices({
+        closes,
+        quotes,
+        lastOptionPrice: (contract) => deps.store.lastOptionPrice(p.id, contract, date),
         fallbackPrice: (symbol) => (funds.has(symbol.toUpperCase()) ? fallbackPrice(deps, p.id, symbol, date) : null),
-      }
+      })
     );
     if (!result.ok) {
       failed.push({ portfolioId: p.id, problem: result.problem });

@@ -17,10 +17,10 @@
 // Everything it reads and writes comes in through BackfillDeps, so it is tested with a fake
 // calendar and closes; dailyValuationLive.ts wires the real ones.
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { valuePortfolio } from "./dailyValuation.js";
+import { valuePortfolio, type ClosingPrices, type PortfolioValuation } from "./dailyValuation.js";
 import { MARKET_CALENDAR, type ValuationCalendar } from "./dailyValuationJob.js";
-import type { DailyValuationStore, ValuedPosition } from "./dailyValuationStore.js";
-import { foldPositions, type CreditSpreadPosition, type Position, type SingleLegPosition, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
+import type { DailyValuationStore } from "./dailyValuationStore.js";
+import { foldPositions, type Position, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
 
 /** The ET trading day (YYYY-MM-DD) a Transaction's `executed_at` falls on. */
 export function transactionDay(executedAt: string): string {
@@ -53,40 +53,24 @@ export interface BackfillPrices {
   storedOptionPrice(symbol: string, expiration: string | null, optionType: string | null, strike: number): number | null;
 }
 
-export type BackfilledValuation =
-  | { ok: true; value: number; cash: number; positions: ValuedPosition[]; incomplete: boolean }
-  | { ok: false; problem: string };
-
-/** The option contracts a Position is made of: none for a stock. */
-function contracts(p: Position): Array<{ strike: number | null }> {
-  if (p.instrumentType === "CREDIT_SPREAD") {
-    const s = p as CreditSpreadPosition;
-    return [{ strike: s.shortStrike }, { strike: s.longStrike }];
-  }
-  return p.instrumentType === "OPTION" ? [{ strike: (p as SingleLegPosition).strike }] : [];
-}
-
 /**
  * One manual Portfolio's backfilled Daily Valuation on `date`, from the Positions it held at that
- * day's end and `cash`, or why it can't be had: a stock held with no close that day. A Position
- * already closed out (quantity 0) is worth nothing and needs no price. An option without a stored
- * price is left out, and the valuation is then `incomplete`.
+ * day's end and `cash`, or why it can't be had: a stock held with no close that day (there's no
+ * fallback price). A stock is valued at the day's close; an option at its stored price, stale, or
+ * else left out, and the valuation is then `incomplete` (dailyValuation.ts owns those rules).
  */
-export function backfillValuation(date: string, holdings: { positions: readonly Position[]; cash: number }, prices: BackfillPrices): BackfilledValuation {
-  let incomplete = false;
-  const kept = holdings.positions.filter((p) => {
-    if (p.quantity === 0) return false;
-    const priced = contracts(p).every((c) => c.strike !== null && prices.storedOptionPrice(p.symbol, p.expiration, p.optionType, c.strike) !== null);
-    if (!priced) incomplete = true;
-    return priced;
-  });
-  const result = valuePortfolio(
-    date,
-    { positions: kept, cash: holdings.cash },
-    // A day with no close for a stock held gets no row: there's no fallback price.
-    { close: prices.close, optionQuote: () => null, lastMark: prices.storedOptionPrice, fallbackPrice: () => null }
-  );
-  return result.ok ? { ...result, incomplete } : result;
+export function backfillValuation(date: string, holdings: { positions: readonly Position[]; cash: number }, prices: BackfillPrices): PortfolioValuation {
+  const source: ClosingPrices = {
+    equity: (symbol) => {
+      const close = prices.close(symbol);
+      return close === null ? null : { price: close, stale: false };
+    },
+    option: ({ symbol, expiration, optionType, strike }) => {
+      const stored = prices.storedOptionPrice(symbol, expiration, optionType, strike);
+      return stored === null ? null : { price: stored, stale: true };
+    },
+  };
+  return valuePortfolio(date, holdings, source, { unpricedOptions: "leave out" });
 }
 
 /** What backfilling reads and writes. */
