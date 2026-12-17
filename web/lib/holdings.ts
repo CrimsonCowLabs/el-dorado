@@ -8,6 +8,9 @@ import { changeParts, type ChartSelection } from "./valuationHistory";
 /** Where a value's price came from: a live quote, a Linked Portfolio's Broker mark, or cost. */
 export type PriceSource = "live" | "mark" | "cost";
 
+/** Whether a stock or fund row holds the symbol (long) or owes it (short, a negative quantity). */
+export type Direction = "long" | "short";
+
 /** What every non-cash row has. */
 type Figures = {
   value: number;
@@ -39,7 +42,17 @@ export type CashLine = { portfolioId: number; portfolioName: string; linked: boo
 
 /** One row of Holdings: a merged stock or fund, an option, a Credit Spread, or the cash. */
 export type Holding =
-  | (Figures & { kind: "stock"; key: string; symbol: string; quantity: number; avgCost: number | null; lines: HoldingLine[] })
+  | (Figures & {
+      kind: "stock";
+      /** "stock:XYZ" for the longs, "stock:XYZ:short" for the shorts. */
+      key: string;
+      symbol: string;
+      /** A symbol's longs and its shorts are two rows, never netted; a short's quantity, value and cost are negative. */
+      direction: Direction;
+      quantity: number;
+      avgCost: number | null;
+      lines: HoldingLine[];
+    })
   | (Figures & {
       kind: "option";
       key: string;
@@ -77,11 +90,11 @@ export function holdingsPath(selection: ChartSelection): string {
   return selection.kind === "group" ? `/api/portfolios/holdings?group=${encodeURIComponent(selection.id)}` : "/api/portfolios/holdings";
 }
 
-/** A row's name: a stock's symbol, an option's or a spread's contract, or Cash. */
+/** A row's name: a stock's symbol ("VTI short" for its shorts), an option's or a spread's contract, or Cash. */
 export function holdingName(row: Holding): string {
   switch (row.kind) {
     case "stock":
-      return row.symbol;
+      return row.direction === "short" ? `${row.symbol} short` : row.symbol;
     case "option":
       return [row.symbol, row.expiration, row.strike, row.optionType].filter((part) => part !== null).join(" ");
     case "credit_spread":

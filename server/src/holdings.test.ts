@@ -125,6 +125,44 @@ describe("holdings", () => {
     expect(rows[0]).toMatchObject({ kind: "stock", symbol: "AAPL", share: 0.5 });
   });
 
+  it("never nets a long in one Portfolio against a short in another: they are a long row and a short row", () => {
+    const a = portfolio(1, "Broker A", { positions: [stock("XYZ", 10, 50)] });
+    const b = portfolio(2, "Broker B", { positions: [stock("XYZ", -5, 60)] });
+    const isStock = (r: { kind: string }) => r.kind === "stock";
+    const prices: Prices = { equity: (s) => (s === "XYZ" ? 40 : null), option: () => null };
+    const { rows, total } = holdings([a, b], prices);
+    const stocks = rows.filter(isStock);
+    expect(stocks).toHaveLength(2);
+    const long = stocks.find((r) => r.kind === "stock" && r.direction === "long");
+    const short = stocks.find((r) => r.kind === "stock" && r.direction === "short");
+    expect(long).toMatchObject({ key: "stock:XYZ", symbol: "XYZ", quantity: 10, value: 400, cost: 500, avgCost: 50, gain: -100, gainPct: -0.2 });
+    // A short of 5 sold at 60, now 40: it owes 200 to close, opened for 300, so it has made 100.
+    expect(short).toMatchObject({ key: "stock:XYZ:short", symbol: "XYZ", quantity: -5, value: -200, cost: -300, avgCost: 60, gain: 100 });
+    expect(short?.kind === "stock" && short.gainPct).toBeCloseTo(100 / 300);
+    expect(short?.kind === "stock" && short.lines.map((l) => [l.portfolioName, l.quantity])).toEqual([["Broker B", -5]]);
+    // The total is still what the Portfolios are worth, and the shares say each row's part of it.
+    expect(total).toBe(200);
+    expect(long?.share).toBe(2);
+    expect(short?.share).toBe(-1);
+  });
+
+  it("merges the shorts of a symbol across Portfolios into one short row, apart from its longs", () => {
+    const a = portfolio(1, "Broker A", { positions: [stock("XYZ", -5, 60), stock("VTI", 1, 300)] });
+    const b = portfolio(2, "Broker B", { positions: [stock("XYZ", -15, 40)] });
+    const c = portfolio(3, "Broker C", { positions: [stock("XYZ", 2, 30)] });
+    const prices: Prices = { equity: (s) => ({ XYZ: 50, VTI: 300 } as Record<string, number>)[s] ?? null, option: () => null };
+    const { rows, total } = holdings([a, b, c], prices);
+    const shorts = rows.filter((r) => r.kind === "stock" && r.direction === "short");
+    expect(shorts).toHaveLength(1);
+    expect(shorts[0]).toMatchObject({ key: "stock:XYZ:short", quantity: -20, value: -1000, cost: -900, avgCost: 45, gain: -100 });
+    expect(shorts[0].kind === "stock" && shorts[0].lines.map((l) => [l.portfolioName, l.quantity])).toEqual([
+      ["Broker A", -5],
+      ["Broker B", -15],
+    ]);
+    expect(rows.find((r) => r.key === "stock:XYZ")).toMatchObject({ direction: "long", quantity: 2, value: 100 });
+    expect(total).toBe(300 + 100 - 1000);
+  });
+
   it("totals to the sum of the Portfolios' values, sorted by value, and has no rows and no share when empty", () => {
     expect(holdings([], prices)).toEqual({ total: 0, rows: [] });
     const { rows } = holdings([portfolio(1, "Empty")], prices);

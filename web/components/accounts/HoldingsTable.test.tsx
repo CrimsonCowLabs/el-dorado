@@ -16,6 +16,7 @@ const holdings: Holdings = {
       kind: "stock",
       key: "stock:VTI",
       symbol: "VTI",
+      direction: "long",
       quantity: 40,
       avgCost: 230,
       value: 12000,
@@ -121,6 +122,44 @@ describe("HoldingsTable", () => {
     ]);
     fireEvent.click(vti);
     expect(screen.getAllByTestId("holding-line")).toHaveLength(2);
+  });
+
+  it("shows a short apart from the long of the same symbol, labelled short, opening on its own", () => {
+    const short: Holdings["rows"][number] = {
+      kind: "stock",
+      key: "stock:VTI:short",
+      symbol: "VTI",
+      direction: "short",
+      quantity: -5,
+      avgCost: 320,
+      value: -1500,
+      cost: -1600,
+      gain: 100,
+      gainPct: 100 / 1600,
+      share: -1500 / 12000,
+      priced: "live",
+      lines: [{ portfolioId: 3, portfolioName: "Margin", quantity: -5, value: -1500, cost: -1600, gain: 100, gainPct: 100 / 1600, priced: "live" }],
+    };
+    renderTable({ holdings: { total: 12000, rows: [holdings.rows[0], short, holdings.rows[1]] } });
+    const shortButton = screen.getByRole("button", { name: "VTI short" });
+    expect(shortButton.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(shortButton);
+    expect(shortButton.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "VTI" }).getAttribute("aria-expanded")).toBe("false");
+    expect(bodyRows()).toEqual([
+      "holding-row: VTI | 2 Portfolios | 40 | $230.00 | $12,000.00 | +$2,800.00 ▲ +30.43% | 88.9%",
+      "holding-row: Cash | 2 Portfolios |  |  | $1,500.00 |  | 11.1%",
+      "holding-row: VTI short | Margin | -5 | $320.00 | -$1,500.00 | +$100.00 ▲ +6.25% | −12.5%",
+      "holding-line: Margin |  | -5 | $320.00 | -$1,500.00 | +$100.00 ▲ +6.25% | ",
+    ]);
+    // Closing the short and opening the long leaves the short closed: each has its own state.
+    fireEvent.click(shortButton);
+    fireEvent.click(screen.getByRole("button", { name: "VTI" }));
+    expect(shortButton.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByTestId("holding-line").map((tr) => tr.textContent)).toEqual([
+      expect.stringContaining("Rollover IRA"),
+      expect.stringContaining("Brokerage"),
+    ]);
   });
 
   it("names the one Portfolio of a stock only one holds", () => {

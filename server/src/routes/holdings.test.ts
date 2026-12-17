@@ -156,6 +156,34 @@ describe("GET /holdings", () => {
     expect((await call("GET", "/api/portfolios/holdings")).body.total).toBe(900);
   });
 
+  it("lists a long in one Portfolio and a short of the same symbol in another as two rows, never netted", async () => {
+    const manualId = await manual("Brokerage", "taxable", 0);
+    await buy(manualId, "VTI", 10, 200);
+    positions = [{ symbol: "VTI", instrumentType: "EQUITY", quantity: -5, averagePrice: 320, markPrice: 310, multiplier: 1 }] as BrokerPosition[];
+    const linked = await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "M-1", name: "Margin" });
+    expect(linked.status).toBe(201);
+
+    const res = (await call("GET", "/api/portfolios/holdings")).body;
+    const vti = res.rows.filter((r: { kind: string; symbol?: string }) => r.kind === "stock" && r.symbol === "VTI");
+    expect(vti).toHaveLength(2);
+    expect(res.rows.find((r: { key: string }) => r.key === "stock:VTI")).toMatchObject({ direction: "long", quantity: 10, value: 3000, cost: 2000 });
+    expect(res.rows.find((r: { key: string }) => r.key === "stock:VTI:short")).toMatchObject({
+      direction: "short",
+      quantity: -5,
+      value: -1500,
+      cost: -1600,
+      avgCost: 320,
+      gain: 100,
+      lines: [{ portfolioName: "Margin", quantity: -5 }],
+    });
+    expect(res.total).toBe(1500);
+    expect(res.total).toBe(await tileValue([manualId, linked.body.id]));
+    // Both are taxable: the Taxable tile's Holdings keep them apart too, and total its value.
+    const taxable = (await call("GET", "/api/portfolios/holdings?group=taxable")).body;
+    expect(taxable.rows.map((r: { key: string }) => r.key).filter((k: string) => k.startsWith("stock:"))).toEqual(["stock:VTI", "stock:VTI:short"]);
+    expect(taxable.total).toBe(await tileValue([manualId, linked.body.id]));
+  });
+
   it("refuses a group that isn't one", async () => {
     await manual("Mine", "taxable", 100);
     expect((await call("GET", "/api/portfolios/holdings?group=crypto")).status).toBe(400);

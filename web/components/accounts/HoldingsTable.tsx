@@ -71,7 +71,8 @@ const portfolioText = (row: Holding) =>
  * The Accounts page's Holdings (#104), under the Portfolio table: every Position across the
  * Portfolios the chosen tile shows, in the table's board look, captioned with that tile. Columns:
  * holding · Portfolio · quantity · average cost · value · gain or loss (sign and arrow, its
- * percent under it, never colour) · share of the total; the total in the foot. A stock or fund
+ * percent under it, never colour) · share of the total; the total in the foot. A symbol's longs
+ * and its shorts are two rows, never netted, the short's name tagged "short". A stock or fund
  * several Portfolios hold, and the cash row, open (their name's button, or a click on the row)
  * to one line per Portfolio. A value priced by a fallback says so under it ("at Broker mark",
  * "at cost"). Sorted by value, largest first, until a column's heading button sorts it; a second
@@ -174,7 +175,16 @@ export default function HoldingsTable({
 /** One holding's row, and while it is open, one line under it per Portfolio. */
 function HoldingRows({ row, open, onToggle, when }: { row: Holding; open: boolean; onToggle: () => void; when: (iso: string) => string }) {
   const opens = row.kind === "stock" || row.kind === "cash";
-  const name = holdingName(row);
+  // A short is its symbol and a muted "short" tag, so it reads apart from the long row beside it
+  const name =
+    row.kind === "stock" && row.direction === "short" ? (
+      <>
+        {row.symbol}
+        <span className="accounts-holdings-short"> short</span>
+      </>
+    ) : (
+      holdingName(row)
+    );
   let lines: ReactNode = null;
   if (open && row.kind === "stock") {
     lines = row.lines.map((l) => (

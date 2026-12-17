@@ -50,11 +50,20 @@ export interface HoldingLine {
   priced: PriceSource;
 }
 
-/** A stock or fund, merged across the Portfolios that hold it. */
+/** Whether a stock or fund row holds the symbol (long) or owes it (short, a negative quantity). */
+export type Direction = "long" | "short";
+
+/**
+ * A stock or fund, merged across the Portfolios that hold it the same way: its longs one row, its
+ * shorts another. A short row's quantity, value and cost are negative, as its Positions' are, so
+ * it takes its part off the total; its gain is value − cost, so it gains as the price falls.
+ */
 export interface StockHolding extends Figures {
   kind: "stock";
+  /** "stock:XYZ" for the longs, "stock:XYZ:short" for the shorts. */
   key: string;
   symbol: string;
+  direction: Direction;
   quantity: number;
   /** cost over quantity: the average cost weighted by each Portfolio's cost. */
   avgCost: number | null;
@@ -135,7 +144,7 @@ const byValue = (a: Holding, b: Holding) =>
 /** The Holdings of `portfolios`, priced at `prices`. No Portfolios, no rows; any Portfolio, a cash row. */
 export function holdings(portfolios: readonly HoldingsPortfolio[], prices: Prices): Holdings {
   if (portfolios.length === 0) return { total: 0, rows: [] };
-  const stocks = new Map<string, HoldingLine[]>();
+  const stocks = new Map<string, { symbol: string; direction: Direction; lines: HoldingLine[] }>();
   const rows: Array<Omit<StockHolding, "share"> | Omit<OptionHolding, "share"> | Omit<CreditSpreadHolding, "share"> | Omit<CashHolding, "share">> = [];
 
   for (const portfolio of portfolios) {
@@ -164,7 +173,10 @@ export function holdings(portfolios: readonly HoldingsPortfolio[], prices: Price
         const s = p as SingleLegPosition;
         const cost = s.avgCost * s.quantity * s.multiplier;
         const line: HoldingLine = { ...of, quantity: s.quantity, value, cost, ...gainOf(value, cost), priced };
-        stocks.set(s.symbol, [...(stocks.get(s.symbol) ?? []), line]);
+        const direction: Direction = s.quantity < 0 ? "short" : "long";
+        const key = direction === "short" ? `stock:${s.symbol}:short` : `stock:${s.symbol}`;
+        const merged = stocks.get(key) ?? { symbol: s.symbol, direction, lines: [] };
+        stocks.set(key, { ...merged, lines: [...merged.lines, line] });
       } else {
         const o = p as SingleLegPosition;
         const cost = o.avgCost * o.quantity * o.multiplier;
@@ -187,14 +199,15 @@ export function holdings(portfolios: readonly HoldingsPortfolio[], prices: Price
     }
   }
 
-  for (const [symbol, lines] of stocks) {
+  for (const [key, { symbol, direction, lines }] of stocks) {
     const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);
     const value = lines.reduce((sum, l) => sum + l.value, 0);
     const cost = lines.reduce((sum, l) => sum + l.cost, 0);
     rows.push({
       kind: "stock",
-      key: `stock:${symbol}`,
+      key,
       symbol,
+      direction,
       quantity,
       avgCost: quantity === 0 ? null : cost / quantity,
       value,

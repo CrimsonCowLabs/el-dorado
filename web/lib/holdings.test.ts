@@ -6,6 +6,7 @@ const vti: Holding = {
   kind: "stock",
   key: "stock:VTI",
   symbol: "VTI",
+  direction: "long",
   quantity: 40,
   avgCost: 230,
   value: 12000,
@@ -67,6 +68,7 @@ describe("holdingsPath", () => {
 describe("holdingName", () => {
   it("names a stock by its symbol, an option and a spread by their contract, and cash as Cash", () => {
     expect(holdingName(vti)).toBe("VTI");
+    expect(holdingName({ ...vti, key: "stock:VTI:short", direction: "short", quantity: -5 })).toBe("VTI short");
     expect(holdingName(put)).toBe("SPY 2027-01-15 90 PUT");
     expect(holdingName(spread)).toBe("SPY 2027-01-15 500/495 PUT spread");
     expect(holdingName(cash)).toBe("Cash");

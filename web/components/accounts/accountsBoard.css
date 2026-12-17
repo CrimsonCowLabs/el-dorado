@@ -698,6 +698,11 @@
   overflow-wrap: anywhere;
   color: var(--so-text-muted);
 }
+/* A short's tag after its symbol: the same caps, smaller and muted, so it reads apart from the long */
+.accounts-board .accounts-holdings-short {
+  font-size: 13px;
+  color: var(--so-text-muted);
+}
 /* A value priced by a fallback says so under it, muted */
 .accounts-board .accounts-holdings-note {
   display: block;
