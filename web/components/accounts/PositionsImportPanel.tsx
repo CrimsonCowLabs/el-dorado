@@ -194,7 +194,7 @@ function AccountPreviewCard({
   const draft = choice && "create" in choice ? choice.create : target.kind === "create" ? target : account.suggested;
   return (
     <section className="positions-import-account" aria-label={`Account ${account.masked}`} data-testid="positions-import-account">
-      <h3 className="accounts-proposals-head">
+      <h3 className="positions-import-head">
         {account.masked} · {account.accountName}
       </h3>
       {target.kind === "matched" ? (

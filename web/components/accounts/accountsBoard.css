@@ -530,7 +530,8 @@
   flex-direction: column;
   gap: 12px;
 }
-.accounts-board .accounts-proposals-head {
+.accounts-board .accounts-proposals-head,
+.accounts-board .positions-import-head {
   margin: 0;
   font-family: var(--so-face-board);
   font-size: 15px;

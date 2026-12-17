@@ -209,6 +209,22 @@ describe("undo", () => {
     expect((await preview(SECOND)).body.accounts[0].refused).toBeNull();
   });
 
+  it("undoing a Portfolio's only import forgets its account number, keeping the Portfolio, so the account is matched afresh", async () => {
+    const { portfolioId, importId } = (await apply(FIRST)).body.applied[0];
+    expect((await call("POST", `/api/portfolios/positions-import/${importId}/undo`)).status).toBe(200);
+    expect((await listed()).map((p) => [p.id, p.cashBalance, p.positionsImport])).toEqual([[portfolioId, 0, null]]);
+    expect(await transactions(portfolioId)).toEqual([]);
+    expect((await preview(FIRST)).body.accounts[0].target.kind).toBe("create");
+    expect((await preview(FIRST)).body.accounts[0].candidates).toEqual([{ id: portfolioId, name: "Fidelity Rollover IRA" }]);
+  });
+
+  it("leaves a Cash Balance the owner set by hand after the import", async () => {
+    const { portfolioId, importId } = (await apply(FIRST)).body.applied[0];
+    await call("PATCH", `/api/portfolios/${portfolioId}`, { cashBalance: 777 });
+    expect((await call("POST", `/api/portfolios/positions-import/${importId}/undo`)).status).toBe(200);
+    expect((await listed())[0].cashBalance).toBe(777);
+  });
+
   it("is not found for another User's import", async () => {
     const { importId } = (await apply(FIRST)).body.applied[0];
     db.prepare("UPDATE positions_imports SET user_id = 2").run();

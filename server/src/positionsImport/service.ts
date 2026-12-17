@@ -66,11 +66,15 @@ function heldIn(portfolioId: number): Held[] {
     .map((p) => ({ symbol: p.symbol, quantity: p.quantity, totalCost: p.quantity * p.avgCost }));
 }
 
+/** A broker's name, as its parser gives it: "Fidelity". */
+const brokerLabel = (broker: string) => POSITIONS_PARSERS.find((p) => p.broker === broker)?.label ?? broker;
+
 /** A new Portfolio's name for an account: the broker's name and the account's, kept within 64 characters. */
-const suggestedName = (file: PositionsFile, account: PositionsAccount) => {
-  const label = POSITIONS_PARSERS.find((p) => p.broker === file.broker)?.label ?? file.broker;
-  return `${label} ${account.name || maskAccountNumber(account.number)}`.trim().slice(0, 64);
-};
+const suggestedName = (file: PositionsFile, account: PositionsAccount) =>
+  `${brokerLabel(file.broker)} ${account.name || maskAccountNumber(account.number)}`.trim().slice(0, 64);
+
+/** The calendar day after `date` (YYYY-MM-DD). */
+const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
@@ -120,13 +124,15 @@ function plan(userId: number, file: PositionsFile, choices: Record<string, Choic
       rows: account.rows,
       held: portfolioId === null ? [] : heldIn(portfolioId),
       cash: portfolioId === null ? 0 : (portfolioCash(portfolioId)?.cash ?? 0),
+      // Both up to the file's day: an import of it, else a Daily Valuation on or before it.
       lastKnownPrice: (symbol) =>
-        portfolioId === null ? null : (store.lastImportedPrice(portfolioId, symbol, file.date) ?? valuations.lastEquityPrice(portfolioId, symbol, "9999-12-31")),
+        portfolioId === null
+          ? null
+          : (store.lastImportedPrice(portfolioId, symbol, file.date) ?? valuations.lastEquityPrice(portfolioId, symbol, dayAfter(file.date))),
     });
     return { ...base, refused: null, problem: null, plan: accountPlan, noChanges: noChanges(accountPlan) };
   });
-  const brokerLabel = POSITIONS_PARSERS.find((p) => p.broker === file.broker)?.label ?? file.broker;
-  return { broker: file.broker, brokerLabel, fileDate: file.date, downloadedAt: file.downloadedAt, accounts };
+  return { broker: file.broker, brokerLabel: brokerLabel(file.broker), fileDate: file.date, downloadedAt: file.downloadedAt, accounts };
 }
 
 /** What a positions file would change, account by account. Throws PositionsFileError for a file it can't read. */
@@ -195,7 +201,9 @@ export type UndoResult = { ok: true; portfolioId: number; removed: number } | { 
 
 /**
  * Undoes an import, which must be its Portfolio's latest not undone: deletes every Transaction it
- * wrote, puts back the Cash Balance it replaced, and marks it undone. 404 for no such import of
+ * wrote, puts back the Cash Balance it replaced (unless the owner has set it since), and marks it
+ * undone. Undoing a Portfolio's only import left also forgets its account number, so the account
+ * is matched afresh next time; a Portfolio the import created is kept. 404 for no such import of
  * the User's; 409 for one already undone or not the latest.
  */
 export function undoPositionsImport(userId: number, importId: number, now = new Date()): UndoResult {
@@ -205,12 +213,20 @@ export function undoPositionsImport(userId: number, importId: number, now = new 
     if (!record || owner !== userId) return { ok: false, status: 404, error: "no such Positions Import" };
     if (record.undoneAt !== null) return { ok: false, status: 409, error: "this import is already undone" };
     const latest = store.latestFor(record.portfolioId);
-    if (latest?.id !== importId) return { ok: false, status: 409, error: "only this account's latest import can be undone" };
+    if (latest?.id !== importId) return { ok: false, status: 409, error: "only this Portfolio's latest positions import can be undone" };
     const removed = db.prepare("DELETE FROM transactions WHERE positions_import_id = ? AND portfolio_id = ?").run(importId, record.portfolioId).changes;
+    // Put back only while the Cash Balance is still the one this import set; setCashBalance can't
+    // put back "never set" (a null time).
     if (record.cashBefore) {
-      db.prepare("UPDATE portfolios SET cash_balance = ?, cash_updated_at = ? WHERE id = ?").run(record.cashBefore.cash, record.cashBefore.at, record.portfolioId);
+      db.prepare("UPDATE portfolios SET cash_balance = ?, cash_updated_at = ? WHERE id = ? AND cash_updated_at = ?").run(
+        record.cashBefore.cash,
+        record.cashBefore.at,
+        record.portfolioId,
+        record.downloadedAt
+      );
     }
     store.markUndone(importId, now.toISOString());
+    if (store.latestFor(record.portfolioId) === null) db.prepare("UPDATE portfolios SET broker_account_number = NULL WHERE id = ?").run(record.portfolioId);
     return { ok: true, portfolioId: record.portfolioId, removed };
   })();
 }
