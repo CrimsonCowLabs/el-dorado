@@ -8,10 +8,10 @@ import {
   chartMarks,
   describeChange,
   nearestPoint,
-  rangeChange,
   VALUATION_RANGES,
   type ChartMark,
   type HistoryPoint,
+  type SeriesChange,
   type ValuationRange,
 } from "../../lib/valuationHistory";
 
@@ -45,8 +45,9 @@ function useFlipTurn(cue: string | null): number {
  * range by sign and arrow in off-white (never green or red), and its low and high. The range
  * buttons are steel-bordered, the chosen one marked. The line is amber; missing days are drawn
  * straight across, and backfilled stretches dashed, since they are approximate (#57), and say so
- * in the readout and under the chart. Its last point is today's live value (withLiveToday), read
- * out as live, so it agrees with the tiles. Hovering reads out the nearest day. A marked day (the day a
+ * in the readout and under the chart. Its last point is today's live value, which the server adds
+ * from the tiles' Positions and prices (#110), read out as live, so it agrees with the tiles; the
+ * change is the server's too, the one the AI reports. Hovering reads out the nearest day. A marked day (the day a
  * Portfolio's first Positions Import landed, #103, where its series starts with no history before
  * it) gets a dashed steel rule and its label, such as "Fidelity Rollover IRA added".
  *
@@ -57,6 +58,7 @@ function useFlipTurn(cue: string | null): number {
 export function ValuationChart({
   label,
   points,
+  change,
   range,
   onRange,
   loading,
@@ -64,6 +66,8 @@ export function ValuationChart({
 }: {
   label: string;
   points: readonly HistoryPoint[];
+  /** The series' change over the range, as the server worked it out, or null with none to tell. */
+  change: SeriesChange | null;
   /** Days to mark on the chart, each with its label. */
   marks?: readonly ChartMark[];
   range: ValuationRange;
@@ -72,7 +76,6 @@ export function ValuationChart({
 }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
   const geometry = chartGeometry(points, WIDTH, HEIGHT, PAD);
-  const change = rangeChange(points);
   const hovered = hoverX === null ? null : nearestPoint(geometry, hoverX);
   const shown = hovered ?? geometry.points[geometry.points.length - 1] ?? null;
   const marker = hovered ?? (geometry.points.length === 1 ? geometry.points[0] : null);

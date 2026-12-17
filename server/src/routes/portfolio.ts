@@ -10,12 +10,13 @@ import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
-import { fetchPrices, portfolioValue } from "../portfolioValues.js";
+import { portfolioValue } from "../portfolioValues.js";
+import { pricedPortfolios } from "../livePortfolioValues.js";
 import { holdings } from "../holdings.js";
 import { currentUser } from "../auth.js";
 import { onlyOwnPortfolio, PORTFOLIO_USER_SQL, usersPortfolios } from "../portfolioOwnership.js";
 // What a Portfolio holds: its Positions, cash and whether it is Linked (#108).
-import { creditSpreadPosition, portfolioHoldings, syncFromBroker, type PortfolioHoldings } from "../positions.js";
+import { creditSpreadPosition, portfolioHoldings, syncFromBroker } from "../positions.js";
 // Linked Portfolios (ADR-0011, eodgooch/OpenTerminal#196): refuseIfLinked guards every hand-entered ledger write.
 import {
   allPortfolioLinks,
@@ -100,20 +101,6 @@ portfolioRouter.get("/holdings", async (req, res) => {
   const { portfolios, prices } = await pricedPortfolios(shown, { sync: false });
   res.json(holdings(portfolios, prices));
 });
-
-/**
- * Portfolios with their Positions and cash and the live prices of all their Positions (#55,
- * shared with Holdings since #104). With `sync` (the default), Linked ones are synced from their
- * Brokers first, keeping their last sync when one can't be reached; without, read at their last sync.
- */
-async function pricedPortfolios<P extends { id: number }>(list: readonly P[], { sync = true } = {}) {
-  if (sync) await Promise.all(list.map((p) => syncFromBroker(p.id)));
-  // One deleted since it was listed holds nothing.
-  const none = (id: number): PortfolioHoldings => ({ portfolioId: id, linked: false, positions: [], cash: 0, cashAsOf: null });
-  const portfolios = list.map((p) => ({ ...p, ...(portfolioHoldings(p.id) ?? none(p.id)) }));
-  const prices = await fetchPrices(portfolios.flatMap((p) => p.positions));
-  return { portfolios, prices };
-}
 
 /**
  * POST /linked (ADR-0011, eodgooch/OpenTerminal#196): links one account at a registered Broker as a new Linked

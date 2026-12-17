@@ -2,15 +2,17 @@
 // terminal.db's Portfolios and Daily Valuations, the Brokers, every User's Workspace watchlist, the
 // shared Price Bar store (through the price-history service, so there's no second copy of stock prices)
 // and option chains. Kept apart from the job so its tests never open a database or the market.
-// The same for backfilling (dailyValuationBackfill.ts, #57) and re-valuing stored days after a
-// later ledger change (dailyValuationRevalue.ts).
+// The same for backfilling (dailyValuationBackfill.ts, #57), re-valuing stored days after a
+// later ledger change (dailyValuationRevalue.ts) and reading history (valuationHistoryRead.ts).
 import { mapWithConcurrency } from "./concurrency.js";
 import { db } from "./db.js";
 import type { BackfillDeps } from "./dailyValuationBackfill.js";
 import type { DailyValuationDeps } from "./dailyValuationJob.js";
 import type { RevalueDeps } from "./dailyValuationRevalue.js";
+import type { ValuationHistoryDeps } from "./valuationHistoryRead.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { lastImportedPrice } from "./positionsImport/service.js";
+import { livePortfolioValues } from "./livePortfolioValues.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
 import * as nasdaq from "./providers/nasdaq.js";
@@ -108,4 +110,9 @@ export function liveRevalueDeps(): RevalueDeps {
     ledger: portfolioLedger,
     dailyCloses: historicalDailyCloses,
   };
+}
+
+/** Reading history's reads against the running server: re-valuing's, and today's live values as the Accounts page's. */
+export function liveValuationHistoryDeps(): ValuationHistoryDeps {
+  return { ...liveRevalueDeps(), liveValues: livePortfolioValues };
 }

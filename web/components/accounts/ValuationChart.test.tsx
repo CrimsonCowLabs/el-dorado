@@ -20,7 +20,7 @@ function prefersReducedMotion(reduce: boolean) {
 }
 
 function chart(label: string, points: HistoryPoint[], range: ValuationRange = "1Y", loading = false) {
-  return <ValuationChart label={label} points={points} range={range} onRange={() => {}} loading={loading} />;
+  return <ValuationChart label={label} points={points} change={null} range={range} onRange={() => {}} loading={loading} />;
 }
 
 /** Whether any character of the element flips. */
@@ -98,6 +98,7 @@ describe("ValuationChart's marks (#103)", () => {
       <ValuationChart
         label="Balance"
         points={balance}
+        change={null}
         range="1Y"
         onRange={() => {}}
         loading={false}
@@ -108,5 +109,16 @@ describe("ValuationChart's marks (#103)", () => {
       />
     );
     expect(screen.getAllByTestId("valuation-chart-mark").map((m) => m.textContent)).toEqual(["Fidelity Rollover IRA added"]);
+  });
+});
+
+// #110: the change over the range is the server's, the same the AI reports, not worked out here.
+describe("ValuationChart's change", () => {
+  it("says the change it is given, and none when it is given none", () => {
+    prefersReducedMotion(true);
+    const { rerender } = render(<ValuationChart label="Balance" points={balance} change={{ change: 960, percent: 32 }} range="1Y" onRange={() => {}} loading={false} />);
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$960.00 ▲ (+32.00%)");
+    rerender(<ValuationChart label="Balance" points={balance} change={null} range="1Y" onRange={() => {}} loading={false} />);
+    expect(screen.queryByTestId("valuation-chart-change")).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 // Valuation history (ADR-0020, #56): the series the Accounts page charts from Daily Valuations,
-// one per Portfolio, per Account Type group and for the balance, over a range. Kept free of I/O;
-// valuationHistoryRead.ts reads the store, after settling ledger changes into it, for the chart and the AI.
+// one per Portfolio, per Account Type group and for the balance, over a range, each ending at
+// today's live value (#110) and with its change over the range, worked out here once for the chart
+// and the AI alike. Kept free of I/O; valuationHistoryRead.ts reads the store, after settling
+// ledger changes into it, and today's live values for the chart and the AI.
 import { ACCOUNT_TYPE_GROUPS, accountTypeGroupOf, type AccountTypeGroupId } from "./accountTypes.js";
 import type { ValuationPoint } from "./dailyValuationStore.js";
 
@@ -34,11 +36,36 @@ export function rangeStart(range: ValuationRange, today: string): string | null 
   }
 }
 
-/** One day of a series: the value, and whether any Daily Valuation in it was backfilled. */
+/**
+ * One day of a series: the value, and whether any Daily Valuation in it was backfilled. A `live`
+ * point is today's value now, as the Accounts page's Portfolio values have it, not a stored close.
+ */
 export interface HistoryPoint {
   date: string;
   value: number;
   backfilled: boolean;
+  live?: true;
+}
+
+/** A series' change over its range: from its first day to its last, in dollars and percent of the first. */
+export interface SeriesChange {
+  change: number;
+  /** Null when the first day's value is zero. */
+  percent: number | null;
+}
+
+/** The change from `series`' first day to its last; null with fewer than two days. */
+export function seriesChange(series: readonly HistoryPoint[]): SeriesChange | null {
+  if (series.length < 2) return null;
+  const first = series[0].value;
+  const change = series[series.length - 1].value - first;
+  return { change, percent: first === 0 ? null : (change / Math.abs(first)) * 100 };
+}
+
+/** A Portfolio's value now (#110), as GET /api/portfolios/values has it. */
+export interface LiveValue {
+  id: number;
+  value: number;
 }
 
 /**
@@ -80,27 +107,45 @@ export interface ValuationHistory {
   from: string | null;
   /** The balance: every Portfolio's value summed. */
   total: HistoryPoint[];
-  /** Each Account Type group's subtotal, every group listed. */
-  groups: Array<{ id: AccountTypeGroupId; points: HistoryPoint[] }>;
-  /** Each Portfolio's own value. */
-  portfolios: Array<{ id: number; points: HistoryPoint[] }>;
+  /** The balance's change over the range. */
+  totalChange: SeriesChange | null;
+  /** Each Account Type group's subtotal, every group listed, with its change over the range. */
+  groups: Array<{ id: AccountTypeGroupId; points: HistoryPoint[]; change: SeriesChange | null }>;
+  /** Each Portfolio's own value, with its change over the range. */
+  portfolios: Array<{ id: number; points: HistoryPoint[]; change: SeriesChange | null }>;
 }
 
-/** The series of `portfolios` from every Daily Valuation in `points`, cut to `range` ending on `today`. */
+/**
+ * The series of `portfolios` from every Daily Valuation in `points`, cut to `range` ending on
+ * `today`. With `live` values, a series ends at today's: the sum of its Portfolios' live values,
+ * marked live, standing in for a Daily Valuation already stored today and starting a series with
+ * none. A series one of whose Portfolios has no live value ends at its last stored day.
+ */
 export function valuationHistory(
   points: readonly ValuationPoint[],
   portfolios: ReadonlyArray<{ id: number; accountType: string }>,
   range: ValuationRange,
-  today: string
+  today: string,
+  live: readonly LiveValue[] = []
 ): ValuationHistory {
   const from = rangeStart(range, today);
+  const liveValues = new Map(live.map((v) => [v.id, v.value]));
   const inRange = (series: HistoryPoint[]) => (from === null ? series : series.filter((p) => p.date >= from));
-  const series = (ids: number[]) => inRange(combinedSeries(points, new Set(ids)));
+  const series = (ids: number[]) => {
+    const stored = inRange(combinedSeries(points, new Set(ids)));
+    const now = ids.map((id) => liveValues.get(id));
+    if (now.length === 0 || now.some((v) => v === undefined)) return stored;
+    const value = (now as number[]).reduce((sum, v) => sum + v, 0);
+    return [...stored.filter((p) => p.date < today), { date: today, value, backfilled: false, live: true as const }];
+  };
+  const withChange = (points: HistoryPoint[]) => ({ points, change: seriesChange(points) });
+  const total = series(portfolios.map((p) => p.id));
   return {
     range,
     from,
-    total: series(portfolios.map((p) => p.id)),
-    groups: ACCOUNT_TYPE_GROUPS.map((g) => ({ id: g.id, points: series(portfolios.filter((p) => accountTypeGroupOf(p.accountType) === g.id).map((p) => p.id)) })),
-    portfolios: portfolios.map((p) => ({ id: p.id, points: series([p.id]) })),
+    total,
+    totalChange: seriesChange(total),
+    groups: ACCOUNT_TYPE_GROUPS.map((g) => ({ id: g.id, ...withChange(series(portfolios.filter((p) => accountTypeGroupOf(p.accountType) === g.id).map((p) => p.id))) })),
+    portfolios: portfolios.map((p) => ({ id: p.id, ...withChange(series([p.id])) })),
   };
 }

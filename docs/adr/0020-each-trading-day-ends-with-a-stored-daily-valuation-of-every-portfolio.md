@@ -30,7 +30,7 @@ For each Portfolio and trading day, one row: the date, its total value, its cash
 
 ### Where it shows
 
-- **The Accounts page** charts value over time for the balance, each Account Type group and each Portfolio, over 1M · 3M · YTD · 1Y · All, with the change in dollars and percent over the range, and a sparkline on each Portfolio's row. Backfilled stretches are drawn so they read as approximate. (Amended: each series ends at today's live value, the one the selector tiles show, read out as live, so the chart's readout is the balance above it rather than the last close.)
+- **The Accounts page** charts value over time for the balance, each Account Type group and each Portfolio, over 1M · 3M · YTD · 1Y · All, with the change in dollars and percent over the range, and a sparkline on each Portfolio's row. Backfilled stretches are drawn so they read as approximate. (Amended: each series ends at today's live value, the one the selector tiles show, read out as live, so the chart's readout is the balance above it rather than the last close. Since #110 the server adds that live point as it reads history, from the same Positions and prices as `GET /api/portfolios/values`, and works out each series' change over the range, so the chart and the AI's `get_valuation_history` agree on today's value and on the change.)
 - **The AI** gets a read-only tool for a user's valuation history, so "how did my Roth do this year?" has an answer. It writes nothing.
 - A single Position's history chart is later work; the rows for it are stored from the first day.
 

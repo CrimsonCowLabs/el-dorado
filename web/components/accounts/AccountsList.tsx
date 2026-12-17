@@ -1,12 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
-import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { selectedMarks, selectedSeries, withLiveToday, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import { selectedChange, selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import { holdingsPath, type Holdings } from "../../lib/holdings";
 import BoardError from "./BoardError";
 import HoldingsTable from "./HoldingsTable";
@@ -70,21 +69,18 @@ export default function AccountsList() {
     queryFn: () => apiGet<Holdings>(holdingsPath(selection)),
     refetchInterval: VALUES_REFRESH_MS,
   });
+  // Each series ends at today's live value (#110), which the server reads at the Linked Portfolios'
+  // last sync: asked for again each time the values load (they sync them), however they were asked
+  // for (a refresh, an edit, the AI), the chart's last point stays the tiles'.
+  const valuesUpdatedAt = valuesQuery.dataUpdatedAt;
+  useEffect(() => {
+    if (valuesUpdatedAt > 0) qc.invalidateQueries({ queryKey: ["valuation-history"] });
+  }, [qc, valuesUpdatedAt]);
   const { data: brokers = [] } = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
   const portfolios = portfoliosQuery.data ?? [];
   const { total, groups } = accountBalances(portfolios, valuesQuery.data ?? []);
-  // The stored closes, ending at today's live values, so the chart's readout is the tiles' (#56).
-  const valuationHistory = withLiveToday(
-    valuationHistoryQuery.data,
-    valuesQuery.data
-      ? {
-          total,
-          groups: groups.map((g) => ({ id: g.id, value: g.subtotal, valued: g.portfolios.some((p) => p.value !== null) })),
-          portfolios: groups.flatMap((g) => g.portfolios.flatMap((p) => (p.value ? [{ id: p.id, value: p.value.value }] : []))),
-        }
-      : null,
-    etClock(new Date()).date
-  );
+  // The stored closes, ending at today's live values as the server read them, the tiles' (#56, #110).
+  const { data: valuationHistory } = valuationHistoryQuery;
   const chartLabel =
     selection.kind === "total"
       ? "Balance"
@@ -126,6 +122,7 @@ export default function AccountsList() {
           <ValuationChart
             label={chartLabel}
             points={selectedSeries(valuationHistory, selection)}
+            change={selectedChange(valuationHistory, selection)}
             range={range}
             onRange={setRange}
             loading={portfoliosQuery.isLoading || valuationHistoryQuery.isLoading}

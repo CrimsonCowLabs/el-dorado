@@ -105,11 +105,13 @@ describe("PortfolioTable", () => {
       range: "1Y",
       from: "2025-12-14",
       total: [],
+      totalChange: null,
       groups: [],
+      // Each with its change over the range, as the server works it out (#110).
       portfolios: [
-        { id: 1, points: [point("2026-12-01", 2000), point("2026-12-04", 2500)] },
-        { id: 2, points: [point("2026-12-01", 1000), point("2026-12-04", 800)] },
-        { id: 4, points: [point("2026-12-01", 0), point("2026-12-04", 0)] },
+        { id: 1, points: [point("2026-12-01", 2000), point("2026-12-04", 2500)], change: { change: 500, percent: 25 } },
+        { id: 2, points: [point("2026-12-01", 1000), point("2026-12-04", 800)], change: { change: -200, percent: -20 } },
+        { id: 4, points: [point("2026-12-01", 0), point("2026-12-04", 0)], change: { change: 0, percent: null } },
       ],
     };
     pendingActions = {};

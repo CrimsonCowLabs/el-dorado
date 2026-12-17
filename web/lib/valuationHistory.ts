@@ -1,6 +1,7 @@
 // The Accounts page's valuation history (ADR-0020, #56), kept free of React: the series
-// GET /api/portfolios/valuations serves from the stored Daily Valuations, the change over a
-// range, and the geometry the chart and sparklines draw.
+// GET /api/portfolios/valuations serves from the stored Daily Valuations, each ending at today's
+// live value with its change over the range as the server works them out (#110), and the geometry
+// the chart and sparklines draw.
 
 import { fmt } from "./api";
 
@@ -9,17 +10,22 @@ export type ValuationRange = (typeof VALUATION_RANGES)[number];
 
 /**
  * One trading day of a series, and whether any Daily Valuation in it was backfilled. A `live`
- * point is today's value as the selector tiles show it (withLiveToday), not a stored one.
+ * point is today's value now, the server's from the same Positions and prices as the selector
+ * tiles' values (#110), not a stored close.
  */
 export type HistoryPoint = { date: string; value: number; backfilled: boolean; live?: boolean };
 
-/** What GET /api/portfolios/valuations?range= answers. */
+/** A series' change over its range, from its first day to its last, in dollars and percent of the first (null from zero). */
+export type SeriesChange = { change: number; percent: number | null };
+
+/** What GET /api/portfolios/valuations?range= answers: each series with its change over the range, null with fewer than two days. */
 export type ValuationHistory = {
   range: ValuationRange;
   from: string | null;
   total: HistoryPoint[];
-  groups: Array<{ id: string; points: HistoryPoint[] }>;
-  portfolios: Array<{ id: number; points: HistoryPoint[] }>;
+  totalChange: SeriesChange | null;
+  groups: Array<{ id: string; points: HistoryPoint[]; change: SeriesChange | null }>;
+  portfolios: Array<{ id: number; points: HistoryPoint[]; change: SeriesChange | null }>;
   /** Days the chart marks: a Portfolio's first Positions Import (ADR-0024, #103). Absent from an older server. */
   marks?: ChartMark[];
 };
@@ -59,64 +65,22 @@ export function sameSelection(a: ChartSelection, b: ChartSelection): boolean {
   return a.kind === b.kind && a.id === b.id;
 }
 
-/** Today's live values, as the selector tiles and Portfolio rows show them. */
-export type LiveValues = {
-  total: number;
-  /** Each Account Type group's subtotal; `valued` when one of its Portfolios has a value. */
-  groups: Array<{ id: string; value: number; valued: boolean }>;
-  /** Each Portfolio with a value. */
-  portfolios: Array<{ id: number; value: number }>;
-};
-
-/**
- * `history` with each valued series ending at today's live value, so the chart's last point, its
- * readout and the change over its range agree with the tiles above it: stored Daily Valuations
- * are each trading day's close and can't say what the balance is now. The live point stands in
- * for a Daily Valuation already stored `today` (ET), and starts a series with none. `history` as
- * it is until the live values have loaded.
- */
-export function withLiveToday(history: ValuationHistory | undefined, live: LiveValues | null, today: string): ValuationHistory | undefined {
-  if (!history || !live) return history;
-  const end = (points: HistoryPoint[], value: number): HistoryPoint[] => [
-    ...points.filter((p) => p.date < today),
-    { date: today, value, backfilled: false, live: true },
-  ];
-  const groups = new Map(live.groups.map((g) => [g.id, g]));
-  const portfolios = new Map(live.portfolios.map((p) => [p.id, p.value]));
-  return {
-    ...history,
-    total: live.portfolios.length > 0 ? end(history.total, live.total) : history.total,
-    groups: history.groups.map((g) => {
-      const value = groups.get(g.id);
-      return value?.valued ? { ...g, points: end(g.points, value.value) } : g;
-    }),
-    portfolios: [
-      ...history.portfolios.map((p) => {
-        const value = portfolios.get(p.id);
-        return value === undefined ? p : { ...p, points: end(p.points, value) };
-      }),
-      ...live.portfolios.filter((v) => !history.portfolios.some((p) => p.id === v.id)).map((v) => ({ id: v.id, points: end([], v.value) })),
-    ],
-  };
+/** The selected series of `history` and its change over the range, or undefined when it has none. */
+function selected(history: ValuationHistory | undefined, selection: ChartSelection): { points: HistoryPoint[]; change: SeriesChange | null } | undefined {
+  if (!history) return undefined;
+  if (selection.kind === "total") return { points: history.total, change: history.totalChange };
+  if (selection.kind === "group") return history.groups.find((g) => g.id === selection.id);
+  return history.portfolios.find((p) => p.id === selection.id);
 }
 
 /** The selected series of `history`, empty when it has none. */
 export function selectedSeries(history: ValuationHistory | undefined, selection: ChartSelection): HistoryPoint[] {
-  if (!history) return [];
-  if (selection.kind === "total") return history.total;
-  if (selection.kind === "group") return history.groups.find((g) => g.id === selection.id)?.points ?? [];
-  return history.portfolios.find((p) => p.id === selection.id)?.points ?? [];
+  return selected(history, selection)?.points ?? [];
 }
 
-/**
- * The change from a series' first day to its last, in dollars and percent of the first; percent
- * is null when the first value is zero. Null with fewer than two days.
- */
-export function rangeChange(points: readonly HistoryPoint[]): { change: number; percent: number | null } | null {
-  if (points.length < 2) return null;
-  const first = points[0].value;
-  const change = points[points.length - 1].value - first;
-  return { change, percent: first === 0 ? null : (change / Math.abs(first)) * 100 };
+/** The selected series' change over the range, as the server worked it out (the AI's too), or null when it has none. */
+export function selectedChange(history: ValuationHistory | undefined, selection: ChartSelection): SeriesChange | null {
+  return selected(history, selection)?.change ?? null;
 }
 
 /**

@@ -1,19 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { withLiveToday, changeParts, chartGeometry, chartMarks, selectedMarks, describeChange, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+import { changeParts, chartGeometry, chartMarks, selectedMarks, describeChange, describeRebuild, nearestPoint, sameSelection, selectedChange, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
 
 const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
-
-describe("rangeChange", () => {
-  it("is the change from the first day to the last, in dollars and percent", () => {
-    expect(rangeChange([p("2026-12-01", 1000), p("2026-12-02", 900), p("2026-12-03", 1100)])).toEqual({ change: 100, percent: 10 });
-    expect(rangeChange([p("2026-12-01", -200), p("2026-12-02", -100)])).toEqual({ change: 100, percent: 50 });
-  });
-  it("has no percent from zero, and nothing with fewer than two days", () => {
-    expect(rangeChange([p("2026-12-01", 0), p("2026-12-02", 50)])).toEqual({ change: 50, percent: null });
-    expect(rangeChange([p("2026-12-01", 5)])).toBeNull();
-    expect(rangeChange([])).toBeNull();
-  });
-});
 
 describe("describeChange", () => {
   it("gives a gain a plus sign and an up arrow, and a loss a minus sign and a down arrow", () => {
@@ -34,13 +22,14 @@ describe("changeParts", () => {
   });
 });
 
-describe("selectedSeries", () => {
+describe("selectedSeries and selectedChange", () => {
   const history: ValuationHistory = {
     range: "1M",
     from: "2026-11-14",
     total: [p("2026-12-01", 3)],
-    groups: [{ id: "retirement", points: [p("2026-12-01", 2)] }],
-    portfolios: [{ id: 7, points: [p("2026-12-01", 1)] }],
+    totalChange: { change: 30, percent: 3 },
+    groups: [{ id: "retirement", points: [p("2026-12-01", 2)], change: { change: 20, percent: 2 } }],
+    portfolios: [{ id: 7, points: [p("2026-12-01", 1)], change: { change: 10, percent: 1 } }],
   };
   it("picks the balance, a group or a Portfolio", () => {
     expect(selectedSeries(history, { kind: "total" })[0].value).toBe(3);
@@ -48,6 +37,13 @@ describe("selectedSeries", () => {
     expect(selectedSeries(history, { kind: "portfolio", id: 7 })[0].value).toBe(1);
     expect(selectedSeries(history, { kind: "portfolio", id: 8 })).toEqual([]);
     expect(selectedSeries(undefined, { kind: "total" })).toEqual([]);
+  });
+  it("picks its change over the range as the server worked it out (#110), none for a series it doesn't have", () => {
+    expect(selectedChange(history, { kind: "total" })).toEqual({ change: 30, percent: 3 });
+    expect(selectedChange(history, { kind: "group", id: "retirement" })).toEqual({ change: 20, percent: 2 });
+    expect(selectedChange(history, { kind: "portfolio", id: 7 })).toEqual({ change: 10, percent: 1 });
+    expect(selectedChange(history, { kind: "portfolio", id: 8 })).toBeNull();
+    expect(selectedChange(undefined, { kind: "total" })).toBeNull();
   });
 });
 
@@ -104,6 +100,7 @@ describe("selectedMarks", () => {
     range: "1Y",
     from: null,
     total: [],
+    totalChange: null,
     groups: [],
     portfolios: [],
     marks: [
@@ -136,52 +133,5 @@ describe("chartMarks", () => {
       { portfolioId: 2, date: "2026-11-30", label: "B added" },
     ];
     expect(chartMarks(points, marks, 100, 0)).toEqual([{ portfolioId: 1, date: "2026-12-06", label: "A added", x: 50 }]);
-  });
-});
-
-describe("withLiveToday", () => {
-  const history: ValuationHistory = {
-    range: "1Y",
-    from: "2025-12-17",
-    total: [p("2026-12-15", 900), p("2026-12-16", 1000)],
-    groups: [
-      { id: "taxable", points: [p("2026-12-15", 900), p("2026-12-16", 1000)] },
-      { id: "retirement", points: [] },
-    ],
-    portfolios: [{ id: 1, points: [p("2026-12-15", 900), p("2026-12-16", 1000)] }],
-  };
-  const live = {
-    total: 1200,
-    groups: [
-      { id: "taxable", value: 1200, valued: true },
-      { id: "retirement", value: 0, valued: false },
-    ],
-    portfolios: [{ id: 1, value: 1200 }],
-  };
-
-  it("ends every valued series at today's live value, so the chart's last point is the tile's", () => {
-    const today = { date: "2026-12-17", value: 1200, backfilled: false, live: true };
-    const out = withLiveToday(history, live, "2026-12-17");
-    expect(out?.total).toEqual([p("2026-12-15", 900), p("2026-12-16", 1000), today]);
-    expect(out?.groups).toEqual([
-      { id: "taxable", points: [p("2026-12-15", 900), p("2026-12-16", 1000), today] },
-      { id: "retirement", points: [] },
-    ]);
-    expect(out?.portfolios).toEqual([{ id: 1, points: [p("2026-12-15", 900), p("2026-12-16", 1000), today] }]);
-    expect(rangeChange(out!.total)?.change).toBe(300);
-  });
-
-  it("stands in for a Daily Valuation already stored today, and starts a series that has none", () => {
-    const stored = { ...history, total: [p("2026-12-16", 1000), p("2026-12-17", 1100)], portfolios: [{ id: 1, points: [] }] };
-    const out = withLiveToday(stored, live, "2026-12-17");
-    expect(out?.total).toEqual([p("2026-12-16", 1000), { date: "2026-12-17", value: 1200, backfilled: false, live: true }]);
-    expect(out?.portfolios[0].points).toEqual([{ date: "2026-12-17", value: 1200, backfilled: false, live: true }]);
-    const unlisted = withLiveToday({ ...history, portfolios: [] }, live, "2026-12-17");
-    expect(unlisted?.portfolios).toEqual([{ id: 1, points: [{ date: "2026-12-17", value: 1200, backfilled: false, live: true }] }]);
-  });
-
-  it("adds nothing until the live values have loaded", () => {
-    expect(withLiveToday(history, null, "2026-12-17")).toBe(history);
-    expect(withLiveToday(undefined, live, "2026-12-17")).toBeUndefined();
   });
 });

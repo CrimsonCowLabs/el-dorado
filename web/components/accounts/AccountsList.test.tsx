@@ -30,20 +30,25 @@ const link = {
 let portfolios: unknown[];
 let values: unknown[];
 let pendingActions: Record<number, unknown[]>;
-// Valuation history (#56): the balance went from $3,000 to $3,300, with a gap on Dec 3.
+// Valuation history (#56) as the server reads it: the balance went from $3,000 to $3,300, with a
+// gap on Dec 3, and each series ends at today's live value with its change over the range (#110).
 const point = (date: string, value: number, backfilled = false) => ({ date, value, backfilled });
+const live = (value: number) => ({ date: "2026-12-17", value, backfilled: false, live: true });
 const history = {
   range: "1Y",
   from: "2025-12-14",
-  total: [point("2026-12-01", 3000), point("2026-12-02", 3100), point("2026-12-04", 3300)],
+  total: [point("2026-12-01", 3000), point("2026-12-02", 3100), point("2026-12-04", 3300), live(3960)],
+  totalChange: { change: 960, percent: 32 },
   groups: [
-    { id: "taxable", points: [point("2026-12-01", 2000), point("2026-12-04", 2500)] },
-    { id: "retirement", points: [point("2026-12-01", 1000), point("2026-12-04", 800)] },
-    { id: "other", points: [] },
+    { id: "taxable", points: [point("2026-12-01", 2000), point("2026-12-04", 2500), live(2500)], change: { change: 500, percent: 25 } },
+    { id: "retirement", points: [point("2026-12-01", 1000), point("2026-12-04", 800), live(1460)], change: { change: 460, percent: 46 } },
+    { id: "other", points: [live(0)], change: null },
   ],
   portfolios: [
-    { id: 1, points: [point("2026-12-01", 2000), point("2026-12-04", 2500)] },
-    { id: 2, points: [point("2026-12-01", 1000), point("2026-12-04", 800)] },
+    { id: 1, points: [point("2026-12-01", 2000), point("2026-12-04", 2500), live(2500)], change: { change: 500, percent: 25 } },
+    { id: 2, points: [point("2026-12-01", 1000), point("2026-12-04", 800), live(1710)], change: { change: 710, percent: 71 } },
+    { id: 3, points: [live(-250)], change: null },
+    { id: 4, points: [live(0)], change: null },
   ],
 };
 const manual = { link: null, cashBalance: 0, cashUpdatedAt: null };
@@ -276,7 +281,8 @@ describe("AccountsList", () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
-      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: [point("2026-12-01", 3000), point("2026-12-04", 2700)] };
+      if (path.startsWith("/api/portfolios/valuations?range="))
+        return { ...history, total: [point("2026-12-01", 3000), live(2700)], totalChange: { change: -300, percent: -10 } };
       if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
@@ -304,7 +310,7 @@ describe("AccountsList", () => {
 
   it("charts the balance over time, ending at today's live balance, with its change in dollars and percent (#56)", async () => {
     renderList();
-    // From the $3,000 stored on Dec 1 to the $3,960 the Balance tile shows now.
+    // From the $3,000 stored on Dec 1 to the $3,960 the server read as today's live value, the Balance tile's.
     await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$960.00 ▲ (+32.00%)"));
     expect(screen.getByTestId("valuation-chart-label").textContent).toBe("BALANCE");
     // The chart's readout is the tile's balance, read out as live, never the last stored close.
@@ -315,6 +321,40 @@ describe("AccountsList", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0].getAttribute("d")?.match(/[ML]/g)).toEqual(["M", "L", "L", "L"]);
     expect(screen.getAllByTestId("account-sparkline")).toHaveLength(4);
+  });
+
+  it("charts history as the server reads it, adding no live point of its own (#110)", async () => {
+    // A history with no live point: the chart ends at the last stored close, though the tile is live.
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return values;
+      if (path.startsWith("/api/portfolios/valuations?range="))
+        return { ...history, total: [point("2026-12-01", 3000), point("2026-12-04", 3300)], totalChange: { change: 300, percent: 10 } };
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
+      return [];
+    });
+    renderList();
+    await waitFor(() => expect(tileValue("total")).toBe("$3,960.00"));
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$300.00 ▲ (+10.00%)"));
+    expect(screen.getByTestId("valuation-chart-readout").textContent).toMatch(/^\$3,300\.00 /);
+    expect(screen.queryByTestId("valuation-chart-live")).toBeNull();
+  });
+
+  it("asks for the history again each time the values load, so its live point is read after their sync (#110)", async () => {
+    let loadValues: (v: unknown) => void = () => {};
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === "/api/portfolios") return portfolios;
+      if (path === "/api/portfolios/values") return new Promise((resolve) => (loadValues = resolve));
+      if (path.startsWith("/api/portfolios/valuations?range=")) return history;
+      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
+      return [];
+    });
+    const historyReads = () => vi.mocked(apiGet).mock.calls.filter(([path]) => String(path).startsWith("/api/portfolios/valuations?range=")).length;
+    renderList();
+    await screen.findByTestId("valuation-chart-change");
+    expect(historyReads()).toBe(1);
+    loadValues(values);
+    await waitFor(() => expect(historyReads()).toBe(2));
   });
 
   it("charts a group or a Portfolio when it is chosen, and asks for another range (#56)", async () => {
@@ -348,7 +388,7 @@ describe("AccountsList", () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
-      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: backfilled };
+      if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: [...backfilled, live(3960)] };
       if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });

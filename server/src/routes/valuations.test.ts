@@ -9,9 +9,9 @@ import type { Broker, BrokerBalances, BrokerPosition } from "@crimsoncowlabs/el-
 // Daily Valuations end to end (ADR-0020, #56): the job's real reads of terminal.db's Portfolios,
 // Transactions, Cash Balances and Linked Portfolios, the stored rows living on after later
 // Transaction edits and going with their Portfolio, and GET /api/portfolios/valuations. The market
-// is faked: the job is handed its closes and option quotes.
+// is faked: the job is handed its closes and option quotes, and a live quote is today's close.
 vi.mock("./market.js", () => ({
-  getQuotesBySymbol: vi.fn(async () => new Map()),
+  getQuotesBySymbol: vi.fn(async (symbols: string[]) => new Map(symbols.filter((s) => closes.has(s)).map((s) => [s, { price: closes.get(s) }]))),
   getOptionChain: vi.fn(async () => {
     throw new Error("no chains in this test");
   }),
@@ -50,10 +50,13 @@ const fakeBroker: Broker = {
   replaceOrder: refuse,
   cancelOrder: refuse,
 };
-const closes = new Map([
-  ["AAPL", 200],
-  ["MSFT", 400],
-]);
+// Hoisted with the market mock above, which quotes from it.
+const { closes } = vi.hoisted(() => ({
+  closes: new Map([
+    ["AAPL", 200],
+    ["MSFT", 400],
+  ]),
+}));
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-valuations-test-"));
@@ -164,26 +167,57 @@ describe("Daily Valuations", () => {
     await runDailyValuation("2026-12-14", deps);
     closes.set("AAPL", 200);
 
+    // Read the next day: the stored closes, then today's live value.
+    today = "2026-12-15";
     const res = await call("GET", "/api/portfolios/valuations?range=1M");
     expect(res.status).toBe(200);
+    const live = (value: number) => ({ date: "2026-12-15", value, backfilled: false, live: true });
     expect(res.body).toEqual({
       range: "1M",
-      from: "2026-11-14",
-      total: [
-        { date: "2026-12-11", value: 1250, backfilled: false },
-        { date: "2026-12-14", value: 1280, backfilled: false },
-      ],
+      from: "2026-11-15",
+      total: [{ date: "2026-12-11", value: 1250, backfilled: false }, { date: "2026-12-14", value: 1280, backfilled: false }, live(1250)],
+      totalChange: { change: 0, percent: 0 },
       groups: [
-        { id: "taxable", points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }] },
-        { id: "retirement", points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }] },
-        { id: "other", points: [] },
+        {
+          id: "taxable",
+          points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }, live(850)],
+          change: { change: 0, percent: 0 },
+        },
+        {
+          id: "retirement",
+          points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }, live(400)],
+          change: { change: 0, percent: 0 },
+        },
+        { id: "other", points: [], change: null },
       ],
       portfolios: [
-        { id: main, points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }] },
-        { id: roth, points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }] },
+        { id: main, points: [{ date: "2026-12-11", value: 850, backfilled: false }, { date: "2026-12-14", value: 880, backfilled: false }, live(850)], change: { change: 0, percent: 0 } },
+        { id: roth, points: [{ date: "2026-12-11", value: 400, backfilled: false }, { date: "2026-12-14", value: 400, backfilled: false }, live(400)], change: { change: 0, percent: 0 } },
       ],
       marks: [],
     });
+  });
+
+  it("ends history at today's live value, the one GET /values gives, in place of a Daily Valuation already stored today (#110)", async () => {
+    const main = await manual("Main");
+    await buy(main, "AAPL", 3);
+    await call("PATCH", `/api/portfolios/${main}`, { cashBalance: 250 });
+    await runDailyValuation("2026-12-11", deps);
+    await runDailyValuation("2026-12-14", deps);
+    // AAPL trades up after today's close was stored.
+    closes.set("AAPL", 220);
+    try {
+      const values = (await call("GET", "/api/portfolios/values")).body;
+      const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
+      expect(values).toMatchObject([{ id: main, value: 910 }]);
+      expect(history.total).toEqual([
+        { date: "2026-12-11", value: 850, backfilled: false },
+        { date: "2026-12-14", value: 910, backfilled: false, live: true },
+      ]);
+      expect(history.totalChange).toEqual({ change: 60, percent: (60 / 850) * 100 });
+    } finally {
+      closes.set("AAPL", 200);
+    }
   });
 
   it("re-values a stored day, still live, when a Transaction dated on or before it is changed later", async () => {
@@ -196,8 +230,12 @@ describe("Daily Valuations", () => {
     await buy(main, "MSFT", 10);
     // The job doesn't value a day twice; reading history settles the change.
     await runDailyValuation("2026-12-14", deps);
+    today = "2026-12-15";
     const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
-    expect(history.portfolios[0].points).toEqual([{ date: "2026-12-14", value: 4000, backfilled: false }]);
+    expect(history.portfolios[0].points).toEqual([
+      { date: "2026-12-14", value: 4000, backfilled: false },
+      { date: "2026-12-15", value: 4000, backfilled: false, live: true },
+    ]);
     expect(deps.store.get(main, "2026-12-14")).toMatchObject({
       kind: "live",
       value: 4000,
@@ -247,8 +285,9 @@ describe("Daily Valuations", () => {
       .run(main, main).lastInsertRowid;
     insertAiSpreadClose(main, { spread_id, quantity: 10, price: 5.03, executed_at: "2026-12-11T13:17:08" }, Number(pa));
 
+    today = "2026-12-15";
     const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
-    expect(history.total).toEqual([{ date: "2026-12-14", value: 600, backfilled: false }]);
+    expect(history.total[0]).toEqual({ date: "2026-12-14", value: 600, backfilled: false });
     expect(deps.store.get(main, "2026-12-14")?.positions.map((p) => p.symbol)).toEqual(["AAPL"]);
   });
 

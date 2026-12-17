@@ -5,7 +5,7 @@ import { ACCOUNT_TYPE_LABELS } from "../../lib/accountTypes";
 import { money, type AccountBalances } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
 import { cashAsOfText, centsApart, portfolioLamp, type PortfolioLamp } from "../../lib/portfolioTable";
-import { changeParts, rangeChange, sameSelection, selectedSeries, type ChartSelection, type ValuationHistory } from "../../lib/valuationHistory";
+import { changeParts, sameSelection, selectedChange, selectedSeries, type ChartSelection, type ValuationHistory } from "../../lib/valuationHistory";
 import type { PanelSwitch } from "./panelSwitch";
 import PortfolioEditPanel, { usePendingActions, type PortfolioRow } from "./PortfolioEditPanel";
 import FlapText from "../auth/FlapText";
@@ -184,7 +184,7 @@ function PortfolioTableRow({
   const proposals = usePendingActions(p);
   const lamp = portfolioLamp({ proposals: proposals.length, value: p.value, valuesFailed });
   const points = selectedSeries(history, ownSelection(p));
-  const change = rangeChange(points);
+  const change = selectedChange(history, ownSelection(p));
   const parts = change && changeParts(change);
   const panelId = `accounts-edit-${p.id}`;
   const editRef = useRef<HTMLButtonElement>(null);

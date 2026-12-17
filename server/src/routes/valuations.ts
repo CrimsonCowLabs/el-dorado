@@ -1,11 +1,15 @@
 // Valuation history (ADR-0020, #56), behind the X-Api-Key check like the rest of /api/portfolios:
 //
 //   GET /api/portfolios/valuations?range=1M|3M|YTD|1Y|ALL   (default 1Y)
-//     -> { range, from, total, groups: [{ id, points }], portfolios: [{ id, points }], marks: [{ portfolioId, date, label }] }
+//     -> { range, from, total, totalChange, groups: [{ id, points, change }], portfolios: [{ id, points, change }],
+//          marks: [{ portfolioId, date, label }] }
 //
 // Each series is a list of { date, value, backfilled } from the stored Daily Valuations: the
 // balance, each Account Type group (taxable, retirement, other) and each Portfolio, counting only
-// the User's own Portfolios (ADR-0021, #61). A day on which a Portfolio was left without a Daily
+// the User's own Portfolios (ADR-0021, #61). Each ends at today's live value ({ ..., live: true },
+// #110), priced as GET /api/portfolios/values prices them with Linked Portfolios at their last
+// sync, and has its change over the range ({ change, percent }, null with fewer than two days), the
+// same the AI's get_valuation_history reports. A day on which a Portfolio was left without a Daily
 // Valuation is missing from its series and from the sums it counts in, so a chart draws straight
 // across it. Read through valuationHistoryRead.ts, as the AI's get_valuation_history is, which settles
 // ledger changes dated on or before a stored day into it first, so a back-dated Spread Close or
