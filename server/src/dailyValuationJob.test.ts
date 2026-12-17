@@ -152,6 +152,25 @@ describe("runDailyValuation", () => {
     expect(store.list()).toEqual([]);
   });
 
+  it("values a Portfolio holding closed Positions with no price, leaving them out of its Daily Valuation (#105)", async () => {
+    const closedOption: SingleLegPosition = {
+      symbol: "TSLA",
+      instrumentType: "OPTION",
+      optionType: "CALL",
+      strike: 300,
+      expiration: "2026-11-20",
+      quantity: 0,
+      avgCost: 5,
+      realizedPnl: 250,
+      multiplier: 100,
+    };
+    deps.holdings = (id) => (id === 1 ? { positions: [stock("AAPL", 2), closedOption, { ...stock("GME", 0), realizedPnl: -40 }], cash: 100 } : null);
+    const result = await runDailyValuation("2026-11-25", deps);
+    expect(result).toEqual({ valued: [1], failed: [] });
+    expect(store.get(1, "2026-11-25")).toMatchObject({ value: 500, cash: 100 });
+    expect(store.get(1, "2026-11-25")?.positions.map((p) => p.symbol)).toEqual(["AAPL"]);
+  });
+
   it("values only the Portfolios not yet valued that day, refreshing the watchlist again", async () => {
     brokerUp = false;
     await runDailyValuation("2026-11-25", deps);

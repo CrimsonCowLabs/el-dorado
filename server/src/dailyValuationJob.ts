@@ -9,7 +9,8 @@
 // US mutual fund still without a close (its NAV hasn't posted, #102) is valued at its latest price
 // from a Positions Import (#103), else its price in the Portfolio's last Daily Valuation, stale,
 // rather than leave the Portfolio out. A stock or ETF without one, or a holding whose asset class
-// can't be found, still leaves its Portfolio out.
+// can't be found, still leaves its Portfolio out. A closed Position (quantity 0) is skipped: it
+// needs no price and has no row in the Daily Valuation.
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
@@ -127,7 +128,9 @@ export async function runDailyValuation(
   ids.forEach((id, i) => {
     if (!synced[i]) return void failed.push({ portfolioId: id, problem: "its Broker couldn't be reached" });
     const holdings = deps.holdings(id);
-    if (holdings) toValue.push({ id, ...holdings });
+    // A closed Position (quantity 0, kept for its realized gain or loss) is worth nothing and needs
+    // no price, as backfilling and revaluing already treat it (#105).
+    if (holdings) toValue.push({ id, positions: holdings.positions.filter((p) => p.quantity !== 0), cash: holdings.cash });
   });
 
   const positions = toValue.flatMap((p) => p.positions);

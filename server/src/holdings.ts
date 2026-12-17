@@ -5,7 +5,7 @@
 // of its own, labelled with its Portfolio, never merged into its underlying. Cash is one row,
 // opening to each Portfolio's cash. Positions are priced as a Portfolio's value is
 // (portfolioValues.ts), so the rows total what the Portfolios are worth, and each says whether its
-// price was live or a fallback (a Broker mark, or cost).
+// price was live or a fallback (a Broker mark, or cost). A closed Position (quantity 0) has no row.
 import { pricedPosition, type PriceSource, type Prices } from "./portfolioValues.js";
 import type { CreditSpreadPosition, Position, SingleLegPosition } from "./routes/portfolio.js";
 
@@ -150,6 +150,8 @@ export function holdings(portfolios: readonly HoldingsPortfolio[], prices: Price
   for (const portfolio of portfolios) {
     const of = { portfolioId: portfolio.id, portfolioName: portfolio.name };
     for (const p of portfolio.positions) {
+      // A closed Position (quantity 0) is kept only for its realized gain or loss: no row (#105).
+      if (p.quantity === 0) continue;
       const { value, priced } = pricedPosition(p, prices);
       if (p.instrumentType === "CREDIT_SPREAD") {
         const s = p as CreditSpreadPosition;

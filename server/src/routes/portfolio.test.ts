@@ -344,6 +344,26 @@ describe("GET /:id/positions", () => {
     expect(eqPosition?.multiplier).toBe(1);
   });
 
+  it("still reports a closed Position (quantity 0) with its realized gain or loss (#105)", async () => {
+    const postHandler = getHandler("/:id/transactions", "post");
+    const getHandlerFn = getHandler("/:id/positions", "get");
+    for (const [side, price, executed_at] of [
+      ["BUY", 10, "2026-04-01T00:00:00Z"],
+      ["SELL", 13, "2026-04-02T00:00:00Z"],
+    ] as const) {
+      await postHandler(
+        { params: { id: String(portfolioId) }, body: { symbol: "closedeq", side, quantity: 5, price, executed_at } } as unknown as Request,
+        fakeRes(),
+        () => {}
+      );
+    }
+
+    const res = fakeRes();
+    await getHandlerFn({ params: { id: String(portfolioId) } } as unknown as Request, res, () => {});
+    const positions = (res.json as any).mock.calls[0][0] as Array<Record<string, unknown>>;
+    expect(positions.find((p) => p.symbol === "CLOSEDEQ")).toMatchObject({ quantity: 0, realizedPnl: 15 });
+  });
+
   it("does not merge a crafted EQUITY symbol with a real OPTION position's composite key", async () => {
     const postHandler = getHandler("/:id/transactions", "post");
     const getHandlerFn = getHandler("/:id/positions", "get");

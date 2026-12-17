@@ -163,6 +163,18 @@ describe("holdings", () => {
     expect(total).toBe(300 + 100 - 1000);
   });
 
+  it("lists no row for a closed Position (quantity 0), kept only for its realized gain or loss (#105)", () => {
+    const closedSpread: CreditSpreadPosition = { ...spread, quantity: 0, shortQuantity: 0, longQuantity: 0, realizedPnl: 80 };
+    const a = portfolio(1, "Brokerage", {
+      positions: [stock("VTI", 10, 200), stock("AAPL", 0, 150, { realizedPnl: 500 }), put("SPY", 90, 0, 3), closedSpread],
+    });
+    const b = portfolio(2, "IRA", { positions: [stock("VTI", 0, 240, { realizedPnl: -20 })] });
+    const { rows, total } = holdings([a, b], prices);
+    expect(rows.map((r) => r.key)).toEqual(["stock:VTI", "cash"]);
+    expect(rows[0].kind === "stock" && rows[0].lines.map((l) => l.portfolioName)).toEqual(["Brokerage"]);
+    expect(total).toBe(3000);
+  });
+
   it("totals to the sum of the Portfolios' values, sorted by value, and has no rows and no share when empty", () => {
     expect(holdings([], prices)).toEqual({ total: 0, rows: [] });
     const { rows } = holdings([portfolio(1, "Empty")], prices);
