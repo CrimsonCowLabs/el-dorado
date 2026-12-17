@@ -19,7 +19,7 @@ vi.mock("./market.js", () => ({
 
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
-let service: typeof import("../positionsImport/service.js");
+let service: import("../positionsImport/service.js").PositionsImportService;
 let baseUrl: string;
 let close: () => void;
 
@@ -27,7 +27,7 @@ beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-positions-import-test-"));
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
-  service = await import("../positionsImport/service.js");
+  service = (await import("../positionsImport/live.js")).livePositionsImport();
   const { portfolioRouter } = await import("./portfolio.js");
   const { positionsImportRouter } = await import("./positionsImport.js");
   const app = express();

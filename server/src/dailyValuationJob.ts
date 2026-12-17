@@ -6,17 +6,18 @@
 // so a restart after it ran doesn't run it again. A Portfolio that can't be valued (its Broker
 // unreachable, no price for a holding) is retried every RETRY_MINUTES that evening, up to
 // MAX_ATTEMPTS tries in all, and is otherwise left without a row for that day. On the last try, a
-// US mutual fund still without a close (its NAV hasn't posted, #102) is valued at its latest price
-// from a Positions Import (#103), else its price in the Portfolio's last Daily Valuation, stale,
-// rather than leave the Portfolio out. A stock or ETF without one, or a holding whose asset class
-// can't be found, still leaves its Portfolio out. A closed Position (quantity 0) is skipped: it
-// needs no price and has no row in the Daily Valuation.
+// US mutual fund still without a close (its NAV hasn't posted, #102) is valued at its last known
+// price (lastKnownPrice.ts: its latest price from a Positions Import, #103, else its price in the
+// Portfolio's last Daily Valuation), stale, rather than leave the Portfolio out. A stock or ETF
+// without one, or a holding whose asset class can't be found, still leaves its Portfolio out. A
+// closed Position (quantity 0) is skipped: it needs no price and has no row in the Daily Valuation.
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
 import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { openPositions, optionMid, valuePortfolio, type ClosingPrices, type OptionContract } from "./dailyValuation.js";
 import type { DailyValuationStore, ValuationRun } from "./dailyValuationStore.js";
+import { lastKnownPrice } from "./lastKnownPrice.js";
 import type { OptionQuotes } from "./portfolioValues.js";
 import type { PortfolioHoldings, Position } from "./positions.js";
 
@@ -82,16 +83,6 @@ export interface DailyValuationResult {
   failed: Array<{ portfolioId: number; problem: string }>;
 }
 
-/**
- * The price a mutual fund with no close by the day's last try is valued at, stale, rather than
- * leave its Portfolio without a row (#102): a fund's NAV posts after the close, sometimes after
- * every try. Its latest price from a Positions Import (ADR-0024, #103) on or before the day, else
- * its price in the Portfolio's last Daily Valuation, else null.
- */
-function fallbackPrice(deps: DailyValuationDeps, portfolioId: number, symbol: string, date: string): number | null {
-  return deps.importedPrice(portfolioId, symbol, date) ?? deps.store.lastEquityPrice(portfolioId, symbol, date);
-}
-
 /** Where the job's prices for one Portfolio on one day come from. */
 export interface JobPriceSources {
   /** Each symbol's daily close on the day, by upper-cased symbol. */
@@ -100,7 +91,11 @@ export interface JobPriceSources {
   quotes: OptionQuotes;
   /** One option contract's price in the Portfolio's last Daily Valuation before the day, or null. */
   lastOptionPrice(contract: OptionContract): number | null;
-  /** A stock's or fund's price to fall back on, stale, when it has no close (#102), or null. */
+  /**
+   * A stock's or fund's price to fall back on, stale, when it has no close, or null. The job gives
+   * a mutual fund its last known price on the day (lastKnownPrice.ts: its latest imported price,
+   * else its last Daily Valuation's, #102) and anything else none.
+   */
   fallbackPrice(symbol: string): number | null;
 }
 
@@ -182,7 +177,7 @@ export async function runDailyValuation(
         closes,
         quotes,
         lastOptionPrice: (contract) => deps.store.lastOptionPrice(p.id, contract, date),
-        fallbackPrice: (symbol) => (funds.has(symbol.toUpperCase()) ? fallbackPrice(deps, p.id, symbol, date) : null),
+        fallbackPrice: (symbol) => (funds.has(symbol.toUpperCase()) ? lastKnownPrice(deps, p.id, symbol, date) : null),
       })
     );
     if (!result.ok) {

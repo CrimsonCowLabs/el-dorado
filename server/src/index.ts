@@ -47,7 +47,7 @@ import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.j
 import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
 import { valuationsRouter } from "./routes/valuations.js";
 import { positionsImportRouter } from "./routes/positionsImport.js";
-import { importMarks } from "./positionsImport/service.js";
+import { livePositionsImport } from "./positionsImport/live.js";
 import { usersPortfolios } from "./portfolioOwnership.js";
 import { ordersRouter } from "./routes/orders.js";
 import { pendingOrdersRouter } from "./routes/pendingOrders.js";
@@ -195,7 +195,7 @@ app.use(
   valuationsRouter({
     portfolios: usersPortfolios,
     // The day each Portfolio's first Positions Import landed (#103), which the chart marks.
-    marks: importMarks,
+    marks: (userId) => livePositionsImport().importMarks(userId),
     // Rebuild history (#57) on the Accounts page.
     rebuild: (id, today) => rebuildHistory(id, today, liveBackfillDeps()),
   })

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { accountTypeSchema } from "../accountTypes.js";
 import { currentUser } from "../auth.js";
 import { PositionsFileError } from "../positionsImport/parsers.js";
-import { applyPositionsImport, previewPositionsImport, undoPositionsImport } from "../positionsImport/service.js";
+import { livePositionsImport } from "../positionsImport/live.js";
 
 /** The largest positions file accepted, in characters: far beyond any real account's. */
 const MAX_FILE_CHARS = 1_000_000;
@@ -40,7 +40,7 @@ positionsImportRouter.post("/preview", (req, res) => {
   const parsed = bodySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   try {
-    res.json(previewPositionsImport(currentUser(req).id, parsed.data.text, parsed.data.choices));
+    res.json(livePositionsImport().preview(currentUser(req).id, parsed.data.text, parsed.data.choices));
   } catch (err) {
     if (err instanceof PositionsFileError) return res.status(400).json({ error: err.message });
     throw err;
@@ -51,7 +51,7 @@ positionsImportRouter.post("/apply", (req, res) => {
   const parsed = bodySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   try {
-    const result = applyPositionsImport(currentUser(req).id, parsed.data.text, parsed.data.choices);
+    const result = livePositionsImport().apply(currentUser(req).id, parsed.data.text, parsed.data.choices);
     if (!result.ok) return res.status(result.status).json({ error: result.error, preview: result.preview });
     res.json({ applied: result.applied, preview: result.preview });
   } catch (err) {
@@ -63,7 +63,7 @@ positionsImportRouter.post("/apply", (req, res) => {
 positionsImportRouter.post("/:importId/undo", (req, res) => {
   const importId = Number(req.params.importId);
   if (!Number.isInteger(importId) || importId <= 0) return res.status(404).json({ error: "no such Positions Import" });
-  const result = undoPositionsImport(currentUser(req).id, importId);
+  const result = livePositionsImport().undo(currentUser(req).id, importId);
   if (!result.ok) return res.status(result.status).json({ error: result.error });
   res.json({ portfolioId: result.portfolioId, removed: result.removed });
 });

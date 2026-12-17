@@ -21,6 +21,19 @@ export function setCashBalance(portfolioId: number | string, cash: number, at = 
 }
 
 /**
+ * Puts back a Cash Balance a later write replaced (a Positions Import's undo, ADR-0024): `before`,
+ * with when it was set (null for never), but only while the Cash Balance is still the one that
+ * write set at `replacedAt`, so one the owner has set since is kept. Returns whether it was put back.
+ */
+export function restoreCashBalance(portfolioId: number, before: { cash: number; at: string | null }, replacedAt: string): boolean {
+  return (
+    db
+      .prepare("UPDATE portfolios SET cash_balance = ?, cash_updated_at = ? WHERE id = ? AND cash_updated_at = ?")
+      .run(before.cash, before.at, portfolioId, replacedAt).changes > 0
+  );
+}
+
+/**
  * A Portfolio's cash and when it was last set or synced: its Broker's last-reported cash for a
  * Linked Portfolio, else its Cash Balance. Null for no such Portfolio.
  */

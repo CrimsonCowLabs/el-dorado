@@ -30,7 +30,8 @@ import {
 } from "../linkedPortfolios.js";
 // A Linked Portfolio's Transactions are imported from its Broker's fills (eodgooch/OpenTerminal#197).
 import { catchUpFills, importOlderFills } from "../linkedPortfolioFills.js";
-import { portfolioImportInfo } from "../positionsImport/service.js";
+import { createPortfolio } from "../portfolios.js";
+import { livePositionsImport } from "../positionsImport/live.js";
 
 export const portfolioRouter = Router();
 
@@ -65,7 +66,7 @@ const viewPortfolio = ({ account_type, cash_balance, cash_updated_at, broker_acc
     cashBalance: link ? null : cash_balance,
     cashUpdatedAt: link ? null : cash_updated_at,
     link,
-    positionsImport: portfolioImportInfo({ id: p.id, broker_account_number }),
+    positionsImport: livePositionsImport().portfolioImportInfo({ id: p.id, broker_account_number }),
   };
 };
 portfolioRouter.get("/", (req, res) => {
@@ -156,10 +157,8 @@ portfolioRouter.post("/", (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
   const { name, accountType = DEFAULT_ACCOUNT_TYPE } = parsed.data;
   try {
-    const info = db
-      .prepare("INSERT INTO portfolios (name, account_type, user_id) VALUES (?, ?, ?)")
-      .run(name, accountType, currentUser(req).id);
-    res.status(201).json({ id: info.lastInsertRowid, name, accountType, cashBalance: 0, cashUpdatedAt: null });
+    const id = createPortfolio(currentUser(req).id, { name, accountType });
+    res.status(201).json({ id, name, accountType, cashBalance: 0, cashUpdatedAt: null });
   } catch {
     res.status(409).json({ error: "portfolio name already exists" });
   }

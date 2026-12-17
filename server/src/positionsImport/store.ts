@@ -106,6 +106,11 @@ export function openPositionsImportStore(db: Database.Database) {
       const row = db.prepare("SELECT * FROM positions_imports WHERE id = ?").get(id) as Row | undefined;
       return row ? record(row) : null;
     },
+    /** The User an import is under (its Portfolio's), or null for no such import. */
+    userOf(id: number): number | null {
+      const row = db.prepare("SELECT user_id FROM positions_imports WHERE id = ?").get(id) as { user_id: number } | undefined;
+      return row?.user_id ?? null;
+    },
     /** A Portfolio's latest import not undone, or null. */
     latestFor(portfolioId: number): PositionsImportRecord | null {
       const row = db
