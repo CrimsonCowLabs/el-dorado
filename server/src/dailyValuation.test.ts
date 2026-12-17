@@ -1,16 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CreditSpreadPosition, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, SingleLegPosition } from "./positions.js";
 import type { OptionQuote } from "./portfolioValues.js";
+import { optionMid, valuePortfolio, type ClosingPrices, type Price } from "./dailyValuation.js";
+import { jobClosingPrices } from "./dailyValuationJob.js";
 
 // Valuing a Portfolio at the close (ADR-0020, #56): stocks at the daily close, options at their
 // mid or stale at their last known mark, a Credit Spread as its Legs. No market is reached. Most
 // of these value through the job's price source (jobClosingPrices); "a price source" ones through
 // a bare one, as backfill and revalue supply theirs (#106).
-vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
-const { optionMid, valuePortfolio } = await import("./dailyValuation.js");
-const { jobClosingPrices } = await import("./dailyValuationJob.js");
-type ClosingPrices = import("./dailyValuation.js").ClosingPrices;
-type Price = import("./dailyValuation.js").Price;
 
 const DAY = "2026-12-14";
 const equity = (over: Partial<SingleLegPosition> = {}): SingleLegPosition => ({

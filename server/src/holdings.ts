@@ -7,7 +7,7 @@
 // (portfolioValues.ts), so the rows total what the Portfolios are worth, and each says whether its
 // price was live or a fallback (a Broker mark, or cost). A closed Position (quantity 0) has no row.
 import { pricedPosition, type PriceSource, type Prices } from "./portfolioValues.js";
-import type { CreditSpreadPosition, Position, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, Position, SingleLegPosition } from "./positions.js";
 
 /** A Portfolio as Holdings takes it: its Positions and its cash. */
 export interface HoldingsPortfolio {

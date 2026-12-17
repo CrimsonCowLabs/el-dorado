@@ -6,7 +6,7 @@ import {
   readLatestManagementEval,
   writeManagementEvalSweepResults,
 } from "./managementEvalCache.js";
-import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition } from "./positions.js";
 import type { EvaluateCreditSpreadPositionResult } from "./creditSpreadManagement.js";
 
 function fakePosition(overrides: Partial<CreditSpreadPosition> = {}): CreditSpreadPosition {

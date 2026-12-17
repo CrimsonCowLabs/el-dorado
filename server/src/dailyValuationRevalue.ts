@@ -16,20 +16,19 @@
 //
 // Everything it reads and writes comes in through RevalueDeps, so it is tested without a market;
 // dailyValuationLive.ts wires the real ones.
-import { symbolsNeedingCloses, transactionDay } from "./dailyValuationBackfill.js";
+import { symbolsNeedingCloses } from "./dailyValuationBackfill.js";
 import { expiredBefore, openPositions, valuePortfolio, type ClosingPrices, type Price } from "./dailyValuation.js";
 import type { DailyValuationStore } from "./dailyValuationStore.js";
 import { contractKey } from "./portfolioValues.js";
-import { foldPositions, type SpreadCloseRow, type TxRow } from "./routes/portfolio.js";
+// The Positions module's I/O-free half (positions.ts, #108): a past day's Positions are folded from the ledger up to it.
+import { positionsAsOf, transactionDay, type Ledger } from "./positionsFold.js";
 
 export interface RevalueDeps {
   store: DailyValuationStore;
   /** Whether the Portfolio is a Linked Portfolio. */
   isLinked(portfolioId: number): boolean;
-  /** A Portfolio's Transactions, oldest first. */
-  transactions(portfolioId: number): TxRow[];
-  /** A Portfolio's Spread Closes, oldest first. */
-  spreadCloses(portfolioId: number): SpreadCloseRow[];
+  /** A Portfolio's ledger, its Transactions and Spread Closes, oldest first (positions.ts's portfolioLedger). */
+  ledger(portfolioId: number): Ledger;
   /** Each of `symbols`' daily closes from `from` (YYYY-MM-DD) on, by date. A symbol that fails is left out. */
   dailyCloses(symbols: string[], from: string): Promise<Map<string, Map<string, number>>>;
 }
@@ -38,12 +37,8 @@ export interface RevalueDeps {
 async function revaluePortfolio(portfolioId: number, from: string, deps: RevalueDeps): Promise<void> {
   const days = deps.store.list({ from, portfolioIds: [portfolioId] });
   if (days.length === 0) return;
-  const txs = deps.transactions(portfolioId).map((tx) => ({ tx, day: transactionDay(tx.executed_at) }));
-  const closes = deps.spreadCloses(portfolioId).map((close) => ({ close, day: transactionDay(close.executed_at) }));
-  const symbols = symbolsNeedingCloses(
-    txs.map(({ tx }) => tx),
-    days[days.length - 1].date
-  );
+  const ledger = deps.ledger(portfolioId);
+  const symbols = symbolsNeedingCloses(ledger.transactions, days[days.length - 1].date);
   // Only fetched when a day holds a stock its own row has no price for, such as one bought back-dated,
   // or an expired option whose underlying it has none for.
   let barCloses: Map<string, Map<string, number>> | null = null;
@@ -55,10 +50,7 @@ async function revaluePortfolio(portfolioId: number, from: string, deps: Revalue
   for (const { date } of days) {
     const stored = deps.store.get(portfolioId, date);
     if (!stored) continue;
-    const positions = foldPositions(
-      txs.filter(({ day }) => day <= date).map(({ tx }) => tx),
-      closes.filter(({ day }) => day <= date).map(({ close }) => close)
-    );
+    const positions = positionsAsOf(ledger, date);
 
     // The day's own prices, as fresh or stale as they were stored.
     const ownStocks = new Map<string, Price>();

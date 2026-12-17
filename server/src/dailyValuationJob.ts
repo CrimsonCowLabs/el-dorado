@@ -18,7 +18,7 @@ import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { openPositions, optionMid, valuePortfolio, type ClosingPrices, type OptionContract } from "./dailyValuation.js";
 import type { DailyValuationStore, ValuationRun } from "./dailyValuationStore.js";
 import type { OptionQuotes } from "./portfolioValues.js";
-import type { Position } from "./routes/portfolio.js";
+import type { PortfolioHoldings, Position } from "./positions.js";
 
 /** How long after core's close the job runs: 16:30 ET on a full day, 13:30 on an early close. */
 export const DAILY_VALUATION_DELAY_MINUTES = 30;
@@ -55,12 +55,13 @@ export interface DailyValuationDeps {
   store: DailyValuationStore;
   /** Every Portfolio's id. */
   portfolioIds(): number[];
-  /** Whether the Portfolio is a Linked Portfolio. */
-  isLinked(portfolioId: number): boolean;
-  /** Syncs a Linked Portfolio from its Broker; false when the Broker couldn't be reached. */
-  syncLinked(portfolioId: number): Promise<boolean>;
-  /** A Portfolio's Positions (its Broker's last sync for a Linked one) and cash, or null when it's gone. */
-  holdings(portfolioId: number): { positions: Position[]; cash: number } | null;
+  /**
+   * Syncs a Linked Portfolio from its Broker before it is read (positions.ts's syncFromBroker):
+   * false when its Broker couldn't be reached; true for a manual Portfolio, which needs none.
+   */
+  syncFromBroker(portfolioId: number): Promise<boolean>;
+  /** What a Portfolio holds now (positions.ts's portfolioHoldings: a Linked one at its last sync), or null when it's gone. */
+  holdings(portfolioId: number): Pick<PortfolioHoldings, "positions" | "cash"> | null;
   /** The symbols on any User's Workspace watchlist. */
   watchlist(): string[];
   /** Brings the daily Price Bars of `symbols` up to date, and answers each one's close on `date` that it has. */
@@ -157,7 +158,7 @@ export async function runDailyValuation(
   const ids = deps.portfolioIds().filter((id) => !valued.has(id));
   const failed: DailyValuationResult["failed"] = [];
 
-  const synced = await Promise.all(ids.map(async (id) => (deps.isLinked(id) ? deps.syncLinked(id) : true)));
+  const synced = await Promise.all(ids.map((id) => deps.syncFromBroker(id)));
   const toValue: Array<{ id: number; positions: Position[]; cash: number }> = [];
   ids.forEach((id, i) => {
     if (!synced[i]) return void failed.push({ portfolioId: id, problem: "its Broker couldn't be reached" });

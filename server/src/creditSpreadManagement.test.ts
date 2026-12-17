@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { recommendAction, evaluateCreditSpreadPosition } from "./creditSpreadManagement.js";
-import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition } from "./positions.js";
 import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
 
 describe("recommendAction", () => {

@@ -13,7 +13,7 @@ import { accountTypeOf, type AccountType, type AccountTypeSource } from "./accou
 import { db } from "./db.js";
 import { portfolioUser } from "./portfolioOwnership.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
-import type { SingleLegPosition } from "./routes/portfolio.js";
+import type { SingleLegPosition } from "./positionsFold.js";
 
 /** Why a hand-entered (or AI-proposed) ledger write to a Linked Portfolio is refused. */
 export const LINKED_PORTFOLIO_LOCKED =

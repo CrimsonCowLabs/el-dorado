@@ -9,7 +9,7 @@ import {
 import { MANAGEMENT_EVAL_CACHE_KEY, readLatestManagementEval } from "./managementEvalCache.js";
 import { CONGRESS_TRADES_SYNC_CACHE_KEY, readLatestCongressTradesSync } from "./congressTradesSyncCache.js";
 import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
-import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition } from "./positions.js";
 import type { BackfillResult } from "./congressTradesIngest.js";
 
 const {
@@ -48,7 +48,7 @@ vi.mock("./routes/market.js", async (importOriginal) => {
 // heldCreditSpreadPairs/allOpenCreditSpreadPositions touch the real sqlite db
 // (see routes/market.test.ts's identical reasoning for mocking this same
 // function) -- mocked out so this file's tests never touch a db.
-vi.mock("./routes/portfolio.js", () => ({
+vi.mock("./positions.js", () => ({
   EVERY_USER: "every User",
   heldCreditSpreadPairs: heldCreditSpreadPairsMock,
   allOpenCreditSpreadPositions: allOpenCreditSpreadPositionsMock,

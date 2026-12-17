@@ -1,14 +1,19 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAILY_VALUATION_TABLES_SQL, openDailyValuationStore, type DailyValuationStore } from "./dailyValuationStore.js";
-import type { SingleLegPosition } from "./routes/portfolio.js";
+import {
+  DAILY_VALUATION_MAX_ATTEMPTS,
+  MARKET_CALENDAR,
+  dailyValuationDue,
+  runDailyValuation,
+  tickDailyValuation,
+  type DailyValuationDeps,
+  type ValuationCalendar,
+} from "./dailyValuationJob.js";
+import type { SingleLegPosition } from "./positions.js";
 
 // The end-of-day Daily Valuation job (ADR-0020, #56), with a fake clock and calendar, a real store
 // on a throwaway DB, and fake Portfolios, Broker and market.
-vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
-const { DAILY_VALUATION_MAX_ATTEMPTS, MARKET_CALENDAR, dailyValuationDue, runDailyValuation, tickDailyValuation } = await import("./dailyValuationJob.js");
-type DailyValuationDeps = import("./dailyValuationJob.js").DailyValuationDeps;
-type ValuationCalendar = import("./dailyValuationJob.js").ValuationCalendar;
 
 /** A fake calendar: `tradingDays` close at 16:00 ET, or 13:00 for `earlyCloses`; the clock is UTC read as ET. */
 function fakeCalendar({ tradingDays, earlyCloses = [] }: { tradingDays: string[]; earlyCloses?: string[] }): ValuationCalendar {
@@ -110,8 +115,8 @@ beforeEach(() => {
   deps = {
     store,
     portfolioIds: () => [1, 2],
-    isLinked: (id) => id === 2,
-    syncLinked: async () => brokerUp,
+    // Portfolio 2 is Linked: its sync reaches its Broker only while that is up.
+    syncFromBroker: async (id) => id !== 2 || brokerUp,
     holdings: (id) => holdings[id] ?? null,
     watchlist: () => ["nvda", "AAPL"],
     refreshDailyCloses: async (symbols) => {

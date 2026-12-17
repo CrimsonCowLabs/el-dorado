@@ -7,7 +7,7 @@ import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cas
 import { onlyOwnPortfolio } from "../portfolioOwnership.js";
 import { z } from "zod";
 import { spreadCloseSchema } from "../schemas/spreadClose.js";
-import { openHandEnteredSpread } from "./portfolio.js";
+import { openHandEnteredSpread } from "../positions.js";
 import { insertAiSpreadClose, insertAiTransaction } from "../ledgerWrites.js";
 
 // Pending Actions per CONTEXT.md: an AI-proposed ledger write held for human

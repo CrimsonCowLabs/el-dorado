@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CreditSpreadPosition, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, SingleLegPosition } from "./positions.js";
 
 // The pure valuation is tested here without a market; fetchPrices' market calls are mocked.
 const { getQuotesBySymbolMock, getOptionChainMock } = vi.hoisted(() => ({

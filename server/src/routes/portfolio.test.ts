@@ -8,8 +8,8 @@ import type { NasdaqChain, NasdaqOptionRow } from "../providers/nasdaq.js";
 // GET /:id/positions/evaluate-credit-spread (issue eodgooch/OpenTerminal#92) calls into
 // routes/market.js's getOptionChain for live option data -- mocked here so
 // these route-level tests never make a real network/provider call, matching
-// market.test.ts's own vi.mock("./portfolio.js", ...) pattern for
-// cross-route-file reuse (see that file's comment on why).
+// market.test.ts's own vi.mock pattern for
+// cross-module reuse (see that file's comment on why).
 const { getOptionChainMock } = vi.hoisted(() => ({
   getOptionChainMock: vi.fn(),
 }));
@@ -21,8 +21,8 @@ vi.mock("./market.js", () => ({ getOptionChain: getOptionChainMock }));
 let tmpDir: string;
 let db: (typeof import("../db.js"))["db"];
 let portfolioRouter: (typeof import("./portfolio.js"))["portfolioRouter"];
-let heldCreditSpreadPairs: (typeof import("./portfolio.js"))["heldCreditSpreadPairs"];
-let EVERY_USER: (typeof import("./portfolio.js"))["EVERY_USER"];
+let heldCreditSpreadPairs: (typeof import("../positions.js"))["heldCreditSpreadPairs"];
+let EVERY_USER: (typeof import("../positions.js"))["EVERY_USER"];
 let portfolioId: number;
 let actAs: (typeof import("../auth.js"))["actAs"];
 
@@ -31,7 +31,8 @@ beforeAll(async () => {
   process.env.DATA_DIR = tmpDir;
   ({ db } = await import("../db.js"));
   ({ actAs } = await import("../auth.js"));
-  ({ portfolioRouter, heldCreditSpreadPairs, EVERY_USER } = await import("./portfolio.js"));
+  ({ portfolioRouter } = await import("./portfolio.js"));
+  ({ heldCreditSpreadPairs, EVERY_USER } = await import("../positions.js"));
   const portfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get() as { id: number };
   portfolioId = portfolio.id;
 });

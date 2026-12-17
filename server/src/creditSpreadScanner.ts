@@ -195,7 +195,7 @@ export function findCreditSpreadCandidates(
 // Pure, no IO: given a candidate list (already carrying `symbol`, from the
 // orchestration layer -- see routes/market.ts's scanSymbolForCandidates) and
 // a set of "symbol:expiration" pairs the caller already holds an open
-// Credit Spread Position on (see routes/portfolio.ts's heldCreditSpreadPairs),
+// Credit Spread Position on (see positions.ts's heldCreditSpreadPairs),
 // drops exactly those pairs. Deliberately pair-level, not whole-ticker: a
 // different expiration on a ticker you hold a spread on is still scanned.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CreditSpreadPosition, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, SingleLegPosition } from "./positions.js";
 import { holdings, type HoldingsPortfolio } from "./holdings.js";
 import { NO_PRICES, type Prices } from "./portfolioValues.js";
 

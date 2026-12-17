@@ -16,7 +16,7 @@ import { txSchema } from "../schemas/transaction.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH } from "../cashBalance.js";
 import { spreadCloseSchema } from "../schemas/spreadClose.js";
-import { openHandEnteredSpread } from "../routes/portfolio.js";
+import { openHandEnteredSpread } from "../positions.js";
 import type { ToolDef } from "./types.js";
 import type { AiToolContext } from "./toolRegistry.js";
 

@@ -1,22 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import type { TxRow } from "../routes/portfolio.js";
+import { describe, expect, it } from "vitest";
+import { foldPositions, type TxRow } from "../positionsFold.js";
 import { fidelityCsv, IRA, IRA_ROWS, type FidelityRow } from "./fidelityFixture.js";
 import { parsePositionsFile } from "./parsers.js";
 import { reconcileAccount, type Held } from "./reconcile.js";
-
-// routes/portfolio.ts (for foldPositions, the ledger's own fold) opens terminal.db on import, so it
-// gets a throwaway data directory.
-vi.mock("../routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
-const dataDir = mkdtempSync(join(tmpdir(), "eldorado-reconcile-test-"));
-process.env.DATA_DIR = dataDir;
-const { foldPositions } = await import("../routes/portfolio.js");
-afterAll(() => {
-  delete process.env.DATA_DIR;
-  rmSync(dataDir, { recursive: true, force: true });
-});
 
 // Reconciling one account (ADR-0024, #103): the adjusting Transactions that bring a manual
 // Portfolio's Positions to the file's quantity and total cost basis, its new Cash Balance, and the

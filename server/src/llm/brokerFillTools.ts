@@ -9,7 +9,7 @@ import { writeAuditLog } from "../audit.js";
 import { txSchema, type Tx } from "../schemas/transaction.js";
 import { spreadCloseSchema, type SpreadClose } from "../schemas/spreadClose.js";
 import { LINKED_PORTFOLIO_LOCKED, isLinkedPortfolio } from "../linkedPortfolios.js";
-import { openHandEnteredSpread } from "../routes/portfolio.js";
+import { openHandEnteredSpread } from "../positions.js";
 import { insertAiSpreadClose, insertAiTransaction } from "../ledgerWrites.js";
 import { unknownSpreadId } from "./transactionTools.js";
 import type { ToolDef } from "./types.js";

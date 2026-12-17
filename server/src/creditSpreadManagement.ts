@@ -6,7 +6,7 @@
 // owns fetching that chain). Keeping this pure (like creditSpreadScanner.ts
 // and optionGreeks.ts) makes it unit testable without mocking providers.
 
-import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition } from "./positions.js";
 import type { NasdaqChain, NasdaqOptionRow } from "./providers/nasdaq.js";
 import { midOrLastPrice } from "./optionGreeks.js";
 import { daysToExpiration as daysToExpirationOf } from "./creditSpreadScanner.js";

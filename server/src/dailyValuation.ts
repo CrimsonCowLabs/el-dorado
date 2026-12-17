@@ -20,7 +20,7 @@
 // - The total is the Positions' value, summed as portfolioValues.ts sums it, plus cash.
 import type { ValuedPosition } from "./dailyValuationStore.js";
 import type { OptionQuote } from "./portfolioValues.js";
-import type { CreditSpreadPosition, Position, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, Position, SingleLegPosition } from "./positions.js";
 
 /** An instrument's price on the day being valued, and whether it wasn't that day's (stale). */
 export interface Price {

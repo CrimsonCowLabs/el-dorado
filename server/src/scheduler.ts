@@ -1,6 +1,6 @@
 import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { getOptionChain, scanUniverse } from "./routes/market.js";
-import { allOpenCreditSpreadPositions, EVERY_USER, heldCreditSpreadPairs } from "./routes/portfolio.js";
+import { allOpenCreditSpreadPositions, EVERY_USER, heldCreditSpreadPairs } from "./positions.js";
 import {
   readLatestUniverseScan,
   writeUniverseScanFailure,

@@ -1,24 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import Database from "better-sqlite3";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DAILY_VALUATION_TABLES_SQL, openDailyValuationStore, type DailyValuationStore } from "./dailyValuationStore.js";
-import type { TxRow } from "./routes/portfolio.js";
+import { backfillValuation, fillMissedValuations, missedDays, rebuildHistory, tradingDays, type BackfillDeps } from "./dailyValuationBackfill.js";
+import { transactionDay, type TxRow } from "./positionsFold.js";
 
 // Backfilled Daily Valuations (ADR-0020, #57) against a known Transaction history: the real
 // calendar and fold, a real store on a throwaway DB, and faked Transactions, Cash Balances and
-// closes. routes/portfolio.ts opens terminal.db on import, so it gets a throwaway data directory.
-vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
-const dataDir = mkdtempSync(join(tmpdir(), "eldorado-backfill-test-"));
-process.env.DATA_DIR = dataDir;
-const { backfillValuation, fillMissedValuations, missedDays, rebuildHistory, tradingDays, transactionDay } = await import("./dailyValuationBackfill.js");
-type BackfillDeps = import("./dailyValuationBackfill.js").BackfillDeps;
-
-afterAll(() => {
-  rmSync(dataDir, { recursive: true, force: true });
-  delete process.env.DATA_DIR;
-});
+// closes. No database but the store's, and no market.
 
 const tx = (over: Partial<TxRow> & Pick<TxRow, "symbol" | "side" | "quantity" | "price" | "executed_at">): TxRow => ({
   source: "manual",
@@ -63,7 +51,7 @@ beforeEach(() => {
     store,
     portfolioIds: () => [1, 2, 3],
     isLinked: (id) => id === 2,
-    transactions: (id) => transactions[id] ?? [],
+    ledger: (id) => ({ transactions: transactions[id] ?? [], spreadCloses: [] }),
     cashBalance: (id) => (id in transactions ? 1000 : null),
     dailyCloses: async (symbols, from) => {
       closesAskedFrom.push(from);
@@ -214,7 +202,10 @@ describe("rebuildHistory", () => {
   it("holds a Credit Spread until the day of its Spread Close (ADR-0022), and not after", async () => {
     const put = { instrument_type: "OPTION", option_type: "PUT", expiration: "2027-01-15", spread_id: "spread-1", quantity: 2, executed_at: "2026-12-01T15:00:00Z" } as const;
     transactions[3] = [tx({ ...put, symbol: "NVDA", side: "SELL", strike: 170, price: 4 }), tx({ ...put, symbol: "NVDA", side: "BUY", strike: 160, price: 1.5 })];
-    deps.spreadCloses = (id) => (id === 3 ? [{ spread_id: "spread-1", quantity: 2, price: 0.9, executed_at: "2026-12-03T15:00:00Z" }] : []);
+    deps.ledger = (id) => ({
+      transactions: transactions[id] ?? [],
+      spreadCloses: id === 3 ? [{ spread_id: "spread-1", quantity: 2, price: 0.9, executed_at: "2026-12-03T15:00:00Z" }] : [],
+    });
 
     await rebuildHistory(3, "2026-12-07", deps);
 

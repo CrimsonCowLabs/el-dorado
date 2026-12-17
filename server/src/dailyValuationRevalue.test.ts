@@ -1,24 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import Database from "better-sqlite3";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DAILY_VALUATION_TABLES_SQL, openDailyValuationStore, type DailyValuation, type DailyValuationStore, type ValuedPosition } from "./dailyValuationStore.js";
-import type { TxRow } from "./routes/portfolio.js";
+import { settleLedgerChanges, type RevalueDeps } from "./dailyValuationRevalue.js";
+import type { TxRow } from "./positionsFold.js";
 
 // Re-valuing stored Daily Valuations after a back-dated ledger change (ADR-0020, amended; #106):
 // a real store on a throwaway DB, faked Transactions and closes, through settleLedgerChanges.
-// routes/portfolio.ts opens terminal.db on import, so it gets a throwaway data directory.
-vi.mock("./routes/market.js", () => ({ getQuotesBySymbol: vi.fn(), getOptionChain: vi.fn() }));
-const dataDir = mkdtempSync(join(tmpdir(), "eldorado-revalue-test-"));
-process.env.DATA_DIR = dataDir;
-const { settleLedgerChanges } = await import("./dailyValuationRevalue.js");
-type RevalueDeps = import("./dailyValuationRevalue.js").RevalueDeps;
-
-afterAll(() => {
-  rmSync(dataDir, { recursive: true, force: true });
-  delete process.env.DATA_DIR;
-});
 
 const tx = (over: Partial<TxRow> & Pick<TxRow, "symbol" | "side" | "quantity" | "price" | "executed_at">): TxRow => ({
   source: "manual",
@@ -77,8 +64,7 @@ beforeEach(() => {
   deps = {
     store,
     isLinked: () => false,
-    transactions: () => transactions,
-    spreadCloses: () => [],
+    ledger: () => ({ transactions, spreadCloses: [] }),
     dailyCloses: async (symbols) => new Map(symbols.filter((s) => closes[s]).map((s) => [s, new Map(Object.entries(closes[s]))])),
   };
 });

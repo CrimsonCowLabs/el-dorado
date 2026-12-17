@@ -17,9 +17,9 @@ import { DEMO_SYMBOL } from "../../../plugins/example/demoQuotes.js";
 // choice for quotes, the built-in sources take over for what it doesn't serve, and while the
 // plugin is switched off it is never asked.
 
-// routes/market.ts reuses routes/portfolio.ts's held-spread lookup, which queries the db; the
+// routes/market.ts reuses positions.ts's held-spread lookup, which queries the db; the
 // quote path never calls it, so it's stubbed rather than opening a database here.
-vi.mock("../routes/portfolio.js", () => ({ heldCreditSpreadPairs: () => new Set<string>() }));
+vi.mock("../positions.js", () => ({ heldCreditSpreadPairs: () => new Set<string>() }));
 
 const values = new Map<string, string>();
 const exampleStats = () => allStats().find((s) => s.name === "plugin:example") ?? { ok: 0, failed: 0 };

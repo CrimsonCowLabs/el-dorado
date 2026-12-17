@@ -30,7 +30,7 @@ import { UNIVERSE_SCAN_CACHE_KEY } from "../universeScanCache.js";
 import { allStats } from "../providers/registry.js";
 import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDataSources.js";
 
-// issue eodgooch/OpenTerminal#90's bulk scan calls into routes/portfolio.js's heldCreditSpreadPairs, which
+// issue eodgooch/OpenTerminal#90's bulk scan calls into positions.js's heldCreditSpreadPairs, which
 // queries the real sqlite db -- mocked here so the market.test.ts route-level tests
 // below never touch a db, matching marketTools.test.ts's existing vi.mock pattern for
 // cross-route-file reuse (see that file's own comment on why: it isolates this file's
@@ -38,7 +38,7 @@ import { marketDataSourceRegistry, quotesFromSources } from "../plugins/marketDa
 const { heldCreditSpreadPairsMock } = vi.hoisted(() => ({
   heldCreditSpreadPairsMock: vi.fn(() => new Set<string>()),
 }));
-vi.mock("./portfolio.js", () => ({ heldCreditSpreadPairs: heldCreditSpreadPairsMock }));
+vi.mock("../positions.js", () => ({ heldCreditSpreadPairs: heldCreditSpreadPairsMock }));
 
 function fakeRes(): Response {
   return {

@@ -24,7 +24,7 @@ import {
 } from "../creditSpreadScanner.js";
 import { mapWithConcurrency } from "../concurrency.js";
 import { currentUser, requireApiKey } from "../auth.js";
-import { heldCreditSpreadPairs } from "./portfolio.js";
+import { heldCreditSpreadPairs } from "../positions.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";

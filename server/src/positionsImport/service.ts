@@ -9,12 +9,12 @@
 // Account Type guessed from the account's name. A file older than the account's latest import is
 // refused; the same file again plans no changes, and applying it writes and records nothing.
 import { guessAccountType, type AccountType } from "../accountTypes.js";
-import { portfolioCash, setCashBalance } from "../cashBalance.js";
+import { setCashBalance } from "../cashBalance.js";
 import { db } from "../db.js";
 import { openDailyValuationStore } from "../dailyValuationStore.js";
 import { isLinkedPortfolio } from "../linkedPortfolios.js";
 import { PORTFOLIO_USER_SQL } from "../portfolioOwnership.js";
-import { computePositions, type SingleLegPosition } from "../routes/portfolio.js";
+import { portfolioCashAndLink, portfolioHoldings, type SingleLegPosition } from "../positions.js";
 import { parsePositionsFile, POSITIONS_PARSERS, type PositionsAccount, type PositionsFile } from "./parsers.js";
 import { noChanges, reconcileAccount, type AccountPlan, type Held } from "./reconcile.js";
 import { openPositionsImportStore } from "./store.js";
@@ -59,9 +59,9 @@ type PortfolioRow = { id: number; name: string; broker_account_number: string | 
 const usersPortfolios = (userId: number) =>
   db.prepare("SELECT id, name, broker_account_number FROM portfolios WHERE user_id = ? ORDER BY id").all(userId) as PortfolioRow[];
 
-/** The stocks and funds a manual Portfolio holds, as reconciling compares them. */
+/** The stocks and funds a manual Portfolio holds long, as reconciling compares them. */
 function heldIn(portfolioId: number): Held[] {
-  return computePositions(portfolioId)
+  return (portfolioHoldings(portfolioId)?.positions ?? [])
     .filter((p): p is SingleLegPosition => p.instrumentType === "EQUITY" && p.quantity > 0)
     .map((p) => ({ symbol: p.symbol, quantity: p.quantity, totalCost: p.quantity * p.avgCost }));
 }
@@ -123,7 +123,7 @@ function plan(userId: number, file: PositionsFile, choices: Record<string, Choic
     const accountPlan = reconcileAccount({
       rows: account.rows,
       held: portfolioId === null ? [] : heldIn(portfolioId),
-      cash: portfolioId === null ? 0 : (portfolioCash(portfolioId)?.cash ?? 0),
+      cash: portfolioId === null ? 0 : (portfolioCashAndLink(portfolioId)?.cash ?? 0),
       // Both up to the file's day: an import of it, else a Daily Valuation on or before it.
       lastKnownPrice: (symbol) =>
         portfolioId === null
@@ -177,7 +177,7 @@ export function applyPositionsImport(userId: number, text: string, choices: Reco
         portfolioId = account.target.portfolioId;
         db.prepare("UPDATE portfolios SET broker_account_number = ? WHERE id = ?").run(account.accountNumber, portfolioId);
       }
-      const before = portfolioCash(portfolioId);
+      const before = portfolioCashAndLink(portfolioId);
       const importId = store.insert({
         portfolioId,
         broker: file.broker,
@@ -187,7 +187,7 @@ export function applyPositionsImport(userId: number, text: string, choices: Reco
         downloadedAt: file.downloadedAt,
         rows,
         plan: account.plan,
-        cashBefore: account.plan.cash && before ? { cash: before.cash, at: before.asOf } : null,
+        cashBefore: account.plan.cash && before ? { cash: before.cash, at: before.cashAsOf } : null,
       });
       for (const c of account.plan.changes) insertTransaction.run(portfolioId, portfolioId, c.symbol, c.side, c.quantity, c.price, file.downloadedAt, importId);
       if (account.plan.cash) setCashBalance(portfolioId, account.plan.cash.to, file.downloadedAt);

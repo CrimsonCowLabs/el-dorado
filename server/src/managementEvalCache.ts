@@ -1,5 +1,5 @@
 import { cacheGet, cacheStore, staleGet } from "./cache.js";
-import type { CreditSpreadPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition } from "./positions.js";
 import type { EvaluateCreditSpreadPositionResult } from "./creditSpreadManagement.js";
 
 // Shared between scheduler.ts (writer, via writeManagementEvalSweepResults
@@ -11,8 +11,8 @@ import type { EvaluateCreditSpreadPositionResult } from "./creditSpreadManagemen
 //
 // Lives in its own module rather than inside scheduler.ts, mirroring
 // universeScanCache.ts's reasoning: so a future reader in routes/portfolio.ts
-// never has to import scheduler.ts (scheduler.ts already imports
-// routes/portfolio.ts, and the reverse import would make the two modules
+// or positions.ts never has to import scheduler.ts (scheduler.ts already
+// imports positions.ts, and the reverse import would make the modules
 // circular).
 export const MANAGEMENT_EVAL_CACHE_KEY = "scheduler:management-eval";
 
@@ -28,7 +28,7 @@ const MANAGEMENT_EVAL_CACHE_TTL = 2 * 3_600_000;
  * plus portfolioId since the same symbol/expiration/strikes pair could in
  * principle be held in more than one portfolio. JSON-encoded (rather than a
  * plain joined string) for the same collision-avoidance reason as
- * computePositions's composite position key in routes/portfolio.ts. */
+ * positionsFold.ts's composite position key. */
 export function managementEvalKey(
   portfolioId: number,
   symbol: string,

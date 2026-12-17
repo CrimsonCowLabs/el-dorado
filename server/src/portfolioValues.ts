@@ -5,7 +5,7 @@
 // can't be had counts at cost rather than at nothing. A Credit Spread counts as what closing it
 // would cost (negative), or as its net credit received while either Leg's price is unknown.
 import { getOptionChain, getQuotesBySymbol } from "./routes/market.js";
-import type { CreditSpreadPosition, Position, SingleLegPosition } from "./routes/portfolio.js";
+import type { CreditSpreadPosition, Position, SingleLegPosition } from "./positions.js";
 
 /** Where a Position's price comes from: one option contract, or one equity. */
 export interface Prices {
