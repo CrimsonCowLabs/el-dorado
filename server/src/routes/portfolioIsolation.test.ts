@@ -64,7 +64,7 @@ beforeAll(async () => {
   app.use(
     "/api/portfolios/valuations",
     auth.requireApiKey,
-    valuationsRouter({ store, portfolios: usersPortfolios, rebuild: async () => ({ stored: [], skipped: [] }) })
+    valuationsRouter({ portfolios: usersPortfolios, rebuild: async () => ({ stored: [], skipped: [] }) })
   );
   app.use("/api/portfolios", auth.requireApiKey, portfolioRouter);
   app.use("/api/portfolios", auth.requireApiKey, pendingActionsRouter);

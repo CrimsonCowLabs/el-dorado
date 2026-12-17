@@ -7,8 +7,9 @@
 // balance, each Account Type group (taxable, retirement, other) and each Portfolio, counting only
 // the User's own Portfolios (ADR-0021, #61). A day on which a Portfolio was left without a Daily
 // Valuation is missing from its series and from the sums it counts in, so a chart draws straight
-// across it. Ledger changes dated on or before a stored day are settled into it first (`settle`,
-// dailyValuationRevalue.ts), so a back-dated Spread Close or Transaction shows. `marks` are days the chart marks, whatever the range: the day a Portfolio's first
+// across it. Read through valuationHistoryRead.ts, as the AI's get_valuation_history is, which settles
+// ledger changes dated on or before a stored day into it first, so a back-dated Spread Close or
+// Transaction shows. `marks` are days the chart marks, whatever the range: the day a Portfolio's first
 // Positions Import landed ("Fidelity Rollover IRA added", ADR-0024, #103), where its series starts
 // with no history before it. 400 for a range it doesn't know.
 //
@@ -23,38 +24,31 @@ import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { Router } from "express";
 import { currentUser } from "../auth.js";
 import type { rebuildHistory } from "../dailyValuationBackfill.js";
-import type { DailyValuationStore } from "../dailyValuationStore.js";
-import { isValuationRange, valuationHistory, VALUATION_RANGES } from "../valuationHistory.js";
+import { isValuationRange, VALUATION_RANGES } from "../valuationHistory.js";
+import { valuationHistoryReader } from "../valuationHistoryRead.js";
 
 export function valuationsRouter({
-  store,
   portfolios,
   rebuild,
   marks = () => [],
-  settle = async () => {},
   now = () => new Date(),
 }: {
-  store: DailyValuationStore;
   /** The User's Portfolios, with their Account Types (ADR-0021, #61): only these are charted or rebuilt. */
   portfolios: (userId: number) => Array<{ id: number; accountType: string }>;
   /** Rebuilds one Portfolio's history up to the day before `today`: rebuildHistory with its deps. */
   rebuild: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
   /** The User's chart marks: each Portfolio's first Positions Import's day. */
   marks?: (userId: number) => Array<{ portfolioId: number; date: string; label: string }>;
-  /** Re-values stored days reached by later ledger changes, before they are read: settleLedgerChanges with its deps. */
-  settle?: () => Promise<void>;
   now?: () => Date;
 }): Router {
   const router = Router();
+  const history = valuationHistoryReader();
   const rebuilding = new Set<number>();
   router.get("/", async (req, res) => {
     const range = req.query.range ?? "1Y";
     if (!isValuationRange(range)) return res.status(400).json({ error: `range is one of ${VALUATION_RANGES.join(", ")}` });
-    await settle();
-    const list = portfolios(currentUser(req).id);
-    // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
-    const points = store.list({ portfolioIds: list.map((p) => p.id) });
-    res.json({ ...valuationHistory(points, list, range, etClock(now()).date), marks: marks(currentUser(req).id) });
+    const read = await history.read({ portfolios: portfolios(currentUser(req).id), range, today: etClock(now()).date });
+    res.json({ ...read, marks: marks(currentUser(req).id) });
   });
   router.post("/:id/rebuild", async (req, res) => {
     const id = Number(req.params.id);

@@ -163,4 +163,17 @@ describe("settleLedgerChanges", () => {
       ["TSLA", 10, false],
     ]);
   });
+
+  it("settles again after a call that found nothing queued (#109)", async () => {
+    // The bug: a call with nothing queued left its finished run marked as still running, so the
+    // next call waited on it forever and froze the server on its second history read.
+    await settleLedgerChanges(deps);
+    store.save(day("2026-12-02", [row({ symbol: "AAPL", quantity: 10, price: 105 })]));
+    transactions = [aaplBuy, tx({ symbol: "AAPL", side: "BUY", quantity: 5, price: 100, executed_at: "2026-12-01T16:00:00Z" })];
+    changed("2026-12-01T16:00:00Z");
+
+    await settleLedgerChanges(deps);
+
+    expect(store.get(1, "2026-12-02")?.value).toBe(15 * 105 + 1000);
+  });
 });

@@ -146,6 +146,23 @@ describe("runGetValuationHistoryTool", () => {
     expect(result.total).toEqual({ start: null, end: null, change: null, changePct: null, days: 0, approximateDays: 0, points: [] });
   });
 
+  it("sees a back-dated Transaction in a stored day it is dated on or before (#109)", async () => {
+    // Another User's Portfolio, so the first User's series above stay as they are.
+    db.prepare("INSERT INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (2, 'second', 'x', 'user', 'now', 'now')").run();
+    const id = Number(db.prepare("INSERT INTO portfolios (user_id, name, account_type) VALUES (2, 'Brokerage', 'taxable')").run().lastInsertRowid);
+    const addBuy = db.prepare("INSERT INTO transactions (user_id, portfolio_id, symbol, side, quantity, price, executed_at) VALUES (2, ?, 'AAPL', 'BUY', ?, 100, ?)");
+    addBuy.run(id, 3, "2026-12-01T15:00:00Z");
+    const { openDailyValuationStore } = await import("../dailyValuationStore.js");
+    const aapl = { symbol: "AAPL", instrumentType: "EQUITY" as const, optionType: null, strike: null, expiration: null, price: 200, stale: false, spread: null };
+    openDailyValuationStore(db).save(valuation(id, "2026-12-11", 600, { positions: [{ ...aapl, quantity: 3, value: 600 }] }));
+
+    // Entered after the day was stored, dated before it: the day now holds 5 shares at its own close.
+    addBuy.run(id, 2, "2026-12-05T15:00:00Z");
+    const result = await tools.runGetValuationHistoryTool({ range: "1M" }, { userId: 2 });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.total.points).toEqual([{ date: "2026-12-11", value: 1000 }]);
+  });
+
   it("thins a long series to evenly spaced days, always keeping the first and last", () => {
     const series = Array.from({ length: 1000 }, (_, i) => ({ date: `d${i}`, value: i, backfilled: false }));
     const thinned = tools.summarizeSeries(series).points;

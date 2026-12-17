@@ -1,12 +1,12 @@
 // The AI's read-only valuation history (ADR-0020, #58): the same series the Accounts page charts
-// from Daily Valuations (valuationHistory.ts), so "how did my Roth do this year?" has an answer.
-// It reads the stored Daily Valuations and writes nothing, not even a Pending Action.
+// from Daily Valuations, read the same way (valuationHistoryRead.ts), so "how did my Roth do this
+// year?" has an answer. It writes nothing of its own, not even a Pending Action; reading settles
+// queued ledger changes into the stored days, as the chart's read does.
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { db } from "../db.js";
-import { openDailyValuationStore } from "../dailyValuationStore.js";
 import { isLinkedPortfolio } from "../linkedPortfolios.js";
 import { usersPortfolios } from "../portfolioOwnership.js";
-import { isValuationRange, valuationHistory, VALUATION_RANGES, type HistoryPoint, type ValuationRange } from "../valuationHistory.js";
+import { isValuationRange, VALUATION_RANGES, type HistoryPoint, type ValuationRange } from "../valuationHistory.js";
+import { valuationHistoryReader } from "../valuationHistoryRead.js";
 import type { AccountTypeGroupId } from "../accountTypes.js";
 import type { ToolDef } from "./types.js";
 import type { AiToolContext } from "./toolRegistry.js";
@@ -105,16 +105,6 @@ export function summarizeSeries(series: readonly HistoryPoint[]): SeriesSummary 
   };
 }
 
-let settleLedgerChanges: () => Promise<void> = async () => {};
-
-/**
- * Sets how the tool re-values stored days reached by later ledger changes before reading them
- * (dailyValuationRevalue.ts): index.ts's settleLedgerChanges with its live deps. Without one, it reads them as stored.
- */
-export function setLedgerSettler(settle: () => Promise<void>): void {
-  settleLedgerChanges = settle;
-}
-
 /** Executes the get_valuation_history tool call over every one of the User's Portfolios (#62), ending today (ET). */
 export async function runGetValuationHistoryTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<GetValuationHistoryResult> {
   const range = args.range ?? DEFAULT_RANGE;
@@ -122,11 +112,9 @@ export async function runGetValuationHistoryTool(args: Record<string, unknown>, 
     return { ok: false, error: `range must be one of ${VALUATION_RANGES.join(", ")} (got ${JSON.stringify(range)})` };
   }
   const portfolios = usersPortfolios(userId);
-  await settleLedgerChanges();
-  // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
-  const points = openDailyValuationStore(db).list({ portfolioIds: portfolios.map((p) => p.id) });
   const today = etClock(new Date()).date;
-  const history = valuationHistory(points, portfolios, range, today);
+  // Through the chart's own read, so a back-dated ledger change is settled first.
+  const history = await valuationHistoryReader().read({ portfolios, range, today });
   const firstDay = history.total[0]?.date;
   return {
     ok: true,

@@ -64,15 +64,23 @@ beforeAll(async () => {
   const { openWorkspaceStore } = await import("../workspace.js");
   const { liveDailyValuationDeps } = await import("../dailyValuationLive.js");
   ({ runDailyValuation } = await import("../dailyValuationJob.js"));
-  const { openDailyValuationStore } = await import("../dailyValuationStore.js");
   const { portfolioRouter } = await import("./portfolio.js");
   const { valuationsRouter } = await import("./valuations.js");
   const { liveBackfillDeps } = await import("../dailyValuationLive.js");
   const { rebuildHistory } = await import("../dailyValuationBackfill.js");
-  const { liveRevalueDeps } = await import("../dailyValuationLive.js");
-  const { settleLedgerChanges } = await import("../dailyValuationRevalue.js");
   // Every day in December closes at today's close: Rebuild history's Price Bars, faked.
   const december = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+  // The same daily Price Bars where the server's own reads find them, for re-valuing a stored day
+  // reached by a back-dated ledger change as the route reads history.
+  const { priceHistory } = await import("../priceHistory.js");
+  const { dailyBarTime } = await import("../dailyValuationLive.js");
+  vi.spyOn(priceHistory, "getDailyHistory").mockImplementation(async (symbol, from) => {
+    const close = closes.get(symbol);
+    if (close === undefined) return [];
+    return december
+      .map((d) => ({ time: dailyBarTime(d), open: close, high: close, low: close, close, volume: 0 }))
+      .filter((c) => c.time >= from);
+  });
   const backfillDeps = {
     ...liveBackfillDeps(),
     dailyCloses: async (symbols: string[]) =>
@@ -90,10 +98,8 @@ beforeAll(async () => {
   app.use(
     "/api/portfolios/valuations",
     valuationsRouter({
-      store: openDailyValuationStore(db),
       portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
       rebuild: (id, day) => rebuildHistory(id, day, backfillDeps),
-      settle: () => settleLedgerChanges({ ...liveRevalueDeps(), dailyCloses: backfillDeps.dailyCloses }),
       now: () => new Date(`${today}T22:00:00Z`),
     })
   );

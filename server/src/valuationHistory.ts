@@ -1,6 +1,6 @@
 // Valuation history (ADR-0020, #56): the series the Accounts page charts from Daily Valuations,
 // one per Portfolio, per Account Type group and for the balance, over a range. Kept free of I/O;
-// routes/valuations.ts reads the store and serves it.
+// valuationHistoryRead.ts reads the store, after settling ledger changes into it, for the chart and the AI.
 import { ACCOUNT_TYPE_GROUPS, accountTypeGroupOf, type AccountTypeGroupId } from "./accountTypes.js";
 import type { ValuationPoint } from "./dailyValuationStore.js";
 

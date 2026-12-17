@@ -107,7 +107,7 @@ let settling: Promise<void> | null = null;
  */
 export async function settleLedgerChanges(deps: RevalueDeps): Promise<void> {
   while (settling) await settling;
-  settling = (async () => {
+  const run = (async () => {
     try {
       const { upTo, changes } = deps.store.ledgerChanges();
       if (changes.length === 0) return;
@@ -123,9 +123,14 @@ export async function settleLedgerChanges(deps: RevalueDeps): Promise<void> {
       deps.store.clearLedgerChanges(upTo);
     } catch (err) {
       console.error("[daily-valuation] re-valuing after ledger changes failed", err);
-    } finally {
-      settling = null;
     }
   })();
-  return settling;
+  // Cleared once the run is over, not from inside it: a run with nothing queued finishes before
+  // it could be marked, and would otherwise stay marked as running for good (#109).
+  settling = run;
+  try {
+    await run;
+  } finally {
+    if (settling === run) settling = null;
+  }
 }

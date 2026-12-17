@@ -43,11 +43,8 @@ import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
 import { startDailyValuations } from "./dailyValuationJob.js";
-import { liveBackfillDeps, liveDailyValuationDeps, liveRevalueDeps } from "./dailyValuationLive.js";
-import { settleLedgerChanges } from "./dailyValuationRevalue.js";
-import { setLedgerSettler } from "./llm/valuationTools.js";
+import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.js";
 import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
-import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { valuationsRouter } from "./routes/valuations.js";
 import { positionsImportRouter } from "./routes/positionsImport.js";
 import { importMarks } from "./positionsImport/service.js";
@@ -196,14 +193,11 @@ app.use(
   "/api/portfolios/valuations",
   requireApiKey,
   valuationsRouter({
-    store: openDailyValuationStore(db),
     portfolios: usersPortfolios,
     // The day each Portfolio's first Positions Import landed (#103), which the chart marks.
     marks: importMarks,
     // Rebuild history (#57) on the Accounts page.
     rebuild: (id, today) => rebuildHistory(id, today, liveBackfillDeps()),
-    // Back-dated ledger changes reach the stored days they're dated on or before.
-    settle: () => settleLedgerChanges(liveRevalueDeps()),
   })
 );
 // Portfolio data and the paid AI endpoint require a shared secret; see auth.ts.
@@ -320,5 +314,3 @@ startDailyValuations(liveDailyValuationDeps(workspaceStore));
 // #57: the trading days the job missed while the server was down are backfilled for manual
 // Portfolios, in the background; Linked Portfolios keep a gap. See dailyValuationBackfill.ts.
 void fillMissedValuations(liveBackfillDeps());
-// The AI's get_valuation_history reads stored days after back-dated ledger changes reach them, as the chart does.
-setLedgerSettler(() => settleLedgerChanges(liveRevalueDeps()));
