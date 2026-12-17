@@ -1,9 +1,9 @@
-// Holdings (#104), kept free of React: the shapes of GET /api/portfolios/holdings, which tile's
-// Holdings to ask for, and how a row is named, sorted and its figures said. The server merges
-// and prices them (server/src/holdings.ts); this only shows them.
+// Holdings (#104), kept free of React: the shape of each tile's Holdings in GET
+// /api/portfolios/values (#112), and how a row is named, sorted and its figures said. The server
+// merges and prices them (server/src/holdings.ts); this only shows them.
 
 import { fmt } from "./api";
-import { changeParts, type ChartSelection } from "./valuationHistory";
+import { changeParts } from "./valuationHistory";
 
 /** Where a value's price came from: a live quote, a Linked Portfolio's Broker mark, or cost. */
 export type PriceSource = "live" | "mark" | "cost";
@@ -79,16 +79,8 @@ export type Holding =
     })
   | { kind: "cash"; key: "cash"; value: number; share: number | null; lines: CashLine[] };
 
-/** GET /api/portfolios/holdings: the rows, largest value first, and their total. */
+/** One tile's Holdings, as GET /api/portfolios/values gives them: the rows, largest value first, and their total. */
 export type Holdings = { total: number; rows: Holding[] };
-
-/**
- * The Holdings the chosen tile shows: every Portfolio's on Balance, a group's on its tile. While a
- * Portfolio is charted no tile is chosen and Balance holds the tiles' place, so every Portfolio's.
- */
-export function holdingsPath(selection: ChartSelection): string {
-  return selection.kind === "group" ? `/api/portfolios/holdings?group=${encodeURIComponent(selection.id)}` : "/api/portfolios/holdings";
-}
 
 /** A row's name: a stock's symbol ("VTI short" for its shorts), an option's or a spread's contract, or Cash. */
 export function holdingName(row: Holding): string {

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import AiSetUpNotice from "./widgets/AiSetUpNotice";
 import { apiGet, type Quote } from "../lib/api";
-import type { PortfolioValue } from "../lib/accountBalances";
+import type { AccountsBalance } from "../lib/accountBalances";
 import type { Portfolio } from "../lib/linkedPortfolio";
 import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import type { ImageAttachment } from "../lib/chatMessageParts";
@@ -69,7 +69,7 @@ async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: str
   });
   const values = qc.fetchQuery({
     queryKey: ["portfolio-values"],
-    queryFn: () => apiGet<PortfolioValue[]>("/api/portfolios/values"),
+    queryFn: () => apiGet<AccountsBalance>("/api/portfolios/values"),
     staleTime: PORTFOLIOS_CONTEXT_STALE_MS,
   });
   const [quoteResult, positionsResult, transactionsResult, portfoliosResult, valuesResult] = await Promise.allSettled([
@@ -105,7 +105,7 @@ async function chatContext(qc: QueryClient, activeSymbol: string, watchlist: str
       );
   }
   if (portfoliosResult.status === "fulfilled" && portfoliosResult.value.length > 0) {
-    context.portfolios = buildPortfoliosContext(portfoliosResult.value, valuesResult.status === "fulfilled" ? valuesResult.value : []);
+    context.portfolios = buildPortfoliosContext(portfoliosResult.value, valuesResult.status === "fulfilled" ? valuesResult.value.portfolios : []);
   }
   return context;
 }

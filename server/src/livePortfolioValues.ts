@@ -1,6 +1,7 @@
 // Portfolios valued now (ADR-0019, #55): their Positions and cash (positions.ts) at live prices
-// (portfolioValues.ts). The one path GET /api/portfolios/values, Holdings (#104) and today's live
-// point in the valuation history (#110) all take, so the chart's last point is the tiles' value.
+// (portfolioValues.ts). The one path GET /api/portfolios/values (the Accounts page's balance, its
+// tiles and Holdings, #112) and today's live point in the valuation history (#110) both take, so
+// the chart's last point is the tiles' value.
 import { fetchPrices, portfolioValue, type Prices } from "./portfolioValues.js";
 import { portfolioHoldings, syncFromBroker, type PortfolioHoldings } from "./positions.js";
 import type { LiveValue } from "./valuationHistory.js";

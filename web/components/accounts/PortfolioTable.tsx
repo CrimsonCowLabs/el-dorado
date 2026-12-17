@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, type MouseEvent } from "react";
 import { ACCOUNT_TYPE_LABELS } from "../../lib/accountTypes";
-import { money, type AccountBalances } from "../../lib/accountBalances";
+import { money, type TableGroup } from "../../lib/accountBalances";
 import { describeLink, type BrokerSummary, type Portfolio } from "../../lib/linkedPortfolio";
 import { cashAsOfText, centsApart, portfolioLamp, type PortfolioLamp } from "../../lib/portfolioTable";
 import { changeParts, sameSelection, selectedChange, selectedSeries, type ChartSelection, type ValuationHistory } from "../../lib/valuationHistory";
@@ -33,7 +33,8 @@ const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id:
 /**
  * The Accounts page's Portfolio table (#97, #95): one semantic table, its rows grouped under
  * Taxable, Retirement and Other (only groups with a Portfolio), each group's heading with its
- * subtotal. Columns: lamp · name (board caps; a Linked Portfolio says what it's linked to) ·
+ * subtotal, as the server groups and totals them (#112); until its groups come, every Portfolio
+ * under no heading. Columns: lamp · name (board caps; a Linked Portfolio says what it's linked to) ·
  * Account Type · sparkline · value · change over the range (sign and arrow, never colour) · cash
  * · how old the cash is (synced or set). A lamp is lit amber while AI proposals wait on its
  * Portfolio, glass while its value couldn't load, unlit otherwise. Clicking a row, or Enter on its
@@ -49,7 +50,6 @@ const ownSelection = (p: Portfolio): ChartSelection => ({ kind: "portfolio", id:
  */
 export default function PortfolioTable({
   groups,
-  valuesLoaded,
   valuesFailed,
   brokers,
   history,
@@ -59,9 +59,8 @@ export default function PortfolioTable({
   onChanged,
   onRebuilt,
 }: {
-  groups: AccountBalances<Portfolio>["groups"];
-  /** Whether the Portfolios' values have loaded; until then values and subtotals read "—". */
-  valuesLoaded: boolean;
+  /** The table's groups (tableGroups): a total or value that is null reads "—". */
+  groups: ReadonlyArray<TableGroup<Portfolio>>;
   /** Whether asking for the values failed: a Portfolio left without one has a glass lamp. */
   valuesFailed: boolean;
   brokers: readonly BrokerSummary[];
@@ -112,13 +111,15 @@ export default function PortfolioTable({
             </tr>
           </thead>
           {shown.map((group) => (
-            <tbody key={group.id} aria-labelledby={`accounts-group-${group.id}`} data-testid={`account-group-${group.id}`}>
-              <tr className="accounts-group-row">
-                <th scope="colgroup" colSpan={COLUMN_COUNT} id={`accounts-group-${group.id}`} data-testid="account-group-head">
-                  <span>{group.label}</span>
-                  <span className="accounts-group-subtotal">{valuesLoaded ? money(group.subtotal) : "—"}</span>
-                </th>
-              </tr>
+            <tbody key={group.id} aria-labelledby={group.label === null ? undefined : `accounts-group-${group.id}`} data-testid={`account-group-${group.id}`}>
+              {group.label !== null && (
+                <tr className="accounts-group-row">
+                  <th scope="colgroup" colSpan={COLUMN_COUNT} id={`accounts-group-${group.id}`} data-testid="account-group-head">
+                    <span>{group.label}</span>
+                    <span className="accounts-group-subtotal">{group.total === null ? "—" : money(group.total)}</span>
+                  </th>
+                </tr>
+              )}
               {group.portfolios.map((p) => (
                 <PortfolioTableRow
                   key={p.id}

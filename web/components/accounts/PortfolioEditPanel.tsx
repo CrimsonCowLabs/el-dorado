@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiGet, apiPatch, apiPost } from "../../lib/api";
-import { money, parseCash, type AccountBalances } from "../../lib/accountBalances";
+import { money, parseCash, type ValuedPortfolio } from "../../lib/accountBalances";
 import type { Portfolio } from "../../lib/linkedPortfolio";
 import { portfolioEdit, type PortfolioDraft, type PortfolioUpdate } from "../../lib/portfolioEdit";
 import { cashAsOfText } from "../../lib/portfolioTable";
@@ -14,7 +14,7 @@ import PanelFoot, { ResultLine, type ActionResult } from "../settings/PanelFoot"
 import { PendingActionCard, type PendingAction } from "../widgets/PendingActionsWidget";
 import AccountsPanel from "./AccountsPanel";
 
-export type PortfolioRow = AccountBalances<Portfolio>["groups"][number]["portfolios"][number];
+export type PortfolioRow = ValuedPortfolio<Portfolio>;
 
 /** A Portfolio's open Pending Actions, shared by its row's lamp and its Edit panel's proposals. */
 export const usePendingActions = (portfolio: Portfolio) =>

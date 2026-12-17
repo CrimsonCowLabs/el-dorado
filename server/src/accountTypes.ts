@@ -8,16 +8,42 @@ export { ACCOUNT_TYPES, type AccountType };
 
 export type AccountTypeGroupId = "taxable" | "retirement" | "other";
 
-/** The groups Account Types total under (ADR-0019), in the Accounts page's order; the web app's lib/accountTypes.ts has the same. */
-export const ACCOUNT_TYPE_GROUPS: ReadonlyArray<{ id: AccountTypeGroupId; types: readonly AccountType[] }> = [
-  { id: "taxable", types: ["taxable"] },
-  { id: "retirement", types: ["traditional_ira", "roth_ira", "401k", "roth_401k"] },
-  { id: "other", types: ["hsa", "529", "other"] },
+/** A group Account Types total under: its id, its name on the Accounts page, and its types. */
+export type AccountTypeGroup = { id: AccountTypeGroupId; label: string; types: readonly AccountType[] };
+
+/**
+ * The groups Account Types total under (ADR-0019), in the Accounts page's order. The only copy:
+ * the web app shows the groups GET /api/portfolios/values gives it (#112).
+ */
+export const ACCOUNT_TYPE_GROUPS: readonly AccountTypeGroup[] = [
+  { id: "taxable", label: "Taxable", types: ["taxable"] },
+  { id: "retirement", label: "Retirement", types: ["traditional_ira", "roth_ira", "401k", "roth_401k"] },
+  { id: "other", label: "Other", types: ["hsa", "529", "other"] },
 ];
 
 /** The group an Account Type totals under; a type this server doesn't know counts as Other. */
 export function accountTypeGroupOf(type: string): AccountTypeGroupId {
   return ACCOUNT_TYPE_GROUPS.find((g) => (g.types as readonly string[]).includes(type))?.id ?? "other";
+}
+
+/**
+ * Portfolios under their Account Type groups, in the groups' order (Taxable, Retirement, Other),
+ * each group's Portfolios by Account Type in ACCOUNT_TYPES order, then as given. Every group is
+ * there, empty or not, so the Accounts page can show a group's tile whether it has Portfolios or not.
+ */
+export function groupByAccountType<P extends { accountType: string }>(portfolios: readonly P[]): Array<AccountTypeGroup & { portfolios: P[] }> {
+  const rank = (type: string) => {
+    const i = (ACCOUNT_TYPES as readonly string[]).indexOf(type);
+    return i === -1 ? ACCOUNT_TYPES.length : i;
+  };
+  return ACCOUNT_TYPE_GROUPS.map((group) => ({
+    ...group,
+    portfolios: portfolios
+      .filter((p) => accountTypeGroupOf(p.accountType) === group.id)
+      .map((p, i) => ({ p, i }))
+      .sort((a, b) => rank(a.p.accountType) - rank(b.p.accountType) || a.i - b.i)
+      .map(({ p }) => p),
+  }));
 }
 
 /** The Account Type a Portfolio has unless one is chosen, and every Portfolio from before #54. */

@@ -48,7 +48,8 @@ describe("AccountsAiPanel", () => {
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/status") return { ai: true };
       if (path === "/api/portfolios") return portfolios;
-      if (path === "/api/portfolios/values") return values;
+      // The Accounts page's balance (#112), of which a turn's context takes each Portfolio's value.
+      if (path === "/api/portfolios/values") return { total: 3250, holdings: { total: 3250, rows: [] }, groups: [], portfolios: values };
       return [];
     });
     vi.mocked(apiPost).mockResolvedValue({ text: "Your Roth is up 25% this year.", toolCalls: [{ name: "get_valuation_history", arguments: { range: "YTD" } }] });

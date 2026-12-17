@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gainParts, holdingName, holdingsPath, priceNote, quantityText, shareText, sortHoldings, type Holding } from "./holdings";
+import { gainParts, holdingName, priceNote, quantityText, shareText, sortHoldings, type Holding } from "./holdings";
 
 // Holdings (#104), as the Accounts page asks for and shows them.
 const vti: Holding = {
@@ -54,16 +54,6 @@ const spread: Holding = {
   priced: "cost",
 };
 const cash: Holding = { kind: "cash", key: "cash", value: 1500, share: 0.11, lines: [] };
-
-describe("holdingsPath", () => {
-  it("asks for every Portfolio's Holdings on Balance, and only a group's on its tile", () => {
-    expect(holdingsPath({ kind: "total" })).toBe("/api/portfolios/holdings");
-    expect(holdingsPath({ kind: "group", id: "retirement" })).toBe("/api/portfolios/holdings?group=retirement");
-  });
-  it("keeps every Portfolio's while one Portfolio is charted, as Balance then holds the tiles' place", () => {
-    expect(holdingsPath({ kind: "portfolio", id: 3 })).toBe("/api/portfolios/holdings");
-  });
-});
 
 describe("holdingName", () => {
   it("names a stock by its symbol, an option and a spread by their contract, and cash as Cash", () => {

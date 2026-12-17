@@ -3,10 +3,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
-import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
+import { tableGroups, type AccountsBalance } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import { selectedChange, selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
-import { holdingsPath, type Holdings } from "../../lib/holdings";
 import BoardError from "./BoardError";
 import HoldingsTable from "./HoldingsTable";
 import NewPortfolioPanel from "./NewPortfolioPanel";
@@ -43,6 +42,11 @@ const VALUES_REFRESH_MS = 60_000;
  * Under the Portfolio table, Holdings (#104): every Position across the Portfolios the chosen tile
  * shows (every one on Balance, and while a Portfolio is charted), merged and priced by the server
  * as the values are and refreshed with them, so its total is the tile's value.
+ *
+ * The balance, the groups, their totals, their Portfolios and their Holdings are all the server's,
+ * from one priced snapshot (GET /api/portfolios/values, #112): this page groups and adds up
+ * nothing itself. Until the snapshot first comes, Balance is the one tile and the table lists
+ * every Portfolio under no group.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
@@ -61,14 +65,10 @@ export default function AccountsList() {
   const portfoliosQuery = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
   const valuesQuery = useQuery({
     queryKey: ["portfolio-values"],
-    queryFn: () => apiGet<PortfolioValue[]>("/api/portfolios/values"),
+    queryFn: () => apiGet<AccountsBalance>("/api/portfolios/values"),
     refetchInterval: VALUES_REFRESH_MS,
   });
-  const holdingsQuery = useQuery({
-    queryKey: ["holdings", holdingsPath(selection)],
-    queryFn: () => apiGet<Holdings>(holdingsPath(selection)),
-    refetchInterval: VALUES_REFRESH_MS,
-  });
+  const balance = valuesQuery.data;
   // Each series ends at today's live value (#110), which the server reads at the Linked Portfolios'
   // last sync: asked for again each time the values load (they sync them), however they were asked
   // for (a refresh, an edit, the AI), the chart's last point stays the tiles'.
@@ -78,29 +78,32 @@ export default function AccountsList() {
   }, [qc, valuesUpdatedAt]);
   const { data: brokers = [] } = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
   const portfolios = portfoliosQuery.data ?? [];
-  const { total, groups } = accountBalances(portfolios, valuesQuery.data ?? []);
+  const groups = tableGroups(portfolios, balance);
   // The stored closes, ending at today's live values as the server read them, the tiles' (#56, #110).
   const { data: valuationHistory } = valuationHistoryQuery;
+  const chosenGroup = selection.kind === "group" ? balance?.groups.find((g) => g.id === selection.id) : undefined;
   const chartLabel =
     selection.kind === "total"
       ? "Balance"
       : selection.kind === "group"
-        ? (groups.find((g) => g.id === selection.id)?.label ?? "")
+        ? (chosenGroup?.label ?? "")
         : (portfolios.find((p) => p.id === selection.id)?.name ?? "");
+  // Balance, then the server's groups once they come, each tile's value the server's total.
   const tiles: SelectorTile[] = [
-    { id: "total", selection: { kind: "total" }, label: "Balance", value: valuesQuery.data ? total : null, empty: portfolios.length === 0 },
-    ...groups.map((g) => ({
+    { id: "total", selection: { kind: "total" }, label: "Balance", value: balance ? balance.total : null, empty: portfolios.length === 0 },
+    ...(balance?.groups ?? []).map((g) => ({
       id: g.id,
       selection: { kind: "group", id: g.id } as const,
       label: g.label,
-      value: valuesQuery.data ? g.subtotal : null,
-      empty: g.portfolios.length === 0,
+      value: g.total,
+      empty: g.portfolioIds.length === 0,
     })),
   ];
+  // The chosen tile's Holdings, from the same snapshot as its value; Balance's while a Portfolio is charted.
+  const shownHoldings = selection.kind === "group" ? chosenGroup?.holdings : balance?.holdings;
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["portfolios"] });
     qc.invalidateQueries({ queryKey: ["portfolio-values"] });
-    qc.invalidateQueries({ queryKey: ["holdings"] });
     // A changed Account Type moves a Portfolio's history to another group.
     qc.invalidateQueries({ queryKey: ["valuation-history"] });
   };
@@ -126,7 +129,7 @@ export default function AccountsList() {
             range={range}
             onRange={setRange}
             loading={portfoliosQuery.isLoading || valuationHistoryQuery.isLoading}
-            marks={selectedMarks(valuationHistory, selection, (id) => groups.find((g) => g.portfolios.some((p) => p.id === id))?.id)}
+            marks={selectedMarks(valuationHistory, selection, (id) => balance?.groups.find((g) => g.portfolioIds.includes(id))?.id)}
           />
         </div>
       )}
@@ -137,7 +140,6 @@ export default function AccountsList() {
           {valuesQuery.error && <BoardError error={valuesQuery.error} />}
           <PortfolioTable
             groups={groups}
-            valuesLoaded={valuesQuery.data !== undefined}
             valuesFailed={valuesQuery.isError}
             brokers={brokers}
             history={valuationHistory}
@@ -148,10 +150,10 @@ export default function AccountsList() {
             onRebuilt={() => qc.invalidateQueries({ queryKey: ["valuation-history"] })}
           />
           <HoldingsTable
-            holdings={holdingsQuery.data}
+            holdings={shownHoldings}
             label={selection.kind === "group" ? chartLabel : "Balance"}
-            loading={holdingsQuery.isLoading}
-            error={holdingsQuery.error}
+            loading={valuesQuery.isLoading}
+            error={valuesQuery.error}
           />
         </>
       )}

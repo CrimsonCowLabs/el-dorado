@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { accountBalances, parseCash, type PortfolioValue } from "./accountBalances";
+import { parseCash, tableGroups, type AccountsBalance, type PortfolioValue } from "./accountBalances";
 
-// The balance and Account Type subtotals on the Accounts page (ADR-0019, #55).
+// The Accounts page's Portfolio table from the server's balance (ADR-0019, #55, #112).
 const value = (id: number, positionsValue: number, cash: number): PortfolioValue => ({
   id,
   positionsValue,
@@ -9,6 +9,7 @@ const value = (id: number, positionsValue: number, cash: number): PortfolioValue
   cashAsOf: null,
   value: positionsValue + cash,
 });
+const none = { total: 0, rows: [] };
 
 const portfolios = [
   { id: 1, name: "Main", accountType: "taxable" },
@@ -16,6 +17,18 @@ const portfolios = [
   { id: 3, name: "Roth", accountType: "roth_ira" },
   { id: 4, name: "Empty HSA", accountType: "hsa" },
 ];
+
+// As the server gives it: its groups, its totals and its order.
+const balance: AccountsBalance = {
+  total: 3960,
+  holdings: none,
+  groups: [
+    { id: "taxable", label: "Taxable", total: 2500, portfolioIds: [1], holdings: none },
+    { id: "retirement", label: "Retirement", total: 1460, portfolioIds: [3, 2], holdings: none },
+    { id: "other", label: "Other", total: 0, portfolioIds: [4], holdings: none },
+  ],
+  portfolios: [value(1, 2000, 500), value(2, 710, 1000), value(3, 0, -250), value(4, 0, 0)],
+};
 
 describe("parseCash", () => {
   it("reads dollars with or without a sign, commas and spaces, and refuses anything else", () => {
@@ -27,36 +40,26 @@ describe("parseCash", () => {
   });
 });
 
-describe("accountBalances", () => {
-  it("totals every Portfolio's Positions and cash, a Linked one's and an empty one's included", () => {
-    // 2 is a Linked Portfolio, valued from its Broker's Positions and cash; 4 has nothing in it.
-    const values = [value(1, 2000, 500), value(2, 710, 1000), value(3, 0, -250), value(4, 0, 0)];
-    const { total, groups } = accountBalances(portfolios, values);
-    expect(total).toBe(2500 + 1710 - 250 + 0);
-    expect(groups.map((g) => [g.id, g.subtotal])).toEqual([
-      ["taxable", 2500],
-      ["retirement", 1460],
-      ["other", 0],
+describe("tableGroups", () => {
+  it("lists the server's groups with their totals, each with its Portfolios in the server's order and their values", () => {
+    const groups = tableGroups(portfolios, balance);
+    expect(groups.map((g) => [g.id, g.label, g.total])).toEqual([
+      ["taxable", "Taxable", 2500],
+      ["retirement", "Retirement", 1460],
+      ["other", "Other", 0],
     ]);
     expect(groups[1].portfolios.map((p) => [p.name, p.value?.value])).toEqual([
-      ["Broker IRA", 1710],
       ["Roth", -250],
+      ["Broker IRA", 1710],
     ]);
   });
 
-  it("has every group, with a zero subtotal, when there are no Portfolios", () => {
-    const { total, groups } = accountBalances([], []);
-    expect(total).toBe(0);
-    expect(groups.map((g) => [g.id, g.subtotal, g.portfolios.length])).toEqual([
-      ["taxable", 0, 0],
-      ["retirement", 0, 0],
-      ["other", 0, 0],
-    ]);
+  it("before the balance comes, lists every Portfolio as given under no group, valued at nothing", () => {
+    expect(tableGroups(portfolios, undefined)).toEqual([{ id: "portfolios", label: null, total: null, portfolios: portfolios.map((p) => ({ ...p, value: null })) }]);
   });
 
-  it("counts a Portfolio whose value hasn't come yet as nothing, and ignores a value for no listed Portfolio", () => {
-    const { total, groups } = accountBalances(portfolios.slice(0, 2), [value(1, 100, 0), value(99, 1e6, 0)]);
-    expect(total).toBe(100);
-    expect(groups[1].portfolios[0].value).toBeNull();
+  it("leaves out a Portfolio the balance lists that is no longer listed, and one it doesn't know yet", () => {
+    const groups = tableGroups([...portfolios.slice(1), { id: 5, name: "New", accountType: "taxable" }], balance);
+    expect(groups.map((g) => g.portfolios.map((p) => p.id))).toEqual([[], [3, 2], [4]]);
   });
 });

@@ -207,7 +207,7 @@ describe("Daily Valuations", () => {
     // AAPL trades up after today's close was stored.
     closes.set("AAPL", 220);
     try {
-      const values = (await call("GET", "/api/portfolios/values")).body;
+      const values = (await call("GET", "/api/portfolios/values")).body.portfolios;
       const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
       expect(values).toMatchObject([{ id: main, value: 910 }]);
       expect(history.total).toEqual([

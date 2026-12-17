@@ -230,7 +230,7 @@ describe("GET /values", () => {
 
     const res = await call("GET", "/api/portfolios/values");
     expect(res.status).toBe(200);
-    const byId = new Map(res.body.map((v: { id: number }) => [v.id, v]));
+    const byId = new Map(res.body.portfolios.map((v: { id: number }) => [v.id, v]));
     expect(byId.get(withStock)).toMatchObject({ positionsValue: 2000, cash: 500, value: 2500 });
     expect(byId.get(empty)).toEqual({ id: empty, positionsValue: 0, cash: 0, cashAsOf: null, value: 0 });
     // AAPL at its quote, MSFT (unquoted) at its Broker mark, plus the Broker's cash.
@@ -244,6 +244,6 @@ describe("GET /values", () => {
     const broker = await linked();
     failing = true;
     const res = await call("GET", "/api/portfolios/values");
-    expect(res.body).toEqual([{ id: broker, positionsValue: 0, cash: 250, cashAsOf: expect.any(String), value: 250 }]);
+    expect(res.body.portfolios).toEqual([{ id: broker, positionsValue: 0, cash: 250, cashAsOf: expect.any(String), value: 250 }]);
   });
 });

@@ -1,9 +1,11 @@
-// The Accounts page's balance (ADR-0019, #55), kept free of React: the user's balance is the sum
-// of every Portfolio's value (its Positions' market value plus its cash, as the server's
-// GET /api/portfolios/values works it out), and each Account Type group has its subtotal.
+// The Accounts page's balance (ADR-0019, #55, #112), kept free of React: the shape of
+// GET /api/portfolios/values, the server's one priced snapshot of the User's Portfolios (the
+// balance, each Account Type group's total, its Portfolios and its Holdings), and the Portfolio
+// table's groups made from it. The server groups and totals; this only matches its Portfolio ids
+// to the Portfolios listed, so a tile's value and its Holdings' total are always the server's.
 
-import { groupByAccountType, type AccountTypeGroup } from "./accountTypes";
 import { fmt } from "./api";
+import type { Holdings } from "./holdings";
 
 /** Dollars as the Accounts page shows them: "$1,250.00", "-$250.00". */
 export const money = (n: number) => `${n < 0 ? "-" : ""}$${fmt(Math.abs(n))}`;
@@ -27,25 +29,49 @@ export type PortfolioValue = {
   value: number;
 };
 
-export type AccountBalances<P> = {
-  /** The sum of every Portfolio's value. */
+/** One Account Type group's tile, as the server groups and totals it. */
+export type BalanceGroup = {
+  id: string;
+  /** Its name: "Taxable", "Retirement" or "Other". */
+  label: string;
+  /** Its tile's value, its Holdings' total. */
   total: number;
-  /** Every Account Type group, empty ones included, with its subtotal and its Portfolios, each with its value (null while unknown). */
-  groups: Array<AccountTypeGroup & { subtotal: number; portfolios: Array<P & { value: PortfolioValue | null }> }>;
+  /** Its Portfolios, in the order the table lists them. */
+  portfolioIds: number[];
+  holdings: Holdings;
 };
 
+/** GET /api/portfolios/values: the balance and its Holdings, every group's (empty ones too), and each Portfolio's value. */
+export type AccountsBalance = {
+  total: number;
+  holdings: Holdings;
+  groups: BalanceGroup[];
+  portfolios: PortfolioValue[];
+};
+
+/** A Portfolio as the table lists it: with its value, null while unknown. */
+export type ValuedPortfolio<P> = P & { value: PortfolioValue | null };
+
+/** A block of the Portfolio table: a group with its name and total, or, before the server's groups come, every Portfolio under no name. */
+export type TableGroup<P> = { id: string; label: string | null; total: number | null; portfolios: Array<ValuedPortfolio<P>> };
+
 /**
- * The balance and each Account Type group's subtotal of `portfolios`, from their `values`. A
- * Portfolio with no value yet counts as nothing, and a value for no listed Portfolio is ignored.
+ * The Portfolio table's groups: the server's, each with its Portfolios from `portfolios` in the
+ * server's order. Before the balance has come (or when it couldn't), one block with every
+ * Portfolio as listed, under no group, valued at nothing. A Portfolio the balance doesn't know
+ * yet (just made) is left out of the groups until the balance has it.
  */
-export function accountBalances<P extends { id: number; accountType: string }>(
-  portfolios: readonly P[],
-  values: readonly PortfolioValue[]
-): AccountBalances<P> {
-  const byId = new Map(values.map((v) => [v.id, v]));
-  const groups = groupByAccountType(portfolios.map((p) => ({ ...p, value: byId.get(p.id) ?? null }))).map((group) => ({
-    ...group,
-    subtotal: group.portfolios.reduce((sum, p) => sum + (p.value?.value ?? 0), 0),
+export function tableGroups<P extends { id: number }>(portfolios: readonly P[], balance: AccountsBalance | undefined): Array<TableGroup<P>> {
+  if (!balance) return [{ id: "portfolios", label: null, total: null, portfolios: portfolios.map((p) => ({ ...p, value: null })) }];
+  const byId = new Map(portfolios.map((p) => [p.id, p]));
+  const values = new Map(balance.portfolios.map((v) => [v.id, v]));
+  return balance.groups.map((g) => ({
+    id: g.id,
+    label: g.label,
+    total: g.total,
+    portfolios: g.portfolioIds.flatMap((id) => {
+      const p = byId.get(id);
+      return p ? [{ ...p, value: values.get(id) ?? null }] : [];
+    }),
   }));
-  return { total: groups.reduce((sum, g) => sum + g.subtotal, 0), groups };
 }

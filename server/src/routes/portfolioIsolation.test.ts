@@ -128,8 +128,16 @@ const asBea = (method: string, path: string, body?: unknown) => as("bea-session"
 describe("another User's Portfolios (#61)", () => {
   it("aren't listed or valued for Bea", async () => {
     expect(await asBea("GET", "/api/portfolios")).toEqual({ status: 200, body: [] });
-    expect(await asBea("GET", "/api/portfolios/values")).toEqual({ status: 200, body: [] });
-    expect(await asBea("GET", "/api/portfolios/holdings")).toEqual({ status: 200, body: { total: 0, rows: [] } });
+    const none = { total: 0, rows: [] };
+    expect(await asBea("GET", "/api/portfolios/values")).toEqual({
+      status: 200,
+      body: {
+        total: 0,
+        holdings: none,
+        groups: ["taxable", "retirement", "other"].map((id) => expect.objectContaining({ id, total: 0, portfolioIds: [], holdings: none })),
+        portfolios: [],
+      },
+    });
     const history = await asBea("GET", "/api/portfolios/valuations?range=ALL");
     expect(history.status).toBe(200);
     expect(history.body.portfolios).toEqual([]);

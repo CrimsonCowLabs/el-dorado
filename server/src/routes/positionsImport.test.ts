@@ -142,7 +142,7 @@ describe("a first import of one account into a new Portfolio", () => {
     ]);
 
     // The balance counts it; Main is untouched.
-    const values = (await call("GET", "/api/portfolios/values")).body as Array<{ id: number; value: number; cash: number }>;
+    const values = (await call("GET", "/api/portfolios/values")).body.portfolios as Array<{ id: number; value: number; cash: number }>;
     expect(values.find((v) => v.id === portfolioId)?.value).toBeCloseTo(40 * 125.5 + 123.456 * 45.1 + 12.5 * 80 + 1520.33, 2);
     expect(values.find((v) => v.id === main)).toMatchObject({ cash: 500, value: 500 });
     expect(await transactions(main)).toEqual([]);

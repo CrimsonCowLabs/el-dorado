@@ -28,7 +28,7 @@ const link = {
   brokerAvailable: true,
 };
 let portfolios: unknown[];
-let values: unknown[];
+let values: unknown;
 let pendingActions: Record<number, unknown[]>;
 // Valuation history (#56) as the server reads it: the balance went from $3,000 to $3,300, with a
 // gap on Dec 3, and each series ends at today's live value with its change over the range (#110).
@@ -60,27 +60,41 @@ const value = (id: number, positionsValue: number, cash: number, cashAsOf: strin
   value: positionsValue + cash,
 });
 
-// Holdings (#104), as the server merges them: VTI in Main ($2,000) and the Linked IRA ($710), and
-// every shown Portfolio's cash, so each total is its tile's value.
+// GET /api/portfolios/values (#112), the server's one snapshot, as it groups and prices it: each
+// Portfolio's value, the balance and each group's total with its Portfolios (in the server's
+// order) and its Holdings (#104): any Positions as VTI, merged across Portfolios, and every one of
+// the group's Portfolios' cash, so each Holdings total is its tile's value.
+type Value = ReturnType<typeof value>;
+type GroupIds = Record<"taxable" | "retirement" | "other", number[]>;
+const GROUPS: GroupIds = { taxable: [1], retirement: [2, 3], other: [4] };
+const LABELS = { taxable: "Taxable", retirement: "Retirement", other: "Other" };
 const vtiLine = (portfolioId: number, portfolioName: string, value: number) => ({ portfolioId, portfolioName, quantity: value / 10, value, cost: value, gain: 0, gainPct: 0, priced: "live" });
 const cashLine = (portfolioId: number, portfolioName: string, cash: number, linked = false) => ({ portfolioId, portfolioName, linked, cash, asOf: null });
-const holdingsFor = (path: string) => {
-  const retirement = path.endsWith("?group=retirement");
-  const lines = retirement ? [vtiLine(2, "Paper IRA", 710)] : [vtiLine(1, "Main", 2000), vtiLine(2, "Paper IRA", 710)];
-  const cash = retirement
-    ? [cashLine(2, "Paper IRA", 1000, true), cashLine(3, "My Roth", -250)]
-    : [cashLine(2, "Paper IRA", 1000, true), cashLine(1, "Main", 500), cashLine(4, "Kids", 0), cashLine(3, "My Roth", -250)];
-  const vti = lines.reduce((sum, l) => sum + l.value, 0);
-  const cashTotal = cash.reduce((sum, l) => sum + l.cash, 0);
-  const total = vti + cashTotal;
-  return {
-    total,
-    rows: [
-      { kind: "stock", key: "stock:VTI", symbol: "VTI", quantity: vti / 10, avgCost: 10, value: vti, cost: vti, gain: 0, gainPct: 0, share: vti / total, priced: "live", lines },
-      { kind: "cash", key: "cash", value: cashTotal, share: cashTotal / total, lines: cash },
-    ],
+function snapshot(portfolioValues: Value[], groups: GroupIds = GROUPS) {
+  const named = (id: number) => portfolios.find((p) => (p as { id: number }).id === id) as { name: string; link: unknown };
+  const holdingsOf = (ids: number[]) => {
+    const shown = portfolioValues.filter((v) => ids.includes(v.id));
+    if (shown.length === 0) return { total: 0, rows: [] };
+    const lines = shown.filter((v) => v.positionsValue !== 0).map((v) => vtiLine(v.id, named(v.id).name, v.positionsValue)).sort((a, b) => b.value - a.value);
+    const cash = shown.map((v) => cashLine(v.id, named(v.id).name, v.cash, named(v.id).link !== null)).sort((a, b) => b.cash - a.cash);
+    const vti = lines.reduce((sum, l) => sum + l.value, 0);
+    const cashTotal = cash.reduce((sum, l) => sum + l.cash, 0);
+    const total = vti + cashTotal;
+    const share = (v: number) => (total === 0 ? null : v / total);
+    const stock = { kind: "stock", key: "stock:VTI", symbol: "VTI", direction: "long", quantity: vti / 10, avgCost: 10, value: vti, cost: vti, gain: 0, gainPct: 0, share: share(vti), priced: "live", lines };
+    return { total, rows: [...(lines.length > 0 ? [stock] : []), { kind: "cash", key: "cash", value: cashTotal, share: share(cashTotal), lines: cash }] };
   };
-};
+  const all = holdingsOf(portfolioValues.map((v) => v.id));
+  return {
+    total: all.total,
+    holdings: all,
+    groups: (["taxable", "retirement", "other"] as const).map((id) => {
+      const its = holdingsOf(groups[id]);
+      return { id, label: LABELS[id], total: its.total, portfolioIds: groups[id], holdings: its };
+    }),
+    portfolios: portfolioValues,
+  };
+}
 
 function renderList() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -108,14 +122,13 @@ describe("AccountsList", () => {
     ];
     // Main holds $2,000 of Positions and $500 cash; the Linked IRA $710 and $1,000 its Broker reports;
     // the Roth is only a margin debit; Kids is empty.
-    values = [value(1, 2000, 500, "2026-12-01T15:00:00.000Z"), value(2, 710, 1000, "2026-12-14T15:00:00.000Z"), value(3, 0, -250), value(4, 0, 0)];
+    values = snapshot([value(1, 2000, 500, "2026-12-01T15:00:00.000Z"), value(2, 710, 1000, "2026-12-14T15:00:00.000Z"), value(3, 0, -250), value(4, 0, 0)]);
     pendingActions = {};
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path === "/api/brokers") return [{ id: "paper-broker", name: "Paper broker", enabled: true }];
       if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, range: path.split("=")[1] };
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       const pending = /^\/api\/portfolios\/(\d+)\/pending-actions$/.exec(path);
       if (pending) return pendingActions[Number(pending[1])] ?? [];
       return undefined;
@@ -195,7 +208,7 @@ describe("AccountsList", () => {
     expect(tile("Taxable").querySelector(".so-lamp")?.getAttribute("data-lamp")).toBe("lit");
   });
 
-  it("lists Holdings under the table, following the tiles, its total the chosen tile's value (#104)", async () => {
+  it("lists Holdings under the table, following the tiles, its total the chosen tile's value from the same snapshot (#104, #112)", async () => {
     renderList();
     await waitFor(() => expect(screen.getByTestId("holdings-total").textContent).toBe("$3,960.00"));
     expect(screen.getByTestId("holdings-total").textContent).toBe(tileValue("total"));
@@ -203,9 +216,11 @@ describe("AccountsList", () => {
     fireEvent.click(screen.getByRole("button", { name: "VTI" }));
     expect(screen.getAllByTestId("holding-line").map((l) => l.querySelector("th")?.textContent)).toEqual(["Main", "Paper IRA"]);
 
+    const asked = vi.mocked(apiGet).mock.calls.length;
     fireEvent.click(tile("Retirement"));
     await screen.findByRole("table", { name: "Holdings · Retirement" });
-    expect(apiGet).toHaveBeenCalledWith("/api/portfolios/holdings?group=retirement");
+    // The group's Holdings came with its tile's value: choosing it asks the server for nothing.
+    expect(vi.mocked(apiGet).mock.calls.slice(asked).map(([path]) => path)).not.toContain("/api/portfolios/values");
     await waitFor(() => expect(screen.getByTestId("holdings-total").textContent).toBe("$1,460.00"));
     expect(screen.getByTestId("holdings-total").textContent).toBe(tileValue("retirement"));
     // Only the IRA's share of VTI, and the cash row is the group's cash.
@@ -254,36 +269,54 @@ describe("AccountsList", () => {
     expect(screen.getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([tile("Balance")]);
   });
 
-  it("dims an empty group's tile rather than hiding it, and shows — until values load (#96)", async () => {
+  it("shows Balance's tile as — until the server's groups load, then dims an empty group's tile rather than hiding it (#96, #112)", async () => {
     portfolios = [{ id: 1, name: "Main", accountType: "taxable", ...manual }];
     let loadValues: (v: unknown) => void = () => {};
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return new Promise((resolve) => (loadValues = resolve));
       if (path.startsWith("/api/portfolios/valuations?range=")) return history;
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
     await screen.findByRole("radiogroup", { name: "Chart" });
-    expect(["total", "taxable", "retirement", "other"].map(tileValue)).toEqual(["—", "—", "—", "—"]);
+    // The groups are the server's: until they come, Balance alone, and the Portfolios under no group.
+    expect(screen.getAllByRole("radio")).toEqual([tile("Balance")]);
+    expect(tileValue("total")).toBe("—");
+    expect(screen.queryAllByTestId("account-group-head")).toEqual([]);
+    expect(within(rowOf("Main")).getByTestId("account-value").textContent).toBe("—");
+    loadValues(snapshot([value(1, 100, 0)], { taxable: [1], retirement: [], other: [] }));
+    await waitFor(() => expect(tileValue("total")).toBe("$100.00"));
+    expect(["taxable", "retirement", "other"].map(tileValue)).toEqual(["$100.00", "$0.00", "$0.00"]);
     expect(tile("Retirement").hasAttribute("data-empty")).toBe(true);
     expect(tile("Other").hasAttribute("data-empty")).toBe(true);
     expect(tile("Taxable").hasAttribute("data-empty")).toBe(false);
     expect(tile("Balance").hasAttribute("data-empty")).toBe(false);
-    loadValues([value(1, 100, 0)]);
-    await waitFor(() => expect(tileValue("total")).toBe("$100.00"));
+  });
+
+  it("shows the totals and groups the server gives, adding up nothing of its own (#112)", async () => {
+    // A snapshot whose group totals aren't its Portfolios' values summed: the page shows the server's.
+    const given = snapshot(
+      [value(1, 2000, 500), value(2, 710, 1000), value(3, 0, -250), value(4, 0, 0)],
+      // The server's grouping, whatever the Portfolios' Account Types say: Kids under Taxable.
+      { taxable: [4, 1], retirement: [2, 3], other: [] }
+    );
+    values = { ...given, total: 1234, groups: given.groups.map((g) => (g.id === "taxable" ? { ...g, total: 99 } : g)) };
+    renderList();
+    await waitFor(() => expect(tileValue("total")).toBe("$1,234.00"));
+    expect(tileValue("taxable")).toBe("$99.00");
+    expect(screen.getAllByTestId("account-group-head").map((h) => h.textContent)).toEqual(["Taxable$99.00", "Retirement$1,460.00"]);
+    expect(within(screen.getByTestId("account-group-taxable")).getAllByTestId("account-row").map((r) => r.querySelector("button")?.textContent)).toEqual(["Kids", "Main"]);
   });
 
   it("says a loss by sign and down arrow, never by colour (#96)", async () => {
     // Worth $2,700 now, down from $3,000 at the range's start.
-    values = [value(1, 2000, 500), value(2, 0, 200), value(3, 0, 0), value(4, 0, 0)];
+    values = snapshot([value(1, 2000, 500), value(2, 0, 200), value(3, 0, 0), value(4, 0, 0)]);
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range="))
         return { ...history, total: [point("2026-12-01", 3000), live(2700)], totalChange: { change: -300, percent: -10 } };
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -300,7 +333,6 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range=")) throw new Error("History unavailable");
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -330,7 +362,6 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range="))
         return { ...history, total: [point("2026-12-01", 3000), point("2026-12-04", 3300)], totalChange: { change: 300, percent: 10 } };
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -346,7 +377,6 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return new Promise((resolve) => (loadValues = resolve));
       if (path.startsWith("/api/portfolios/valuations?range=")) return history;
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     const historyReads = () => vi.mocked(apiGet).mock.calls.filter(([path]) => String(path).startsWith("/api/portfolios/valuations?range=")).length;
@@ -389,7 +419,6 @@ describe("AccountsList", () => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
       if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, total: [...backfilled, live(3960)] };
-      if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
       return [];
     });
     renderList();
@@ -481,6 +510,8 @@ describe("AccountsList", () => {
     it("keeps an Edit panel open, saying it saved, when its new Account Type moves the row to another group", async () => {
       vi.mocked(apiPatch).mockImplementation(async (_path, body) => {
         portfolios = portfolios.map((p) => ((p as { id: number }).id === 1 ? { ...(p as object), ...(body as object) } : p));
+        // The server groups it under Retirement now, after the IRAs.
+        values = snapshot((values as { portfolios: Value[] }).portfolios, { taxable: [], retirement: [2, 3, 1], other: [4] });
         return portfolios[0];
       });
       renderList();
@@ -496,7 +527,7 @@ describe("AccountsList", () => {
 
     it("with no Portfolios, explains them in one line, with New Portfolio's panel open and no chart or tiles", async () => {
       portfolios = [];
-      values = [];
+      values = snapshot([], { taxable: [], retirement: [], other: [] });
       renderList();
       expect((await screen.findByTestId("accounts-empty")).textContent).toMatch(/^A Portfolio holds/);
       const panel = screen.getByTestId("new-portfolio");
@@ -541,7 +572,6 @@ describe("AccountsList", () => {
         if (path === "/api/portfolios/values") return values;
         if (path === "/api/brokers") return [];
         if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, marks: [{ portfolioId: 3, date: "2026-12-02", label: "My Roth added" }] };
-        if (path.startsWith("/api/portfolios/holdings")) return holdingsFor(path);
         return [];
       });
       renderList();

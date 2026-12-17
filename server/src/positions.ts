@@ -8,7 +8,7 @@
 //   ledger of imported fills is history, not what it holds.
 //
 // Reading never calls a Broker. A caller that wants a Linked Portfolio current first awaits
-// syncFromBroker, then reads; one that doesn't (Holdings, a Positions Import, anything inside a
+// syncFromBroker, then reads; one that doesn't (a Positions Import, anything inside a
 // database transaction) just reads, and gets the last sync. That is the one way the sync is chosen.
 //
 // Every Position is answered, a closed one (quantity 0) included for its realized P&L, as the

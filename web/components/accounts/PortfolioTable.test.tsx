@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { apiGet, apiPatch, apiPost } from "../../lib/api";
-import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
+import { tableGroups, type AccountsBalance, type PortfolioValue } from "../../lib/accountBalances";
 import type { Portfolio } from "../../lib/linkedPortfolio";
 import type { ChartSelection, ValuationHistory } from "../../lib/valuationHistory";
 import { usePanelSwitch } from "./panelSwitch";
@@ -50,6 +50,26 @@ function Table(props: Omit<Parameters<typeof PortfolioTable>[0], "panels">) {
 
 let portfolios: Portfolio[];
 let values: PortfolioValue[] | null;
+
+/**
+ * The table's groups from `vs` as the server's balance gives them (#112): Main under Taxable, the
+ * IRA then the Roth under Retirement, Kids under Other, each group's total its Portfolios' values;
+ * before the values come (null), every Portfolio under no group.
+ */
+function groupsOf(vs: PortfolioValue[] | null) {
+  if (vs === null) return tableGroups(portfolios, undefined);
+  const none = { total: 0, rows: [] };
+  const listed = (ids: number[]) => ids.filter((id) => portfolios.some((p) => p.id === id));
+  const totalOf = (ids: number[]) => vs.filter((v) => ids.includes(v.id)).reduce((sum, v) => sum + v.value, 0);
+  const group = (id: string, label: string, ids: number[]) => ({ id, label, total: totalOf(listed(ids)), portfolioIds: listed(ids), holdings: none });
+  const balance: AccountsBalance = {
+    total: totalOf(vs.map((v) => v.id)),
+    holdings: none,
+    groups: [group("taxable", "Taxable", [1]), group("retirement", "Retirement", [2, 3]), group("other", "Other", [4])],
+    portfolios: vs,
+  };
+  return tableGroups(portfolios, balance);
+}
 let pendingActions: Record<number, unknown[]>;
 let history: ValuationHistory;
 
@@ -61,12 +81,11 @@ function renderTable({
   onRebuilt = vi.fn(),
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { groups } = accountBalances(portfolios, values ?? []);
+  const groups = groupsOf(values);
   const table = (s: ChartSelection) => (
     <QueryClientProvider client={client}>
       <Table
         groups={groups}
-        valuesLoaded={values !== null}
         valuesFailed={valuesFailed}
         brokers={[{ id: "paper-broker", name: "Paper broker", enabled: true }]}
         history={history}
@@ -166,7 +185,9 @@ describe("PortfolioTable", () => {
       renderTable();
       expect(cell("Main", "account-value")).toBe("—");
       expect(cell("Main", "account-cash")).toBe("—");
-      expect(screen.getAllByTestId("account-group-head")[0].textContent).toBe("Taxable—");
+      // The groups are the server's: until they come, the Portfolios are listed under no heading.
+      expect(screen.queryAllByTestId("account-group-head")).toEqual([]);
+      expect(screen.getAllByTestId("account-row")).toHaveLength(4);
     });
 
     it("says what a Linked Portfolio is linked to, and how old each Portfolio's cash is", () => {
@@ -190,8 +211,7 @@ describe("PortfolioTable", () => {
       const table = (vs: PortfolioValue[] | null) => (
         <QueryClientProvider client={client}>
           <Table
-            groups={accountBalances(portfolios, vs ?? []).groups}
-            valuesLoaded={vs !== null}
+            groups={groupsOf(vs)}
             valuesFailed={false}
             brokers={[]}
             history={history}

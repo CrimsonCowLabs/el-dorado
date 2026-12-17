@@ -2,7 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.js";
-import { accountTypeGroupOf, accountTypeSchema, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../accountTypes.js";
+import { accountTypeSchema, DEFAULT_ACCOUNT_TYPE, type AccountType } from "../accountTypes.js";
 import { txSchema } from "../schemas/transaction.js";
 import { creditSpreadRequestSchema, validateCreditSpreadLegs } from "../schemas/creditSpread.js";
 import { getOptionChain } from "./market.js";
@@ -10,9 +10,7 @@ import { evaluateCreditSpreadPosition } from "../creditSpreadManagement.js";
 import { parseNumericQueryParam } from "../queryParsing.js";
 import { brokerRegistry } from "../plugins/brokers.js";
 import { cashBalanceSchema, LINKED_PORTFOLIO_CASH, setCashBalance } from "../cashBalance.js";
-import { portfolioValue } from "../portfolioValues.js";
-import { pricedPortfolios } from "../livePortfolioValues.js";
-import { holdings } from "../holdings.js";
+import { accountsBalance } from "../accountsBalance.js";
 import { currentUser } from "../auth.js";
 import { onlyOwnPortfolio, PORTFOLIO_USER_SQL, usersPortfolios } from "../portfolioOwnership.js";
 // What a Portfolio holds: its Positions, cash and whether it is Linked (#108).
@@ -76,31 +74,14 @@ portfolioRouter.get("/", (req, res) => {
 });
 
 /**
- * GET /values (ADR-0019, #55): each of the User's Portfolios' value, oldest first: its Positions' market value
- * plus its cash (see portfolioValues.ts), with when its cash was last set or synced. Linked
- * Portfolios are synced from their Brokers first, and keep their last sync when one can't be
- * reached. The Accounts page totals these into the balance and its Account Type groups.
+ * GET /values (ADR-0019, #55, #104, #112): the Accounts page's balance, one priced snapshot of the
+ * User's Portfolios (see accountsBalance.ts): the balance and each Account Type group's total with
+ * its Portfolios and its Holdings, and each Portfolio's value, oldest first: its Positions' market
+ * value plus its cash (see portfolioValues.ts), with when its cash was last set or synced. Linked
+ * Portfolios are synced from their Brokers first, and keep their last sync when one can't be reached.
  */
 portfolioRouter.get("/values", async (req, res) => {
-  const { portfolios, prices } = await pricedPortfolios(usersPortfolios(currentUser(req).id));
-  res.json(portfolios.map((p) => portfolioValue(p, prices)));
-});
-
-/**
- * GET /holdings[?group=taxable|retirement|other] (#104): the Accounts page's Holdings, every
- * Position across the User's Portfolios, or only those of one Account Type group's, a stock or
- * fund held in several merged into one row, with one cash row (see holdings.ts). Priced as
- * GET /values is, so the rows total what that group's tile shows. A Linked Portfolio is read at
- * its last sync, not synced again: the page asks for its values alongside, which syncs it, and
- * two syncs a minute would double the Broker calls and race each other. 400 for a group that
- * isn't one.
- */
-portfolioRouter.get("/holdings", async (req, res) => {
-  const group = z.enum(["taxable", "retirement", "other"]).optional().safeParse(req.query.group);
-  if (!group.success) return res.status(400).json({ error: "group must be taxable, retirement or other" });
-  const shown = usersPortfolios(currentUser(req).id).filter((p) => group.data === undefined || accountTypeGroupOf(p.accountType) === group.data);
-  const { portfolios, prices } = await pricedPortfolios(shown, { sync: false });
-  res.json(holdings(portfolios, prices));
+  res.json(await accountsBalance(usersPortfolios(currentUser(req).id)));
 });
 
 /**
