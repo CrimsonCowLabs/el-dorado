@@ -89,3 +89,24 @@ describe("ValuationChart's flip (#100)", () => {
     expect(flips("valuation-chart-readout")).toBe(false);
   });
 });
+
+// #103: the day a Portfolio's first Positions Import landed is marked, since the series jumps there.
+describe("ValuationChart's marks (#103)", () => {
+  it("labels a marked day inside the range, and not one outside it", () => {
+    prefersReducedMotion(true);
+    render(
+      <ValuationChart
+        label="Balance"
+        points={balance}
+        range="1Y"
+        onRange={() => {}}
+        loading={false}
+        marks={[
+          { portfolioId: 7, date: "2026-12-03", label: "Fidelity Rollover IRA added" },
+          { portfolioId: 8, date: "2026-11-02", label: "Old added" },
+        ]}
+      />
+    );
+    expect(screen.getAllByTestId("valuation-chart-mark").map((m) => m.textContent)).toEqual(["Fidelity Rollover IRA added"]);
+  });
+});

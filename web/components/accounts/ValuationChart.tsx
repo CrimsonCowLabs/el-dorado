@@ -5,10 +5,12 @@ import { money } from "../../lib/accountBalances";
 import FlapText from "../auth/FlapText";
 import {
   chartGeometry,
+  chartMarks,
   describeChange,
   nearestPoint,
   rangeChange,
   VALUATION_RANGES,
+  type ChartMark,
   type HistoryPoint,
   type ValuationRange,
 } from "../../lib/valuationHistory";
@@ -43,7 +45,9 @@ function useFlipTurn(cue: string | null): number {
  * range by sign and arrow in off-white (never green or red), and its low and high. The range
  * buttons are steel-bordered, the chosen one marked. The line is amber; missing days are drawn
  * straight across, and backfilled stretches dashed, since they are approximate (#57), and say so
- * in the readout and under the chart. Hovering reads out the nearest day.
+ * in the readout and under the chart. Hovering reads out the nearest day. A marked day (the day a
+ * Portfolio's first Positions Import landed, #103, where its series starts with no history before
+ * it) gets a dashed steel rule and its label, such as "Fidelity Rollover IRA added".
  *
  * The signature move (#100): when what it charts or its range changes, its label and readout flip
  * character by character on FlapText's plain flip, in their own face and case; with reduced motion
@@ -55,9 +59,12 @@ export function ValuationChart({
   range,
   onRange,
   loading,
+  marks = [],
 }: {
   label: string;
   points: readonly HistoryPoint[];
+  /** Days to mark on the chart, each with its label. */
+  marks?: readonly ChartMark[];
   range: ValuationRange;
   onRange: (range: ValuationRange) => void;
   loading: boolean;
@@ -69,6 +76,7 @@ export function ValuationChart({
   const shown = hovered ?? geometry.points[geometry.points.length - 1] ?? null;
   const marker = hovered ?? (geometry.points.length === 1 ? geometry.points[0] : null);
   const turn = useFlipTurn(loading ? null : `${label}\n${range}`);
+  const placed = chartMarks(points, marks, WIDTH, PAD);
 
   return (
     <section className="accounts-chart" aria-label={`${label} chart`} data-testid="valuation-chart">
@@ -124,6 +132,19 @@ export function ValuationChart({
               }}
               onMouseLeave={() => setHoverX(null)}
             >
+              {placed.map((m) => (
+                <line
+                  key={`mark-${m.portfolioId}`}
+                  x1={m.x}
+                  x2={m.x}
+                  y1={0}
+                  y2={HEIGHT}
+                  stroke="var(--so-steel-lo)"
+                  strokeWidth={1}
+                  strokeDasharray="2 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
               {geometry.runs.map((run, i) => (
                 <path
                   key={i}
@@ -140,6 +161,11 @@ export function ValuationChart({
                 <line x1={hovered.x} x2={hovered.x} y1={0} y2={HEIGHT} stroke="var(--so-steel-lo)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
               )}
             </svg>
+            {placed.map((m) => (
+              <span key={m.portfolioId} className="accounts-chart-mark" style={{ left: `${(m.x / WIDTH) * 100}%` }} data-testid="valuation-chart-mark">
+                {m.label}
+              </span>
+            ))}
             {/* Drawn over the stretched SVG so it stays round */}
             {marker && <span className="accounts-chart-dot" style={at(marker)} aria-hidden="true" />}
           </div>

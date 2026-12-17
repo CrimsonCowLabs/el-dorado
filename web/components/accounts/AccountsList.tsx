@@ -5,11 +5,12 @@ import { useCallback, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
-import { selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import { selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import BoardError from "./BoardError";
 import NewPortfolioPanel from "./NewPortfolioPanel";
 import { usePanelSwitch } from "./panelSwitch";
 import PortfolioTable from "./PortfolioTable";
+import PositionsImportPanel from "./PositionsImportPanel";
 import SelectorTiles, { type SelectorTile } from "./SelectorTiles";
 import { ValuationChart } from "./ValuationChart";
 
@@ -32,6 +33,10 @@ const VALUES_REFRESH_MS = 60_000;
  * under its row, and New Portfolio's under the table, opened by its button. With no Portfolios,
  * there is no chart, tiles or table: one line explains Portfolios, and New Portfolio's panel is
  * open.
+ *
+ * Beside New Portfolio, Import positions CSV (#103) opens its panel under the table: a broker's
+ * positions file makes each of its accounts' manual Portfolios match it (ADR-0024). The chart marks
+ * the day a Portfolio's first import landed, where its series starts.
  */
 export default function AccountsList() {
   const qc = useQueryClient();
@@ -40,6 +45,7 @@ export default function AccountsList() {
   const [selection, setSelection] = useState<ChartSelection>({ kind: "total" });
   const panels = usePanelSwitch();
   const newButtonRef = useRef<HTMLButtonElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
   const { report } = panels;
   const reportNew = useCallback((edits: boolean) => report("new", edits), [report]);
   const valuationHistoryQuery = useQuery({
@@ -99,6 +105,7 @@ export default function AccountsList() {
             range={range}
             onRange={setRange}
             loading={portfoliosQuery.isLoading || valuationHistoryQuery.isLoading}
+            marks={selectedMarks(valuationHistory, selection, (id) => groups.find((g) => g.portfolios.some((p) => p.id === id))?.id)}
           />
         </div>
       )}
@@ -126,20 +133,39 @@ export default function AccountsList() {
           A Portfolio holds an account&apos;s Positions, Transactions and cash. Make your first one below.
         </p>
       )}
-      {!portfoliosQuery.isLoading && !empty && (
+      {!portfoliosQuery.isLoading && (
         <div className="accounts-new">
+          {!empty && (
+            <button
+              ref={newButtonRef}
+              type="button"
+              className="so-btn accounts-new-btn"
+              aria-expanded={panels.open === "new"}
+              onClick={() => panels.go(panels.open === "new" ? null : "new")}
+            >
+              New Portfolio
+            </button>
+          )}
           <button
-            ref={newButtonRef}
+            ref={importButtonRef}
             type="button"
             className="so-btn accounts-new-btn"
-            aria-expanded={panels.open === "new"}
-            onClick={() => panels.go(panels.open === "new" ? null : "new")}
+            aria-expanded={panels.open === "import"}
+            onClick={() => panels.go(panels.open === "import" ? null : "import")}
           >
-            New Portfolio
+            Import positions CSV
           </button>
         </div>
       )}
-      {(empty || panels.open === "new") && (
+      {panels.open === "import" && (
+        <PositionsImportPanel
+          onClose={() => {
+            if (panels.go(null)) importButtonRef.current?.focus();
+          }}
+          onChanged={refresh}
+        />
+      )}
+      {((empty && panels.open !== "import") || panels.open === "new") && (
         <NewPortfolioPanel
           autoFocus={!empty}
           onClose={

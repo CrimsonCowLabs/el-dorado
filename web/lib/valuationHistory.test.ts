@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeParts, chartGeometry, describeChange, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
+import { changeParts, chartGeometry, chartMarks, selectedMarks, describeChange, describeRebuild, nearestPoint, rangeChange, sameSelection, selectedSeries, type HistoryPoint, type ValuationHistory } from "./valuationHistory";
 
 const p = (date: string, value: number, backfilled = false): HistoryPoint => ({ date, value, backfilled });
 
@@ -95,5 +95,46 @@ describe("describeRebuild", () => {
       "Rebuilt 2 trading days. 1 trading day left out (no close for MSFT)."
     );
     expect(describeRebuild({ stored: [], skipped: [] })).toMatch(/^Nothing to rebuild/);
+  });
+});
+
+// The day a Portfolio's first Positions Import landed (ADR-0024, #103): its series starts there.
+describe("selectedMarks", () => {
+  const history = {
+    range: "1Y",
+    from: null,
+    total: [],
+    groups: [],
+    portfolios: [],
+    marks: [
+      { portfolioId: 7, date: "2026-12-15", label: "Fidelity Rollover IRA added" },
+      { portfolioId: 8, date: "2026-12-16", label: "Fidelity Individual added" },
+    ],
+  } as ValuationHistory;
+  const groupOf = (id: number) => (id === 7 ? "retirement" : "taxable");
+
+  it("marks every Portfolio's on the balance, a group's own on its group, and a Portfolio's own on it", () => {
+    expect(selectedMarks(history, { kind: "total" }, groupOf).map((m) => m.portfolioId)).toEqual([7, 8]);
+    expect(selectedMarks(history, { kind: "group", id: "retirement" }, groupOf).map((m) => m.portfolioId)).toEqual([7]);
+    expect(selectedMarks(history, { kind: "portfolio", id: 8 }, groupOf).map((m) => m.portfolioId)).toEqual([8]);
+  });
+
+  it("has none from a server without marks", () => {
+    expect(selectedMarks({ ...history, marks: undefined }, { kind: "total" }, groupOf)).toEqual([]);
+    expect(selectedMarks(undefined, { kind: "total" }, groupOf)).toEqual([]);
+  });
+});
+
+describe("chartMarks", () => {
+  const points: HistoryPoint[] = [
+    { date: "2026-12-01", value: 1, backfilled: false },
+    { date: "2026-12-11", value: 2, backfilled: false },
+  ];
+  it("places a mark on the date axis, and leaves out one outside the series' days", () => {
+    const marks = [
+      { portfolioId: 1, date: "2026-12-06", label: "A added" },
+      { portfolioId: 2, date: "2026-11-30", label: "B added" },
+    ];
+    expect(chartMarks(points, marks, 100, 0)).toEqual([{ portfolioId: 1, date: "2026-12-06", label: "A added", x: 50 }]);
   });
 });

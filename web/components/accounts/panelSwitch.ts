@@ -4,8 +4,8 @@ import { useCallback, useState } from "react";
 import { confirmLeaving } from "../../lib/pluginsPage";
 import { useUnsavedEdits } from "../settings/unsavedEdits";
 
-/** An Accounts page panel (#98): a Portfolio's Edit panel by its id, or New Portfolio's. */
-export type PanelId = number | "new";
+/** An Accounts page panel (#98): a Portfolio's Edit panel by its id, New Portfolio's, or Import positions CSV's (#103). */
+export type PanelId = number | "new" | "import";
 
 export type PanelSwitch = {
   /** The panel open, if any: one at a time. */

@@ -17,7 +17,35 @@ export type ValuationHistory = {
   total: HistoryPoint[];
   groups: Array<{ id: string; points: HistoryPoint[] }>;
   portfolios: Array<{ id: number; points: HistoryPoint[] }>;
+  /** Days the chart marks: a Portfolio's first Positions Import (ADR-0024, #103). Absent from an older server. */
+  marks?: ChartMark[];
 };
+
+/** A day the chart marks, such as the day a Portfolio's first Positions Import landed ("Fidelity Rollover IRA added"). */
+export type ChartMark = { portfolioId: number; date: string; label: string };
+
+/**
+ * The marks the selected series shows: every Portfolio's on the balance, those of a group's
+ * Portfolios on the group (`groupOf` says a Portfolio's group), and a Portfolio's own on it.
+ */
+export function selectedMarks(history: ValuationHistory | undefined, selection: ChartSelection, groupOf: (portfolioId: number) => string | undefined): ChartMark[] {
+  const marks = history?.marks ?? [];
+  if (selection.kind === "total") return marks;
+  if (selection.kind === "group") return marks.filter((m) => groupOf(m.portfolioId) === selection.id);
+  return marks.filter((m) => m.portfolioId === selection.id);
+}
+
+/** Where each mark falls across a chart of `points` laid out as chartGeometry lays them; a mark outside their days is left out. */
+export function chartMarks(points: readonly HistoryPoint[], marks: readonly ChartMark[], width: number, pad = 0): Array<ChartMark & { x: number }> {
+  if (points.length === 0) return [];
+  const first = points[0].date;
+  const last = points[points.length - 1].date;
+  const t0 = dayMs(first);
+  const span = dayMs(last) - t0;
+  return marks
+    .filter((m) => m.date >= first && m.date <= last)
+    .map((m) => ({ ...m, x: pad + (span === 0 ? (width - 2 * pad) / 2 : ((dayMs(m.date) - t0) / span) * (width - 2 * pad)) }));
+}
 
 /** What the chart shows: the balance, one Account Type group, or one Portfolio. */
 export type ChartSelection = { kind: "total" } | { kind: "group"; id: string } | { kind: "portfolio"; id: number };

@@ -439,6 +439,19 @@ describe("PortfolioTable", () => {
       expect(onRebuilt).toHaveBeenCalled();
     });
 
+    it("undoes a manual Portfolio's latest positions import at once, and has none to undo without one (#103)", async () => {
+      portfolios = portfolios.map((p) => (p.name === "Main" ? { ...p, positionsImport: { account: "…0017", latest: { id: 41, fileDate: "2026-12-15" } } } : p));
+      vi.mocked(apiPost).mockImplementation(async () => ({ portfolioId: 1, removed: 3 }));
+      const { onChanged } = renderTable();
+      openEdit("Main");
+      fireEvent.click(screen.getByRole("button", { name: "Undo Main's latest positions import" }));
+      await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/api/portfolios/positions-import/41/undo", {}));
+      expect((await within(panel()).findByRole("status")).textContent).toMatch(/^✓ Undid the positions import of /);
+      expect(onChanged).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Edit My Roth" }));
+      expect(screen.queryByRole("button", { name: /latest positions import/ })).toBeNull();
+    });
+
     describe("unsaved edits", () => {
       let confirm: ReturnType<typeof vi.fn>;
       beforeEach(() => {

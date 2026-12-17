@@ -417,4 +417,33 @@ describe("AccountsList", () => {
       expect(within(screen.getByTestId("new-portfolio")).getByRole("status").textContent).toBe("✓ Added Main.");
     });
   });
+
+  describe("Import positions CSV (#103)", () => {
+    it("opens its panel beside New Portfolio's button, one panel at a time", async () => {
+      renderList();
+      const open = await screen.findByRole("button", { name: "Import positions CSV" });
+      fireEvent.click(open);
+      const panel = await screen.findByTestId("positions-import");
+      expect(within(panel).getByRole("heading", { name: "Import positions CSV" })).toBeTruthy();
+      expect(open.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "New Portfolio" }));
+      await waitFor(() => expect(screen.queryByTestId("positions-import")).toBeNull());
+    });
+
+    it("marks the day a Portfolio's first import landed on the balance and its group, not on another group", async () => {
+      vi.mocked(apiGet).mockImplementation(async (path: string) => {
+        if (path === "/api/portfolios") return portfolios;
+        if (path === "/api/portfolios/values") return values;
+        if (path === "/api/brokers") return [];
+        if (path.startsWith("/api/portfolios/valuations?range=")) return { ...history, marks: [{ portfolioId: 3, date: "2026-12-02", label: "My Roth added" }] };
+        return [];
+      });
+      renderList();
+      expect((await screen.findByTestId("valuation-chart-mark")).textContent).toBe("My Roth added");
+      fireEvent.click(tile("Taxable"));
+      await waitFor(() => expect(screen.queryByTestId("valuation-chart-mark")).toBeNull());
+      fireEvent.click(tile("Retirement"));
+      expect((await screen.findByTestId("valuation-chart-mark")).textContent).toBe("My Roth added");
+    });
+  });
 });

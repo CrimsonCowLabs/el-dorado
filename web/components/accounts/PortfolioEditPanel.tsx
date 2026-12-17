@@ -31,7 +31,7 @@ export const usePendingActions = (portfolio: Portfolio) =>
  * when it was synced. It reports its unsaved edits (`onUnsaved`), so leaving it asks first.
  *
  * Under them, what acts at once, each on a steel button saying what it did: Rebuild history
- * (manual only), and the Portfolio's waiting AI proposals, cash and Transaction ones, each
+ * (manual only), Undo its latest Positions Import (#103), and the Portfolio's waiting AI proposals, cash and Transaction ones, each
  * confirmed (perhaps changed) or rejected as before (ADR-0002).
  */
 export default function PortfolioEditPanel({
@@ -157,7 +157,7 @@ export default function PortfolioEditPanel({
           onDiscard={discard}
         />
       </form>
-      <ActsAtOnce portfolio={p} onDone={setDone} onCashConfirmed={cashConfirmed} onRebuilt={onRebuilt} />
+      <ActsAtOnce portfolio={p} onDone={setDone} onCashConfirmed={cashConfirmed} onRebuilt={onRebuilt} onChanged={onChanged} />
       <div className="accounts-panel-done">
         <ResultLine result={done} />
       </div>
@@ -165,17 +165,19 @@ export default function PortfolioEditPanel({
   );
 }
 
-/** What acts at once in a Portfolio's Edit panel: Rebuild history, and the AI's proposals. */
+/** What acts at once in a Portfolio's Edit panel: Rebuild history, undoing its latest Positions Import, and the AI's proposals. */
 function ActsAtOnce({
   portfolio: p,
   onDone,
   onCashConfirmed,
   onRebuilt,
+  onChanged,
 }: {
   portfolio: PortfolioRow;
   onDone: (result: ActionResult) => void;
   onCashConfirmed: () => void;
   onRebuilt: () => void;
+  onChanged: () => void;
 }) {
   const proposals = usePendingActions(p);
   const cash = proposals.filter((pa) => pa.operation === "SET_CASH");
@@ -185,6 +187,9 @@ function ActsAtOnce({
   return (
     <div className="so-panel-body accounts-panel-now">
       {!p.link && <RebuildHistory portfolio={p} onDone={onDone} onRebuilt={onRebuilt} />}
+      {!p.link && p.positionsImport?.latest && (
+        <UndoImport portfolio={p} account={p.positionsImport.account} latest={p.positionsImport.latest} onDone={onDone} onChanged={onChanged} />
+      )}
       {/* A Linked Portfolio's are listed too: one proposed before it was linked can still be rejected. */}
       {proposals.length > 0 && (
         <div className="accounts-proposals" data-testid="proposals">
@@ -227,6 +232,44 @@ function RebuildHistory({ portfolio, onDone, onRebuilt }: { portfolio: Portfolio
       </button>
       <span className="accounts-panel-hint">
         Recomputes its value on every trading day since its first Transaction. Rebuilt days are approximate and never replace one taken at the close.
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Undo latest import (ADR-0024, #103): removes every Transaction the Portfolio's latest Positions
+ * Import wrote and puts back the Cash Balance it replaced. Only the latest can be undone.
+ */
+function UndoImport({
+  portfolio,
+  account,
+  latest,
+  onDone,
+  onChanged,
+}: {
+  portfolio: Portfolio;
+  account: string;
+  latest: { id: number; fileDate: string };
+  onDone: (result: ActionResult) => void;
+  onChanged: () => void;
+}) {
+  const on = new Date(`${latest.fileDate}T12:00:00Z`).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+  const undo = useMutation({
+    mutationFn: () => apiPost(`/api/portfolios/positions-import/${latest.id}/undo`, {}),
+    onSuccess: () => {
+      onDone({ ok: true, message: `Undid the positions import of ${on}.` });
+      onChanged();
+    },
+    onError: (error) => onDone({ ok: false, message: error.message }),
+  });
+  return (
+    <div className="accounts-panel-line">
+      <button type="button" className="so-btn" disabled={undo.isPending} aria-label={`Undo ${portfolio.name}'s latest positions import`} onClick={() => undo.mutate()}>
+        {undo.isPending ? "Undoing…" : "Undo latest import"}
+      </button>
+      <span className="accounts-panel-hint">
+        Removes the Transactions and Cash Balance that account {account}&apos;s positions file of {on} wrote.
       </span>
     </div>
   );

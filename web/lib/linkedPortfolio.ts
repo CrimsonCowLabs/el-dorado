@@ -36,6 +36,8 @@ export type Portfolio = {
   link: PortfolioLink | null;
   cashBalance: number | null;
   cashUpdatedAt: string | null;
+  /** The broker account a Positions Import matches it by, masked, and its latest import, which can be undone (#103); null or absent until one is. */
+  positionsImport?: { account: string; latest: { id: number; fileDate: string } | null } | null;
 };
 
 /** A Broker a Plugin registered. */
