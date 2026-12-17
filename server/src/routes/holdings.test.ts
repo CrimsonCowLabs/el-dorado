@@ -147,6 +147,15 @@ describe("GET /holdings", () => {
     expect(holdings.total).toBe(await tileValue([res.body.id]));
   });
 
+  it("reads a Linked Portfolio at its last sync, leaving syncing to GET /values", async () => {
+    balances = { cash: 100 };
+    expect((await call("POST", "/api/portfolios/linked", { brokerId: "fake", accountId: "M-1", name: "Broker" })).status).toBe(201);
+    balances = { cash: 900 };
+    expect((await call("GET", "/api/portfolios/holdings")).body.total).toBe(100);
+    await call("GET", "/api/portfolios/values");
+    expect((await call("GET", "/api/portfolios/holdings")).body.total).toBe(900);
+  });
+
   it("refuses a group that isn't one", async () => {
     await manual("Mine", "taxable", 100);
     expect((await call("GET", "/api/portfolios/holdings?group=crypto")).status).toBe(400);

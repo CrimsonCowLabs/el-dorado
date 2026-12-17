@@ -68,8 +68,8 @@ describe("holdings", () => {
       priced: "live",
     });
     expect(rows[0].kind === "stock" && rows[0].lines).toEqual([
-      { portfolioId: 2, portfolioName: "Rollover IRA", quantity: 30, value: 9000, cost: 7200, priced: "live" },
-      { portfolioId: 1, portfolioName: "Brokerage", quantity: 10, value: 3000, cost: 2000, priced: "live" },
+      { portfolioId: 2, portfolioName: "Rollover IRA", quantity: 30, value: 9000, cost: 7200, gain: 1800, gainPct: 0.25, priced: "live" },
+      { portfolioId: 1, portfolioName: "Brokerage", quantity: 10, value: 3000, cost: 2000, gain: 1000, gainPct: 0.5, priced: "live" },
     ]);
     expect(rows[0].kind === "stock" && rows[0].gainPct).toBeCloseTo(2800 / 9200);
   });

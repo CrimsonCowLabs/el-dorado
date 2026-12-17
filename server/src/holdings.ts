@@ -43,6 +43,10 @@ export interface HoldingLine {
   quantity: number;
   value: number;
   cost: number;
+  /** value − cost. */
+  gain: number;
+  /** gain over the size of cost, or null when it cost nothing. */
+  gainPct: number | null;
   priced: PriceSource;
 }
 
@@ -105,6 +109,7 @@ export interface CashHolding {
   lines: CashLine[];
 }
 
+/** One row of Holdings: a merged stock or fund, an option, a Credit Spread, or the cash. */
 export type Holding = StockHolding | OptionHolding | CreditSpreadHolding | CashHolding;
 
 /** The Holdings of some Portfolios: their rows, largest value first, and their total value. */
@@ -113,10 +118,13 @@ export interface Holdings {
   rows: Holding[];
 }
 
+/** How far each price source is from a live price, so a merged row can take its least sure line's. */
 const SURENESS: Record<PriceSource, number> = { live: 0, mark: 1, cost: 2 };
+/** The least sure of `sources`: cost before a Broker mark before live. */
 const leastSure = (sources: readonly PriceSource[]): PriceSource =>
   sources.reduce<PriceSource>((worst, s) => (SURENESS[s] > SURENESS[worst] ? s : worst), "live");
 
+/** A gain or loss in dollars and as a fraction of the size of what it cost (null when it cost nothing). */
 const gainOf = (value: number, cost: number) => ({ gain: value - cost, gainPct: cost === 0 ? null : (value - cost) / Math.abs(cost) });
 
 /** Larger value first; ties by kind (stocks, options, spreads, cash), then key, so the order is fixed. */
@@ -154,7 +162,8 @@ export function holdings(portfolios: readonly HoldingsPortfolio[], prices: Price
         });
       } else if (p.instrumentType !== "OPTION") {
         const s = p as SingleLegPosition;
-        const line: HoldingLine = { ...of, quantity: s.quantity, value, cost: s.avgCost * s.quantity * s.multiplier, priced };
+        const cost = s.avgCost * s.quantity * s.multiplier;
+        const line: HoldingLine = { ...of, quantity: s.quantity, value, cost, ...gainOf(value, cost), priced };
         stocks.set(s.symbol, [...(stocks.get(s.symbol) ?? []), line]);
       } else {
         const o = p as SingleLegPosition;

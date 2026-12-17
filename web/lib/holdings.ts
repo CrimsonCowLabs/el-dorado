@@ -23,11 +23,21 @@ type Figures = {
 };
 
 /** One Portfolio's part of a merged stock or fund. */
-export type HoldingLine = { portfolioId: number; portfolioName: string; quantity: number; value: number; cost: number; priced: PriceSource };
+export type HoldingLine = {
+  portfolioId: number;
+  portfolioName: string;
+  quantity: number;
+  value: number;
+  cost: number;
+  gain: number;
+  gainPct: number | null;
+  priced: PriceSource;
+};
 
 /** One Portfolio's cash: a manual one's Cash Balance, a Linked one's Broker cash. */
 export type CashLine = { portfolioId: number; portfolioName: string; linked: boolean; cash: number; asOf: string | null };
 
+/** One row of Holdings: a merged stock or fund, an option, a Credit Spread, or the cash. */
 export type Holding =
   | (Figures & { kind: "stock"; key: string; symbol: string; quantity: number; avgCost: number | null; lines: HoldingLine[] })
   | (Figures & {

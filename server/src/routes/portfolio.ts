@@ -87,25 +87,28 @@ portfolioRouter.get("/values", async (req, res) => {
 /**
  * GET /holdings[?group=taxable|retirement|other] (#104): the Accounts page's Holdings, every
  * Position across the User's Portfolios, or only those of one Account Type group's, a stock or
- * fund held in several merged into one row, with one cash row (see holdings.ts). Priced and
- * synced as GET /values is, so the rows total what that group's tile shows. 400 for a group
- * that isn't one.
+ * fund held in several merged into one row, with one cash row (see holdings.ts). Priced as
+ * GET /values is, so the rows total what that group's tile shows. A Linked Portfolio is read at
+ * its last sync, not synced again: the page asks for its values alongside, which syncs it, and
+ * two syncs a minute would double the Broker calls and race each other. 400 for a group that
+ * isn't one.
  */
 portfolioRouter.get("/holdings", async (req, res) => {
   const group = z.enum(["taxable", "retirement", "other"]).optional().safeParse(req.query.group);
   if (!group.success) return res.status(400).json({ error: "group must be taxable, retirement or other" });
   const shown = usersPortfolios(currentUser(req).id).filter((p) => group.data === undefined || accountTypeGroupOf(p.accountType) === group.data);
   const links = allPortfolioLinks();
-  const { portfolios, prices } = await pricedPortfolios(shown);
+  const { portfolios, prices } = await pricedPortfolios(shown, { sync: false });
   res.json(holdings(portfolios.map((p) => ({ ...p, linked: links.has(p.id) })), prices));
 });
 
 /**
- * Portfolios with their Positions and cash, Linked ones synced from their Brokers first (keeping
- * their last sync when one can't be reached), and the live prices of all their Positions.
+ * Portfolios with their Positions and cash and the live prices of all their Positions (#55,
+ * shared with Holdings since #104). With `sync` (the default), Linked ones are synced from their
+ * Brokers first, keeping their last sync when one can't be reached; without, read at their last sync.
  */
-async function pricedPortfolios<P extends { id: number }>(list: readonly P[]) {
-  await Promise.all(list.map((p) => syncLinkedPortfolio(brokerRegistry, p.id)));
+async function pricedPortfolios<P extends { id: number }>(list: readonly P[], { sync = true } = {}) {
+  if (sync) await Promise.all(list.map((p) => syncLinkedPortfolio(brokerRegistry, p.id)));
   const portfolios = list.map((p) => {
     const { cash, asOf } = portfolioCash(p.id) ?? { cash: 0, asOf: null };
     return { ...p, positions: computePositions(p.id), cash, cashAsOf: asOf };

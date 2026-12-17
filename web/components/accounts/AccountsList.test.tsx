@@ -57,7 +57,7 @@ const value = (id: number, positionsValue: number, cash: number, cashAsOf: strin
 
 // Holdings (#104), as the server merges them: VTI in Main ($2,000) and the Linked IRA ($710), and
 // every shown Portfolio's cash, so each total is its tile's value.
-const vtiLine = (portfolioId: number, portfolioName: string, value: number) => ({ portfolioId, portfolioName, quantity: value / 10, value, cost: value, priced: "live" });
+const vtiLine = (portfolioId: number, portfolioName: string, value: number) => ({ portfolioId, portfolioName, quantity: value / 10, value, cost: value, gain: 0, gainPct: 0, priced: "live" });
 const cashLine = (portfolioId: number, portfolioName: string, cash: number, linked = false) => ({ portfolioId, portfolioName, linked, cash, asOf: null });
 const holdingsFor = (path: string) => {
   const retirement = path.endsWith("?group=retirement");

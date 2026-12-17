@@ -186,7 +186,7 @@ function HoldingRows({ row, open, onToggle, when }: { row: Holding; open: boolea
           <Value value={l.value} priced={l.priced} />
         </td>
         <td className="accounts-col-num accounts-col-change">
-          <Gain gain={l.value - l.cost} gainPct={l.cost === 0 ? null : (l.value - l.cost) / Math.abs(l.cost)} />
+          <Gain gain={l.gain} gainPct={l.gainPct} />
         </td>
         <td className="accounts-col-num accounts-col-share" />
       </Line>
