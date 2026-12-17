@@ -7,8 +7,11 @@ import { fmt } from "./api";
 export const VALUATION_RANGES = ["1M", "3M", "YTD", "1Y", "ALL"] as const;
 export type ValuationRange = (typeof VALUATION_RANGES)[number];
 
-/** One trading day of a series, and whether any Daily Valuation in it was backfilled. */
-export type HistoryPoint = { date: string; value: number; backfilled: boolean };
+/**
+ * One trading day of a series, and whether any Daily Valuation in it was backfilled. A `live`
+ * point is today's value as the selector tiles show it (withLiveToday), not a stored one.
+ */
+export type HistoryPoint = { date: string; value: number; backfilled: boolean; live?: boolean };
 
 /** What GET /api/portfolios/valuations?range= answers. */
 export type ValuationHistory = {
@@ -54,6 +57,47 @@ export type ChartSelection = { kind: "total" } | { kind: "group"; id: string } |
 export function sameSelection(a: ChartSelection, b: ChartSelection): boolean {
   if (a.kind === "total" || b.kind === "total") return a.kind === b.kind;
   return a.kind === b.kind && a.id === b.id;
+}
+
+/** Today's live values, as the selector tiles and Portfolio rows show them. */
+export type LiveValues = {
+  total: number;
+  /** Each Account Type group's subtotal; `valued` when one of its Portfolios has a value. */
+  groups: Array<{ id: string; value: number; valued: boolean }>;
+  /** Each Portfolio with a value. */
+  portfolios: Array<{ id: number; value: number }>;
+};
+
+/**
+ * `history` with each valued series ending at today's live value, so the chart's last point, its
+ * readout and the change over its range agree with the tiles above it: stored Daily Valuations
+ * are each trading day's close and can't say what the balance is now. The live point stands in
+ * for a Daily Valuation already stored `today` (ET), and starts a series with none. `history` as
+ * it is until the live values have loaded.
+ */
+export function withLiveToday(history: ValuationHistory | undefined, live: LiveValues | null, today: string): ValuationHistory | undefined {
+  if (!history || !live) return history;
+  const end = (points: HistoryPoint[], value: number): HistoryPoint[] => [
+    ...points.filter((p) => p.date < today),
+    { date: today, value, backfilled: false, live: true },
+  ];
+  const groups = new Map(live.groups.map((g) => [g.id, g]));
+  const portfolios = new Map(live.portfolios.map((p) => [p.id, p.value]));
+  return {
+    ...history,
+    total: live.portfolios.length > 0 ? end(history.total, live.total) : history.total,
+    groups: history.groups.map((g) => {
+      const value = groups.get(g.id);
+      return value?.valued ? { ...g, points: end(g.points, value.value) } : g;
+    }),
+    portfolios: [
+      ...history.portfolios.map((p) => {
+        const value = portfolios.get(p.id);
+        return value === undefined ? p : { ...p, points: end(p.points, value) };
+      }),
+      ...live.portfolios.filter((v) => !history.portfolios.some((p) => p.id === v.id)).map((v) => ({ id: v.id, points: end([], v.value) })),
+    ],
+  };
 }
 
 /** The selected series of `history`, empty when it has none. */

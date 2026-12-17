@@ -271,6 +271,8 @@ describe("AccountsList", () => {
   });
 
   it("says a loss by sign and down arrow, never by colour (#96)", async () => {
+    // Worth $2,700 now, down from $3,000 at the range's start.
+    values = [value(1, 2000, 500), value(2, 0, 200), value(3, 0, 0), value(4, 0, 0)];
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path === "/api/portfolios") return portfolios;
       if (path === "/api/portfolios/values") return values;
@@ -300,15 +302,18 @@ describe("AccountsList", () => {
     expect(error.closest(".so-error")?.getAttribute("role")).toBe("alert");
   });
 
-  it("charts the balance over time, with its change in dollars and percent (#56)", async () => {
+  it("charts the balance over time, ending at today's live balance, with its change in dollars and percent (#56)", async () => {
     renderList();
-    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$300.00 ▲ (+10.00%)"));
+    // From the $3,000 stored on Dec 1 to the $3,960 the Balance tile shows now.
+    await waitFor(() => expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$960.00 ▲ (+32.00%)"));
     expect(screen.getByTestId("valuation-chart-label").textContent).toBe("BALANCE");
-    expect(screen.getByTestId("valuation-chart-readout").textContent).toMatch(/^\$3,300\.00/);
-    // The gap on Dec 3 is drawn straight across: one unbroken line through the three days.
+    // The chart's readout is the tile's balance, read out as live, never the last stored close.
+    expect(tileValue("total")).toBe("$3,960.00");
+    expect(screen.getByTestId("valuation-chart-readout").textContent).toMatch(/^\$3,960\.00 .* · live$/);
+    // The gap on Dec 3 is drawn straight across: one unbroken line through the three stored days and today.
     const lines = screen.getByTestId("valuation-chart").querySelectorAll("path");
     expect(lines).toHaveLength(1);
-    expect(lines[0].getAttribute("d")?.match(/[ML]/g)).toEqual(["M", "L", "L"]);
+    expect(lines[0].getAttribute("d")?.match(/[ML]/g)).toEqual(["M", "L", "L", "L"]);
     expect(screen.getAllByTestId("account-sparkline")).toHaveLength(4);
   });
 
@@ -316,14 +321,23 @@ describe("AccountsList", () => {
     renderList();
     fireEvent.click(await screen.findByRole("radio", { name: /^Retirement/ }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("RETIREMENT"));
-    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("−$200.00 ▼ (−20.00%)");
+    // From $1,000 on Dec 1 to the $1,460 the IRA and the Roth are worth now.
+    expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$460.00 ▲ (+46.00%)");
 
     fireEvent.click(screen.getByRole("button", { name: "Main" }));
     await waitFor(() => expect(screen.getByTestId("valuation-chart-label").textContent).toBe("MAIN"));
     expect(screen.getByTestId("valuation-chart-change").textContent).toBe("+$500.00 ▲ (+25.00%)");
 
+    // No Daily Valuations yet: today's live value alone, with no change to tell.
     fireEvent.click(screen.getByRole("button", { name: "My Roth" }));
-    await waitFor(() => expect(screen.getByTestId("valuation-chart-empty")).toBeTruthy());
+    // The readout flips in: what its value reads is its screen reader copy while it flips, its text after.
+    const readValue = () => {
+      const flap = screen.getByTestId("valuation-chart-readout").querySelector(".so-flip-text");
+      return flap?.querySelector(".sr-only")?.textContent ?? flap?.textContent;
+    };
+    await waitFor(() => expect(readValue()).toBe("-$250.00"));
+    expect(screen.getByTestId("valuation-chart-live")).toBeTruthy();
+    expect(screen.queryByTestId("valuation-chart-change")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "YTD" }));
     await waitFor(() => expect(apiGet).toHaveBeenCalledWith("/api/portfolios/valuations?range=YTD"));

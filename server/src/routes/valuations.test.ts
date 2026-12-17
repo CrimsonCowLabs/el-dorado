@@ -69,6 +69,8 @@ beforeAll(async () => {
   const { valuationsRouter } = await import("./valuations.js");
   const { liveBackfillDeps } = await import("../dailyValuationLive.js");
   const { rebuildHistory } = await import("../dailyValuationBackfill.js");
+  const { liveRevalueDeps } = await import("../dailyValuationLive.js");
+  const { settleLedgerChanges } = await import("../dailyValuationRevalue.js");
   // Every day in December closes at today's close: Rebuild history's Price Bars, faked.
   const december = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
   const backfillDeps = {
@@ -91,6 +93,7 @@ beforeAll(async () => {
       store: openDailyValuationStore(db),
       portfolios: () => db.prepare("SELECT id, account_type AS accountType FROM portfolios ORDER BY id").all() as Array<{ id: number; accountType: string }>,
       rebuild: (id, day) => rebuildHistory(id, day, backfillDeps),
+      settle: () => settleLedgerChanges({ ...liveRevalueDeps(), dailyCloses: backfillDeps.dailyCloses }),
       now: () => new Date(`${today}T22:00:00Z`),
     })
   );
@@ -177,17 +180,70 @@ describe("Daily Valuations", () => {
     });
   });
 
-  it("never rewrites a Daily Valuation when a Transaction is edited later", async () => {
+  it("re-values a stored day, still live, when a Transaction dated on or before it is changed later", async () => {
     const main = await manual("Main");
     const tx = await buy(main, "AAPL", 3);
     await runDailyValuation("2026-12-14", deps);
-    const before = deps.store.get(main, "2026-12-14");
-    expect(before?.value).toBe(600);
+    expect(deps.store.get(main, "2026-12-14")?.value).toBe(600);
 
     await call("DELETE", `/api/portfolios/${main}/transactions/${tx}`);
     await buy(main, "MSFT", 10);
+    // The job doesn't value a day twice; reading history settles the change.
     await runDailyValuation("2026-12-14", deps);
-    expect(deps.store.get(main, "2026-12-14")).toEqual(before);
+    const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
+    expect(history.portfolios[0].points).toEqual([{ date: "2026-12-14", value: 4000, backfilled: false }]);
+    expect(deps.store.get(main, "2026-12-14")).toMatchObject({
+      kind: "live",
+      value: 4000,
+      positions: [{ symbol: "MSFT", quantity: 10, price: 400, value: 4000 }],
+    });
+  });
+
+  it("leaves a stored day as it was when a Transaction dated after it is added", async () => {
+    const main = await manual("Main");
+    await buy(main, "AAPL", 3);
+    await runDailyValuation("2026-12-11", deps);
+    const before = deps.store.get(main, "2026-12-11");
+
+    await call("POST", `/api/portfolios/${main}/transactions`, { symbol: "MSFT", side: "BUY", quantity: 1, price: 100, executed_at: "2026-12-14T15:00:00Z" });
+    await call("GET", "/api/portfolios/valuations?range=1M");
+    expect(deps.store.get(main, "2026-12-11")).toEqual(before);
+  });
+
+  it("takes a Credit Spread out of the stored days after a Spread Close dated before them is recorded", async () => {
+    // The bug: the job valued a spread still open in the ledger, and a Spread Close dated days
+    // earlier was confirmed after it ran, so the chart kept counting the closed spread.
+    const main = await manual("Main");
+    await buy(main, "AAPL", 3);
+    const spread = await call("POST", `/api/portfolios/${main}/credit-spreads`, {
+      symbol: "NVDA",
+      option_type: "PUT",
+      expiration: "2026-12-18",
+      quantity: 10,
+      executed_at: "2026-12-01T15:00:00Z",
+      short_strike: 170,
+      short_price: 3,
+      long_strike: 165,
+      long_price: 1,
+    });
+    expect(spread.status).toBe(201);
+    const quotes = new Map([
+      [170, { bid: 46.6, ask: 46.7, last: null }],
+      [165, { bid: 42.1, ask: 42.15, last: null }],
+    ]);
+    await runDailyValuation("2026-12-14", { ...deps, optionQuotes: async () => (_s, _e, _t, strike) => quotes.get(strike) ?? null });
+    expect(deps.store.get(main, "2026-12-14")?.value).toBeCloseTo(600 - 4525, 6);
+
+    const { spread_id } = db.prepare("SELECT spread_id FROM transactions WHERE spread_id IS NOT NULL LIMIT 1").get() as { spread_id: string };
+    const { insertAiSpreadClose } = await import("../ledgerWrites.js");
+    const pa = db
+      .prepare("INSERT INTO pending_actions (operation, payload, portfolio_id, user_id, status) VALUES ('CLOSE_SPREAD', '{}', ?, (SELECT user_id FROM portfolios WHERE id = ?), 'confirmed')")
+      .run(main, main).lastInsertRowid;
+    insertAiSpreadClose(main, { spread_id, quantity: 10, price: 5.03, executed_at: "2026-12-11T13:17:08" }, Number(pa));
+
+    const history = (await call("GET", "/api/portfolios/valuations?range=1M")).body;
+    expect(history.total).toEqual([{ date: "2026-12-14", value: 600, backfilled: false }]);
+    expect(deps.store.get(main, "2026-12-14")?.positions.map((p) => p.symbol)).toEqual(["AAPL"]);
   });
 
   it("deletes a Portfolio's Daily Valuations with it", async () => {

@@ -14,7 +14,7 @@ Some of that history could be recomputed: a manual Portfolio's past stock Positi
 
 ### What is stored
 
-For each Portfolio and trading day, one row: the date, its total value, its cash, and whether the row was **live** (taken at the close) or **backfilled** (recomputed later). With it, one row per Position held: the instrument, quantity, closing price, value, and a **stale** flag when the price wasn't from that day. They live in `terminal.db`, as user data (ADR-0009), and are kept forever; deleting a Portfolio deletes its Daily Valuations. A Daily Valuation records what was true that day: editing an older Transaction later doesn't rewrite it (Rebuild history, below, does on request).
+For each Portfolio and trading day, one row: the date, its total value, its cash, and whether the row was **live** (taken at the close) or **backfilled** (recomputed later). With it, one row per Position held: the instrument, quantity, closing price, value, and a **stale** flag when the price wasn't from that day. They live in `terminal.db`, as user data (ADR-0009), and are kept forever; deleting a Portfolio deletes its Daily Valuations. A Daily Valuation records what was true that day: editing an older Transaction later doesn't rewrite it (Rebuild history, below, does on request). (Amended: a Transaction or Spread Close added, changed or deleted later with an `executed_at` on or before a stored day does reach it. A Spread Close entered after the job ran and dated days earlier left that day counting a closed spread, so the chart disagreed with the ledger for good. Triggers on `transactions` and `spread_closes` queue each change, and before history is read every stored day from the earliest changed one on is folded again from the ledger and re-valued in place at that day's own stored prices, keeping its kind and cash; a day left holding a stock it has no price for is deleted rather than kept wrong.)
 
 ### When and how
 
@@ -30,7 +30,7 @@ For each Portfolio and trading day, one row: the date, its total value, its cash
 
 ### Where it shows
 
-- **The Accounts page** charts value over time for the balance, each Account Type group and each Portfolio, over 1M · 3M · YTD · 1Y · All, with the change in dollars and percent over the range, and a sparkline on each Portfolio's row. Backfilled stretches are drawn so they read as approximate.
+- **The Accounts page** charts value over time for the balance, each Account Type group and each Portfolio, over 1M · 3M · YTD · 1Y · All, with the change in dollars and percent over the range, and a sparkline on each Portfolio's row. Backfilled stretches are drawn so they read as approximate. (Amended: each series ends at today's live value, the one the selector tiles show, read out as live, so the chart's readout is the balance above it rather than the last close.)
 - **The AI** gets a read-only tool for a user's valuation history, so "how did my Roth do this year?" has an answer. It writes nothing.
 - A single Position's history chart is later work; the rows for it are stored from the first day.
 

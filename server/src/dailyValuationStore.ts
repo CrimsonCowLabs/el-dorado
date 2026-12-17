@@ -1,8 +1,10 @@
 // Daily Valuations (ADR-0020, #56): the stored record of each Portfolio on each trading day, its
 // total value and cash, with one row per Position held. Kept in terminal.db as user data and kept
-// forever; deleting a Portfolio deletes its Daily Valuations. Nothing rewrites a live one: a later
-// Transaction edit leaves it as it was, and only a backfilled one (#57) may be replaced.
-// dailyValuationBackfill.ts makes the backfilled ones.
+// forever; deleting a Portfolio deletes its Daily Valuations. Saving never rewrites a live one, and
+// only a backfilled one (#57) may be replaced; dailyValuationBackfill.ts makes the backfilled ones.
+// A ledger change dated on or before a stored day is the exception: it is queued by triggers on
+// `transactions` and `spread_closes`, and dailyValuationRevalue.ts re-values the stored days from it
+// on (`revise`), so a Spread Close or Transaction entered late and back-dated reaches the chart.
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
@@ -52,7 +54,42 @@ CREATE TABLE IF NOT EXISTS daily_valuation_runs (
   last_attempt_at TEXT NOT NULL,
   finished_at TEXT
 );
+CREATE TABLE IF NOT EXISTS daily_valuation_ledger_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  portfolio_id INTEGER NOT NULL REFERENCES portfolios(id) ON DELETE CASCADE,
+  executed_at TEXT NOT NULL,
+  ${USER_ID_COLUMN_DDL}
+);
 `;
+
+/**
+ * The triggers that queue every ledger change in `daily_valuation_ledger_changes`: the Portfolio and
+ * the `executed_at` of each Transaction or Spread Close inserted, deleted or changed (both its old
+ * and new `executed_at`), whichever code wrote it. Made by db.ts after every rebuild of
+ * `transactions`, which drops a table's triggers. dailyValuationRevalue.ts works the queue off.
+ */
+export const DAILY_VALUATION_TRIGGERS_SQL = ["transactions", "spread_closes"]
+  .map(
+    (table) => `
+CREATE TRIGGER IF NOT EXISTS ${table}_queue_insert_for_valuations AFTER INSERT ON ${table} BEGIN
+  INSERT INTO daily_valuation_ledger_changes (portfolio_id, executed_at, user_id) VALUES (NEW.portfolio_id, NEW.executed_at, NEW.user_id);
+END;
+CREATE TRIGGER IF NOT EXISTS ${table}_queue_delete_for_valuations AFTER DELETE ON ${table}
+WHEN EXISTS (SELECT 1 FROM portfolios WHERE id = OLD.portfolio_id) BEGIN
+  INSERT INTO daily_valuation_ledger_changes (portfolio_id, executed_at, user_id) VALUES (OLD.portfolio_id, OLD.executed_at, OLD.user_id);
+END;
+CREATE TRIGGER IF NOT EXISTS ${table}_queue_update_for_valuations AFTER UPDATE ON ${table} BEGIN
+  INSERT INTO daily_valuation_ledger_changes (portfolio_id, executed_at, user_id) VALUES (OLD.portfolio_id, OLD.executed_at, OLD.user_id);
+  INSERT INTO daily_valuation_ledger_changes (portfolio_id, executed_at, user_id) VALUES (NEW.portfolio_id, NEW.executed_at, NEW.user_id);
+END;`
+  )
+  .join("\n");
+
+/** The queued ledger changes, up to and including change `upTo`. */
+export interface LedgerChanges {
+  upTo: number;
+  changes: Array<{ portfolioId: number; executedAt: string }>;
+}
 
 export type ValuationKind = "live" | "backfilled";
 
@@ -128,6 +165,17 @@ export interface DailyValuationStore {
   recordAttempt(date: string, at: string): ValuationRun;
   /** Records that `date` is done: every Portfolio valued, or no retries left. */
   finishRun(date: string, at: string): void;
+  /**
+   * Re-values a stored Daily Valuation in place after a ledger change: its value, whether it is
+   * `incomplete` and its Positions. Its kind, cash and when it was taken stay. False when none is stored.
+   */
+  revise(valuation: Pick<DailyValuation, "portfolioId" | "date" | "value" | "incomplete" | "positions">): boolean;
+  /** Deletes one stored Daily Valuation: a day a ledger change left with a holding it has no price for. */
+  remove(portfolioId: number, date: string): void;
+  /** The queued ledger changes, oldest first. */
+  ledgerChanges(): LedgerChanges;
+  /** Forgets the queued ledger changes up to and including `upTo`. */
+  clearLedgerChanges(upTo: number): void;
 }
 
 type ValuationRow = {
@@ -197,6 +245,12 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
   );
   const selectRun = db.prepare("SELECT date, attempts, last_attempt_at, finished_at FROM daily_valuation_runs WHERE date = ?");
 
+  const insertPositions = (id: number | bigint, positions: readonly ValuedPosition[]) => {
+    for (const p of positions) {
+      insertPosition.run(id, id, p.symbol, p.instrumentType, p.optionType, p.strike, p.expiration, p.quantity, p.price, p.value, p.stale ? 1 : 0, p.spread);
+    }
+  };
+
   const save = db.transaction((v: DailyValuation): boolean => {
     const existing = selectOne.get(v.portfolioId, v.date) as ValuationRow | undefined;
     if (existing?.kind === "live") return false;
@@ -212,14 +266,36 @@ export function openDailyValuationStore(db: Database.Database, { now = () => new
       v.incomplete ? 1 : 0,
       now().toISOString()
     ).lastInsertRowid;
-    for (const p of v.positions) {
-      insertPosition.run(id, id, p.symbol, p.instrumentType, p.optionType, p.strike, p.expiration, p.quantity, p.price, p.value, p.stale ? 1 : 0, p.spread);
-    }
+    insertPositions(id, v.positions);
+    return true;
+  });
+
+  const revise = db.transaction((v: Pick<DailyValuation, "portfolioId" | "date" | "value" | "incomplete" | "positions">): boolean => {
+    const existing = selectOne.get(v.portfolioId, v.date) as ValuationRow | undefined;
+    if (!existing) return false;
+    db.prepare("UPDATE daily_valuations SET value = ?, incomplete = ? WHERE id = ?").run(v.value, v.incomplete ? 1 : 0, existing.id);
+    db.prepare("DELETE FROM daily_valuation_positions WHERE valuation_id = ?").run(existing.id);
+    insertPositions(existing.id, v.positions);
     return true;
   });
 
   return {
     save: (v) => save(v),
+    revise: (v) => revise(v),
+    remove(portfolioId, date) {
+      db.prepare("DELETE FROM daily_valuations WHERE portfolio_id = ? AND date = ?").run(portfolioId, date);
+    },
+    ledgerChanges() {
+      const rows = db.prepare("SELECT id, portfolio_id, executed_at FROM daily_valuation_ledger_changes ORDER BY id").all() as Array<{
+        id: number;
+        portfolio_id: number;
+        executed_at: string;
+      }>;
+      return { upTo: rows.at(-1)?.id ?? 0, changes: rows.map((r) => ({ portfolioId: r.portfolio_id, executedAt: r.executed_at })) };
+    },
+    clearLedgerChanges(upTo) {
+      db.prepare("DELETE FROM daily_valuation_ledger_changes WHERE id <= ?").run(upTo);
+    },
     valuedOn(date) {
       const rows = db.prepare("SELECT portfolio_id FROM daily_valuations WHERE date = ?").all(date) as Array<{ portfolio_id: number }>;
       return new Set(rows.map((r) => r.portfolio_id));

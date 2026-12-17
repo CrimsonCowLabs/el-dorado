@@ -7,7 +7,8 @@
 // balance, each Account Type group (taxable, retirement, other) and each Portfolio, counting only
 // the User's own Portfolios (ADR-0021, #61). A day on which a Portfolio was left without a Daily
 // Valuation is missing from its series and from the sums it counts in, so a chart draws straight
-// across it. `marks` are days the chart marks, whatever the range: the day a Portfolio's first
+// across it. Ledger changes dated on or before a stored day are settled into it first (`settle`,
+// dailyValuationRevalue.ts), so a back-dated Spread Close or Transaction shows. `marks` are days the chart marks, whatever the range: the day a Portfolio's first
 // Positions Import landed ("Fidelity Rollover IRA added", ADR-0024, #103), where its series starts
 // with no history before it. 400 for a range it doesn't know.
 //
@@ -30,6 +31,7 @@ export function valuationsRouter({
   portfolios,
   rebuild,
   marks = () => [],
+  settle = async () => {},
   now = () => new Date(),
 }: {
   store: DailyValuationStore;
@@ -39,13 +41,16 @@ export function valuationsRouter({
   rebuild: (portfolioId: number, today: string) => ReturnType<typeof rebuildHistory>;
   /** The User's chart marks: each Portfolio's first Positions Import's day. */
   marks?: (userId: number) => Array<{ portfolioId: number; date: string; label: string }>;
+  /** Re-values stored days reached by later ledger changes, before they are read: settleLedgerChanges with its deps. */
+  settle?: () => Promise<void>;
   now?: () => Date;
 }): Router {
   const router = Router();
   const rebuilding = new Set<number>();
-  router.get("/", (req, res) => {
+  router.get("/", async (req, res) => {
     const range = req.query.range ?? "1Y";
     if (!isValuationRange(range)) return res.status(400).json({ error: `range is one of ${VALUATION_RANGES.join(", ")}` });
+    await settle();
     const list = portfolios(currentUser(req).id);
     // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
     const points = store.list({ portfolioIds: list.map((p) => p.id) });

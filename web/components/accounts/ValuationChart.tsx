@@ -45,7 +45,8 @@ function useFlipTurn(cue: string | null): number {
  * range by sign and arrow in off-white (never green or red), and its low and high. The range
  * buttons are steel-bordered, the chosen one marked. The line is amber; missing days are drawn
  * straight across, and backfilled stretches dashed, since they are approximate (#57), and say so
- * in the readout and under the chart. Hovering reads out the nearest day. A marked day (the day a
+ * in the readout and under the chart. Its last point is today's live value (withLiveToday), read
+ * out as live, so it agrees with the tiles. Hovering reads out the nearest day. A marked day (the day a
  * Portfolio's first Positions Import landed, #103, where its series starts with no history before
  * it) gets a dashed steel rule and its label, such as "Fidelity Rollover IRA added".
  *
@@ -90,6 +91,12 @@ export function ValuationChart({
             <span className="accounts-chart-readout" data-testid="valuation-chart-readout" hidden={!shown}>
               <FlapText text={shown ? money(shown.value) : ""} plain flipTurn={turn} onTurnOnly />{" "}
               <FlapText className="accounts-chart-day" text={shown ? day(shown.date) : ""} plain flipTurn={turn} onTurnOnly />
+              {shown?.live && (
+                <span className="accounts-chart-day" title="Today's value now, as the tiles show it; each earlier day is its close" data-testid="valuation-chart-live">
+                  {" "}
+                  · live
+                </span>
+              )}
               {shown?.backfilled && (
                 <span
                   className="accounts-chart-day"

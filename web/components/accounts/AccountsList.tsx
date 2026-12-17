@@ -5,7 +5,8 @@ import { useCallback, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
 import { accountBalances, type PortfolioValue } from "../../lib/accountBalances";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
-import { selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
+import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { selectedMarks, selectedSeries, withLiveToday, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import { holdingsPath, type Holdings } from "../../lib/holdings";
 import BoardError from "./BoardError";
 import HoldingsTable from "./HoldingsTable";
@@ -58,7 +59,6 @@ export default function AccountsList() {
     queryKey: ["valuation-history", range],
     queryFn: () => apiGet<ValuationHistory>(`/api/portfolios/valuations?range=${range}`),
   });
-  const valuationHistory = valuationHistoryQuery.data;
   const portfoliosQuery = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
   const valuesQuery = useQuery({
     queryKey: ["portfolio-values"],
@@ -73,6 +73,18 @@ export default function AccountsList() {
   const { data: brokers = [] } = useQuery({ queryKey: ["brokers"], queryFn: () => apiGet<BrokerSummary[]>("/api/brokers") });
   const portfolios = portfoliosQuery.data ?? [];
   const { total, groups } = accountBalances(portfolios, valuesQuery.data ?? []);
+  // The stored closes, ending at today's live values, so the chart's readout is the tiles' (#56).
+  const valuationHistory = withLiveToday(
+    valuationHistoryQuery.data,
+    valuesQuery.data
+      ? {
+          total,
+          groups: groups.map((g) => ({ id: g.id, value: g.subtotal, valued: g.portfolios.some((p) => p.value !== null) })),
+          portfolios: groups.flatMap((g) => g.portfolios.flatMap((p) => (p.value ? [{ id: p.id, value: p.value.value }] : []))),
+        }
+      : null,
+    etClock(new Date()).date
+  );
   const chartLabel =
     selection.kind === "total"
       ? "Balance"

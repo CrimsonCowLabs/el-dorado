@@ -2,12 +2,14 @@
 // terminal.db's Portfolios and Daily Valuations, the Brokers, every User's Workspace watchlist, the
 // shared Price Bar store (through the price-history service, so there's no second copy of stock prices)
 // and option chains. Kept apart from the job so its tests never open a database or the market.
-// The same for backfilling (dailyValuationBackfill.ts, #57).
+// The same for backfilling (dailyValuationBackfill.ts, #57) and re-valuing stored days after a
+// later ledger change (dailyValuationRevalue.ts).
 import { portfolioCash } from "./cashBalance.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { db } from "./db.js";
 import type { BackfillDeps } from "./dailyValuationBackfill.js";
 import type { DailyValuationDeps } from "./dailyValuationJob.js";
+import type { RevalueDeps } from "./dailyValuationRevalue.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { isLinkedPortfolio, syncLinkedPortfolio } from "./linkedPortfolios.js";
 import { brokerRegistry } from "./plugins/brokers.js";
@@ -102,6 +104,17 @@ export function liveBackfillDeps(): BackfillDeps {
     transactions: (id) => portfolioTransactions(id),
     spreadCloses: (id) => portfolioSpreadCloses(id),
     cashBalance: (id) => portfolioCash(id)?.cash ?? null,
+    dailyCloses: historicalDailyCloses,
+  };
+}
+
+/** Re-valuing's reads and writes against the running server. */
+export function liveRevalueDeps(): RevalueDeps {
+  return {
+    store: openDailyValuationStore(db),
+    isLinked: (id) => isLinkedPortfolio(id),
+    transactions: (id) => portfolioTransactions(id),
+    spreadCloses: (id) => portfolioSpreadCloses(id),
     dailyCloses: historicalDailyCloses,
   };
 }

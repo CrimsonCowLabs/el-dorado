@@ -105,6 +105,16 @@ export function summarizeSeries(series: readonly HistoryPoint[]): SeriesSummary 
   };
 }
 
+let settleLedgerChanges: () => Promise<void> = async () => {};
+
+/**
+ * Sets how the tool re-values stored days reached by later ledger changes before reading them
+ * (dailyValuationRevalue.ts): index.ts's settleLedgerChanges with its live deps. Without one, it reads them as stored.
+ */
+export function setLedgerSettler(settle: () => Promise<void>): void {
+  settleLedgerChanges = settle;
+}
+
 /** Executes the get_valuation_history tool call over every one of the User's Portfolios (#62), ending today (ET). */
 export async function runGetValuationHistoryTool(args: Record<string, unknown>, { userId }: AiToolContext): Promise<GetValuationHistoryResult> {
   const range = args.range ?? DEFAULT_RANGE;
@@ -112,6 +122,7 @@ export async function runGetValuationHistoryTool(args: Record<string, unknown>, 
     return { ok: false, error: `range must be one of ${VALUATION_RANGES.join(", ")} (got ${JSON.stringify(range)})` };
   }
   const portfolios = usersPortfolios(userId);
+  await settleLedgerChanges();
   // Every Daily Valuation, not just the range's: whether a Portfolio counts on a day depends on its first one.
   const points = openDailyValuationStore(db).list({ portfolioIds: portfolios.map((p) => p.id) });
   const today = etClock(new Date()).date;

@@ -305,7 +305,17 @@ describe("requiring user_id (#66), on a terminal.db from before it", () => {
         "daily_valuation_positions_valuation_idx",
       ])
     );
-    expect(names("trigger")).toEqual(["audit_log_no_delete", "audit_log_no_update"]);
+    // The Daily Valuation ledger-change triggers are made after the rebuild of transactions, which drops a table's triggers.
+    expect(names("trigger")).toEqual([
+      "audit_log_no_delete",
+      "audit_log_no_update",
+      "spread_closes_queue_delete_for_valuations",
+      "spread_closes_queue_insert_for_valuations",
+      "spread_closes_queue_update_for_valuations",
+      "transactions_queue_delete_for_valuations",
+      "transactions_queue_insert_for_valuations",
+      "transactions_queue_update_for_valuations",
+    ]);
     expect(names("table").filter((n) => n.endsWith("_user_id_required"))).toEqual([]);
     expect(db.pragma("foreign_key_check")).toEqual([]);
 

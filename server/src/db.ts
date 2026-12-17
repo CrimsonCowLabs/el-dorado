@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCOUNT_TYPES, DEFAULT_ACCOUNT_TYPE } from "./accountTypes.js";
 import { moveLlmProviderToFirstAdmin, moveUsersOwnSettings, SETTINGS_TABLE_SQL } from "./config.js";
-import { DAILY_VALUATION_TABLES_SQL } from "./dailyValuationStore.js";
+import { DAILY_VALUATION_TABLES_SQL, DAILY_VALUATION_TRIGGERS_SQL } from "./dailyValuationStore.js";
 import { POSITIONS_IMPORTS_TABLE_SQL } from "./positionsImport/store.js";
 import { envString } from "./env.js";
 import { FIRST_ADMIN_ID, USER_ID_COLUMN_DDL, addUserIdColumn, migrateToUsers, requireUserId } from "./users.js";
@@ -358,6 +358,7 @@ export const OWNED_TABLES = [
   "pending_orders",
   "daily_valuations",
   "daily_valuation_positions",
+  "daily_valuation_ledger_changes",
   "positions_imports",
   "memory_entries",
   "audit_log",
@@ -527,6 +528,20 @@ if (!portfoliosSql.includes(PORTFOLIOS_UNIQUE_DDL)) {
 // user_id was added with the first Admin's id as its default (above, or by a release from #60 on),
 // is rebuilt without it. Last, so each rebuild above has already run on it.
 for (const table of OWNED_TABLES) requireUserId(db, table);
+
+// Ledger changes queue the Daily Valuations they reach (dailyValuationStore.ts). Made after every
+// rebuild of transactions above, which would drop them. The first time, every Portfolio with
+// Daily Valuations is queued from its first one, so a day stored before a back-dated change the
+// triggers weren't there to see is settled too.
+const valuationTriggersMade =
+  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'transactions_queue_insert_for_valuations'").get() !== undefined;
+db.transaction(() => {
+  db.exec(DAILY_VALUATION_TRIGGERS_SQL);
+  if (!valuationTriggersMade) {
+    db.exec(`INSERT INTO daily_valuation_ledger_changes (portfolio_id, executed_at, user_id)
+             SELECT portfolio_id, MIN(date), user_id FROM daily_valuations GROUP BY portfolio_id, user_id`);
+  }
+})();
 
 // A broker's account number matches one of a User's Portfolios at most (ADR-0024, #103). Made after
 // every rebuild of portfolios above, which would drop it.
