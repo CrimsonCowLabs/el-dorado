@@ -50,8 +50,9 @@ describe("the tastytrade plugin", () => {
     const { api, registered } = fakeApi();
     createTastytradePlugin({ fetch: fakeFetch({}), WebSocket: fakeWebSocketClass().WebSocket })(api);
     expect(registered.setupSteps).toHaveLength(5);
-    expect(registered.setupSteps[0]).toMatchObject({ url: "https://developer.tastytrade.com/docs/sandbox" });
-    expect(registered.setupSteps[1].text).toMatch(/read, trade and openid/);
+    expect(registered.setupSteps[0]).toMatchObject({ url: "https://developer.tastytrade.com/docs/authentication/oauth2" });
+    expect(registered.setupSteps[0].text).toMatch(/read, trade and openid/);
+    expect(registered.setupSteps[1]).toMatchObject({ url: "https://developer.tastytrade.com/docs/sandbox" });
     expect(registered.setupSteps[2].text).toMatch(/Create Grant/);
     // It names the board row the credentials are on, the Broker's own (#94).
     expect(registered.setupSteps[3].text).toContain("in Settings › tastytrade,");

@@ -72,45 +72,50 @@ import { BASE_URLS, createTastytradeApi } from "./tastytradeApi.js";
  * Each environment's secret pair. `helpUrl` (Plugin API 2.4.0, #41) is tastytrade's own page on
  * where that environment's OAuth app and Create Grant come from: its OAuth2 guide for
  * production, its sandbox guide for the sandbox (docs/research/tastytrade-api.md cites both).
- * @type {Array<{ environment: TastytradeEnvironment; label: string; secretHelp: string; helpUrl: string }>}
+ * @type {Array<{ environment: TastytradeEnvironment; label: string; secretHelp: string; tokenHelp: string; helpUrl: string }>}
  */
 const ENVIRONMENTS = [
   {
     environment: "production",
     label: "Production",
-    secretHelp: "Your tastytrade OAuth app's client secret. Quotes always come from production.",
+    secretHelp: "The client secret of your OAuth app on my.tastytrade.com. Quotes always come from production.",
+    tokenHelp: "From Create Grant on that OAuth app (my.tastytrade.com › Manage › My Profile › API). It doesn't expire.",
     helpUrl: "https://developer.tastytrade.com/docs/authentication/oauth2",
   },
   {
     environment: "sandbox",
     label: "Sandbox",
     secretHelp: "The client secret of your OAuth app on the sandbox (api.cert.tastyworks.com), a separate app from production's.",
+    tokenHelp: "From Create Grant on your sandbox OAuth app, not the production one. It doesn't expire.",
     helpUrl: "https://developer.tastytrade.com/docs/sandbox",
   },
 ];
 
 /**
- * The Plugins page's setup guide (Plugin API 2.4.0, #42), for a sandbox setup: the first three
- * steps are tastytrade's and never tick; the fourth ticks once the Order Environment's pair is
- * saved (it names all four secrets, and only the chosen environment's are required right now),
- * the fifth while the connection is connected. The URL is tastytrade's sandbox guide, which
- * docs/research/tastytrade-api.md cites.
+ * The Plugins page's setup guide (Plugin API 2.4.0, #42), for either Order Environment: the
+ * first three steps are tastytrade's and never tick; the fourth ticks once the Order
+ * Environment's pair is saved (it names all four secrets, and only the chosen environment's are
+ * required right now), the fifth while the connection is connected. Production and the sandbox
+ * are separate systems, each with its own OAuth app, so the first two steps say which is which.
+ * The URLs are tastytrade's OAuth2 and sandbox guides, which docs/research/tastytrade-api.md cites.
  * @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[]}
  */
 export const SETUP_STEPS = [
   {
-    text: "Create a sandbox user with tastytrade's sandbox account tool.",
+    text: "For production (real money, and the quotes every User shares): on my.tastytrade.com › Manage › My Profile › API › OAuth Applications, create an OAuth app with the read, trade and openid scopes, and keep its client secret: it's shown once.",
+    url: "https://developer.tastytrade.com/docs/authentication/oauth2",
+  },
+  {
+    text: "For the sandbox (paper trading): create a sandbox user with tastytrade's sandbox account tool, then a second OAuth app the same way on the sandbox. A production app doesn't work there, nor a sandbox app in production.",
     url: "https://developer.tastytrade.com/docs/sandbox",
   },
-  { text: "Create an OAuth app with the read, trade and openid scopes, and keep its client secret: it's shown once." },
-  { text: "Click Manage next to the app, then Create Grant, and copy the refresh token." },
+  { text: "Click Manage next to each app, then Create Grant, and copy its refresh token." },
   {
     text: "Paste the client secret and refresh token in Settings › tastytrade, under your Order Environment, and save.",
     settings: ["sandbox_client_secret", "sandbox_refresh_token", "production_client_secret", "production_refresh_token"],
   },
   { text: "Press Check.", connected: true },
 ];
-
 /**
  * How often the Order Environment Setting is read to log a change (#28). Each read is one
  * Settings lookup; the timer never calls tastytrade, so it can't trip the token lock (#20).
@@ -188,7 +193,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
       default: "sandbox",
       perUser: true,
     });
-    for (const { environment, label, secretHelp, helpUrl } of ENVIRONMENTS) {
+    for (const { environment, label, secretHelp, tokenHelp, helpUrl } of ENVIRONMENTS) {
       api.registerSetting({
         key: `${environment}_client_secret`,
         label: `${label} client secret`,
@@ -201,7 +206,7 @@ export function createTastytradePlugin({ fetch, WebSocket, log = (line) => conso
       api.registerSetting({
         key: `${environment}_refresh_token`,
         label: `${label} refresh token`,
-        description: "From Create Grant on that OAuth app (my.tastytrade.com › Manage › My Profile › API). It doesn't expire.",
+        description: tokenHelp,
         type: "secret",
         required: { when: { setting: "order_environment", is: environment } },
         helpUrl,
