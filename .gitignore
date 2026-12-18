@@ -20,6 +20,5 @@ data/images/
 # Plugin web entries generated from eldorado.config.json at build time (eodgooch/OpenTerminal#145)
 web/generated/
 
-# The tastytrade check script (#35): its credentials, and the records each run writes
-.env.tastytrade-probe
+# The tastytrade check script (#35): the records each run writes
 data/probe/

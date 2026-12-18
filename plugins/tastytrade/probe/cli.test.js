@@ -1,7 +1,10 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
+import { openSettingsStore, pluginSettingName, SETTINGS_TABLE_SQL } from "../../../server/src/config.ts";
+import { FIRST_ADMIN_ID } from "../../../server/src/users.ts";
 import { accountsResponse, fakeFetch, fakeWebSocketClass, json, placedOrderResponse, quoteTokenResponse, tokenResponse } from "../testing/fakeTastytrade.js";
 import { main } from "./cli.js";
 
@@ -16,19 +19,30 @@ const SECRETS = {
 };
 const NOW = new Date("2026-12-15T03:00:00Z");
 
-function repo({ env = true } = {}) {
+/** The first Admin's tastytrade credentials, as Settings › tastytrade stores them. */
+const FIRST_ADMINS = {
+  production_client_secret: SECRETS.productionSecret,
+  production_refresh_token: SECRETS.productionRefresh,
+  sandbox_client_secret: SECRETS.sandboxSecret,
+  sandbox_refresh_token: SECRETS.sandboxRefresh,
+};
+
+/**
+ * A checkout whose `data/terminal.db` holds each User's tastytrade Plugin Settings, by User id,
+ * written with the server's own schema and store, so the script reads what the server writes.
+ * @param {{ stored?: Record<number, Record<string, string>>; dataDir?: string }} [options]
+ */
+function repo({ stored = { [FIRST_ADMIN_ID]: FIRST_ADMINS }, dataDir } = {}) {
   const root = mkdtempSync(join(tmpdir(), "probe-"));
-  if (env) {
-    writeFileSync(
-      join(root, ".env.tastytrade-probe"),
-      [
-        `TASTYTRADE_PRODUCTION_CLIENT_SECRET=${SECRETS.productionSecret}`,
-        `TASTYTRADE_PRODUCTION_REFRESH_TOKEN=${SECRETS.productionRefresh}`,
-        `TASTYTRADE_SANDBOX_CLIENT_SECRET=${SECRETS.sandboxSecret}`,
-        `TASTYTRADE_SANDBOX_REFRESH_TOKEN=${SECRETS.sandboxRefresh}`,
-      ].join("\n")
-    );
+  const dir = dataDir ?? join(root, "data");
+  mkdirSync(dir, { recursive: true });
+  const db = new Database(join(dir, "terminal.db"));
+  db.exec(SETTINGS_TABLE_SQL);
+  const store = openSettingsStore(db);
+  for (const [userId, values] of Object.entries(stored)) {
+    for (const [key, value] of Object.entries(values)) store.setForUser(Number(userId), pluginSettingName("tastytrade", key), value);
   }
+  db.close();
   return root;
 }
 
@@ -64,11 +78,12 @@ function autoSocket() {
   };
 }
 
-async function cli(args, root, fetch = echoingFetch()) {
+async function cli(args, root, fetch = echoingFetch(), env = {}) {
   const out = [];
   const err = [];
   const code = await main(args, {
     root,
+    env,
     fetch,
     WebSocket: autoSocket(),
     now: () => NOW,
@@ -101,11 +116,80 @@ describe("the check script's command line", () => {
     }
   );
 
-  it("says what to do when the env file is missing", async () => {
-    const { code, err, fetch } = await cli(["market-data"], repo({ env: false }));
+  it.each([
+    ["market-data", "api.tastyworks.com", SECRETS.productionSecret, SECRETS.productionRefresh],
+    ["sandbox-orders", "api.cert.tastyworks.com", SECRETS.sandboxSecret, SECRETS.sandboxRefresh],
+  ])("%s signs in to %s with the first Admin's stored credentials from terminal.db", async (mode, host, clientSecret, refreshToken) => {
+    const { fetch } = await cli([mode], repo());
+    const token = fetch.calls.find((c) => c.method === "POST" && c.url.endsWith("/oauth/token"));
+    expect(new URL(token.url).host).toBe(host);
+    expect(token.body).toMatchObject({ client_secret: clientSecret, refresh_token: refreshToken });
+  });
+
+  it("takes a credential's env var over the stored value, as the server does for the first Admin", async () => {
+    const fromEnv = "env-prod-refresh-token-HHHH";
+    const root = repo();
+    // A refused token call that echoes the credentials it was sent.
+    const fetch = fakeFetch({ "POST /oauth/token": ({ body }) => json(400, { error: "invalid_grant", error_description: `bad ${body.client_secret} ${body.refresh_token}` }) });
+    const { out, err } = await cli(["market-data"], root, fetch, { ELDORADO_PLUGIN_TASTYTRADE_PRODUCTION_REFRESH_TOKEN: fromEnv });
+    expect(fetch.calls[0].body).toMatchObject({ client_secret: SECRETS.productionSecret, refresh_token: fromEnv });
+    const written = records(root, "market-data").join("");
+    expect(written).toMatch(/invalid_grant/);
+    for (const text of [written, out, err]) {
+      expect(text).not.toContain(fromEnv);
+      expectNoSecret(text);
+    }
+  });
+
+  it("reads an empty env var as unset, and needs no terminal.db when the env vars hold the pair", async () => {
+    const env = { ELDORADO_PLUGIN_TASTYTRADE_SANDBOX_CLIENT_SECRET: "", ELDORADO_PLUGIN_TASTYTRADE_SANDBOX_REFRESH_TOKEN: "env-sandbox-refresh-IIII" };
+    const stored = await cli(["sandbox-orders"], repo(), echoingFetch(), env);
+    expect(stored.fetch.calls.find((c) => c.url.endsWith("/oauth/token")).body).toMatchObject({ client_secret: SECRETS.sandboxSecret });
+
+    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const onlyEnv = await cli(["sandbox-orders"], root, echoingFetch(), { ...env, ELDORADO_PLUGIN_TASTYTRADE_SANDBOX_CLIENT_SECRET: "env-sandbox-secret-JJJJ" });
+    expect(onlyEnv.code).toBe(0);
+    expect(existsSync(join(root, "data", "terminal.db"))).toBe(false);
+  });
+
+  it("ignores every other User's credentials, Admin or not", async () => {
+    const { code, err, fetch } = await cli(["market-data"], repo({ stored: { 2: FIRST_ADMINS, 3: FIRST_ADMINS } }));
     expect(code).toBe(1);
-    expect(err).toMatch(/\.env\.tastytrade-probe/);
     expect(fetch.calls).toEqual([]);
+    expect(err).toMatch(/first Admin's Production client secret \(production_client_secret\) and Production refresh token/);
+  });
+
+  it.each([
+    ["market-data", "production_refresh_token", "Production refresh token"],
+    ["sandbox-orders", "sandbox_client_secret", "Sandbox client secret"],
+  ])("%s without %s fails in one line saying where to set it, and calls nothing", async (mode, key, label) => {
+    const { [key]: _, ...rest } = FIRST_ADMINS;
+    const { code, err, fetch } = await cli([mode], repo({ stored: { [FIRST_ADMIN_ID]: rest } }));
+    expect(code).toBe(1);
+    expect(fetch.calls).toEqual([]);
+    expect(err.split("\n")).toHaveLength(1);
+    expect(err).toBe(`tastytrade check script (${mode}) failed: ${mode} needs the first Admin's ${label} (${key}): save it in Settings › tastytrade.`);
+  });
+
+  it("finds terminal.db in DATA_DIR, from the shell or the repo root's .env, and never writes to it", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "probe-data-"));
+    const root = repo({ dataDir });
+    const before = readFileSync(join(dataDir, "terminal.db"));
+    expect((await cli(["market-data"], root, echoingFetch(), { DATA_DIR: dataDir })).code).toBe(0);
+
+    writeFileSync(join(root, ".env"), `DATA_DIR=${dataDir}\n`);
+    expect((await cli(["market-data"], root)).code).toBe(0);
+    expect(readFileSync(join(dataDir, "terminal.db")).equals(before)).toBe(true);
+    expect(readdirSync(dataDir)).toEqual(["terminal.db"]);
+  });
+
+  it("says where it looked when there is no terminal.db, and calls nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const { code, err, fetch } = await cli(["market-data"], root);
+    expect(code).toBe(1);
+    expect(fetch.calls).toEqual([]);
+    expect(err).toContain(join(root, "data", "terminal.db"));
+    expect(existsSync(join(root, "data"))).toBe(false);
   });
 
   it("market-data writes one timestamped record with the time, the Market Session and no secret anywhere", async () => {
