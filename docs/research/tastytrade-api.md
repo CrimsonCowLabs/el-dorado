@@ -134,6 +134,13 @@ node plugins/tastytrade/probe/cli.js sandbox-orders
 
 Each prints `Wrote data/probe/<mode>/<time>.json`, or why it failed, and exits 0 or 1 (2 for a wrong argument). The token lock still holds within a run: a refused token call isn't retried, so a wrong credential costs one failed login per run.
 
+**When El Dorado runs in Docker**, `terminal.db` is in the `terminal-data` volume, not on the host, and the API image holds no plugin sources. Run each mode through `plugins/tastytrade/probe/docker-run.sh` instead, from a checkout after `npm ci`. It starts a throwaway container from the `el-dorado-api` image, mounts the checkout read-only, mounts the volume as `DATA_DIR` and writes the record to the checkout's `data/probe/` as your user. If your Compose project isn't called `el-dorado`, set `ELDORADO_DATA_VOLUME` to the volume's name (`docker volume ls`).
+
+```sh
+sh plugins/tastytrade/probe/docker-run.sh market-data
+sh plugins/tastytrade/probe/docker-run.sh sandbox-orders
+```
+
 **Scheduling one weekday night.** The checks run at Mon 16:30 and 20:30, then 22:00, and Tue 02:00, 05:00, 08:00 and 10:00 ET, both modes each time. Install this with `crontab -e`, with `REPO` set to your checkout and `NODE` to `which node` (cron's `PATH` is short). Cron doesn't read your shell's profile, so if the server's `DATA_DIR` (or a credential's env var) is set there rather than in the repo root's `.env`, set it in the crontab too. `CRON_TZ` is read by cronie and other Vixie-cron descendants; where it isn't, convert the times to the machine's zone. Remove the lines after the night, or they run every Monday.
 
 An agent may install this crontab for one night, but only with the maintainer's approval at the time, and must remove it the next morning.
@@ -151,6 +158,22 @@ NODE=/usr/bin/node
 # Tuesday 02:00, 05:00, 08:00 and 10:00 ET
 0 2,5,8,10 * * 2  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js market-data    >> "$REPO/data/probe/cron.log" 2>&1
 0 2,5,8,10 * * 2  cd "$REPO" && "$NODE" plugins/tastytrade/probe/cli.js sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+```
+
+With Docker, use the wrapper instead (`docker` is in `/usr/bin`, on cron's `PATH`; the user whose crontab this is must be able to run `docker`):
+
+```crontab
+CRON_TZ=America/New_York
+REPO=/path/to/el-dorado
+# Monday 16:30 and 20:30 ET
+30 16,20 * * 1  cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh market-data    >> "$REPO/data/probe/cron.log" 2>&1
+30 16,20 * * 1  cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+# Monday 22:00 ET
+0 22 * * 1      cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh market-data    >> "$REPO/data/probe/cron.log" 2>&1
+0 22 * * 1      cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
+# Tuesday 02:00, 05:00, 08:00 and 10:00 ET
+0 2,5,8,10 * * 2  cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh market-data    >> "$REPO/data/probe/cron.log" 2>&1
+0 2,5,8,10 * * 2  cd "$REPO" && sh plugins/tastytrade/probe/docker-run.sh sandbox-orders >> "$REPO/data/probe/cron.log" 2>&1
 ```
 
 Create `data/probe/` first (`mkdir -p data/probe`) so the first run's log has somewhere to go. The two modes use different hosts and credentials, so running them at the same minute is fine; the market-data mode holds one DXLink session (of tastytrade's 5) for about a minute, so a running El Dorado with the plugin on keeps working.
