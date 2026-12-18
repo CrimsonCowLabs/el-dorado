@@ -7,12 +7,13 @@
 import { mapWithConcurrency } from "./concurrency.js";
 import { db } from "./db.js";
 import type { BackfillDeps } from "./dailyValuationBackfill.js";
-import type { DailyValuationDeps } from "./dailyValuationJob.js";
+import { MARKET_CALENDAR, type DailyValuationDeps } from "./dailyValuationJob.js";
 import type { RevalueDeps } from "./dailyValuationRevalue.js";
 import type { ValuationHistoryDeps } from "./valuationHistoryRead.js";
 import { openDailyValuationStore } from "./dailyValuationStore.js";
 import { livePositionsImport } from "./positionsImport/live.js";
 import { livePortfolioValues } from "./livePortfolioValues.js";
+import { expiringUnderlyings, settleExpiredOptions } from "./optionExpiry.js";
 import { fetchOptionQuotes } from "./portfolioValues.js";
 import { priceHistory } from "./priceHistory.js";
 import * as nasdaq from "./providers/nasdaq.js";
@@ -60,7 +61,49 @@ export function liveDailyValuationDeps(workspace: WorkspaceStore): DailyValuatio
     optionQuotes: fetchOptionQuotes,
     importedPrice: (portfolioId, symbol, onOrBefore) => livePositionsImport().lastImportedPrice(portfolioId, symbol, onOrBefore),
     isMutualFund: nasdaq.isMutualFund,
+    settleExpirations,
   };
+}
+
+/**
+ * Settles the expired options of every manual Portfolio through `through` (ADR-0025,
+ * optionExpiry.ts): each from its underlying's close on its settlement day, from `closes` for
+ * `through` itself and the shared Price Bar store for an earlier day. One whose close can't be had
+ * is left for a later run. Never writes for a Linked Portfolio.
+ */
+export async function settleExpirations(through: string, closes: ReadonlyMap<string, number> = new Map()): Promise<void> {
+  const ids = (db.prepare("SELECT id FROM portfolios ORDER BY id").all() as Array<{ id: number }>).map((r) => r.id);
+  const expiring = ids.map((id) => ({ id, underlyings: expiringUnderlyings(id, through) })).filter((p) => p.underlyings.length > 0);
+  if (expiring.length === 0) return;
+  const earlier = expiring.flatMap((p) => p.underlyings).filter((u) => !(u.day === through && closes.has(u.symbol)));
+  const history =
+    earlier.length === 0
+      ? new Map<string, Map<string, number>>()
+      : await historicalDailyCloses([...new Set(earlier.map((u) => u.symbol))], earlier.map((u) => u.day).reduce((a, b) => (b < a ? b : a)));
+  const closeOn = (symbol: string, day: string) => (day === through ? closes.get(symbol) : undefined) ?? history.get(symbol)?.get(day) ?? null;
+  for (const { id } of expiring) {
+    const { recorded, proposed } = settleExpiredOptions(id, through, closeOn);
+    if (recorded.length + proposed.length > 0) {
+      console.log(`[option-expiry] Portfolio ${id} through ${through}: ${recorded.length} recorded as expired worthless, ${proposed.length} proposed to close in the money`);
+    }
+  }
+}
+
+/**
+ * At start-up, settles the options that expired on a trading day before today while the server
+ * was down (ADR-0025). Today's are the job's, once its close is in.
+ */
+export async function settleMissedExpirations(now = new Date()): Promise<void> {
+  try {
+    const today = MARKET_CALENDAR.etClock(now).date;
+    let day = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    for (let i = 0; i < 10 && MARKET_CALENDAR.coreHours(new Date(`${day}T17:00:00Z`)) === null; i++) {
+      day = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    }
+    await settleExpirations(day);
+  } catch (err) {
+    console.warn("[option-expiry] settling missed expirations failed:", err instanceof Error ? err.message : err);
+  }
 }
 
 const barDate = (time: number) => new Date(time * 1000).toISOString().slice(0, 10);

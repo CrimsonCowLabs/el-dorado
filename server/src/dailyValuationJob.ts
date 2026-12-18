@@ -11,6 +11,8 @@
 // Portfolio's last Daily Valuation), stale, rather than leave the Portfolio out. A stock or ETF
 // without one, or a holding whose asset class can't be found, still leaves its Portfolio out. A
 // closed Position (quantity 0) is skipped: it needs no price and has no row in the Daily Valuation.
+// Before valuing, an option of a manual Portfolio that expired that day (or earlier, on a day the
+// job missed) is settled through the ledger (optionExpiry.ts, ADR-0025).
 //
 // Everything it reads and writes comes in through DailyValuationDeps, so its timing and retries
 // are tested with a fake clock and calendar; dailyValuationLive.ts wires the real ones.
@@ -76,6 +78,12 @@ export interface DailyValuationDeps {
    * restart); false, or a rejection, when that can't be told.
    */
   isMutualFund(symbol: string): Promise<boolean>;
+  /**
+   * Settles the options of manual Portfolios that expired on or before `date` (ADR-0025,
+   * optionExpiry.ts), deciding each from its underlying's close on its expiration day: `closes`
+   * for `date` itself, the Price Bar store for an earlier one the job missed.
+   */
+  settleExpirations(date: string, closes: ReadonlyMap<string, number>): Promise<void>;
 }
 
 export interface DailyValuationResult {
@@ -166,7 +174,18 @@ export async function runDailyValuation(
   const held = positions.map((p) => p.symbol);
   const symbols = [...new Set([...held, ...deps.watchlist()].map((s) => s.trim().toUpperCase()).filter(Boolean))];
   const [closes, quotes] = await Promise.all([deps.refreshDailyCloses(symbols, date), deps.optionQuotes(positions)]);
-  const funds = lastTry ? await mutualFundsWithoutClose(deps, positions, closes) : new Set<string>();
+  // An option that expired today leaves its manual Portfolio through the ledger before the day is
+  // valued (ADR-0025), so it isn't valued as still held. Failing that only leaves it held.
+  try {
+    await deps.settleExpirations(date, closes);
+    for (const p of toValue) {
+      const settled = deps.holdings(p.id);
+      if (settled) Object.assign(p, settled);
+    }
+  } catch (err) {
+    console.warn(`[daily-valuation] ${date}: expired options not settled:`, err instanceof Error ? err.message : err);
+  }
+  const funds = lastTry ? await mutualFundsWithoutClose(deps, openPositions(toValue.flatMap((p) => p.positions)), closes) : new Set<string>();
 
   const done: number[] = [];
   for (const p of toValue) {

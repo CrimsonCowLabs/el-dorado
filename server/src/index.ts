@@ -43,7 +43,7 @@ import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
 import { startDailyValuations } from "./dailyValuationJob.js";
-import { liveBackfillDeps, liveDailyValuationDeps } from "./dailyValuationLive.js";
+import { liveBackfillDeps, liveDailyValuationDeps, settleMissedExpirations } from "./dailyValuationLive.js";
 import { fillMissedValuations, rebuildHistory } from "./dailyValuationBackfill.js";
 import { valuationsRouter } from "./routes/valuations.js";
 import { positionsImportRouter } from "./routes/positionsImport.js";
@@ -313,4 +313,6 @@ startFillImports(brokerRegistry);
 startDailyValuations(liveDailyValuationDeps(workspaceStore));
 // #57: the trading days the job missed while the server was down are backfilled for manual
 // Portfolios, in the background; Linked Portfolios keep a gap. See dailyValuationBackfill.ts.
-void fillMissedValuations(liveBackfillDeps());
+// ADR-0025: options that expired while the server was down are settled first, so the missed
+// days are backfilled without them. See optionExpiry.ts.
+void settleMissedExpirations().then(() => fillMissedValuations(liveBackfillDeps()));
