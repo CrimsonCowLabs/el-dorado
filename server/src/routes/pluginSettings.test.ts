@@ -558,7 +558,7 @@ describe("the tastytrade plugin's setup steps (#42)", () => {
 
     const steps = (await call("/api/settings/plugins")).body.plugins[0].setupSteps;
     expect(steps.map((s: any) => s.kind)).toEqual(["info", "info", "info", "settings", "connected"]);
-    expect(steps[0].url).toBe("https://developer.tastytrade.com/docs/sandbox");
+    expect(steps.slice(0, 2).map((s: any) => s.url)).toEqual(["https://developer.tastytrade.com/docs/authentication/oauth2", "https://developer.tastytrade.com/docs/sandbox"]);
     expect(await done()).toEqual([false, false, false, false, false]);
 
     await put({ sandbox_client_secret: "sb-secret" });

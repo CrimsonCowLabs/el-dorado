@@ -8,53 +8,27 @@
 //   sandbox-orders  the sandbox only: #5's steps 1–5 (#38).
 //
 // It takes no options: no argument, environment variable or setting changes a host or a guard.
-// Credentials come only from `.env.tastytrade-probe` at the repo root (gitignored). Each run
-// writes one JSON record to `data/probe/<mode>/<UTC time>.json` (gitignored), with every secret
-// and token cut out, as is everything it prints. How to set it up and schedule it:
+// Credentials are the first Admin's tastytrade Plugin Settings, read as the server reads them
+// (probe/credentials.js): an ELDORADO_PLUGIN_TASTYTRADE_* env var, else DATA_DIR/terminal.db,
+// opened read-only. Each run writes one JSON record to `data/probe/<mode>/<UTC time>.json`
+// (gitignored), with every secret and token cut out, as is everything it prints. How to set it up and schedule it:
 // docs/research/tastytrade-api.md, "The check script".
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseEnv } from "node:util";
+import { applyEnvFile } from "../../../scripts/load-env.mjs";
+import { readCredentials } from "./credentials.js";
 import { runMarketData } from "./marketData.js";
 import { runSandboxOrders } from "./sandboxOrders.js";
 import { createSecretKeeper, errorText } from "./secrets.js";
 import { runTime } from "./time.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const ENV_FILE = ".env.tastytrade-probe";
 const MODES = /** @type {const} */ (["market-data", "sandbox-orders"]);
 /** @typedef {typeof MODES[number]} Mode */
 
-/** Which env file variables each mode reads. */
-const CREDENTIAL_NAMES = {
-  "market-data": { clientSecret: "TASTYTRADE_PRODUCTION_CLIENT_SECRET", refreshToken: "TASTYTRADE_PRODUCTION_REFRESH_TOKEN" },
-  "sandbox-orders": { clientSecret: "TASTYTRADE_SANDBOX_CLIENT_SECRET", refreshToken: "TASTYTRADE_SANDBOX_REFRESH_TOKEN" },
-};
-
 const USAGE = `Usage: node plugins/tastytrade/probe/cli.js <${MODES.join(" | ")}>
-It takes no options. Credentials come from ${ENV_FILE} at the repo root.`;
-
-/**
- * Reads one mode's credentials from the env file, and nowhere else, with every value the file
- * holds (the other mode's credentials too), all of them to be kept out of the output.
- * @param {string} root
- * @param {Mode} mode
- */
-function readCredentials(root, mode) {
-  let text;
-  try {
-    text = readFileSync(join(root, ENV_FILE), "utf8");
-  } catch {
-    throw new Error(`Couldn't read ${ENV_FILE} at the repo root. Create it as docs/research/tastytrade-api.md describes.`);
-  }
-  const env = parseEnv(text);
-  const names = CREDENTIAL_NAMES[mode];
-  const clientSecret = env[names.clientSecret];
-  const refreshToken = env[names.refreshToken];
-  if (!clientSecret || !refreshToken) throw new Error(`${ENV_FILE} needs ${names.clientSecret} and ${names.refreshToken} for ${mode} mode.`);
-  return { credentials: { clientSecret, refreshToken }, allValues: Object.values(env) };
-}
+It takes no options. Credentials are the first Admin's, saved in Settings › tastytrade.`;
 
 /**
  * The orders earlier sandbox-orders runs placed, from their records.
@@ -106,6 +80,7 @@ function writeNewRecord(dir, stamp, text) {
  * @param {string[]} args
  * @param {{
  *   root?: string;
+ *   env?: NodeJS.ProcessEnv;
  *   fetch?: import("../tastytradeApi.js").FetchLike;
  *   WebSocket?: import("../dxlink.js").SocketClass;
  *   now?: () => Date;
@@ -119,6 +94,7 @@ function writeNewRecord(dir, stamp, text) {
 export async function main(args, deps = {}) {
   const {
     root = REPO_ROOT,
+    env: shellEnv = process.env,
     fetch = globalThis.fetch,
     WebSocket = /** @type {any} */ (globalThis).WebSocket,
     now = () => new Date(),
@@ -137,7 +113,10 @@ export async function main(args, deps = {}) {
   const log = (/** @type {string} */ line) => stderr(secrets.text(line));
 
   try {
-    const { credentials, allValues } = readCredentials(root, mode);
+    // The environment `npm start` gives the server: the shell's, then the repo root's .env.
+    const env = { ...shellEnv };
+    applyEnvFile(join(root, ".env"), env);
+    const { credentials, allValues } = readCredentials(mode, { root, env });
     secrets = createSecretKeeper(credentials);
     for (const value of allValues) secrets.add(value);
     const startedAt = now();

@@ -121,18 +121,9 @@ How the plugin maps the contract onto this (`plugins/tastytrade/orderData.js`):
 - **There is no production order mode.** Nothing in the script places, replaces, cancels or dry-runs an order on production.
 - **Output.** Each run writes one record, `data/probe/<mode>/<UTC time>.json` (never overwriting one): the run's time in UTC and ET, the Market Session then (`packages/market-calendar`), the parsed results, and every request with tastytrade's raw answer. The client secrets, refresh tokens, access tokens and quote token are cut out of the record and of everything it prints, and any field named like a token or secret is blanked. Request bodies aren't kept. Nothing is printed but the record's path, the DXLink stream's log lines and a failure's message.
 
-**Setting it up.** Create `.env.tastytrade-probe` at the repo root (gitignored, as is `data/probe/`), with the credentials of your OAuth apps, made as under "Hosts and credentials" above:
+**Setting it up.** Sign in to El Dorado as the first Admin (the User made at `/setup`) and save the credentials of your OAuth apps, made as under "Hosts and credentials" above, in Settings › tastytrade: the production client secret and refresh token for the `market-data` mode (read scope is enough), and the sandbox's for the `sandbox-orders` mode (read and trade scopes). A mode needs only its own two. These are the same production credentials the tastytrade Market Data Source signs in with.
 
-```sh
-# production: market-data mode (read scope is enough)
-TASTYTRADE_PRODUCTION_CLIENT_SECRET=...
-TASTYTRADE_PRODUCTION_REFRESH_TOKEN=...
-# the sandbox's own OAuth app: sandbox-orders mode (read and trade scopes)
-TASTYTRADE_SANDBOX_CLIENT_SECRET=...
-TASTYTRADE_SANDBOX_REFRESH_TOKEN=...
-```
-
-Only this file is read; the variables aren't taken from the environment. Keep it to yourself (`chmod 600 .env.tastytrade-probe`). A mode needs only its own two lines.
+The script reads them as the server does: the env var `ELDORADO_PLUGIN_TASTYTRADE_<KEY>` (`ELDORADO_PLUGIN_TASTYTRADE_PRODUCTION_REFRESH_TOKEN`, say) if it is set and not empty, else the first Admin's value in `terminal.db`. It finds `terminal.db` in `DATA_DIR`, from the shell or the repo root's `.env` as `npm start` does (a relative one is taken from `server/`, where `npm start` runs the server), else in `data/` at the repo root, and opens it read-only: it never writes to it. Another User's credentials are never read. If a mode's pair is missing, the run says which Setting to save in Settings › tastytrade and exits 1 without calling tastytrade. `data/probe/` is gitignored.
 
 **Running each mode once by hand** (Node 22 or later, for the built-in WebSocket), from the repo root after `npm ci`:
 
@@ -143,7 +134,9 @@ node plugins/tastytrade/probe/cli.js sandbox-orders
 
 Each prints `Wrote data/probe/<mode>/<time>.json`, or why it failed, and exits 0 or 1 (2 for a wrong argument). The token lock still holds within a run: a refused token call isn't retried, so a wrong credential costs one failed login per run.
 
-**Scheduling one weekday night.** The checks run at Mon 16:30 and 20:30, then 22:00, and Tue 02:00, 05:00, 08:00 and 10:00 ET, both modes each time. Install this with `crontab -e`, with `REPO` set to your checkout and `NODE` to `which node` (cron's `PATH` is short). `CRON_TZ` is read by cronie and other Vixie-cron descendants; where it isn't, convert the times to the machine's zone. Remove the lines after the night, or they run every Monday.
+**Scheduling one weekday night.** The checks run at Mon 16:30 and 20:30, then 22:00, and Tue 02:00, 05:00, 08:00 and 10:00 ET, both modes each time. Install this with `crontab -e`, with `REPO` set to your checkout and `NODE` to `which node` (cron's `PATH` is short). Cron doesn't read your shell's profile, so if the server's `DATA_DIR` (or a credential's env var) is set there rather than in the repo root's `.env`, set it in the crontab too. `CRON_TZ` is read by cronie and other Vixie-cron descendants; where it isn't, convert the times to the machine's zone. Remove the lines after the night, or they run every Monday.
+
+An agent may install this crontab for one night, but only with the maintainer's approval at the time, and must remove it the next morning.
 
 ```crontab
 CRON_TZ=America/New_York
