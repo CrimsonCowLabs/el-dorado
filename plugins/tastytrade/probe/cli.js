@@ -10,8 +10,8 @@
 // It takes no options: no argument, environment variable or setting changes a host or a guard.
 // Credentials are the first Admin's tastytrade Plugin Settings, read as the server reads them
 // (probe/credentials.js): an ELDORADO_PLUGIN_TASTYTRADE_* env var, else DATA_DIR/terminal.db,
-// opened read-only. Each run writes one JSON record to `data/probe/<mode>/<UTC time>.json` (gitignored), with every secret
-// and token cut out, as is everything it prints. How to set it up and schedule it:
+// opened read-only. Each run writes one JSON record to `data/probe/<mode>/<UTC time>.json`
+// (gitignored), with every secret and token cut out, as is everything it prints. How to set it up and schedule it:
 // docs/research/tastytrade-api.md, "The check script".
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
