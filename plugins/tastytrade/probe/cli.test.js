@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { openSettingsStore, pluginSettingEnvVar, pluginSettingName, SETTINGS_TABLE_SQL } from "../../../server/src/config.ts";
 import { FIRST_ADMIN_ID } from "../../../server/src/users.ts";
 import { accountsResponse, fakeFetch, fakeWebSocketClass, json, placedOrderResponse, quoteTokenResponse, tokenResponse } from "../testing/fakeTastytrade.js";
@@ -18,6 +18,19 @@ const SECRETS = {
   quoteToken: "fake-dxlink-quote-token-GGGG",
 };
 const NOW = new Date("2026-12-15T03:00:00Z");
+
+/** Every temporary directory a test made, removed after it. */
+/** @type {string[]} */
+const tempDirs = [];
+/** A new empty directory under the OS temp directory, removed after the test. @param {string} prefix */
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 /** A credential's env var, named as the server names it. */
 const ENV = (/** @type {string} */ key) => pluginSettingEnvVar("tastytrade", key);
 
@@ -35,7 +48,7 @@ const FIRST_ADMIN_CREDENTIALS = {
  * @param {{ stored?: Record<number, Record<string, string>>; dataDir?: string }} [options]
  */
 function repo({ stored = { [FIRST_ADMIN_ID]: FIRST_ADMIN_CREDENTIALS }, dataDir } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "probe-"));
+  const root = tempDir("probe-");
   const dir = dataDir ?? join(root, "data");
   mkdirSync(dir, { recursive: true });
   const db = new Database(join(dir, "terminal.db"));
@@ -149,7 +162,7 @@ describe("the check script's command line", () => {
     const stored = await cli(["sandbox-orders"], repo(), echoingFetch(), env);
     expect(stored.fetch.calls.find((c) => c.url.endsWith("/oauth/token")).body).toMatchObject({ client_secret: SECRETS.sandboxSecret });
 
-    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const root = tempDir("probe-");
     const onlyEnv = await cli(["sandbox-orders"], root, echoingFetch(), { ...env, [ENV("sandbox_client_secret")]: "env-sandbox-secret-JJJJ" });
     expect(onlyEnv.code).toBe(0);
     expect(existsSync(join(root, "data", "terminal.db"))).toBe(false);
@@ -175,7 +188,7 @@ describe("the check script's command line", () => {
   });
 
   it("finds terminal.db in DATA_DIR, from the shell or the repo root's .env, and never writes to it", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "probe-data-"));
+    const dataDir = tempDir("probe-data-");
     const root = repo({ dataDir });
     const before = readFileSync(join(dataDir, "terminal.db"));
     expect((await cli(["market-data"], root, echoingFetch(), { DATA_DIR: dataDir })).code).toBe(0);
@@ -190,7 +203,7 @@ describe("the check script's command line", () => {
   });
 
   it("says where it looked when there is no terminal.db, and calls nothing", async () => {
-    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const root = tempDir("probe-");
     const { code, err, fetch } = await cli(["market-data"], root);
     expect(code).toBe(1);
     expect(fetch.calls).toEqual([]);
@@ -200,7 +213,7 @@ describe("the check script's command line", () => {
   });
 
   it("takes a relative DATA_DIR from server/, where npm start runs the server", async () => {
-    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const root = tempDir("probe-");
     repo({ dataDir: join(root, "server", "my-data") });
     const { code, err } = await cli(["market-data"], root, echoingFetch(), { DATA_DIR: "./my-data" });
     expect(err).toBe("");
@@ -208,7 +221,7 @@ describe("the check script's command line", () => {
   });
 
   it("says to start El Dorado when terminal.db has no Plugin Settings yet", async () => {
-    const root = mkdtempSync(join(tmpdir(), "probe-"));
+    const root = tempDir("probe-");
     mkdirSync(join(root, "data"));
     new Database(join(root, "data", "terminal.db")).close();
     const { code, err, fetch } = await cli(["market-data"], root);
