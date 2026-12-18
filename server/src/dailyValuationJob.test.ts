@@ -92,6 +92,7 @@ let closes: Record<string, number>;
 let refreshed: string[][];
 let imported: Record<string, number>;
 let funds: Set<string>;
+let settled: Array<{ date: string; closes: ReadonlyMap<string, number> }>;
 let deps: DailyValuationDeps;
 
 afterEach(() => vi.restoreAllMocks());
@@ -108,6 +109,7 @@ beforeEach(() => {
   refreshed = [];
   imported = {};
   funds = new Set(["FXAIX", "QZFUX"]);
+  settled = [];
   const holdings: Record<number, { positions: SingleLegPosition[]; cash: number }> = {
     1: { positions: [stock("AAPL", 2)], cash: 100 },
     2: { positions: [stock("MSFT", 1)], cash: 50 },
@@ -126,10 +128,36 @@ beforeEach(() => {
     optionQuotes: async () => () => null,
     importedPrice: (id, symbol, onOrBefore) => (id === 1 && onOrBefore === "2026-11-27" ? (imported[symbol] ?? null) : null),
     isMutualFund: async (symbol) => funds.has(symbol),
+    settleExpirations: async (date, dayCloses) => void settled.push({ date, closes: dayCloses }),
   };
 });
 
 describe("runDailyValuation", () => {
+  it("settles expired options (ADR-0025) from the day's fresh closes before valuing, so the day's row already reflects them", async () => {
+    const expiring: SingleLegPosition = {
+      symbol: "AAPL", instrumentType: "OPTION", optionType: "CALL", strike: 300, expiration: "2026-11-25", quantity: 1, avgCost: 2, realizedPnl: 0, multiplier: 100,
+    };
+    let positions: SingleLegPosition[] = [stock("AAPL", 2), expiring];
+    deps.holdings = (id) => (id === 1 ? { positions, cash: 100 } : null);
+    // The ledger write takes the worthless call out of what Portfolio 1 holds.
+    deps.settleExpirations = async (date, dayCloses) => {
+      settled.push({ date, closes: dayCloses });
+      positions = [stock("AAPL", 2), { ...expiring, quantity: 0, realizedPnl: -200 }];
+    };
+    const result = await runDailyValuation("2026-11-25", deps);
+    expect(settled).toEqual([{ date: "2026-11-25", closes: new Map([["AAPL", 200]]) }]);
+    expect(result).toEqual({ valued: [1], failed: [] });
+    expect(store.get(1, "2026-11-25")).toMatchObject({ value: 500 });
+    expect(store.get(1, "2026-11-25")?.positions.map((p) => p.instrumentType)).toEqual(["EQUITY"]);
+  });
+
+  it("values every Portfolio even when settling expired options fails", async () => {
+    deps.settleExpirations = async () => {
+      throw new Error("db locked");
+    };
+    expect(await runDailyValuation("2026-11-25", deps)).toEqual({ valued: [1, 2], failed: [] });
+  });
+
   it("refreshes daily Price Bars for every held and watched symbol, then stores a live Daily Valuation of every Portfolio", async () => {
     const result = await runDailyValuation("2026-11-25", deps);
     expect(refreshed).toEqual([["AAPL", "MSFT", "NVDA"]]);
