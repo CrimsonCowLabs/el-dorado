@@ -175,7 +175,7 @@ export async function main(args, deps = {}) {
       const candidates = [
         { label: "localhost", redirectUri: `http://localhost:${port}/callback` },
         { label: "127.0.0.1", redirectUri: `http://127.0.0.1:${port}/callback` },
-        { label: "LAN hostname", redirectUri: `http://${lanHost}:${port}/callback` },
+        { label: `--lan-host ${lanHost}`, redirectUri: `http://${lanHost}:${port}/callback` },
         ...(publicUrl ? [{ label: "public https domain", redirectUri: `${publicUrl}/callback` }] : []),
       ];
       const matrix = await redirectMatrix({ fetch: guarded, candidates });
