@@ -34,6 +34,7 @@ import {
   sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  viewOnlyNotice,
   withDeclaredSessions,
   withRefusedWarnings,
   type BrokerLimits,
@@ -282,7 +283,7 @@ export default function OrderTicketWidget() {
   });
   const { data: settings } = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => apiGet<SettingsResponse>("/api/settings") });
 
-  const linked = orderablePortfolios(portfolios);
+  const linked = orderablePortfolios(portfolios, brokers);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
   const broker = target ? brokers.find((b) => b.id === target.link.brokerId) : undefined;
   const choices = offeredChoices(broker?.limits);
@@ -341,7 +342,7 @@ export default function OrderTicketWidget() {
   if (linked.length === 0 || !target) {
     return (
       <div className="p-2 dim" data-testid="order-ticket">
-        Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first.
+        {viewOnlyNotice(portfolios, brokers) ?? "Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first."}
       </div>
     );
   }

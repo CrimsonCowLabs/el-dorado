@@ -32,6 +32,7 @@ import {
   sessionsWarning,
   TIME_IN_FORCE_LABELS,
   tradingSwitchOff,
+  viewOnlyNotice,
   withRefusedWarnings,
   type BrokerLimits,
   type OrderPreviewResponse,
@@ -115,7 +116,7 @@ export default function OpenOrdersWidget() {
     queryKey: ["brokers"],
     queryFn: () => apiGet<Array<BrokerSummary & { limits?: BrokerLimits }>>("/api/brokers"),
   });
-  const linked = orderablePortfolios(portfolios);
+  const linked = orderablePortfolios(portfolios, brokers);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
   // A replacement's time-in-force is one the Broker declared, and REPLACE is offered only for an
   // order in sessions it declared; the core refuses any other.
@@ -205,7 +206,7 @@ export default function OpenOrdersWidget() {
   if (linked.length === 0 || !target) {
     return (
       <div className="p-2 dim" data-testid="open-orders">
-        Open orders belong to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first.
+        {viewOnlyNotice(portfolios, brokers) ?? "Open orders belong to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first."}
       </div>
     );
   }

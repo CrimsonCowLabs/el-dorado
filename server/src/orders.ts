@@ -234,6 +234,7 @@ export function checkOrder(raw: unknown, limits: BrokerLimits): { ok: true; orde
     ...(sessions ? { sessions } : {}),
   };
 
+  if (limits.orderTypes.length === 0) return refuse(400, "outside_limits", "this Broker takes no orders through El Dorado: its Linked Portfolios are view only");
   if (legs.length > limits.maxLegs) return refuse(400, "outside_limits", `this Broker takes orders of at most ${limits.maxLegs} ${limits.maxLegs === 1 ? "Leg" : "Legs"}`);
   const instrument = legs.find((l) => !limits.instrumentTypes.includes(l.instrumentType));
   if (instrument) return refuse(400, "outside_limits", `this Broker doesn't trade ${instrument.instrumentType}`);

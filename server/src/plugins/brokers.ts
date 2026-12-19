@@ -117,11 +117,11 @@ const BROKER_METHODS = [
   "cancelOrder",
 ] as const satisfies ReadonlyArray<keyof Broker>;
 
-/** A non-empty list drawn from `allowed`, without repeats, or throws naming the field. */
-function someOf<T extends string>(value: unknown, allowed: readonly T[], field: string): T[] {
+/** A list drawn from `allowed`, without repeats and not empty unless `mayBeEmpty`, or throws naming the field. */
+function someOf<T extends string>(value: unknown, allowed: readonly T[], field: string, { mayBeEmpty = false } = {}): T[] {
   const ok =
     Array.isArray(value) &&
-    value.length > 0 &&
+    (value.length > 0 || mayBeEmpty) &&
     value.every((v) => (allowed as readonly unknown[]).includes(v)) &&
     new Set(value).size === value.length;
   if (!ok) throw new Error(`its Broker's limits.${field} must list some of ${allowed.join(", ")}`);
@@ -168,7 +168,8 @@ function validateLimits(raw: unknown): BrokerLimits {
   return Object.freeze({
     maxLegs,
     instrumentTypes: Object.freeze(someOf(l.instrumentTypes, BROKER_INSTRUMENT_TYPES, "instrumentTypes")),
-    orderTypes: Object.freeze(someOf(l.orderTypes, BROKER_ORDER_TYPES, "orderTypes")),
+    // Empty for a Broker that takes no orders (Plugin API 2.9.0, #125).
+    orderTypes: Object.freeze(someOf(l.orderTypes, BROKER_ORDER_TYPES, "orderTypes", { mayBeEmpty: true })),
     timeInForce: Object.freeze(someOf(l.timeInForce, BROKER_TIME_IN_FORCE, "timeInForce")),
     // Optional (Plugin API 1.4.0, ADR-0013): left out, the Broker takes `core` orders only.
     ...(l.sessions !== undefined ? { sessions: validateSessions(l.sessions) } : {}),

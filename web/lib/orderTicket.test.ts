@@ -20,6 +20,7 @@ import {
   sessionsOffered,
   sessionsWarning,
   tradingSwitchOff,
+  viewOnlyNotice,
   withDeclaredSessions,
   withRefusedWarnings,
   type BrokerLimits,
@@ -127,7 +128,20 @@ describe("the ticket's other rules", () => {
     const link = { brokerId: "paper-broker", accountId: "A", accountName: "A", environment: "sandbox" as const, linkedAt: "x", fillsFrom: null, fillsThrough: null, brokerAvailable: true };
     const main = { id: 1, name: "Main", accountType: "taxable" as const, link: null, cashBalance: 0, cashUpdatedAt: null };
     const paper = { id: 2, name: "Paper", accountType: "taxable" as const, link, cashBalance: null, cashUpdatedAt: null };
-    expect(orderablePortfolios([main, paper]).map((p) => p.id)).toEqual([2]);
+    expect(orderablePortfolios([main, paper], []).map((p) => p.id)).toEqual([2]);
+  });
+
+  it("leaves out a Linked Portfolio whose Broker takes no orders, and says why there is none (#125)", () => {
+    const portfolio = (id: number, brokerId: string | null) => ({
+      id, name: `P${id}`, accountType: "taxable" as const, cashBalance: null, cashUpdatedAt: null,
+      link: brokerId === null ? null : { brokerId, accountId: "A", accountName: "A", environment: "production" as const, linkedAt: "x", fillsFrom: null, fillsThrough: null, brokerAvailable: true },
+    });
+    const limits = (orderTypes: BrokerLimits["orderTypes"]): BrokerLimits => ({ maxLegs: 1, instrumentTypes: ["EQUITY"], orderTypes, timeInForce: ["day"] });
+    const brokers = [{ id: "views", limits: limits([]) }, { id: "trades", limits: limits(["limit"]) }];
+    expect(orderablePortfolios([portfolio(1, null), portfolio(2, "views"), portfolio(3, "trades")], brokers).map((p) => p.id)).toEqual([3]);
+    expect(viewOnlyNotice([portfolio(1, null), portfolio(2, "views")], brokers)).toMatch(/view only/);
+    expect(viewOnlyNotice([portfolio(1, null)], brokers)).toBeNull();
+    expect(viewOnlyNotice([portfolio(2, "views"), portfolio(3, "trades")], brokers)).toBeNull();
   });
 
   it("names the Order Environment plainly", () => {

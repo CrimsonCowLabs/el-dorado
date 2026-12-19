@@ -120,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.8.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.9.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -1094,6 +1094,13 @@ describe("a Broker", () => {
     expect(plain.limits.sessions).toBeUndefined();
   });
 
+  it("takes a Broker that declares no order types: it takes no orders (Plugin API 2.9.0, #125)", async () => {
+    const { brokers, log, load } = setup({ view: { pkg: manifest("view"), entry: async () => ({ default: registering(withLimits({ orderTypes: [] })) }) } });
+    await load(["view"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(brokers.list()[0].limits.orderTypes).toEqual([]);
+  });
+
   it.each([
     [broker({ subscribeFills: "yes" }), /its Broker's "subscribeFills" must be a function when given/],
     [null, /a Broker must be an object/],
@@ -1105,7 +1112,8 @@ describe("a Broker", () => {
     [withLimits({ maxLegs: 0 }), /maxLegs must be a whole number from 1 to 4/],
     [withLimits({ maxLegs: 1.5 }), /maxLegs must be a whole number from 1 to 4/],
     [withLimits({ instrumentTypes: ["FUTURE"] }), /instrumentTypes must list some of EQUITY, OPTION/],
-    [withLimits({ orderTypes: [] }), /orderTypes must list some of market, limit, stop, stop_limit/],
+    [withLimits({ instrumentTypes: [] }), /instrumentTypes must list some of EQUITY, OPTION/],
+    [withLimits({ orderTypes: ["iceberg"] }), /orderTypes must list some of market, limit, stop, stop_limit/],
     [withLimits({ timeInForce: ["ioc"] }), /timeInForce must list some of day, gtc/],
     [withLimits({ sessions: [] }), /limits.sessions must list session sets, one of them \["core"\]/],
     [withLimits({ sessions: "all" }), /limits.sessions must list session sets/],

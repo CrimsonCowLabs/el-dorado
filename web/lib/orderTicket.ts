@@ -251,9 +251,18 @@ export function awaitsAcknowledgement<O>(previewed: PreviewedOrder<O> | null): b
   return !!previewed && previewed.response.preview.warnings.length > 0 && previewed.acknowledged !== true;
 }
 
-/** The Portfolios an order can target: the Linked ones. */
-export function orderablePortfolios(portfolios: readonly Portfolio[]): Array<Portfolio & { link: PortfolioLink }> {
-  return portfolios.filter((p): p is Portfolio & { link: PortfolioLink } => p.link !== null);
+/** The Portfolios an order can target: the Linked ones, but for those whose Broker declares that it takes no orders (#125). */
+export function orderablePortfolios(
+  portfolios: readonly Portfolio[],
+  brokers: ReadonlyArray<{ id: string; limits?: BrokerLimits }>
+): Array<Portfolio & { link: PortfolioLink }> {
+  const viewOnly = new Set(brokers.filter((b) => b.limits?.orderTypes.length === 0).map((b) => b.id));
+  return portfolios.filter((p): p is Portfolio & { link: PortfolioLink } => p.link !== null && !viewOnly.has(p.link.brokerId));
+}
+
+/** Why no order can be placed though there is a Linked Portfolio: every one's Broker takes none (#125). Null otherwise. */
+export function viewOnlyNotice(...[portfolios, brokers]: Parameters<typeof orderablePortfolios>): string | null {
+  return portfolios.some((p) => p.link !== null) && orderablePortfolios(portfolios, brokers).length === 0 ? "Your Linked Portfolios are view only: their Brokers take no orders through El Dorado." : null;
 }
 
 /** How the ticket names an Order Environment, always on show. */

@@ -85,6 +85,15 @@ describe("OrderTicketWidget", () => {
     expect(html).toMatch(/<a [^>]*data-testid="broker-plugin-link"[^>]*href="\/settings\/plugins\/paper-broker"/);
   });
 
+  it("doesn't offer a Linked Portfolio whose Broker takes no orders, and says why (#125)", () => {
+    answers.portfolios = [{ id: 4, name: "Robinhood Individual", link: { ...link("production"), brokerId: "robinhood" } }];
+    answers.brokers = [{ id: "robinhood", name: "Robinhood", enabled: true, limits: { maxLegs: 1, instrumentTypes: ["EQUITY", "OPTION"], orderTypes: [], timeInForce: ["day", "gtc"] } }];
+    const html = renderToStaticMarkup(<OrderTicketWidget />);
+    expect(html).toContain("view only");
+    expect(html).not.toContain("Robinhood Individual");
+    expect(html).not.toContain("PLACE");
+  });
+
   it("points to linking an account when there's no Linked Portfolio", () => {
     answers.portfolios = [{ id: 1, name: "Main", link: null }];
     expect(renderToStaticMarkup(<OrderTicketWidget />)).toContain("LINK ACCOUNT");

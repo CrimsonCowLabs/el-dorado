@@ -99,6 +99,10 @@
 // plugin its `state` names (see `PluginSetupStepAction`). All are additive: an older core ignores
 // `managed` and `action` and has no `setSetting`, so a plugin feature-detects that.
 //
+// Plugin API 2.9.0 lets a Broker's `limits.orderTypes` be empty (#125): a Broker that shows accounts
+// and takes no orders. The core then refuses every order for it, and the order ticket leaves its
+// Linked Portfolios out. An older core fails a plugin whose Broker declares none.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -109,7 +113,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.8.0";
+export declare const PLUGIN_API_VERSION: "2.9.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -574,7 +578,10 @@ export interface BrokerLimits {
   maxLegs: number;
   /** At least one of `BROKER_INSTRUMENT_TYPES`. */
   instrumentTypes: readonly BrokerInstrumentType[];
-  /** At least one of `BROKER_ORDER_TYPES`. */
+  /**
+   * Some of `BROKER_ORDER_TYPES`. Empty (Plugin API 2.9.0, #125) for a Broker that takes no orders:
+   * the core refuses every one, and the order ticket doesn't offer its Linked Portfolios.
+   */
   orderTypes: readonly BrokerOrderType[];
   /** At least one of `BROKER_TIME_IN_FORCE`. */
   timeInForce: readonly BrokerTimeInForce[];
