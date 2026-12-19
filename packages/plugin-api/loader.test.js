@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -8,6 +8,11 @@ import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig
 describe("PLUGIN_API_VERSION", () => {
   it("is 2.11.0: 2.0.0 was the El Dorado rename (ADR-0015), a breaking change, 2.1.0 added the preview_warnings refusal (#26), 2.2.0 reportConnectionStatus (#33), 2.3.0 hosted-API writes (#39), 2.4.0 required settings (#40), 2.5.0 a Broker account's accountType (#54), 2.6.0 per-user Plugin Settings (#65), 2.7.0 onUserRemoved (#67), 2.8.0 sign-in through a plugin's own routes (#124), 2.9.0 a Broker that takes no orders (#125), 2.10.0 a report that names its User (#127) and 2.11.0 orders that wait for approval (#130)", () => {
     expect(PLUGIN_API_VERSION).toBe("2.11.0");
+  });
+
+  it("is the version in the package manifest, so a release can't ship a constant that doesn't match (#141)", () => {
+    const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+    expect(manifest.version).toBe(PLUGIN_API_VERSION);
   });
 });
 

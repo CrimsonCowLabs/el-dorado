@@ -651,7 +651,7 @@ To bake in other plugins:
     └── store/                # Zustand store (workspace layout, persisted)
 ```
 
-Run every test suite with `npm test`: each workspace's Vitest suite plus the Node tests for `scripts/` (`npm run test:scripts`). The tests call no outside services (a few start local servers). `npm run typecheck` typechecks every workspace. To run one workspace's tests, use `npm run test -w <workspace>`, e.g. `npm run test -w web`. Every workspace must define `test` and `typecheck` scripts. This fork runs no hosted CI (GitHub Actions is off), so `npm test`, `npm run typecheck` and `npm run build`, run locally, are the gate every change must pass before it's merged.
+Run every test suite with `npm test`: each workspace's Vitest suite plus the Node tests for `scripts/` (`npm run test:scripts`). The tests call no outside services (a few start local servers). `npm run typecheck` typechecks every workspace. `npm run check:plugin-api-tarball` packs the Plugin API package, without publishing it, and checks the tarball's files and that a throwaway plugin typechecks against it. To run one workspace's tests, use `npm run test -w <workspace>`, e.g. `npm run test -w web`. Every workspace must define `test` and `typecheck` scripts. This fork runs no hosted CI (GitHub Actions is off), so `npm test`, `npm run typecheck`, `npm run check:plugin-api-tarball` and `npm run build`, run locally, are the gate every change must pass before it's merged.
 
 <br/>
 
@@ -675,7 +675,7 @@ This fork is maintained on its own, and its changes aren't sent upstream. Issues
 - Open an [issue](https://github.com/CrimsonCowLabs/el-dorado/issues) first for anything non‑trivial, so the approach is agreed before you invest the time.
 - Use the domain terms in [`CONTEXT.md`](CONTEXT.md) (LLM Provider, Linked Portfolio, Price Bar, Market Data Source, …), and record a hard‑to‑reverse decision as an ADR in [`docs/adr/`](docs/adr).
 - New features that fit a [plugin](#writing-a-plugin) belong in one rather than in the core.
-- There's no hosted CI, so run `npm test`, `npm run typecheck` and `npm run build` before you open a pull request.
+- There's no hosted CI, so run `npm test`, `npm run typecheck`, `npm run check:plugin-api-tarball` and `npm run build` before you open a pull request.
 
 <br/>
 
