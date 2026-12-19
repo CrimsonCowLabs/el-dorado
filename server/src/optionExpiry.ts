@@ -19,7 +19,7 @@
 //
 // A Linked Portfolio is left alone: its Positions are what its Broker reports (ADR-0011), and the
 // Broker removes an expired option itself.
-import { coreHours, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { coreHours, EQUITY_SESSION_MINUTES, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { writeAuditLog } from "./audit.js";
 import { db } from "./db.js";
 import { insertAiSpreadClose, insertAiTransaction } from "./ledgerWrites.js";
@@ -53,7 +53,7 @@ export function settlementDay(expiration: string): string {
 
 /** The instant of a trading day's core close (16:00 ET, 13:00 on an early close), as an ISO string. */
 export function closeInstant(day: string): string {
-  const close = coreHoursOn(day)?.close ?? 16 * 60;
+  const close = coreHoursOn(day)?.close ?? EQUITY_SESSION_MINUTES.coreClose;
   for (const offsetHours of [5, 4]) {
     const at = new Date(Date.parse(`${day}T00:00:00Z`) + (close + offsetHours * 60) * 60_000);
     const et = etClock(at);
