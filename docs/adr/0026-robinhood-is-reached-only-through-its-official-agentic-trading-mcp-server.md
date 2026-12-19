@@ -4,7 +4,7 @@ status: accepted
 
 # Robinhood is reached only through its official Agentic Trading MCP server
 
-Users want Robinhood as a Broker and a Market Data Source, beside tastytrade (#120). There are two ways in: the private `api.robinhood.com` endpoints, with the user's username and password, and the **Agentic Trading MCP server** Robinhood opened to outside AI agents, at `https://agent.robinhood.com/mcp/trading`. A read-only spike (#122) signed in to the MCP server with a real account and recorded what it offers. Its findings are in [`docs/research/robinhood-mcp.md`](../research/robinhood-mcp.md), the evidence for this ADR. The Plugin itself isn't built yet: so far `plugins/robinhood` holds only the read-only check script, and this ADR binds the tickets that build the rest.
+Users want Robinhood as a Broker and a Market Data Source, beside tastytrade (#120). There are two ways in: the private `api.robinhood.com` endpoints, with the user's username and password, and the **Agentic Trading MCP server** Robinhood opened to outside AI agents, at `https://agent.robinhood.com/mcp/trading`. A read-only spike (#122) signed in to the MCP server with a real account and recorded what it offers. Its findings are in [`docs/research/robinhood-mcp.md`](../research/robinhood-mcp.md), the evidence for this ADR. When this was decided `plugins/robinhood` held only the read-only check script; this ADR binds the tickets that build the rest.
 
 ## Decision
 
@@ -30,7 +30,7 @@ Robinhood's support page, [Connect your AI agent](https://robinhood.com/us/en/su
 
 **Market data comes from the first Admin's sign-in, server-wide**, as tastytrade's does (ADR-0021). Each User's Broker uses only their own sign-in.
 
-**The Plugin owns its OAuth redirect flow**, through its own routes, with Setup steps that explain it: dynamic client registration, a public client, PKCE S256 and a refresh token kept per User. The core gets no OAuth facility until a second Plugin needs one; with one caller we would be guessing its shape.
+**The Plugin owns its OAuth redirect flow**, through its own routes, with Setup steps that explain it: dynamic client registration, a public client, PKCE S256 and a refresh token kept per User. The core gets no OAuth facility until a second Plugin needs one; with one caller we would be guessing its shape. Building it (#124) took three small additions to the Plugin API (2.8.0) that know nothing of OAuth: `setSetting` for a Setting the Plugin saves itself, a button on a setup step, and the web app's `/callback`, which hands the request to the Plugin its `state` names. That last one exists because `/callback` is the only path confirmed below, and a Plugin's routes are all under `/api/plugins/<id>`.
 
 **It signs in on `http://localhost:<port>/callback` only.** Robinhood's registration accepted every plain-HTTP address tried (`localhost`, `127.0.0.1`, a `.local` name, a LAN IP and a Tailscale name), but only the localhost one is confirmed at the authorize page, where a sign-in completed. For an install on another machine, the Setup steps explain how to reach it on localhost through an SSH tunnel. Other addresses are offered only once a live check (#135) confirms them.
 

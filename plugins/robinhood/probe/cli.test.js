@@ -312,7 +312,10 @@ describe("redaction", () => {
     }
     const redacted = JSON.parse(text);
     const portfolio = redacted.calls.find((c) => c.purpose === "balances");
-    expect(portfolio.shape).toEqual({ account_number: "string", equity: "string (decimal)", cash: "string (decimal)", buying_power: "string (decimal)" });
+    expect(portfolio.shape).toEqual({
+      data: { account_number: "string", equity: "string (decimal)", cash: "string (decimal)", buying_power: "string (decimal)" },
+      guide: "string",
+    });
     expect(portfolio.arguments).toEqual({ account_number: "string" });
     expect(redacted.tools).toHaveLength(13);
     expect(redacted.analysis.options.nearestExpiry).toBe("2026-12-18");

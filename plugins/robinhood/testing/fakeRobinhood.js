@@ -1,10 +1,13 @@
 // @ts-check
-// A fake of Robinhood's Agentic Trading MCP server for the check script's tests (#121), answered
+// A fake of Robinhood's Agentic Trading MCP server for the Plugin's and the check script's tests
+// (#121, #124), answered
 // in-process through a fetch: OAuth discovery, dynamic client registration, the authorize page
 // (approving at once), the token endpoint (PKCE S256, refresh tokens that rotate) and the MCP
 // endpoint itself, served by the MCP SDK's own server. Its tools are guesses at Robinhood's, with
 // a few traps for the guard: an order tool, an order tool that claims to be read-only, a tool
-// not annotated read-only, and one nobody allowlists. No test touches the network.
+// not annotated read-only, and one nobody allowlists. `get_accounts`, and the `{ data, guide }` every
+// answer comes in, are as the spike recorded them (docs/research/robinhood-mcp.md). No test touches
+// the network.
 import { createHash, randomBytes } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -80,33 +83,50 @@ const bars = (times) => times.map((begins_at) => ({ begins_at, open_price: "600.
  *   now: () => Date;
  *   acceptRedirect?: (uri: string) => boolean;
  *   rateLimitedCalls?: number[];
- * }} options `rateLimitedCalls`: which MCP POSTs (1-based) answer 429.
+ *   rotates?: boolean;
+ *   expiresIn?: number;
+ *   streams?: boolean;
+ *   keepsSessions?: boolean;
+ * }} options `rateLimitedCalls`: which MCP POSTs (1-based) answer 429. `rotates`: whether a refresh
+ *   replaces the refresh token (it does by default). `expiresIn`: an access token's seconds.
+ *   `streams`: answer tool calls as an event stream. `keepsSessions`: name an MCP session and
+ *   refuse a call without it.
  */
-export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(uri), rateLimitedCalls = [] }) {
+export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(uri), rateLimitedCalls = [], rotates = true, expiresIn = 3600, streams = false, keepsSessions = false }) {
   /** @type {Map<string, { redirect_uris: string[]; client_name: string; token_endpoint_auth_method: string }>} */
   const clients = new Map();
   /** @type {Map<string, { clientId: string; challenge: string; redirectUri: string }>} */
   const codes = new Map();
-  const accessTokens = new Set();
+  /** Live tokens, each with the sign-in it came from: 1 for the first code exchanged, and so on. @type {Map<string, number>} */
+  const accessTokens = new Map();
+  /** @type {Map<string, { clientId: string; signIn: number }>} */
   const refreshTokens = new Map();
+  let signIns = 0;
+  /** Live MCP sessions, with `keepsSessions`. @type {Set<string>} */
+  const mcpSessions = new Set();
   const log = {
     registrations: /** @type {any[]} */ ([]),
     authorizations: /** @type {any[]} */ ([]),
     grants: /** @type {string[]} */ ([]),
     rpc: /** @type {string[]} */ ([]),
     toolCalls: /** @type {{ name: string; arguments: any }[]} */ ([]),
+    /** Which sign-in each tool call was made with. */
+    callers: /** @type {(number | undefined)[]} */ ([]),
     requests: /** @type {{ method: string; path: string; at: number }[]} */ ([]),
     issuedTokens: /** @type {string[]} */ ([]),
   };
   let mcpPosts = 0;
 
-  const issue = (/** @type {string} */ clientId) => {
+  const issue = (/** @type {string} */ clientId, /** @type {number} */ signIn, kept = "") => {
     const access = `fake-access-${b64url(randomBytes(12))}`;
+    accessTokens.set(access, signIn);
+    log.issuedTokens.push(access);
+    const answer = { access_token: access, token_type: "Bearer", expires_in: expiresIn };
+    if (kept) return json(200, answer);
     const refresh = `fake-refresh-${b64url(randomBytes(12))}`;
-    accessTokens.add(access);
-    refreshTokens.set(refresh, clientId);
-    log.issuedTokens.push(access, refresh);
-    return json(200, { access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refresh });
+    refreshTokens.set(refresh, { clientId, signIn });
+    log.issuedTokens.push(refresh);
+    return json(200, { ...answer, refresh_token: refresh });
   };
 
   /** @param {string} name @param {any} args */
@@ -134,9 +154,9 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
         return { results: args.instrument_ids.map((/** @type {string} */ id) => ({ instrument_id: id, mark_price: "4.20", ...(id === DEEP_OPTION_ID ? { delta: null, gamma: null } : { delta: "0.5012", gamma: "0.0301", theta: "-0.4100", vega: "0.1500", implied_volatility: "0.1820" }) })) };
       case "get_accounts":
         return {
-          results: [
-            { account_number: ACCOUNT_NUMBER, type: "margin", agentic_allowed: false, buying_power: BALANCES.buying_power },
-            { account_number: MCP_ACCOUNT_NUMBER, type: "cash", agentic_allowed: true, buying_power: "0.00" },
+          accounts: [
+            { account_number: ACCOUNT_NUMBER, rhs_account_number: ACCOUNT_NUMBER, type: "margin", unsettled_funds: "0.00", brokerage_account_type: "individual", is_default: true, agentic_allowed: false, option_level: "option_level_2", management_type: "", affiliate: "RHF", state: "active", deactivated: false, permanently_deactivated: false },
+            { account_number: MCP_ACCOUNT_NUMBER, rhs_account_number: MCP_ACCOUNT_NUMBER, type: "limited_margin", unsettled_funds: "0.00", brokerage_account_type: "individual", is_default: false, agentic_allowed: true, option_level: "option_level_2", management_type: "", affiliate: "RHF", state: "active", deactivated: false, permanently_deactivated: false },
           ],
         };
       case "get_portfolio":
@@ -148,15 +168,18 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
     }
   }
 
-  function mcpServer() {
+  /** @param {number | undefined} signIn */
+  function mcpServer(signIn) {
     const server = new Server({ name: "robinhood-fake", version: "0.0.1" }, { capabilities: { tools: {} }, instructions: "A fake." });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const { name, arguments: args = {} } = request.params;
+      const { name } = request.params;
+      const args = /** @type {any} */ (request.params.arguments ?? {});
       log.toolCalls.push({ name, arguments: args });
+      log.callers.push(signIn);
       if (!TOOLS.some((t) => t.name === name)) return { isError: true, content: [{ type: "text", text: `Unknown tool ${name}` }] };
       if (name === "get_quotes" && args.symbols.some((/** @type {string} */ s) => !/^[A-Z]+$/.test(s))) return { isError: true, content: [{ type: "text", text: "Unknown symbol." }] };
-      return { content: [{ type: "text", text: JSON.stringify(answer(name, args)) }] };
+      return { content: [{ type: "text", text: JSON.stringify({ data: answer(name, args), guide: "Prose for a chat agent." }) }] };
     });
     return server;
   }
@@ -173,11 +196,18 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
     for (const m of Array.isArray(body) ? body : [body]) if (m?.method) log.rpc.push(m.method);
     const limits = { "x-ratelimit-limit": "60", "x-ratelimit-remaining": String(Math.max(0, 60 - mcpPosts)) };
     if (rateLimitedCalls.includes(mcpPosts)) return json(429, { error: "rate_limited" }, { ...limits, "retry-after": "3" });
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    await mcpServer().connect(transport);
+    const opens = body?.method === "initialize";
+    if (keepsSessions && !opens && !mcpSessions.has(request.headers.get("mcp-session-id") ?? "")) return json(404, { error: "session_not_found" });
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !streams });
+    await mcpServer(accessTokens.get(bearer)).connect(transport);
     const response = await transport.handleRequest(request);
     const headers = new Headers(response.headers);
     for (const [k, v] of Object.entries(limits)) headers.set(k, v);
+    if (keepsSessions && opens) {
+      const id = `session-${b64url(randomBytes(9))}`;
+      mcpSessions.add(id);
+      headers.set("mcp-session-id", id);
+    }
     return new Response(response.body, { status: response.status, headers });
   }
 
@@ -232,14 +262,15 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
         const verifier = form.get("code_verifier") ?? "";
         if (!entry || entry.clientId !== form.get("client_id") || entry.redirectUri !== form.get("redirect_uri")) return json(400, { error: "invalid_grant" });
         if (b64url(createHash("sha256").update(verifier).digest()) !== entry.challenge) return json(400, { error: "invalid_grant", error_description: "PKCE verification failed" });
-        return issue(entry.clientId);
+        return issue(entry.clientId, ++signIns);
       }
       if (grant === "refresh_token") {
         const refresh = form.get("refresh_token") ?? "";
-        const clientId = refreshTokens.get(refresh);
-        if (!clientId || clientId !== form.get("client_id")) return json(400, { error: "invalid_grant" });
+        const held = refreshTokens.get(refresh);
+        if (!held || held.clientId !== form.get("client_id")) return json(400, { error: "invalid_grant" });
+        if (!rotates) return issue(held.clientId, held.signIn, refresh);
         refreshTokens.delete(refresh); // rotated
-        return issue(clientId);
+        return issue(held.clientId, held.signIn);
       }
       return json(400, { error: "unsupported_grant_type" });
     }
@@ -263,6 +294,17 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
     expireAccessTokens: () => accessTokens.clear(),
     /** Revokes every refresh token, as Robinhood's "disconnect" would. */
     revokeRefreshTokens: () => refreshTokens.clear(),
+    /** Ends every MCP session, as a restart of Robinhood's server would. */
+    endMcpSessions: () => mcpSessions.clear(),
+    /**
+     * The User allowing El Dorado on the authorize page: where Robinhood sends the browser back to.
+     * @param {string} url
+     */
+    async allow(url) {
+      const location = (await fetch(url, { redirect: "manual" })).headers.get("location");
+      if (!location) throw new Error("The authorize page refused.");
+      return new URL(location);
+    },
     /**
      * The browser: opens the authorize URL and follows its redirect to the callback on localhost.
      * @param {string} url

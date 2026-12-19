@@ -82,17 +82,27 @@ test("a plugin may depend on the market calendar, which both images already inst
   assert.deepEqual(installPluginSet(paths), ["plugin-b"]);
 });
 
-test("eldorado.batteries.json lists every first-party plugin, switched off", () => {
-  // A Plugin declares its `eldorado` manifest; a folder without one (plugins/robinhood, only a
-  // check script for now, #121) isn't a Plugin yet and stays out of the image.
-  const isPlugin = ({ dir }) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).eldorado !== undefined;
-  const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins"))].filter(([, plugin]) => isPlugin(plugin)).map(([name]) => name).sort();
+/** First-party plugins still being built, each with the issue that ships it in the image. That
+ * issue takes its name off this list: the test fails while a plugin is both here and listed. */
+const NOT_SHIPPED_YET = new Map([["@crimsoncowlabs/el-dorado-plugin-robinhood", "#132"]]);
+
+test("eldorado.batteries.json lists every first-party plugin, switched off, but the ones not shipped yet", () => {
+  const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "eldorado.batteries.json"), "utf8"));
 
   assert.ok(firstParty.includes("@crimsoncowlabs/el-dorado-plugin-example"));
+  for (const name of NOT_SHIPPED_YET.keys()) assert.ok(firstParty.includes(name), `${name} isn't a plugin in plugins/`);
   assert.deepEqual(
     batteries.plugins.map((p) => p.name).sort(),
-    firstParty
+    firstParty.filter((name) => !NOT_SHIPPED_YET.has(name))
   );
   for (const entry of batteries.plugins) assert.equal(entry.enabled, false, `${entry.name} starts switched off`);
+});
+
+test("every first-party plugin could be installed in the image, shipped yet or not", () => {
+  const pluginsDir = join(repoRoot, "plugins");
+  const names = [...firstPartyPlugins(pluginsDir).keys()];
+  const { configPath, nodeModulesDir } = scratch([], { plugins: names });
+
+  assert.deepEqual(installPluginSet({ configPath, pluginsDir, nodeModulesDir }), names);
 });

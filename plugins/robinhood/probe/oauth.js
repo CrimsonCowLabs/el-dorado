@@ -9,10 +9,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { auth, discoverOAuthServerInfo, registerClient, startAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
+import { clientMetadata } from "../oauth.js";
 import { MCP_URL } from "./guard.js";
 
-/** The name Robinhood shows on its authorize page and its list of connected apps. */
-export const CLIENT_NAME = "El Dorado";
 /** The callback's port unless the command line names another. */
 export const DEFAULT_CALLBACK_PORT = 8765;
 /** How long sign-in waits for the browser to come back. */
@@ -69,20 +68,6 @@ export function createTokenStore(file, now) {
   };
 }
 /** @typedef {ReturnType<typeof createTokenStore>} TokenStore */
-
-/**
- * The client metadata a registration sends.
- * @param {string} redirectUri
- */
-export function clientMetadata(redirectUri) {
-  return {
-    client_name: CLIENT_NAME,
-    redirect_uris: [redirectUri],
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-  };
-}
 
 /**
  * The SDK's view of the token file.

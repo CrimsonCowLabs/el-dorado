@@ -10,7 +10,7 @@ Research notes behind the Robinhood Plugin (#120). Its only route is Robinhood's
 
 ## The check script (#121)
 
-`plugins/robinhood/probe/cli.js` is a read-only MCP client, built with `@modelcontextprotocol/sdk`, that signs in to the MCP server and records what it offers. It is not a Plugin yet: nothing in `eldorado.config.json` or `eldorado.batteries.json` names it. Its tests run it against a fake MCP server (`plugins/robinhood/testing/fakeRobinhood.js`). Don't run it against Robinhood except as the maintainer, with your own account.
+`plugins/robinhood/probe/cli.js` is a read-only MCP client, built with `@modelcontextprotocol/sdk`, that signs in to the MCP server and records what it offers. It is apart from the Plugin in the same folder (#124), which never runs it, though the two register with Robinhood alike (`plugins/robinhood/oauth.js`). Its tests run it against a fake MCP server (`plugins/robinhood/testing/fakeRobinhood.js`). Don't run it against Robinhood except as the maintainer, with your own account.
 
 ### Modes
 
@@ -76,6 +76,12 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 
 - **On this machine:** delete `data/probe/robinhood/oauth.json`. The next run signs in again.
 - **At Robinhood:** Robinhood's article gives no menu path for disconnecting an agent (see above). Robinhood's registration answers every client with one shared client named **Robinhood Trading**, whatever name the script sends (seen in the spike's redirect matrix), so look for that rather than **El Dorado** in the Robinhood app or website, or for the agent connection on the MCP account, and disconnect it there. Record the real path here during the spike (#122). Until then, Robinhood Support can end it. The MCP account itself can stay unfunded: nothing in this script trades.
+
+## The Plugin's sign-in (#124)
+
+- **No MCP SDK at run time.** The batteries-included image copies a plugin's folder and installs no npm package for it, so the Plugin has its own small client (`mcp.js`, `oauth.js`, about 500 lines): discovery, registration, PKCE, refresh, the MCP handshake and `tools/call` over Streamable HTTP. The check script still uses the SDK, now a development dependency.
+- **The redirect is `http://localhost:<port>/callback`**, on the web app's own port, so an SSH tunnel to that one port is enough. The spike confirmed this form with the check script's port 8765; the web app's port, usually 3000, hasn't been tried.
+- **Calls** go through `client.js`: `asUser(userId).callTool(name, args)` for a User's Broker and `asFirstAdmin().callTool(name, args)` for market data, both answering the tool's `data`. Calls that share a sign-in share one refresh, since Robinhood may replace the refresh token each time.
 
 ## Findings
 

@@ -24,7 +24,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { runCheck } from "./checks.js";
 import { suggestAllowlist } from "./discover.js";
 import { createGuard, isOrderTool, MCP_URL } from "./guard.js";
-import { authorize, CLIENT_NAME, createTokenStore, DEFAULT_CALLBACK_PORT, redirectMatrix, refreshOnlyProvider } from "./oauth.js";
+import { CLIENT_NAME } from "../oauth.js";
+import { authorize, createTokenStore, DEFAULT_CALLBACK_PORT, redirectMatrix, refreshOnlyProvider } from "./oauth.js";
 import { createPacer, pacedRecordingFetch } from "./pacing.js";
 import { redactRecord } from "./redact.js";
 
