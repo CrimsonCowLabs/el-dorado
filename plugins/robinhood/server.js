@@ -12,8 +12,8 @@
 //   - the setup steps (Plugin API 2.4.0), with what the User must know before they sign in.
 //   - a Broker, read-only so far (broker.js, #125): each User's accounts, balances,
 //     positions and fills (#126).
-//   - a Market Data Source for quotes (quotes.js, #127), from the first Admin's sign-in. Price Bars
-//     and option chains aren't served yet (#128, #129).
+//   - a Market Data Source for quotes (quotes.js, #127) and Price Bars (priceBars.js, #128), from the
+//     first Admin's sign-in and at one pace (marketDataCalls.js). Option chains aren't served yet (#129).
 //   - a connection check, read-only (connectionCheck.js). Between Checks the Plugin reports a
 //     sign-in Robinhood refuses, and a sign-out, the moment it happens (Plugin API 2.2.0).
 //
@@ -23,7 +23,9 @@
 import { createRobinhoodBroker } from "./broker.js";
 import { createRobinhoodClient } from "./client.js";
 import { checkConnection } from "./connectionCheck.js";
+import { createMarketDataCalls } from "./marketDataCalls.js";
 import { discover } from "./oauth.js";
+import { createPriceBarSource } from "./priceBars.js";
 import { createQuoteSource } from "./quotes.js";
 import { createSignIn } from "./signIn.js";
 
@@ -47,7 +49,7 @@ export const SETUP_STEPS = [
     text: "Open El Dorado at http://localhost:3000 (or its own port), the only address Robinhood's sign-in comes back to.",
   },
   {
-    text: "Sign in to Robinhood and allow El Dorado, which Robinhood may call Robinhood Trading. The first Admin's sign-in also gives every User Robinhood's quotes.",
+    text: "Sign in to Robinhood and allow El Dorado, which Robinhood may call Robinhood Trading. The first Admin's sign-in also gives every User Robinhood's quotes and Price Bars.",
     settings: [SIGN_IN],
     action: { label: "Sign in with Robinhood", path: "/sign-in" },
   },
@@ -113,8 +115,10 @@ export function createRobinhoodPlugin({ fetch, log = (line) => console.warn(line
     const { broker, forget } = createRobinhoodBroker({ client, actingUserId: () => api.actingUserId(), log });
     api.registerBroker(broker);
 
-    const { quotes } = createQuoteSource({ robinhood: client.asFirstAdmin() });
-    api.registerMarketDataSource({ quotes });
+    const calls = createMarketDataCalls({ robinhood: client.asFirstAdmin() });
+    const { quotes } = createQuoteSource({ calls });
+    const { priceBars } = createPriceBarSource({ calls });
+    api.registerMarketDataSource({ quotes, priceBars, priceBarSessions: "all" });
 
     /** @param {number | undefined} userId */
     const check = (userId) => checkConnection(userId === undefined ? client.asFirstAdmin() : client.asUser(userId));

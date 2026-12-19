@@ -105,11 +105,30 @@ Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or 
 
 `quotes.js`, with the first Admin's sign-in. It calls `get_equity_quotes` only when the core asks for quotes.
 
-- **Pacing.** One call at a time, each at least a second after the last one's answer, with up to 100 symbols (the tool names no limit). A quote is given again for 5 seconds before it is asked for anew. So market data takes at most one of the sign-in's four places, and about a call every 5 seconds for one screen.
-- **After a 429** it asks nothing until Robinhood's pause is over and 30 seconds more, twice as long after each further one, so the Broker goes first. Any other failure holds it for 5 seconds, then twice as long each time, to a minute.
+- **Pacing** (`marketDataCalls.js`, shared with the Price Bars below). One call at a time, each at least a second after the last one's answer, with up to 100 symbols (the tool names no limit). A quote is given again for 5 seconds before it is asked for anew. So market data takes at most one of the sign-in's four places, and about a call every 5 seconds for one screen.
+- **After a 429** it asks nothing until Robinhood's pause is over and 30 seconds more, twice as long after each further one, so the Broker goes first. Any other failure holds it for 5 seconds, then twice as long each time, to a minute. Only a 429 or a refused sign-in holds the Price Bars too, and the other way round.
 - **Price and change.** The price is the newest trade, with its time. The change is from `adjusted_previous_close`, as the tool's `guide` says. `close` isn't used: it is the last completed session's, which in the evening is today's.
 - **Left to the next source:** a symbol in `not_found`, one with no price, one that never traded or whose `state` isn't `active`, and the tickers the app takes for a coin. `state` is the listing's, so a trading halt may not show there: **unconfirmed**. If the tool turns a whole call down, the halves are asked apart until the symbol at fault is found; three such calls in a row hold it like any other failure. The schema doesn't say whether the tool ever does this.
 - **Real-time or delayed** is **unconfirmed** (#135), so no label says either. Check says so, in the words of `QUOTE_FRESHNESS` in `quotes.js`: change that one line once it is known.
+
+## The Plugin's Price Bars (#128)
+
+`priceBars.js`, with the first Admin's sign-in and at the quotes' pace, the two taking turns. It calls `get_equity_historicals` only when the core asks for bars, always with `adjustment_type: "split"`, as the other sources' bars are.
+
+| Bar Interval | Made from | Why |
+|---|---|---|
+| 5m | `5minute` | |
+| 1h | `30minute` | `hour` bars start on the clock hour, so the first would mix 09:00 with 09:30 ET. The other sources' hours count from the open. |
+| 1d | `day`, `regular` only | They start at 00:00Z of their trading day, as the core's do. |
+
+The core makes 15m, weekly and monthly bars from these, and asks for no other interval.
+
+- **Sessions.** It declares `all`, asked for as `24_5`. The bars from 20:00 to 21:00 ET are passed on; what is shown of them is #118's question. `session` isn't read.
+- **The bar still forming** is made from `15second` bars for 5m and `minute` bars for 1h. A refresh asks for only those, in one call. If they can't be had, the request fails. Today's daily bar is made from today's `minute` bars while `core` is open. From the close to 00:00Z it is left out, so that the core gets it from another source, with the closing auction.
+- **Limits.** Calls cover at most 21 days of `5minute`, 140 of `30minute` and 18 years of `day`, which stay under 5,000 bars in `24_5`. A range that can't be had whole within 4 seconds fails, and the next source is asked.
+- **Full daily history** (the first 5Y or MAX chart of a symbol) goes to the next source, since Robinhood's real bars for SPY start only in September 1999.
+- **Left to the next source** for a minute: a symbol in `not_found`, or one the tool turned down.
+- **Unconfirmed** (#135): that `15second`, `minute` and `30minute` bars cover the same hours in `24_5` as the `5minute` ones the spike asked for, that short bars add up to the long ones, volume included, and how far a `day` bar's close is from the official one, which its schema says it isn't.
 
 ## Findings
 

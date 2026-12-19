@@ -1,59 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRobinhoodClient } from "./client.js";
-import { authorizeUrl, discover, exchangeCode, pkce, register } from "./oauth.js";
-import { FAILURE_HOLD_MS, FRESH_MS, MAX_SYMBOLS, NOT_SERVED_MS, PACE_MS, RATE_LIMIT_HOLD_MS, WAIT_MS, createQuoteSource } from "./quotes.js";
-import { answersFrom, book, stockQuote } from "./testing/fakeAccounts.js";
-import { createFakeRobinhood } from "./testing/fakeRobinhood.js";
+import { FAILURE_HOLD_MS, NOT_SERVED_MS, PACE_MS, RATE_LIMIT_HOLD_MS, WAIT_MS, createMarketDataCalls } from "./marketDataCalls.js";
+import { FRESH_MS, MAX_SYMBOLS, createQuoteSource } from "./quotes.js";
+import { stockQuote } from "./testing/fakeAccounts.js";
+import { ADMIN, later, marketData, settled } from "./testing/marketData.js";
 
 // The quote Market Data Source (#127) against the fake MCP server, whose answers are checked against
 // the schemas the spike recorded.
-
-const REDIRECT = "http://localhost:3000/callback";
-const ADMIN = 1;
 
 beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-21T15:00:00Z"), toFake: ["Date", "setTimeout", "clearTimeout"] }));
 afterEach(() => vi.useRealTimers());
 
 /** The source over a fake Robinhood with these quotes, the first Admin signed in unless told not to be. */
-async function setup({ quotes = [], failing, signedIn = true, ...options } = {}) {
-  const held = book({ stockQuotes: quotes, ...(failing ? { failing } : {}) });
-  const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(held), ...options });
-  const saved = new Map();
-  const rowOf = (who) => (who === "server" ? ADMIN : who);
-  const store = { read: (who) => saved.get(rowOf(who)), save: (who, value) => void (value === "" ? saved.delete(rowOf(who)) : saved.set(rowOf(who), value)) };
-  const hooks = { onCall: async () => {} };
-  const fetch = async (input, init) => {
-    if (init?.body && String(init.body).includes('"tools/call"')) await hooks.onCall();
-    return fake.fetch(input, init);
-  };
-  const client = createRobinhoodClient({ fetch, oauthServer: () => discover(fetch), store });
-  const signIn = async () => {
-    const server = await discover(fake.fetch);
-    const clientId = await register(fake.fetch, server, REDIRECT);
-    const { verifier, challenge } = pkce();
-    const back = await fake.allow(authorizeUrl(server, { clientId, redirectUri: REDIRECT, state: "s", challenge }));
-    client.signIn(ADMIN, clientId, await exchangeCode(fake.fetch, server, { clientId, code: back.searchParams.get("code"), verifier, redirectUri: REDIRECT }));
-  };
-  if (signedIn) await signIn();
-  const source = createQuoteSource({ robinhood: client.asFirstAdmin() });
+async function setup({ quotes = [], failing, ...options } = {}) {
+  const t = await marketData({ held: { stockQuotes: quotes, ...(failing ? { failing } : {}) }, ...options });
   /** Each call's symbols. */
-  const asked = () => fake.log.toolCalls.filter((c) => c.name === "get_equity_quotes").map((c) => c.arguments.symbols);
-  return { fake, held, client, source, hooks, signIn, asked };
+  const asked = () => t.askedFor("get_equity_quotes").map((args) => args.symbols);
+  return { ...t, source: createQuoteSource({ calls: t.calls }), asked };
 }
-
-/** Runs timers until a promise settles, and answers it. */
-async function settled(promise) {
-  let done = false;
-  const outcome = promise.then((value) => ({ value }), (error) => ({ error })).finally(() => (done = true));
-  for (let i = 0; i < 2000 && !done; i++) {
-    await vi.advanceTimersByTimeAsync(10);
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  const { value, error } = await outcome;
-  if (error) throw error;
-  return value;
-}
-const later = (ms) => vi.advanceTimersByTimeAsync(ms);
 const symbolsOf = (quotes) => quotes.map((q) => q.symbol);
 
 describe("a Robinhood quote", () => {
@@ -282,7 +245,7 @@ describe("when the tool or the sign-in's calls are in trouble", () => {
     const { client } = await setup();
     const robinhood = client.asFirstAdmin();
     let reads = 0;
-    const source = createQuoteSource({
+    const calls = createMarketDataCalls({
       robinhood: {
         ...robinhood,
         session: () => {
@@ -291,6 +254,7 @@ describe("when the tool or the sign-in's calls are in trouble", () => {
         },
       },
     });
+    const source = createQuoteSource({ calls });
     await expect(settled(source.quotes(["SPY"]))).rejects.toThrow("the Settings can't be read");
   });
 });

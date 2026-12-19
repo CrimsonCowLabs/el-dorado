@@ -218,18 +218,22 @@ describe("signing in", () => {
   });
 });
 
-describe("the Market Data Source (#127)", () => {
-  const answers = (name, args) => answersFrom(book({ stockQuotes: [stockQuote("SPY", "600")] }))(name, args);
+describe("the Market Data Source (#127, #128)", () => {
+  const answers = (name, args) => answersFrom(book({ stockQuotes: [stockQuote("SPY", "600")], trades: { SPY: () => 600 } }))(name, args);
 
-  it("serves quotes, and only those so far, with the first Admin's sign-in and nobody else's", async () => {
+  it("serves quotes and every session's Price Bars, and only those so far, with the first Admin's sign-in and nobody else's", async () => {
     const t = await setup({ answers });
-    expect(Object.keys(t.registered.source)).toEqual(["quotes"]);
+    expect(t.registered.source).toEqual({ quotes: expect.any(Function), priceBars: expect.any(Function), priceBarSessions: "all" });
+    const bars = { symbol: "SPY", interval: "5m", from: Date.parse("2026-12-21T14:30:00Z") / 1000, sessions: "all" };
     await t.signIn(BEA);
     await expect(t.registered.source.quotes(["SPY"])).rejects.toThrow(/first Admin isn't signed in/);
-    expect(t.fake.log.toolCalls.filter((c) => c.name === "get_equity_quotes")).toEqual([]);
+    await expect(t.registered.source.priceBars(bars)).rejects.toThrow(/first Admin isn't signed in/);
+    expect(t.fake.log.toolCalls.filter((c) => /quotes|historicals/.test(c.name))).toEqual([]);
     await t.signIn(ADMIN);
     expect(await t.registered.source.quotes(["SPY"])).toEqual([expect.objectContaining({ symbol: "SPY", price: 600 })]);
-    expect(t.fake.log.callers.at(-1)).toBe(2);
+    vi.setSystemTime(Date.now() + 1000); // the pace
+    expect(await t.registered.source.priceBars(bars)).toHaveLength(6);
+    expect(t.fake.log.callers.slice(-2)).toEqual([2, 2]);
   });
 
   it("turns the first Admin's row red once when Robinhood refuses their sign-in, whoever asked for the quote", async () => {

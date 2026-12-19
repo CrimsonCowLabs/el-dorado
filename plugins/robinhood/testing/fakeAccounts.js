@@ -1,9 +1,10 @@
 // @ts-check
-// Robinhood accounts for the fake MCP server (#125): the account, balance, position, order, contract
-// and quote tools, answering in the shapes the spike recorded. Every call's arguments and every answer
+// Robinhood accounts for the fake MCP server (#125): the account, balance, position, order, contract,
+// quote and Price Bar tools, answering in the shapes the spike recorded. Every call's arguments and every answer
 // are checked against that tool's own schemas in docs/research/robinhood-mcp-tools.json, so a test
 // can't pass on a shape Robinhood doesn't have. All numbers are made up.
 import { readFileSync } from "node:fs";
+import { EQUITY_SESSION_MINUTES, etClock, marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 
 /** @type {{ name: string; inputSchema: any; outputSchema?: any }[]} */
@@ -243,6 +244,56 @@ const optionQuote = (id, mark) => ({
   updated_at: "2026-12-21T14:59:58Z",
 });
 
+/** Robinhood's bar lengths in seconds, those a chart could use. @type {Record<string, number>} */
+const BAR_SECONDS = { "15second": 15, "30second": 30, minute: 60, "5minute": 300, "10minute": 600, "15minute": 900, "30minute": 1800, hour: 3600, "4hour": 14_400, day: 86_400 };
+
+/** Whether some bounds cover an instant, as the spike found them. @param {string} bounds @param {number} time epoch seconds */
+function inBounds(bounds, time) {
+  const at = new Date(time * 1000);
+  if (bounds === "regular") return marketSession(at).equity === "core";
+  if (bounds !== "24_5") throw new Error(`The fake has no bounds ${bounds}.`);
+  const { weekday, minutes } = etClock(at);
+  const evening = minutes >= EQUITY_SESSION_MINUTES.lateClose;
+  return weekday === 0 ? evening : weekday === 5 ? !evening : weekday !== 6;
+}
+
+/**
+ * get_equity_historicals for one symbol, from the price it traded at in every 15 seconds, 5 shares
+ * each time (null when it didn't trade). As Robinhood does, it answers only completed bars, fills the
+ * gaps in the hours it covers with interpolated ones, and turns down an empty range or one of more than 5,000 bars.
+ * @param {(time: number) => number | null} priceAt @param {any} args
+ */
+function historicals(priceAt, { symbols, interval, bounds = "regular", start_time, end_time }) {
+  const seconds = BAR_SECONDS[interval];
+  const floor = (/** @type {number} */ time) => Math.floor(time / seconds) * seconds;
+  const end = floor(Math.min(Date.parse(end_time ?? "") || Infinity, Date.now()) / 1000);
+  const start = Math.ceil(Date.parse(start_time) / 1000 / seconds) * seconds;
+  if (start >= end) throw new Error("start_time must be before end_time.");
+  // Coarser steps for long bars keep the tests fast.
+  const step = seconds >= 86_400 ? 1800 : seconds >= 300 ? 60 : 15;
+  const bars = [];
+  let last = 1;
+  for (let time = start; time < end; time += seconds) {
+    const times = Array.from({ length: seconds / step }, (_, i) => time + i * step).filter((t) => inBounds(bounds, t));
+    if (times.length === 0) continue;
+    const prices = times.map(priceAt).filter((price) => price !== null);
+    const [open, high, low, close] = prices.length > 0 ? [prices[0], Math.max(...prices), Math.min(...prices), prices[prices.length - 1]] : [last, last, last, last];
+    last = close;
+    bars.push({
+      begins_at: new Date(time * 1000).toISOString().replace(".000Z", "Z"),
+      open_price: open.toFixed(6),
+      close_price: close.toFixed(6),
+      high_price: high.toFixed(6),
+      low_price: low.toFixed(6),
+      volume: prices.length * (step / 15) * 5,
+      session: marketSession(new Date(time * 1000)).equity === "core" ? "reg" : "post",
+      ...(prices.length > 0 ? {} : { interpolated: true }),
+    });
+  }
+  if (bars.length > 5000) throw new Error("The range spans more than 5000 bars.");
+  return bars.length > 0 ? { results: [{ symbol: symbols[0], interval, bounds, bars }] } : { results: null, notice: "No complete bar falls in the range." };
+}
+
 /**
  * @typedef {{
  *   accounts: any[] | null;
@@ -255,11 +306,13 @@ const optionQuote = (id, mark) => ({
  *   unlistedStockOrders: Record<string, any[]>;
  *   contracts: any[];
  *   stockQuotes: any[];
+ *   trades: Record<string, (time: number) => number | null>;
  *   optionMarks: Record<string, string>;
  *   pageSize: number;
  *   failing: (name: string, args: any) => string | undefined;
  * }} Book `failing` names the tool error to answer a call with, if any. `unlistedStockOrders` are the
- *   stock orders get_equity_orders gives only when asked for one by its id.
+ *   stock orders get_equity_orders gives only when asked for one by its id. `trades` are what each
+ *   stock's Price Bars are made of: its price at a time in epoch seconds, or null.
  */
 
 /** An empty book, for a test to fill in. @param {Partial<Book>} [over] @returns {Book} */
@@ -274,6 +327,7 @@ export const book = (over) => ({
   unlistedStockOrders: {},
   contracts: [],
   stockQuotes: [],
+  trades: {},
   optionMarks: {},
   pageSize: 2,
   failing: () => undefined,
@@ -339,6 +393,10 @@ export function answersFrom(held) {
           ...(args.symbols.length > 20 ? { closes_error: "too many symbols" } : {}),
           ...(missing.length > 0 ? { not_found: missing } : {}),
         };
+      }
+      case "get_equity_historicals": {
+        const [symbol] = args.symbols;
+        return symbol in held.trades ? historicals(held.trades[symbol], args) : { results: null, not_found: [symbol] };
       }
       case "get_option_quotes":
         return { results: args.instrument_ids.filter((/** @type {string} */ id) => id in held.optionMarks).map((/** @type {string} */ id) => ({ quote: optionQuote(id, held.optionMarks[id]) })) };

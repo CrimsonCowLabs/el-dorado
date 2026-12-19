@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { CRYPTO_TICKERS } from "../../../plugins/robinhood/quotes.js";
+import { CRYPTO_TICKERS } from "../../../plugins/robinhood/marketDataCalls.js";
 import { answersFrom, book, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 import { cacheDeletePrefix } from "../cache.js";
@@ -16,14 +16,14 @@ import { allStats } from "../providers/registry.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
 
-// Robinhood's quotes (#127) through the core: the real loader, the first Admin's sign-in over the
+// Robinhood's quotes (#127) and Price Bars (#128) through the core: the real loader, the first Admin's sign-in over the
 // plugin's own routes, the Market data order, and /api/quotes as the widgets poll it. Robinhood is
-// the plugin's fake MCP server. Its own tests (plugins/robinhood/quotes.test.js) cover the pacing.
+// the plugin's fake MCP server. Its own tests (plugins/robinhood) cover the pacing and the bars.
 vi.mock("../positions.js", () => ({ heldCreditSpreadPairs: () => new Set<string>() }));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const realFetch = globalThis.fetch;
-const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(book({ stockQuotes: [stockQuote("AAPL", "200"), stockQuote("MSFT", "400")] })) });
+const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(book({ stockQuotes: [stockQuote("AAPL", "200"), stockQuote("MSFT", "400")], trades: { AAPL: () => 200 } })) });
 const pluginNamed = (id: string) => `@crimsoncowlabs/el-dorado-plugin-${id}`;
 let server: Server;
 
@@ -90,12 +90,24 @@ describe("Robinhood's quotes", () => {
 
     const { body } = await call("PUT", ORDER, { quotes: ["robinhood", "example"] });
     expect(body.kinds.find((k: { kind: string }) => k.kind === "quotes").sources.map((s: { id: string }) => s.id)).toEqual(["robinhood", "example"]);
-    expect(body.kinds.filter((k: { kind: string }) => k.kind !== "quotes").flatMap((k: { sources: { id: string }[] }) => k.sources.map((s) => s.id))).not.toContain("robinhood");
+    expect(body.kinds.find((k: { kind: string }) => k.kind === "optionChains").sources.map((s: { id: string }) => s.id)).not.toContain("robinhood");
     expect(await sourcesOf("AAPL,OTDEMO,NOPE")).toEqual({ AAPL: "plugin:robinhood", OTDEMO: "plugin:example", NOPE: "nasdaq" });
 
     await call("PUT", ORDER, { quotes: ["example", "robinhood"] });
     expect(await sourcesOf("MSFT,OTDEMO")).toEqual({ MSFT: "plugin:robinhood", OTDEMO: "plugin:example" });
   });
+
+  it("come with Price Bars for the charts, which leave what Robinhood doesn't have to the others", async () => {
+    await call("PUT", ORDER, { priceBars: ["robinhood", "example"] });
+    const served = () => allStats().find((s) => s.name === "plugin:robinhood")!.ok;
+    const before = served();
+    const { status, body } = await call("GET", "/api/history/AAPL?range=5D");
+    expect(status).toBe(200);
+    expect(new Set(body.map((bar: { close: number }) => bar.close))).toEqual(new Set([200]));
+    expect(served()).toBe(before + 1);
+    expect((await call("GET", "/api/history/OTDEMO?range=5D")).body.length).toBeGreaterThan(0);
+    expect(served()).toBe(before + 1);
+  }, 15_000);
 
   it("stop, the cached ones included, once the plugin is switched off", async () => {
     expect(await sourcesOf("AAPL")).toEqual({ AAPL: "plugin:robinhood" });
