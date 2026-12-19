@@ -2,7 +2,7 @@
   "name": "@crimsoncowlabs/el-dorado-plugin-robinhood",
   "version": "0.1.0",
   "private": true,
-  "description": "Robinhood El Dorado plugin, through Robinhood's official Agentic Trading MCP server: each User's own Sign in with Robinhood, a connection check and a Broker for viewing their accounts. Not enabled by default.",
+  "description": "Robinhood El Dorado plugin, through Robinhood's official Agentic Trading MCP server: each User's own Sign in with Robinhood, a connection check, a Broker for viewing their accounts, and quotes from the first Admin's. Not enabled by default.",
   "homepage": "https://github.com/CrimsonCowLabs/el-dorado/blob/main/docs/research/robinhood-mcp.md",
   "license": "MIT",
   "type": "module",

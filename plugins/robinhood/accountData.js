@@ -121,6 +121,16 @@ export function toBalances(raw) {
 export const fromRobinhoodSymbol = (symbol) => symbol.trim().replace(/\.(?=[A-Z]+$)/, "-");
 
 /**
+ * How Robinhood spells one of El Dorado's symbols, or null for one that can't be a US stock or ETF:
+ * an index (^GSPC), a coin's pair, a currency or a future.
+ * @param {string} symbol
+ */
+export function toRobinhoodSymbol(symbol) {
+  const stock = /^([A-Z]{1,5})(?:[.-]([A-Z]))?$/.exec(symbol);
+  return stock ? stock[1] + (stock[2] ? `.${stock[2]}` : "") : null;
+}
+
+/**
  * One of get_equity_positions' positions, or null for one with no shares (only orders or option
  * events pending). `average_buy_price` is left out while Robinhood reconciles the position.
  * @param {any} raw
@@ -177,14 +187,21 @@ export function toContract(raw) {
 }
 
 /**
- * A stock's mark from one of get_equity_quotes' quotes: its newest trade, in or out of regular
- * hours, or null when it has none.
+ * The newest trade in one of get_equity_quotes' quotes, in or out of regular hours, and when it was
+ * made (epoch ms, null if unsaid), or null when it has none.
  * @param {any} quote
  */
-export function equityMark(quote) {
+export function newestTrade(quote) {
   if (!quote || quote.has_traded === false) return null;
-  const at = (/** @type {unknown} */ time) => (isText(time) && Number.isFinite(Date.parse(time)) ? Date.parse(time) : 0);
-  const outside = decimal(quote.last_non_reg_trade_price);
-  const newest = outside !== null && outside > 0 && at(quote.venue_last_non_reg_trade_time) > at(quote.venue_last_trade_time) ? outside : decimal(quote.last_trade_price);
-  return newest !== null && newest > 0 ? newest : null;
+  const trade = (/** @type {unknown} */ price, /** @type {unknown} */ time) => {
+    const at = isText(time) ? Date.parse(time) : NaN;
+    return { price: decimal(price) ?? 0, at: Number.isFinite(at) ? at : null };
+  };
+  const regular = trade(quote.last_trade_price, quote.venue_last_trade_time);
+  const outside = trade(quote.last_non_reg_trade_price, quote.venue_last_non_reg_trade_time);
+  const newest = outside.price > 0 && (outside.at ?? 0) > (regular.at ?? 0) ? outside : regular;
+  return newest.price > 0 ? newest : null;
 }
+
+/** A stock's mark: its newest trade's price, or null when it has none. @param {any} quote */
+export const equityMark = (quote) => newestTrade(quote)?.price ?? null;

@@ -12,16 +12,19 @@
 //   - the setup steps (Plugin API 2.4.0), with what the User must know before they sign in.
 //   - a Broker, read-only so far (broker.js, #125): each User's accounts, balances,
 //     positions and fills (#126).
+//   - a Market Data Source for quotes (quotes.js, #127), from the first Admin's sign-in. Price Bars
+//     and option chains aren't served yet (#128, #129).
 //   - a connection check, read-only (connectionCheck.js). Between Checks the Plugin reports a
 //     sign-in Robinhood refuses, and a sign-out, the moment it happens (Plugin API 2.2.0).
 //
 // Calls are made as a User, with their own sign-in, or as the first Admin for what every User
-// shares (client.js): `client.asUser(userId)` for the Broker, `client.asFirstAdmin()` for a Market
-// Data Source, which isn't registered yet (#127).
+// shares (client.js): `client.asUser(userId)` for the Broker, `client.asFirstAdmin()` for the
+// Market Data Source.
 import { createRobinhoodBroker } from "./broker.js";
 import { createRobinhoodClient } from "./client.js";
 import { checkConnection } from "./connectionCheck.js";
 import { discover } from "./oauth.js";
+import { createQuoteSource } from "./quotes.js";
 import { createSignIn } from "./signIn.js";
 
 /** The per-user Setting the sign-in is kept in. */
@@ -44,7 +47,7 @@ export const SETUP_STEPS = [
     text: "Open El Dorado at http://localhost:3000 (or its own port), the only address Robinhood's sign-in comes back to.",
   },
   {
-    text: "Sign in to Robinhood and allow El Dorado, which Robinhood may call Robinhood Trading.",
+    text: "Sign in to Robinhood and allow El Dorado, which Robinhood may call Robinhood Trading. The first Admin's sign-in also gives every User Robinhood's quotes.",
     settings: [SIGN_IN],
     action: { label: "Sign in with Robinhood", path: "/sign-in" },
   },
@@ -88,6 +91,8 @@ export function createRobinhoodPlugin({ fetch, log = (line) => console.warn(line
 
     /** @param {import("./client.js").Who} who @returns {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSettingReadOptions} */
     const whose = (who) => (who === "server" ? { server: true } : { userId: who });
+    /** Refusals the board was told of. @type {WeakSet<Error>} */
+    const reported = new WeakSet();
     const client = createRobinhoodClient({
       fetch,
       oauthServer,
@@ -95,16 +100,21 @@ export function createRobinhoodPlugin({ fetch, log = (line) => console.warn(line
         read: (who) => api.getSetting(SIGN_IN, whose(who)),
         save: (who, value) => api.setSetting(SIGN_IN, value, whose(who)),
       },
-      // A call made for a User reports as theirs. One with the first Admin's sign-in for the
-      // server's market data would report as the server's, which no User is shown.
+      // Reported as theirs whose sign-in it is: the first Admin's, for the server's market data
+      // (Plugin API 2.10.0). That is asked for all day, so it reports a refusal once.
       onRefused: (who, error) => {
-        if (who !== "server") api.reportConnectionStatus({ ok: false, message: error.message });
+        if (who === "server" && reported.has(error)) return;
+        reported.add(error);
+        api.reportConnectionStatus({ ok: false, message: error.message }, whose(who));
       },
       log,
     });
 
     const { broker, forget } = createRobinhoodBroker({ client, actingUserId: () => api.actingUserId(), log });
     api.registerBroker(broker);
+
+    const { quotes } = createQuoteSource({ robinhood: client.asFirstAdmin() });
+    api.registerMarketDataSource({ quotes });
 
     /** @param {number | undefined} userId */
     const check = (userId) => checkConnection(userId === undefined ? client.asFirstAdmin() : client.asUser(userId));

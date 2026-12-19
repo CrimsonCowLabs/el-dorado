@@ -101,6 +101,16 @@ Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or 
 - **Advanced orders** (OCO and the like) are read from `get_advanced_orders` (#137). Whether `get_equity_orders` lists their stock orders too is **unconfirmed**, so a fill in both counts once, by its id. The tool filters only by when an order was made, and no limit is known on how long one can wait before it fills, so every import reads them all: one call for an account with none. A leg that comes without its order is asked for by `order_id` from `get_equity_orders`, and if it can't be read the import fails. A leg with no `order_id` isn't stock. In an OCO order, whose two legs are both stock, that fails the import, as fewer than two legs does; in any other it is logged and passed over, since a currency exchange (`fx_at_trade`) makes no Transaction. An option order there would have its fills only if `get_option_orders` lists it, which is **unconfirmed**.
 - **Symbols.** Robinhood's `BRK.B` is `BRK-B` in El Dorado.
 
+## The Plugin's quotes (#127)
+
+`quotes.js`, with the first Admin's sign-in. It calls `get_equity_quotes` only when the core asks for quotes.
+
+- **Pacing.** One call at a time, each at least a second after the last one's answer, with up to 100 symbols (the tool names no limit). A quote is given again for 5 seconds before it is asked for anew. So market data takes at most one of the sign-in's four places, and about a call every 5 seconds for one screen.
+- **After a 429** it asks nothing until Robinhood's pause is over and 30 seconds more, twice as long after each further one, so the Broker goes first. Any other failure holds it for 5 seconds, then twice as long each time, to a minute.
+- **Price and change.** The price is the newest trade, with its time. The change is from `adjusted_previous_close`, as the tool's `guide` says. `close` isn't used: it is the last completed session's, which in the evening is today's.
+- **Left to the next source:** a symbol in `not_found`, one with no price, one that never traded or whose `state` isn't `active`, and the tickers the app takes for a coin. `state` is the listing's, so a trading halt may not show there: **unconfirmed**. If the tool turns a whole call down, the halves are asked apart until the symbol at fault is found; three such calls in a row hold it like any other failure. The schema doesn't say whether the tool ever does this.
+- **Real-time or delayed** is **unconfirmed** (#135), so no label says either. Check says so, in the words of `QUOTE_FRESHNESS` in `quotes.js`: change that one line once it is known.
+
 ## Findings
 
 From the runs of 2026-12-18, 20:43–23:28 ET (#122), with the market closed. Server `robinhood-trading` 1.23.2. Two things are still open: whether quotes are real-time, and whether greeks arrive with values. Both need a run in regular hours.

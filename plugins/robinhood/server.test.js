@@ -3,6 +3,7 @@ import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRobinhoodPlugin, SETUP_STEPS } from "./server.js";
 import { SIGN_IN_TTL_MS } from "./signIn.js";
+import { answersFrom, book, stockQuote } from "./testing/fakeAccounts.js";
 import { ACCOUNT_NUMBER, MCP_ACCOUNT_NUMBER, createFakeRobinhood } from "./testing/fakeRobinhood.js";
 
 // The Plugin as the core runs it (#124): its routes over HTTP for the User who asks, its Setting,
@@ -43,7 +44,8 @@ async function setup(options = {}) {
     registerConnectionCheck: (check) => (registered.check = check),
     registerRouter: (router) => (registered.router = router),
     registerBroker: (broker) => (registered.broker = broker),
-    reportConnectionStatus: (status) => reports.push([acting.getStore(), status]),
+    registerMarketDataSource: (source) => (registered.source = source),
+    reportConnectionStatus: (status, o) => reports.push([owner(o), status]),
     onUserRemoved: (listener) => removed.push(listener),
   };
   const fetch = async (input, init) => {
@@ -73,6 +75,7 @@ async function setup(options = {}) {
     hooks, fake, api, saved, reports, registered, log, post, callback, allowed, signIn,
     removeUser: (userId) => (saved.delete(userId), removed.forEach((listener) => listener(userId))),
     goDown: () => (down = true),
+    asUser: (userId, run) => acting.run(userId, run),
     check: (userId) => acting.run(userId, () => registered.check()),
   };
 }
@@ -116,7 +119,7 @@ describe("signing in", () => {
     expect(done.status).toBe(200);
     expect(done.html).toContain('content="0;url=/settings/brokers/robinhood"');
     expect([...t.saved.keys()]).toEqual([BEA]);
-    expect(t.reports).toEqual([[BEA, { ok: true, message: "Connected: 2 accounts, one of them the MCP account El Dorado can trade from." }]]);
+    expect(t.reports).toEqual([[BEA, { ok: true, message: "Connected: 2 accounts, one of them the MCP account El Dorado can trade from. Whether Robinhood's quotes are real-time or delayed isn't confirmed." }]]);
   });
 
   it("starts only from localhost with its port, and says how to get there", async () => {
@@ -212,6 +215,35 @@ describe("signing in", () => {
     t.removeUser(BEA);
     expect((await t.callback(BEA, back.search)).status).toBe(400);
     expect(t.saved.size).toBe(0);
+  });
+});
+
+describe("the Market Data Source (#127)", () => {
+  const answers = (name, args) => answersFrom(book({ stockQuotes: [stockQuote("SPY", "600")] }))(name, args);
+
+  it("serves quotes, and only those so far, with the first Admin's sign-in and nobody else's", async () => {
+    const t = await setup({ answers });
+    expect(Object.keys(t.registered.source)).toEqual(["quotes"]);
+    await t.signIn(BEA);
+    await expect(t.registered.source.quotes(["SPY"])).rejects.toThrow(/first Admin isn't signed in/);
+    expect(t.fake.log.toolCalls.filter((c) => c.name === "get_equity_quotes")).toEqual([]);
+    await t.signIn(ADMIN);
+    expect(await t.registered.source.quotes(["SPY"])).toEqual([expect.objectContaining({ symbol: "SPY", price: 600 })]);
+    expect(t.fake.log.callers.at(-1)).toBe(2);
+  });
+
+  it("turns the first Admin's row red once when Robinhood refuses their sign-in, whoever asked for the quote", async () => {
+    const t = await setup({ answers });
+    await t.signIn(ADMIN);
+    t.reports.length = 0;
+    t.fake.expireAccessTokens();
+    t.fake.revokeRefreshTokens();
+    const refused = [ADMIN, { ok: false, message: "Robinhood refused the sign-in (invalid_grant). Sign in again." }];
+    await expect(t.asUser(BEA, () => t.registered.source.quotes(["SPY"]))).rejects.toThrow(/refused the first Admin's sign-in/);
+    expect(t.reports).toEqual([refused]);
+    vi.setSystemTime(Date.now() + 60_000);
+    await expect(t.registered.source.quotes(["SPY"])).rejects.toThrow(/refused the first Admin's sign-in/);
+    expect(t.reports).toEqual([refused]);
   });
 });
 

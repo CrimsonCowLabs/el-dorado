@@ -176,10 +176,11 @@ export function createRobinhoodClient({ fetch, oauthServer, store, onRefused = (
     return refreshed(who, session);
   }
 
-  /** @param {Who} who @param {string} name @param {Record<string, unknown>} args */
+  /** @param {Who} who @param {string} name @param {Record<string, unknown>} args @returns {Promise<any>} */
   async function callTool(who, name, args) {
     const session = sessionOf(who);
-    return session.inTurn(() => callInSession(who, session, name, args));
+    // Its User may have signed out, or in again, while it waited its turn.
+    return session.inTurn(() => (sessionOf(who) === session ? callInSession(who, session, name, args) : callTool(who, name, args)));
   }
 
   /** @param {Who} who @param {Session} session @param {string} name @param {Record<string, unknown>} args */
@@ -215,6 +216,12 @@ export function createRobinhoodClient({ fetch, oauthServer, store, onRefused = (
   const caller = (who) => ({
     /** Whether there is a sign-in to call with. It may still be refused. */
     signedIn: () => unpackSignIn(store.read(who)) !== null,
+    /**
+     * What stands for the sign-in there is now: the same object until it is replaced or signed out,
+     * whatever new refresh token Robinhood gives it. Null when there is none.
+     * @returns {object | null}
+     */
+    session: () => (unpackSignIn(store.read(who)) ? sessionOf(who) : null),
     /**
      * Calls one of Robinhood's MCP tools and answers its `data`. Throws a RobinhoodError. It is
      * never sent twice unless Robinhood said the first wasn't run.

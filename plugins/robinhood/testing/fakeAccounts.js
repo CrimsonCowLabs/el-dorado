@@ -331,8 +331,15 @@ export function answersFrom(held) {
         const ids = args.ids.split(",");
         return page("instruments", held.contracts.filter((c) => ids.includes(c.id) && c.state === (args.state ?? "active")), args.cursor);
       }
-      case "get_equity_quotes":
-        return { results: held.stockQuotes.filter((q) => args.symbols.includes(q.symbol)).map((quote) => ({ symbol: quote.symbol, quote })) };
+      case "get_equity_quotes": {
+        const found = held.stockQuotes.filter((q) => args.symbols.includes(q.symbol));
+        const missing = args.symbols.filter((/** @type {string} */ s) => !found.some((q) => q.symbol === s));
+        return {
+          results: found.map((quote) => ({ symbol: quote.symbol, quote })),
+          ...(args.symbols.length > 20 ? { closes_error: "too many symbols" } : {}),
+          ...(missing.length > 0 ? { not_found: missing } : {}),
+        };
+      }
       case "get_option_quotes":
         return { results: args.instrument_ids.filter((/** @type {string} */ id) => id in held.optionMarks).map((/** @type {string} */ id) => ({ quote: optionQuote(id, held.optionMarks[id]) })) };
       default:
