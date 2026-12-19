@@ -46,11 +46,13 @@ import {
   type TicketOrder,
   type TimeInForce,
 } from "../../lib/orderTicket";
+import type { AnsweredOrder } from "../../lib/orderStatus";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 import MarketSessionStatus from "../MarketSessionStatus";
 import OptionsSessionStatus from "../OptionsSessionStatus";
+import OrderAnswer, { PreviewNotes } from "./OrderAnswer";
 
-type PlacedOrder = { environment: string; order: { id: string; clientOrderId: string; status: string; rejectReason?: string | null } };
+type PlacedOrder = { environment: string; order: AnsweredOrder & { clientOrderId: string } };
 
 /**
  * An Order Preview's warnings, with the box a person ticks to say they've read them (#26). Any
@@ -439,6 +441,7 @@ export default function OrderTicketWidget() {
           <div>
             Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
           </div>
+          <PreviewNotes notes={previewed.response.preview.notes} />
           <PreviewWarnings
             previewed={previewed}
             onAcknowledge={(acknowledged) => {
@@ -451,12 +454,7 @@ export default function OrderTicketWidget() {
       )}
       {preview.error && <div className="down">{(preview.error as Error).message}</div>}
       {place.error && <div className="down">{(place.error as Error).message}</div>}
-      {placed && (
-        <div className={placed.order.status === "rejected" ? "down" : "up"} data-testid="order-placed">
-          Order {placed.order.id} {placed.order.status}
-          {placed.order.rejectReason ? `: ${placed.order.rejectReason}` : ""} ({placed.environment})
-        </div>
-      )}
+      {placed && <OrderAnswer order={placed.order} environment={placed.environment} testId="order-placed" />}
     </form>
   );
 }

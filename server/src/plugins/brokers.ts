@@ -165,6 +165,8 @@ function validateLimits(raw: unknown): BrokerLimits {
   if (typeof maxLegs !== "number" || !Number.isInteger(maxLegs) || maxLegs < 1 || maxLegs > BROKER_MAX_LEGS) {
     throw new Error(`its Broker's limits.maxLegs must be a whole number from 1 to ${BROKER_MAX_LEGS}`);
   }
+  // Optional (Plugin API 2.11.0, #130): false for a Broker that can't replace an order.
+  if (l.replace !== undefined && typeof l.replace !== "boolean") throw new Error("its Broker's limits.replace must be true or false when given");
   return Object.freeze({
     maxLegs,
     instrumentTypes: Object.freeze(someOf(l.instrumentTypes, BROKER_INSTRUMENT_TYPES, "instrumentTypes")),
@@ -173,6 +175,7 @@ function validateLimits(raw: unknown): BrokerLimits {
     timeInForce: Object.freeze(someOf(l.timeInForce, BROKER_TIME_IN_FORCE, "timeInForce")),
     // Optional (Plugin API 1.4.0, ADR-0013): left out, the Broker takes `core` orders only.
     ...(l.sessions !== undefined ? { sessions: validateSessions(l.sessions) } : {}),
+    ...(l.replace !== undefined ? { replace: l.replace } : {}),
   });
 }
 

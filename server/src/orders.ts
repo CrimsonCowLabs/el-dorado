@@ -306,7 +306,9 @@ function auditOrder(eventType: keyof typeof VERBS, ctx: AuditContext, outcome: A
   const previewWarnings = outcome.outcome === "ok" && outcome.preview?.warnings.length ? ` with ${countOf(outcome.preview.warnings.length, "warning")}` : "";
   const acknowledged =
     outcome.outcome === "ok" && warnings?.acknowledgedWarnings ? `, acknowledging ${countOf(warnings.acknowledgedWarnings.length, "warning")}` : "";
-  const status = outcome.outcome === "ok" ? "" : ` ${outcome.outcome}: ${outcome.error}`;
+  // An order that waits for the user's approval isn't placed yet (#130).
+  const waiting = outcome.outcome === "ok" && outcome.brokerOrder?.status === "awaiting_approval" ? ", waiting for approval at the Broker" : "";
+  const status = outcome.outcome === "ok" ? waiting : ` ${outcome.outcome}: ${outcome.error}`;
   writeAuditLog({
     userId: portfolioUser(ctx.portfolioId),
     eventType,
@@ -369,12 +371,16 @@ function reachToTrade(registry: BrokerRegistry, portfolioId: number, cause: Orde
 const pluginOf = (cause: OrderCause) => (cause.kind === "plugin" ? cause.pluginId : null);
 
 /** Steps 0 to 3, shared by preview, place and replace: the order's link, its Broker and the order in checked form. */
-function gate(registry: BrokerRegistry, portfolioId: number, raw: unknown, cause: OrderCause, admit: OrderOptions["admit"]) {
+function gate(registry: BrokerRegistry, portfolioId: number, raw: unknown, cause: OrderCause, admit: OrderOptions["admit"], replaces: string | null) {
   const reached = reachToTrade(registry, portfolioId, cause, admit);
   if (reached.refusal) return { refusal: reached.refusal, link: reached.link };
   const { link, broker } = reached;
   const checked = checkOrder(raw, broker.limits);
   if (!checked.ok) return { refusal: checked, link };
+  // Plugin API 2.11.0 (#130): a Broker may be unable to replace an order.
+  if (replaces !== null && broker.limits.replace === false) {
+    return { refusal: refuse(400, "outside_limits", "this Broker can't replace an order: cancel it, then place a new one"), link };
+  }
   return { refusal: null, link, broker, order: checked.order };
 }
 
@@ -385,10 +391,12 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 function toPreview(raw: unknown): BrokerOrderPreview {
   const p = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const notes = Array.isArray(p.notes) ? p.notes.filter(text) : [];
   return {
     buyingPowerEffect: finite(p.buyingPowerEffect) ? p.buyingPowerEffect : null,
     fees: finite(p.fees) ? p.fees : null,
     warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === "string") : [],
+    ...(notes.length > 0 ? { notes } : {}),
   };
 }
 
@@ -403,7 +411,7 @@ export async function previewOrder(
   { portfolioId, order: raw, cause, replaces }: { portfolioId: number; order: unknown; cause: OrderCause; replaces?: string },
   { now = () => new Date(), sendTimeoutMs = ORDER_SEND_TIMEOUT_MS, admit }: OrderOptions = {}
 ): Promise<PreviewResult> {
-  const g = gate(registry, portfolioId, raw, cause, admit);
+  const g = gate(registry, portfolioId, raw, cause, admit, replaces ?? null);
   if (g.refusal) {
     auditOrder("order_preview", { cause, portfolioId, link: g.link, requested: raw, replaces }, { outcome: "refused", reason: g.refusal.reason, error: g.refusal.error });
     return g.refusal;
@@ -462,6 +470,7 @@ type OrderRow = {
   previewed_at: string;
   sent_at: string | null;
   broker_order_id: string | null;
+  status: string | null;
   replaces: string | null;
 };
 
@@ -525,7 +534,7 @@ async function send(
 ): Promise<PlaceResult> {
   const eventType = replaces === null ? "order_place" : "order_replace";
   const sent = replaces === null ? "placed" : "sent";
-  const g = gate(registry, portfolioId, raw, cause, admit);
+  const g = gate(registry, portfolioId, raw, cause, admit, replaces);
   const ctx: AuditContext = { cause, portfolioId, link: g.link, clientOrderId, order: g.order, requested: raw, replaces: replaces ?? undefined };
   let warnings: WarningsRecord | undefined;
   const refused = (refusal: OrderRefusal): OrderRefusal => {
@@ -552,6 +561,9 @@ async function send(
   }
   if (row.request !== canonical(order)) {
     return refused(refuse(409, "changed_since_preview", "the order changed since its Order Preview: preview it again"));
+  }
+  if (row.broker_order_id !== null && row.status === "awaiting_approval") {
+    return refused(refuse(409, "already_placed", "this order was already sent, and was left waiting for your approval at the Broker: if it isn't in the open orders, look there for what became of it"));
   }
   if (row.broker_order_id !== null) {
     return refused(refuse(409, "already_placed", `this order was already ${sent}, as the Broker's order ${row.broker_order_id}`));
@@ -687,6 +699,7 @@ export async function listOpenOrders(
   } catch (err) {
     return refuse(502, "broker_failed", `the Broker couldn't list its open orders: ${message(err)}`);
   }
+  for (const o of working) followApproval(portfolioId, o.approvalId, o.id, o.status);
   // Matched by the Broker's order id, or by Client Order ID for an order whose send was never answered.
   const causeOf = db.prepare(
     "SELECT cause FROM orders WHERE portfolio_id = ? AND (broker_order_id = ? OR (broker_order_id IS NULL AND client_order_id = ?)) LIMIT 1"
@@ -737,6 +750,8 @@ export async function cancelOrder(
   const { link, broker } = reached;
   try {
     const cancelled = await withTimeout(Promise.resolve().then(() => broker.cancelOrder(link.accountId, brokerOrderId)), sendTimeoutMs);
+    // Approved just before it was cancelled, the order may have a new id (#130).
+    followApproval(portfolioId, cancelled.approvalId, cancelled.id, cancelled.status);
     db.prepare("UPDATE orders SET status = ? WHERE portfolio_id = ? AND broker_order_id = ?").run(cancelled.status, portfolioId, brokerOrderId);
     auditCancel(ctx, { outcome: "ok", brokerOrder: cancelled });
     return { ok: true, environment: link.environment, order: cancelled };
@@ -801,6 +816,21 @@ function recordPlaced(portfolioId: number, clientOrderId: string, placed: Broker
       .all(portfolioId, placed.id) as FillRow[];
     for (const fill of earlier) auditFill(portfolioId, before, placed.id, fill);
   })();
+}
+
+/**
+ * An order the core sent that waited for the user's approval (#130) may get a new id from its
+ * Broker once approved, which then names the old one as its `approvalId`: the core's order takes
+ * the new id, so its cause and its fills are known by it. Does nothing for any other order.
+ */
+export function followApproval(portfolioId: number, approvalId: string | null | undefined, brokerOrderId: string, status: string = "open"): void {
+  if (!approvalId || approvalId === brokerOrderId) return;
+  db.prepare("UPDATE orders SET broker_order_id = ?, status = ? WHERE portfolio_id = ? AND broker_order_id = ? AND status = 'awaiting_approval'").run(
+    brokerOrderId,
+    status,
+    portfolioId,
+    approvalId
+  );
 }
 
 /**

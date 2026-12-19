@@ -18,7 +18,7 @@ import { BROKER_INSTRUMENT_TYPES } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { db } from "./db.js";
 import { PORTFOLIO_USER_SQL, portfolioUser } from "./portfolioOwnership.js";
 import { allPortfolioLinks, getPortfolioLink, withTimeout } from "./linkedPortfolios.js";
-import { auditImportedFill } from "./orders.js";
+import { auditImportedFill, followApproval } from "./orders.js";
 import type { BrokerRegistry } from "./plugins/brokers.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,6 +56,8 @@ type UsableFill = {
   quantity: number;
   price: number;
   executedAt: string;
+  /** The id its order had while it waited for the user's approval, if it did (#130). */
+  approvalId: string | null;
 };
 
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -87,6 +89,7 @@ function toUsableFill(raw: unknown): UsableFill | null {
     quantity: f.quantity,
     price: f.price,
     executedAt: executedAt.toISOString(),
+    approvalId: text(f.approvalId) ? f.approvalId : null,
   };
 }
 
@@ -135,6 +138,7 @@ export function importFills(portfolioId: number, rawFills: readonly unknown[]): 
       imported += changes;
       if (changes > 0 && f.orderId) orders.add(f.orderId);
       // A fill of an order the core placed is an order event, audited with its cause (eodgooch/OpenTerminal#199).
+      if (f.orderId) followApproval(portfolioId, f.approvalId, f.orderId);
       if (changes > 0) auditImportedFill(portfolioId, f.id);
     }
     for (const orderId of orders) {

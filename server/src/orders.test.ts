@@ -762,6 +762,72 @@ describe("listOpenOrders", () => {
   });
 });
 
+// Plugin API 2.11.0 (#130): a Broker may hold an order until the user approves it there.
+describe("an order that waits for the user's approval", () => {
+  const order = () => stopSellAapl();
+  /** The paper broker holding every order for approval, as a Broker that names the approval by an id of its own. */
+  function holding(over: Partial<Broker> = {}) {
+    const reg = createBrokerRegistry();
+    const held = (o: BrokerOrderRequest) => ({ ...o, id: "APPROVAL-1", status: "awaiting_approval" as const, submittedAt: now.toISOString(), approval: { where: "the app", url: null, expiresAt: null } });
+    const broker = { ...paper, placeOrder: async (_id: string, o: BrokerOrderRequest) => held(o), ...over } as Broker;
+    reg.register({ pluginId: "paper-broker", enabled: () => true, broker });
+    return reg;
+  }
+  async function send(reg: ReturnType<typeof holding>) {
+    const preview = await orders.previewOrder(reg, { portfolioId, order: order(), cause: user }, opts());
+    if (!preview.ok) throw new Error(preview.error);
+    return { preview, again: () => orders.placeOrder(reg, { portfolioId, clientOrderId: preview.clientOrderId, order: order(), cause: user }, opts()) };
+  }
+
+  it("is audited as waiting, not placed, and isn't sent again", async () => {
+    const { again } = await send(holding());
+    expect(await again()).toMatchObject({ ok: true, order: { id: "APPROVAL-1", status: "awaiting_approval", approval: { where: "the app" } } });
+    expect(auditRows("order_place")[0].summary).toMatch(/, waiting for approval at the Broker$/);
+    expect(await again()).toMatchObject({ ok: false, reason: "already_placed", error: expect.stringMatching(/waiting for your approval/) });
+  });
+
+  it("keeps its cause under the id it gets once approved", async () => {
+    const approved = { ...stopSellAapl(), id: "ORDER-1", clientOrderId: "", approvalId: "APPROVAL-1", status: "open" as const, submittedAt: now.toISOString() };
+    const reg = holding({ orders: async () => [approved] as never });
+    await (await send(reg)).again();
+    expect(await orders.listOpenOrders(reg, portfolioId, opts())).toMatchObject({ ok: true, orders: [{ id: "ORDER-1", placedBy: user }] });
+    expect(db.prepare("SELECT status FROM orders WHERE portfolio_id = ? AND broker_order_id = 'ORDER-1'").get(portfolioId)).toEqual({ status: "open" });
+  });
+
+  it("has its fill audited even when the fill is the first seen of it", async () => {
+    await (await send(holding())).again();
+    const fill = { id: "F1", orderId: "ORDER-1", approvalId: "APPROVAL-1", instrumentType: "EQUITY" as const, symbol: "AAPL", side: "SELL" as const, quantity: 10, price: 120, executedAt: now.toISOString() };
+    fills.importFills(portfolioId, [fill]);
+    expect(auditRows("order_fill")).toMatchObject([{ detail: { cause: user, brokerOrderId: "ORDER-1" } }]);
+  });
+
+  it("takes its new id from a cancel that came just after the approval", async () => {
+    const reg = holding({ cancelOrder: async () => ({ ...stopSellAapl(), id: "ORDER-1", clientOrderId: "", approvalId: "APPROVAL-1", status: "cancelled", submittedAt: "" }) as never });
+    await (await send(reg)).again();
+    expect(await orders.cancelOrder(reg, { portfolioId, brokerOrderId: "APPROVAL-1", cause: user }, opts())).toMatchObject({ ok: true, order: { id: "ORDER-1", status: "cancelled" } });
+    expect(db.prepare("SELECT status FROM orders WHERE portfolio_id = ? AND broker_order_id = 'ORDER-1'").get(portfolioId)).toEqual({ status: "cancelled" });
+  });
+
+  it("passes on a preview's notes, with nothing to acknowledge", async () => {
+    const { preview } = await send(holding({ previewOrder: async () => ({ buyingPowerEffect: null, fees: null, warnings: [], notes: ["You'll have to approve it.", 7] }) as never }));
+    expect(preview.preview).toEqual({ buyingPowerEffect: null, fees: null, warnings: [], notes: ["You'll have to approve it."] });
+  });
+});
+
+describe("a Broker that can't replace an order (#130)", () => {
+  it("has a replacement refused before it sees it, in the preview and the send", async () => {
+    const working = await workingStop();
+    const reg = createBrokerRegistry();
+    const never = async () => {
+      throw new Error("asked the Broker");
+    };
+    reg.register({ pluginId: "paper-broker", enabled: () => true, broker: { ...paper, limits: { ...paper.limits, replace: false }, previewOrder: never, replaceOrder: never } });
+    const refusal = { ok: false, status: 400, reason: "outside_limits", error: "this Broker can't replace an order: cancel it, then place a new one" };
+    expect(await orders.previewOrder(reg, { portfolioId, order: stopSellAapl(), cause: user, replaces: working.id }, opts())).toMatchObject(refusal);
+    expect(await orders.replaceOrder(reg, { portfolioId, brokerOrderId: working.id, clientOrderId: "c", order: stopSellAapl(), cause: user }, opts())).toMatchObject(refusal);
+  });
+});
+
 describe("replaceOrder", () => {
   async function previewReplacement(brokerOrderId: string, order = stopSellAapl({ stopPrice: 125 })) {
     const preview = await orders.previewOrder(registry, { portfolioId, order, cause: user, replaces: brokerOrderId }, opts());

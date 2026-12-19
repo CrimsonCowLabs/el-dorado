@@ -3,7 +3,7 @@
 // replaces or cancels them through the server's order path (server/src/orders.ts), which does
 // every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the
 // user changes its prices, its time-in-force and, for a single-Leg order, its quantity.
-import type { BrokerOrder, BrokerSession } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { BrokerLimits, BrokerOrder, BrokerSession } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
 import {
@@ -67,6 +67,15 @@ export function describeOpenOrder(order: Pick<BrokerOrder, "legs" | "type" | "ti
 export function replaceBlockedBySessions(order: Pick<BrokerOrder, "sessions">, declared: ReadonlyArray<readonly BrokerSession[]>): string | null {
   if (!beyondCore(order.sessions) || isDeclaredSessions(order.sessions, declared)) return null;
   return `This Broker doesn't take orders in ${sessionsLabel(order.sessions)}; change it at the Broker instead.`;
+}
+
+/**
+ * Why REPLACE isn't offered for `order` whatever its sessions, or null when it may be (Plugin API
+ * 2.11.0, #130): its Broker can't replace orders, or it still waits for the user's approval.
+ */
+export function replaceBlocked(order: Pick<BrokerOrder, "status">, limits: BrokerLimits | undefined): string | null {
+  if (limits?.replace === false) return "This Broker can't replace an order: cancel it, then place a new one.";
+  return order.status === "awaiting_approval" ? "This order waits for your approval: cancel it, then place a new one." : null;
 }
 
 /** Who placed an order, for its row in the list. */

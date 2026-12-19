@@ -34,6 +34,7 @@ import {
 } from "../../lib/pendingOrders";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
 import { MultiLegFields, PreviewWarnings, previewOutdated, SingleLegFields } from "./OrderTicketWidget";
+import OrderAnswer, { PreviewNotes } from "./OrderAnswer";
 import TradingSwitchLink from "./TradingSwitchLink";
 
 type AnyOrder = PendingOrderOrder | TicketOrder;
@@ -173,6 +174,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
           <div>
             Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
           </div>
+          <PreviewNotes notes={previewed.response.preview.notes} />
           <PreviewWarnings
             previewed={previewed}
             onAcknowledge={(acknowledged) => {
@@ -189,12 +191,7 @@ function PendingOrderCard({ po, limits, tradingOff }: { po: PendingOrder; limits
       {preview.error && <div className="down">{(preview.error as Error).message}</div>}
       {confirm.error && <div className="down">{(confirm.error as Error).message}</div>}
       {reject.error && <div className="down">{(reject.error as Error).message}</div>}
-      {confirmed && (
-        <div className={confirmed.order.status === "rejected" ? "down" : "up"}>
-          Order {confirmed.order.id} {confirmed.order.status}
-          {confirmed.order.rejectReason ? `: ${confirmed.order.rejectReason}` : ""} ({confirmed.environment})
-        </div>
-      )}
+      {confirmed && <OrderAnswer order={confirmed.order} environment={confirmed.environment} />}
     </div>
   );
 }

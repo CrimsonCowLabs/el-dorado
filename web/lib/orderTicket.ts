@@ -92,7 +92,7 @@ export type TicketOrder = {
 export type OrderPreviewResponse = {
   clientOrderId: string;
   environment: OrderEnvironment;
-  preview: { buyingPowerEffect: number | null; fees: number | null; warnings: string[] };
+  preview: { buyingPowerEffect: number | null; fees: number | null; warnings: string[]; notes?: string[] };
   expiresAt: string;
 };
 

@@ -90,6 +90,25 @@ describe("OpenOrdersWidget", () => {
     expect(html.match(/<button[^>]*disabled=""[^>]*data-testid="(replace|cancel)-order"/g)).toHaveLength(4);
   });
 
+  it("offers no REPLACE when the Broker can't replace orders (#130)", () => {
+    answers.brokers = [{ id: "paper-broker", limits: { ...PAPER_BROKER_LIMITS, replace: false } }];
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html.match(/<button[^>]*disabled=""[^>]*data-testid="replace-order"/g)).toHaveLength(2);
+    expect(html).toContain("This Broker can&#x27;t replace an order");
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*data-testid="cancel-order"/);
+  });
+
+  it("shows an order that waits for approval as waiting, with how to approve it, and can cancel it (#130)", () => {
+    const waiting = { ...working("A-1", { kind: "user" }), status: "awaiting_approval", approval: { where: "the Robinhood app", url: "https://applink.robinhood.com/a", expiresAt: null } };
+    answers["open-orders"] = { environment: "production", orders: [waiting] };
+    const html = renderToStaticMarkup(<OpenOrdersWidget />);
+    expect(html).toContain("Not placed yet. <span class=\"amber\" data-testid=\"order-approval\">Approve it in the Robinhood app, or it won&#x27;t be placed.");
+    expect(html).toContain('href="https://applink.robinhood.com/a"');
+    expect(html).not.toContain("awaiting_approval");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="replace-order"/);
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*data-testid="cancel-order"/);
+  });
+
   it("says when there are no working orders", () => {
     answers["open-orders"] = { environment: "sandbox", orders: [] };
     expect(renderToStaticMarkup(<OpenOrdersWidget />)).toContain("No working orders");

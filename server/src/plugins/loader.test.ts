@@ -120,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.10.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.11.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -1114,6 +1114,12 @@ describe("a Broker", () => {
     expect(brokers.list()[0].limits.orderTypes).toEqual([]);
   });
 
+  it("keeps a Broker's word that it can't replace an order (Plugin API 2.11.0, #130)", async () => {
+    const { brokers, load } = setup({ fixed: { pkg: manifest("fixed"), entry: async () => ({ default: registering(withLimits({ replace: false })) }) } });
+    await load(["fixed"]);
+    expect(brokers.list()[0].limits.replace).toBe(false);
+  });
+
   it.each([
     [broker({ subscribeFills: "yes" }), /its Broker's "subscribeFills" must be a function when given/],
     [null, /a Broker must be an object/],
@@ -1128,6 +1134,7 @@ describe("a Broker", () => {
     [withLimits({ instrumentTypes: [] }), /instrumentTypes must list some of EQUITY, OPTION/],
     [withLimits({ orderTypes: ["iceberg"] }), /orderTypes must list some of market, limit, stop, stop_limit/],
     [withLimits({ timeInForce: ["ioc"] }), /timeInForce must list some of day, gtc/],
+    [withLimits({ replace: "no" }), /limits.replace must be true or false/],
     [withLimits({ sessions: [] }), /limits.sessions must list session sets, one of them \["core"\]/],
     [withLimits({ sessions: "all" }), /limits.sessions must list session sets/],
     [withLimits({ sessions: [["early", "core", "late"]] }), /limits.sessions must list session sets, one of them \["core"\]/],

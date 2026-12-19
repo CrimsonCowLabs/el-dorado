@@ -4,6 +4,7 @@
 // rejects it; the server re-previews a confirmed one and places it through the core order path.
 import type { BrokerOrderLeg, BrokerOrderPreview } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { OrderEnvironment } from "./linkedPortfolio";
+import type { AnsweredOrder } from "./orderStatus";
 import { CORE_ONLY, EMPTY_TICKET, type BrokerSession, type MultiLegForm, type OrderTicketForm, type OrderType, type TimeInForce } from "./orderTicket";
 
 /** A Pending Order's order, in the server's checked form. */
@@ -37,7 +38,7 @@ export type PendingOrder = {
 /** What POST /api/pending-orders/:id/confirm answers. */
 export type ConfirmedPendingOrder = {
   environment: OrderEnvironment;
-  order: { id: string; status: string; rejectReason?: string | null };
+  order: AnsweredOrder;
   preview: BrokerOrderPreview | null;
   pendingOrder: PendingOrder;
 };

@@ -107,6 +107,12 @@
 // options as `getSetting`: a Market Data Source that finds the first Admin's sign-in refused reports
 // it as theirs. An older core ignores the second argument.
 //
+// Plugin API 2.11.0 lets a Broker say more about an order (#130): that it waits for the user's
+// approval (the order status `awaiting_approval`, with `BrokerOrder.approval`), which earlier order
+// a later one or a fill was while it waited (`approvalId`), what to know before sending it that
+// isn't a warning (`BrokerOrderPreview.notes`), and that the Broker can't replace orders
+// (`limits.replace: false`). All are additive; a plugin that reads an order's status may meet the new one.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -117,7 +123,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.10.0";
+export declare const PLUGIN_API_VERSION: "2.11.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -598,6 +604,12 @@ export interface BrokerLimits {
    * session is the Broker's to say, in its Order Preview.
    */
   sessions?: readonly (readonly BrokerSession[])[];
+  /**
+   * Optional (Plugin API 2.11.0, #130): `false` for a Broker that can't replace a working order.
+   * The core then refuses every replacement before the Broker sees it, and the open orders don't
+   * offer one. `replaceOrder` is still required, and should throw.
+   */
+  replace?: boolean;
 }
 
 /**
@@ -724,10 +736,30 @@ export interface BrokerOrderPreview {
    * every warning the Broker gives, and none when it gives none.
    */
   warnings: string[];
+  /**
+   * Optional (Plugin API 2.11.0, #130): what the user should know before sending the order that is
+   * no reason to stop it, e.g. that they will have to approve it at the Broker. Shown with the
+   * preview; it needs no acknowledgement.
+   */
+  notes?: string[];
 }
 
-/** Where an order stands at its Broker (Plugin API 1.2.0). */
-export type BrokerOrderStatus = "pending" | "open" | "partially_filled" | "filled" | "cancelled" | "rejected" | "expired";
+/**
+ * Where an order stands at its Broker (Plugin API 1.2.0). `awaiting_approval` (Plugin API 2.11.0,
+ * #130) is an order the Broker holds until the user approves it there: it isn't placed, can't
+ * fill, and may never be placed. `pending`, by contrast, is an order the Broker has taken.
+ */
+export type BrokerOrderStatus = "awaiting_approval" | "pending" | "open" | "partially_filled" | "filled" | "cancelled" | "rejected" | "expired";
+
+/** Where the user approves an order that is `awaiting_approval` (Plugin API 2.11.0, #130). */
+export interface BrokerOrderApproval {
+  /** Where, to follow "approve it in", e.g. "the Robinhood app". */
+  where: string;
+  /** An `https:` page that opens it, if there is one. */
+  url?: string | null;
+  /** When it lapses if they don't, ISO 8601, if the Broker says. */
+  expiresAt?: string | null;
+}
 
 /** An order as its Broker reports it (Plugin API 1.2.0). */
 export interface BrokerOrder {
@@ -744,10 +776,19 @@ export interface BrokerOrder {
   priceEffect?: "debit" | "credit" | null;
   /** Optional (Plugin API 1.4.0, ADR-0013): the Market Sessions it works in. Left out, `core` only. */
   sessions?: BrokerSession[];
-  /** When the Broker took the order, ISO 8601. */
+  /** When the Broker took the order, ISO 8601, or `""` when the Broker's answer didn't say. */
   submittedAt: string;
-  /** Why the Broker rejected it, when `status` is `rejected`. */
+  /** Why the Broker rejected it, when `status` is `rejected`, or why it was cancelled or expired, if it says. */
   rejectReason?: string | null;
+  /** Optional (Plugin API 2.11.0, #130): with `awaiting_approval`, where the user approves it. */
+  approval?: BrokerOrderApproval | null;
+  /**
+   * Optional (Plugin API 2.11.0, #130): the `id` this order had while it was `awaiting_approval`,
+   * when the Broker gave it a new one once approved. The core then knows it for the order it sent.
+   * A Broker that can't tell an approved order from any other may give the id it would have had:
+   * the core ignores one that isn't an order it knows to be waiting.
+   */
+  approvalId?: string | null;
 }
 
 /**
@@ -772,6 +813,8 @@ export interface BrokerFill {
   executedAt: string;
   /** The fees the Broker charged for the fill, if it says. */
   fees?: number | null;
+  /** Optional (Plugin API 2.11.0, #130): its order's `BrokerOrder.approvalId`. */
+  approvalId?: string | null;
 }
 
 /** Which fills the core asks a Broker for (Plugin API 1.2.0): executed at `since` <= time < `until`, ISO 8601. */
@@ -804,7 +847,7 @@ export interface Broker {
   positions(accountId: string): Promise<BrokerPosition[]>;
   /** The account's fills in the requested range, oldest first. */
   fills(accountId: string, request: BrokerFillsRequest): Promise<BrokerFill[]>;
-  /** The account's working orders (pending, open or partially filled). */
+  /** The account's working orders (pending, open or partially filled), and those awaiting the user's approval. */
   orders(accountId: string): Promise<BrokerOrder[]>;
   /** The Order Preview for an order, without sending it. */
   previewOrder(accountId: string, order: BrokerOrderRequest): Promise<BrokerOrderPreview>;

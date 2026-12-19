@@ -11,6 +11,7 @@ import {
   describeOpenOrder,
   OPEN_ORDERS_REFRESH_MS,
   placedByLabel,
+  replaceBlocked,
   replaceBlockedBySessions,
   replaceFormFor,
   type OpenOrder,
@@ -39,11 +40,13 @@ import {
   type PreviewedOrder,
   type TimeInForce,
 } from "../../lib/orderTicket";
+import type { AnsweredOrder } from "../../lib/orderStatus";
 import { SETTINGS_QUERY_KEY, type SettingsResponse } from "../../lib/settingsForm";
+import OrderAnswer, { ApprovalHint, PreviewNotes } from "./OrderAnswer";
 import { PreviewWarnings, previewOutdated } from "./OrderTicketWidget";
 import TradingSwitchLink from "./TradingSwitchLink";
 
-type OrderAnswer = { environment: string; order: { id: string; status: string; rejectReason?: string | null } };
+type OrderResult = { environment: string; order: AnsweredOrder };
 
 /**
  * The replace form's fields: the quantity of a single-Leg order, the prices its type needs, and a
@@ -107,7 +110,7 @@ export default function OpenOrdersWidget() {
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
   const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(null);
   const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(null);
-  const [answer, setAnswer] = useState<{ verb: string; result: OrderAnswer } | null>(null);
+  const [answer, setAnswer] = useState<{ verb: string; result: OrderResult } | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
@@ -120,7 +123,8 @@ export default function OpenOrdersWidget() {
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
   // A replacement's time-in-force is one the Broker declared, and REPLACE is offered only for an
   // order in sessions it declared; the core refuses any other.
-  const { timeInForce, sessions: declaredSessions } = offeredChoices(brokers.find((b) => b.id === target?.link.brokerId)?.limits);
+  const limits = brokers.find((b) => b.id === target?.link.brokerId)?.limits;
+  const { timeInForce, sessions: declaredSessions } = offeredChoices(limits);
   const { data: open, error: listError } = useQuery({
     queryKey: ["open-orders", target?.id],
     queryFn: () => apiGet<OpenOrdersResponse>(`/api/portfolios/${target!.id}/orders`),
@@ -169,7 +173,7 @@ export default function OpenOrdersWidget() {
       order: ReplacementOrder;
       clientOrderId: string;
       acknowledgedWarnings?: string[];
-    }) => apiPost<OrderAnswer>(`${orderPath(id, orderId)}/replace`, { clientOrderId, order, acknowledgedWarnings }),
+    }) => apiPost<OrderResult>(`${orderPath(id, orderId)}/replace`, { clientOrderId, order, acknowledgedWarnings }),
     onSuccess: (result, { id }) => {
       setAnswer({ verb: "Replaced by", result });
       setReplacing(null);
@@ -185,7 +189,7 @@ export default function OpenOrdersWidget() {
     },
   });
   const cancel = useMutation({
-    mutationFn: ({ id, orderId }: { id: number; orderId: string }) => apiPost<OrderAnswer>(`${orderPath(id, orderId)}/cancel`, {}),
+    mutationFn: ({ id, orderId }: { id: number; orderId: string }) => apiPost<OrderResult>(`${orderPath(id, orderId)}/cancel`, {}),
     onSuccess: (result, { id }) => {
       setAnswer({ verb: "Order", result });
       refresh(id);
@@ -260,11 +264,11 @@ export default function OpenOrdersWidget() {
           </thead>
           <tbody>
             {orders.map((o) => {
-              const notReplaceable = replaceBlockedBySessions(o, declaredSessions);
+              const notReplaceable = replaceBlocked(o, limits) ?? replaceBlockedBySessions(o, declaredSessions);
               return (
                 <tr key={o.id} data-testid="open-order">
                   <td title={`${o.id} · submitted ${o.submittedAt}`}>{describeOpenOrder(o)}</td>
-                  <td>{o.status}</td>
+                  <td>{o.status === "awaiting_approval" ? <>Not placed yet. <ApprovalHint order={o} /></> : o.status}</td>
                   <td className={o.placedBy ? "" : "dim"}>{placedByLabel(o.placedBy)}</td>
                   <td className="whitespace-nowrap">
                     <button
@@ -343,6 +347,7 @@ export default function OpenOrdersWidget() {
               <div>
                 Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
               </div>
+              <PreviewNotes notes={previewed.response.preview.notes} />
               <PreviewWarnings
                 previewed={previewed}
                 onAcknowledge={(acknowledged) => {
@@ -361,12 +366,7 @@ export default function OpenOrdersWidget() {
       )}
 
       {cancel.error && <div className="down">{(cancel.error as Error).message}</div>}
-      {answer && (
-        <div className={answer.result.order.status === "rejected" ? "down" : "up"} data-testid="order-answer">
-          {answer.verb} {answer.result.order.id}: {answer.result.order.status}
-          {answer.result.order.rejectReason ? `: ${answer.result.order.rejectReason}` : ""} ({answer.result.environment})
-        </div>
-      )}
+      {answer && <OrderAnswer verb={answer.verb} order={answer.result.order} environment={answer.result.environment} testId="order-answer" />}
     </div>
   );
 }
