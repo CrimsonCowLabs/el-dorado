@@ -20,5 +20,6 @@ data/images/
 # Plugin web entries generated from eldorado.config.json at build time (eodgooch/OpenTerminal#145)
 web/generated/
 
-# The tastytrade check script (#35): the records each run writes
+# The check scripts (tastytrade #35, Robinhood #121): the records each run writes, and the
+# Robinhood script's token file
 data/probe/

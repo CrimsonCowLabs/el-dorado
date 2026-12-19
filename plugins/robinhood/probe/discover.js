@@ -1,0 +1,144 @@
+// @ts-check
+// Finding Robinhood's tools for the check script (#121). Their names aren't known until the
+// first `tools/list` (#122), so each thing a run records (a quote, historical prices, an option
+// chain, accounts...) is matched to a tool by words in its name and description, and its
+// arguments are filled from its input schema by property name. Only tools the guard allows are
+// ever matched; the guard checks every call again on its own.
+
+/**
+ * What a run records, each with the words that pick its tool. `name` words score 2, the same
+ * words in the description score 1, and `not` words in the name rule a tool out.
+ * @type {readonly { purpose: Purpose; name: RegExp; not?: RegExp }[]}
+ */
+export const PURPOSES = [
+  { purpose: "quotes", name: /quote|market_?data|price/i, not: /option|histor|candle|bar|chart/i },
+  { purpose: "historicals", name: /histor|candle|bars?\b|chart|price_?history|ohlc/i, not: /option/i },
+  { purpose: "optionChain", name: /chain|expiration/i },
+  { purpose: "optionInstruments", name: /option.*(instrument|contract|strike|list)|(instrument|contract)s?.*option/i, not: /quote|market_?data|chain/i },
+  { purpose: "optionQuote", name: /option.*(quote|market_?data|greek)|(quote|greek).*option/i },
+  { purpose: "accounts", name: /account/i, not: /balance|portfolio|position|holding/i },
+  { purpose: "balances", name: /balance|portfolio|buying_?power/i, not: /position|holding/i },
+  { purpose: "positions", name: /position|holding/i, not: /option_?chain/i },
+];
+/** @typedef {"quotes" | "historicals" | "optionChain" | "optionInstruments" | "optionQuote" | "accounts" | "balances" | "positions"} Purpose */
+
+/**
+ * The best tool for each purpose among `tools` the guard allows.
+ * @param {import("./guard.js").Tool[]} tools
+ * @param {(name: string) => { allowed: boolean }} allowed
+ * @returns {Partial<Record<Purpose, string>>}
+ */
+export function mapTools(tools, allowed) {
+  /** @type {Partial<Record<Purpose, string>>} */
+  const mapping = {};
+  for (const { purpose, name, not } of PURPOSES) {
+    let best = { score: 0, tool: /** @type {string | undefined} */ (undefined) };
+    for (const tool of tools) {
+      if (!allowed(tool.name).allowed) continue;
+      if (not?.test(tool.name)) continue;
+      const score = (name.test(tool.name) ? 2 : 0) + (name.test(tool.description ?? "") ? 1 : 0);
+      if (score > best.score) best = { score, tool: tool.name };
+    }
+    if (best.tool) mapping[purpose] = best.tool;
+  }
+  return mapping;
+}
+
+/**
+ * A suggested allowlist: the read-only tools the heuristics would use, never an order tool. A
+ * maintainer reviews it and saves it as the allowlist.
+ * @param {import("./guard.js").Tool[]} tools
+ * @param {(tool: import("./guard.js").Tool) => boolean} isOrderTool
+ */
+export function suggestAllowlist(tools, isOrderTool) {
+  const usable = tools.filter((t) => t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint !== true && !isOrderTool(t));
+  const mapping = mapTools(usable, () => ({ allowed: true }));
+  return { tools: [...new Set(Object.values(mapping))].sort(), mapping };
+}
+
+/** Each property's role, by its name. */
+const ROLES = /** @type {const} */ ([
+  ["accountNumber", /account/i],
+  ["optionId", /option.*(id|symbol)|instrument|contract|occ/i],
+  ["expiration", /expir/i],
+  ["optionType", /^type$|option_?type|call_?put|right/i],
+  ["interval", /interval|granularity|resolution|timeframe|frequency/i],
+  ["span", /span|range|period|lookback|duration/i],
+  ["bounds", /bounds|session|extended|hours/i],
+  ["symbol", /symbol|ticker|underlying/i],
+]);
+/** @typedef {typeof ROLES[number][0]} Role */
+
+/** A property's types, from `type` or `anyOf`. @param {any} schema @returns {string[]} */
+function typesOf(schema) {
+  if (!schema || typeof schema !== "object") return [];
+  if (Array.isArray(schema.type)) return schema.type;
+  if (typeof schema.type === "string") return [schema.type];
+  return [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])].flatMap(typesOf);
+}
+
+/** A property's enum values, if it lists them. @param {any} schema @returns {unknown[] | undefined} */
+export function enumOf(schema) {
+  if (!schema || typeof schema !== "object") return undefined;
+  if (Array.isArray(schema.enum)) return schema.enum;
+  if (schema.items) return enumOf(schema.items);
+  const nested = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])].map(enumOf).filter(Boolean);
+  return nested.length ? nested.flat() : undefined;
+}
+
+/**
+ * A tool's input properties, each with its role (by name), whether it is required, whether it
+ * takes a list, and its enum.
+ * @param {any} inputSchema
+ */
+export function propertiesOf(inputSchema) {
+  const properties = inputSchema?.properties ?? {};
+  const required = new Set(inputSchema?.required ?? []);
+  return Object.entries(properties).map(([name, schema]) => {
+    const role = ROLES.find(([, pattern]) => pattern.test(name))?.[0];
+    return { name, role, required: required.has(name), list: typesOf(schema).includes("array"), enum: enumOf(schema), schema };
+  });
+}
+
+/**
+ * Arguments for a tool from the values a run has for each role. A required property the run
+ * has no value for leaves the call out, with the reason.
+ * @param {any} inputSchema
+ * @param {Partial<Record<Role, unknown>>} values
+ * @returns {{ args: Record<string, unknown> } | { skipped: string }}
+ */
+export function fillArgs(inputSchema, values) {
+  /** @type {Record<string, unknown>} */
+  const args = {};
+  for (const property of propertiesOf(inputSchema)) {
+    let value = property.role ? values[property.role] : undefined;
+    if (value === undefined) {
+      if (property.required) return { skipped: `can't fill the required "${property.name}"` };
+      continue;
+    }
+    if (property.list && !Array.isArray(value)) value = [value];
+    if (!property.list && Array.isArray(value)) value = value[0];
+    args[property.name] = value;
+  }
+  return { args };
+}
+
+/** Which span to ask for with an interval, longest that suits it first. */
+const SPANS_FOR = [
+  { interval: /sec|^1?m(in)?$|^1minute/i, spans: ["day", "1d", "week"] },
+  { interval: /min|^\d+m$/i, spans: ["week", "5d", "day", "1w"] },
+  { interval: /hour|^\d+h$/i, spans: ["month", "1mo", "week"] },
+  { interval: /day|^1d$/i, spans: ["year", "1y", "3month", "month"] },
+  { interval: /week|^1w$/i, spans: ["5year", "5y", "year"] },
+];
+
+/**
+ * A span to ask for with `interval`, from the span property's enum.
+ * @param {unknown} interval
+ * @param {unknown[] | undefined} spans
+ */
+export function spanFor(interval, spans) {
+  if (!spans?.length) return undefined;
+  const choices = SPANS_FOR.find((s) => s.interval.test(String(interval)))?.spans ?? [];
+  return choices.find((c) => spans.includes(c)) ?? spans[spans.length - 1];
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@crimsoncowlabs/el-dorado-plugin-robinhood",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Robinhood El Dorado plugin, through Robinhood's Agentic Trading MCP server (#120). For now only its read-only check script (#121); it isn't a loadable Plugin yet.",
+  "homepage": "https://github.com/CrimsonCowLabs/el-dorado/blob/main/docs/research/robinhood-mcp.md",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@crimsoncowlabs/el-dorado-market-calendar": "file:../../packages/market-calendar",
+    "@modelcontextprotocol/sdk": "^1.32.3"
+  }
+}
