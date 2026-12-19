@@ -57,7 +57,9 @@ function fillsIn(order, list, filled, rawSide, instrument, { from, to }) {
     if (quantity === 0) return [];
     const price = decimal(raw.price);
     if (!raw.id || !side || !instrument?.symbol || quantity === null || quantity < 0 || price === null || price < 0) throw unreadable("a fill");
-    return [{ id: String(raw.id), orderId: order.id, ...instrument, side, quantity, price, executedAt: new Date(at).toISOString(), fees: decimal(raw.fees) }];
+    // An order that waited for approval has the approval's id as its ref_id (#130).
+    const approvalId = typeof order.ref_id === "string" && order.ref_id ? { approvalId: order.ref_id } : {};
+    return [{ id: String(raw.id), orderId: order.id, ...instrument, side, quantity, price, executedAt: new Date(at).toISOString(), fees: decimal(raw.fees), ...approvalId }];
   });
 }
 

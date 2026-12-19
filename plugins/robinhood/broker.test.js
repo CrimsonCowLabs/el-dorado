@@ -510,16 +510,3 @@ describe("the Robinhood Broker's fills", () => {
     });
   });
 });
-
-describe("what the Robinhood Broker doesn't do yet", () => {
-  it("declares no order types, and refuses orders plainly without calling Robinhood", async () => {
-    const { broker, fake } = await setup(book());
-    expect(broker.limits.orderTypes).toEqual([]);
-    await expect(broker.previewOrder(AGENTIC, {})).rejects.toThrow(/can't trade at Robinhood yet/);
-    await expect(broker.placeOrder(AGENTIC, {})).rejects.toThrow(/can't trade at Robinhood yet/);
-    await expect(broker.replaceOrder(AGENTIC, "1", {})).rejects.toThrow(/can't trade at Robinhood yet/);
-    await expect(broker.cancelOrder(AGENTIC, "1")).rejects.toThrow(/can't cancel/);
-    await expect(broker.orders(AGENTIC)).rejects.toThrow(/can't list/);
-    expect(fake.log.toolCalls).toEqual([]);
-  });
-});

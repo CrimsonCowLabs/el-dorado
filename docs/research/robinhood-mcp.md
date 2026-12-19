@@ -1,6 +1,6 @@
 # Robinhood Agentic Trading MCP: facts the Robinhood Plugin will rely on
 
-Research notes behind the Robinhood Plugin (#120). Its only route is Robinhood's official Agentic Trading MCP server, never the private `api.robinhood.com` endpoints. This file starts with the read-only check script (#121). The findings of its first live run, the spike (#122), go under "Findings" once someone has run it.
+Research notes behind the Robinhood Plugin (#120). Its only route is Robinhood's official Agentic Trading MCP server, never the private `api.robinhood.com` endpoints. This file starts with the check script (#121). The findings of its first live run, the spike (#122), go under "Findings" once someone has run it.
 
 ## What Robinhood publishes
 
@@ -10,7 +10,7 @@ Research notes behind the Robinhood Plugin (#120). Its only route is Robinhood's
 
 ## The check script (#121)
 
-`plugins/robinhood/probe/cli.js` is a read-only MCP client, built with `@modelcontextprotocol/sdk`, that signs in to the MCP server and records what it offers. It is apart from the Plugin in the same folder (#124), which never runs it, though the two register with Robinhood alike (`plugins/robinhood/oauth.js`). Its tests run it against a fake MCP server (`plugins/robinhood/testing/fakeRobinhood.js`). Don't run it against Robinhood except as the maintainer, with your own account.
+`plugins/robinhood/probe/cli.js` is an MCP client, read-only in every mode but `order`, built with `@modelcontextprotocol/sdk`, that signs in to the MCP server and records what it offers. It is apart from the Plugin in the same folder (#124), which never runs it, though the two register with Robinhood alike (`plugins/robinhood/oauth.js`). Its tests run it against a fake MCP server (`plugins/robinhood/testing/fakeRobinhood.js`). Don't run it against Robinhood except as the maintainer, with your own account.
 
 ### Modes
 
@@ -21,9 +21,10 @@ node plugins/robinhood/probe/cli.js sign-in            # opens Robinhood's sign-
 node plugins/robinhood/probe/cli.js check              # refreshes the token (or signs in), then records
 node plugins/robinhood/probe/cli.js redirect-matrix --lan-host mybox.lan --public-url https://eldorado.example.com
 node plugins/robinhood/probe/cli.js redact             # redacted shapes of the latest check record
+node plugins/robinhood/probe/cli.js order --place-real-order   # REAL ORDER: see "The order mode"
 ```
 
-`--port N` changes the callback's port (`sign-in`, `check`, `redirect-matrix`). The script takes no other options. Each run prints the file it wrote, or why it failed, and exits 0, 1 on failure or 2 on a wrong argument.
+`--port N` changes the callback's port (every mode but `redact`). But for `order`'s, the script takes no other options. Each run prints the file it wrote, or why it failed, and exits 0, 1 on failure or 2 on a wrong argument.
 
 - **`sign-in`** discovers the authorization server from the MCP server's protected-resource metadata. It registers a public client named **El Dorado** by dynamic client registration (`token_endpoint_auth_method: none`, grants `authorization_code` and `refresh_token`, redirect URI `http://localhost:<port>/callback`). Then it opens the authorize page in the browser with PKCE S256 and a `state`, and waits up to five minutes for the callback on localhost, listening on both 127.0.0.1 and ::1, since a browser may reach `localhost` either way. If no browser opens, open the printed URL by hand on the same machine.
 - **`check`** refreshes the stored token first, on every run. If there is no token, or Robinhood refuses the refresh token, it signs in as above. Then it connects and records:
@@ -35,6 +36,25 @@ node plugins/robinhood/probe/cli.js redact             # redacted shapes of the 
 - **`redirect-matrix`** registers one client for each candidate redirect URI and records whether Robinhood accepted the registration and, if it did, the authorize URL to open by hand to see whether the authorize page takes it too. The candidates are `http://localhost:<port>/callback`, `http://127.0.0.1:<port>/callback`, `http://<LAN host>:<port>/callback` (`--lan-host`, by default this machine's `<hostname>.local`) and `<public URL>/callback` (`--public-url`, tried only when given). It saves no tokens and calls no tool.
 - **`redact [record.json]`** writes the redacted shapes of the latest `check` record, or of the one named, to `data/probe/robinhood/redacted/`. That output is what may be copied into this file.
 
+### The order mode (#130)
+
+**This places a real order with real money.** Only the maintainer runs it, once, as part of the live check (#135). An agent never does.
+
+```sh
+node plugins/robinhood/probe/cli.js order --place-real-order [--symbol F] [--port N]
+```
+
+Without `--place-real-order` it does nothing and exits 2. With it, the script:
+
+1. finds the one account with `agentic_allowed: true`, and the stock's last price (Ford, `F`, unless `--symbol` names another);
+2. settles on a limit order to buy **1 share at 70% of that price**, for the day and the regular session only. It stops if that limit isn't between $1 and $20;
+3. has Robinhood review it, prints every alert, and notes the orders already there, which it never touches;
+4. places it, then cancels it at once and reads it until Robinhood says it is cancelled, asking again every few looks. If the order waits for approval, it says so and withdraws it: **don't approve it**.
+
+It sends the order once. If the answer is lost, it looks for the order by its terms rather than send it again. Ctrl-C doesn't end it before it has cleaned up; only killing the process (`kill -9`) or losing the machine does, so then look in the Robinhood app. It exits 0 only when the order is confirmed gone. **If it prints `WARNING`, open the Robinhood app**: the order may still be working, or it filled. A run takes about 15 seconds, and up to three minutes when something is wrong. Its record, `data/probe/robinhood/order/<UTC time>.json`, holds the calls and the raw answers, account number included.
+
+It has its own guard (`probe/orderGuard.js`), which opens only `get_accounts`, `get_equity_quotes`, `review_equity_order`, `place_equity_order`, `cancel_equity_order`, `get_equity_orders`, `get_trade_approvals` and `decline_trade_approval`. A place must be exactly the order settled on, and goes out a second time only right after a 401, when Robinhood can't have taken it. A cancel or a withdrawal must be of this run's own order.
+
 ### Finding the tools: the allowlist
 
 Robinhood's tool names aren't known until the first `tools/list`, so the script doesn't assume any. It matches each thing it records to a tool by words in the tool's name and description (`probe/discover.js`). Crypto, index, order-book and option tools never stand in for stock quotes or positions. It fills the tool's arguments from the input schema by property name (`symbol(s)`, `start_time`, `interval`, `span`, `bounds`, `expiration_date(s)`, `account_number`, an option `id`), and skips a call whose required property it can't fill. Intervals and `bounds` are read from the schema's `enum`, or, as Robinhood does, from the values its description lists (`Intraday: 15second, …` or `One of 'regular', 'extended', …`); with neither, one call is made without them. The option chain is asked for by symbol alone. If Robinhood's tools want something else (an interval listed only in a description, a chain tool that needs an expiration first), adjust `probe/discover.js` and `probe/checks.js` during the spike.
@@ -43,7 +63,7 @@ Only allowlisted tools are matched. The allowlist is `data/probe/robinhood/allow
 
 ### The guard
 
-The guard is deny by default (`probe/guard.js`). Every request, the OAuth calls included, goes through one guarded fetch:
+The guard is deny by default (`probe/guard.js`). It covers every mode but `order`, which has its own (above). Every request, the OAuth calls included, goes through one guarded fetch:
 
 - It sends HTTPS to `robinhood.com` and its subdomains only. It never reaches `api.robinhood.com`, except an OAuth path (`/oauth/`, `/oauth2/`) in case Robinhood's authorization server metadata names one there.
 - Each JSON-RPC message to the MCP server is read from the request body itself. Only `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call` and `notifications/cancelled` are sent.
@@ -65,17 +85,18 @@ Everything is under `data/probe/robinhood/`, which is gitignored (`data/probe/`)
 | `allowlist.json` | the tools you allow, written by you |
 | `allowlist.suggested.json` | the suggestion the first `check` writes |
 | `check/<UTC time>.json` | one record per run, mode 0600: raw answers, **account numbers, balances and positions included** |
+| `order/<UTC time>.json` | one record per `order` run, mode 0600: the same, and the order |
 | `redirect-matrix/<UTC time>.json` | the matrix |
 | `redacted/<UTC time>.json` | shapes for this file |
 
-Records never hold a token or a request body. An OAuth response's token fields and the `code` and `code_verifier` are blanked. Only error answers and client registrations keep their bodies in the HTTP log.
+Records never hold a token, and only an `order` record holds what was asked. An OAuth response's token fields and the `code` and `code_verifier` are blanked. Only error answers and client registrations keep their bodies in the HTTP log.
 
 The redacted shapes keep the tools verbatim and each answer's field names and value types (`"string (decimal)"`, `"string (date-time)"`, an array as its first item's shape), never its values. Then every account number, and every number or string holding a digit read from an accounts, balances or positions answer, is cut out of whatever is left, even inside a longer string. Plain words such as `margin` are kept. The numbers in an error from those calls are cut out too, and a 429 keeps only its status and headers, not its body. Read the output before copying it here anyway.
 
 ### Revoking the sign-in
 
 - **On this machine:** delete `data/probe/robinhood/oauth.json`. The next run signs in again.
-- **At Robinhood:** Robinhood's article gives no menu path for disconnecting an agent (see above). Robinhood's registration answers every client with one shared client named **Robinhood Trading**, whatever name the script sends (seen in the spike's redirect matrix), so look for that rather than **El Dorado** in the Robinhood app or website, or for the agent connection on the MCP account, and disconnect it there. Record the real path here during the spike (#122). Until then, Robinhood Support can end it. The MCP account itself can stay unfunded: nothing in this script trades.
+- **At Robinhood:** Robinhood's article gives no menu path for disconnecting an agent (see above). Robinhood's registration answers every client with one shared client named **Robinhood Trading**, whatever name the script sends (seen in the spike's redirect matrix), so look for that rather than **El Dorado** in the Robinhood app or website, or for the agent connection on the MCP account, and disconnect it there. Record the real path here during the spike (#122). Until then, Robinhood Support can end it. The MCP account itself can stay unfunded, except for the `order` mode.
 
 ## The Plugin's sign-in (#124)
 
@@ -85,7 +106,7 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 
 ## The Plugin's Broker (#125, #126)
 
-Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or order has been seen live, so the points marked **unconfirmed** are read from the schemas and need checking on an account that holds something.
+`broker.js`, `accountData.js` and `fillData.js`; its orders are in the next section. No position or order has been seen live, so the points marked **unconfirmed** are read from the schemas and need checking on an account that holds something.
 
 - **Accounts.** The id is `account_number`; a name shows only its last 4 digits. `individual`, `ira_traditional` and `ira_roth` have an Account Type here; any other type is left for the User to confirm. An account is left out only when `permanently_deactivated`.
 - **Positions** follow every `next`. Any page that fails, or a position El Dorado can't read, fails the sync, and the last one stays on show.
@@ -100,6 +121,22 @@ Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or 
 - **What fills leave out.** Assignments, exercises, expirations, transfers, splits and dividends aren't orders, so they make no Transactions, as for tastytrade.
 - **Advanced orders** (OCO and the like) are read from `get_advanced_orders` (#137). Whether `get_equity_orders` lists their stock orders too is **unconfirmed**, so a fill in both counts once, by its id. The tool filters only by when an order was made, and no limit is known on how long one can wait before it fills, so every import reads them all: one call for an account with none. A leg that comes without its order is asked for by `order_id` from `get_equity_orders`, and if it can't be read the import fails. A leg with no `order_id` isn't stock. In an OCO order, whose two legs are both stock, that fails the import, as fewer than two legs does; in any other it is logged and passed over, since a currency exchange (`fx_at_trade`) makes no Transaction. An option order there would have its fills only if `get_option_orders` lists it, which is **unconfirmed**.
 - **Symbols.** Robinhood's `BRK.B` is `BRK-B` in El Dorado.
+
+## The Plugin's orders (#130)
+
+`orders.js` and `orderData.js`, for stocks and ETFs. No order has been placed live, so all of it rests on the schemas until #135.
+
+- **What it takes:** one Leg, whole shares, `market`, `limit`, `stop` and `stop_limit`, for the day or good-til-cancelled. A price finer than a cent ($0.0001 below $1) is refused, not rounded. Fractional and dollar orders, short sales and options (#131) are refused before anything is asked of Robinhood.
+- **Sessions.** `core` is `regular_hours`. `early`+`core`+`late`, for limit orders, is `extended_hours`: Robinhood's [Set trading hours](https://robinhood.com/us/en/support/articles/24hour-market/) gives "Extended hours" as 07:00 to 20:00 ET, and its [disclosure](https://robinhood.com/us/en/support/articles/extendedhours-trading/) says such orders stand through the regular session too (both read 2026-12-18). It starts later than `early` does (04:00), which ADR-0013 allows, and the preview says so. **`all_day_hours` isn't offered:** it also works from 20:00 to 21:00 ET, and at weekends for some stocks, when El Dorado counts the market closed, so no set of sessions says what it does. An order placed elsewhere with it is listed in all four.
+- **Only the MCP account.** `agentic_allowed` is read afresh in every preview, send and cancel, and `account_number` is in every call.
+- **Selling** is checked against `shares_available_for_sells`, in the preview and just before the first send, so a sell never becomes a short sale.
+- **`order_checks`** become the preview's warnings, whatever their type, so each must be acknowledged. Buying power and fees aren't in the answer.
+- **Sending twice.** `ref_id` is the core's Client Order ID on every send, and a blank one is refused, since Robinhood then makes up its own. A lost answer leaves the outcome unknown, and the next send has the same `ref_id`. That Robinhood answers a repeated `ref_id` with the first order is the tool's word, **unconfirmed**. The answer isn't looked up by `ref_id`, since an approved order has its approval's id there.
+- **When a refusal counts as one.** The tool's guide says an error means the order wasn't placed. The Broker says so only of an order it never sent before, and only when the words name a reason it knows (`plainlyRefused` in `orderData.js`, such as too little buying power); otherwise the outcome stays unknown. Robinhood's wording isn't published, so add to that list once real ones are seen.
+- **Approval.** An order waiting for approval is listed under its approval's id. Cancelling it declines the approval (`decline_trade_approval`, whose answer isn't published, so the approval is read again). Once approved, the order is the one whose `ref_id` is the approval's id.
+- **Cancelling** answers what the order is after it: `pending` while the cancel is under way, or `filled` if a fill came first. An order inside an OCO order is left to the Robinhood app.
+- **Replacing** has no tool for stock orders, so El Dorado offers none.
+- **Open orders** are `get_equity_orders` with `state_group: open`, the working stock orders inside `get_advanced_orders`, and the approvals still pending, whoever placed them. One in dollars whose shares aren't known can't be shown, and is logged. Option orders aren't listed yet (#131).
 
 ## The Plugin's quotes (#127)
 
@@ -208,7 +245,7 @@ None seen: no 429 and no rate-limit headers in 34 tool calls at about one a seco
 
 ### Orders
 
-Read from the schemas; no order tool was called.
+Read from the schemas; no order tool was called. What the Broker makes of them is under "The Plugin's orders".
 
 - **Equity types:** `market`, `limit`, `stop_market`, `stop_limit`. **Time-in-force:** `gfd`, `gtc`. **`market_hours`:** `regular_hours`, `extended_hours`, `all_day_hours`; the last two take limit orders only.
 - `review_equity_order` and `review_option_order` simulate an order, for the Order Preview. They answer with `order_checks` and `customer_approval_required`.

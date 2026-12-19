@@ -7,6 +7,7 @@ import type { AddressInfo, Server } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { account, advancedOrder, answersFrom, book, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
+import { createOrderDesk } from "../../../plugins/robinhood/testing/fakeOrders.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 
 // The Robinhood Broker (#125) through the core: the real loader, a sign-in over the plugin's own
@@ -22,7 +23,9 @@ const realFetch = globalThis.fetch;
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 const ocoLeg = stockOrder("profit", { side: "sell", last_transaction_at: daysAgo(10), executions: [stockExecution("p1", "1", "110", daysAgo(10))] });
+const desk = createOrderDesk();
 const held = book({
+  desk,
   accounts: [account({ account_number: MARGIN, is_default: true, brokerage_account_type: "ira_roth" }), account({ account_number: AGENTIC, agentic_allowed: true })],
   portfolios: {
     [MARGIN]: portfolio({ cash: "1000", total_value: "5700", crypto_value: "500", buying_power: { buying_power: "1000", unleveraged_buying_power: "1000", display_currency: "USD" } }),
@@ -172,12 +175,55 @@ describe("a Robinhood account as a Linked Portfolio", () => {
     expect(db.prepare("SELECT value, cash FROM daily_valuations WHERE portfolio_id = ? AND date = ?").get(portfolioId, "2026-12-21")).toEqual({ value: 5400, cash: 1000 });
   });
 
-  it("takes no orders: the Order Preview is refused before it reaches Robinhood", async () => {
-    vi.stubEnv("TRADING_ENABLED", "true");
-    const order = { legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1 }], type: "limit", timeInForce: "day", limitPrice: 1 };
-    const answer = await call("POST", `/api/portfolios/${portfolioId}/orders/preview`, { order });
-    vi.unstubAllEnvs();
-    expect(answer).toMatchObject({ status: 400, body: { reason: "outside_limits", error: expect.stringMatching(/takes no orders through El Dorado/) } });
+  describe("equity orders (#130)", () => {
+    const order = { legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1 }], type: "limit", timeInForce: "day", limitPrice: 150 };
+    let mcpId: number;
+    beforeAll(async () => {
+      vi.stubEnv("TRADING_ENABLED", "true");
+      mcpId = (await call("POST", "/api/portfolios/linked", { brokerId: "robinhood", accountId: AGENTIC })).body.id;
+    });
+    afterAll(() => vi.unstubAllEnvs());
+    const placing = async (toPlace: unknown = order) => {
+      const preview = await call("POST", `/api/portfolios/${mcpId}/orders/preview`, { order: toPlace });
+      expect(preview.status).toBe(200);
+      const placed = await call("POST", `/api/portfolios/${mcpId}/orders`, { order: toPlace, clientOrderId: preview.body.clientOrderId });
+      return { preview: preview.body, placed: placed.body };
+    };
+    const open = async () => (await call("GET", `/api/portfolios/${mcpId}/orders`)).body.orders;
+
+    it("are refused in the Order Preview for any account but the MCP one, and option orders before Robinhood hears of them", async () => {
+      const other = await call("POST", `/api/portfolios/${portfolioId}/orders/preview`, { order });
+      expect(other.body.error).toContain("Only your Robinhood MCP account can trade through El Dorado. It can only view this account (••••5432).");
+      const optionBuy = { ...order, legs: [{ instrumentType: "OPTION", symbol: "SPY", side: "BUY", quantity: 1, optionType: "CALL", strike: 600, expiration: "2027-01-15", positionEffect: "open" }] };
+      expect(await call("POST", `/api/portfolios/${mcpId}/orders/preview`, { order: optionBuy })).toMatchObject({ status: 400, body: { reason: "outside_limits" } });
+      expect(fake.log.toolCalls.map((c) => c.name)).not.toContain("review_equity_order");
+    });
+
+    it("are previewed, placed, listed with who placed them, and cancelled, but never replaced", async () => {
+      const { placed } = await placing();
+      expect(placed).toMatchObject({ environment: "production", order: { id: "order-1", status: "open" } });
+      expect(await open()).toMatchObject([{ id: "order-1", placedBy: { kind: "user" } }]);
+      const replacing = await call("POST", `/api/portfolios/${mcpId}/orders/order-1/replace/preview`, { order });
+      expect(replacing).toMatchObject({ status: 400, body: { reason: "outside_limits", error: expect.stringMatching(/can't replace an order/) } });
+      expect((await call("POST", `/api/portfolios/${mcpId}/orders/order-1/cancel`)).body).toMatchObject({ order: { id: "order-1", status: "cancelled" } });
+      expect(await open()).toEqual([]);
+    });
+
+    it("that need approval wait, and once approved keep who placed them and have their fill audited", async () => {
+      desk.options.approvals = true;
+      const { preview, placed } = await placing();
+      expect(preview.preview).toMatchObject({ warnings: [], notes: [expect.stringMatching(/approve this order in the Robinhood app/)] });
+      expect(placed.order).toMatchObject({ id: "approval-1", status: "awaiting_approval", approval: { where: "the Robinhood app" } });
+      expect(await open()).toMatchObject([{ id: "approval-1", status: "awaiting_approval", placedBy: { kind: "user" } }]);
+      const raw = desk.settle(held, "approval-1", "APPROVED") ?? {};
+      const at = new Date().toISOString();
+      Object.assign(raw, { state: "filled", cumulative_quantity: "1", last_transaction_at: at, executions: [stockExecution("approved-fill", "1", "150", at)] });
+      const { brokerRegistry } = await import("./brokers.js");
+      const { catchUpFills } = await import("../linkedPortfolioFills.js");
+      expect(await catchUpFills(brokerRegistry, mcpId)).toMatchObject({ ok: true, imported: 1 });
+      const audited = db.prepare("SELECT detail FROM audit_log WHERE event_type = 'order_fill'").all() as { detail: string }[];
+      expect(audited.map((row) => JSON.parse(row.detail))).toMatchObject([{ cause: { kind: "user" }, brokerOrderId: "order-2" }]);
+    });
   });
 
   it("keeps the last sync once the User signs out", async () => {

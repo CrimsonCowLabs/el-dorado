@@ -12,8 +12,9 @@
  * - `unreachable`: no answer, or a server error;
  * - `rate-limited`: a 429, with `retryAfterMs` when Robinhood said how long;
  * - `tool`: the MCP tool itself answered with an error;
+ * - `not-sent`: El Dorado itself refused an order or a cancel, so it never sent it (#130);
  * - `failed`: anything else.
- * @typedef {"signed-out" | "refused" | "unreachable" | "rate-limited" | "tool" | "failed"} RobinhoodFailure
+ * @typedef {"signed-out" | "refused" | "unreachable" | "rate-limited" | "tool" | "not-sent" | "failed"} RobinhoodFailure
  */
 
 /** A failed call to Robinhood. Its message is for the User, and never holds a token. */

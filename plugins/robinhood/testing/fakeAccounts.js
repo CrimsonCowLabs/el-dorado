@@ -330,10 +330,11 @@ function historicals(priceAt, { symbols, interval, bounds = "regular", start_tim
  *   optionQuotes: any[];
  *   pageSize: number;
  *   failing: (name: string, args: any) => string | undefined;
+ *   desk: import("./fakeOrders.js").OrderDesk | null;
  * }} Book `failing` names the tool error to answer a call with, if any. `unlistedStockOrders` are the
  *   stock orders get_equity_orders gives only when asked for one by its id. `trades` are what each
  *   stock's Price Bars are made of: its price at a time in epoch seconds, or null. `optionMarks` quote an
- *   option by its mark alone, `optionQuotes` in full.
+ *   option by its mark alone, `optionQuotes` in full. `desk` takes orders (fakeOrders.js); without one the order tools are unknown.
  */
 
 /** An empty book, for a test to fill in. @param {Partial<Book>} [over] @returns {Book} */
@@ -354,6 +355,7 @@ export const book = (over) => ({
   optionQuotes: [],
   pageSize: 2,
   failing: () => undefined,
+  desk: null,
   ...over,
 });
 
@@ -378,7 +380,10 @@ export function answersFrom(held) {
   const orderPage = (orders, args) => {
     /** @param {string} at @param {string | undefined} bound */
     const notBefore = (at, bound) => bound === undefined || Date.parse(at) >= Date.parse(bound);
-    const found = (orders ?? []).filter((o) => o === null || (notBefore(o.created_at, args.created_at_gte) && notBefore(o.last_transaction_at ?? o.created_at, args.updated_at_gte)));
+    const ended = ["filled", "cancelled", "partially_filled_rest_cancelled", "rejected", "failed", "locate_failed", "voided"];
+    for (const order of orders ?? []) held.desk?.onRead(order);
+    const inGroup = (/** @type {any} */ o) => args.state_group !== "open" || !ended.includes(o.state);
+    const found = (orders ?? []).filter((o) => o === null || (inGroup(o) && notBefore(o.created_at, args.created_at_gte) && notBefore(o.last_transaction_at ?? o.created_at, args.updated_at_gte)));
     return page("orders", found.sort((a, b) => Date.parse(b?.created_at) - Date.parse(a?.created_at)), args.cursor);
   };
   /** @param {string} name @param {any} args */
@@ -395,7 +400,9 @@ export function answersFrom(held) {
       case "get_equity_orders":
         if (args.order_id) {
           const all = [...(held.stockOrders[args.account_number] ?? []), ...(held.unlistedStockOrders[args.account_number] ?? [])];
-          return page("orders", all.filter((o) => o.id === args.order_id), args.cursor);
+          const found = all.filter((o) => o.id === args.order_id);
+          held.desk?.onRead(found[0]);
+          return page("orders", found, args.cursor);
         }
         return orderPage(held.stockOrders[args.account_number], args);
       case "get_advanced_orders": {
@@ -434,7 +441,7 @@ export function answersFrom(held) {
         return { results: quotes.map((/** @type {any} */ quote) => ({ quote })), ...(args.instrument_ids.length > 20 ? { closes_error: "too many contracts" } : {}) };
       }
       default:
-        return undefined;
+        return held.desk?.answer(held, name, args);
     }
   };
   return (name, args) => {
@@ -445,7 +452,8 @@ export function answersFrom(held) {
     const recorded = RECORDED.find((t) => t.name === name);
     if (!recorded) throw new Error(`Robinhood has no tool ${name}`);
     check(`${name}'s arguments`, recorded.inputSchema, args);
-    check(`${name}'s answer`, recorded.outputSchema, { data, guide: "" });
+    // decline_trade_approval's answer isn't in the recording.
+    if (recorded.outputSchema) check(`${name}'s answer`, recorded.outputSchema, { data, guide: "" });
     return data;
   };
 }
