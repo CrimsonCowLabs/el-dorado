@@ -70,6 +70,10 @@
 // and the connection's last answer (see plugins/setupSteps.ts). An informational step is never
 // done. A Plugin without steps has no `setupSteps`.
 //
+// A `managed` Setting (Plugin API 2.8.0, #124) is saved by its Plugin, not by a person: it is listed
+// with `managed: true`, and a PUT that sends one is refused. A setup step's `action`, a button on one
+// of the Plugin's own routes, is served as the Plugin declared it.
+//
 // Kept apart from GET/PUT /api/settings because a Plugin's Settings are named after the
 // Plugin (plugin.<id>.<key>), not one of the fixed core Settings. It lives under
 // /api/settings, not /api/plugins, because /api/plugins/<id> belongs to each Plugin's own
@@ -80,7 +84,7 @@
 // panel saves with one Save, apply together or not at all. A change applies to the next
 // request; the web app picks it up on its next page load.
 import express, { Router, type Express, type Request } from "express";
-import { MARKET_DATA_KINDS, type MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { MARKET_DATA_KINDS, type MarketDataKind, type PluginSetupStepAction } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { truncateSummary, writeAuditLog } from "../audit.js";
 import { ADMIN_ONLY_ERROR, currentUser, isAdmin, requireAdmin, requireApiKey, type CurrentUser } from "../auth.js";
 import {
@@ -132,6 +136,8 @@ interface PluginSettingViewBase {
   helpUrl?: string;
   /** Whether it is each User's own (Plugin API 2.6.0, #65): its value is the asking User's. */
   perUser: boolean;
+  /** The Plugin saves it itself, so nobody types it (Plugin API 2.8.0, #124); absent when not. */
+  managed?: true;
 }
 
 /** One of a Plugin's own Settings as the Plugins page draws it. A secret never carries its value. */
@@ -146,6 +152,8 @@ export interface PluginSetupStepView {
   text: string;
   /** Its `https:` page, shown as Open ↗, only when the Plugin gave one. */
   url?: string;
+  /** Its button on one of the Plugin's own routes (Plugin API 2.8.0, #124), if it has one. */
+  action?: PluginSetupStepAction;
   /** What ticks it: the Settings it names, the connection, or nothing (`info`). */
   kind: SetupStep["kind"];
   /** Whether it is ticked right now; never for an `info` step. */
@@ -204,10 +212,12 @@ function settingView(
     missing: required && !isPluginSettingValueSet(value),
     ...(setting.helpUrl ? { helpUrl: setting.helpUrl } : {}),
     perUser: setting.perUser,
+    ...(setting.managed ? { managed: true as const } : {}),
   };
   switch (setting.type) {
     case "secret":
-      return { ...base, type: "secret", ...secretView(value) };
+      // One the Plugin saves itself was never typed, so there is nothing to recognise by its end.
+      return { ...base, type: "secret", ...secretView(value), ...(setting.managed ? { last4: null } : {}) };
     case "boolean":
       return { ...base, type: "boolean", value: value === "true" };
     case "select":
@@ -255,6 +265,7 @@ function setupStepViews(
   return (plugin.setupSteps ?? []).map((step) => ({
     text: step.text,
     ...(step.url ? { url: step.url } : {}),
+    ...(step.action ? { action: step.action } : {}),
     kind: step.kind,
     done: isSetupStepDone(step, plugin.settings, valueOf, connected),
   }));
@@ -310,6 +321,7 @@ function parseChanges(
       }
       const setting = plugin.settings.find((s) => s.key === field);
       if (!setting) return { status: 400, error: `${id}.${field} can't be changed here.` };
+      if (setting.managed) return { status: 400, error: `${id}.${field} is saved by the plugin itself, so it can't be changed here.` };
       const parsed = parseSettingValue(`${id}.${field}`, setting, raw);
       if ("error" in parsed) return { status: 400, error: parsed.error };
       if (resolveDeclaredPluginSetting(id, setting, userId).source === "env") {

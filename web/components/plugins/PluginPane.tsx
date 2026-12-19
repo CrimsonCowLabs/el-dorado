@@ -141,7 +141,7 @@ export default function PluginPane({
           </a>
         )}
       </div>
-      {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} />}
+      {guide && <SetupGuide key={plugin.id} pluginId={plugin.id} guide={guide} enabled={plugin.enabled} />}
       {plugin.description.trim() && <p className="so-intro">{plugin.description}</p>}
       <p className="settings-field-note">
         Switching it on or off applies to its routes and AI tools once saved, and to its
@@ -255,11 +255,28 @@ function RequiredTag({ tag }: { tag: PluginSettingRequiredTag | null }) {
   );
 }
 
-/** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting. */
+/** One declared Plugin Setting: a checkbox for a boolean, else the same field as a core Setting.
+ * One the Plugin saves itself (Plugin API 2.8.0, #124) is a line saying whether it is set. */
 export function PluginSettingField({ pluginId, setting, requiredTag, edit, onChange, look = "terminal" }: FieldProps) {
   const view = pluginSettingAsSettingView(pluginId, setting);
   const meta = pluginSettingFieldMeta(setting);
   const tag = <RequiredTag tag={requiredTag} />;
+  if (setting.managed) {
+    const cls = FIELD_LOOKS[look];
+    const set = setting.type === "secret" ? setting.set : setting.type === "boolean" || !!setting.value;
+    return (
+      <div className={cls.field} data-managed={set ? "set" : "unset"}>
+        <div className={cls.head}>
+          <span className="flex items-center gap-1">
+            <span className={cls.label}>{meta.label}</span>
+            {tag}
+          </span>
+          <span className={cls.muted}>{setting.source === "env" ? "set by environment" : set ? "saved" : "not set"}</span>
+        </div>
+        {meta.hint && <span className={cls.muted}>{meta.hint}</span>}
+      </div>
+    );
+  }
   if (setting.type !== "boolean") {
     return (
       <SettingField

@@ -6,8 +6,8 @@ import { PLUGIN_API_VERSION } from "./index.js";
 import { checkPluginManifest, parsePluginsConfig, planPlugins, readPluginsConfig } from "./loader.js";
 
 describe("PLUGIN_API_VERSION", () => {
-  it("is 2.7.0: 2.0.0 was the El Dorado rename (ADR-0015), a breaking change, 2.1.0 added the preview_warnings refusal (#26), 2.2.0 reportConnectionStatus (#33), 2.3.0 hosted-API writes (#39), 2.4.0 required settings (#40), 2.5.0 a Broker account's accountType (#54), 2.6.0 per-user Plugin Settings (#65) and 2.7.0 onUserRemoved (#67)", () => {
-    expect(PLUGIN_API_VERSION).toBe("2.7.0");
+  it("is 2.8.0: 2.0.0 was the El Dorado rename (ADR-0015), a breaking change, 2.1.0 added the preview_warnings refusal (#26), 2.2.0 reportConnectionStatus (#33), 2.3.0 hosted-API writes (#39), 2.4.0 required settings (#40), 2.5.0 a Broker account's accountType (#54), 2.6.0 per-user Plugin Settings (#65), 2.7.0 onUserRemoved (#67) and 2.8.0 sign-in through a plugin's own routes (#124)", () => {
+    expect(PLUGIN_API_VERSION).toBe("2.8.0");
   });
 });
 
@@ -115,7 +115,7 @@ describe("checkPluginManifest", () => {
     const result = checkPluginManifest("@acme/plugin-x", { eldorado: { id: "x", pluginApi: 3 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.7.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-x": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.8.0',
     });
   });
 
@@ -123,7 +123,7 @@ describe("checkPluginManifest", () => {
     const result = checkPluginManifest("@acme/plugin-old", { eldorado: { id: "old", pluginApi: 1 } });
     expect(result).toEqual({
       ok: false,
-      message: '[plugins] Skipping plugin "@acme/plugin-old": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.7.0',
+      message: '[plugins] Skipping plugin "@acme/plugin-old": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.8.0',
     });
   });
 
@@ -141,7 +141,7 @@ describe("checkPluginManifest", () => {
     if (result.ok) return;
     expect(result.message).toMatch(/^\[plugins\] Skipping plugin "p": /);
     expect(result.message).toMatch(/does not declare .*eldorado\.pluginApi/);
-    expect(result.message).toContain("pluginApi 2.7.0");
+    expect(result.message).toContain("pluginApi 2.8.0");
     expect(result.message).not.toContain("\n");
   });
 
@@ -198,7 +198,7 @@ describe("planPlugins", () => {
     const plan = planPlugins(["future", "good"], read);
     expect(plan.accepted.map((p) => p.name)).toEqual(["good"]);
     expect(plan.skipped).toEqual([
-      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.7.0' },
+      { name: "future", message: '[plugins] Skipping plugin "future": it targets pluginApi 3.x, but this El Dorado provides pluginApi 2.8.0' },
     ]);
   });
 

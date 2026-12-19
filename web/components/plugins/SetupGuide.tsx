@@ -1,12 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import SetupStepAction from "./SetupStepAction";
 import type { PluginSetupGuide, PluginSetupTick } from "../../lib/pluginsPage";
 import type { SettingsLamp } from "../../lib/settingsBoard";
 
 type Props = {
   pluginId: string;
   guide: PluginSetupGuide;
+  /** Whether the Plugin is switched on: while it is off its routes answer 404, so its steps'
+   * buttons wait. */
+  enabled?: boolean;
 };
 
 /** How each tick shows (#92): the board's lamp, lit for done, unlit for to do and red for failed,
@@ -22,12 +26,13 @@ const TICKS: Record<PluginSetupTick, { lamp: SettingsLamp | null; label: string 
  * A Plugin's setup steps (Plugin API 2.4.0, #42), at the top of its pane, switched on or off:
  * numbered, in no forced order, each ticked by the server from saved values or the connection
  * (nobody ticks one here) and shown with the board's lamps, with a step's `url` as **Open ↗**
- * after its sentence, rendered by the core in a new tab. Once every step that can tick has, it
+ * after its sentence, rendered by the core in a new tab, and its `action` (Plugin API 2.8.0, #124)
+ * as a button under it. Once every step that can tick has, it
  * collapses to one line, a lit lamp and "Setup complete — show steps", which expands it again.
  * Its lamps take their colours from settingsBoard.css, so it draws right only inside the Settings
  * board (a Plugin's or a Broker's panel), where it is rendered today.
  */
-export default function SetupGuide({ pluginId, guide }: Props) {
+export default function SetupGuide({ pluginId, guide, enabled = true }: Props) {
   const [expanded, setExpanded] = useState(false);
   const stepsId = `plugin-${pluginId}-setup-steps`;
   if (guide.complete && !expanded) {
@@ -73,6 +78,7 @@ export default function SetupGuide({ pluginId, guide }: Props) {
                   </>
                 )}
                 {label && <span className="sr-only"> ({label})</span>}
+                {step.action && <SetupStepAction pluginId={pluginId} action={step.action} enabled={enabled} />}
               </span>
             </li>
           );

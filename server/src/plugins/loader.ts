@@ -45,6 +45,9 @@
 // `getSetting` reads a per-user Setting as that User has it, and `actingUserId()` says who they
 // are. Once a plugin has loaded, each per-user Setting's old server-wide value is given to the
 // first Admin, once (config.ts, movePluginSettingToFirstAdmin).
+//
+// Plugin API 2.8.0 (#124) adds setSetting, with which a plugin saves its own `managed` Settings (a
+// sign-in's refresh token), and a setup step's `action`, a button on one of its own routes.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -71,7 +74,7 @@ import { validateBroker, type BrokerRegistry } from "./brokers.js";
 import { validateMarketDataSource, type MarketDataSourceRegistry } from "./marketDataSources.js";
 import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { forgetUsersConnections, recordConnectionReport } from "./connectionChecks.js";
-import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, type PluginSetting } from "./settings.js";
+import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, saveManagedPluginSetting, type PluginSetting } from "./settings.js";
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 
 export interface LoadServerPluginsOptions {
@@ -194,6 +197,14 @@ async function runEntry(
     logged.add(why);
     log(`[plugins] Ignoring a connection status from plugin "${id}": ${why}`);
   };
+  const declared = (key: string): PluginSetting => {
+    const setting = staged.settings.find((s) => s.key === key);
+    if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
+    return setting;
+  };
+  /** Whose value of a per-user Setting a call means: the one `options` names, else the acting User's. */
+  const ownerOf = (options?: PluginSettingReadOptions): number | undefined =>
+    options?.server === true ? FIRST_ADMIN_ID : typeof options?.userId === "number" ? options.userId : actingUserId();
   const api: ServerPluginApi = {
     pluginId: id,
     routePrefix: `${PLUGIN_ROUTE_PREFIX}/${id}`,
@@ -231,10 +242,11 @@ async function runEntry(
     },
     // Plugin API 2.6.0 (#65): a per-user Setting is the acting User's, or the one `options` names.
     getSetting(key: string, options?: PluginSettingReadOptions) {
-      const setting = staged.settings.find((s) => s.key === key);
-      if (!setting) throw new Error(`"${key}" isn't a Setting plugin "${id}" declared with registerSetting`);
-      const userId = options?.server === true ? FIRST_ADMIN_ID : typeof options?.userId === "number" ? options.userId : actingUserId();
-      return resolveDeclaredPluginSetting(id, setting, userId).value;
+      return resolveDeclaredPluginSetting(id, declared(key), ownerOf(options)).value;
+    },
+    // Plugin API 2.8.0 (#124): only a Setting declared `managed`, which nobody else can save.
+    setSetting(key: string, value: string, options?: PluginSettingReadOptions) {
+      saveManagedPluginSetting(id, declared(key), value, ownerOf(options));
     },
     actingUserId,
     // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): declared while the entry runs, like a Setting.
@@ -387,7 +399,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       checkPluginSettingConditions(staged.settings);
-      checkSetupSteps(staged.setupSteps ?? [], staged.settings, staged.connectionCheck !== undefined);
+      checkSetupSteps(staged.setupSteps ?? [], staged.settings, staged.connectionCheck !== undefined, staged.router !== null);
       plugin.settings = staged.settings;
       if (staged.setupSteps?.length) plugin.setupSteps = staged.setupSteps;
       if (staged.statusProbe) plugin.statusProbe = staged.statusProbe;

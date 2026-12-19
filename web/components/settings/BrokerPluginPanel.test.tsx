@@ -77,6 +77,18 @@ describe("buildPersonalPluginUpdate", () => {
 });
 
 describe("BrokerPluginPanelView", () => {
+  it("shows a Setting the plugin saves itself as set or not, with nothing to type or clear (#124)", () => {
+    const SIGN_IN: PluginSettingView = { ...TOKEN, key: "sign_in", label: "Acme sign-in", description: "Kept by Sign in with Acme.", managed: true };
+    const html = render(plugin("broker", { settings: [SIGN_IN] }));
+    expect(html).toContain("Acme sign-in");
+    expect(html).toContain("Kept by Sign in with Acme.");
+    expect(html).toContain('data-managed="set"');
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("Clear");
+    expect(html).not.toContain("1111");
+    expect(render(plugin("broker", { settings: [{ ...SIGN_IN, set: false } as PluginSettingView] }))).toContain("not set");
+  });
+
   it("draws the User's own credentials, never the server's, in a form with one amber Save", () => {
     const html = render(plugin("broker", { settings: [HOST, TOKEN] }), { dirty: true });
     expect(html).toContain("Your token");

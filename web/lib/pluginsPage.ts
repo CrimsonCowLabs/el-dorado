@@ -3,7 +3,7 @@
 // state, what its switches send, its required Settings' tags and its setup guide, and the
 // question before unsaved edits are left behind, kept free of React like pluginSettings.ts.
 
-import type { PluginSettingView, PluginSetupStepView, PluginsUpdate, PluginView } from "./pluginSettings";
+import type { PluginSettingView, PluginSetupStepAction, PluginSetupStepView, PluginsUpdate, PluginView } from "./pluginSettings";
 
 /** Where the Plugins page lives. */
 export const PLUGINS_PAGE_PATH = "/settings/plugins";
@@ -81,7 +81,7 @@ export type PluginSetupTick = "done" | "todo" | "failed" | "info";
  * unticked, failed or informational, and whether setup is complete: every step that can tick has,
  * and there is at least one. A complete guide shows collapsed until the user expands it. */
 export type PluginSetupGuide = {
-  steps: Array<{ number: number; text: string; url?: string; tick: PluginSetupTick }>;
+  steps: Array<{ number: number; text: string; url?: string; action?: PluginSetupStepAction; tick: PluginSetupTick }>;
   complete: boolean;
 };
 
@@ -98,6 +98,7 @@ export function pluginSetupGuide(plugin: PluginView): PluginSetupGuide | null {
     number: index + 1,
     text: step.text,
     ...(step.url ? { url: step.url } : {}),
+    ...(step.action ? { action: step.action } : {}),
     tick: tickOf(step),
   }));
   const tickable = steps.filter((s) => s.tick !== "info");

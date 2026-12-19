@@ -91,6 +91,14 @@
 // their id, so it can close and forget it. Additive: an older core has no such method, so a
 // plugin feature-detects it with `api.onUserRemoved?.(listener)`.
 //
+// Plugin API 2.8.0 adds what a plugin needs to run an OAuth sign-in through its own routes
+// (ADR-0026, #124), and nothing about OAuth itself: a `managed` Plugin Setting, which the plugin
+// saves with the new `setSetting` and nobody types (a sign-in's refresh token, say); an `action` on
+// a setup step, a button that POSTs to one of the plugin's own routes and opens the page it
+// answers with; and the web app's `/callback`, which hands a sign-in page's redirect to the
+// plugin its `state` names (see `PluginSetupStepAction`). All are additive: an older core ignores
+// `managed` and `action` and has no `setSetting`, so a plugin feature-detects that.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -101,7 +109,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.7.0";
+export declare const PLUGIN_API_VERSION: "2.8.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -282,6 +290,13 @@ export interface PluginSettingDefinition {
    * a per-user Setting by each User's own value. An older core ignores it.
    */
   perUser?: boolean;
+  /**
+   * Whether the plugin saves it itself, with `setSetting` (Plugin API 2.8.0, #124), such as the
+   * refresh token a sign-in through the plugin's own routes ends with. Nobody types it: its panel
+   * shows only whether it is set, and the Settings API refuses to change it. An older core ignores
+   * it, and has no `setSetting`.
+   */
+  managed?: boolean;
 }
 
 /** Whose value `getSetting` reads of a per-user Setting (Plugin API 2.6.0, #65). A server
@@ -292,6 +307,26 @@ export type PluginSettingReadOptions =
   /** The first Admin's value, for the server's own use, such as a Market Data Source every User
    * shares. */
   | { server: true; userId?: never };
+
+/**
+ * A setup step's button (Plugin API 2.8.0, #124), shown after its sentence. Pressing it POSTs
+ * `{ "origin": "<scheme, host and port the browser has El Dorado open at>" }` as JSON to `path` on
+ * the plugin's own router, as the signed-in User. The route answers JSON: `{ "url": "https://..." }`
+ * to open that page in the same tab (an OAuth authorize page, say), `{}` when there is nothing to
+ * open, or an error status with `{ "error": "..." }`, which the step shows.
+ *
+ * An OAuth sign-in comes back to the web app's `/callback`, as `<origin>/callback`: some services
+ * take only that short path. The web app hands the request, query and all, to the plugin whose id
+ * the `state` parameter starts with, as `GET /callback` on that plugin's router, for the User
+ * signed in in that browser. So make `state` `"<plugin id>.<your random value>"`, and tie it to
+ * the User who started. Answer an HTML page: a redirect isn't passed on to the browser.
+ */
+export interface PluginSetupStepAction {
+  /** The button's words, e.g. "Sign in with Acme". */
+  label: string;
+  /** A path on the plugin's own router, starting with "/", e.g. "/sign-in". */
+  path: string;
+}
 
 /**
  * One of a plugin's setup steps (Plugin API 2.4.0, #42), declared with `registerSetupSteps`. The
@@ -310,6 +345,9 @@ export type PluginSetupStep = {
   text: string;
   /** An `https:` page for this step, shown as **Open ↗** after the sentence, in a new tab. */
   url?: string;
+  /** A button on one of the plugin's own routes (Plugin API 2.8.0, #124). Needs a router. An older
+   * core ignores it, so say in `text` what it does. */
+  action?: PluginSetupStepAction;
 } & ({ settings: readonly string[]; connected?: never } | { connected: true; settings?: never } | { settings?: never; connected?: never });
 
 /**
@@ -941,6 +979,15 @@ export interface ServerPluginApi {
    */
   getSetting(key: string, options?: PluginSettingReadOptions): string | undefined;
   /**
+   * Saves one of this plugin's `managed` Settings (Plugin API 2.8.0, #124), or clears it with "".
+   * The next `getSetting` reads it. A `perUser` one is saved for the User the core is calling the
+   * plugin for, or the one `options` names (`{ server: true }` is the first Admin), as `getSetting`
+   * reads it. Throws for a Setting that isn't declared `managed`, a per-user one with no User, a
+   * value its type can't have, or one set by environment, which a stored value couldn't change; the
+   * message never holds the value. A core older than 2.8.0 has no such method.
+   */
+  setSetting(key: string, value: string, options?: PluginSettingReadOptions): void;
+  /**
    * The id of the User the core is calling the plugin for right now (Plugin API 2.6.0, #65): it
    * calls a Broker's methods for the User whose account it is, a connection check for the User
    * who pressed Check, an AI tool for the User whose chat it is, and a router for the User who
@@ -1010,7 +1057,7 @@ export interface ServerPluginApi {
    * most once; the steps may name Settings registered before or after the call. The loader fails
    * the plugin on a second call, a step with both `settings` and `connected`, a `settings` key
    * the plugin didn't register, `connected` without a connection check, a `url` that isn't an
-   * `https:` URL, or empty `text`. A core older than 2.4.0 has no such method, so call it as
+   * `https:` URL, a malformed `action` or one with no router to take it, or empty `text`. A core older than 2.4.0 has no such method, so call it as
    * `api.registerSetupSteps?.(steps)` to still load there.
    */
   registerSetupSteps(steps: readonly PluginSetupStep[]): void;

@@ -31,6 +31,9 @@ type PluginSettingViewBase = {
   /** Whether it is each User's own (Plugin API 2.6.0, #65), such as a Broker's credentials: its
    * value is the signed-in User's, and they save it in Settings › Brokers. Else the server's. */
   perUser?: boolean;
+  /** The Plugin saves it itself, such as a sign-in's token (Plugin API 2.8.0, #124): shown as set
+   * or not, and never typed. */
+  managed?: boolean;
 };
 
 /** One of a Plugin's own Settings as the server reports it. A secret never carries its value. */
@@ -81,9 +84,30 @@ export type PluginSetupStepView = {
   text: string;
   /** Its `https:` page, linked as Open ↗; absent when the Plugin gave none. */
   url?: string;
+  /** Its button on one of the Plugin's own routes (Plugin API 2.8.0, #124); absent without one. */
+  action?: PluginSetupStepAction;
   kind: "settings" | "connected" | "info";
   done: boolean;
 };
+
+/** A setup step's button: its words, and the Plugin's own route it POSTs to. */
+export type PluginSetupStepAction = { label: string; path: string };
+
+/** Where a setup step's button POSTs to: the Plugin's own router. */
+export function pluginStepActionPath(pluginId: string, action: PluginSetupStepAction): string {
+  return `/api/plugins/${encodeURIComponent(pluginId)}${action.path}`;
+}
+
+/** The page a setup step's button opens, from its route's answer: an `https:` URL, or null for
+ * none. Anything else is refused, so a Plugin's answer can't run a `javascript:` URL. */
+export function pluginStepActionUrl(answer: unknown): string | null {
+  const url = (answer as { url?: unknown } | null)?.url;
+  if (url === undefined || url === null) return null;
+  if (typeof url !== "string" || !URL.canParse(url) || new URL(url).protocol !== "https:") {
+    throw new Error("The plugin answered with a page that can't be opened.");
+  }
+  return url;
+}
 
 /** A Plugin's connection as its own check last reported it (see connectionChecks.ts on the
  * server). A failed check that gave no answer in time has `reason: "unreachable"` (#88). */

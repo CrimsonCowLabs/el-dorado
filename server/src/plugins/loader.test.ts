@@ -120,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.7.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.8.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -606,6 +606,57 @@ describe("Plugin Settings", () => {
       const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
       expect((await load(["a"])).loaded).toEqual([]);
       expect(log.mock.calls[0][0]).toMatch(/Setting "token"'s perUser must be true or false/);
+    });
+  });
+
+  describe("managed, saved by the plugin with setSetting (Plugin API 2.8.0, #124)", () => {
+    const TOKEN = { key: "token", label: "Token", type: "secret", perUser: true, managed: true };
+    const name = (key: string) => pluginSettingName("a", key);
+    const loadWith = async (settings: unknown[]) => {
+      const p = withSettings(settings);
+      const { load, log } = setup({ a: { pkg: manifest("a"), entry: p.entry } });
+      const { loaded } = await load(["a"]);
+      return { loaded, log, api: p.api() };
+    };
+
+    it("saves a per-user one for the acting User, a named one or the first Admin, and clears it with an empty value", async () => {
+      memoryStore();
+      const store = memorySettingsStore(values);
+      const { api, loaded } = await loadWith([TOKEN]);
+      expect(loaded[0].settings[0]).toMatchObject({ key: "token", managed: true });
+      actAsUser(2, () => api.setSetting("token", "bea-token"));
+      api.setSetting("token", "cal-token", { userId: 3 });
+      api.setSetting("token", "ann-token", { server: true });
+      expect([1, 2, 3].map((id) => store.getForUser(id, name("token")))).toEqual(["ann-token", "bea-token", "cal-token"]);
+      expect(api.getSetting("token", { userId: 2 })).toBe("bea-token");
+      actAsUser(2, () => api.setSetting("token", ""));
+      expect([1, 2, 3].map((id) => store.getForUser(id, name("token")))).toEqual(["ann-token", undefined, "cal-token"]);
+    });
+
+    it("saves a server one for the server", async () => {
+      memoryStore();
+      const { api } = await loadWith([{ key: "cursor", label: "Cursor", type: "text", managed: true }]);
+      api.setSetting("cursor", "42");
+      expect(api.getSetting("cursor")).toBe("42");
+    });
+
+    it("refuses a Setting that isn't managed or declared, a per-user one with no User, a value that doesn't fit, and one set by environment", async () => {
+      memoryStore();
+      const { api } = await loadWith([TOKEN, { ...TOKEN, key: "typed", managed: false }, { key: "mode", label: "Mode", type: "select", options: ["a"], managed: true }]);
+      expect(() => api.setSetting("typed", "x", { userId: 2 })).toThrow(/"typed" isn't declared managed/);
+      expect(() => api.setSetting("nope", "x")).toThrow(/"nope" isn't a Setting plugin "a" declared/);
+      expect(() => api.setSetting("token", "secret-value")).toThrow(/"token" is each User's own/);
+      expect(() => api.setSetting("mode", "secret-value")).toThrow(/^the Setting "mode" can't have that value$/);
+      setEnv("ELDORADO_PLUGIN_A_TOKEN", "env-token");
+      expect(() => api.setSetting("token", "secret-value", { server: true })).toThrow(/^the Setting "token" is set by environment/);
+      api.setSetting("token", "bea-token", { userId: 2 });
+      expect(api.getSetting("token", { userId: 2 })).toBe("bea-token");
+    });
+
+    it("fails a plugin whose managed isn't true or false", async () => {
+      const { loaded, log } = await loadWith([{ ...TOKEN, managed: "yes" }]);
+      expect(loaded).toEqual([]);
+      expect(log.mock.calls[0][0]).toMatch(/Setting "token"'s managed must be true or false/);
     });
   });
 });
@@ -1141,6 +1192,12 @@ describe("setup steps (Plugin API 2.4.0, #42)", () => {
       [(api) => api.registerSetupSteps([{ text: "Check.", connected: true }]), /setup step 1 is done when connected, but the plugin registered no connection check/],
       [(api) => api.registerSetupSteps([{ text: "Go.", url: "http://example.com" }]), /setup step 1's url must be an https: URL/],
       [(api) => api.registerSetupSteps([{ text: "  " }]), /setup step 1 needs its text/],
+      [(api) => api.registerSetupSteps([{ text: "Go.", action: { label: "Go", path: "/go" } }]), /setup step 1 has an action, but the plugin registered no router/],
+      [(api) => api.registerSetupSteps([{ text: "Go.", action: { label: " ", path: "/go" } }]), /setup step 1's action needs a label/],
+      ...["go", "//evil.example", "/../other", "/go?x=1", "/"].map((path) => [
+        (api: Parameters<ServerPluginEntry>[0]) => api.registerSetupSteps([{ text: "Go.", action: { label: "Go", path } }]),
+        /setup step 1's action needs a path on the plugin's own router/,
+      ]),
     ] as Array<[ServerPluginEntry, RegExp]>) {
       const { loaded, log } = await loadOne(entry);
       expect(loaded).toEqual([]);
@@ -1148,6 +1205,15 @@ describe("setup steps (Plugin API 2.4.0, #42)", () => {
       expect(log.mock.calls[0][0]).toMatch(/Skipping plugin "a": its server entry failed/);
       expect(log.mock.calls[0][0]).toMatch(message);
     }
+  });
+
+  it("keeps a step's action, a button on one of the plugin's own routes (Plugin API 2.8.0, #124)", async () => {
+    const { loaded, log } = await loadOne((api) => {
+      api.registerSetupSteps([{ text: "Sign in.", action: { label: " Sign in with Acme ", path: "/sign-in" } }]);
+      api.registerRouter((_req, _res, next) => next());
+    });
+    expect(log).not.toHaveBeenCalled();
+    expect(loaded[0].setupSteps).toEqual([{ text: "Sign in.", action: { label: "Sign in with Acme", path: "/sign-in" }, kind: "info" }]);
   });
 
   it("refuses steps registered after the entry has finished", async () => {

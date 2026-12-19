@@ -533,6 +533,28 @@ describe("setup steps in /api/settings/plugins (Plugin API 2.4.0, #42)", () => {
 
 // The acceptance test for #42 on the real tastytrade plugin: its five steps tick through a
 // sandbox setup, simulated with saved values and a reported connection (no live credentials).
+describe("a Setting its plugin saves itself, and a step's action (Plugin API 2.8.0, #124)", () => {
+  const managed: LoadedPlugin = {
+    ...EXAMPLE,
+    id: "acme",
+    settings: [definePluginSetting({ key: "sign_in", label: "Acme sign-in", type: "secret", perUser: true, managed: true })],
+    setupSteps: defineSetupSteps([{ text: "Sign in.", settings: ["sign_in"], action: { label: "Sign in with Acme", path: "/sign-in" } }]),
+  };
+
+  it("lists both, and refuses a PUT of the Setting without repeating the value", async () => {
+    appWith([managed]);
+    const [plugin] = (await call("/api/settings/plugins")).body.plugins;
+    expect(plugin.settings).toEqual([expect.objectContaining({ key: "sign_in", managed: true, set: false })]);
+    expect(plugin.setupSteps).toEqual([
+      { text: "Sign in.", kind: "settings", done: false, action: { label: "Sign in with Acme", path: "/sign-in" } },
+    ]);
+    for (const value of ["pasted-value", null]) {
+      const refused = await call("/api/settings/plugins", "PUT", { acme: { sign_in: value } });
+      expect(refused).toEqual({ status: 400, body: { error: "acme.sign_in is saved by the plugin itself, so it can't be changed here." } });
+    }
+  });
+});
+
 describe("the tastytrade plugin's setup steps (#42)", () => {
   afterEach(async () => {
     const { resetPluginConnections } = await import("../plugins/connectionChecks.js");

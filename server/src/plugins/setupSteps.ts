@@ -8,11 +8,15 @@
 // defineSetupSteps checks the list's shape while the entry runs; checkSetupSteps checks it
 // against the Plugin's Settings and connection check once the entry has run, so steps may be
 // registered before or after the Settings they name.
+//
+// A step may also have an `action` (Plugin API 2.8.0, #124): a button that POSTs to one of the
+// Plugin's own routes, such as the start of its sign-in. It says nothing about the step's tick.
+import type { PluginSetupStepAction } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { isHttpsUrl } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { isPluginSettingValueSet, pluginSettingWhenHolds, type PluginSetting } from "./settings.js";
 
 /** A declared setup step, checked and normalized. */
-export type SetupStep = { text: string; url?: string } & (
+export type SetupStep = { text: string; url?: string; action?: PluginSetupStepAction } & (
   | { kind: "settings"; settings: string[] }
   | { kind: "connected" }
   | { kind: "info" }
@@ -39,7 +43,8 @@ function defineSetupStep(raw: unknown, where: string): SetupStep {
   if (text === "") throw new Error(`${where} needs its text: one plain sentence`);
   const url = typeof d.url === "string" ? d.url.trim() : d.url;
   if (url !== undefined && !isHttpsUrl(url)) throw new Error(`${where}'s url must be an https: URL, like "https://example.com/sign-up"`);
-  const base = { text, ...(url !== undefined ? { url: url as string } : {}) };
+  const action = d.action === undefined ? undefined : defineAction(d.action, where);
+  const base = { text, ...(url !== undefined ? { url: url as string } : {}), ...(action ? { action } : {}) };
 
   if (d.settings !== undefined && d.connected !== undefined) {
     throw new Error(`${where} has both settings and connected: give it one or the other`);
@@ -58,13 +63,32 @@ function defineSetupStep(raw: unknown, where: string): SetupStep {
   return { ...base, kind: "info" };
 }
 
+/** A path on the Plugin's own router: no query, no "..", nothing to escape it with. */
+const ACTION_PATH = /^(\/[A-Za-z0-9_-]+)+$/;
+
+function defineAction(raw: unknown, where: string): PluginSetupStepAction {
+  const { label, path } = (raw ?? {}) as { label?: unknown; path?: unknown };
+  if (typeof label !== "string" || label.trim() === "") throw new Error(`${where}'s action needs a label`);
+  if (typeof path !== "string" || !ACTION_PATH.test(path)) {
+    throw new Error(`${where}'s action needs a path on the plugin's own router, like "/sign-in"`);
+  }
+  return { label: label.trim(), path };
+}
+
 /**
  * Throws a message naming the step when one can never tick: it names a Setting the Plugin
- * didn't declare, or it is done when connected and the Plugin registered no connection check.
+ * didn't declare, or it is done when connected and the Plugin registered no connection check. Or
+ * when its `action` has no router to go to.
  */
-export function checkSetupSteps(steps: readonly SetupStep[], settings: readonly PluginSetting[], hasConnectionCheck: boolean): void {
+export function checkSetupSteps(
+  steps: readonly SetupStep[],
+  settings: readonly PluginSetting[],
+  hasConnectionCheck: boolean,
+  hasRouter = false
+): void {
   steps.forEach((step, index) => {
     const where = stepLabel(index);
+    if (step.action && !hasRouter) throw new Error(`${where} has an action, but the plugin registered no router`);
     if (step.kind === "settings") {
       const unknown = step.settings.find((key) => !settings.some((s) => s.key === key));
       if (unknown !== undefined) throw new Error(`${where} names "${unknown}", which isn't one of the plugin's Settings`);

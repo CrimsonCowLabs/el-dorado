@@ -16,9 +16,19 @@
 // Plugin API 2.6.0 (#65) adds `perUser`: a Setting each User has their own value of, such as a
 // Broker's credentials, stored and resolved per User by config.ts. Everything else about it
 // (its type, default, `required`) is as for a server Setting, judged by each User's own value.
+//
+// Plugin API 2.8.0 (#124) adds `managed`: a Setting the Plugin saves itself with `setSetting`
+// (saveManagedPluginSetting), such as a sign-in's refresh token. Nobody types it.
 import type { PluginSettingType } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { isHttpsUrl } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { normalizeFlag, resolvePluginSetting, resolveUserPluginSetting, type ResolvedPluginSetting } from "../config.js";
+import {
+  normalizeFlag,
+  resolvePluginSetting,
+  resolveUserPluginSetting,
+  setStoredPluginSetting,
+  setStoredUserPluginSetting,
+  type ResolvedPluginSetting,
+} from "../config.js";
 
 /** A declared Plugin Setting, checked and normalized. */
 export interface PluginSetting {
@@ -41,6 +51,9 @@ export interface PluginSetting {
   helpUrl?: string;
   /** Whether each User has their own value (Plugin API 2.6.0, #65), rather than the server one. */
   perUser: boolean;
+  /** Whether the Plugin saves it itself, with `setSetting`, and nobody else can (Plugin API 2.8.0,
+   * #124); absent when not. */
+  managed?: true;
 }
 
 /** A Plugin Setting's `required`, normalized: `is` is always a list. */
@@ -113,6 +126,8 @@ export function definePluginSetting(raw: unknown): PluginSetting {
 
   if (d.perUser !== undefined && typeof d.perUser !== "boolean") throw new Error(`${where}'s perUser must be true or false`);
 
+  if (d.managed !== undefined && typeof d.managed !== "boolean") throw new Error(`${where}'s managed must be true or false`);
+
   const helpUrl = typeof d.helpUrl === "string" ? d.helpUrl.trim() : d.helpUrl;
   if (helpUrl !== undefined && !isHttpsUrl(helpUrl)) {
     throw new Error(`${where}'s helpUrl must be an https: URL, like "https://example.com/help"`);
@@ -128,6 +143,7 @@ export function definePluginSetting(raw: unknown): PluginSetting {
     required: parseRequired(where, d.required),
     ...(helpUrl !== undefined ? { helpUrl } : {}),
     perUser: d.perUser === true,
+    ...(d.managed === true ? { managed: true as const } : {}),
   };
 }
 
@@ -233,6 +249,25 @@ export function resolveDeclaredPluginSetting(pluginId: string, setting: PluginSe
   const accept = (raw: string) => acceptPluginSettingValue(setting, raw);
   if (setting.perUser) return resolveUserPluginSetting(pluginId, setting.key, accept, setting.default, userId);
   return resolvePluginSetting(pluginId, setting.key, accept, setting.default);
+}
+
+/**
+ * Saves a `managed` Plugin Setting for the Plugin itself (`setSetting`, Plugin API 2.8.0, #124),
+ * `userId`'s for a per-user one; "" clears it. Throws, never repeating the value, for one that isn't
+ * managed, a per-user one with no User, a value its type can't have, or one set by environment.
+ */
+export function saveManagedPluginSetting(pluginId: string, setting: PluginSetting, value: unknown, userId?: number): void {
+  const where = `the Setting "${setting.key}"`;
+  if (!setting.managed) throw new Error(`${where} isn't declared managed, so only a person can change it`);
+  if (setting.perUser && userId === undefined) throw new Error(`${where} is each User's own: name the User whose it is`);
+  if (typeof value !== "string" || (value !== "" && acceptPluginSettingValue(setting, value) === undefined)) {
+    throw new Error(`${where} can't have that value`);
+  }
+  if (resolveDeclaredPluginSetting(pluginId, setting, userId).source === "env") {
+    throw new Error(`${where} is set by environment, so it can't be changed`);
+  }
+  if (setting.perUser) setStoredUserPluginSetting(userId!, pluginId, setting.key, value);
+  else setStoredPluginSetting(pluginId, setting.key, value);
 }
 
 /** Whether a Plugin declared any per-user Setting (#65): its Check is then each User's own, and
