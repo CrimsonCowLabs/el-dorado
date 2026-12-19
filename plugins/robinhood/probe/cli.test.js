@@ -1,10 +1,18 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ACCOUNT_NUMBER, ALLOWLIST, BALANCES, createFakeRobinhood, OPTION_OCC, POSITION } from "../testing/fakeRobinhood.js";
+import { ACCOUNT_NUMBER, ALLOWLIST, MCP_ACCOUNT_NUMBER, BALANCES, createFakeRobinhood, OPTION_OCC, POSITION } from "../testing/fakeRobinhood.js";
 import { main } from "./cli.js";
 import { PACE_MS } from "./pacing.js";
+
+/** Whether this machine has an IPv6 loopback to listen on. */
+const hasIpv6Loopback = await new Promise((resolve) => {
+  const server = createServer();
+  server.once("error", () => resolve(false));
+  server.listen(0, "::1", () => server.close(() => resolve(true)));
+});
 
 /** @type {string[]} */
 const tempDirs = [];
@@ -81,6 +89,16 @@ describe("signing in", () => {
     expect(stored.clientInformation.client_id).toBe("client-1");
     expect(statSync(t.tokenFile).mode & 0o777).toBe(0o600);
     expect(t.out.join("\n")).not.toContain(stored.tokens.refresh_token);
+  });
+
+  it.skipIf(!hasIpv6Loopback)("takes the callback when the browser reaches localhost over IPv6 (::1)", async () => {
+    const t = setup();
+    t.deps.openBrowser = async (url) => {
+      const location = (await t.fake.fetch(url, { redirect: "manual" })).headers.get("location") ?? "";
+      await globalThis.fetch(location.replace("//localhost:", "//[::1]:"));
+    };
+    expect(await t.run(["sign-in", "--port", "0"])).toBe(0);
+    expect(t.fake.log.grants).toEqual(["authorization_code"]);
   });
 
   it("refreshes the stored token on a later run without opening the browser, keeping the rotated one", async () => {
@@ -172,16 +190,21 @@ describe("a check run", () => {
     expect(quoteTimes).toHaveLength(2);
     expect(quoteTimes[0].behindLocalClockSeconds).toBeGreaterThanOrEqual(2);
 
-    // Every interval offered, with every bounds, and the sessions the bars cover.
+    // Every interval offered at the default bounds, then every bounds at 5minute, and the sessions the bars cover.
     const history = t.fake.log.toolCalls.filter((c) => c.name === "get_historicals").map((c) => c.arguments);
-    expect(history).toHaveLength(9);
-    expect(history).toContainEqual({ symbol: "SPY", interval: "5minute", span: "week", bounds: "24_7" });
-    expect(history).toContainEqual({ symbol: "SPY", interval: "day", span: "year", bounds: "regular" });
-    const regular = record.analysis.historicals.find((h) => h.interval === "hour" && h.bounds === "regular");
+    expect(history).toEqual([
+      { symbol: "SPY", interval: "5minute", span: "week" },
+      { symbol: "SPY", interval: "hour", span: "month" },
+      { symbol: "SPY", interval: "day", span: "year" },
+      { symbol: "SPY", interval: "5minute", span: "week", bounds: "regular" },
+      { symbol: "SPY", interval: "5minute", span: "week", bounds: "extended" },
+      { symbol: "SPY", interval: "5minute", span: "week", bounds: "24_7" },
+    ]);
+    const regular = record.analysis.historicals.find((h) => h.interval === "5minute" && h.bounds === "regular");
     expect(regular).toMatchObject({ bars: 2, sessions: { core: 2 }, coversExtended: false, coversOvernight: false });
-    const extended = record.analysis.historicals.find((h) => h.interval === "hour" && h.bounds === "extended");
+    const extended = record.analysis.historicals.find((h) => h.interval === "5minute" && h.bounds === "extended");
     expect(extended).toMatchObject({ bars: 4, sessions: { core: 2, early: 1, late: 1 }, coversExtended: true, coversOvernight: false });
-    const allDay = record.analysis.historicals.find((h) => h.interval === "hour" && h.bounds === "24_7");
+    const allDay = record.analysis.historicals.find((h) => h.interval === "5minute" && h.bounds === "24_7");
     expect(allDay).toMatchObject({ bars: 5, coversOvernight: true });
 
     // The nearest expiry's chain, and where greeks show up.
@@ -191,9 +214,11 @@ describe("a check run", () => {
     expect(t.fake.log.toolCalls).toContainEqual({ name: "get_quotes", arguments: { symbols: [OPTION_OCC] } });
 
     // Accounts, balances and positions.
-    expect(t.fake.log.toolCalls).toContainEqual({ name: "get_portfolio", arguments: { account_number: ACCOUNT_NUMBER } });
-    expect(t.fake.log.toolCalls).toContainEqual({ name: "get_positions", arguments: { account_number: ACCOUNT_NUMBER } });
-    expect(record.analysis.accounts.found).toBe(1);
+    for (const account_number of [ACCOUNT_NUMBER, MCP_ACCOUNT_NUMBER]) {
+      expect(t.fake.log.toolCalls).toContainEqual({ name: "get_portfolio", arguments: { account_number } });
+      expect(t.fake.log.toolCalls).toContainEqual({ name: "get_positions", arguments: { account_number } });
+    }
+    expect(record.analysis.accounts.found).toBe(2);
     const raw = JSON.stringify(record);
     expect(raw).toContain(BALANCES.equity); // the raw record keeps the answers; redaction is a separate step
 
@@ -280,7 +305,7 @@ describe("redaction", () => {
     expect(await t.run(["redact"])).toBe(0);
     const dir = join(t.dataDir, "redacted");
     const text = readFileSync(join(dir, readdirSync(dir)[0]), "utf8");
-    for (const secret of [ACCOUNT_NUMBER, ...Object.values(BALANCES), POSITION.quantity, POSITION.average_buy_price, POSITION.market_value]) {
+    for (const secret of [ACCOUNT_NUMBER, MCP_ACCOUNT_NUMBER, ...Object.values(BALANCES), POSITION.quantity, POSITION.average_buy_price, POSITION.market_value]) {
       expect(text).not.toContain(secret);
     }
     const redacted = JSON.parse(text);

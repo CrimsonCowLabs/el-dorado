@@ -11,14 +11,14 @@
  * @type {readonly { purpose: Purpose; name: RegExp; not?: RegExp }[]}
  */
 export const PURPOSES = [
-  { purpose: "quotes", name: /quote|market_?data|price/i, not: /option|histor|candle|bar|chart/i },
+  { purpose: "quotes", name: /quote|market_?data|price/i, not: /option|histor|candle|bar|chart|crypto|index|book/i },
   { purpose: "historicals", name: /histor|candle|bars?\b|chart|price_?history|ohlc/i, not: /option/i },
   { purpose: "optionChain", name: /chain|expiration/i },
   { purpose: "optionInstruments", name: /option.*(instrument|contract|strike|list)|(instrument|contract)s?.*option/i, not: /quote|market_?data|chain/i },
   { purpose: "optionQuote", name: /option.*(quote|market_?data|greek)|(quote|greek).*option/i },
   { purpose: "accounts", name: /account/i, not: /balance|portfolio|position|holding/i },
   { purpose: "balances", name: /balance|portfolio|buying_?power/i, not: /position|holding/i },
-  { purpose: "positions", name: /position|holding/i, not: /option_?chain/i },
+  { purpose: "positions", name: /position|holding/i, not: /option|crypto/i },
 ];
 /** @typedef {"quotes" | "historicals" | "optionChain" | "optionInstruments" | "optionQuote" | "accounts" | "balances" | "positions"} Purpose */
 
@@ -59,6 +59,7 @@ export function suggestAllowlist(tools, isOrderTool) {
 /** Each property's role, by its name. */
 const ROLES = /** @type {const} */ ([
   ["accountNumber", /account/i],
+  ["startTime", /^(start|from|begin)/i],
   ["optionId", /option.*(id|symbol)|instrument|contract|occ/i],
   ["expiration", /expir/i],
   ["optionType", /^type$|option_?type|call_?put|right/i],
@@ -87,6 +88,22 @@ export function enumOf(schema) {
 }
 
 /**
+ * The values a property takes when its description lists them instead of an enum:
+ * every comma-separated list after a colon ("Intraday: 15second, minute. Interday: day, week"),
+ * else the quoted ones ("One of 'regular', 'extended'"). Lists come first: Robinhood's interval
+ * description also quotes a name it doesn't take ("not '1minute'").
+ * @param {unknown} description
+ * @returns {string[] | undefined}
+ */
+export function valuesInDescription(description) {
+  if (typeof description !== "string") return undefined;
+  const listed = [...description.matchAll(/:\s*(\w+(?:,\s*\w+)+)/g)].flatMap((m) => m[1].split(/,\s*/));
+  if (listed.length >= 2) return [...new Set(listed)];
+  const quoted = [...description.matchAll(/'([\w-]+)'/g)].map((m) => m[1]);
+  return quoted.length >= 2 ? [...new Set(quoted)] : undefined;
+}
+
+/**
  * A tool's input properties, each with its role (by name), whether it is required, whether it
  * takes a list, and its enum.
  * @param {any} inputSchema
@@ -96,7 +113,7 @@ export function propertiesOf(inputSchema) {
   const required = new Set(inputSchema?.required ?? []);
   return Object.entries(properties).map(([name, schema]) => {
     const role = ROLES.find(([, pattern]) => pattern.test(name))?.[0];
-    return { name, role, required: required.has(name), list: typesOf(schema).includes("array"), enum: enumOf(schema), schema };
+    return { name, role, required: required.has(name), list: typesOf(schema).includes("array"), enum: enumOf(schema) ?? valuesInDescription(schema?.description), schema };
   });
 }
 
@@ -141,4 +158,27 @@ export function spanFor(interval, spans) {
   if (!spans?.length) return undefined;
   const choices = SPANS_FOR.find((s) => s.interval.test(String(interval)))?.spans ?? [];
   return choices.find((c) => spans.includes(c)) ?? spans[spans.length - 1];
+}
+
+/**
+ * Where to start a range of bars at `interval` so it stays well under Robinhood's 5,000-bar cap
+ * (get_equity_historicals' description: about 2 weeks of minute bars, 19 years of day bars,
+ * counted on weekdays inside the bounds). Without an interval, a week. Bounds wider than the
+ * regular session (`allHours`) count up to about five times as many hours, so their range is a
+ * fifth as long.
+ * @param {unknown} interval
+ * @param {Date} now
+ * @param {boolean} [allHours]
+ */
+export function startFor(interval, now, allHours = false) {
+  const days = (/** @type {number} */ n) => new Date(now.getTime() - (allHours ? n / 5 : n) * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const name = String(interval ?? "");
+  if (!interval) return days(7);
+  if (/sec/i.test(name)) return days(3);
+  if (/^1?minute$|^1m$/i.test(name)) return days(7);
+  if (/min/i.test(name)) return days(30);
+  if (/hour/i.test(name)) return days(365);
+  if (/^1?day$/i.test(name)) return days(5 * 365);
+  if (/^1?week$/i.test(name)) return days(20 * 365);
+  return "1980-01-01T00:00:00Z";
 }

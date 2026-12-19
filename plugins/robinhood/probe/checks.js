@@ -1,11 +1,12 @@
 // @ts-check
 // What a check run records (#121), all read-only: the full `tools/list`, quotes for SPY and
-// AAPL against the local clock, SPY's historical prices at every interval offered and the
-// Market Sessions they cover, SPY's nearest-expiry option chain and where greeks show up, and
-// accounts, balances and positions, to see their shapes. Every call goes through the guarded
-// fetch; a step whose tool isn't found, or that fails, is recorded as such and the run goes on.
+// AAPL against the local clock, SPY's historical prices at every interval and every bounds
+// offered and the Market Sessions they cover, SPY's nearest-expiry option chain and where
+// greeks show up, and accounts with every account's balances and positions, to see their
+// shapes. Every call goes through the guarded fetch; a step whose tool isn't found, or that
+// fails, is recorded as such and the run goes on.
 import { etClock, marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { fillArgs, mapTools, propertiesOf, spanFor } from "./discover.js";
+import { fillArgs, mapTools, propertiesOf, spanFor, startFor } from "./discover.js";
 import { isOrderTool } from "./guard.js";
 
 export const QUOTE_SYMBOLS = ["SPY", "AAPL"];
@@ -234,14 +235,19 @@ export async function runCheck({ client, guard, now, log }) {
   const spans = historyProperties.find((p) => p.role === "span")?.enum;
   const intervals = intervalProperty?.enum ?? [undefined];
   const bounds = boundsProperty?.enum ?? (boundsProperty && boundsProperty.schema?.type === "boolean" ? [false, true] : [undefined]);
+  // Every interval at the server's default bounds, then every bounds at one intraday interval:
+  // which intervals exist, and which Market Sessions each bounds covers, without asking for
+  // every pair.
+  const intraday = intervals.find((i) => /^5\s*min/i.test(String(i))) ?? intervals.find((i) => /min|hour/i.test(String(i))) ?? intervals[0];
+  const asks = [
+    ...intervals.map((interval) => ({ interval, bound: undefined })),
+    ...(bounds.length > 1 || bounds[0] !== undefined ? bounds.map((bound) => ({ interval: intraday, bound })) : []),
+  ];
   /** @type {any[]} */
   const historicals = [];
-  for (const interval of intervals) {
-    for (const bound of bounds) {
-      const answer = await call("historicals", mapping.historicals, { symbol: CHAIN_SYMBOL, interval, span: spanFor(interval, spans), bounds: bound });
-      if (answer) historicals.push({ interval: interval ?? null, bounds: bound ?? null, ...barSessions(answer.payload) });
-      if (!mapping.historicals) break;
-    }
+  for (const { interval, bound } of asks) {
+    const answer = await call("historicals", mapping.historicals, { symbol: CHAIN_SYMBOL, interval, span: spanFor(interval, spans), bounds: bound, startTime: startFor(interval, now(), bound !== undefined && bound !== "regular") });
+    if (answer) historicals.push({ interval: interval ?? null, bounds: bound ?? null, isError: answer.isError, ...barSessions(answer.payload) });
     if (!mapping.historicals) break;
   }
 
@@ -277,8 +283,11 @@ export async function runCheck({ client, guard, now, log }) {
 
   const accounts = await call("accounts", mapping.accounts, {});
   const numbers = accounts ? accountNumbers(accounts.payload) : [];
-  await call("balances", mapping.balances, { accountNumber: numbers[0] });
-  await call("positions", mapping.positions, { accountNumber: numbers[0] });
+  // Every account, not just the first: the MCP account and the user's others may differ in shape.
+  for (const accountNumber of numbers.length ? numbers.slice(0, 10) : [undefined]) {
+    await call("balances", mapping.balances, { accountNumber });
+    await call("positions", mapping.positions, { accountNumber });
+  }
 
   return {
     tools,

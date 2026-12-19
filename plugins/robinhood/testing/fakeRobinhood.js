@@ -13,6 +13,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 export const ORIGIN = "https://agent.robinhood.com";
 export const MCP_PATH = "/mcp/trading";
 export const ACCOUNT_NUMBER = "5RH98765432";
+export const MCP_ACCOUNT_NUMBER = "5RH12340987";
 export const BALANCES = { equity: "98765.43", cash: "4321.09", buying_power: "8642.18" };
 export const POSITION = { symbol: "AAPL", quantity: "17.5", average_buy_price: "187.23", market_value: "3456.78" };
 export const OPTION_ID = "c0ffee00-1111-4222-8333-444455556666";
@@ -130,7 +131,12 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
       case "get_option_market_data":
         return { results: args.instrument_ids.map((/** @type {string} */ id) => ({ instrument_id: id, mark_price: "4.20", delta: "0.5012", gamma: "0.0301", theta: "-0.4100", vega: "0.1500", implied_volatility: "0.1820" })) };
       case "get_accounts":
-        return { results: [{ account_number: ACCOUNT_NUMBER, type: "margin", buying_power: BALANCES.buying_power }] };
+        return {
+          results: [
+            { account_number: ACCOUNT_NUMBER, type: "margin", agentic_allowed: false, buying_power: BALANCES.buying_power },
+            { account_number: MCP_ACCOUNT_NUMBER, type: "cash", agentic_allowed: true, buying_power: "0.00" },
+          ],
+        };
       case "get_portfolio":
         return { account_number: args.account_number, ...BALANCES };
       case "get_positions":

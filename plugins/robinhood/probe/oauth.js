@@ -179,7 +179,8 @@ async function listenForCallback(port, state) {
     reject = rej;
   });
   code.catch(() => {}); // awaited later; a refusal before then isn't unhandled
-  const server = createServer((req, res) => {
+  /** @type {import("node:http").RequestListener} */
+  const handle = (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname !== "/callback") {
       res.writeHead(404).end();
@@ -200,14 +201,29 @@ async function listenForCallback(port, state) {
       answer(400, "The callback carried no code. Close this tab.");
       reject(new Error("The callback carried no code."));
     }
-  });
-  await new Promise((res, rej) => {
-    server.once("error", rej);
-    server.listen(port, "localhost", () => res(undefined));
-  });
-  const address = server.address();
+  };
+  // `localhost` may resolve to 127.0.0.1 or ::1 in the browser, so listen on both loopbacks
+  // (the spike's first sign-in, #122, hit ::1 while the script listened on 127.0.0.1 only).
+  // Never on every interface: the callback carries the sign-in's code.
+  /** @param {import("node:http").Server} server @param {number} p @param {string} host */
+  const listen = (server, p, host) =>
+    new Promise((res, rej) => {
+      server.once("error", rej);
+      server.listen(p, host, () => res(undefined));
+    });
+  const servers = [createServer(handle)];
+  await listen(servers[0], port, "127.0.0.1");
+  const address = servers[0].address();
   const actualPort = typeof address === "object" && address ? address.port : port;
-  return { redirectUri: `http://localhost:${actualPort}/callback`, code, close: () => new Promise((res) => server.close(() => res(undefined))) };
+  const v6 = createServer(handle);
+  try {
+    await listen(v6, actualPort, "::1");
+    servers.push(v6);
+  } catch {
+    // no IPv6 loopback here: 127.0.0.1 alone
+  }
+  const close = () => Promise.all(servers.map((server) => new Promise((res) => server.close(() => res(undefined)))));
+  return { redirectUri: `http://localhost:${actualPort}/callback`, code, close };
 }
 
 /**
