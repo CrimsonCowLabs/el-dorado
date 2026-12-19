@@ -108,7 +108,7 @@ const bare = (symbol) => String(symbol).replace(/[^A-Z0-9]/gi, "");
 /**
  * get_option_chains' standard chains of a stock: 100 of its own shares a contract, no cash, and under
  * its own ticker, since an adjusted chain's has a digit more (XYZ1). An index's has no underlying stock.
- * @param {any} data @param {string} symbol
+ * @param {any} data @param {string} symbol @returns {{ id: string; dates: string[] }[]}
  */
 export function standardChains(data, symbol) {
   if (data?.chains !== null && !Array.isArray(data?.chains)) throw unreadable("option chains");

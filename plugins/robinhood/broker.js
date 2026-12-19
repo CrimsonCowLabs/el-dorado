@@ -1,7 +1,7 @@
 // @ts-check
 // The Robinhood Broker (ADR-0026, #125): every account a User's sign-in can read, and each one's
-// balances, positions, fills (#126) and stock orders, from Robinhood's MCP tools. It takes equity
-// orders in the MCP account only (orders.js, #130), and no option orders yet (#131).
+// balances, positions, fills (#126) and orders, from Robinhood's MCP tools. It takes orders for one
+// stock (#130) or one option contract (#131), in the MCP account only (orders.js).
 //
 // A sync is whole or it fails, and then the core keeps the last one: every page of positions is
 // read, and an answer El Dorado can't read, or an option whose contract Robinhood doesn't describe,
@@ -35,12 +35,12 @@ const PER_CALL = 100;
 /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerLimits} */
 export const ROBINHOOD_LIMITS = {
   maxLegs: 1,
-  // What it trades: option orders come with #131. Option positions are shown all the same.
-  instrumentTypes: ["EQUITY"],
+  // Option orders are for one contract; spreads are #136.
+  instrumentTypes: ["EQUITY", "OPTION"],
   orderTypes: ["market", "limit", "stop", "stop_limit"],
   timeInForce: ["day", "gtc"],
   sessions: ROBINHOOD_SESSIONS,
-  // There is no replace tool for stock orders.
+  // There is no replace tool for stock orders, nor was one for option orders in the recorded list.
   replace: false,
 };
 
@@ -302,7 +302,7 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
     previewOrder: async (id, order) => readAfresh("order preview", id, (call) => orders.preview(call, userOf(), id, order)),
     placeOrder: (id, order) => acting("placed order", id, (call, userId) => orders.place(call, userId, id, order)),
     replaceOrder: async () => {
-      throw new RobinhoodError("not-sent", "Robinhood can't replace a stock order: cancel it, then place a new one.");
+      throw new RobinhoodError("not-sent", "El Dorado can't replace an order at Robinhood: cancel it, then place a new one.");
     },
     cancelOrder: (id, orderId) => acting("cancelled order", id, (call, userId) => orders.cancel(call, userId, id, orderId)),
   };

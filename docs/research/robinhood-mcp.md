@@ -36,12 +36,13 @@ node plugins/robinhood/probe/cli.js order --place-real-order   # REAL ORDER: see
 - **`redirect-matrix`** registers one client for each candidate redirect URI and records whether Robinhood accepted the registration and, if it did, the authorize URL to open by hand to see whether the authorize page takes it too. The candidates are `http://localhost:<port>/callback`, `http://127.0.0.1:<port>/callback`, `http://<LAN host>:<port>/callback` (`--lan-host`, by default this machine's `<hostname>.local`) and `<public URL>/callback` (`--public-url`, tried only when given). It saves no tokens and calls no tool.
 - **`redact [record.json]`** writes the redacted shapes of the latest `check` record, or of the one named, to `data/probe/robinhood/redacted/`. That output is what may be copied into this file.
 
-### The order mode (#130)
+### The order mode (#130, #131)
 
 **This places a real order with real money.** Only the maintainer runs it, once, as part of the live check (#135). An agent never does.
 
 ```sh
-node plugins/robinhood/probe/cli.js order --place-real-order [--symbol F] [--port N]
+node plugins/robinhood/probe/cli.js order --place-real-order [--symbol F] [--port N]            # one share
+node plugins/robinhood/probe/cli.js order --place-real-order --option [--symbol F] [--port N]   # one option contract (#131)
 ```
 
 Without `--place-real-order` it does nothing and exits 2. With it, the script:
@@ -51,9 +52,11 @@ Without `--place-real-order` it does nothing and exits 2. With it, the script:
 3. has Robinhood review it, prints every alert, and notes the orders already there, which it never touches;
 4. places it, then cancels it at once and reads it until Robinhood says it is cancelled, asking again every few looks. If the order waits for approval, it says so and withdraws it: **don't approve it**.
 
+With `--option` it does the same with **one option contract on that stock**, in place of steps 2 and 4's share. It needs options level 2. It takes the first expiration at least 7 days away, and among the 20 calls nearest the stock's price the nearest one whose bid is at least 20 times the smallest price the contract can have ($0.01, or $0.05 for some). The order is a limit to buy to open 1 contract at that smallest price, so $1 or $5 in all. It stops when no contract has such a bid, as when the market is closed, or when the order would cost more than **$25, multiplier included**. Run it in regular hours.
+
 It sends the order once. If the answer is lost, it looks for the order by its terms rather than send it again. Ctrl-C doesn't end it before it has cleaned up; only killing the process (`kill -9`) or losing the machine does, so then look in the Robinhood app. It exits 0 only when the order is confirmed gone. **If it prints `WARNING`, open the Robinhood app**: the order may still be working, or it filled. A run takes about 15 seconds, and up to three minutes when something is wrong. Its record, `data/probe/robinhood/order/<UTC time>.json`, holds the calls and the raw answers, account number included.
 
-It has its own guard (`probe/orderGuard.js`), which opens only `get_accounts`, `get_equity_quotes`, `review_equity_order`, `place_equity_order`, `cancel_equity_order`, `get_equity_orders`, `get_trade_approvals` and `decline_trade_approval`. A place must be exactly the order settled on, and goes out a second time only right after a 401, when Robinhood can't have taken it. A cancel or a withdrawal must be of this run's own order.
+It has its own guard (`probe/orderGuard.js`), which opens only `get_accounts`, `get_equity_quotes`, `review_equity_order`, `place_equity_order`, `cancel_equity_order`, `get_equity_orders`, `get_trade_approvals` and `decline_trade_approval`. A place must be exactly the order settled on, and goes out a second time only right after a 401, when Robinhood can't have taken it. A cancel or a withdrawal must be of this run's own order. A run with `--option` opens the option tools in place of the stock ones (`review_option_order`, `place_option_order`, `cancel_option_order`, `get_option_orders`), and `get_option_chains`, `get_option_instruments` and `get_option_quotes` to find the contract; neither run can use the other's.
 
 ### Finding the tools: the allowlist
 
@@ -116,7 +119,7 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 - **Pacing.** A sign-in has at most 4 calls under way at once. After a 429, its calls fail at once until Robinhood's `Retry-After` has passed (10 seconds without one, at most 60).
 - **Account value.** A Portfolio's value and its Daily Valuation are its Positions plus `cash`, as for tastytrade. Crypto, futures, event contracts, mutual funds and fixed income aren't Positions here, so only Net Liq (`total_value`) counts them. Whether `cash` leaves out money held for open orders or as option collateral is **unconfirmed**: if it does, the value is short by that much.
 - **Fills** are the executions of `get_equity_orders`, `get_option_orders` and the stock orders in `get_advanced_orders`, whatever the order's state, under their own ids. Stock and option orders are asked for by `updated_at_gte`, not `created_at_gte`, so an order that fills long after it was made is found. A page that fails, a fill El Dorado can't read, or an order that says it filled but lists no executions fails the import.
-- **An option execution's `price`** is described as "per contract", but an order's `premium` as "price × quantity × multiplier", so it is taken as per share. **Unconfirmed.**
+- **An option execution's `price`** is described as "per contract", but an order's `premium` as "price × quantity × multiplier", so it is taken as per share. **Unconfirmed** live, though other schemas say the same (see "Option orders" below).
 - **Fees** come with a stock execution only. Neither an option order nor its executions has a fee field, so an option fill's fees are unknown.
 - **What fills leave out.** Assignments, exercises, expirations, transfers, splits and dividends aren't orders, so they make no Transactions, as for tastytrade.
 - **Advanced orders** (OCO and the like) are read from `get_advanced_orders` (#137). Whether `get_equity_orders` lists their stock orders too is **unconfirmed**, so a fill in both counts once, by its id. The tool filters only by when an order was made, and no limit is known on how long one can wait before it fills, so every import reads them all: one call for an account with none. A leg that comes without its order is asked for by `order_id` from `get_equity_orders`, and if it can't be read the import fails. A leg with no `order_id` isn't stock. In an OCO order, whose two legs are both stock, that fails the import, as fewer than two legs does; in any other it is logged and passed over, since a currency exchange (`fx_at_trade`) makes no Transaction. An option order there would have its fills only if `get_option_orders` lists it, which is **unconfirmed**.
@@ -124,9 +127,9 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 
 ## The Plugin's orders (#130)
 
-`orders.js` and `orderData.js`, for stocks and ETFs. No order has been placed live, so all of it rests on the schemas until #135.
+`orders.js` and `orderData.js`. This section is about stocks and ETFs; what differs for options is in the next. No order has been placed live, so all of it rests on the schemas until #135.
 
-- **What it takes:** one Leg, whole shares, `market`, `limit`, `stop` and `stop_limit`, for the day or good-til-cancelled. A price finer than a cent ($0.0001 below $1) is refused, not rounded. Fractional and dollar orders, short sales and options (#131) are refused before anything is asked of Robinhood.
+- **What it takes:** one Leg, whole shares, `market`, `limit`, `stop` and `stop_limit`, for the day or good-til-cancelled. A price finer than a cent ($0.0001 below $1) is refused, not rounded. Fractional and dollar orders and short sales are refused before anything is asked of Robinhood.
 - **Sessions.** `core` is `regular_hours`. `early`+`core`+`late`, for limit orders, is `extended_hours`: Robinhood's [Set trading hours](https://robinhood.com/us/en/support/articles/24hour-market/) gives "Extended hours" as 07:00 to 20:00 ET, and its [disclosure](https://robinhood.com/us/en/support/articles/extendedhours-trading/) says such orders stand through the regular session too (both read 2026-12-18). It starts later than `early` does (04:00), which ADR-0013 allows, and the preview says so. **`all_day_hours` isn't offered:** it also works from 20:00 to 21:00 ET, and at weekends for some stocks, when El Dorado counts the market closed, so no set of sessions says what it does. An order placed elsewhere with it is listed in all four.
 - **Only the MCP account.** `agentic_allowed` is read afresh in every preview, send and cancel, and `account_number` is in every call.
 - **Selling** is checked against `shares_available_for_sells`, in the preview and just before the first send, so a sell never becomes a short sale.
@@ -135,8 +138,25 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 - **When a refusal counts as one.** The tool's guide says an error means the order wasn't placed. The Broker says so only of an order it never sent before, and only when the words name a reason it knows (`plainlyRefused` in `orderData.js`, such as too little buying power); otherwise the outcome stays unknown. Robinhood's wording isn't published, so add to that list once real ones are seen.
 - **Approval.** An order waiting for approval is listed under its approval's id. Cancelling it declines the approval (`decline_trade_approval`, whose answer isn't published, so the approval is read again). Once approved, the order is the one whose `ref_id` is the approval's id.
 - **Cancelling** answers what the order is after it: `pending` while the cancel is under way, or `filled` if a fill came first. An order inside an OCO order is left to the Robinhood app.
-- **Replacing** has no tool for stock orders, so El Dorado offers none.
-- **Open orders** are `get_equity_orders` with `state_group: open`, the working stock orders inside `get_advanced_orders`, and the approvals still pending, whoever placed them. One in dollars whose shares aren't known can't be shown, and is logged. Option orders aren't listed yet (#131).
+- **Replacing** has no tool for stock orders, so El Dorado offers none. The option tools' descriptions name a `replace_option_order`, but it wasn't among the tools recorded.
+- **Open orders** are `get_equity_orders` with `state_group: open`, the working stock orders inside `get_advanced_orders`, and the approvals still pending, whoever placed them. One in dollars whose shares aren't known can't be shown, and is logged.
+
+## The Plugin's option orders (#131)
+
+`optionOrders.js` and `optionOrderData.js`, for one contract. They are sent, retried, approved and cancelled by the same code as stock orders (`orders.js`), with the option tools. All of it rests on the schemas until #135.
+
+- **Prices are per share**, as in El Dorado: 2.50 for a contract that costs $250. The order tools say "per contract", with the example `'1.50'`, but `get_option_instruments` describes its multiplier as "converting a per-contract price to a total dollar amount: price × quantity × this", an order's `premium` is "price × quantity × multiplier", and an approval's option prices are "per share and unsigned". The preview spells the whole cost out.
+- **The contract** is found with `get_option_chains` and `get_option_instruments`, every page, by underlying, expiration, strike and type. Exactly one must match, on a standard chain, active, tradable and with a multiplier of 100. Adjusted contracts and index options are refused. It is found again just before sending, and must still be the one previewed. The review must echo its `option_id`.
+- **Ticks.** A price off the contract's `min_ticks` is refused, not rounded.
+- **Open or close.** The order ticket doesn't say which. A sell always closes. A buy closes when the account is short that contract, and opens otherwise; the preview says which, and that is what is sent. An order that doesn't say, sent after El Dorado restarted since its preview, is refused, since a close could have become an open.
+- **A close** can't be for more than the position, less what is in open closing orders, or being exercised, assigned or expired.
+- **Selling to open is refused, covered or not.** Level 2 allows covered calls and cash-secured puts, but nothing says Robinhood turns an uncovered one down: the review only reports it (`collateral.cash.infinite`, `uncovered_shares`), for the agent to warn about. Offer it once #135 has shown how a review and a place answer one. For the same reason El Dorado doesn't sell a long option on an underlying the account is short options in: it may be their cover.
+- **Options level** 2 or above is needed, from `option_level`, or `user_option_level` where there is one, read afresh each time.
+- **Types.** `market` and `stop` are for the day only, `stop` only to sell, with its stop below the ask. `limit` and `stop_limit` may be good til cancelled. Always `regular_hours`.
+- **The last day.** A contract can't be opened once its `sellout_datetime` has passed, and the preview says when that is today. It can be closed until its trading ends.
+- **The preview** has `order_checks` as warnings (spelled `alertType` here, not `alert_type`), `total_fee` as the fees, and the collateral as a note.
+- **An order's kind** isn't in its id, so a cancel asks `get_equity_orders`, then `get_option_orders`, then the approvals, and uses the tool of the one that has it.
+- **Multi-leg orders** placed elsewhere are listed with their net price, and cancelled whole: `place_option_order` says `cancel_option_order` is how to cancel one. Placing them is #136.
 
 ## The Plugin's quotes (#127)
 

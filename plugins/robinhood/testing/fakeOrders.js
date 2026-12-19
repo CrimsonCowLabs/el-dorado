@@ -1,30 +1,37 @@
 // @ts-check
-// Robinhood's order tools for the fake MCP server (#130): reviewing, placing and cancelling stock
-// orders, and the approvals some of them wait for. It refuses what Robinhood's descriptions say it
-// refuses (an account that isn't the MCP one, a sell of more than is held), takes a repeated
+// Robinhood's order tools for the fake MCP server (#130, #131): reviewing, placing and cancelling
+// stock and option orders, and the approvals some of them wait for. It refuses what Robinhood's descriptions say it
+// refuses (an account that isn't the MCP one, an option order of a shape it has no tool for), takes a repeated
 // `ref_id` for the same order, and places an approved order under its approval's id. Nothing here
 // reaches a network. All numbers are made up.
-import { stockOrder, stockQuote } from "./fakeAccounts.js";
+import { leg, optionOrder, optionQuote, stockOrder, stockQuote } from "./fakeAccounts.js";
 
 /** @param {Record<string, unknown>} over */
 export const approval = (over) => ({ approval_id: "approval-1", account_number: "", state: "APPROVAL_STATE_PENDING", created_at: "2026-12-21T15:00:00Z", ...over });
 
-/** An order's terms as an approval holds them. @param {any} args */
-function proposed(args) {
+/** An order's terms as an approval holds them. @param {any} args @param {any} [contract] The contract of an option order. */
+function proposed(args, contract) {
   const price = (/** @type {string} */ amount) => ({ amount, currency_code: "USD" });
-  const limit = args.limit_price ? { limit_price: price(args.limit_price) } : {};
+  const limitPrice = args.limit_price ?? args.price;
+  const limit = limitPrice ? { limit_price: price(limitPrice) } : {};
   const stop = args.stop_price ? { stop_price: price(args.stop_price) } : {};
+  if (contract) {
+    const { option_id: _id, ...asked } = args.legs[0];
+    const legs = [{ ...asked, strike_price: price(contract.strike_price), expiration_date: contract.expiration_date, option_type: contract.type }];
+    return { option: { chain_symbol: contract.chain_symbol, underlying_type: "equity", legs, quantity: args.quantity, direction: asked.side === "buy" ? "debit" : "credit", order_type: { [args.type]: { ...limit, ...stop } }, time_in_force: args.time_in_force, market_hours: args.market_hours } };
+  }
   return { equity: { symbol: args.symbol, side: args.side, quantity: args.quantity, order_type: { [args.type]: { ...limit, ...stop } }, time_in_force: args.time_in_force, market_hours: args.market_hours } };
 }
 
 /**
  * @typedef {{
- *   approvals: boolean;
+ *   approvals: boolean | "auto";
  *   checks: Record<string, unknown>;
  *   placedState: string;
+ *   review: Record<string, unknown>;
  *   cancelTakes: number;
  *   onPlace: (args: any) => void;
- * }} DeskOptions `approvals`: every order waits for approval. `checks`: what a review's order_checks say.
+ * }} DeskOptions `approvals`: every order waits for approval, or with "auto" is approved at once, as on an account that doesn't ask. `review`: what an option review says over the plain answer. `checks`: what a review's order_checks say.
  *   `placedState`: the state an order starts in. `cancelTakes`: how many reads an order stays
  *   pending_cancelled for. `onPlace` may throw the tool's error, before anything is placed.
  */
@@ -32,7 +39,7 @@ function proposed(args) {
 /** @param {Partial<DeskOptions>} [over] */
 export function createOrderDesk(over = {}) {
   /** @type {DeskOptions} */
-  const options = { approvals: false, checks: {}, placedState: "confirmed", cancelTakes: 1, onPlace: () => {}, ...over };
+  const options = { approvals: false, checks: {}, review: {}, placedState: "confirmed", cancelTakes: 1, onPlace: () => {}, ...over };
   /** What each ref_id was answered with. @type {Map<string, { order?: any; approvalId?: string }>} */
   const byRefId = new Map();
   /** @type {Map<string, { raw: any; args: any }>} */
@@ -41,8 +48,47 @@ export function createOrderDesk(over = {}) {
   const cancelling = new Map();
   let placed = 0;
 
+  /** The contract an option order names. @param {import("./fakeAccounts.js").Book} held @param {any} args */
+  function contractOf(held, args) {
+    const found = held.contracts.find((c) => c.id === args.legs[0].option_id);
+    if (!found) throw new Error("Unknown option_id.");
+    return found;
+  }
+
   /** @param {import("./fakeAccounts.js").Book} held @param {any} args @param {string} refId */
   function place(held, args, refId) {
+    if (args.legs) {
+      const contract = contractOf(held, args);
+      const [asked] = args.legs;
+      const total = String(Number(args.price ?? 0) * Number(args.quantity) * 100);
+      const order = optionOrder(
+        `order-${++placed}`,
+        [leg(`leg-${placed}`, { ...asked, expiration_date: contract.expiration_date, strike_price: contract.strike_price, option_type: contract.type })],
+        {
+          ref_id: refId,
+          chain_id: contract.chain_id,
+          chain_symbol: contract.chain_symbol,
+          state: options.placedState,
+          type: args.type.endsWith("limit") ? "limit" : "market",
+          trigger: args.type.startsWith("stop") ? "stop" : "immediate",
+          direction: asked.side === "buy" ? "debit" : "credit",
+          quantity: `${args.quantity}.00000`,
+          processed_quantity: options.placedState === "filled" ? `${args.quantity}.00000` : "0.00000",
+          pending_quantity: `${args.quantity}.00000`,
+          price: args.price ?? "",
+          stop_price: args.stop_price ?? null,
+          premium: total,
+          processed_premium: "0",
+          time_in_force: args.time_in_force,
+          placed_agent: "agentic",
+          agent_initiated: true,
+          created_at: new Date().toISOString(),
+          last_transaction_at: null,
+        }
+      );
+      (held.optionOrders[args.account_number] ??= []).push(order);
+      return order;
+    }
     const order = stockOrder(`order-${++placed}`, {
       ref_id: refId,
       symbol: args.symbol,
@@ -79,9 +125,27 @@ export function createOrderDesk(over = {}) {
     for (const price of [args.limit_price, args.stop_price]) if (price !== undefined && !/^\d+\.\d{2,4}$/.test(price)) throw new Error(`Bad price ${price}.`);
   }
 
+  /** What Robinhood's descriptions say of one option Leg. @param {import("./fakeAccounts.js").Book} held @param {any} args */
+  function checkOptionArgs(held, args) {
+    if (args.legs.length !== 1) throw new Error("The fake takes one leg.");
+    const [{ side, position_effect: effect }] = args.legs;
+    const { min_ticks: ticks } = contractOf(held, args);
+    const limit = args.type.endsWith("limit");
+    const stop = args.type.startsWith("stop");
+    if (limit !== (args.price !== undefined) || stop !== (args.stop_price !== undefined)) throw new Error("The prices don't fit the type.");
+    for (const price of [args.price, args.stop_price]) {
+      if (price === undefined) continue;
+      const tick = Number(Number(price) < Number(ticks.cutoff_price) ? ticks.below_tick : ticks.above_tick);
+      if (!/^\d+\.\d{2,4}$/.test(price) || Math.round(Number(price) * 10_000) % Math.round(tick * 10_000) !== 0) throw new Error(`Bad price ${price}.`);
+    }
+    if (!limit && args.time_in_force !== "gfd") throw new Error("Only good for day.");
+    if (args.type === "stop_market" && (side !== "sell" || effect !== "close")) throw new Error("stop_market is sell-to-close only.");
+    if (args.market_hours !== "regular_hours") throw new Error("Regular hours only.");
+  }
+
   return {
     options,
-    /** The stock orders placed here, approved ones included. */
+    /** The orders placed here, approved ones included. */
     placedCount: () => placed,
     /** @param {string} id */
     approvalState: (id) => approvals.get(id)?.raw.state,
@@ -112,13 +176,28 @@ export function createOrderDesk(over = {}) {
             ...(stop_price ? { stop_price } : {}),
             order_checks: options.checks,
             quote_data: stockQuote(symbol, "150.00"),
-            customer_approval_required: options.approvals,
-            ...(options.approvals ? { customer_approval_required_reason: "account_setting" } : {}),
+            customer_approval_required: options.approvals === true,
+            ...(options.approvals === true ? { customer_approval_required_reason: "account_setting" } : {}),
           };
         }
+        case "review_option_order": {
+          onlyMcp(held, args.account_number);
+          checkOptionArgs(held, args);
+          return {
+            ...args,
+            direction: args.legs[0].side === "buy" ? "debit" : "credit",
+            order_checks: options.checks,
+            option_quotes: [optionQuote(args.legs[0].option_id, "2.50")],
+            customer_approval_required: options.approvals === true,
+            ...(options.approvals === true ? { customer_approval_required_reason: "account_setting" } : {}),
+            ...options.review,
+          };
+        }
+        case "place_option_order":
         case "place_equity_order": {
           onlyMcp(held, args.account_number);
-          checkArgs(args);
+          if (name === "place_option_order") checkOptionArgs(held, args);
+          else checkArgs(args);
           if (!args.ref_id?.trim()) throw new Error("The fake wants a ref_id.");
           const before = byRefId.get(args.ref_id);
           if (before) return before.order ? { order: before.order } : { approval: approvals.get(before.approvalId ?? "")?.raw };
@@ -132,19 +211,24 @@ export function createOrderDesk(over = {}) {
           const raw = approval({
             approval_id: id,
             account_number: args.account_number,
-            title: `${args.symbol} ${args.side}`,
-            proposed_order: proposed(args),
+            title: "An order",
+            proposed_order: args.legs ? proposed(args, contractOf(held, args)) : proposed(args),
             created_at: new Date().toISOString(),
             expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
             approval_url: `https://applink.robinhood.com/approvals/${id}`,
           });
           approvals.set(id, { raw, args });
           byRefId.set(args.ref_id, { approvalId: id });
+          if (options.approvals === "auto") {
+            place(held, args, id);
+            Object.assign(raw, { state: "APPROVAL_STATE_AUTO_APPROVED", approval_url: undefined });
+          }
           return { approval: raw };
         }
+        case "cancel_option_order":
         case "cancel_equity_order": {
           onlyMcp(held, args.account_number);
-          const order = held.stockOrders[args.account_number]?.find((o) => o.id === args.order_id);
+          const order = held[name === "cancel_option_order" ? "optionOrders" : "stockOrders"][args.account_number]?.find((o) => o.id === args.order_id);
           if (!order) throw new Error("Order not found.");
           if (["filled", "cancelled", "rejected"].includes(order.state)) throw new Error(`Order is already ${order.state}.`);
           order.state = "pending_cancelled";
@@ -154,7 +238,8 @@ export function createOrderDesk(over = {}) {
         case "get_trade_approvals": {
           onlyMcp(held, args.account_number);
           const all = [...approvals.values()].map((a) => a.raw).filter((a) => a.account_number === args.account_number);
-          return { approvals: all.filter((a) => (args.approval_ids ? args.approval_ids.includes(a.approval_id) : a.state === "APPROVAL_STATE_PENDING")) };
+          const ofClass = (/** @type {any} */ a) => !args.asset_class || a.proposed_order?.[args.asset_class === "ASSET_CLASS_OPTION" ? "option" : "equity"] !== undefined;
+          return { approvals: all.filter((a) => (args.approval_ids ? args.approval_ids.includes(a.approval_id) : a.state === "APPROVAL_STATE_PENDING" && ofClass(a))) };
         }
         case "decline_trade_approval": {
           const found = approvals.get(args.approval_id);

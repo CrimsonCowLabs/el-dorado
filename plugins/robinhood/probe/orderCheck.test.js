@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { account, answersFrom, book, stockOrder, stockQuote } from "../testing/fakeAccounts.js";
+import { account, answersFrom, book, chain, contract, optionOrder, leg, optionQuote, stockOrder, stockQuote } from "../testing/fakeAccounts.js";
 import { createOrderDesk } from "../testing/fakeOrders.js";
 import { createFakeRobinhood } from "../testing/fakeRobinhood.js";
 import { main } from "./cli.js";
@@ -193,6 +193,146 @@ describe("order mode", () => {
     };
     expect(await raced.run()).toBe(0);
     expect(raced.held.stockOrders[MCP][0].state).toBe("cancelled");
+  });
+});
+
+describe("order mode for an option (#131)", () => {
+  const OPTION_RUN = ["order", "--place-real-order", "--option", "--port", "0"];
+  const FEB = "2027-02-19";
+  const ford = (id, strike, over) => contract(id, { chain_symbol: "F", strike_price: `${strike}.0000`, expiration_date: FEB, ...over });
+  const options = (over) => ({
+    chains: [chain(["2026-12-24", FEB, "2027-03-19"], { symbol: "F", underlying_instruments: [{ instrument: "https://example.test/instruments/2/", symbol: "F" }] })],
+    contracts: [ford("far", 15), ford("near", 12), ford("put", 12, { type: "put" }), ford("deep", 10), ford("soon", 12, { expiration_date: "2026-12-24" })],
+    // The nearest to the price has too low a bid, so the next one is taken.
+    optionQuotes: [optionQuote("near", "0.15", { bid_price: "0.10" }), optionQuote("deep", "2.40", { bid_price: "2.35" }), optionQuote("far", "0.05", { bid_price: "0.04" })],
+    ...over,
+  });
+  const ORDER = { account_number: MCP, legs: [{ option_id: "deep", side: "buy", position_effect: "open", ratio_quantity: 1 }], type: "limit", quantity: "1", price: "0.01", time_in_force: "gfd", market_hours: "regular_hours" };
+
+  it.each([[["order", "--option"]], [["check", "--option"]], [["order", "--place-real-order", "--option", "yes"]]])("does nothing for %j", async (args) => {
+    const t = setup({}, options());
+    expect(await t.run(args)).toBe(2);
+    expect(t.fake.log.toolCalls).toEqual([]);
+  });
+
+  it("buys one contract at the smallest price, far below its bid, cancels it, and confirms the cancel", async () => {
+    const t = setup({}, options());
+    expect(await t.run(OPTION_RUN)).toBe(0);
+    expect(t.calls("review_option_order")).toEqual([ORDER]);
+    expect(t.calls("place_option_order")).toEqual([{ ...ORDER, ref_id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+    expect(t.calls("cancel_option_order")).toEqual([{ account_number: MCP, order_id: "order-1" }]);
+    expect(t.calls("place_equity_order")).toEqual([]);
+    expect(t.held.optionOrders[MCP][0].state).toBe("cancelled");
+    expect(t.said()).toContain("Placing: buy to open 1 F 2027-02-19 10 CALL at $0.01 (bid $2.35, $1.00 in all)");
+    expect(t.said()).toContain("Confirmed: the order order-1 is cancelled.");
+    expect(t.said()).not.toContain(MCP);
+  });
+
+  it.each([
+    ["no contract has a bid far above the limit", options({ optionQuotes: [optionQuote("near", "0.10"), optionQuote("deep", "0.19")] })],
+    ["the book is closed", options({ optionQuotes: [] })],
+    ["the smallest price costs more than the cap", options({ contracts: [ford("deep", 10, { min_ticks: { above_tick: "0.50", below_tick: "0.30", cutoff_price: "3.00" } })], optionQuotes: [optionQuote("deep", "20")] })],
+    ["the contracts are adjusted ones", options({ contracts: [ford("deep", 10, { trade_value_multiplier: "150" })] })],
+    ["no new positions can be opened", options({ chains: [chain([FEB], { symbol: "F", can_open_position: false, underlying_instruments: [{ instrument: "i", symbol: "F" }] })] })],
+    ["the account can't trade options", options({ accounts: [account({ account_number: MCP, agentic_allowed: true, option_level: "" })] })],
+  ])("sends nothing when %s", async (_what, over) => {
+    const t = setup({}, over);
+    expect(await t.run(OPTION_RUN)).toBe(1);
+    expect(t.calls("place_option_order")).toEqual([]);
+    expect(t.said()).toContain("Nothing was sent.");
+  });
+
+  it("sends nothing when the review is of another contract", async () => {
+    const t = setup({ review: { legs: [{ option_id: "near", side: "buy", position_effect: "open" }] } }, options());
+    expect(await t.run(OPTION_RUN)).toBe(1);
+    expect(t.calls("place_option_order")).toEqual([]);
+  });
+
+  it("finds and cancels the order after its answer was lost, never sending it again, and leaves others alone", async () => {
+    const terms = { option_id: "deep", strike_price: "10.0000", expiration_date: FEB };
+    const mine = optionOrder("mine", [leg("l", terms)], { chain_symbol: "F", state: "confirmed", agent_initiated: true, price: "0.01", processed_quantity: "0" });
+    const t = setup({}, options({ optionOrders: { [MCP]: [mine] } }));
+    t.hooks.after = (tool) => tool === "place_option_order" && lost();
+    expect(await t.run(OPTION_RUN)).toBe(0);
+    expect(t.calls("place_option_order")).toHaveLength(1);
+    expect(t.calls("cancel_option_order")).toEqual([{ account_number: MCP, order_id: "order-1" }]);
+    expect(mine.state).toBe("confirmed");
+  });
+
+  it("withdraws one that waits for approval, its answer lost too", async () => {
+    const t = setup({ approvals: true }, options());
+    t.hooks.after = (tool) => tool === "place_option_order" && lost();
+    expect(await t.run(OPTION_RUN)).toBe(0);
+    expect(t.calls("decline_trade_approval")).toEqual([{ account_number: MCP, approval_id: "approval-1" }]);
+    expect(t.desk.placedCount()).toBe(0);
+  });
+
+  it("warns when it filled, and when the cancel never goes through", async () => {
+    const filled = setup({ placedState: "filled" }, options());
+    expect(await filled.run(OPTION_RUN)).toBe(1);
+    expect(filled.said()).toContain("WARNING: THE ORDER FILLED. The MCP account now holds 1 more F 2027-02-19 10 CALL.");
+    const never = setup({}, options());
+    never.held.failing = (name) => (name === "cancel_option_order" ? "try later" : undefined);
+    expect(await never.run(OPTION_RUN)).toBe(1);
+    expect(never.said()).toContain("WARNING: COULDN'T CONFIRM");
+  });
+
+  describe("its guard", () => {
+    const accounts = [account({ account_number: MARGIN }), account({ account_number: MCP, agentic_allowed: true })];
+    const deep = ford("deep", 10);
+    const [only] = ORDER.legs;
+
+    it.each([
+      ["another account", { account_number: MARGIN }],
+      ["a sell", { legs: [{ ...only, side: "sell" }] }],
+      ["a close", { legs: [{ ...only, position_effect: "close" }] }],
+      ["two legs", { legs: [only, only] }],
+      ["a ratio", { legs: [{ ...only, ratio_quantity: 2 }] }],
+      ["another contract", { legs: [{ ...only, option_id: "near" }] }],
+      ["two contracts", { quantity: "2" }],
+      ["a market order", { type: "market" }],
+      ["a stop", { stop_price: "0.01" }],
+      ["more than $25 in all", { price: "0.26" }],
+      ["nothing", { price: "0.00" }],
+      ["good-til-cancelled", { time_in_force: "gtc" }],
+      ["longer hours", { market_hours: "regular_curb_overnight_hours" }],
+    ])("settles on no order for %s", (_what, over) => {
+      expect(() => createOrderGuard("option").armOption(accounts, deep, { ...ORDER, ...over }, "ref")).toThrow(ProbeGuardError);
+    });
+
+    it("settles on an option only in a run for one, and on a stock only in one for that", () => {
+      expect(() => createOrderGuard().armOption(accounts, deep, ORDER, "ref")).toThrow(ProbeGuardError);
+      const order = { account_number: MCP, symbol: "F", side: "buy", type: "limit", quantity: "1", limit_price: "8.63", time_in_force: "gfd", market_hours: "regular_hours" };
+      expect(() => createOrderGuard("option").arm(accounts, order, "ref")).toThrow(ProbeGuardError);
+    });
+
+    it("lets only that order through, once, and cancels only its own", async () => {
+      const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+      const guard = createOrderGuard("option");
+      const send = (name, args) => guard.guardFetch(fetch)(MCP_URL, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      const placing = { ...ORDER, ref_id: "ref" };
+      await expect(send("place_option_order", placing)).rejects.toThrow(ProbeGuardError);
+      guard.armOption(accounts, deep, ORDER, "ref");
+      for (const [name, args] of [
+        ["place_option_order", { ...placing, price: "0.02" }],
+        ["place_option_order", { ...placing, legs: [{ ...only, option_id: "near" }] }],
+        ["place_option_order", { ...placing, ref_id: "other" }],
+        ["place_option_order", ORDER],
+        ["place_equity_order", placing],
+        ["cancel_equity_order", { account_number: MCP, order_id: "own" }],
+        ["cancel_option_order", { account_number: MCP, order_id: "someone's" }],
+        ["exercise_option", { account_number: MCP, option_id: "deep" }],
+        ["get_option_orders", { account_number: MARGIN }],
+      ]) {
+        await expect(send(name, args)).rejects.toThrow(ProbeGuardError);
+      }
+      expect(fetch).not.toHaveBeenCalled();
+      await send("place_option_order", placing);
+      await expect(send("place_option_order", placing)).rejects.toThrow(/sent already/);
+      guard.ownOrder("own");
+      await send("cancel_option_order", { account_number: MCP, order_id: "own" });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

@@ -1,8 +1,10 @@
 // @ts-check
-// Previewing, placing, cancelling and listing equity orders in the MCP account (ADR-0026, #130).
-// These are real orders with real money, so:
+// Previewing, placing, cancelling and listing orders in the MCP account (ADR-0026): for one stock
+// (#130) or one option contract (#131). Each kind has its own tools and its own checks (`kinds`
+// below, and optionOrders.js); everything that keeps an order from being sent twice, or wrongly
+// reported, is the same for both. These are real orders with real money, so:
 //
-// - **An order is sent in one place**, `sendOrder`, always with the core's Client Order ID as its
+// - **An order is sent in one place**, `sendOrder`, whatever its kind, always with the core's Client Order ID as its
 //   `ref_id`. Robinhood takes a repeated `ref_id` for the same order, so whatever sends it again
 //   (the core's retries, a User pressing PLACE again, client.js after a 401 or a lost MCP session)
 //   sends the same one. Nothing here makes up a `ref_id`, and two sends of one order wait for each
@@ -15,13 +17,36 @@
 //   id, until the order it becomes turns up with that id as its `ref_id`.
 import { decimal, masked, maskedIn, unreadable } from "./accountData.js";
 import { RobinhoodError } from "./http.js";
-import { approvalAsOrder, approvalState, isWorking, notSent, plainlyRefused, reviewsOrder, termsOf, toBrokerOrder, toOrderArgs, toStatus, toWarnings } from "./orderData.js";
+import { collateralLines, optionOrderLines, reviewsOptionOrder, toOptionTerms } from "./optionOrderData.js";
+import { checkOptionOrder, isOptionAnswer, selloutNotes, tradesOptions } from "./optionOrders.js";
+import { approvalAsOrder, approvalState, isWorking, notSent, plainlyRefused, proposedTerms, reviewsOrder, termsOf, toBrokerOrder, toOptionBrokerOrder, toOrderArgs, toStatus, toWarnings } from "./orderData.js";
 import { everyPage, listOf } from "./toolLists.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderPreview} BrokerOrderPreview */
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
 /** @typedef {import("./toolLists.js").CallTool} CallTool */
+
+/** What a preview settled on, and whether the order was ever sent. @typedef {{ args: string; terms: string; sent: boolean; at: number }} Previewed */
+/**
+ * One kind of order: Robinhood's tools for it, and what differs between them.
+ * - `check`: every check made before a review or a send, refusing with `not-sent`, and the
+ *   arguments both tools take. `known` is its preview, when it is being sent and that is known.
+ * - `reviews`: whether a review echoes the order asked about.
+ * - `describe`: what the review says besides its alerts.
+ * - `answers`: whether what a place was answered with is the order sent.
+ * - `linked`: whether a working order is part of another, so it can't be cancelled alone.
+ * @typedef {{
+ *   tools: { review: string; place: string; cancel: string; orders: string };
+ *   assetClass: string;
+ *   toBrokerOrder: (raw: any) => BrokerOrder | null;
+ *   check: (call: CallTool, userId: number, accountNumber: string, order: BrokerOrderRequest, sending: boolean, known?: Previewed) => Promise<{ args: any; contract?: import("./optionOrderData.js").OptionContract }>;
+ *   reviews: (review: any, args: any) => boolean;
+ *   describe: (review: any, args: any, contract?: import("./optionOrderData.js").OptionContract) => { fees: number | null; warnings: string[]; notes: string[] };
+ *   answers: (raw: any, read: any, order: BrokerOrderRequest, args: any) => boolean;
+ *   linked: (call: CallTool, accountNumber: string, orderId: string) => Promise<boolean>;
+ * }} Kind
+ */
 
 /** How long the checks before a send may take: after that the core has stopped waiting, so it isn't sent. */
 export const SEND_BY_MS = 8_000;
@@ -43,9 +68,8 @@ const CANCEL_CHECKS = 4;
  */
 export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   /**
-   * Orders previewed since El Dorado started, by User and Client Order ID: what was previewed, and
-   * whether it was ever sent.
-   * @type {Map<string, { args: string; sent: boolean; at: number }>}
+   * Orders previewed since El Dorado started, by User and Client Order ID.
+   * @type {Map<string, Previewed>}
    */
   const previewed = new Map();
   /** Sends under way, by User and Client Order ID. @type {Map<string, Promise<BrokerOrder>>} */
@@ -53,16 +77,17 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
   /** Each User's account that can trade, for listing. @type {Map<number, { number: string | null; until: number }>} */
   const mcpAccounts = new Map();
 
-  /** The numbers of the accounts that can trade, asked of Robinhood now: the MCP account's, or none. @param {CallTool} call @param {number} userId */
+  /** The accounts that can trade, asked of Robinhood now: the MCP account's, or none. @param {CallTool} call @param {number} userId */
   async function readMcpAccounts(call, userId) {
     const accounts = listOf(await call("get_accounts"), "accounts").filter((raw) => raw?.agentic_allowed === true);
     mcpAccounts.set(userId, { number: accounts[0]?.account_number ?? null, until: now() + MCP_ACCOUNT_TTL_MS });
-    return accounts.map((raw) => raw.account_number);
+    return accounts;
   }
 
-  /** Refuses any account but the MCP one, from a fresh read. @param {CallTool} call @param {number} userId @param {string} accountNumber */
+  /** The MCP account, from a fresh read. Refuses any other. @param {CallTool} call @param {number} userId @param {string} accountNumber */
   async function checkCanTrade(call, userId, accountNumber) {
-    if ((await readMcpAccounts(call, userId)).includes(accountNumber)) return;
+    const account = (await readMcpAccounts(call, userId)).find((raw) => raw.account_number === accountNumber);
+    if (account) return account;
     throw notSent(`Only your Robinhood MCP account can trade through El Dorado. It can only view this account (${masked(accountNumber)}).`);
   }
 
@@ -87,48 +112,111 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
     }
   }
 
+  /** The order isn't the one its preview was of. */
+  const changed = () => notSent("This isn't the order that was previewed. Preview it again.");
+
+  /** @type {Kind} */
+  const equity = {
+    tools: { review: "review_equity_order", place: "place_equity_order", cancel: "cancel_equity_order", orders: "get_equity_orders" },
+    assetClass: "ASSET_CLASS_EQUITY",
+    toBrokerOrder,
+    async check(call, userId, accountNumber, order, _sending, known) {
+      const args = toOrderArgs(accountNumber, order);
+      if (known && known.args !== JSON.stringify(args)) throw changed();
+      await checkCanTrade(call, userId, accountNumber);
+      // Sent before, it may have sold the shares already: only Robinhood knows, by its ref_id.
+      if (!known?.sent) await checkHeld(call, args, order);
+      return { args };
+    },
+    reviews: reviewsOrder,
+    describe: (_review, args) => ({
+      fees: null,
+      warnings: [],
+      notes: args.market_hours === "extended_hours" ? ["Robinhood's extended hours run from 7:00 AM to 8:00 PM ET: before 7:00 the order waits."] : [],
+    }),
+    answers: () => true,
+    linked: async (call, accountNumber, orderId) =>
+      (await advancedStockOrders(call, accountNumber, Promise.resolve([]), (a) => JSON.stringify(a?.advanced_order_links ?? []).includes(orderId)).catch(() => [])).length > 0,
+  };
+
+  /** @type {Kind} */
+  const option = {
+    tools: { review: "review_option_order", place: "place_option_order", cancel: "cancel_option_order", orders: "get_option_orders" },
+    assetClass: "ASSET_CLASS_OPTION",
+    toBrokerOrder: toOptionBrokerOrder,
+    async check(call, userId, accountNumber, order, sending, known) {
+      const terms = toOptionTerms(order);
+      if (known && known.terms !== JSON.stringify(termsOf(order))) throw changed();
+      const previewedArgs = known ? JSON.parse(known.args) : null;
+      const at = new Date(now());
+      const account = await checkCanTrade(call, userId, accountNumber);
+      if (!tradesOptions(account)) throw notSent("Your Robinhood MCP account isn't approved to trade options. It needs options level 2 or above, which you can ask for in the Robinhood app.");
+      // Sent before, it goes again exactly as it went: it may have traded what the checks look at.
+      if (known?.sent) return { args: previewedArgs };
+      const ready = await checkOptionOrder(call, account, order, terms, at, previewedArgs, sending);
+      // The contract named by the same terms must still be the one previewed.
+      if (known && known.args !== JSON.stringify(ready.args)) throw changed();
+      return ready;
+    },
+    reviews: reviewsOptionOrder,
+    describe(review, args, contract) {
+      if (!contract) throw unreadable("an option contract");
+      const { notes, warnings } = collateralLines(review.collateral);
+      // A sell only closes, so this would be a short option it leaves behind, which checkOptionOrder should have seen.
+      if (args.legs[0].side === "sell" && warnings.length > 0) throw notSent(`${warnings.join(" ")} El Dorado doesn't send it.`);
+      return { fees: decimal(review.fees?.total_fee), warnings, notes: [...optionOrderLines(args, contract), ...(args.legs[0].position_effect === "open" ? selloutNotes(contract, new Date(now())) : []), ...notes] };
+    },
+    answers: isOptionAnswer,
+    // Only stock orders are linked to others. A multi-leg order is one order, cancelled whole.
+    linked: async () => false,
+  };
+
+  /** The kind of an order to send. One of several Legs is refused by its own checks. @param {BrokerOrderRequest} order */
+  const kindOf = (order) => (Array.isArray(order?.legs) && order.legs.some((leg) => leg?.instrumentType === "OPTION") ? option : equity);
+
   /** @param {CallTool} call @param {number} userId @param {string} accountNumber @param {BrokerOrderRequest} order @returns {Promise<BrokerOrderPreview>} */
   async function preview(call, userId, accountNumber, order) {
-    const args = toOrderArgs(accountNumber, order);
-    await checkCanTrade(call, userId, accountNumber);
-    await checkHeld(call, args, order);
-    const review = await call("review_equity_order", args);
-    if (!reviewsOrder(review, args)) throw new RobinhoodError("failed", "Robinhood previewed a different order from the one asked for.");
-    const warnings = toWarnings(review.order_checks)?.map((warning) => maskedIn(warning, accountNumber));
-    if (!warnings) throw unreadable("order checks");
+    const kind = kindOf(order);
+    const { args, contract } = await kind.check(call, userId, accountNumber, order, false);
+    const review = await call(kind.tools.review, args);
+    if (!kind.reviews(review, args)) throw new RobinhoodError("failed", "Robinhood previewed a different order from the one asked for.");
+    const alerts = toWarnings(review.order_checks)?.map((warning) => maskedIn(warning, accountNumber));
+    if (!alerts) throw unreadable("order checks");
+    const { fees, warnings, notes } = kind.describe(review, args, contract);
 
     for (const [key, { at }] of previewed) if (now() - at > REMEMBER_MS) previewed.delete(key);
-    previewed.set(`${userId} ${order.clientOrderId}`, { args: JSON.stringify(args), sent: false, at: now() });
+    previewed.set(`${userId} ${order.clientOrderId}`, { args: JSON.stringify(args), terms: JSON.stringify(termsOf(order)), sent: false, at: now() });
 
     const why = review.customer_approval_required_reason === "account_setting" ? ", because approvals are on for this account" : "";
-    const notes = [
-      ...(review.customer_approval_required === true ? [`You'll have to approve this order in the Robinhood app before it is placed${why}.`] : []),
-      ...(args.market_hours === "extended_hours" ? ["Robinhood's extended hours run from 7:00 AM to 8:00 PM ET: before 7:00 the order waits."] : []),
-    ];
-    return { buyingPowerEffect: null, fees: null, warnings, notes };
+    const approval = review.customer_approval_required === true ? [`You'll have to approve this order in the Robinhood app before it is placed${why}.`] : [];
+    return { buyingPowerEffect: null, fees, warnings: [...alerts, ...warnings], notes: [...approval, ...notes] };
   }
 
-  /** The order an approval became, or null while there is none. @param {CallTool} call @param {string} accountNumber @param {any} approval */
-  async function orderOfApproval(call, accountNumber, approval) {
+  /** The order an approval became, or null while there is none. @param {CallTool} call @param {Kind} kind @param {string} accountNumber @param {any} approval */
+  async function orderOfApproval(call, kind, accountNumber, approval) {
     const since = Number.isNaN(Date.parse(approval.created_at)) ? {} : { created_at_gte: approval.created_at };
-    const orders = await everyPage(call, "get_equity_orders", { account_number: accountNumber, ...since }, "orders");
+    const orders = await everyPage(call, kind.tools.orders, { account_number: accountNumber, ...since }, "orders");
     return orders.find((raw) => raw?.ref_id === approval.approval_id) ?? null;
   }
 
   /**
-   * What place_equity_order answered, as the order it stands for. Throws when it can't tell.
-   * @param {CallTool} call @param {string} accountNumber @param {any} answer @param {BrokerOrderRequest} order
+   * What a place was answered with, as the order it stands for. Throws when it can't tell.
+   * @param {CallTool} call @param {Kind} kind @param {string} accountNumber @param {any} answer @param {BrokerOrderRequest} order @param {any} args
    * @returns {Promise<BrokerOrder>}
    */
-  async function placedOrder(call, accountNumber, answer, order) {
+  async function placedOrder(call, kind, accountNumber, answer, order, args) {
+    const another = () => new RobinhoodError("failed", "Robinhood answered with a different order from the one sent. Look at it in the Robinhood app now.");
     let raw = answer?.order;
     if (!raw && answer?.approval) {
+      const proposed = proposedTerms(answer.approval);
+      if (proposed && !kind.answers(null, proposed, order, args)) throw another();
       const waiting = approvalAsOrder(answer.approval, order);
       if (waiting) return waiting;
-      if (["APPROVED", "AUTO_APPROVED"].includes(approvalState(answer.approval))) raw = await orderOfApproval(call, accountNumber, answer.approval);
+      if (["APPROVED", "AUTO_APPROVED"].includes(approvalState(answer.approval))) raw = await orderOfApproval(call, kind, accountNumber, answer.approval);
     }
     if (!raw?.id) throw new RobinhoodError("failed", "Robinhood took the order but didn't say where it stands.");
-    const placed = toBrokerOrder(raw);
+    const placed = kind.toBrokerOrder(raw);
+    if (!kind.answers(raw, placed, order, args)) throw another();
     // Placed, whatever else of it can't be read: it must not look as if it failed.
     if (!placed) return { id: String(raw.id), ...termsOf(order), clientOrderId: order.clientOrderId, status: "pending", submittedAt: "" };
     return { ...placed, clientOrderId: order.clientOrderId };
@@ -137,23 +225,20 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
   /** @param {BrokerOrderRequest} order @param {string} rejectReason @returns {BrokerOrder} An order Robinhood never took has no id of its own. */
   const rejected = (order, rejectReason) => ({ id: order.clientOrderId, clientOrderId: order.clientOrderId, ...termsOf(order), status: "rejected", submittedAt: new Date(now()).toISOString(), rejectReason });
 
-  /** Checks the order once more and sends it. The only call of place_equity_order. @param {CallTool} call @param {number} userId @param {string} accountNumber @param {BrokerOrderRequest} order */
+  /** Checks the order once more and sends it. The only call of either place tool. @param {CallTool} call @param {number} userId @param {string} accountNumber @param {BrokerOrderRequest} order */
   async function sendOrder(call, userId, accountNumber, order) {
     const startedAt = now();
+    const kind = kindOf(order);
     const known = previewed.get(`${userId} ${order.clientOrderId}`);
     // Without its preview (El Dorado restarted since), it may have been sent before.
     const neverSent = known?.sent === false;
     let asked = false;
     try {
-      const args = toOrderArgs(accountNumber, order);
-      if (known && known.args !== JSON.stringify(args)) throw notSent("This isn't the order that was previewed. Preview it again.");
-      await checkCanTrade(call, userId, accountNumber);
-      // Sent before, it may have sold the shares already: only Robinhood knows, by its ref_id.
-      if (!known?.sent) await checkHeld(call, args, order);
+      const { args } = await kind.check(call, userId, accountNumber, order, true, known);
       if (now() - startedAt > SEND_BY_MS) throw new RobinhoodError("unreachable", "Robinhood took too long to answer, so the order wasn't sent this time.");
       if (known) known.sent = true;
       asked = true;
-      return await placedOrder(call, accountNumber, await call("place_equity_order", { ...args, ref_id: order.clientOrderId }), order);
+      return await placedOrder(call, kind, accountNumber, await call(kind.tools.place, { ...args, ref_id: order.clientOrderId }), order, args);
     } catch (err) {
       if (!(err instanceof RobinhoodError)) throw err;
       const message = maskedIn(err.message, accountNumber);
@@ -176,9 +261,9 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
     return send;
   }
 
-  /** One stock order by its id, or null. @param {CallTool} call @param {string} accountNumber @param {string} orderId */
-  async function readOrder(call, accountNumber, orderId) {
-    const orders = listOf(await call("get_equity_orders", { account_number: accountNumber, order_id: orderId }), "orders");
+  /** One order of a kind by its id, or null. @param {CallTool} call @param {Kind} kind @param {string} accountNumber @param {string} orderId */
+  async function readOrder(call, kind, accountNumber, orderId) {
+    const orders = listOf(await call(kind.tools.orders, { account_number: accountNumber, order_id: orderId }), "orders");
     return orders.find((raw) => raw?.id === orderId) ?? null;
   }
 
@@ -189,28 +274,27 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
   }
 
   /**
-   * Asks for a stock order's cancel and answers it as it then stands: `pending` while the cancel is
+   * Asks for an order's cancel, with its own kind's tool, and answers it as it then stands: `pending` while the cancel is
    * under way, and filled if a fill came first.
-   * @param {CallTool} call @param {string} accountNumber @param {any} raw
+   * @param {CallTool} call @param {Kind} kind @param {string} accountNumber @param {any} raw
    */
-  async function cancelPlaced(call, accountNumber, raw) {
+  async function cancelPlaced(call, kind, accountNumber, raw) {
     /** @param {any} current */
     const done = (current) => {
-      const order = toBrokerOrder(current);
+      const order = kind.toBrokerOrder(current);
       if (!order) throw unreadable("an order");
       return order;
     };
     const ended = (/** @type {any} */ current) => !isWorking(done(current).status);
     if (ended(raw)) return done(raw);
     if (raw.state !== "pending_cancelled") {
-      const isLeg = (await advancedStockOrders(call, accountNumber, Promise.resolve([]), (a) => JSON.stringify(a?.advanced_order_links ?? []).includes(raw.id)).catch(() => [])).length > 0;
-      if (isLeg) throw notSent("This order is linked to another, so that one cancels the other. Cancel them together in the Robinhood app.");
+      if (await kind.linked(call, accountNumber, raw.id)) throw notSent("This order is linked to another, so that one cancels the other. Cancel them together in the Robinhood app.");
       try {
-        const answer = await call("cancel_equity_order", { account_number: accountNumber, order_id: raw.id });
+        const answer = await call(kind.tools.cancel, { account_number: accountNumber, order_id: raw.id });
         if (answer?.accepted !== true) throw new RobinhoodError("tool", "Robinhood didn't accept the cancel.");
       } catch (err) {
         // It may have filled or been cancelled first, or the answer was lost: the order itself tells.
-        const current = await readOrder(call, accountNumber, raw.id).catch(() => null);
+        const current = await readOrder(call, kind, accountNumber, raw.id).catch(() => null);
         if (current && (ended(current) || current.state === "pending_cancelled")) return done(current);
         throw err;
       }
@@ -219,17 +303,22 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
     for (let i = 0; i < CANCEL_CHECKS; i++) {
       if (i > 0) await sleep(CANCEL_CHECK_MS);
       // Accepted already: a look that fails leaves the last state seen.
-      latest = (await readOrder(call, accountNumber, raw.id).catch(() => null)) ?? latest;
+      latest = (await readOrder(call, kind, accountNumber, raw.id).catch(() => null)) ?? latest;
       if (ended(latest)) break;
     }
     return done(latest);
   }
 
-  /** @param {CallTool} call @param {number} userId @param {string} accountNumber @param {string} orderId @returns {Promise<BrokerOrder>} */
+  /**
+   * An order's id doesn't say its kind, so each kind's orders are asked for it, then the approvals.
+   * @param {CallTool} call @param {number} userId @param {string} accountNumber @param {string} orderId @returns {Promise<BrokerOrder>}
+   */
   async function cancel(call, userId, accountNumber, orderId) {
     await checkCanTrade(call, userId, accountNumber);
-    const raw = await readOrder(call, accountNumber, orderId);
-    if (raw) return cancelPlaced(call, accountNumber, raw);
+    for (const kind of [equity, option]) {
+      const raw = await readOrder(call, kind, accountNumber, orderId);
+      if (raw) return cancelPlaced(call, kind, accountNumber, raw);
+    }
 
     let approval = await readApproval(call, accountNumber, orderId);
     if (!approval) throw new RobinhoodError("failed", "Robinhood has no such order in this account.");
@@ -242,13 +331,16 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
     const ended = approvalAsOrder(approval);
     if (ended) return ended;
     // Approved first: the User wants that order cancelled.
-    const placed = await orderOfApproval(call, accountNumber, approval);
-    if (!placed) throw new RobinhoodError("failed", "The order was approved before it could be withdrawn. Look for it in the open orders and cancel it there.");
-    return cancelPlaced(call, accountNumber, placed);
+    const { option: proposesOption, equity: proposesStock } = approval.proposed_order ?? {};
+    for (const kind of proposesOption ? [option] : proposesStock ? [equity] : [equity, option]) {
+      const placed = await orderOfApproval(call, kind, accountNumber, approval);
+      if (placed) return cancelPlaced(call, kind, accountNumber, placed);
+    }
+    throw new RobinhoodError("failed", "The order was approved before it could be withdrawn. Look for it in the open orders and cancel it there.");
   }
 
   /**
-   * The account's working stock orders, whoever placed them, and those waiting for approval. One
+   * The account's working stock and option orders (multi-leg ones too), whoever placed them, and those waiting for approval. One
    * the contract can't carry is left out and logged; a list that can't be read whole fails.
    * @param {CallTool} call @param {number} userId @param {string} accountNumber
    * @returns {Promise<BrokerOrder[]>}
@@ -259,19 +351,22 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
     const args = { account_number: accountNumber };
     const listed = everyPage(call, "get_equity_orders", { ...args, state_group: "open" }, "orders");
     const open = (/** @type {any} */ raw) => isWorking(toStatus(raw?.state));
-    const [orders, legs, approvals] = await Promise.all([
+    const canWait = mcpAccounts.get(userId)?.number === accountNumber;
+    const [orders, optionOrders, legs, ...approvals] = await Promise.all([
       listed,
+      everyPage(call, option.tools.orders, { ...args, state_group: "open" }, "orders"),
       advancedStockOrders(call, accountNumber, listed, open),
       // Robinhood answers this one only for the MCP account, the only one whose orders can wait.
-      mcpAccounts.get(userId)?.number === accountNumber ? everyPage(call, "get_trade_approvals", { ...args, asset_class: "ASSET_CLASS_EQUITY" }, "approvals") : [],
+      ...[equity, option].map((kind) => (canWait ? everyPage(call, "get_trade_approvals", { ...args, asset_class: kind.assetClass }, "approvals") : [])),
     ]);
     /** @param {any} raw @param {BrokerOrder | null} order @param {string} id */
     const orSkip = (raw, order, id) => {
       if (!order && raw) logOnce(`[robinhood] The order ${id} can't be shown in El Dorado: see it in the Robinhood app.`);
       return order ? [order] : [];
     };
-    const waiting = approvals.filter((raw) => approvalState(raw) === "PENDING").flatMap((raw) => orSkip(raw, approvalAsOrder(raw), raw?.approval_id));
-    const working = [...orders, ...legs].flatMap((raw) => orSkip(raw, toBrokerOrder(raw), raw?.id)).filter((order) => isWorking(order.status));
+    const waiting = approvals.flat().filter((raw) => approvalState(raw) === "PENDING").flatMap((raw) => orSkip(raw, approvalAsOrder(raw), raw?.approval_id));
+    const stock = [...orders, ...legs].flatMap((raw) => orSkip(raw, toBrokerOrder(raw), raw?.id));
+    const working = [...stock, ...optionOrders.flatMap((raw) => orSkip(raw, toOptionBrokerOrder(raw), raw?.id))].filter((order) => isWorking(order.status));
     return [...new Map([...waiting, ...working].map((order) => [order.id, order])).values()];
   }
 

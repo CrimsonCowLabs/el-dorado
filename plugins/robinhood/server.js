@@ -11,7 +11,7 @@
 //     press.
 //   - the setup steps (Plugin API 2.4.0), with what the User must know before they sign in.
 //   - a Broker (broker.js, #125): each User's accounts, balances, positions and fills (#126), and
-//     equity orders in their MCP account (orders.js, #130).
+//     stock and single-leg option orders in their MCP account (orders.js, #130, #131).
 //   - a Market Data Source for quotes (quotes.js, #127), Price Bars (priceBars.js, #128) and option
 //     chains (optionChains.js, #129), from the first Admin's sign-in and at one pace (marketDataCalls.js).
 //   - a connection check, read-only (connectionCheck.js). Between Checks the Plugin reports a

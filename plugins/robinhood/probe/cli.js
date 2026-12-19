@@ -9,7 +9,8 @@
 //   check            refresh (or sign in), then record tools/list and the read-only calls
 //   redirect-matrix  register one client per candidate redirect URI and record which Robinhood takes
 //   redact [file]    write the redacted shapes of the latest check record (or `file`)
-//   order            with --place-real-order only: buy 1 share far below the market, then cancel it
+//   order            with --place-real-order only: buy 1 share (with --option, 1 option contract)
+//                    far below the market, then cancel it
 //
 // Everything it writes is under `data/probe/robinhood/` (gitignored): the token file
 // `oauth.json` (mode 0600), the allowlist the maintainer writes, and one record per run. The
@@ -27,7 +28,7 @@ import { runCheck } from "./checks.js";
 import { suggestAllowlist } from "./discover.js";
 import { createGuard, isOrderTool, MCP_URL } from "./guard.js";
 import { runOrderCheck } from "./orderCheck.js";
-import { createOrderGuard, MAX_LIMIT_PRICE } from "./orderGuard.js";
+import { createOrderGuard, MAX_LIMIT_PRICE, MAX_OPTION_COST } from "./orderGuard.js";
 import { CLIENT_NAME } from "../oauth.js";
 import { authorize, createTokenStore, DEFAULT_CALLBACK_PORT, redirectMatrix, refreshOnlyProvider } from "./oauth.js";
 import { createPacer, pacedRecordingFetch } from "./pacing.js";
@@ -37,7 +38,9 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."
 const MODES = ["sign-in", "check", "redirect-matrix", "redact", "order"];
 /** Without it, `order` does nothing. Spelled out, so nobody types it by accident. */
 const ORDER_FLAG = "--place-real-order";
-/** A cheap stock that trades all day. */
+/** With ORDER_FLAG: the order is for one option contract, not one share. */
+const OPTION_FLAG = "--option";
+/** A cheap stock that trades all day, as do its options. */
 const ORDER_SYMBOL = "F";
 
 const USAGE = `Usage: node plugins/robinhood/probe/cli.js <mode>
@@ -47,7 +50,9 @@ const USAGE = `Usage: node plugins/robinhood/probe/cli.js <mode>
                                            register a client per candidate redirect URI and record which are accepted
   redact [record.json]                     write the redacted shapes of the latest check record
   order ${ORDER_FLAG} [--symbol F] [--port N]
-                                           REAL ORDER: buy 1 share at 30% below the market (at most $${MAX_LIMIT_PRICE}) in your MCP account, and cancel it at once`;
+                                           REAL ORDER: buy 1 share at 30% below the market (at most $${MAX_LIMIT_PRICE}) in your MCP account, and cancel it at once
+  order ${ORDER_FLAG} ${OPTION_FLAG} [--symbol F] [--port N]
+                                           REAL ORDER: buy 1 option contract at the smallest price there is (at most $${MAX_OPTION_COST} in all) in your MCP account, and cancel it at once`;
 
 /** `2026-12-15T03:00:00.000Z` as `20261215T030000Z`. @param {Date} now */
 const fileStamp = (now) => `${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
@@ -156,6 +161,7 @@ export async function main(args, deps = {}) {
 
   const mode = args[0];
   const rest = args.slice(1);
+  let option = false;
   if (mode === "order") {
     const flag = rest.indexOf(ORDER_FLAG);
     if (flag < 0) {
@@ -163,6 +169,9 @@ export async function main(args, deps = {}) {
       return 2;
     }
     rest.splice(flag, 1);
+    const optionFlag = rest.indexOf(OPTION_FLAG);
+    option = optionFlag >= 0;
+    if (option) rest.splice(optionFlag, 1);
   }
   const parsed = parseOptions(rest, mode === "order" ? ["port", "symbol"] : mode === "redirect-matrix" ? ["port", "lan-host", "public-url"] : mode === "redact" ? [] : ["port"]);
   const port = Number(parsed?.options.port ?? DEFAULT_CALLBACK_PORT);
@@ -198,7 +207,7 @@ export async function main(args, deps = {}) {
     const rateLimits = { status429: /** @type {import("./pacing.js").Exchange[]} */ ([]), headers: /** @type {any[]} */ ([]) };
     const allowlist = mode === "check" ? readAllowlist(allowlistFile) : null;
     const guard = createGuard(allowlist ?? []);
-    const orderGuard = mode === "order" ? createOrderGuard() : null;
+    const orderGuard = mode === "order" ? createOrderGuard(option ? "option" : "stock") : null;
     const guarded = (orderGuard ?? guard).guardFetch(pacedRecordingFetch(fetch, { pacer, now, exchanges, rateLimits }));
 
     if (mode === "redirect-matrix") {
@@ -237,7 +246,7 @@ export async function main(args, deps = {}) {
         const steps = [];
         let ok = false;
         try {
-          ok = await runOrderCheck({ client, guard: orderGuard, symbol: parsed.options.symbol ?? ORDER_SYMBOL, sleep, now, log: stdout, stopped: () => stop, steps });
+          ok = await runOrderCheck({ client, guard: orderGuard, symbol: parsed.options.symbol ?? ORDER_SYMBOL, option, sleep, now, log: stdout, stopped: () => stop, steps });
           return ok ? 0 : 1;
         } finally {
           release();

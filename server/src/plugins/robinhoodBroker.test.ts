@@ -6,7 +6,7 @@ import express from "express";
 import type { AddressInfo, Server } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { account, advancedOrder, answersFrom, book, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
+import { account, advancedOrder, answersFrom, book, chain, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createOrderDesk } from "../../../plugins/robinhood/testing/fakeOrders.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 
@@ -23,6 +23,8 @@ const realFetch = globalThis.fetch;
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 const ocoLeg = stockOrder("profit", { side: "sell", last_transaction_at: daysAgo(10), executions: [stockExecution("p1", "1", "110", daysAgo(10))] });
+/** An option that always has two months left, for the orders. */
+const NEXT = daysAgo(-60).slice(0, 10);
 const desk = createOrderDesk();
 const held = book({
   desk,
@@ -49,7 +51,8 @@ const held = book({
     ],
   },
   advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit", ocoLeg), link("stop", stockOrder("stop", { state: "cancelled", cumulative_quantity: "0" }))])] },
-  contracts: [contract("opt")],
+  contracts: [contract("opt"), contract("next", { expiration_date: NEXT, sellout_datetime: `${NEXT}T20:30:00Z` })],
+  chains: [chain([NEXT])],
   stockQuotes: [stockQuote("AAPL", "200")],
   optionMarks: { opt: "2" },
 });
@@ -175,8 +178,10 @@ describe("a Robinhood account as a Linked Portfolio", () => {
     expect(db.prepare("SELECT value, cash FROM daily_valuations WHERE portfolio_id = ? AND date = ?").get(portfolioId, "2026-12-21")).toEqual({ value: 5400, cash: 1000 });
   });
 
-  describe("equity orders (#130)", () => {
+  describe("orders (#130, #131)", () => {
     const order = { legs: [{ instrumentType: "EQUITY", symbol: "AAPL", side: "BUY", quantity: 1 }], type: "limit", timeInForce: "day", limitPrice: 150 };
+    /** As the order ticket sends it, which doesn't say whether it opens or closes. */
+    const optionBuy = { legs: [{ instrumentType: "OPTION", symbol: "SPY", side: "BUY", quantity: 1, optionType: "CALL", strike: 600, expiration: NEXT }], type: "limit", timeInForce: "day", limitPrice: 2.5 };
     let mcpId: number;
     beforeAll(async () => {
       vi.stubEnv("TRADING_ENABLED", "true");
@@ -191,12 +196,12 @@ describe("a Robinhood account as a Linked Portfolio", () => {
     };
     const open = async () => (await call("GET", `/api/portfolios/${mcpId}/orders`)).body.orders;
 
-    it("are refused in the Order Preview for any account but the MCP one, and option orders before Robinhood hears of them", async () => {
+    it("are refused in the Order Preview for any account but the MCP one, and spreads before Robinhood hears of them", async () => {
       const other = await call("POST", `/api/portfolios/${portfolioId}/orders/preview`, { order });
       expect(other.body.error).toContain("Only your Robinhood MCP account can trade through El Dorado. It can only view this account (••••5432).");
-      const optionBuy = { ...order, legs: [{ instrumentType: "OPTION", symbol: "SPY", side: "BUY", quantity: 1, optionType: "CALL", strike: 600, expiration: "2027-01-15", positionEffect: "open" }] };
-      expect(await call("POST", `/api/portfolios/${mcpId}/orders/preview`, { order: optionBuy })).toMatchObject({ status: 400, body: { reason: "outside_limits" } });
-      expect(fake.log.toolCalls.map((c) => c.name)).not.toContain("review_equity_order");
+      const spread = { ...optionBuy, priceEffect: "debit", legs: [optionBuy.legs[0], { ...optionBuy.legs[0], side: "SELL", strike: 610 }] };
+      expect(await call("POST", `/api/portfolios/${mcpId}/orders/preview`, { order: spread })).toMatchObject({ status: 400, body: { reason: "outside_limits", error: expect.stringMatching(/at most 1 Leg/) } });
+      expect(fake.log.toolCalls.map((c) => c.name)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^review_/)]));
     });
 
     it("are previewed, placed, listed with who placed them, and cancelled, but never replaced", async () => {
@@ -223,6 +228,34 @@ describe("a Robinhood account as a Linked Portfolio", () => {
       expect(await catchUpFills(brokerRegistry, mcpId)).toMatchObject({ ok: true, imported: 1 });
       const audited = db.prepare("SELECT detail FROM audit_log WHERE event_type = 'order_fill'").all() as { detail: string }[];
       expect(audited.map((row) => JSON.parse(row.detail))).toMatchObject([{ cause: { kind: "user" }, brokerOrderId: "order-2" }]);
+      desk.options.approvals = false;
+    });
+
+    it("for one option contract are previewed, placed, listed with who placed them, and cancelled", async () => {
+      const { preview, placed } = await placing(optionBuy);
+      expect(preview.preview.notes[0]).toBe(`This buys to open 1 SPY ${NEXT} 600 CALL.`);
+      expect(placed).toMatchObject({ environment: "production", order: { id: "order-3", status: "open" } });
+      expect(await open()).toMatchObject([{ id: "order-3", placedBy: { kind: "user" }, legs: [{ instrumentType: "OPTION", strike: 600, positionEffect: "open" }] }]);
+      expect((await call("POST", `/api/portfolios/${mcpId}/orders/order-3/cancel`)).body).toMatchObject({ order: { id: "order-3", status: "cancelled" } });
+    });
+
+    it.each([
+      ["the User approves", true],
+      ["Robinhood approves itself", "auto" as const],
+    ])("for an option that %s keep who placed them, and have their fill audited", async (_what, approvals) => {
+      desk.options.approvals = approvals;
+      const { placed } = await placing(optionBuy);
+      const raw = approvals === true ? desk.settle(held, placed.order.id, "APPROVED") : held.optionOrders[AGENTIC].at(-1);
+      expect(await open()).toEqual(expect.arrayContaining([expect.objectContaining({ id: raw.id, placedBy: { kind: "user" } })]));
+      const at = new Date().toISOString();
+      Object.assign(raw, { state: "filled", processed_quantity: "1", last_transaction_at: at });
+      raw.legs[0].executions = [optionExecution(`fill-of-${raw.id}`, "1", "2.50", at)];
+      const { brokerRegistry } = await import("./brokers.js");
+      const { catchUpFills } = await import("../linkedPortfolioFills.js");
+      expect(await catchUpFills(brokerRegistry, mcpId)).toMatchObject({ ok: true, imported: 1 });
+      const audited = db.prepare("SELECT detail FROM audit_log WHERE event_type = 'order_fill' ORDER BY id DESC LIMIT 1").get() as { detail: string };
+      expect(JSON.parse(audited.detail)).toMatchObject({ cause: { kind: "user" }, brokerOrderId: raw.id });
+      desk.options.approvals = false;
     });
   });
 

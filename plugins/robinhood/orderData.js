@@ -1,6 +1,7 @@
 // @ts-check
-// The Broker contract's equity orders as Robinhood's, and Robinhood's as the contract's (#130).
-// Pure mapping, no I/O.
+// The Broker contract's equity orders as Robinhood's (#130), and Robinhood's equity and option
+// orders as the contract's (#130, #131). An option order as Robinhood takes it is in
+// optionOrderData.js. Pure mapping, no I/O.
 //
 // Facts relied on (docs/research/robinhood-mcp-tools.json; no order has been seen live yet, #135):
 // - Types are `market`, `limit`, `stop_market` and `stop_limit` when asked for. An order reads back
@@ -12,7 +13,9 @@
 //   for a short sale, and El Dorado refuses one.
 // - An order that needs the User's approval is answered with an `approval` in place of an order.
 //   Once approved, the order has its own id, and the approval's id as its `ref_id`.
-import { decimal, fromRobinhoodSymbol, toRobinhoodSymbol } from "./accountData.js";
+// - An option order has 1 to 4 `legs`, each trading `quantity` × its `ratio_quantity` contracts, and
+//   its `price` is per share, as in the contract (see optionOrderData.js).
+import { decimal, fromRobinhoodSymbol, toContract, toRobinhoodSymbol } from "./accountData.js";
 import { RobinhoodError, robinhoodUrl } from "./http.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
@@ -44,7 +47,7 @@ const MAYBE_TAKEN = /time[d\s-]*out|deadline|unavailable|internal|temporar|try a
 /** Whether a tool's error plainly says the order was turned down. Any other leaves it unknown. @param {string} message */
 export const plainlyRefused = (message) => REFUSED.test(message) && !MAYBE_TAKEN.test(message);
 
-const TYPES = /** @type {const} */ ({ market: "market", limit: "limit", stop: "stop_market", stop_limit: "stop_limit" });
+export const TYPES = /** @type {const} */ ({ market: "market", limit: "limit", stop: "stop_market", stop_limit: "stop_limit" });
 
 /** An order El Dorado won't send. @param {string} message */
 export const notSent = (message) => new RobinhoodError("not-sent", message);
@@ -80,7 +83,7 @@ function marketHours(sessions, type) {
 export function toOrderArgs(accountNumber, order) {
   const legs = Array.isArray(order?.legs) ? order.legs : [];
   const [leg] = legs;
-  if (legs.length !== 1 || leg.instrumentType !== "EQUITY") throw notSent("El Dorado trades only single stocks and ETFs at Robinhood, not options.");
+  if (legs.length !== 1 || leg.instrumentType !== "EQUITY") throw notSent("El Dorado orders one stock, ETF or option contract at a time at Robinhood.");
   const symbol = toRobinhoodSymbol(leg.symbol.trim().toUpperCase());
   if (!symbol) throw notSent(`"${leg.symbol}" isn't a US stock or ETF, so El Dorado can't order it at Robinhood.`);
   if (leg.side !== "BUY" && leg.side !== "SELL") throw notSent("An order is a buy or a sell.");
@@ -132,7 +135,9 @@ function detailLines(value, name) {
 export function toWarnings(checks) {
   if (!checks || typeof checks !== "object" || Array.isArray(checks)) return null;
   if (Object.keys(checks).length === 0) return [];
-  const { alert_type: type, ...rest } = /** @type {Record<string, unknown>} */ (checks);
+  // A stock review spells it `alert_type`, an option review `alertType`.
+  const { alert_type: stockAlert, alertType: optionAlert, ...rest } = /** @type {Record<string, unknown>} */ (checks);
+  const type = stockAlert ?? optionAlert;
   const details = Object.values(rest).flatMap((value) => detailLines(value));
   const says = details.length > 0 ? ` (${details.join("; ")})` : "";
   return [`Robinhood's alert ${type ? String(type) : "without a name"}${says}`];
@@ -177,7 +182,8 @@ const isoTime = (at) => (text(at) && !Number.isNaN(Date.parse(String(at))) ? new
 function sessionsOf(hours) {
   if (hours === "extended_hours") return { sessions: [...EXTENDED] };
   // The nearest the contract has to it, for an order placed outside El Dorado.
-  if (hours === "all_day_hours") return { sessions: ["overnight", "early", "core", "late"] };
+  if (hours === "all_day_hours" || hours === "regular_curb_overnight_hours") return { sessions: ["overnight", "early", "core", "late"] };
+  if (hours === "regular_curb_hours") return { sessions: ["core", "late"] };
   return {};
 }
 
@@ -191,14 +197,45 @@ function legsOf(rawSide, rawSymbol, rawQuantity) {
 }
 
 /**
+ * An option order's Legs, or null when one of them can't be read.
+ * @param {unknown} rawLegs An order's, or an approval's, whose strike is an amount of money.
+ * @param {unknown} chainSymbol @param {unknown} rawQuantity
+ * @returns {BrokerOrder["legs"] | null}
+ */
+function optionLegsOf(rawLegs, chainSymbol, rawQuantity) {
+  const symbol = text(chainSymbol);
+  const quantity = decimal(rawQuantity);
+  if (!symbol || quantity === null || quantity <= 0 || !Array.isArray(rawLegs) || rawLegs.length === 0) return null;
+  const legs = rawLegs.flatMap((raw) => {
+    const contract = toContract({ type: raw?.option_type, expiration_date: raw?.expiration_date, strike_price: raw?.strike_price?.amount ?? raw?.strike_price });
+    const side = raw?.side === "buy" ? /** @type {const} */ ("BUY") : raw?.side === "sell" ? /** @type {const} */ ("SELL") : null;
+    const ratio = raw?.ratio_quantity ?? 1;
+    if (!contract || !side || !(ratio > 0)) return [];
+    const positionEffect = raw.position_effect === "open" || raw.position_effect === "close" ? raw.position_effect : null;
+    return [{ instrumentType: /** @type {const} */ ("OPTION"), symbol: fromRobinhoodSymbol(symbol), ...contract, side, quantity: quantity * ratio, positionEffect }];
+  });
+  return legs.length === rawLegs.length ? legs : null;
+}
+
+/** A multi-leg order's net price is a debit or a credit; one Leg's side says it. @param {BrokerOrder["legs"]} legs @param {unknown} direction @returns {BrokerOrder["priceEffect"]} */
+const priceEffectOf = (legs, direction) => (legs.length > 1 && (direction === "debit" || direction === "credit") ? direction : null);
+
+/**
  * One of get_equity_orders' orders as a BrokerOrder, or null for one the contract can't carry: in
  * dollars, with its shares not known yet.
  * @param {any} raw
  * @returns {BrokerOrder | null}
  */
 export function toBrokerOrder(raw) {
+  return brokerOrder(raw, legsOf(raw?.side, raw?.symbol, raw?.quantity));
+}
+
+/** One of get_option_orders' orders as a BrokerOrder, whatever its number of Legs, or null when a Leg can't be read. @param {any} raw */
+export const toOptionBrokerOrder = (raw) => brokerOrder(raw, optionLegsOf(raw?.legs, raw?.chain_symbol, raw?.quantity));
+
+/** What both kinds of order say alike. @param {any} raw @param {BrokerOrder["legs"] | null} legs @returns {BrokerOrder | null} */
+function brokerOrder(raw, legs) {
   const id = text(raw?.id);
-  const legs = legsOf(raw?.side, raw?.symbol, raw?.quantity);
   if (!id || !legs) return null;
   const kind = String(raw.type ?? "");
   const stop = raw.trigger === "stop" || kind.startsWith("stop");
@@ -214,7 +251,7 @@ export function toBrokerOrder(raw) {
     timeInForce: raw.time_in_force === "gtc" ? "gtc" : "day",
     limitPrice: limit ? decimal(raw.price) : null,
     stopPrice: stop ? decimal(raw.stop_price) : null,
-    priceEffect: null,
+    priceEffect: priceEffectOf(legs, raw.direction),
     ...sessionsOf(raw.market_hours),
     submittedAt: isoTime(raw.created_at),
     rejectReason: status === "rejected" ? (text(raw.reject_reason) ?? `Robinhood says ${raw.state}.`) : null,
@@ -226,12 +263,13 @@ export function toBrokerOrder(raw) {
 /** @param {any} raw */
 export const approvalState = (raw) => String(raw?.state ?? "").replace(/^APPROVAL_STATE_/, "");
 
-/** An approval's order, if it is one equity order with a number of shares. @param {any} raw */
-function proposedTerms(raw) {
-  const order = raw?.proposed_order?.equity;
+/** An approval's order, if it is an option order, or one equity order with a number of shares. @param {any} raw */
+export function proposedTerms(raw) {
+  const { option, equity } = raw?.proposed_order ?? {};
+  const order = option ?? equity;
   const kinds = order?.order_type ?? {};
   const type = kinds.stop_limit ? "stop_limit" : kinds.stop_market ? "stop" : kinds.limit ? "limit" : kinds.market ? "market" : null;
-  const legs = legsOf(order?.side, order?.symbol, order?.quantity);
+  const legs = option ? optionLegsOf(option.legs, option.chain_symbol, option.quantity) : legsOf(order?.side, order?.symbol, order?.quantity);
   if (!type || !legs) return null;
   const prices = kinds.stop_limit ?? kinds.stop_market ?? kinds.limit ?? {};
   return {
@@ -240,7 +278,7 @@ function proposedTerms(raw) {
     timeInForce: /** @type {BrokerOrder["timeInForce"]} */ (order.time_in_force === "gtc" ? "gtc" : "day"),
     limitPrice: decimal(prices.limit_price?.amount),
     stopPrice: decimal(prices.stop_price?.amount),
-    priceEffect: null,
+    priceEffect: priceEffectOf(legs, order.direction),
     ...sessionsOf(order.market_hours),
   };
 }

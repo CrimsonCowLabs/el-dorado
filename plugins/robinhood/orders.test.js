@@ -1,56 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRobinhoodBroker, ROBINHOOD_LIMITS } from "./broker.js";
-import { createRobinhoodClient } from "./client.js";
-import { MCP_URL, authorizeUrl, discover, exchangeCode, pkce, register } from "./oauth.js";
+import { ROBINHOOD_LIMITS } from "./broker.js";
 import { SEND_BY_MS } from "./orders.js";
-import { account, advancedOrder, answersFrom, book, link, portfolio, stock, stockExecution, stockOrder } from "./testing/fakeAccounts.js";
-import { createOrderDesk } from "./testing/fakeOrders.js";
-import { createFakeRobinhood } from "./testing/fakeRobinhood.js";
+import { advancedOrder, link, portfolio, stock, stockExecution, stockOrder } from "./testing/fakeAccounts.js";
+import { brokerSignedIn, MARGIN, MCP } from "./testing/ordering.js";
 
 // Equity orders at Robinhood (#130), against the fake MCP server only, whose answers are checked
 // against the schemas the spike recorded. The fetch here can reach nothing else.
 
-const REDIRECT = "http://localhost:3000/callback";
-const MARGIN = "5RH98765432";
-const MCP = "5RH12340987";
-
 beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-21T15:00:00Z"), toFake: ["Date"] }));
 afterEach(() => vi.useRealTimers());
 
-/** The Broker over a fake Robinhood, with one User signed in, an MCP account and one that can only be viewed. */
-async function setup(desk = {}, over = {}, fakeOptions = {}) {
-  const theDesk = createOrderDesk(desk);
-  const held = book({
-    accounts: [account({ account_number: MARGIN, is_default: true }), account({ account_number: MCP, type: "limited_margin", agentic_allowed: true })],
-    stocks: { [MCP]: [stock("AAPL", "10", { shares_available_for_sells: "8.000000" })] },
-    desk: theDesk,
-    ...over,
-  });
-  const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(held), ...fakeOptions });
-  let saved;
-  const hooks = { before: async (_tool) => {}, answer: (_tool) => undefined, after: async (_tool) => {} };
-  /** Every place that left, answered or not. */
-  const sentRefIds = [];
-  const fetch = async (input, init) => {
-    const params = String(input) === MCP_URL ? JSON.parse(init.body).params : undefined;
-    const tool = params?.name;
-    if (tool === "place_equity_order") sentRefIds.push(params.arguments.ref_id);
-    await hooks.before(tool);
-    const answer = hooks.answer(tool) ?? (await fake.fetch(input, init));
-    await hooks.after(tool);
-    return answer;
-  };
-  const client = createRobinhoodClient({ fetch, oauthServer: () => discover(fetch), store: { read: () => saved, save: (_who, value) => void (saved = value) } });
-  const server = await discover(fake.fetch);
-  const clientId = await register(fake.fetch, server, REDIRECT);
-  const { verifier, challenge } = pkce();
-  const back = await fake.allow(authorizeUrl(server, { clientId, redirectUri: REDIRECT, state: "s", challenge }));
-  client.signIn(1, clientId, await exchangeCode(fake.fetch, server, { clientId, code: back.searchParams.get("code"), verifier, redirectUri: REDIRECT }));
-  const log = vi.fn();
-  const create = () => createRobinhoodBroker({ client, actingUserId: () => 1, log, sleep: async () => {} }).broker;
-  const calls = (name) => fake.log.toolCalls.filter((c) => c.name === name).map((c) => c.arguments);
-  return { held, desk: theDesk, fake, hooks, log, broker: create(), restarted: create, calls, sentRefIds };
-}
+/** The Broker over a fake Robinhood, the MCP account holding 10 AAPL, 8 of which it can sell now. */
+const setup = (desk = {}, over = {}, fakeOptions = {}) => brokerSignedIn(desk, { stocks: { [MCP]: [stock("AAPL", "10", { shares_available_for_sells: "8.000000" })] }, ...over }, fakeOptions);
 
 let ids = 0;
 const buy = (over = {}, leg = {}) => ({
@@ -68,10 +29,10 @@ const lost = () => {
 const later = (ms) => vi.setSystemTime(Date.now() + ms);
 
 describe("what the Robinhood Broker takes", () => {
-  it("is one-leg equity orders of the types and durations Robinhood has, in core or extended hours, with no replace", () => {
+  it("is one-leg stock and option orders of the types and durations Robinhood has, in core or extended hours, with no replace", () => {
     expect(ROBINHOOD_LIMITS).toEqual({
       maxLegs: 1,
-      instrumentTypes: ["EQUITY"],
+      instrumentTypes: ["EQUITY", "OPTION"],
       orderTypes: ["market", "limit", "stop", "stop_limit"],
       timeInForce: ["day", "gtc"],
       sessions: [["core"], ["early", "core", "late"]],
@@ -80,8 +41,7 @@ describe("what the Robinhood Broker takes", () => {
   });
 
   it.each([
-    ["an option", buy({}, { instrumentType: "OPTION", optionType: "CALL", strike: 100, expiration: "2027-01-15" }), /not options/],
-    ["two Legs", buy({ legs: [buy().legs[0], buy().legs[0]] }), /not options/],
+    ["two Legs", buy({ legs: [buy().legs[0], buy().legs[0]] }), /one stock, ETF or option contract/],
     ["part of a share", buy({}, { quantity: 1.5 }), /whole shares/],
     ["a price finer than a cent", buy({ limitPrice: 150.123 }), /to the cent/],
     ["a missing limit price", buy({ limitPrice: null }), /limit price/],

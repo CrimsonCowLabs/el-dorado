@@ -410,11 +410,16 @@ export function answersFrom(held) {
         return page("advanced_orders", (held.advancedOrders[args.account_number] ?? []).filter((o) => o === null || Date.parse(o.created_at) >= since), args.cursor);
       }
       case "get_option_orders":
-        return orderPage(held.optionOrders[args.account_number], args);
+        if (args.order_id) {
+          const found = (held.optionOrders[args.account_number] ?? []).filter((o) => o.id === args.order_id);
+          held.desk?.onRead(found[0]);
+          return page("orders", found, args.cursor);
+        }
+        return orderPage((held.optionOrders[args.account_number] ?? []).filter((o) => !args.chain_ids || args.chain_ids.split(",").includes(o?.chain_id)), args);
       case "get_option_instruments": {
         const ids = args.ids?.split(",");
         const dates = args.expiration_dates?.split(",");
-        const matches = (/** @type {any} */ c) => (!ids || ids.includes(c.id)) && (!dates || dates.includes(c.expiration_date)) && (!args.chain_id || c.chain_id === args.chain_id);
+        const matches = (/** @type {any} */ c) => (!ids || ids.includes(c.id)) && (!dates || dates.includes(c.expiration_date)) && (!args.chain_id || c.chain_id === args.chain_id) && (!args.type || c.type === args.type) && (!args.strike_price || Number(c.strike_price) === Number(args.strike_price));
         return page("instruments", held.contracts.filter((c) => matches(c) && c.state === (args.state ?? "active")), args.cursor);
       }
       case "get_equity_quotes": {
