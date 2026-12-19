@@ -15,11 +15,21 @@ export const MCP_URL = "https://agent.robinhood.com/mcp/trading";
 const ALLOWED_METHODS = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "tools/call", "notifications/cancelled"]);
 
 /**
- * Words in a tool's name that mean it may place, replace or cancel an order, or move money.
- * Matched on the name split into words, so `get_orders` is refused too: reading orders waits for
- * the order tickets.
+ * Words in a tool's name that mean it may place, replace or cancel an order, or move money,
+ * matched against each word of the name (split at `_`, `-`, `.`, spaces and camelCase), so
+ * `get_orders` is refused too (reading orders waits for the order tickets) but a `trading_`
+ * prefix, which the server's own path suggests, or `marketplace` is not.
  */
-const ORDER_NAME = /order|trade|trading|buy|sell|cancel|replace|place|submit|execute|transfer|withdraw|deposit/i;
+const ORDER_WORD = /^(orders?|trades?|buy\w*|sell\w*|cancel\w*|replac\w*|place[sd]?|placing|submit\w*|execut\w*|transfer\w*|withdraw\w*|deposit\w*)$/;
+
+/** Whether a tool's name holds an order word. @param {string} name */
+function orderName(name) {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => ORDER_WORD.test(word));
+}
 /** A description that says the tool acts on an order. */
 const ORDER_DESCRIPTION = /\b(place[sd]?|placing|submit(s|ted|ting)?|cancel(s|led|ling|ed|ing)?|replace[sd]?|replacing|modif(y|ies|ied|ying)|amend(s|ed|ing)?)\b[^.]{0,60}\border/i;
 
@@ -39,7 +49,7 @@ export class ProbeGuardError extends Error {
 
 /** Whether a tool may place, replace or cancel an order (or move money). @param {Tool} tool */
 export function isOrderTool(tool) {
-  return ORDER_NAME.test(tool.name) || ORDER_DESCRIPTION.test(tool.description ?? "");
+  return orderName(tool.name) || ORDER_DESCRIPTION.test(tool.description ?? "");
 }
 
 /**
@@ -49,11 +59,12 @@ export function isOrderTool(tool) {
  * @returns {{ allowed: true } | { allowed: false; reason: string }}
  */
 export function toolVerdict(name, { tools, allowlist }) {
-  if (ORDER_NAME.test(name)) return { allowed: false, reason: `"${name}" may place, replace or cancel an order; refused whatever the allowlist says.` };
+  const orderRefusal = { allowed: /** @type {const} */ (false), reason: `"${name}" may place, replace or cancel an order; refused whatever the allowlist says.` };
+  if (orderName(name)) return orderRefusal;
   if (!tools) return { allowed: false, reason: `refused "${name}": tools/list hasn't been read yet.` };
   const tool = tools.find((t) => t.name === name);
   if (!tool) return { allowed: false, reason: `refused "${name}": tools/list doesn't offer it.` };
-  if (isOrderTool(tool)) return { allowed: false, reason: `"${name}" may place, replace or cancel an order; refused whatever the allowlist says.` };
+  if (isOrderTool(tool)) return orderRefusal;
   if (!allowlist.has(name)) return { allowed: false, reason: `refused "${name}": it isn't on the allowlist.` };
   if (tool.annotations?.readOnlyHint !== true) return { allowed: false, reason: `refused "${name}": tools/list doesn't annotate it read-only.` };
   if (tool.annotations?.destructiveHint === true) return { allowed: false, reason: `refused "${name}": tools/list annotates it destructive.` };
@@ -92,7 +103,8 @@ export function createGuard(allowlist) {
 
   /**
    * Wraps `fetch` so every request passes the guard first: HTTPS to robinhood.com only, never
-   * api.robinhood.com, and every JSON-RPC message to the MCP server checked.
+   * api.robinhood.com's private API (only an OAuth path there, should Robinhood's authorization
+   * server metadata name one), and every JSON-RPC message to the MCP server checked.
    * @param {typeof globalThis.fetch} fetch
    * @returns {typeof globalThis.fetch}
    */
@@ -133,34 +145,61 @@ export function createGuard(allowlist) {
     };
   }
 
-  /** Reads the tools out of a `tools/list` answer, JSON or event stream. @param {Response} response */
+  /** Keeps the tools of a `tools/list` answer; true once one was found. @param {any} message */
+  function keep(message) {
+    if (!message || !listIds.has(message.id) || !Array.isArray(message.result?.tools)) return false;
+    listIds.delete(message.id);
+    tools = [...(tools ?? []), ...message.result.tools];
+    return true;
+  }
+
+  /**
+   * Reads the tools out of a `tools/list` answer, JSON or event stream. An event stream is read
+   * from a copy only until the answer arrives, so a stream the server keeps open can't hang it.
+   * @param {Response} response
+   */
   async function readCatalog(response) {
-    const type = response.headers.get("content-type") ?? "";
-    const text = await response.clone().text().catch(() => "");
-    /** @type {any[]} */
-    const messages = [];
-    if (type.includes("text/event-stream")) {
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.startsWith("data:")) continue;
-        try {
-          messages.push(JSON.parse(line.slice(5)));
-        } catch {
-          // not JSON
+    const copy = response.clone();
+    if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      try {
+        const parsed = JSON.parse(await copy.text());
+        for (const message of Array.isArray(parsed) ? parsed : [parsed]) keep(message);
+      } catch {
+        // not JSON: the client will say so
+      }
+      return;
+    }
+    if (!copy.body) return;
+    const reader = copy.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    /** @type {string[]} */
+    let data = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, newline).replace(/\r$/, "");
+          buffer = buffer.slice(newline + 1);
+          if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+          else if (line === "" && data.length) {
+            const event = data.join("\n");
+            data = [];
+            try {
+              if (keep(JSON.parse(event))) return;
+            } catch {
+              // not JSON
+            }
+          }
         }
       }
-    } else {
-      try {
-        const parsed = JSON.parse(text);
-        messages.push(...(Array.isArray(parsed) ? parsed : [parsed]));
-      } catch {
-        // not JSON
-      }
-    }
-    for (const message of messages) {
-      if (message && listIds.has(message.id) && Array.isArray(message.result?.tools)) {
-        listIds.delete(message.id);
-        tools = [...(tools ?? []), ...message.result.tools];
-      }
+    } catch {
+      // the stream broke: the client will say so
+    } finally {
+      reader.cancel().catch(() => {});
     }
   }
 

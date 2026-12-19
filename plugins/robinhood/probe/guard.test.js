@@ -110,7 +110,26 @@ describe("the guard's fetch", () => {
   });
 });
 
+describe("reading the catalogue", () => {
+  it("reads tools/list from an event stream the server keeps open, without waiting for it to end", async () => {
+    const event = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 7, result: { tools: [{ name: "get_quotes", annotations: { readOnlyHint: true } }] } })}\n\n`;
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(event)); // and never closes
+      },
+    });
+    const fetch = vi.fn(async () => new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const guard = createGuard(["get_quotes"]);
+    await guard.guardFetch(fetch)(MCP_URL, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) });
+    expect(guard.verdict("get_quotes")).toEqual({ allowed: true });
+  });
+});
+
 describe("order tools", () => {
+  it.each(["trading_get_quote", "getTradingHours", "marketplace_listing", "get_quotes"])("%s isn't an order tool by its name", (name) => {
+    expect(isOrderTool({ name })).toBe(false);
+  });
+
   it.each(TOOLS.map((t) => [t.name, ["place_order", "cancel_order", "review_ticket"].includes(t.name)]))("%s is an order tool: %s", (name, expected) => {
     expect(isOrderTool(/** @type {any} */ (TOOLS.find((t) => t.name === name)))).toBe(expected);
   });

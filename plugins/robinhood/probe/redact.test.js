@@ -31,4 +31,17 @@ describe("redaction", () => {
     for (const secret of ["RH-0042-7781", "1234.56", "98765.43", "17.25", "3,000.10"]) expect(out).not.toContain(secret);
     expect(out).toContain("accountNumber");
   });
+
+  it("drops a 429's body and keeps the tools list and plain words whole", () => {
+    const record = {
+      tools: [{ name: "get_portfolio", description: "An account's margin and cash." }],
+      calls: [{ purpose: "balances", tool: "get_portfolio", result: text({ type: "margin", cash: "4321.09" }) }],
+      rateLimits: { status429: [{ at: "x", url: "u", status: 429, rateLimitHeaders: { "retry-after": "3" }, body: { echo: "cash 4321.09 for 5RH1" } }], headers: [] },
+    };
+    const redacted = redactRecord(record, "x.json");
+    expect(JSON.stringify(redacted)).not.toContain("4321.09");
+    expect(redacted.rateLimits.status429[0]).toEqual({ at: "x", url: "u", status: 429, rateLimitHeaders: { "retry-after": "3" } });
+    expect(redacted.tools).toEqual(record.tools);
+    expect(redacted.calls[0].shape).toEqual({ type: "string", cash: "string (decimal)" });
+  });
 });

@@ -14,7 +14,7 @@ Research notes behind the Robinhood Plugin (#120). Its only route is Robinhood's
 
 ### Modes
 
-Run these from the repo root after `npm ci`, with Node 22 or later:
+Run these from the repo root after `npm ci`, with Node 20.12 or later:
 
 ```sh
 node plugins/robinhood/probe/cli.js sign-in            # opens Robinhood's sign-in page; callback on http://localhost:8765/callback
@@ -37,7 +37,7 @@ node plugins/robinhood/probe/cli.js redact             # redacted shapes of the 
 
 ### Finding the tools: the allowlist
 
-Robinhood's tool names aren't known until the first `tools/list`, so the script doesn't assume any. It matches each thing it records to a tool by words in the tool's name and description (`probe/discover.js`). It fills the tool's arguments from the input schema by property name (`symbol(s)`, `interval`, `span`, `bounds`, `expiration_date`, `account_number`, an option `id`), and skips a call whose required property it can't fill.
+Robinhood's tool names aren't known until the first `tools/list`, so the script doesn't assume any. It matches each thing it records to a tool by words in the tool's name and description (`probe/discover.js`). It fills the tool's arguments from the input schema by property name (`symbol(s)`, `interval`, `span`, `bounds`, `expiration_date`, `account_number`, an option `id`), and skips a call whose required property it can't fill. Intervals and `bounds` are read from the schema's `enum`; with none, one call is made without them. The option chain is asked for by symbol alone. If Robinhood's tools want something else (an interval listed only in a description, a chain tool that needs an expiration first), adjust `probe/discover.js` and `probe/checks.js` during the spike.
 
 Only allowlisted tools are matched. The allowlist is `data/probe/robinhood/allowlist.json`, `{"tools": ["name", ...]}`, written by the maintainer. The first `check` finds no allowlist, so it records `tools/list`, calls nothing, and writes `allowlist.suggested.json`: the read-only tools the heuristics would use, with the purpose each would serve. Compare the suggestion with `tools/list` in the record, save the tools you're willing to call as `allowlist.json`, then run `check` again. The `mapping` in each record shows which tool served which purpose.
 
@@ -48,7 +48,7 @@ The guard is deny by default (`probe/guard.js`). Every request, the OAuth calls 
 - It sends HTTPS to `robinhood.com` and its subdomains only. It never reaches `api.robinhood.com`, except an OAuth path (`/oauth/`, `/oauth2/`) in case Robinhood's authorization server metadata names one there.
 - Each JSON-RPC message to the MCP server is read from the request body itself. Only `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call` and `notifications/cancelled` are sent.
 - A `tools/call` is sent only if the tool is on the allowlist, **and** the guard's own reading of `tools/list` annotates it `readOnlyHint: true` (and not `destructiveHint`).
-- A tool that may place, replace or cancel an order is refused whatever the allowlist and annotations say. That is any tool whose name holds `order`, `trade`, `buy`, `sell`, `cancel`, `replace`, `place`, `submit`, `execute`, `transfer`, `withdraw` or `deposit`, or whose description says it places, submits, cancels, replaces or modifies an order. So reading orders (`get_orders`) waits for the order tickets.
+- A tool that may place, replace or cancel an order is refused whatever the allowlist and annotations say. That is any tool with a word in its name (split at `_`, `-`, `.` and camelCase) such as `order(s)`, `trade(s)`, `buy`, `sell`, `cancel`, `replace`, `place`, `submit`, `execute`, `transfer`, `withdraw` or `deposit`, or whose description says it places, submits, cancels, replaces or modifies an order. So reading orders (`get_orders`) waits for the order tickets. A `trading_` prefix or `marketplace` isn't an order word.
 - No argument, environment variable or setting turns any of this off. The guard takes no options, and the command line refuses any option it doesn't know.
 
 ### Pacing and rate limits
@@ -70,7 +70,7 @@ Everything is under `data/probe/robinhood/`, which is gitignored (`data/probe/`)
 
 Records never hold a token or a request body. An OAuth response's token fields and the `code` and `code_verifier` are blanked. Only error answers and client registrations keep their bodies in the HTTP log.
 
-The redacted shapes keep the tools verbatim and each answer's field names and value types (`"string (decimal)"`, `"string (date-time)"`, an array as its first item's shape), never its values. Then every account number, and every value read from an accounts, balances or positions answer, is cut out of whatever is left, even inside a longer string. The numbers in an error from those calls are cut out too. Read the output before copying it here anyway.
+The redacted shapes keep the tools verbatim and each answer's field names and value types (`"string (decimal)"`, `"string (date-time)"`, an array as its first item's shape), never its values. Then every account number, and every number or string holding a digit read from an accounts, balances or positions answer, is cut out of whatever is left, even inside a longer string. Plain words such as `margin` are kept. The numbers in an error from those calls are cut out too, and a 429 keeps only its status and headers, not its body. Read the output before copying it here anyway.
 
 ### Revoking the sign-in
 

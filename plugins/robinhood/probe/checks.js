@@ -246,7 +246,11 @@ export async function runCheck({ client, guard, now, log }) {
   }
 
   const today = etClock(now()).date;
-  const options = { nearestExpiry: /** @type {string | null} */ (null), greeksInChain: false, greeksInInstruments: null, greeksInOptionQuote: null, greeksInQuote: null };
+  /**
+   * The nearest expiry, and whether greeks came in each answer: null where that call wasn't made.
+   * @type {{ nearestExpiry: string | null; greeksInChain: boolean | null; greeksInInstruments: boolean | null; greeksInOptionQuote: boolean | null; greeksInQuote: boolean | null }}
+   */
+  const options = { nearestExpiry: null, greeksInChain: null, greeksInInstruments: null, greeksInOptionQuote: null, greeksInQuote: null };
   const chain = await call("optionChain", mapping.optionChain, { symbol: CHAIN_SYMBOL });
   let option = { occ: /** @type {string | undefined} */ (undefined), id: /** @type {string | undefined} */ (undefined) };
   if (chain) {
@@ -257,26 +261,24 @@ export async function runCheck({ client, guard, now, log }) {
   if (mapping.optionInstruments && mapping.optionInstruments !== mapping.optionChain) {
     const instruments = await call("optionInstruments", mapping.optionInstruments, { symbol: CHAIN_SYMBOL, expiration: options.nearestExpiry ?? undefined, optionType: "call" });
     if (instruments) {
-      /** @type {any} */ (options).greeksInInstruments = hasGreeks(instruments.payload);
+      options.greeksInInstruments = hasGreeks(instruments.payload);
       const found = firstOption(instruments.payload);
       option = { occ: option.occ ?? found.occ, id: found.id ?? option.id };
     }
   }
   if (mapping.optionQuote && option.id) {
     const answer = await call("optionQuote", mapping.optionQuote, { optionId: option.id, symbol: option.occ ?? CHAIN_SYMBOL });
-    if (answer) /** @type {any} */ (options).greeksInOptionQuote = hasGreeks(answer.payload);
+    if (answer) options.greeksInOptionQuote = hasGreeks(answer.payload);
   }
   if (mapping.quotes && option.occ) {
     const answer = await call("optionQuoteByQuoteTool", mapping.quotes, { symbol: option.occ });
-    if (answer) /** @type {any} */ (options).greeksInQuote = !answer.isError && hasGreeks(answer.payload);
+    if (answer) options.greeksInQuote = !answer.isError && hasGreeks(answer.payload);
   }
 
   const accounts = await call("accounts", mapping.accounts, {});
   const numbers = accounts ? accountNumbers(accounts.payload) : [];
-  if (mapping.balances) await call("balances", mapping.balances, { accountNumber: numbers[0] });
-  if (mapping.positions) await call("positions", mapping.positions, { accountNumber: numbers[0] });
-  if (!mapping.balances) calls.push({ purpose: "balances", skipped: "no allowed tool matches" });
-  if (!mapping.positions) calls.push({ purpose: "positions", skipped: "no allowed tool matches" });
+  await call("balances", mapping.balances, { accountNumber: numbers[0] });
+  await call("positions", mapping.positions, { accountNumber: numbers[0] });
 
   return {
     tools,

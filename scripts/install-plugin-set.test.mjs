@@ -83,7 +83,10 @@ test("a plugin may depend on the market calendar, which both images already inst
 });
 
 test("eldorado.batteries.json lists every first-party plugin, switched off", () => {
-  const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
+  // A Plugin declares its `eldorado` manifest; a folder without one (plugins/robinhood, only a
+  // check script for now, #121) isn't a Plugin yet and stays out of the image.
+  const isPlugin = ({ dir }) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).eldorado !== undefined;
+  const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins"))].filter(([, plugin]) => isPlugin(plugin)).map(([name]) => name).sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "eldorado.batteries.json"), "utf8"));
 
   assert.ok(firstParty.includes("@crimsoncowlabs/el-dorado-plugin-example"));

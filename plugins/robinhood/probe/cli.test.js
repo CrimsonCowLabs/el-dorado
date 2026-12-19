@@ -98,6 +98,14 @@ describe("signing in", () => {
     expect(t.records("check")[0].auth).toBe("refreshed");
   });
 
+  it("signs in through the browser again on sign-in, though a refresh token is stored", async () => {
+    const t = setup();
+    await t.run(["sign-in", "--port", "0"]);
+    expect(await t.run(["sign-in", "--port", "0"])).toBe(0);
+    expect(t.opened).toHaveLength(2);
+    expect(t.fake.log.grants).toEqual(["authorization_code", "authorization_code"]);
+  });
+
   it("signs in through the browser again when the refresh token was revoked", async () => {
     const t = setup();
     await t.run(["sign-in", "--port", "0"]);

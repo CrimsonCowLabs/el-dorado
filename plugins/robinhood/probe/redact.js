@@ -34,8 +34,9 @@ export function shapeOf(value) {
 }
 
 /**
- * The values that must not leave the record: account numbers, and every string or non-trivial
- * number in an accounts, balances or positions answer.
+ * The values that must not leave the record: account numbers, and every number, or string
+ * holding a digit, in an accounts, balances or positions answer. Plain words ("margin", "AAPL")
+ * are no secret, and cutting them would blank them in the shapes and the tools list.
  * @param {any} record
  */
 function sensitiveValues(record) {
@@ -46,17 +47,11 @@ function sensitiveValues(record) {
     const payload = payloadOf(call.result);
     for (const number of accountNumbers(payload)) out.add(number);
     if (!ACCOUNT_PURPOSES.has(call.purpose)) continue;
-    for (const leaf of leaves(call.result)) {
-      if (typeof leaf.value === "string" && leaf.value.length >= 4) out.add(leaf.value);
-      if (typeof leaf.value === "number" && !(Number.isInteger(leaf.value) && Math.abs(leaf.value) < 1000)) out.add(String(leaf.value));
-    }
-    for (const leaf of leaves(payload)) {
-      if (typeof leaf.value === "string" && leaf.value.length >= 4) out.add(leaf.value);
-      if (typeof leaf.value === "number" && !(Number.isInteger(leaf.value) && Math.abs(leaf.value) < 1000)) out.add(String(leaf.value));
+    for (const { value } of leaves(payload)) {
+      if (typeof value === "string" && /\d/.test(value)) out.add(value);
+      if (typeof value === "number" && !(Number.isInteger(value) && Math.abs(value) < 1000)) out.add(String(value));
     }
   }
-  // Field names are kept: a value equal to one is no secret, and cutting it would hide the shape.
-  for (const call of record.calls ?? []) if (call.result) for (const leaf of leaves(payloadOf(call.result))) out.delete(leaf.key);
   return [...out].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
 }
 
@@ -88,7 +83,6 @@ export function redactRecord(record, source) {
     source,
     ranAt: record.ranAt,
     server: record.server,
-    tools: record.tools,
     guard: record.guard,
     mapping: record.mapping,
     calls: (record.calls ?? []).map((/** @type {any} */ call) => ({
@@ -108,7 +102,12 @@ export function redactRecord(record, source) {
         : {}),
     })),
     analysis: record.analysis,
-    rateLimits: record.rateLimits,
+    // A 429's body could echo the request; only its status and headers are kept.
+    rateLimits: {
+      status429: (record.rateLimits?.status429 ?? []).map((/** @type {any} */ e) => ({ at: e.at, url: e.url, rpc: e.rpc, status: e.status, rateLimitHeaders: e.rateLimitHeaders })),
+      headers: record.rateLimits?.headers ?? [],
+    },
   };
-  return sweep(out, sensitiveValues(record));
+  // The tools list is Robinhood's own, the same for everyone, and is kept verbatim.
+  return { tools: record.tools, ...(/** @type {object} */ (sweep(out, sensitiveValues(record)))) };
 }

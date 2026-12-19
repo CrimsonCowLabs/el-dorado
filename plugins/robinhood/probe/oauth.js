@@ -63,6 +63,9 @@ export function createTokenStore(file, now) {
     saveTokens(tokens, stamp) {
       write({ ...read(), tokens, [stamp]: now().toISOString() });
     },
+    clearTokens() {
+      write({ ...read(), tokens: undefined });
+    },
   };
 }
 /** @typedef {ReturnType<typeof createTokenStore>} TokenStore */
@@ -87,17 +90,18 @@ export function clientMetadata(redirectUri) {
  */
 class ProbeOAuthProvider {
   /**
-   * @param {{ store: TokenStore; redirectUri: string; state?: string; onRedirect: (url: URL) => void | Promise<void> }} options
+   * @param {{ store: TokenStore; redirectUri: string; state?: string; onRedirect: (url: URL) => void | Promise<void>; signingIn?: boolean }} options
+   *   `signingIn`: a sign-in through the browser, which shows the SDK no stored token, so it
+   *   never refreshes instead.
    */
-  constructor({ store, redirectUri, state, onRedirect }) {
+  constructor({ store, redirectUri, state, onRedirect, signingIn = false }) {
     this.store = store;
     this.redirectUri = redirectUri;
     this.stateValue = state;
     this.onRedirect = onRedirect;
     /** @type {string | undefined} */
     this.verifier = undefined;
-    /** Whether the tokens saved last came from a code (a sign-in) rather than a refresh. */
-    this.exchangingCode = false;
+    this.signingIn = signingIn;
   }
   get redirectUrl() {
     return this.redirectUri;
@@ -118,14 +122,14 @@ class ProbeOAuthProvider {
     this.store.saveClient({ ...info, redirect_uris: info.redirect_uris ?? [this.redirectUri] });
   }
   tokens() {
-    return this.store.read().tokens;
+    return this.signingIn ? undefined : this.store.read().tokens;
   }
   /** @param {any} tokens */
   saveTokens(tokens) {
     const previous = this.store.read().tokens;
     // A refresh that sends no new refresh token keeps the old one.
-    const kept = tokens.refresh_token || !previous?.refresh_token ? tokens : { ...tokens, refresh_token: previous.refresh_token };
-    this.store.saveTokens(kept, this.exchangingCode ? "signedInAt" : "refreshedAt");
+    const kept = this.signingIn || tokens.refresh_token || !previous?.refresh_token ? tokens : { ...tokens, refresh_token: previous.refresh_token };
+    this.store.saveTokens(kept, this.signingIn ? "signedInAt" : "refreshedAt");
   }
   /** @param {URL} url */
   redirectToAuthorization(url) {
@@ -141,9 +145,8 @@ class ProbeOAuthProvider {
   }
   /** @param {"all" | "client" | "tokens" | "verifier" | "discovery"} scope */
   invalidateCredentials(scope) {
-    const stored = this.store.read();
     if (scope === "all" || scope === "client") this.store.saveClient(undefined);
-    else if (scope === "tokens" && stored.tokens) this.store.saveTokens(undefined, "refreshedAt");
+    else if (scope === "tokens") this.store.clearTokens();
     if (scope === "all" || scope === "verifier") this.verifier = undefined;
   }
 }
@@ -237,6 +240,7 @@ export async function authorize({ store, fetch, port, openBrowser, log, force = 
       store,
       redirectUri: callback.redirectUri,
       state,
+      signingIn: true,
       onRedirect: async (url) => {
         log(`Opening Robinhood's sign-in page. If no browser opens, open this URL by hand:\n${url}`);
         await openBrowser(url.toString());
@@ -249,7 +253,6 @@ export async function authorize({ store, fetch, port, openBrowser, log, force = 
       timer = setTimeout(() => rej(new Error("No sign-in came back within five minutes.")), waitMs);
     });
     const code = await Promise.race([callback.code, timeout]).finally(() => clearTimeout(timer));
-    provider.exchangingCode = true;
     await auth(provider, { serverUrl: MCP_URL, authorizationCode: /** @type {string} */ (code), fetchFn: fetch });
     return "signed-in";
   } finally {

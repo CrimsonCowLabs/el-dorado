@@ -104,7 +104,7 @@ export function pacedRecordingFetch(fetch, { pacer, now, exchanges, rateLimits }
     await pacer.turn();
     const url = new URL(input instanceof Request ? input.url : String(input));
     /** @type {Exchange} */
-    const exchange = { at: now().toISOString(), method: (init.method ?? "GET").toUpperCase(), url: loggedUrl(url), status: null };
+    const exchange = { at: now().toISOString(), method: (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(), url: loggedUrl(url), status: null };
     const rpc = rpcOf(init.body);
     if (rpc?.length) exchange.rpc = rpc;
     exchanges.push(exchange);
