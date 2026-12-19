@@ -177,6 +177,24 @@ export const optionOrder = (id, legs, over) => ({
   ...over,
 });
 
+/** An advanced order's link to one of its stock orders, with that order unless `order` is undefined. @param {string | null} orderId @param {any} [order] */
+export const link = (orderId, order) => ({ order_id: orderId, is_primary: null, ...(order === undefined ? {} : { order }) });
+
+/** An OCO order, filled unless `over` says otherwise. @param {string} id @param {any[] | null} links @param {Record<string, unknown>} [over] */
+export const advancedOrder = (id, links, over) => ({
+  id,
+  account_number: "5RH98765432",
+  ref_id: `ref-of-${id}`,
+  contingency_type: "oco",
+  proportional_triggering: false,
+  auto_send_enabled: false,
+  state: "filled",
+  created_at: "2026-12-21T14:00:00Z",
+  updated_at: "2026-12-21T14:30:00Z",
+  advanced_order_links: links,
+  ...over,
+});
+
 /** @param {string} symbol @param {string} price @param {Record<string, unknown>} [over] */
 export const stockQuote = (symbol, price, over) => ({
   symbol,
@@ -233,12 +251,15 @@ const optionQuote = (id, mark) => ({
  *   options: Record<string, any[]>;
  *   stockOrders: Record<string, any[]>;
  *   optionOrders: Record<string, any[]>;
+ *   advancedOrders: Record<string, any[]>;
+ *   unlistedStockOrders: Record<string, any[]>;
  *   contracts: any[];
  *   stockQuotes: any[];
  *   optionMarks: Record<string, string>;
  *   pageSize: number;
  *   failing: (name: string, args: any) => string | undefined;
- * }} Book `failing` names the tool error to answer a call with, if any.
+ * }} Book `failing` names the tool error to answer a call with, if any. `unlistedStockOrders` are the
+ *   stock orders get_equity_orders gives only when asked for one by its id.
  */
 
 /** An empty book, for a test to fill in. @param {Partial<Book>} [over] @returns {Book} */
@@ -249,6 +270,8 @@ export const book = (over) => ({
   options: {},
   stockOrders: {},
   optionOrders: {},
+  advancedOrders: {},
+  unlistedStockOrders: {},
   contracts: [],
   stockQuotes: [],
   optionMarks: {},
@@ -293,7 +316,15 @@ export function answersFrom(held) {
       case "get_option_positions":
         return page("positions", held.options[args.account_number], args.cursor);
       case "get_equity_orders":
+        if (args.order_id) {
+          const all = [...(held.stockOrders[args.account_number] ?? []), ...(held.unlistedStockOrders[args.account_number] ?? [])];
+          return page("orders", all.filter((o) => o.id === args.order_id), args.cursor);
+        }
         return orderPage(held.stockOrders[args.account_number], args);
+      case "get_advanced_orders": {
+        const since = args.created_at_gte === undefined ? -Infinity : Date.parse(args.created_at_gte);
+        return page("advanced_orders", (held.advancedOrders[args.account_number] ?? []).filter((o) => o === null || Date.parse(o.created_at) >= since), args.cursor);
+      }
       case "get_option_orders":
         return orderPage(held.optionOrders[args.account_number], args);
       case "get_option_instruments": {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTRACT_TTL_MS, FRESH_MS, createRobinhoodBroker } from "./broker.js";
 import { createRobinhoodClient } from "./client.js";
 import { MCP_URL, authorizeUrl, discover, exchangeCode, pkce, register } from "./oauth.js";
-import { account, answersFrom, book, contract, leg, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "./testing/fakeAccounts.js";
+import { account, advancedOrder, answersFrom, book, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "./testing/fakeAccounts.js";
 import { createFakeRobinhood } from "./testing/fakeRobinhood.js";
 
 // The Robinhood Broker (#125) against the fake MCP server, whose answers are checked against the
@@ -306,7 +306,7 @@ describe("the Robinhood Broker's fills", () => {
       { ...spy, id: "c1", orderId: "close", optionType: "CALL", strike: 600, side: "SELL", quantity: 1, price: 0.01, executedAt: "2026-12-21T14:31:00.000Z" },
       { ...spy, symbol: "XYZ", id: "a1", orderId: "adjusted", optionType: "CALL", strike: 600, side: "BUY", quantity: 1, price: 2, executedAt: "2026-12-21T14:32:00.000Z" },
     ]);
-    expect(new Set(fake.log.toolCalls.map((c) => c.name))).toEqual(new Set(["get_equity_orders", "get_option_orders"]));
+    expect(new Set(fake.log.toolCalls.map((c) => c.name))).toEqual(new Set(["get_equity_orders", "get_option_orders", "get_advanced_orders"]));
   });
 
   it("keeps the fills from since up to, not at, until, however long before its order was made", async () => {
@@ -428,6 +428,86 @@ describe("the Robinhood Broker's fills", () => {
   it("leaves another account's fills out, and gives none for an account with no orders", async () => {
     const { broker } = await setup(book({ stockOrders: { [MARGIN]: [stockOrder("o", { executions: [stockExecution("e", "1", "100", AT)] })] } }));
     expect(await broker.fills(AGENTIC, { since: SINCE })).toEqual([]);
+  });
+
+  describe("of advanced orders", () => {
+    const profit = (over) => stockOrder("profit", { side: "sell", executions: [stockExecution("p", "1", "110", AT, "0.02")], ...over });
+    const stop = stockOrder("stop", { side: "sell", type: "market", trigger: "stop", state: "cancelled", cumulative_quantity: "0" });
+    const profitFill = { ...stockFill, id: "p", orderId: "profit", side: "SELL", quantity: 1, price: 110, executedAt: "2026-12-21T14:30:00.000Z", fees: 0.02 };
+    const oco = (over) => advancedOrder("oco", [link("profit", profit()), link("stop", stop)], over);
+
+    it.each([
+      ["doesn't list its stock orders", []],
+      ["lists them too", [profit(), stop]],
+    ])("gives an OCO order's fills once when get_equity_orders %s", async (_what, listed) => {
+      const { broker } = await setup(book({ stockOrders: { [MARGIN]: listed }, advancedOrders: { [MARGIN]: [oco()] } }));
+      expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([profitFill]);
+    });
+
+    it("gives a fill only one of the two lists had yet", async () => {
+      const both = [stockExecution("p", "1", "110", AT, "0.02"), stockExecution("p2", "1", "110", "2026-12-21T14:31:00Z")];
+      const { broker } = await setup(book({ stockOrders: { [MARGIN]: [profit()] }, advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit", profit({ executions: both })), link("stop", stop)])] } }));
+      expect((await broker.fills(MARGIN, { since: SINCE })).map((f) => f.id)).toEqual(["p", "p2"]);
+    });
+
+    it("finds one made long before the range that filled in it, on any page, and keeps to the range", async () => {
+      const old = { created_at: "2024-01-02T15:00:00Z" };
+      const others = ["1", "2", "3"].map((id) => advancedOrder(id, [link(`o${id}`, stockOrder(`o${id}`, { executions: [stockExecution(`e${id}`, "1", "100", "2026-12-01T15:00:00Z")] })), link("stop", stop)]));
+      const { broker, calls } = await setup(book({ advancedOrders: { [MARGIN]: [...others, oco(old)] } }));
+      expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([profitFill]);
+      expect(calls("get_advanced_orders").map((c) => c.arguments)).toEqual([{ account_number: MARGIN }, { account_number: MARGIN, cursor: "cursor-2" }]);
+    });
+
+    it("asks get_equity_orders for a stock order that came without its details", async () => {
+      const { broker, calls } = await setup(book({ unlistedStockOrders: { [MARGIN]: [profit()] }, advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit"), link("stop", stop)])] } }));
+      expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([profitFill]);
+      expect(calls("get_equity_orders").map((c) => c.arguments)).toContainEqual({ account_number: MARGIN, order_id: "profit" });
+    });
+
+    it("doesn't ask again for one get_equity_orders already listed", async () => {
+      const { broker, calls } = await setup(book({ stockOrders: { [MARGIN]: [profit(), stop] }, advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit"), link("stop", null)])] } }));
+      expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([profitFill]);
+      expect(calls("get_equity_orders")).toHaveLength(1);
+    });
+
+    it("isn't stopped by a leg that isn't stock, nor by an order that never reached the market, but logs each such leg once", async () => {
+      const { broker, log } = await setup(
+        book({
+          advancedOrders: {
+            [MARGIN]: [
+              advancedOrder("fx", [link("profit", profit()), link(null)], { contingency_type: "fx_at_trade" }),
+              advancedOrder("oto", [link("stop", stop), link(null)], { contingency_type: "oto" }),
+              advancedOrder("rejected", null, { state: "rejected" }),
+            ],
+          },
+        })
+      );
+      expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([profitFill]);
+      await broker.fills(MARGIN, { since: SINCE });
+      expect(log.mock.calls.flat()).toEqual([expect.stringContaining("fx (fx_at_trade) has a leg that isn't stock"), expect.stringContaining("oto (oto) has a leg that isn't stock")]);
+    });
+
+    it.each([
+      ["a stock order Robinhood can't find", [advancedOrder("oco", [link("profit"), link("stop", stop)])], /an order El Dorado can't read/],
+      ["an OCO leg with no order id", [advancedOrder("oco", [link("stop", stop), link(null)])], /an order El Dorado can't read/],
+      ["no legs on one that may have filled", [advancedOrder("oco", null, { state: "cancelled" })], /an order El Dorado can't read/],
+      ["an OCO order with only one leg", [advancedOrder("oco", [link("stop", stop)])], /an order El Dorado can't read/],
+      ["a null advanced order", [null], /an order El Dorado can't read/],
+      ["a leg's fill with no price", [advancedOrder("oco", [link("profit", profit({ executions: [stockExecution("p", "1", "", AT)] })), link("stop", stop)])], /a fill El Dorado can't read/],
+      ["a leg that filled but lists no fills", [advancedOrder("oco", [link("profit", profit({ executions: null })), link("stop", stop)])], /didn't list/],
+    ])("fails rather than leave a fill out: %s", async (_what, orders, message) => {
+      const { broker, log } = await setup(book({ advancedOrders: { [MARGIN]: orders } }));
+      await expect(broker.fills(MARGIN, { since: SINCE })).rejects.toThrow(message);
+      expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["the list", (name) => name === "get_advanced_orders"],
+      ["one order's details", (_name, args) => args.order_id !== undefined],
+    ])("fails when Robinhood fails to give %s", async (_what, fails) => {
+      const { broker } = await setup(book({ advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit"), link("stop", stop)])] }, failing: (name, args) => (fails(name, args) ? `try ${MARGIN} later` : undefined) }));
+      await expect(broker.fills(MARGIN, { since: SINCE })).rejects.toThrow("Robinhood answered: try ••••5432 later");
+    });
   });
 });
 

@@ -1,8 +1,8 @@
 // @ts-check
 // Robinhood's orders as the Broker contract's fills (#126). Pure mapping, no I/O.
 //
-// Facts relied on (docs/research/robinhood-mcp-tools.json, the output schemas of get_equity_orders
-// and get_option_orders; no order has been seen live yet, #135):
+// Facts relied on (docs/research/robinhood-mcp-tools.json, the output schemas of get_equity_orders,
+// get_option_orders and get_advanced_orders; no order has been seen live yet, #135):
 // - A fill is one of an order's `executions`: a stock order's own, or those of each leg of an
 //   option order. Any order can have them, one cancelled after filling in part included.
 // - An execution's `id` is a UUID, so it is the fill's id as it stands: a stock's, an option's and
@@ -13,6 +13,9 @@
 //   option order says nothing of fees, on the execution or the order, so those are null: unknown.
 // - A leg names its contract itself (`option_type`, `strike_price`, `expiration_date`). Its
 //   `option_id` may be missing on an old order, so it isn't used.
+// - An advanced order (an OCO order, say) links to its legs' stock orders (#137), each as
+//   get_equity_orders gives it, or by `order_id` alone when Robinhood couldn't fetch it. A null
+//   `order_id` is a leg that isn't stock. An OCO order's two legs are both stock.
 //
 // A fill El Dorado can't read is an error, never left out: the core would record its time as
 // imported and not ask again.
@@ -63,6 +66,26 @@ export function toStockFills(raw, range) {
   if (!raw?.id) throw unreadable("an order");
   const instrument = { symbol: fromRobinhoodSymbol(String(raw.symbol ?? "")), instrumentType: /** @type {const} */ ("EQUITY"), optionType: null, strike: null, expiration: null };
   return fillsIn(raw, raw.executions, raw.cumulative_quantity, raw.side, instrument, range);
+}
+
+/** States of an advanced order that never reached the market, so it can't have filled. */
+const NEVER_PLACED = ["rejected", "failed", "voided"];
+
+/**
+ * The stock orders one of get_advanced_orders' orders links to: each as Robinhood gave it, or its
+ * id when it didn't. `hasNonStockLeg` is whether it also has a leg that isn't stock.
+ * @param {any} raw
+ * @returns {{ orders: any[]; missingIds: string[]; hasNonStockLeg: boolean }}
+ */
+export function linkedStockOrders(raw) {
+  const links = raw?.advanced_order_links ?? [];
+  const isOco = raw?.contingency_type === "oco";
+  if (!raw?.id || !Array.isArray(links) || (links.length < (isOco ? 2 : 1) && !NEVER_PLACED.includes(raw.state))) throw unreadable("an order");
+  const unfetched = links.filter((link) => !link?.order);
+  const isStock = (/** @type {any} */ link) => isOco || link?.order_id !== null;
+  const missingIds = unfetched.filter(isStock).map((link) => link?.order_id);
+  if (missingIds.some((id) => !id)) throw unreadable("an order");
+  return { orders: links.flatMap((link) => link?.order ?? []), missingIds, hasNonStockLeg: !unfetched.every(isStock) };
 }
 
 /** The fills in the range of one of get_option_orders' orders, every leg's. @param {any} raw @param {Range} range */

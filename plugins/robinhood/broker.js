@@ -9,7 +9,7 @@
 // fails it. Only the marks are optional, since a position is complete without one. An import of
 // fills is whole or it fails too, so the core never counts a time it wasn't given as imported.
 import { decimal, equityMark, fromRobinhoodSymbol, maskedIn, toAccount, toBalances, toContract, toEquityPosition, toUnresolvedOption, unreadable } from "./accountData.js";
-import { toOptionFills, toStockFills } from "./fillData.js";
+import { linkedStockOrders, toOptionFills, toStockFills } from "./fillData.js";
 import { RobinhoodError } from "./http.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").Broker} Broker */
@@ -103,8 +103,15 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
   const contracts = new Map();
   /** Each User's latest reads, under way or just answered. @type {Map<number, Map<string, { answer: Promise<any>; at: number }>>} */
   const reads = new Map();
-  /** Failures already logged, so a sync that fails every half minute is logged once. @type {Set<string>} */
+  /** What is already logged, so a sync that fails every half minute is logged once. @type {Set<string>} */
   const logged = new Set();
+
+  /** @param {string} line */
+  function logOnce(line) {
+    if (logged.has(line)) return;
+    logged.add(line);
+    log(line);
+  }
 
   function userOf() {
     const userId = actingUserId();
@@ -125,10 +132,7 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
       // Robinhood's own words may name the account, and the message goes on to the app and its AI.
       const message = maskedIn(err.message, accountNumber);
       // The core shows only that the Broker can't be reached, so what El Dorado couldn't read is logged.
-      if (err.reason === "failed" && !logged.has(message)) {
-        logged.add(message);
-        log(`[robinhood] Couldn't read an account's ${what}: ${message}`);
-      }
+      if (err.reason === "failed") logOnce(`[robinhood] Couldn't read an account's ${what}: ${message}`);
       throw new RobinhoodError(err.reason, message, { retryAfterMs: err.retryAfterMs });
     });
   }
@@ -246,22 +250,50 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
   }
 
   /**
-   * Every fill in the range, oldest first. Orders are asked for by when they last changed, not when
+   * The stock orders behind an account's advanced orders (#137), but for those in `listed`, which
+   * are read already. All its advanced orders are read every time: they can only be asked for by
+   * when they were made, and no limit is known on how long one can wait before it fills. An account
+   * with none costs one call.
+   * @param {CallTool} call @param {string} accountNumber @param {Promise<any[]>} listed
+   */
+  async function advancedStockOrders(call, accountNumber, listed) {
+    const args = { account_number: accountNumber };
+    const advanced = (await everyPage(call, "get_advanced_orders", args, "advanced_orders")).map((raw) => ({ ...linkedStockOrders(raw), raw }));
+    for (const { raw, hasNonStockLeg } of advanced) {
+      if (hasNonStockLeg) logOnce(`[robinhood] The advanced order ${raw.id} (${raw.contingency_type}) has a leg that isn't stock. If it is an option order, its fills are imported only if Robinhood lists it with the option orders.`);
+    }
+    const orders = advanced.flatMap((a) => a.orders);
+    const read = new Set([...(await listed), ...orders].map((raw) => raw?.id));
+    const missing = [...new Set(advanced.flatMap((a) => a.missingIds))].filter((id) => !read.has(id));
+    const fetched = missing.map(async (id) => {
+      const order = listOf(await call("get_equity_orders", { ...args, order_id: id }), "orders").find((raw) => raw?.id === id);
+      if (!order) throw unreadable("an order");
+      return order;
+    });
+    return [...orders, ...(await Promise.all(fetched))];
+  }
+
+  /**
+   * Every fill in the range, oldest first. Stock and option orders are asked for by when they last changed, not when
    * they were made, since one good till cancelled can fill long after: an order with a fill at or
    * after `since` has changed since then. The tools have no upper bound, so `until` is kept here.
+   * Whether get_equity_orders lists an advanced order's stock orders isn't known, so a fill may
+   * come twice, and is given once by its id.
    * @param {CallTool} call @param {string} accountNumber
    * @param {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFillsRequest} request
    */
   async function readFills(call, accountNumber, { since, until }) {
     const range = { from: bound(since, -Infinity), to: bound(until, Infinity) };
     const args = { account_number: accountNumber, ...(since === undefined ? {} : { updated_at_gte: since }) };
-    const [stockOrders, optionOrders] = await Promise.all([
-      everyPage(call, "get_equity_orders", args, "orders"),
+    const listed = everyPage(call, "get_equity_orders", args, "orders");
+    const [stockOrders, optionOrders, advancedOrders] = await Promise.all([
+      listed,
       everyPage(call, "get_option_orders", args, "orders"),
+      advancedStockOrders(call, accountNumber, listed),
     ]);
-    // Robinhood lists the newest order first; reversed, fills at the same time keep their orders' order.
-    const fills = [...stockOrders.reverse().flatMap((raw) => toStockFills(raw, range)), ...optionOrders.reverse().flatMap((raw) => toOptionFills(raw, range))];
-    return fills.sort((a, b) => Date.parse(a.executedAt) - Date.parse(b.executedAt));
+    // Robinhood lists the newest stock or option order first (it doesn't say for advanced ones); reversed, fills at the same time keep their orders' order.
+    const fills = [...[...stockOrders.reverse(), ...advancedOrders].flatMap((raw) => toStockFills(raw, range)), ...optionOrders.reverse().flatMap((raw) => toOptionFills(raw, range))];
+    return [...new Map(fills.map((fill) => [fill.id, fill])).values()].sort((a, b) => Date.parse(a.executedAt) - Date.parse(b.executedAt));
   }
 
   /** @type {Broker} */

@@ -6,7 +6,7 @@ import express from "express";
 import type { AddressInfo, Server } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { account, answersFrom, book, contract, leg, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
+import { account, advancedOrder, answersFrom, book, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 
 // The Robinhood Broker (#125) through the core: the real loader, a sign-in over the plugin's own
@@ -21,6 +21,7 @@ const AGENTIC = "5RH12340987";
 const realFetch = globalThis.fetch;
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const ocoLeg = stockOrder("profit", { side: "sell", last_transaction_at: daysAgo(10), executions: [stockExecution("p1", "1", "110", daysAgo(10))] });
 const held = book({
   accounts: [account({ account_number: MARGIN, is_default: true, brokerage_account_type: "ira_roth" }), account({ account_number: AGENTIC, agentic_allowed: true })],
   portfolios: {
@@ -44,6 +45,7 @@ const held = book({
       ),
     ],
   },
+  advancedOrders: { [MARGIN]: [advancedOrder("oco", [link("profit", ocoLeg), link("stop", stockOrder("stop", { state: "cancelled", cumulative_quantity: "0" }))])] },
   contracts: [contract("opt")],
   stockQuotes: [stockQuote("AAPL", "200")],
   optionMarks: { opt: "2" },
@@ -132,9 +134,13 @@ describe("a Robinhood account as a Linked Portfolio", () => {
       { id: "s2", symbol: "AAPL", side: "BUY", quantity: 5, price: 100, strike: null, spread: null },
       { id: "l1", symbol: "SPY", side: "BUY", quantity: 1, price: 2.5, strike: 600, spread: "broker-order:spread" },
       { id: "l2", symbol: "SPY", side: "SELL", quantity: 1, price: 1.25, strike: 610, spread: "broker-order:spread" },
+      // An OCO order's (#137).
+      { id: "p1", symbol: "AAPL", side: "SELL", quantity: 1, price: 110, strike: null, spread: null },
     ];
     expect(transactions()).toEqual(imported);
-    // Read again from the start, as if nothing had been imported, so every fill is answered a second time.
+    // Read again from the start, as if nothing had been imported, so every fill is answered a second
+    // time, the OCO order's now among the stock orders too.
+    held.stockOrders[MARGIN].push(ocoLeg);
     db.prepare("UPDATE portfolio_links SET fills_from = NULL, fills_through = NULL WHERE portfolio_id = ?").run(portfolioId);
     const { brokerRegistry } = await import("./brokers.js");
     const { catchUpFills } = await import("../linkedPortfolioFills.js");
