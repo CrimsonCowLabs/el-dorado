@@ -1,9 +1,9 @@
 // @ts-check
 // Robinhood's order tools for the fake MCP server (#130, #131): reviewing, placing and cancelling
-// stock and option orders, and the approvals some of them wait for. It refuses what Robinhood's descriptions say it
-// refuses (an account that isn't the MCP one, an option order of a shape it has no tool for), takes a repeated
-// `ref_id` for the same order, and places an approved order under its approval's id. Nothing here
-// reaches a network. All numbers are made up.
+// stock and option orders, and the approvals some of them wait for. It refuses what Robinhood's
+// descriptions say it refuses (an account that isn't the MCP one, an option order of a shape it has
+// no tool for), takes a repeated `ref_id` for the same order, and places an approved order under its
+// approval's id. Nothing here reaches a network. All numbers are made up.
 import { leg, optionOrder, optionQuote, stockOrder, stockQuote } from "./fakeAccounts.js";
 
 /** @param {Record<string, unknown>} over */
@@ -31,7 +31,9 @@ function proposed(args, contract) {
  *   review: Record<string, unknown>;
  *   cancelTakes: number;
  *   onPlace: (args: any) => void;
- * }} DeskOptions `approvals`: every order waits for approval, or with "auto" is approved at once, as on an account that doesn't ask. `review`: what an option review says over the plain answer. `checks`: what a review's order_checks say.
+ * }} DeskOptions `approvals`: every order waits for approval, or with "auto" is approved at
+ *   once. `checks`: what a review's order_checks say. `review`: what an option review says over the
+ *   plain answer.
  *   `placedState`: the state an order starts in. `cancelTakes`: how many reads an order stays
  *   pending_cancelled for. `onPlace` may throw the tool's error, before anything is placed.
  */
@@ -80,6 +82,7 @@ export function createOrderDesk(over = {}) {
           premium: total,
           processed_premium: "0",
           time_in_force: args.time_in_force,
+          market_hours: args.market_hours,
           placed_agent: "agentic",
           agent_initiated: true,
           created_at: new Date().toISOString(),
@@ -147,6 +150,8 @@ export function createOrderDesk(over = {}) {
     options,
     /** The orders placed here, approved ones included. */
     placedCount: () => placed,
+    /** An approval as Robinhood holds it, to change. @param {string} id */
+    approval: (id) => approvals.get(id)?.raw,
     /** @param {string} id */
     approvalState: (id) => approvals.get(id)?.raw.state,
     /** The User answering an approval in the Robinhood app, or it expiring. @param {import("./fakeAccounts.js").Book} held @param {string} id @param {"APPROVED" | "DECLINED" | "EXPIRED"} state */

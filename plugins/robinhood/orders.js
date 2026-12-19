@@ -1,11 +1,11 @@
 // @ts-check
 // Previewing, placing, cancelling and listing orders in the MCP account (ADR-0026): for one stock
-// (#130) or one option contract (#131). Each kind has its own tools and its own checks (`kinds`
-// below, and optionOrders.js); everything that keeps an order from being sent twice, or wrongly
+// (#130) or one option contract (#131). Each kind has its own tools and its own checks (`equity`
+// and `option` below, and optionOrders.js); everything that keeps an order from being sent twice, or wrongly
 // reported, is the same for both. These are real orders with real money, so:
 //
-// - **An order is sent in one place**, `sendOrder`, whatever its kind, always with the core's Client Order ID as its
-//   `ref_id`. Robinhood takes a repeated `ref_id` for the same order, so whatever sends it again
+// - **An order is sent in one place**, `sendOrder`, whatever its kind, always with the core's
+//   Client Order ID as its `ref_id`. Robinhood takes a repeated `ref_id` for the same order, so whatever sends it again
 //   (the core's retries, a User pressing PLACE again, client.js after a 401 or a lost MCP session)
 //   sends the same one. Nothing here makes up a `ref_id`, and two sends of one order wait for each
 //   other.
@@ -17,7 +17,7 @@
 //   id, until the order it becomes turns up with that id as its `ref_id`.
 import { decimal, masked, maskedIn, unreadable } from "./accountData.js";
 import { RobinhoodError } from "./http.js";
-import { collateralLines, optionOrderLines, reviewsOptionOrder, toOptionTerms } from "./optionOrderData.js";
+import { collateralLines, optionOrderLines, STOP_WARNING, reviewsOptionOrder, toOptionTerms } from "./optionOrderData.js";
 import { checkOptionOrder, isOptionAnswer, selloutNotes, tradesOptions } from "./optionOrders.js";
 import { approvalAsOrder, approvalState, isWorking, notSent, plainlyRefused, proposedTerms, reviewsOrder, termsOf, toBrokerOrder, toOptionBrokerOrder, toOrderArgs, toStatus, toWarnings } from "./orderData.js";
 import { everyPage, listOf } from "./toolLists.js";
@@ -34,7 +34,8 @@ import { everyPage, listOf } from "./toolLists.js";
  *   arguments both tools take. `known` is its preview, when it is being sent and that is known.
  * - `reviews`: whether a review echoes the order asked about.
  * - `describe`: what the review says besides its alerts.
- * - `answers`: whether what a place was answered with is the order sent.
+ * - `answers`: whether what a place was answered with is the order sent. A stock order's answer isn't
+ *   compared: it was asked for by its symbol, not by an id that was looked up.
  * - `linked`: whether a working order is part of another, so it can't be cancelled alone.
  * @typedef {{
  *   tools: { review: string; place: string; cancel: string; orders: string };
@@ -164,7 +165,7 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
       const { notes, warnings } = collateralLines(review.collateral);
       // A sell only closes, so this would be a short option it leaves behind, which checkOptionOrder should have seen.
       if (args.legs[0].side === "sell" && warnings.length > 0) throw notSent(`${warnings.join(" ")} El Dorado doesn't send it.`);
-      return { fees: decimal(review.fees?.total_fee), warnings, notes: [...optionOrderLines(args, contract), ...(args.legs[0].position_effect === "open" ? selloutNotes(contract, new Date(now())) : []), ...notes] };
+      return { fees: decimal(review.fees?.total_fee), warnings: [...warnings, ...(args.stop_price ? [STOP_WARNING] : [])], notes: [...optionOrderLines(args, contract), ...(args.legs[0].position_effect === "open" ? selloutNotes(contract, new Date(now())) : []), ...notes] };
     },
     answers: isOptionAnswer,
     // Only stock orders are linked to others. A multi-leg order is one order, cancelled whole.
@@ -274,8 +275,8 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
   }
 
   /**
-   * Asks for an order's cancel, with its own kind's tool, and answers it as it then stands: `pending` while the cancel is
-   * under way, and filled if a fill came first.
+   * Asks for an order's cancel, with its own kind's tool, and answers it as it then stands:
+   * `pending` while the cancel is under way, and filled if a fill came first.
    * @param {CallTool} call @param {Kind} kind @param {string} accountNumber @param {any} raw
    */
   async function cancelPlaced(call, kind, accountNumber, raw) {
@@ -315,12 +316,16 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
    */
   async function cancel(call, userId, accountNumber, orderId) {
     await checkCanTrade(call, userId, accountNumber);
+    // A kind that can't be read doesn't keep an order found elsewhere from being cancelled.
+    /** @type {unknown[]} */
+    const failures = [];
     for (const kind of [equity, option]) {
-      const raw = await readOrder(call, kind, accountNumber, orderId);
+      const raw = await readOrder(call, kind, accountNumber, orderId).catch((err) => void failures.push(err));
       if (raw) return cancelPlaced(call, kind, accountNumber, raw);
     }
 
     let approval = await readApproval(call, accountNumber, orderId);
+    if (!approval && failures.length > 0) throw failures[0];
     if (!approval) throw new RobinhoodError("failed", "Robinhood has no such order in this account.");
     if (approvalState(approval) === "PENDING") {
       // Its answer's shape isn't published, so whether it worked is read from the approval.
@@ -340,8 +345,9 @@ export function createOrders({ advancedStockOrders, logOnce, now, sleep = (ms) =
   }
 
   /**
-   * The account's working stock and option orders (multi-leg ones too), whoever placed them, and those waiting for approval. One
-   * the contract can't carry is left out and logged; a list that can't be read whole fails.
+   * The account's working stock and option orders (multi-leg ones too), whoever placed them, and
+   * those waiting for approval. One the contract can't carry is left out and logged; a list that
+   * can't be read whole fails.
    * @param {CallTool} call @param {number} userId @param {string} accountNumber
    * @returns {Promise<BrokerOrder[]>}
    */

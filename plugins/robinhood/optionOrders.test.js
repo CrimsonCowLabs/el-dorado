@@ -133,6 +133,20 @@ describe("previewing and placing one contract", () => {
   });
 });
 
+describe("an answer to a place with other terms", () => {
+  it.each([
+    ["a time in force", (args) => void (args.time_in_force = "gtc")],
+    ["longer hours", (args) => void (args.market_hours = "regular_curb_overnight_hours")],
+  ])("isn't taken for the order sent: %s", async (_what, change) => {
+    for (const approvals of [false, true]) {
+      const { broker } = await setup({ approvals, onPlace: change });
+      const order = buy();
+      await broker.previewOrder(MCP, order);
+      await expect(broker.placeOrder(MCP, order)).rejects.toThrow(/different order from the one sent/);
+    }
+  });
+});
+
 describe("the account", () => {
   it.each([
     ["no level", { option_level: "" }],
@@ -257,6 +271,26 @@ describe("closing", () => {
     await expect(broker.previewOrder(MCP, sell())).rejects.toThrow(/leave them uncovered/);
   });
 
+  it("counts closes that wait for approval, as well as open ones", async () => {
+    const { broker, desk } = await setup({ approvals: true }, long("3"));
+    await broker.placeOrder(MCP, sell());
+    await expect(broker.previewOrder(MCP, sell())).rejects.toThrow(/fewer than 2/);
+    await broker.previewOrder(MCP, sell({}, { quantity: 1 }));
+    expect(desk.placedCount()).toBe(0);
+  });
+
+  it("doesn't sell what may cover a short that waits for approval", async () => {
+    const { broker, desk, calls } = await setup({ approvals: true }, long("2"));
+    await broker.placeOrder(MCP, buy());
+    const waiting = desk.approval("approval-1");
+    const reviews = calls("review_option_order").length;
+    waiting.proposed_order.option.legs.push({ side: "sell", position_effect: "open", ratio_quantity: 1, option_type: "call", expiration_date: JAN, strike_price: { amount: "610" } });
+    await expect(broker.previewOrder(MCP, sell())).rejects.toThrow(/leave them uncovered/);
+    waiting.proposed_order.option = null;
+    await expect(broker.previewOrder(MCP, sell())).rejects.toThrow(/an order waiting for approval El Dorado can't read/);
+    expect(calls("review_option_order")).toHaveLength(reviews);
+  });
+
   it("doesn't sell when Robinhood's review says it leaves unlimited risk", async () => {
     const collateral = { account_number: MCP, cash: { amount: null, direction: "debit", infinite: true }, equities: null };
     const { broker } = await setup({ review: { collateral } }, long("2"));
@@ -283,7 +317,7 @@ describe("closing", () => {
   it("sells with a stop only below the asking price", async () => {
     const { broker, held, calls } = await setup({}, long("2"));
     const stop = (stopPrice) => sell({ type: "stop", limitPrice: null, stopPrice });
-    await broker.previewOrder(MCP, stop(2.4));
+    expect((await broker.previewOrder(MCP, stop(2.4))).warnings).toEqual([expect.stringMatching(/option's price or the stock's/)]);
     expect(calls("review_option_order")[0]).toEqual({ ...argsOf({ type: "stop_market", stop_price: "2.40" }, { side: "sell", position_effect: "close" }), price: undefined });
     await expect(broker.previewOrder(MCP, stop(2.5))).rejects.toThrow(/below the option's asking price, now \$2.50/);
     held.optionMarks[CALL] = "0";
@@ -417,10 +451,11 @@ describe("working option orders", () => {
     expect(calls("cancel_equity_order")).toEqual([]);
   });
 
-  it("aren't cancelled when it can't be told which kind the order is", async () => {
+  it("are cancelled though the stock orders can't be read, but only once found", async () => {
     const { broker, held, calls } = await setup({}, { optionOrders: { [MCP]: [spread()] } });
     held.failing = (name) => (name === "get_equity_orders" ? "try later" : undefined);
-    await expect(broker.cancelOrder(MCP, "spread")).rejects.toThrow(/try later/);
+    await expect(broker.cancelOrder(MCP, "unknown")).rejects.toThrow(/try later/);
     expect(calls("cancel_option_order")).toEqual([]);
+    expect(await broker.cancelOrder(MCP, "spread")).toMatchObject({ status: "cancelled" });
   });
 });

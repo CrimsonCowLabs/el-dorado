@@ -15,7 +15,7 @@
 //   Once approved, the order has its own id, and the approval's id as its `ref_id`.
 // - An option order has 1 to 4 `legs`, each trading `quantity` × its `ratio_quantity` contracts, and
 //   its `price` is per share, as in the contract (see optionOrderData.js).
-import { decimal, fromRobinhoodSymbol, toContract, toRobinhoodSymbol } from "./accountData.js";
+import { decimal, fromRobinhoodSymbol, legContract, toRobinhoodSymbol } from "./accountData.js";
 import { RobinhoodError, robinhoodUrl } from "./http.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrder} BrokerOrder */
@@ -207,7 +207,7 @@ function optionLegsOf(rawLegs, chainSymbol, rawQuantity) {
   const quantity = decimal(rawQuantity);
   if (!symbol || quantity === null || quantity <= 0 || !Array.isArray(rawLegs) || rawLegs.length === 0) return null;
   const legs = rawLegs.flatMap((raw) => {
-    const contract = toContract({ type: raw?.option_type, expiration_date: raw?.expiration_date, strike_price: raw?.strike_price?.amount ?? raw?.strike_price });
+    const contract = legContract(raw);
     const side = raw?.side === "buy" ? /** @type {const} */ ("BUY") : raw?.side === "sell" ? /** @type {const} */ ("SELL") : null;
     const ratio = raw?.ratio_quantity ?? 1;
     if (!contract || !side || !(ratio > 0)) return [];

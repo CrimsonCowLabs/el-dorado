@@ -1,10 +1,10 @@
 // @ts-check
 // The check script's order mode (#130, #131): places one real order far below the market in the MCP
-// account, a limit to buy one share, or with --option one option contract, and cancels it at once. Whatever happens after the order may have
-// left (an error, a lost answer, Ctrl-C), it looks for the order and cancels it, and it says so
-// loudly when it can't confirm that. It never sends the order twice to find out.
+// account, a limit to buy one share, or with --option one option contract, and cancels it at
+// once. Whatever happens after the order may have left (an error, a lost answer, Ctrl-C), it looks
+// for the order and cancels it, and it says so loudly when it can't confirm that. It never sends the order twice to find out.
 import { randomUUID } from "node:crypto";
-import { decimal, masked, maskedIn, toContract, toRobinhoodSymbol } from "../accountData.js";
+import { decimal, legContract, masked, maskedIn, toContract, toRobinhoodSymbol } from "../accountData.js";
 import { standardChains } from "../optionChains.js";
 import { contractName, MULTIPLIER, reviewsOptionOrder, toTicks } from "../optionOrderData.js";
 import { tradesOptions } from "../optionOrders.js";
@@ -145,7 +145,7 @@ export async function runOrderCheck({ client, guard, symbol: wanted, option = fa
     const name = contractName(terms, String(symbol));
     /** Whether an order's or an approval's only leg is this one. @param {any[] | null | undefined} legs */
     const isLeg = (legs) => {
-      const found = toContract({ type: legs?.[0]?.option_type, expiration_date: legs?.[0]?.expiration_date, strike_price: legs?.[0]?.strike_price?.amount ?? legs?.[0]?.strike_price });
+      const found = legContract(legs?.[0]);
       return legs?.length === 1 && legs[0].side === "buy" && legs[0].position_effect === "open" && found?.strike === terms.strike && found.expiration === expiration && found.optionType === "CALL";
     };
     return {

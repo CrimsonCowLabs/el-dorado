@@ -12,7 +12,9 @@
 //   price is passed on as it is, never multiplied or divided by 100.
 // - A price must be on the contract's own `min_ticks`.
 // - `market` and `stop_market` are for the day. `stop_market` is sell-to-close only, with its stop
-//   below the ask. Any type but an immediate limit is for regular hours, and the longer sessions are
+//   below the ask. The review's guide says a stop triggers "when the underlying reaches stop_price",
+//   though `stop_price` is described as "per contract" and held against the option's ask. El Dorado
+//   takes it for the option's price and warns (STOP_WARNING) until #135 has settled it. Any type but an immediate limit is for regular hours, and the longer sessions are
 //   an index's only, so El Dorado asks for `regular_hours` always.
 // - `direction` is left out: for one Leg it follows from the side.
 import { decimal, toRobinhoodSymbol } from "./accountData.js";
@@ -29,6 +31,9 @@ import { notSent, TYPES } from "./orderData.js";
 
 /** Every standard contract's: an adjusted one isn't ordered. */
 export const MULTIPLIER = 100;
+
+/** What the preview of every order with a stop warns of. */
+export const STOP_WARNING = "Robinhood's documentation contradicts itself on whether an option order's stop is the option's price or the stock's. El Dorado sends it as the option's price, so it may not trigger when you expect.";
 
 /** @param {{ expiration: string; strike: number; optionType: string }} contract @param {string} symbol */
 export const contractName = ({ expiration, strike, optionType }, symbol) => `${symbol} ${expiration} ${strike} ${optionType}`;
@@ -139,9 +144,9 @@ export function reviewsOptionOrder(review, args) {
 
 /**
  * Whether what Robinhood answered a place with, read as an order's terms, is the order sent.
- * @param {Pick<BrokerOrder, "legs" | "type" | "limitPrice" | "stopPrice">} answered @param {BrokerOrderRequest} order @param {OptionOrderArgs} args
+ * @param {Pick<BrokerOrder, "legs" | "type" | "limitPrice" | "stopPrice" | "timeInForce" | "sessions">} answered @param {BrokerOrderRequest} order @param {OptionOrderArgs} args
  */
-export function isOptionOrderSent({ legs, type, limitPrice, stopPrice }, order, args) {
+export function isOptionOrderSent({ legs, type, limitPrice, stopPrice, timeInForce, sessions }, order, args) {
   const [leg] = legs;
   const [sent] = order.legs;
   return (
@@ -154,6 +159,9 @@ export function isOptionOrderSent({ legs, type, limitPrice, stopPrice }, order, 
     leg.quantity === sent.quantity &&
     (leg.positionEffect ?? args.legs[0].position_effect) === args.legs[0].position_effect &&
     type === order.type &&
+    timeInForce === order.timeInForce &&
+    // Regular hours read back as none named.
+    !sessions &&
     (limitPrice ?? null) === decimal(args.price) &&
     (stopPrice ?? null) === decimal(args.stop_price)
   );

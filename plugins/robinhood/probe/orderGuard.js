@@ -17,7 +17,7 @@ export const MAX_LIMIT_PRICE = 20;
 /** The most one option contract may be bought for, in dollars: its limit × its multiplier. */
 export const MAX_OPTION_COST = 25;
 
-/** Each kind of order's tools: `find` before the order is settled, the rest for that order alone. */
+/** Each kind of order's tools: `find` reads what settles the order, `orders` lists the account's, and the rest are for that order alone. */
 const TOOLS = {
   stock: { find: ["get_accounts", "get_equity_quotes"], review: "review_equity_order", place: "place_equity_order", cancel: "cancel_equity_order", orders: "get_equity_orders" },
   option: { find: ["get_accounts", "get_equity_quotes", "get_option_chains", "get_option_instruments", "get_option_quotes"], review: "review_option_order", place: "place_option_order", cancel: "cancel_option_order", orders: "get_option_orders" },

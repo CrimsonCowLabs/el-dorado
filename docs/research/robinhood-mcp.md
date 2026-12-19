@@ -149,14 +149,14 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 - **The contract** is found with `get_option_chains` and `get_option_instruments`, every page, by underlying, expiration, strike and type. Exactly one must match, on a standard chain, active, tradable and with a multiplier of 100. Adjusted contracts and index options are refused. It is found again just before sending, and must still be the one previewed. The review must echo its `option_id`.
 - **Ticks.** A price off the contract's `min_ticks` is refused, not rounded.
 - **Open or close.** The order ticket doesn't say which. A sell always closes. A buy closes when the account is short that contract, and opens otherwise; the preview says which, and that is what is sent. An order that doesn't say, sent after El Dorado restarted since its preview, is refused, since a close could have become an open.
-- **A close** can't be for more than the position, less what is in open closing orders, or being exercised, assigned or expired.
+- **A close** can't be for more than the position, less what is in closing orders that are open or wait for approval, or being exercised, assigned or expired.
 - **Selling to open is refused, covered or not.** Level 2 allows covered calls and cash-secured puts, but nothing says Robinhood turns an uncovered one down: the review only reports it (`collateral.cash.infinite`, `uncovered_shares`), for the agent to warn about. Offer it once #135 has shown how a review and a place answer one. For the same reason El Dorado doesn't sell a long option on an underlying the account is short options in: it may be their cover.
-- **Options level** 2 or above is needed, from `option_level`, or `user_option_level` where there is one, read afresh each time.
-- **Types.** `market` and `stop` are for the day only, `stop` only to sell, with its stop below the ask. `limit` and `stop_limit` may be good til cancelled. Always `regular_hours`.
+- **Options level** 2 or above is needed, from `option_level`, or `user_option_level` where there is one (a revocable trust must have it), read afresh each time.
+- **Types.** `market` and `stop` are for the day only, `stop` only to sell, with its stop below the ask. **Unconfirmed:** the review's guide says a stop triggers "when the underlying reaches stop_price", but the parameter is "per contract" and is held against the option's ask. El Dorado takes it for the option's price, and every preview with a stop warns of this. `limit` and `stop_limit` may be good til cancelled. Always `regular_hours`.
 - **The last day.** A contract can't be opened once its `sellout_datetime` has passed, and the preview says when that is today. It can be closed until its trading ends.
-- **The preview** has `order_checks` as warnings (spelled `alertType` here, not `alert_type`), `total_fee` as the fees, and the collateral as a note.
-- **An order's kind** isn't in its id, so a cancel asks `get_equity_orders`, then `get_option_orders`, then the approvals, and uses the tool of the one that has it.
-- **Multi-leg orders** placed elsewhere are listed with their net price, and cancelled whole: `place_option_order` says `cancel_option_order` is how to cancel one. Placing them is #136.
+- **The preview** has `order_checks` as warnings (spelled `alertType` here, not `alert_type`), `total_fee` as the fees, and the collateral as a note. Unlimited risk or uncovered shares are a warning, and refuse a sell.
+- **An order's kind** isn't in its id, so a cancel asks `get_equity_orders`, then `get_option_orders`, then the approvals, and uses the tool of the one that has it, even if another couldn't be read.
+- **Multi-leg orders** placed elsewhere are listed with their net price, and cancelled whole: `place_option_order` says `cancel_option_order` is how to cancel one. Placing them is #136. `regular_curb_hours` is shown as the core and late sessions, and `regular_curb_overnight_hours` as all of them, the nearest El Dorado has.
 
 ## The Plugin's quotes (#127)
 

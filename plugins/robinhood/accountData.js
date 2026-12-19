@@ -186,6 +186,9 @@ export function toContract(raw) {
   return { optionType, strike, expiration: raw.expiration_date };
 }
 
+/** The contract an order's Leg names, or null. An approval's strike is an amount of money. @param {any} leg */
+export const legContract = (leg) => toContract({ type: leg?.option_type, expiration_date: leg?.expiration_date, strike_price: leg?.strike_price?.amount ?? leg?.strike_price });
+
 /**
  * The newest trade in one of get_equity_quotes' quotes, in or out of regular hours, and when it was
  * made (epoch ms, null if unsaid), or null when it has none.

@@ -12,10 +12,10 @@
 //   and so is selling a contract in an underlying the account is short options in: it may be what
 //   covers them.
 import { EQUITY_SESSION_MINUTES, etClock, formatEtMinutes, optionsSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { decimal, toContract, unreadable } from "./accountData.js";
+import { decimal, legContract, toContract, unreadable } from "./accountData.js";
 import { standardChains } from "./optionChains.js";
 import { contractName, isOptionOrderSent, MULTIPLIER, toOptionArgs, toTicks } from "./optionOrderData.js";
-import { notSent } from "./orderData.js";
+import { approvalState, notSent } from "./orderData.js";
 import { everyPage, listOf } from "./toolLists.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerOrderRequest} BrokerOrderRequest */
@@ -73,13 +73,23 @@ async function findContract(call, terms, at) {
   return { id: raw.id, chainSymbol: raw.chain_symbol, optionType, strike, expiration, canOpen, selloutAt: Date.parse(raw.sellout_datetime), ticks };
 }
 
-/** The account's option positions and working option orders. @param {CallTool} call @param {string} accountNumber */
+/**
+ * The account's option positions and its option orders that may still trade: those working, and those
+ * waiting for approval, which trade once the User approves them.
+ * @param {CallTool} call @param {string} accountNumber
+ */
 async function readHeld(call, accountNumber) {
-  const [positions, orders] = await Promise.all([
+  const [positions, working, approvals] = await Promise.all([
     everyPage(call, "get_option_positions", { account_number: accountNumber, nonzero: true }, "positions"),
     everyPage(call, "get_option_orders", { account_number: accountNumber, state_group: "open" }, "orders"),
+    everyPage(call, "get_trade_approvals", { account_number: accountNumber, asset_class: "ASSET_CLASS_OPTION" }, "approvals"),
   ]);
-  return { positions, orders };
+  const waiting = approvals.filter((raw) => approvalState(raw) === "PENDING").map((raw) => {
+    const order = raw.proposed_order?.option;
+    if (!Array.isArray(order?.legs)) throw unreadable("an order waiting for approval");
+    return { ...order, processed_quantity: "0", canceled_quantity: "0" };
+  });
+  return { positions, orders: [...working, ...waiting] };
 }
 /** @typedef {Awaited<ReturnType<typeof readHeld>>} Held */
 
@@ -99,8 +109,8 @@ function checkClose(held, terms, contract) {
   const leaving = mine.reduce((n, raw) => n + count(raw.pending_exercise_quantity) + count(raw.pending_assignment_quantity) + count(raw.pending_expiration_quantity), 0);
   const isSame = (/** @type {any} */ raw, /** @type {any} */ leg) => {
     if (leg?.option_id) return leg.option_id === contract.id;
-    const terms = toContract({ ...leg, type: leg?.option_type });
-    return raw.chain_symbol === contract.chainSymbol && terms?.optionType === contract.optionType && terms.strike === contract.strike && terms.expiration === contract.expiration;
+    const named = legContract(leg);
+    return raw.chain_symbol === contract.chainSymbol && named?.optionType === contract.optionType && named.strike === contract.strike && named.expiration === contract.expiration;
   };
   const closing = held.orders.reduce((n, raw) => {
     const left = count(raw?.quantity) - count(raw.processed_quantity) - count(raw.canceled_quantity);
@@ -109,7 +119,7 @@ function checkClose(held, terms, contract) {
   const free = Math.max(0, holds(held, contract, type) - Math.max(pending, closing) - leaving);
   if (free < terms.quantity) {
     const why = terms.side === "sell" ? "and El Dorado doesn't sell options to open at Robinhood" : "so it can't buy that many back";
-    throw notSent(`This account has ${free} ${name} ${type === "long" ? "it can sell" : "sold short that it can buy back"} now, fewer than ${terms.quantity}, ${why}. Contracts in an open closing order don't count.`);
+    throw notSent(`This account has ${free} ${name} ${type === "long" ? "it can sell" : "sold short that it can buy back"} now, fewer than ${terms.quantity}, ${why}. Contracts in a closing order that is open, or waits for approval, don't count.`);
   }
   if (terms.side !== "sell") return;
   const isShort = held.positions.some((raw) => raw?.type === "short" && raw.chain_symbol === contract.chainSymbol && count(raw.quantity) > 0);
