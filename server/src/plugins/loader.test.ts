@@ -120,7 +120,7 @@ describe("loadServerPlugins", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.9.0'
+      '[plugins] Skipping plugin "legacy": it targets pluginApi 1.x, but this El Dorado provides pluginApi 2.10.0'
     );
     expect(importServerEntry).not.toHaveBeenCalledWith("legacy");
     expect(result.loaded.map((p) => p.name)).toEqual(["ok"]);
@@ -778,6 +778,19 @@ describe("a reported connection status (Plugin API 2.2.0, #33)", () => {
     expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "Unlocked." });
     api.reportConnectionStatus({ ok: true });
     expect(pluginConnectionStatus("a")).toMatchObject({ state: "ok", message: "Connected." });
+  });
+
+  it("is the User's it names, or the first Admin's for the server, for a plugin with a per-user Setting (Plugin API 2.10.0, #127)", async () => {
+    const { api } = await loadKeeping((given) => {
+      given.registerSetting({ key: "token", label: "Token", type: "secret", perUser: true });
+      given.registerConnectionCheck(check);
+    });
+    actAsUser(2, () => api.reportConnectionStatus({ ok: false, message: "Refused." }, { server: true }));
+    expect(pluginConnectionStatus("a", 1)).toMatchObject({ state: "failed", message: "Refused." });
+    expect(pluginConnectionStatus("a", 2)).toEqual({ state: "not-checked" });
+    api.reportConnectionStatus({ ok: true }, { userId: 2 });
+    expect(pluginConnectionStatus("a", 2)).toMatchObject({ state: "ok" });
+    expect(pluginConnectionStatus("a")).toEqual({ state: "not-checked" });
   });
 
   it("is overwritten by the next Check", async () => {

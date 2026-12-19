@@ -280,13 +280,14 @@ async function runEntry(
     // plugin can call it from anywhere (say, the moment it locks itself). Ignored before the
     // plugin's registrations land, while it is switched off, and from a plugin with no check;
     // a malformed report is ignored too. A misuse is logged once per plugin.
-    reportConnectionStatus(report: PluginConnectionCheckResult) {
+    reportConnectionStatus(report: PluginConnectionCheckResult, options?: PluginSettingReadOptions) {
       if (!state.loaded()) return;
       if (!staged.connectionCheck) return logOnce("it registered no connection check");
       if (!state.enabled()) return;
       // A Plugin with per-user Settings is connected with each User's own (#65): a report made while
-      // the core calls it for a User is that User's. Any other report is the server's.
-      const userId = hasPerUserSettings(staged.settings) ? actingUserId() : undefined;
+      // the core calls it for a User is that User's, or the one's it names (Plugin API 2.10.0, #127).
+      // Any other report is the server's.
+      const userId = hasPerUserSettings(staged.settings) ? ownerOf(options) : undefined;
       if (!recordConnectionReport(id, report, userId)) {
         logOnce("a malformed connection status (it needs ok true or false, and a message when false)");
       }

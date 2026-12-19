@@ -10,7 +10,7 @@
 //
 // Plugin API 2.6.0 (#65): a Plugin with per-user Settings (a Broker's credentials) is checked with
 // each User's own, so a check run for a User, and a report made while the core calls the Plugin
-// for one, is that User's answer, kept apart from everyone else's. Anything else is the server's,
+// for one (or that names one, Plugin API 2.10.0, #127), is that User's answer, kept apart from everyone else's. Anything else is the server's,
 // which no User sees for such a Plugin: it isn't made with their credentials.
 //
 // The Settings board checks a Broker on load (#88), with the User's own credentials, but only when

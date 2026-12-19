@@ -103,6 +103,10 @@
 // and takes no orders. The core then refuses every order for it, and the order ticket leaves its
 // Linked Portfolios out. An older core fails a plugin whose Broker declares none.
 //
+// Plugin API 2.10.0 lets `reportConnectionStatus` name whose connection it is (#127), with the same
+// options as `getSetting`: a Market Data Source that finds the first Admin's sign-in refused reports
+// it as theirs. An older core ignores the second argument.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -113,7 +117,7 @@
 import type { ComponentType } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.9.0";
+export declare const PLUGIN_API_VERSION: "2.10.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
@@ -1040,8 +1044,9 @@ export interface ServerPluginApi {
    * any User may press Check, in the plugin's own row of their Settings board, and the check
    * runs for them (see
    * `actingUserId`), its answer theirs alone. A report (below) made while the core calls the
-   * plugin for a User is likewise that User's; one made outside any User's call is the server's,
-   * which no User is shown, since it wasn't made with their credentials.
+   * plugin for a User is likewise that User's, unless it names another; one made outside any
+   * User's call that names nobody is the server's, which no User is shown, since it wasn't made
+   * with their credentials.
    */
   registerConnectionCheck(check: PluginConnectionCheck): void;
   /**
@@ -1054,9 +1059,12 @@ export interface ServerPluginApi {
    * returned (and only from a plugin that registered a connection check); it never throws. It is
    * ignored while the plugin is switched off, before the plugin has loaded, and from a plugin
    * with no connection check. A malformed report (no `ok` boolean, or `ok: false` with no
-   * message) is ignored, and logged once.
+   * message) is ignored, and logged once. With `options` (Plugin API 2.10.0, #127), it is the
+   * connection of the User they name, as in `getSetting`: `{ server: true }` for the first Admin,
+   * whose credentials a Market Data Source uses. They mean nothing for a plugin with no `perUser`
+   * Setting.
    */
-  reportConnectionStatus(status: PluginConnectionCheckResult): void;
+  reportConnectionStatus(status: PluginConnectionCheckResult, options?: PluginSettingReadOptions): void;
   /**
    * Declares this plugin's setup steps (Plugin API 2.4.0, #42; see `PluginSetupStep`): a short
    * numbered checklist the Plugins page shows at the top of the plugin's pane, switched on or
