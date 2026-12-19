@@ -30,7 +30,7 @@ node plugins/robinhood/probe/cli.js redact             # redacted shapes of the 
   - the full `tools/list` (every page): names, descriptions, input schemas and annotations, plus the guard's verdict on each tool;
   - quotes for SPY and AAPL, with every timestamp in the answer compared with the local clock (`behindLocalClockSeconds`);
   - SPY's historical prices at every interval the tool lists, then at every `bounds`/session value it lists with one intraday interval (5-minute when offered), and the Market Sessions the bars fall in by the market calendar (`coversExtended`, `coversOvernight`). A required start time is set per interval to stay well under Robinhood's 5,000-bar cap, with a fifth of the range for bounds wider than the regular session;
-  - SPY's option chain, the nearest expiry in it, that expiry's call contracts, and whether greeks come in the chain, the contracts, an option market-data tool, or a quote for the contract's OCC symbol;
+  - SPY's option chain, the nearest expiry in it, that expiry's call contracts, and whether greeks (asked of the contract nearest the money) come in the chain, the contracts, an option market-data tool, or a quote for the contract's OCC symbol;
   - accounts, then balances and positions for every account (up to ten), to see their shapes.
 - **`redirect-matrix`** registers one client for each candidate redirect URI and records whether Robinhood accepted the registration and, if it did, the authorize URL to open by hand to see whether the authorize page takes it too. The candidates are `http://localhost:<port>/callback`, `http://127.0.0.1:<port>/callback`, `http://<LAN host>:<port>/callback` (`--lan-host`, by default this machine's `<hostname>.local`) and `<public URL>/callback` (`--public-url`, tried only when given). It saves no tokens and calls no tool.
 - **`redact [record.json]`** writes the redacted shapes of the latest `check` record, or of the one named, to `data/probe/robinhood/redacted/`. That output is what may be copied into this file.
@@ -79,4 +79,309 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 
 ## Findings
 
-None yet: the spike (#122) runs `redirect-matrix` and `check` with the maintainer's account and records here the real `tools/list`, the redirect URIs Robinhood accepts, any rate limits seen, bar intervals and sessions, option chains and greeks, and whether quotes are real-time.
+From the runs of 2026-12-18, 20:43–23:28 ET (#122), with the market closed. Server `robinhood-trading` 1.23.2. Two things are still open: whether quotes are real-time, and whether greeks arrive with values. Both need a run in regular hours.
+
+### Tools
+
+There are 88 tools. [`robinhood-mcp-tools.json`](robinhood-mcp-tools.json) holds each one's name, description, annotations and input schema, plus the output schema of the ones this epic uses. Read-only tools carry `readOnlyHint: true`; the others, `review_*_order` included, carry no annotations at all. Robinhood publishes output schemas, so a shape not seen here (a held position, an order with fills) can be taken from that file.
+
+Every answer is `{"data": ..., "guide": "..."}`. `guide` is prose for a chat agent, not data. Prices and quantities are decimal strings.
+
+### Signing in
+
+- The authorize page is `https://robinhood.com/oauth`, the token endpoint `https://api.robinhood.com/oauth2/token/`. Public client, PKCE S256, scope `internal`.
+- **Registration accepts every redirect URI tried:** `localhost`, `127.0.0.1`, a `.local` name, a LAN IP and a Tailscale name, all over plain HTTP. It answers each with the same shared client id.
+- **The authorize page** is known to take `http://localhost:<port>/callback`: that sign-in completed. The other addresses haven't been confirmed there, and a public HTTPS address is untested. Until they are, an install on another machine signs in on localhost through an SSH tunnel.
+- The stored refresh token worked on a later run, without signing in again.
+
+### Rate limits
+
+None seen: no 429 and no rate-limit headers in 34 tool calls at about one a second. The real limit is unknown.
+
+### Quotes
+
+`get_equity_quotes` takes a list of symbols and describes itself as real-time. At 23:27 ET on a Friday, the newest bid and ask were from 19:59:56 ET, the end of the post-market session, so this run **can't tell real-time from delayed**.
+
+`last_trade_price` is the last regular-session trade; `last_non_reg_trade_price` is the last one outside it. Use whichever has the newer timestamp.
+
+### Price Bars
+
+`get_equity_historicals` needs a `start_time` and returns at most 5,000 bars for an explicit interval. Only completed bars come back, so today's daily bar is missing until it closes.
+
+| Intervals | Result for SPY |
+|---|---|
+| `15second`, `30second`, `minute`, `5minute`, `10minute`, `15minute`, `30minute`, `hour`, `4hour` | Bars |
+| `day`, `week`, `month` | Bars |
+| `3month`, `6month`, `year`, `5year`, `10year`, `20year`, `50year` | Listed, but answered with an empty list and no error |
+
+| `bounds` | Hours covered, ET, from 5-minute bars |
+|---|---|
+| `regular` (default) | 09:30–16:00 |
+| `trading` | 09:00–18:00 |
+| `hyper_trading` | 07:00–20:00 |
+| `extended` | 04:00–20:00 |
+| `24_5` | All day from Sunday 20:00 to Friday 20:00 |
+| `24_7` | All day, every day, mostly filled with `interpolated` bars at weekends |
+
+- Drop bars marked `interpolated: true`: they carry no trades. SPY's monthly bars before September 1999 are all of this kind.
+- Each bar has a `session`: `reg`, `pre`, `post` or `overnight`. `24_7` never says `overnight`, so use `24_5` for overnight bars.
+- `24_5` has overnight bars from 20:00 to 21:00 ET, which El Dorado's market calendar counts as closed. It's the same gap as tastytrade's in #118.
+
+### Options
+
+- Option chains exist: `get_option_chains` gives expirations, `get_option_instruments` the contracts of an expiration with bid, ask and mark, 100 to a page and in no strike order.
+- `get_option_quotes` has `implied_volatility`, `delta`, `gamma`, `theta`, `vega` and `rho`, plus open interest and volume. They were all null for the one contract asked about, a deep in-the-money SPY call with no open interest. The script now asks about the contract nearest the money.
+- **Multi-leg orders exist:** `place_option_order` takes 2 to 4 legs. Opening more than one leg needs option level 3 and a margin or limited margin account.
+
+### Accounts
+
+- `get_accounts` lists the user's other accounts beside the MCP account. Exactly one has `agentic_allowed: true`, and that is the MCP account, the only one that can trade.
+- The Account Type is in `brokerage_account_type` (`individual` here); `type` is the trading type (`margin` and `limited_margin` here). `nickname` is there only when set. The balances come from `get_portfolio`, not from here.
+- `get_portfolio` and `get_equity_positions` answered for both accounts, the one that can't trade included. Neither held shares, so the position shape comes from the output schema.
+
+### Orders
+
+Read from the schemas; no order tool was called.
+
+- **Equity types:** `market`, `limit`, `stop_market`, `stop_limit`. **Time-in-force:** `gfd`, `gtc`. **`market_hours`:** `regular_hours`, `extended_hours`, `all_day_hours`; the last two take limit orders only.
+- `review_equity_order` and `review_option_order` simulate an order, for the Order Preview. They answer with `order_checks` and `customer_approval_required`.
+- **An order may wait for the user's approval.** If approvals are on for the account, `place_*_order` creates an approval that the user accepts or declines in the Robinhood app, and it can expire. Only the user can change that setting. `get_trade_approval_setting` and `get_trade_approvals` read it.
+- `ref_id` makes a retry safe: send the same one again after a transport failure.
+- Fills are the `executions` in `get_equity_orders` and `get_option_orders`.
+
+### Response shapes
+
+The `data` of each answer, redacted to types.
+
+`get_equity_quotes`:
+
+```json
+{
+ "results": [
+  {
+   "symbol": "string",
+   "quote": {
+    "symbol": "string",
+    "last_trade_price": "string (decimal)",
+    "venue_last_trade_time": "string (date-time)",
+    "last_non_reg_trade_price": "string (decimal)",
+    "venue_last_non_reg_trade_time": "string (date-time)",
+    "adjusted_previous_close": "string (decimal)",
+    "previous_close": "string (decimal)",
+    "previous_close_date": "string (date)",
+    "bid_price": "string (decimal)",
+    "venue_bid_time": "string (date-time)",
+    "ask_price": "string (decimal)",
+    "venue_ask_time": "string (date-time)",
+    "has_traded": "boolean",
+    "state": "string"
+   },
+   "close": {
+    "symbol": "string",
+    "date": "string (date)",
+    "price": "string (decimal)",
+    "interpolated": "boolean",
+    "source": "string"
+   }
+  }
+ ]
+}
+```
+
+`get_equity_historicals`:
+
+```json
+{
+ "results": [
+  {
+   "symbol": "string",
+   "interval": "string",
+   "bounds": "string",
+   "bars": [
+    {
+     "begins_at": "string (date-time)",
+     "open_price": "string (decimal)",
+     "close_price": "string (decimal)",
+     "high_price": "string (decimal)",
+     "low_price": "string (decimal)",
+     "volume": "number",
+     "session": "string"
+    }
+   ]
+  }
+ ]
+}
+```
+
+`get_option_chains`:
+
+```json
+{
+ "chains": [
+  {
+   "id": "string (uuid)",
+   "symbol": "string",
+   "can_open_position": "boolean",
+   "cash_component": null,
+   "expiration_dates": [
+    "string (date)"
+   ],
+   "trade_value_multiplier": "string (decimal)",
+   "underlying_instruments": [
+    {
+     "instrument": "string",
+     "symbol": "string"
+    }
+   ],
+   "min_ticks": {
+    "above_tick": "string (decimal)",
+    "below_tick": "string (decimal)",
+    "cutoff_price": "string (decimal)"
+   },
+   "late_close_state": "string",
+   "extended_hours_state": "string",
+   "settle_on_open": "boolean",
+   "sellout_time_to_expiration": "number"
+  }
+ ]
+}
+```
+
+`get_option_instruments`:
+
+```json
+{
+ "instruments": [
+  {
+   "id": "string (uuid)",
+   "chain_id": "string (uuid)",
+   "chain_symbol": "string",
+   "underlying_type": "string",
+   "expiration_date": "string (date)",
+   "sellout_datetime": "string (date-time)",
+   "strike_price": "string (decimal)",
+   "type": "string",
+   "state": "string",
+   "tradability": "string",
+   "trade_value_multiplier": "string (decimal)",
+   "min_ticks": {
+    "above_tick": "string (decimal)",
+    "below_tick": "string (decimal)",
+    "cutoff_price": "string (decimal)"
+   },
+   "quote": {
+    "mark_price": "string (decimal)",
+    "adjusted_mark_price": "string (decimal)",
+    "bid_price": "string (decimal)",
+    "ask_price": "string (decimal)",
+    "updated_at": "string (date-time)"
+   }
+  }
+ ],
+ "next": "string"
+}
+```
+
+`get_option_quotes`:
+
+```json
+{
+ "results": [
+  {
+   "quote": {
+    "instrument_id": "string (uuid)",
+    "ask_price": "string (decimal)",
+    "ask_size": "number",
+    "bid_price": "string (decimal)",
+    "bid_size": "number",
+    "break_even_price": "string (decimal)",
+    "adjusted_mark_price": "string (decimal)",
+    "mark_price": "string (decimal)",
+    "high_fill_rate_buy_price": "string (decimal)",
+    "low_fill_rate_buy_price": "string (decimal)",
+    "high_fill_rate_sell_price": "string (decimal)",
+    "low_fill_rate_sell_price": "string (decimal)",
+    "previous_close_price": "string (decimal)",
+    "previous_close_date": "string (date)",
+    "implied_volatility": null,
+    "delta": null,
+    "gamma": null,
+    "rho": null,
+    "theta": null,
+    "vega": null,
+    "open_interest": "number",
+    "volume": "number",
+    "chance_of_profit_long": null,
+    "chance_of_profit_short": null,
+    "updated_at": "string (date-time)"
+   },
+   "close": {
+    "instrument_id": "string (uuid)",
+    "symbol": "string",
+    "date": "string (date)",
+    "price": "string (decimal)",
+    "interpolated": "boolean",
+    "source": "string"
+   }
+  }
+ ]
+}
+```
+
+`get_accounts`:
+
+```json
+{
+ "accounts": [
+  {
+   "account_number": "string (decimal)",
+   "rhs_account_number": "string (decimal)",
+   "type": "string",
+   "unsettled_funds": "string (decimal)",
+   "brokerage_account_type": "string",
+   "is_default": "boolean",
+   "agentic_allowed": "boolean",
+   "option_level": "string",
+   "management_type": "string",
+   "affiliate": "string",
+   "state": "string",
+   "deactivated": "boolean",
+   "permanently_deactivated": "boolean"
+  }
+ ]
+}
+```
+
+`get_portfolio`:
+
+```json
+{
+ "total_value": "string (decimal)",
+ "equity_value": "string (decimal)",
+ "options_value": "string (decimal)",
+ "futures_value": "string (decimal)",
+ "event_contracts_value": "string (decimal)",
+ "crypto_value": "string (decimal)",
+ "cash": "string (decimal)",
+ "pending_deposits": "string (decimal)",
+ "mutual_funds_value": "string (decimal)",
+ "fixed_income_value": "string (decimal)",
+ "currency": "string",
+ "buying_power": {
+  "buying_power": "string (decimal)",
+  "unleveraged_buying_power": "string (decimal)",
+  "display_currency": "string"
+ },
+ "crypto_buying_power": {
+  "buying_power": "string (decimal)"
+ }
+}
+```
+
+`get_equity_positions`:
+
+```json
+{
+ "positions": []
+}
+```

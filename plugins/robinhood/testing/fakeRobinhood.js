@@ -18,6 +18,8 @@ export const BALANCES = { equity: "98765.43", cash: "4321.09", buying_power: "86
 export const POSITION = { symbol: "AAPL", quantity: "17.5", average_buy_price: "187.23", market_value: "3456.78" };
 export const OPTION_ID = "c0ffee00-1111-4222-8333-444455556666";
 export const OPTION_OCC = "SPY   261218C00600000";
+/** A deep in-the-money contract, listed first as Robinhood's page may, which has no greeks. */
+export const DEEP_OPTION_ID = "c0ffee00-1111-4222-8333-444455557777";
 
 const readOnly = { readOnlyHint: true, destructiveHint: false };
 const symbolProp = { type: "string", description: "Ticker symbol" };
@@ -127,9 +129,9 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
       case "get_option_chain":
         return { symbol: args.symbol, expiration_dates: ["2026-12-14", "2026-12-21", "2026-12-18", "2027-01-15"] };
       case "get_option_instruments":
-        return { results: [{ id: OPTION_ID, occ_symbol: OPTION_OCC, chain_symbol: args.chain_symbol, expiration_date: args.expiration_date, strike_price: "600.0000", type: args.type ?? "call" }] };
+        return { results: [{ id: DEEP_OPTION_ID, chain_symbol: args.chain_symbol, expiration_date: args.expiration_date, strike_price: "420.0000", type: args.type ?? "call" }, { id: OPTION_ID, occ_symbol: OPTION_OCC, chain_symbol: args.chain_symbol, expiration_date: args.expiration_date, strike_price: "600.0000", type: args.type ?? "call" }] };
       case "get_option_market_data":
-        return { results: args.instrument_ids.map((/** @type {string} */ id) => ({ instrument_id: id, mark_price: "4.20", delta: "0.5012", gamma: "0.0301", theta: "-0.4100", vega: "0.1500", implied_volatility: "0.1820" })) };
+        return { results: args.instrument_ids.map((/** @type {string} */ id) => ({ instrument_id: id, mark_price: "4.20", ...(id === DEEP_OPTION_ID ? { delta: null, gamma: null } : { delta: "0.5012", gamma: "0.0301", theta: "-0.4100", vega: "0.1500", implied_volatility: "0.1820" }) })) };
       case "get_accounts":
         return {
           results: [
