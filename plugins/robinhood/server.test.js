@@ -42,6 +42,7 @@ async function setup(options = {}) {
     registerSetupSteps: (steps) => (registered.steps = steps),
     registerConnectionCheck: (check) => (registered.check = check),
     registerRouter: (router) => (registered.router = router),
+    registerBroker: (broker) => (registered.broker = broker),
     reportConnectionStatus: (status) => reports.push([acting.getStore(), status]),
     onUserRemoved: (listener) => removed.push(listener),
   };

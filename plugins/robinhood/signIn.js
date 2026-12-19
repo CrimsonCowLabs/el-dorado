@@ -48,7 +48,7 @@ function page(text, { goBack = false } = {}) {
  *   pluginId: string;
  *   actingUserId: () => number | undefined;
  *   onSignedIn: (userId: number) => Promise<void>;
- *   onSignedOut: () => void;
+ *   onSignedOut: (userId: number) => void;
  * }} options `onSignedIn` is awaited before the browser goes back, so the row's lamp is already right.
  */
 export function createSignIn({ fetch, oauthServer, client, pluginId, actingUserId, onSignedIn, onSignedOut }) {
@@ -142,7 +142,7 @@ export function createSignIn({ fetch, oauthServer, client, pluginId, actingUserI
     } catch (err) {
       return res.status(409).json({ error: `Couldn't sign out: ${err instanceof Error ? err.message : "unknown error"}.` });
     }
-    onSignedOut();
+    onSignedOut(userId);
     res.json({});
   });
   router.get("/callback", async (req, res) => {

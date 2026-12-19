@@ -31,11 +31,39 @@ import { refresh } from "./oauth.js";
  *   savedAs: string;
  *   saveFailed: boolean;
  *   mcp: ReturnType<typeof createMcpSession>;
+ *   inTurn: ReturnType<typeof atMost>;
+ *   paused: { until: number; error: RobinhoodError } | null;
  * }} Session
  */
 
 /** How long before an access token expires it is refreshed. */
 const REFRESH_EARLY_MS = 60_000;
+/** How many tool calls one sign-in has under way at once: Robinhood publishes no rate limit (ADR-0026). */
+export const MAX_CALLS_AT_ONCE = 4;
+
+/** How long a sign-in's calls stop after a 429 that doesn't say, and the longest they stop when it does. */
+const PAUSE_MS = 10_000;
+const MAX_PAUSE_MS = 60_000;
+
+/** Runs at most `max` tasks at once, the rest waiting their turn. @param {number} max */
+function atMost(max) {
+  let running = 0;
+  /** @type {(() => void)[]} */
+  const waiting = [];
+  /** @template T @param {() => Promise<T>} task @returns {Promise<T>} */
+  return async (task) => {
+    if (running < max) running++;
+    else await new Promise((resolve) => waiting.push(() => resolve(undefined)));
+    try {
+      return await task();
+    } finally {
+      // The turn passes to the next in line, if any.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
 
 /**
  * A sign-in as its Setting holds it: the client id it was made with, since a refresh must name it,
@@ -73,7 +101,7 @@ export function createRobinhoodClient({ fetch, oauthServer, store, onRefused = (
   const lastSeen = new Map();
 
   /** @param {SignIn} signIn @returns {Session} */
-  const newSession = (signIn) => ({ ...signIn, savedAs: packSignIn(signIn), saveFailed: false, access: null, refreshing: null, refused: null, mcp: createMcpSession(fetch) });
+  const newSession = (signIn) => ({ ...signIn, savedAs: packSignIn(signIn), saveFailed: false, access: null, refreshing: null, refused: null, mcp: createMcpSession(fetch), inTurn: atMost(MAX_CALLS_AT_ONCE), paused: null });
 
   /** Drops the session `who` last used, unless it is `value`'s. @param {Who} who @param {string | undefined} value */
   function dropOld(who, value) {
@@ -151,6 +179,13 @@ export function createRobinhoodClient({ fetch, oauthServer, store, onRefused = (
   /** @param {Who} who @param {string} name @param {Record<string, unknown>} args */
   async function callTool(who, name, args) {
     const session = sessionOf(who);
+    return session.inTurn(() => callInSession(who, session, name, args));
+  }
+
+  /** @param {Who} who @param {Session} session @param {string} name @param {Record<string, unknown>} args */
+  async function callInSession(who, session, name, args) {
+    // Robinhood asked for a pause: it isn't asked again until that is over.
+    if (session.paused && session.paused.until > Date.now()) throw session.paused.error;
     try {
       const token = await accessToken(who, session);
       try {
@@ -169,6 +204,9 @@ export function createRobinhoodClient({ fetch, oauthServer, store, onRefused = (
       }
     } catch (err) {
       if (err instanceof RobinhoodError && err.reason === "refused") onRefused(who, err);
+      if (err instanceof RobinhoodError && err.reason === "rate-limited") {
+        session.paused = { until: Date.now() + Math.min(err.retryAfterMs ?? PAUSE_MS, MAX_PAUSE_MS), error: err };
+      }
       throw err;
     }
   }

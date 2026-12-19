@@ -83,6 +83,19 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 - **The redirect is `http://localhost:<port>/callback`**, on the web app's own port, so an SSH tunnel to that one port is enough. The spike confirmed this form with the check script's port 8765; the web app's port, usually 3000, hasn't been tried.
 - **Calls** go through `client.js`: `asUser(userId).callTool(name, args)` for a User's Broker and `asFirstAdmin().callTool(name, args)` for market data, both answering the tool's `data`. Calls that share a sign-in share one refresh, since Robinhood may replace the refresh token each time.
 
+## The Plugin's Broker (#125)
+
+Read-only so far (`broker.js`, `accountData.js`). No position has been seen live, so the points marked **unconfirmed** are read from the schemas and need checking on an account that holds something.
+
+- **Accounts.** The id is `account_number`; a name shows only its last 4 digits. `individual`, `ira_traditional` and `ira_roth` have an Account Type here; any other type is left for the User to confirm. An account is left out only when `permanently_deactivated`.
+- **Positions** follow every `next`. Any page that fails, or a position El Dorado can't read, fails the sync, and the last one stays on show.
+- **Option contracts.** A position names its contract by `option_id` only, so strike and call/put come from `get_option_instruments` by `ids`, kept for an hour. That tool answers only `active` contracts unless asked, so `expired` and `inactive` are asked for the rest. A contract still not found fails the sync: El Dorado never guesses one.
+- **An option's `average_price`** is described as a "signed cost basis per contract". It is taken as dollars for the whole contract and divided by `trade_value_multiplier`. **Unconfirmed.**
+- **Marks** are the newest trade of `get_equity_quotes` and the `mark_price` of `get_option_quotes`. They are left out when they fail, or haven't come 3.5 seconds into a sync (the core allows 5).
+- **Pacing.** A sign-in has at most 4 calls under way at once. After a 429, its calls fail at once until Robinhood's `Retry-After` has passed (10 seconds without one, at most 60).
+- **Account value.** A Portfolio's value and its Daily Valuation are its Positions plus `cash`, as for tastytrade. Crypto, futures, event contracts, mutual funds and fixed income aren't Positions here, so only Net Liq (`total_value`) counts them. Whether `cash` leaves out money held for open orders or as option collateral is **unconfirmed**: if it does, the value is short by that much.
+- **Symbols.** Robinhood's `BRK.B` is `BRK-B` in El Dorado.
+
 ## Findings
 
 From the runs of 2026-12-18, 20:43–23:28 ET (#122), with the market closed. Server `robinhood-trading` 1.23.2. Two things are still open: whether quotes are real-time, and whether greeks arrive with values. Both need a run in regular hours.

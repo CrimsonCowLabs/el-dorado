@@ -87,12 +87,14 @@ const bars = (times) => times.map((begins_at) => ({ begins_at, open_price: "600.
  *   expiresIn?: number;
  *   streams?: boolean;
  *   keepsSessions?: boolean;
+ *   answers?: (name: string, args: any) => any;
  * }} options `rateLimitedCalls`: which MCP POSTs (1-based) answer 429. `rotates`: whether a refresh
  *   replaces the refresh token (it does by default). `expiresIn`: an access token's seconds.
  *   `streams`: answer tool calls as an event stream. `keepsSessions`: name an MCP session and
- *   refuse a call without it.
+ *   refuse a call without it. `answers`: a tool call's data, asked before the guesses here
+ *   (fakeAccounts.js); undefined leaves it to them, and an error is the tool's own.
  */
-export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(uri), rateLimitedCalls = [], rotates = true, expiresIn = 3600, streams = false, keepsSessions = false }) {
+export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(uri), rateLimitedCalls = [], rotates = true, expiresIn = 3600, streams = false, keepsSessions = false, answers = () => undefined }) {
   /** @type {Map<string, { redirect_uris: string[]; client_name: string; token_endpoint_auth_method: string }>} */
   const clients = new Map();
   /** @type {Map<string, { clientId: string; challenge: string; redirectUri: string }>} */
@@ -177,9 +179,16 @@ export function createFakeRobinhood({ now, acceptRedirect = (uri) => /^http:\/\/
       const args = /** @type {any} */ (request.params.arguments ?? {});
       log.toolCalls.push({ name, arguments: args });
       log.callers.push(signIn);
+      const content = (/** @type {unknown} */ data) => ({ content: [{ type: "text", text: JSON.stringify({ data, guide: "Prose for a chat agent." }) }] });
+      try {
+        const data = answers(name, args);
+        if (data !== undefined) return content(data);
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: /** @type {Error} */ (err).message }] };
+      }
       if (!TOOLS.some((t) => t.name === name)) return { isError: true, content: [{ type: "text", text: `Unknown tool ${name}` }] };
       if (name === "get_quotes" && args.symbols.some((/** @type {string} */ s) => !/^[A-Z]+$/.test(s))) return { isError: true, content: [{ type: "text", text: "Unknown symbol." }] };
-      return { content: [{ type: "text", text: JSON.stringify({ data: answer(name, args), guide: "Prose for a chat agent." }) }] };
+      return content(answer(name, args));
     });
     return server;
   }

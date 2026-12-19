@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRobinhoodClient, packSignIn, unpackSignIn } from "./client.js";
+import { MAX_CALLS_AT_ONCE, createRobinhoodClient, packSignIn, unpackSignIn } from "./client.js";
 import { RobinhoodError } from "./http.js";
 import { MCP_URL, authorizeUrl, discover, exchangeCode, pkce, register } from "./oauth.js";
 import { MCP_URL as GUARDED_MCP_URL } from "./probe/guard.js";
@@ -52,6 +52,34 @@ const reasonOf = (promise) => promise.then(() => "ok", (err) => (err instanceof 
 describe("the Robinhood client", () => {
   it("talks to the server the check script's guard names", () => {
     expect(MCP_URL).toBe(GUARDED_MCP_URL);
+  });
+
+  it("stops asking for as long as a 429 says, then goes on", async () => {
+    const { client, fake, signIn } = setup({ rateLimitedCalls: [3] }); // after the handshake's two
+    await signIn(BEA);
+    const bea = client.asUser(BEA);
+    expect(await reasonOf(bea.callTool("get_accounts"))).toBe("rate-limited");
+    expect(await reasonOf(bea.callTool("get_accounts"))).toBe("rate-limited");
+    expect(fake.log.rpc.filter((m) => m === "tools/call")).toHaveLength(1);
+    later(3_000);
+    expect(await reasonOf(bea.callTool("get_accounts"))).toBe("ok");
+  });
+
+  it("has only a few calls of one sign-in under way at once, and runs every one, failures included", async () => {
+    let [under, most] = [0, 0];
+    const { client, fake, signIn, hooks } = setup({ answers: (_name, args) => { if (args.fail) throw new Error("no"); } });
+    await signIn(BEA);
+    const bea = client.asUser(BEA);
+    await bea.callTool("get_accounts");
+    hooks.before = async () => {
+      most = Math.max(most, ++under);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      under--;
+    };
+    const done = await Promise.allSettled(Array.from({ length: 11 }, (_, i) => bea.callTool("get_accounts", i < 5 ? { fail: true } : {})));
+    expect(done.map((d) => d.status)).toEqual([...Array(5).fill("rejected"), ...Array(6).fill("fulfilled")]);
+    expect(most).toBe(MAX_CALLS_AT_ONCE);
+    expect(fake.log.toolCalls).toHaveLength(12);
   });
 
   it("calls a tool as each User with their own sign-in, and as the first Admin for the server", async () => {

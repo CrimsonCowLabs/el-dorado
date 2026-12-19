@@ -10,12 +10,14 @@
 //   - a router that runs the OAuth sign-in and sign-out (signIn.js), which the setup steps' buttons
 //     press.
 //   - the setup steps (Plugin API 2.4.0), with what the User must know before they sign in.
+//   - a Broker, read-only so far (broker.js, #125): each User's accounts, balances and positions.
 //   - a connection check, read-only (connectionCheck.js). Between Checks the Plugin reports a
 //     sign-in Robinhood refuses, and a sign-out, the moment it happens (Plugin API 2.2.0).
 //
 // Calls are made as a User, with their own sign-in, or as the first Admin for what every User
-// shares (client.js): `client.asUser(userId)` for a Broker, `client.asFirstAdmin()` for a Market
-// Data Source. Neither is registered yet (#125, #127).
+// shares (client.js): `client.asUser(userId)` for the Broker, `client.asFirstAdmin()` for a Market
+// Data Source, which isn't registered yet (#127).
+import { createRobinhoodBroker } from "./broker.js";
 import { createRobinhoodClient } from "./client.js";
 import { checkConnection } from "./connectionCheck.js";
 import { discover } from "./oauth.js";
@@ -100,6 +102,9 @@ export function createRobinhoodPlugin({ fetch, log = (line) => console.warn(line
       log,
     });
 
+    const { broker, forget } = createRobinhoodBroker({ client, actingUserId: () => api.actingUserId(), log });
+    api.registerBroker(broker);
+
     /** @param {number | undefined} userId */
     const check = (userId) => checkConnection(userId === undefined ? client.asFirstAdmin() : client.asUser(userId));
     api.registerConnectionCheck(() => check(api.actingUserId()));
@@ -111,17 +116,22 @@ export function createRobinhoodPlugin({ fetch, log = (line) => console.warn(line
       pluginId: api.pluginId,
       actingUserId: () => api.actingUserId(),
       onSignedIn: async (userId) => {
+        forget(userId);
         const answer = await check(userId);
         // Not if they signed out while it was checked.
         if (client.asUser(userId).signedIn()) api.reportConnectionStatus(answer);
       },
-      onSignedOut: () => api.reportConnectionStatus({ ok: false, message: "Signed out of Robinhood." }),
+      onSignedOut: (userId) => {
+        forget(userId);
+        api.reportConnectionStatus({ ok: false, message: "Signed out of Robinhood." });
+      },
     });
     api.registerRouter(signIn.router);
 
     api.onUserRemoved((userId) => {
       signIn.forget(userId);
       client.forget(userId);
+      forget(userId);
     });
   };
 }

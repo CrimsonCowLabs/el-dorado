@@ -1,0 +1,226 @@
+// @ts-check
+// Robinhood accounts for the fake MCP server (#125): the account, balance, position, contract and
+// quote tools, answering in the shapes the spike recorded. Every call's arguments and every answer
+// are checked against that tool's own schemas in docs/research/robinhood-mcp-tools.json, so a test
+// can't pass on a shape Robinhood doesn't have. All numbers are made up.
+import { readFileSync } from "node:fs";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+
+/** @type {{ name: string; inputSchema: any; outputSchema?: any }[]} */
+const RECORDED = JSON.parse(readFileSync(new URL("../../../docs/research/robinhood-mcp-tools.json", import.meta.url), "utf8"));
+const validator = new AjvJsonSchemaValidator();
+
+/** @param {string} what @param {any} schema @param {unknown} value */
+function check(what, schema, value) {
+  const { valid, errorMessage } = validator.getValidator(schema)(value);
+  if (!valid) throw new Error(`${what} isn't Robinhood's: ${errorMessage}`);
+}
+
+/** @param {Record<string, unknown> & { account_number: string }} over */
+export const account = (over) => ({
+  rhs_account_number: over.account_number,
+  type: "margin",
+  brokerage_account_type: "individual",
+  is_default: false,
+  agentic_allowed: false,
+  option_level: "option_level_2",
+  state: "active",
+  deactivated: false,
+  permanently_deactivated: false,
+  ...over,
+});
+
+/** @param {Record<string, unknown>} [over] */
+export const portfolio = (over) => ({
+  total_value: "0",
+  equity_value: "0",
+  options_value: "0",
+  futures_value: "0",
+  event_contracts_value: "0",
+  crypto_value: "0",
+  cash: "0",
+  pending_deposits: "0",
+  mutual_funds_value: "0",
+  fixed_income_value: "0",
+  currency: "USD",
+  buying_power: { buying_power: "0", unleveraged_buying_power: "0", display_currency: "USD" },
+  ...over,
+});
+
+/** @param {string} symbol @param {string} quantity @param {Record<string, unknown>} [over] */
+export const stock = (symbol, quantity, over) => ({
+  symbol,
+  quantity,
+  intraday_quantity: "0",
+  average_buy_price: "100.0000",
+  shares_available_for_sells: "0",
+  shares_held_for_sells: "0",
+  shares_held_for_stock_grants: "0",
+  shares_held_for_options_events: "0",
+  shares_held_for_asset_transfer: "0",
+  shares_pending_from_options_events: "0",
+  type: "long",
+  ...over,
+});
+
+/** @param {string} optionId @param {Record<string, unknown>} [over] */
+export const option = (optionId, over) => ({
+  option_id: optionId,
+  chain_id: "chain-1",
+  chain_symbol: "SPY",
+  type: "long",
+  quantity: "1.0000",
+  average_price: "250.0000",
+  expiration_date: "2027-01-15",
+  trade_value_multiplier: "100.0000",
+  intraday_average_open_price: "0",
+  intraday_quantity: "0",
+  pending_buy_quantity: "0",
+  pending_sell_quantity: "0",
+  pending_exercise_quantity: "0",
+  pending_assignment_quantity: "0",
+  pending_expiration_quantity: "0",
+  ...over,
+});
+
+/** @param {string} id @param {Record<string, unknown>} [over] */
+export const contract = (id, over) => ({
+  id,
+  chain_id: "chain-1",
+  chain_symbol: "SPY",
+  underlying_type: "equity",
+  expiration_date: "2027-01-15",
+  sellout_datetime: "2027-01-15T20:30:00Z",
+  strike_price: "600.0000",
+  type: "call",
+  state: "active",
+  tradability: "tradable",
+  trade_value_multiplier: "100.0000",
+  min_ticks: { above_tick: "0.05", below_tick: "0.01", cutoff_price: "3.00" },
+  ...over,
+});
+
+/** @param {string} symbol @param {string} price @param {Record<string, unknown>} [over] */
+export const stockQuote = (symbol, price, over) => ({
+  symbol,
+  last_trade_price: price,
+  venue_last_trade_time: "2026-12-21T14:59:58Z",
+  last_non_reg_trade_price: null,
+  venue_last_non_reg_trade_time: null,
+  adjusted_previous_close: price,
+  previous_close: price,
+  previous_close_date: "2026-12-18",
+  bid_price: price,
+  venue_bid_time: "2026-12-21T14:59:58Z",
+  ask_price: price,
+  venue_ask_time: "2026-12-21T14:59:58Z",
+  has_traded: true,
+  state: "active",
+  ...over,
+});
+
+/** @param {string} id @param {string} mark */
+const optionQuote = (id, mark) => ({
+  instrument_id: id,
+  ask_price: mark,
+  ask_size: 1,
+  bid_price: mark,
+  bid_size: 1,
+  break_even_price: "0",
+  adjusted_mark_price: mark,
+  mark_price: mark,
+  high_fill_rate_buy_price: mark,
+  low_fill_rate_buy_price: mark,
+  high_fill_rate_sell_price: mark,
+  low_fill_rate_sell_price: mark,
+  previous_close_price: mark,
+  previous_close_date: "2026-12-18",
+  implied_volatility: null,
+  delta: null,
+  gamma: null,
+  rho: null,
+  theta: null,
+  vega: null,
+  open_interest: 0,
+  volume: 0,
+  chance_of_profit_long: null,
+  chance_of_profit_short: null,
+  updated_at: "2026-12-21T14:59:58Z",
+});
+
+/**
+ * @typedef {{
+ *   accounts: any[] | null;
+ *   portfolios: Record<string, any>;
+ *   stocks: Record<string, any[]>;
+ *   options: Record<string, any[]>;
+ *   contracts: any[];
+ *   stockQuotes: any[];
+ *   optionMarks: Record<string, string>;
+ *   pageSize: number;
+ *   failing: (name: string, args: any) => string | undefined;
+ * }} Book `failing` names the tool error to answer a call with, if any.
+ */
+
+/** An empty book, for a test to fill in. @param {Partial<Book>} [over] @returns {Book} */
+export const book = (over) => ({
+  accounts: [],
+  portfolios: {},
+  stocks: {},
+  options: {},
+  contracts: [],
+  stockQuotes: [],
+  optionMarks: {},
+  pageSize: 2,
+  failing: () => undefined,
+  ...over,
+});
+
+/**
+ * Answers the tools a book covers, read afresh on every call, and undefined for any other.
+ * @param {Book} held
+ * @returns {(name: string, args: any) => any}
+ */
+export function answersFrom(held) {
+  /** @param {string} key @param {any[] | undefined} items @param {string | undefined} cursor */
+  const page = (key, items, cursor) => {
+    const from = cursor ? Number(cursor.replace("cursor-", "")) : 0;
+    const to = from + held.pageSize;
+    // As Robinhood may, an empty list is null and the last page has no next.
+    return { [key]: items?.length ? items.slice(from, to) : null, ...(items && to < items.length ? { next: `cursor-${to}` } : {}) };
+  };
+  /** @param {string} name @param {any} args */
+  const dataOf = (name, args) => {
+    switch (name) {
+      case "get_accounts":
+        return { accounts: held.accounts };
+      case "get_portfolio":
+        return held.portfolios[args.account_number];
+      case "get_equity_positions":
+        return page("positions", held.stocks[args.account_number], args.cursor);
+      case "get_option_positions":
+        return page("positions", held.options[args.account_number], args.cursor);
+      case "get_option_instruments": {
+        const ids = args.ids.split(",");
+        return page("instruments", held.contracts.filter((c) => ids.includes(c.id) && c.state === (args.state ?? "active")), args.cursor);
+      }
+      case "get_equity_quotes":
+        return { results: held.stockQuotes.filter((q) => args.symbols.includes(q.symbol)).map((quote) => ({ symbol: quote.symbol, quote })) };
+      case "get_option_quotes":
+        return { results: args.instrument_ids.filter((/** @type {string} */ id) => id in held.optionMarks).map((/** @type {string} */ id) => ({ quote: optionQuote(id, held.optionMarks[id]) })) };
+      default:
+        return undefined;
+    }
+  };
+  return (name, args) => {
+    const failure = held.failing(name, args);
+    if (failure) throw new Error(failure);
+    const data = dataOf(name, args);
+    if (data === undefined) return undefined;
+    const recorded = RECORDED.find((t) => t.name === name);
+    if (!recorded) throw new Error(`Robinhood has no tool ${name}`);
+    check(`${name}'s arguments`, recorded.inputSchema, args);
+    check(`${name}'s answer`, recorded.outputSchema, { data, guide: "" });
+    return data;
+  };
+}
