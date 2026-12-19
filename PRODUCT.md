@@ -32,7 +32,7 @@ Success means the trader keeps it open all session and trusts what it shows and 
 - Quotes refresh every second and the heatmap every few seconds. The trading day follows market sessions: 23/5 sessions, extended hours and per-symbol options windows (ADR-0012, ADR-0013).
 - First run goes through the Setup Wizard and a Tour. After that, Settings are stored in SQLite, with env vars layered on top (ADR-0010).
 - The app is reached at a configured `WEB_ORIGIN`, often over plain HTTP or an IP address, where browsers allow no passkey. The sign-in page doubles as the landing page, and no other page is public.
-- Brokers come from Plugins (paper-broker, tastytrade). A Linked Portfolio shows the Positions that its Broker reports.
+- Brokers come from Plugins (paper-broker, tastytrade, Robinhood). A Linked Portfolio shows the Positions that its Broker reports.
 
 ## Capabilities and Constraints
 
@@ -55,7 +55,7 @@ Success means the trader keeps it open all session and trusts what it shows and 
 
 - Screenshots of the current UI: `docs/screenshots/` (dashboard, chart, heatmap, crypto, news).
 - Product docs: `README.md`, the `CONTEXT.md` glossary and decision records in `docs/adr/` (0001–0021).
-- Example and first-party plugins: `plugins/example`, `plugins/paper-broker`, `plugins/tastytrade`.
+- Example and first-party plugins: `plugins/example`, `plugins/paper-broker`, `plugins/tastytrade`, `plugins/robinhood`.
 - Absent, and not to be invented: testimonials, user counts, performance benchmarks, press, and Plugin prices or a Plugin catalog.
 
 ## Product Principles

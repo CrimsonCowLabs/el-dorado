@@ -86,12 +86,13 @@ describe("the Robinhood plugin", () => {
     expect(registered.setting).toMatchObject({ key: "sign_in", type: "secret", perUser: true, managed: true });
   });
 
-  it("tells the User, before they sign in, whose agreement and risk it is and which account can trade", () => {
+  it("tells the User, before they sign in, whose agreement and risk it is, which account can trade and that Robinhood may ask for approval", () => {
     const signInStep = SETUP_STEPS.findIndex((s) => s.action?.label === "Sign in with Robinhood");
     const before = SETUP_STEPS.slice(0, signInStep).map((s) => s.text).join("\n");
     expect(before).toMatch(/your own Robinhood Customer Agreement/);
     expect(before).toMatch(/you bear the risk of every trade El Dorado places/);
     expect(before).toMatch(/can only trade from that account/);
+    expect(before).toMatch(/Robinhood may ask you to approve an order in its app before it is placed/);
     expect(before).toMatch(/ssh -L 3000:localhost:3000/);
     expect(SETUP_STEPS[signInStep].settings).toEqual(["sign_in"]);
   });

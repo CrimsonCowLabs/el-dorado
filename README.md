@@ -42,7 +42,7 @@ A paid Plugin sells access to a hosted API. Its client package is MIT like any o
 
 ### How it differs from upstream
 
-- **Brokers and trading**: Broker and Market Data Source contracts in the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)); Linked Portfolios that import their Broker's fills; an order ticket for single‑leg and multi‑leg (up to 4 Legs) orders; an open‑orders widget that replaces and cancels working orders; Pending Orders proposed from AI chat; Trade Grants that let a Plugin trade through the core; extended‑session orders ([ADR-0013](docs/adr/0013-orders-name-their-market-sessions-in-a-separate-optional-field.md)). Brokers come from the paper‑broker plugin and the [tastytrade plugin](#use-tastytrade-for-market-data-and-your-accounts).
+- **Brokers and trading**: Broker and Market Data Source contracts in the Plugin API ([ADR-0011](docs/adr/0011-brokers-and-market-data-sources-are-core-plugin-api-contracts-and-the-broker-owns-a-linked-portfolio.md)); Linked Portfolios that import their Broker's fills; an order ticket for single‑leg and multi‑leg (up to 4 Legs) orders; an open‑orders widget that replaces and cancels working orders; Pending Orders proposed from AI chat; Trade Grants that let a Plugin trade through the core; extended‑session orders ([ADR-0013](docs/adr/0013-orders-name-their-market-sessions-in-a-separate-optional-field.md)). Brokers come from the paper‑broker plugin, the [tastytrade plugin](#use-tastytrade-for-market-data-and-your-accounts) and the [Robinhood plugin](#use-robinhood-for-market-data-and-your-accounts).
 - **Plugins and setup**: the [Plugin API](#-plugins) and its [example plugin](#try-the-example-plugin) ([ADR-0008](docs/adr/0008-paid-plugins-sell-hosted-apis-through-build-time-npm-plugins-with-no-licensing-code-in-core.md)); the Plugins page to switch plugins on and off, edit Plugin Settings, check a plugin's status and paste the License Key; the first‑run Setup Wizard and Tour; Settings stored in SQLite with env vars on top ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)); a [batteries‑included image](#-docker) with every first‑party plugin installed and switched off.
 - **AI assistant**: Ollama Cloud ([ADR-0001](docs/adr/0001-ollama-cloud-uses-native-api-not-anthropic-shim.md)), self‑hosted Ollama, Groq and [OpenAI Codex](#openai-codex-sign-in-with-chatgpt) (signed in with a ChatGPT account, [ADR-0014](docs/adr/0014-openai-codex-llm-provider-signs-in-with-a-chatgpt-device-code-on-the-codex-backend.md)) as LLM Providers beside Anthropic; a [Fallback Provider](#rate-limit-fallback) on rate limits; image input with a [Vision Model](#vision-models) ([ADR-0003](docs/adr/0003-image-input-adds-a-vision-model-not-a-second-active-provider.md)); Tool Calls for research (quotes, option chains, news) and ledger lookups; Memory Entries; Pending Actions; the append‑only Audit Log ([ADR-0002](docs/adr/0002-ai-assistant-expansion-is-internal-ledger-only-with-gated-writes.md)).
 - **Options and portfolio**: option positions in the ledger; Credit Spreads shown as one row with live P&L and a hold, close, roll or let‑expire recommendation ([ADR-0004](docs/adr/0004-credit-spreads-link-legs-via-spread-id-not-a-new-table.md)); a daily Credit Spread Scanner over the S&P 500 and Nasdaq 100; Black‑Scholes delta and implied volatility on the option chain.
@@ -361,7 +361,7 @@ Then open **http://localhost:3000**; the Setup Wizard works the same as above. P
 
 There are two images:
 
-- **Batteries-included** (`docker compose up --build`, above, the default): the app with every first-party [plugin](#-plugins) installed and switched off. Today that's the example plugin, the paper broker and tastytrade. Open **the Plugins page** and switch a plugin on. Its routes and AI tools work from the next request and its widgets appear from the next page load, with no rebuild or restart. The plugins come from `eldorado.batteries.json`, and each starts switched off.
+- **Batteries-included** (`docker compose up --build`, above, the default): the app with every first-party [plugin](#-plugins) installed and switched off. Today that's the example plugin, the paper broker, tastytrade and Robinhood. Open **the Plugins page** and switch a plugin on. Its routes and AI tools work from the next request and its widgets appear from the next page load, with no rebuild or restart. The plugins come from `eldorado.batteries.json`, and each starts switched off.
 - **Stock**: the same app with no plugins. Build and start it with:
 
   ```bash
@@ -469,6 +469,59 @@ The credentials and the 15-minute access tokens made from them stay on the API s
 
 A read-only check script for maintainers, `plugins/tastytrade/probe/cli.js` (#35), runs the live market-data checks on production and the extended-hours order checks on the sandbox, with the first Admin's tastytrade credentials from Settings › tastytrade; [docs/research/tastytrade-api.md](docs/research/tastytrade-api.md#the-check-script-35) says how to set it up, run each mode (through `probe/docker-run.sh` when El Dorado runs in Docker) and schedule it.
 
+### Use Robinhood for market data and your accounts
+
+`plugins/robinhood` (free, MIT) links your Robinhood accounts as Linked Portfolios, places orders for stocks and single options (no spreads), and serves quotes, Price Bars and option chains. It uses only Robinhood's official [Agentic Trading MCP server](https://robinhood.com/us/en/support/articles/agentic-trading-overview/#ConnectyourAIagent), and El Dorado never sees your Robinhood password. It is in the batteries-included image, switched off; from source, list `{ "name": "@crimsoncowlabs/el-dorado-plugin-robinhood" }` in `eldorado.config.json`.
+
+**Know this before you connect:**
+
+- **It is your own agreement and your own risk.** You connect under your own [Robinhood Customer Agreement](https://cdn.robinhood.com/assets/robinhood/legal/Robinhood-Customer-Agreement.pdf), and you bear the risk of every trade El Dorado places for you. There is no Robinhood sandbox: **every order is real money**.
+- **Only the MCP account can trade.** It is a separate account (Robinhood also calls it an agentic account) that Robinhood asks you to open while you sign in. El Dorado can view your other accounts, and refuses any order in them.
+- **Robinhood may ask you to approve an order in its app before it is placed.** Until you do, El Dorado shows the order as waiting for your approval, not as placed.
+- **It hasn't been proven live yet.** Signing in and reading were tried once against the real Robinhood, with a separate check script. The plugin itself, and above all its orders, has been tested only against a fake of Robinhood built from what that run recorded. The live check is [#135](https://github.com/CrimsonCowLabs/el-dorado/issues/135). Until it is done, start with an order you can afford to get wrong, and compare it with the Robinhood app.
+
+To set it up:
+
+1. An Admin switches the plugin on, on the **Plugins page**.
+2. Open El Dorado at **http://localhost:3000** (or its own port). Robinhood's sign-in comes back only to `http://localhost`, so a LAN address, a Tailscale name or `127.0.0.1` won't do.
+
+   If El Dorado runs on another machine, run this on the computer you're using, leave it running while you sign in, and open http://localhost:3000 there:
+
+   ```bash
+   ssh -L 3000:localhost:3000 you@that-machine
+   ```
+
+   If port 3000 is taken on your computer, use `ssh -L 3001:localhost:3000 you@that-machine` and http://localhost:3001. You need the tunnel only to sign in: afterwards, use El Dorado at its usual address.
+3. Sign in to El Dorado there, open **Settings › Robinhood** (`/settings/brokers/robinhood`) and press **Sign in with Robinhood**. Allow El Dorado, which Robinhood may call "Robinhood Trading", and open the MCP account if you're asked to. You have ten minutes.
+4. Press **Check**. It says how many accounts it reaches and whether one is the MCP account.
+5. In the Portfolio widget, **LINK ACCOUNT** lists your accounts under Robinhood. To trade, link the MCP account.
+
+What you get:
+
+- **Accounts.** Each User signs in to their own Robinhood, and no other User sees their accounts. A linked account shows Robinhood's balances and positions and imports its stock and option fills.
+- **Market data.** Quotes, Price Bars (the overnight session included) and option chains for US stocks and ETFs come from **the first Admin's** sign-in, and every User of the server shares them. Whatever Robinhood doesn't answer in time comes from the next source. **Whether its quotes are real-time or delayed isn't confirmed**, so look at the price in Robinhood before you trade on it. No live call has shown its greeks either.
+- **Stock and ETF orders.** Market, limit, stop and stop-limit, in whole shares, for the day or good-til-cancelled. A limit order can also work in extended hours, which at Robinhood run from **7:00 AM** to 8:00 PM ET, although El Dorado's early session starts at 4:00: before 7:00 the order waits.
+- **Option orders**, for any number of one contract at a time (one strike, one expiration, calls or puts), in regular hours, if your MCP account has options level 2 or above. You can buy to open, sell what you hold, and buy back what you're short. Market and stop orders are for the day only, and a stop order only sells. The Order Preview says whether the order opens or closes and, if it has a limit price, the most it can cost before fees. With no limit price it can fill at any price.
+
+What it doesn't do:
+
+- **No short sales, and no selling options to open**, covered calls and cash-secured puts included. It also won't sell an option on a stock you are short other options on, since that could leave them uncovered.
+- **No spreads** or other orders of several Legs, no fractional shares, no index options, and **no orders in the overnight session**.
+- **No replacing an order.** Cancel it and place a new one.
+
+Two things to watch:
+
+- **If El Dorado can't tell whether an order was placed, don't preview it afresh.** Robinhood may have it already, and a new preview makes a new order, so you could buy twice. Do one of these instead:
+  - Press **PLACE** again on the same order in the ticket, unchanged, within the hour. It goes with the same id, which Robinhood says it takes for the same order.
+  - If **PLACE** is grey or refused, or you've reloaded the page, look in the **Robinhood app**, at your order history and your positions. El Dorado's open-orders widget isn't enough: it lists only orders still working, so one that has filled isn't there. Preview the order again only once you're sure Robinhood doesn't have it, even if the ticket tells you to preview it again.
+- **An option order with a stop always shows a warning.** Robinhood's documentation contradicts itself on whether the stop is the option's price or the stock's. El Dorado sends the option's price, so the order may not trigger when you expect.
+
+**Signing out** (the **Sign out** button in the same Setup steps; press **Setup complete — show steps** if they're folded away) only makes this server forget your sign-in. Disconnect the agent at Robinhood as well, to end it there. We don't know yet where Robinhood keeps that setting: look for El Dorado or "Robinhood Trading", or ask its support. If the first Admin signs out, every User loses Robinhood's market data, and the other sources take over. Orders already placed stay: cancel them first if you don't want them.
+
+**If several Users share your server**, read [ADR-0026](docs/adr/0026-robinhood-is-reached-only-through-its-official-agentic-trading-mcp-server.md) first. It holds our reading of Robinhood's terms, which Robinhood hasn't confirmed and which isn't legal advice. Robinhood's agreement allows this connection "solely for your own personal use", and the first Admin's market data reaches every User, so an Admin who shares a server takes that on under their own agreement. A User who signs in on someone else's server leaves their Robinhood sign-in stored there: do it only on a server you trust. Robinhood can also end the connection at any time.
+
+Sign-ins and the access tokens made from them stay on the API server; the browser sees only whether you're signed in. Facts about Robinhood's server, and the maintainers' check script, are in [docs/research/robinhood-mcp.md](docs/research/robinhood-mcp.md).
+
 ### Writing a plugin
 
 A plugin's `package.json` declares an id and the Plugin API major version it targets, and exports a server entry and/or a web entry:
@@ -552,7 +605,7 @@ Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado
 
 ### Plugins in Docker
 
-The stock images contain no `eldorado.config.json`, so they run with no plugins. The [batteries-included images](#-docker), the default, have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (the default in both Dockerfiles and in `docker-compose.yml`) makes both Dockerfiles install the plugins listed in `eldorado.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks, unless it is still being built and that test's `NOT_SHIPPED_YET` names the issue that will ship it (Robinhood, #132). Each plugin's folder is copied in as-is, so it may depend only on `@crimsoncowlabs/el-dorado-plugin-api` and `@crimsoncowlabs/el-dorado-market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
+The stock images contain no `eldorado.config.json`, so they run with no plugins. The [batteries-included images](#-docker), the default, have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (the default in both Dockerfiles and in `docker-compose.yml`) makes both Dockerfiles install the plugins listed in `eldorado.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks, unless it is still being built and that test's `NOT_SHIPPED_YET` names the issue that will ship it. Each plugin's folder is copied in, leaving out its tests and its `probe` and `testing` folders (a maintainer's check scripts, and the fakes tests use). Nothing else is installed for it, so it may depend only on `@crimsoncowlabs/el-dorado-plugin-api` and `@crimsoncowlabs/el-dorado-market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
 
 To bake in other plugins:
 
@@ -583,6 +636,7 @@ To bake in other plugins:
 ├── plugins/example/         # Example plugin (not enabled by default)
 ├── plugins/paper-broker/    # Paper broker plugin: the reference Broker (not enabled by default)
 ├── plugins/tastytrade/      # tastytrade plugin: quotes, Price Bars and option chains over DXLink, and a Broker for your accounts (not enabled by default)
+├── plugins/robinhood/       # Robinhood plugin: quotes, Price Bars and option chains, and a Broker for your accounts, through Robinhood's MCP server (not enabled by default)
 ├── server/                  # Express + TypeScript API
 │   └── src/
 │       ├── providers/       # nasdaq, tradingview, yahoo, stooq, finnhub, fred, econcalendar, coingecko, binance, kraken, news, senateefd, houseClerk, bargo, …
@@ -608,6 +662,7 @@ Planned work is tracked as [issues on this fork](https://github.com/CrimsonCowLa
 - [ ] Overnight Price Bars and extended‑hours quotes from tastytrade ([#4](https://github.com/CrimsonCowLabs/el-dorado/issues/4))
 - [ ] Broker time‑in‑force for extended and overnight sessions ([#3](https://github.com/CrimsonCowLabs/el-dorado/issues/3), [#6](https://github.com/CrimsonCowLabs/el-dorado/issues/6))
 - [ ] Verifying tastytrade orders, including extended‑session ones, against live accounts ([#1](https://github.com/CrimsonCowLabs/el-dorado/issues/1), [#5](https://github.com/CrimsonCowLabs/el-dorado/issues/5), [#7](https://github.com/CrimsonCowLabs/el-dorado/issues/7))
+- [ ] Verifying the Robinhood plugin, orders included, against a live account ([#135](https://github.com/CrimsonCowLabs/el-dorado/issues/135))
 
 Have an idea? [Open an issue](https://github.com/CrimsonCowLabs/el-dorado/issues/new).
 

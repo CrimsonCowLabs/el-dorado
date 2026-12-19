@@ -45,10 +45,16 @@ export function firstPartyPlugins(pluginsDir) {
   return byName;
 }
 
-/** Leaves out a plugin's own node_modules and its tests. */
+/**
+ * What is never shipped: a plugin's own node_modules, its maintainers' check scripts (`probe`, one
+ * of which can place a real order), and the fakes its tests use (`testing`).
+ */
+const LEFT_OUT = new Set(["node_modules", "probe", "testing"]);
+
+/** Leaves those out, and a plugin's tests. */
 function shipped(/** @type {string} */ path) {
   const name = basename(path);
-  return name !== "node_modules" && !/\.test\.[cm]?[jt]sx?$/.test(name);
+  return !LEFT_OUT.has(name) && !/\.test\.[cm]?[jt]sx?$/.test(name);
 }
 
 /**

@@ -62,6 +62,32 @@ test("leaves out the plugin's own node_modules and test files", () => {
   assert.deepEqual(readdirSync(join(paths.nodeModulesDir, "plugin-b")).sort(), ["package.json", "server.js"]);
 });
 
+test("leaves out the maintainers' check scripts and the fakes the tests use (#132)", () => {
+  const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
+  writeJson(join(paths.pluginsDir, "p0", "probe", "cli.js"), "places a real order");
+  writeJson(join(paths.pluginsDir, "p0", "testing", "fake.js"), "a fake");
+
+  installPluginSet(paths);
+
+  assert.deepEqual(readdirSync(join(paths.nodeModulesDir, "plugin-b")).sort(), ["package.json", "server.js"]);
+});
+
+test("no shipped file of a first-party plugin needs one that is left out (#132)", () => {
+  const pluginsDir = join(repoRoot, "plugins");
+  const names = [...firstPartyPlugins(pluginsDir).keys()];
+  const { configPath, nodeModulesDir } = scratch([], { plugins: names });
+  installPluginSet({ configPath, pluginsDir, nodeModulesDir });
+
+  for (const name of names) {
+    const dir = join(nodeModulesDir, name);
+    for (const file of readdirSync(dir).filter((f) => /\.[jt]sx?$/.test(f))) {
+      for (const [, path] of readFileSync(join(dir, file), "utf8").matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) {
+        assert.ok(existsSync(join(dir, path)), `${name}/${file} imports ${path}, which isn't shipped`);
+      }
+    }
+  }
+});
+
 test("a plugin with npm dependencies of its own fails, since only its folder is copied", () => {
   const paths = scratch(["plugin-b"], { plugins: ["plugin-b"] });
   writeJson(join(paths.pluginsDir, "p0", "package.json"), {
@@ -84,7 +110,7 @@ test("a plugin may depend on the market calendar, which both images already inst
 
 /** First-party plugins still being built, each with the issue that ships it in the image. That
  * issue takes its name off this list: the test fails while a plugin is both here and listed. */
-const NOT_SHIPPED_YET = new Map([["@crimsoncowlabs/el-dorado-plugin-robinhood", "#132"]]);
+const NOT_SHIPPED_YET = new Map([]);
 
 test("eldorado.batteries.json lists every first-party plugin, switched off, but the ones not shipped yet", () => {
   const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
@@ -97,6 +123,20 @@ test("eldorado.batteries.json lists every first-party plugin, switched off, but 
     firstParty.filter((name) => !NOT_SHIPPED_YET.has(name))
   );
   for (const entry of batteries.plugins) assert.equal(entry.enabled, false, `${entry.name} starts switched off`);
+});
+
+test("a plugin's Docs link into the README names a section it has (#132)", () => {
+  const headings = readFileSync(join(repoRoot, "README.md"), "utf8").matchAll(/^#+ (.+)$/gm);
+  const anchors = new Set([...headings].map(([, text]) => text.toLowerCase().replace(/[^\w\- ]/g, "").replaceAll(" ", "-")));
+  const linked = [];
+  for (const { dir } of firstPartyPlugins(join(repoRoot, "plugins")).values()) {
+    const { name, homepage = "" } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    const [, anchor] = /^https:\/\/github\.com\/CrimsonCowLabs\/el-dorado#(.+)$/.exec(homepage) ?? [];
+    if (!anchor) continue;
+    linked.push(name);
+    assert.ok(anchors.has(anchor), `${name} links to #${anchor}, which isn't in the README`);
+  }
+  for (const name of ["tastytrade", "robinhood"]) assert.ok(linked.includes(`@crimsoncowlabs/el-dorado-plugin-${name}`), name);
 });
 
 test("every first-party plugin could be installed in the image, shipped yet or not", () => {

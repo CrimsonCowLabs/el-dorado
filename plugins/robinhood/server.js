@@ -44,6 +44,9 @@ export const SETUP_STEPS = [
     url: "https://robinhood.com/us/en/support/articles/agentic-trading-overview/#ConnectyourAIagent",
   },
   {
+    text: "Robinhood may ask you to approve an order in its app before it is placed: until you do, El Dorado shows it as waiting for your approval.",
+  },
+  {
     text: "If El Dorado runs on another machine, run ssh -L 3000:localhost:3000 you@that-machine on the computer you're using, and leave it running while you sign in.",
   },
   {
