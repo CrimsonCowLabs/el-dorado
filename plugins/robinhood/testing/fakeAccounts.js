@@ -215,8 +215,25 @@ export const stockQuote = (symbol, price, over) => ({
   ...over,
 });
 
-/** @param {string} id @param {string} mark */
-const optionQuote = (id, mark) => ({
+/** An option chain, SPY's standard one unless `over` says otherwise. @param {string[]} dates @param {Record<string, unknown>} [over] */
+export const chain = (dates, over) => ({
+  id: "chain-1",
+  symbol: "SPY",
+  can_open_position: true,
+  cash_component: null,
+  expiration_dates: dates,
+  trade_value_multiplier: "100.0000",
+  underlying_instruments: [{ instrument: "https://example.test/instruments/1/", symbol: "SPY" }],
+  min_ticks: { above_tick: "0.05", below_tick: "0.01", cutoff_price: "3.00" },
+  late_close_state: "enabled",
+  extended_hours_state: "disabled",
+  settle_on_open: false,
+  sellout_time_to_expiration: 1800,
+  ...over,
+});
+
+/** An option's quote, without greeks, as the spike saw it. @param {string} id @param {string} mark @param {Record<string, unknown>} [over] */
+export const optionQuote = (id, mark, over) => ({
   instrument_id: id,
   ask_price: mark,
   ask_size: 1,
@@ -242,6 +259,7 @@ const optionQuote = (id, mark) => ({
   chance_of_profit_long: null,
   chance_of_profit_short: null,
   updated_at: "2026-12-21T14:59:58Z",
+  ...over,
 });
 
 /** Robinhood's bar lengths in seconds, those a chart could use. @type {Record<string, number>} */
@@ -307,12 +325,15 @@ function historicals(priceAt, { symbols, interval, bounds = "regular", start_tim
  *   contracts: any[];
  *   stockQuotes: any[];
  *   trades: Record<string, (time: number) => number | null>;
+ *   chains: any[];
  *   optionMarks: Record<string, string>;
+ *   optionQuotes: any[];
  *   pageSize: number;
  *   failing: (name: string, args: any) => string | undefined;
  * }} Book `failing` names the tool error to answer a call with, if any. `unlistedStockOrders` are the
  *   stock orders get_equity_orders gives only when asked for one by its id. `trades` are what each
- *   stock's Price Bars are made of: its price at a time in epoch seconds, or null.
+ *   stock's Price Bars are made of: its price at a time in epoch seconds, or null. `optionMarks` quote an
+ *   option by its mark alone, `optionQuotes` in full.
  */
 
 /** An empty book, for a test to fill in. @param {Partial<Book>} [over] @returns {Book} */
@@ -328,7 +349,9 @@ export const book = (over) => ({
   contracts: [],
   stockQuotes: [],
   trades: {},
+  chains: [],
   optionMarks: {},
+  optionQuotes: [],
   pageSize: 2,
   failing: () => undefined,
   ...over,
@@ -382,8 +405,10 @@ export function answersFrom(held) {
       case "get_option_orders":
         return orderPage(held.optionOrders[args.account_number], args);
       case "get_option_instruments": {
-        const ids = args.ids.split(",");
-        return page("instruments", held.contracts.filter((c) => ids.includes(c.id) && c.state === (args.state ?? "active")), args.cursor);
+        const ids = args.ids?.split(",");
+        const dates = args.expiration_dates?.split(",");
+        const matches = (/** @type {any} */ c) => (!ids || ids.includes(c.id)) && (!dates || dates.includes(c.expiration_date)) && (!args.chain_id || c.chain_id === args.chain_id);
+        return page("instruments", held.contracts.filter((c) => matches(c) && c.state === (args.state ?? "active")), args.cursor);
       }
       case "get_equity_quotes": {
         const found = held.stockQuotes.filter((q) => args.symbols.includes(q.symbol));
@@ -398,8 +423,16 @@ export function answersFrom(held) {
         const [symbol] = args.symbols;
         return symbol in held.trades ? historicals(held.trades[symbol], args) : { results: null, not_found: [symbol] };
       }
-      case "get_option_quotes":
-        return { results: args.instrument_ids.filter((/** @type {string} */ id) => id in held.optionMarks).map((/** @type {string} */ id) => ({ quote: optionQuote(id, held.optionMarks[id]) })) };
+      case "get_option_chains": {
+        // An index's chain has no underlying stock, only its own symbol.
+        const found = held.chains.filter((c) => c.symbol === args.underlying_symbol || c.underlying_instruments?.some((/** @type {any} */ u) => u.symbol === args.underlying_symbol));
+        return { chains: found.length > 0 ? found : null };
+      }
+      case "get_option_quotes": {
+        const inFull = new Map(held.optionQuotes.map((q) => [q.instrument_id, q]));
+        const quotes = args.instrument_ids.flatMap((/** @type {string} */ id) => inFull.get(id) ?? (id in held.optionMarks ? optionQuote(id, held.optionMarks[id]) : []));
+        return { results: quotes.map((/** @type {any} */ quote) => ({ quote })), ...(args.instrument_ids.length > 20 ? { closes_error: "too many contracts" } : {}) };
+      }
       default:
         return undefined;
     }

@@ -1,11 +1,12 @@
 // @ts-check
-// How the Robinhood Plugin's Market Data Source calls Robinhood (#127, #128): one pace for quotes and
-// Price Bars, on the first Admin's sign-in, which every User shares (ADR-0026).
+// How the Robinhood Plugin's Market Data Source calls Robinhood (#127, #128, #129): one pace for
+// quotes, Price Bars and option chains, on the first Admin's sign-in, which every User shares (ADR-0026).
 //
 // The first Admin's own Broker shares the sign-in's calls and its pause after a 429, so market data:
 // - makes one call at a time, PACE_MS apart, the only pace seen to work (docs/research/robinhood-mcp.md);
-// - lets each kind of data that waits take its turn, so a long chart holds up quotes by one call at
-//   most, and quotes a chart;
+// - lets quotes and Price Bars take turns, so a long chart holds up quotes by one call at most, and
+//   quotes a chart. Option chains, which need the most calls and can do without an answer in time, go
+//   when neither waits, or after PASSED_OVER calls of theirs;
 // - after a failure asks nothing for a while, twice as long after each one that follows. After a 429
 //   that starts when Robinhood's own pause is over, so the Broker goes first.
 // A 429 or a refused sign-in stops every kind. Any other failure stops only its own: one tool may be
@@ -13,9 +14,12 @@
 import { toRobinhoodSymbol } from "./accountData.js";
 import { RobinhoodError } from "./http.js";
 
-/** The kinds of data, as failures name them, in the order they first take turns. */
-const KINDS = /** @type {const} */ (["quotes", "Price Bars"]);
+/** The kinds of data that take turns, as failures name them, in the order they first do. */
+const PROMPT_KINDS = /** @type {const} */ (["quotes", "Price Bars"]);
+const KINDS = /** @type {const} */ ([...PROMPT_KINDS, "option chains"]);
 /** @typedef {typeof KINDS[number]} Kind */
+/** After this many calls of the others while option chains wait, one of theirs is made. */
+const PASSED_OVER = 3;
 
 /** The least time between one call's answer and the next call. */
 export const PACE_MS = 1_000;
@@ -60,7 +64,8 @@ export const marketDataSymbol = (symbol) => (CRYPTO_TICKERS.has(symbol) ? null :
  *   turns: Record<Kind, Turn[]>;
  *   toolErrors: Record<Kind, number>;
  *   holds: Map<Kind | "all", Hold>;
- *   last: Kind | null;
+ *   last: typeof PROMPT_KINDS[number] | null;
+ *   passedOver: number;
  *   calledAt: number;
  *   running: boolean;
  * }} State
@@ -109,7 +114,7 @@ export function createMarketDataCalls({ robinhood, now = Date.now }) {
   function stateOf(signIn) {
     let state = states.get(signIn);
     if (!state) {
-      state = { turns: { quotes: [], "Price Bars": [] }, toolErrors: { quotes: 0, "Price Bars": 0 }, holds: new Map(), last: null, calledAt: -Infinity, running: false };
+      state = { turns: { quotes: [], "Price Bars": [], "option chains": [] }, toolErrors: { quotes: 0, "Price Bars": 0, "option chains": 0 }, holds: new Map(), last: null, passedOver: 0, calledAt: -Infinity, running: false };
       states.set(signIn, state);
     }
     return state;
@@ -130,11 +135,16 @@ export function createMarketDataCalls({ robinhood, now = Date.now }) {
     }
   }
 
-  /** The next call still wanted, from the kind after the last one served when that has any. @param {State} state */
+  /** The kinds in the order they may go now: the one after the last served first. @param {State} state @returns {Kind[]} */
+  function order({ last, passedOver }) {
+    const first = last === null ? 0 : PROMPT_KINDS.indexOf(last) + 1;
+    const prompt = PROMPT_KINDS.map((_, i) => PROMPT_KINDS[(first + i) % PROMPT_KINDS.length]);
+    return passedOver >= PASSED_OVER ? ["option chains", ...prompt] : [...prompt, "option chains"];
+  }
+
+  /** The next call still wanted. @param {State} state */
   function nextTurn(state) {
-    const first = state.last === null ? 0 : KINDS.indexOf(state.last) + 1;
-    for (let i = 0; i < KINDS.length; i++) {
-      const kind = KINDS[(first + i) % KINDS.length];
+    for (const kind of order(state)) {
       for (let turn = state.turns[kind].shift(); turn; turn = state.turns[kind].shift()) {
         const args = turn.argsOf();
         if (args) return { ...turn, kind, args };
@@ -169,7 +179,11 @@ export function createMarketDataCalls({ robinhood, now = Date.now }) {
 
   /** @param {State} state @param {Turn & { kind: Kind; args: Record<string, unknown> }} turn */
   async function make(state, { kind, tool, args, read, resolve, reject }) {
-    state.last = kind;
+    if (kind === "option chains") state.passedOver = 0;
+    else {
+      state.last = kind;
+      state.passedOver = state.turns["option chains"].length > 0 ? state.passedOver + 1 : 0;
+    }
     try {
       const value = read(await robinhood.callTool(tool, args));
       state.toolErrors[kind] = 0;

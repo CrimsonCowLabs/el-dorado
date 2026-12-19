@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { CRYPTO_TICKERS } from "../../../plugins/robinhood/marketDataCalls.js";
-import { answersFrom, book, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
+import { answersFrom, book, chain, contract, optionQuote, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 import { cacheDeletePrefix } from "../cache.js";
 import { memorySettingsStore, setSettingsStore } from "../config.js";
@@ -16,14 +16,26 @@ import { allStats } from "../providers/registry.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
 
-// Robinhood's quotes (#127) and Price Bars (#128) through the core: the real loader, the first Admin's sign-in over the
+// Robinhood's quotes (#127), Price Bars (#128) and option chains (#129) through the core: the real loader, the first Admin's sign-in over the
 // plugin's own routes, the Market data order, and /api/quotes as the widgets poll it. Robinhood is
-// the plugin's fake MCP server. Its own tests (plugins/robinhood) cover the pacing and the bars.
+// the plugin's fake MCP server. Its own tests (plugins/robinhood) cover the pacing, the bars and the chains.
 vi.mock("../positions.js", () => ({ heldCreditSpreadPairs: () => new Set<string>() }));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const realFetch = globalThis.fetch;
-const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(book({ stockQuotes: [stockQuote("AAPL", "200"), stockQuote("MSFT", "400")], trades: { AAPL: () => 200 } })) });
+/** A month off, so the chain's expiration is never over. */
+const EXPIRY = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+const held = book({
+  stockQuotes: [stockQuote("AAPL", "200"), stockQuote("MSFT", "400")],
+  trades: { AAPL: () => 200 },
+  chains: [chain([EXPIRY], { symbol: "AAPL", underlying_instruments: [{ instrument: "", symbol: "AAPL" }] })],
+  contracts: ["call", "put"].map((type) => contract(type, { type, chain_symbol: "AAPL", strike_price: "190.0000", expiration_date: EXPIRY })),
+  optionQuotes: [
+    optionQuote("call", "12.00", { delta: "0.7512", gamma: "0.0200", theta: "-0.0900", vega: "0.1800", implied_volatility: "0.2500", open_interest: 1200, volume: 34 }),
+    optionQuote("put", "2.00"),
+  ],
+});
+const fake = createFakeRobinhood({ now: () => new Date(), answers: answersFrom(held) });
 const pluginNamed = (id: string) => `@crimsoncowlabs/el-dorado-plugin-${id}`;
 let server: Server;
 
@@ -90,7 +102,7 @@ describe("Robinhood's quotes", () => {
 
     const { body } = await call("PUT", ORDER, { quotes: ["robinhood", "example"] });
     expect(body.kinds.find((k: { kind: string }) => k.kind === "quotes").sources.map((s: { id: string }) => s.id)).toEqual(["robinhood", "example"]);
-    expect(body.kinds.find((k: { kind: string }) => k.kind === "optionChains").sources.map((s: { id: string }) => s.id)).not.toContain("robinhood");
+    expect(body.kinds.find((k: { kind: string }) => k.kind === "optionChains").sources.map((s: { id: string }) => s.id)).toContain("robinhood");
     expect(await sourcesOf("AAPL,OTDEMO,NOPE")).toEqual({ AAPL: "plugin:robinhood", OTDEMO: "plugin:example", NOPE: "nasdaq" });
 
     await call("PUT", ORDER, { quotes: ["example", "robinhood"] });
@@ -107,6 +119,25 @@ describe("Robinhood's quotes", () => {
     expect(served()).toBe(before + 1);
     expect((await call("GET", "/api/history/OTDEMO?range=5D")).body.length).toBeGreaterThan(0);
     expect(served()).toBe(before + 1);
+  }, 15_000);
+
+  it("come with option chains for their widget: Robinhood's greeks where it has them, missing ones as missing", async () => {
+    await call("PUT", ORDER, { optionChains: ["robinhood", "example"] });
+    const served = () => allStats().find((s) => s.name === "plugin:robinhood")!.ok;
+    const before = served();
+    const { status, body } = await call("GET", "/api/options/AAPL");
+    expect(status).toBe(200);
+    expect(served()).toBe(before + 1);
+    expect(body).toMatchObject({ symbol: "AAPL", underlyingPrice: 200, expirationDates: [EXPIRY], selectedDate: EXPIRY });
+    expect(body.calls).toEqual([
+      { strike: 190, lastPrice: null, bid: 12, ask: 12, volume: 34, openInterest: 1200, inTheMoney: true, delta: 0.7512, gamma: 0.02, theta: -0.09, vega: 0.18, impliedVolatility: 0.25 },
+    ]);
+    // The core works out a delta that is missing from the price, as for the built-in sources.
+    expect(body.puts).toEqual([
+      { strike: 190, lastPrice: null, bid: 2, ask: 2, volume: 0, openInterest: 0, inTheMoney: false, delta: expect.any(Number), gamma: null, theta: null, vega: null, impliedVolatility: null },
+    ]);
+    expect(body.puts[0].delta).toBeLessThan(0);
+    expect((await call("GET", "/api/options/OTDEMO")).body.calls.length).toBeGreaterThan(0);
   }, 15_000);
 
   it("stop, the cached ones included, once the plugin is switched off", async () => {

@@ -105,8 +105,8 @@ Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or 
 
 `quotes.js`, with the first Admin's sign-in. It calls `get_equity_quotes` only when the core asks for quotes.
 
-- **Pacing** (`marketDataCalls.js`, shared with the Price Bars below). One call at a time, each at least a second after the last one's answer, with up to 100 symbols (the tool names no limit). A quote is given again for 5 seconds before it is asked for anew. So market data takes at most one of the sign-in's four places, and about a call every 5 seconds for one screen.
-- **After a 429** it asks nothing until Robinhood's pause is over and 30 seconds more, twice as long after each further one, so the Broker goes first. Any other failure holds it for 5 seconds, then twice as long each time, to a minute. Only a 429 or a refused sign-in holds the Price Bars too, and the other way round.
+- **Pacing** (`marketDataCalls.js`, shared with the Price Bars and option chains below). One call at a time, each at least a second after the last one's answer, with up to 100 symbols (the tool names no limit). A quote is given again for 5 seconds before it is asked for anew. So market data takes at most one of the sign-in's four places, and about a call every 5 seconds for one screen.
+- **After a 429** it asks nothing until Robinhood's pause is over and 30 seconds more, twice as long after each further one, so the Broker goes first. Any other failure holds it for 5 seconds, then twice as long each time, to a minute. Only a 429 or a refused sign-in holds the Price Bars and option chains too, and the other way round.
 - **Price and change.** The price is the newest trade, with its time. The change is from `adjusted_previous_close`, as the tool's `guide` says. `close` isn't used: it is the last completed session's, which in the evening is today's.
 - **Left to the next source:** a symbol in `not_found`, one with no price, one that never traded or whose `state` isn't `active`, and the tickers the app takes for a coin. `state` is the listing's, so a trading halt may not show there: **unconfirmed**. If the tool turns a whole call down, the halves are asked apart until the symbol at fault is found; three such calls in a row hold it like any other failure. The schema doesn't say whether the tool ever does this.
 - **Real-time or delayed** is **unconfirmed** (#135), so no label says either. Check says so, in the words of `QUOTE_FRESHNESS` in `quotes.js`: change that one line once it is known.
@@ -129,6 +129,20 @@ The core makes 15m, weekly and monthly bars from these, and asks for no other in
 - **Full daily history** (the first 5Y or MAX chart of a symbol) goes to the next source, since Robinhood's real bars for SPY start only in September 1999.
 - **Left to the next source** for a minute: a symbol in `not_found`, or one the tool turned down.
 - **Unconfirmed** (#135): that `15second`, `minute` and `30minute` bars cover the same hours in `24_5` as the `5minute` ones the spike asked for, that short bars add up to the long ones, volume included, and how far a `day` bar's close is from the official one, which its schema says it isn't.
+
+## The Plugin's option chains (#129)
+
+`optionChains.js`, with the first Admin's sign-in and at the same pace, after the quotes and Price Bars: while those wait, one call in four is for a chain. An expiration is read with `get_option_chains`, then `get_option_instruments` by `chain_id` and expiration, then `get_option_quotes`. The stock's own price comes from the Plugin's quotes.
+
+- **How long a chain takes.** One of up to 100 contracts needs three calls and can come in time the first time. One of 450 needs about eleven, some 15 seconds, and the core waits 5. So the first request for it fails, the next source answers, the reading goes on, and the widget's next poll, 20 seconds later, gets it. That first failure counts in the provider health stats.
+- **Never in part.** An answer has every contract. Expirations and contracts are kept for the ET day and read again each hour behind the answers. A request reads the quotes afresh, nearest the money first; what isn't read in time is read just after, and is up to 2 minutes old in the answer. If any is older, the request fails. A chain nobody has asked for in a minute is no longer read.
+- **`get_option_quotes`** is asked for 100 contracts at a time. Its real limit is **unconfirmed**: contracts of a call it turns down, or that it leaves out, are asked for again 20 at a time.
+- **Greeks.** `delta`, `gamma`, `theta`, `vega` and `implied_volatility` are passed on in Robinhood's units, which are the contract's. `rho` has no place there. **No live call has shown a greek with a value** (#135): the mapping follows the schema. Null is passed on as missing, and the core then works out a missing delta itself, as for the built-in sources.
+- **Bid and ask.** The `guide` says to drop a zero. A zero bid with an ask is kept, since nobody bidding is a fact; with no ask either, the book is closed and both are missing.
+- **No last price.** Robinhood gives a mark between bid and ask, not a last trade, so the Last column is empty, as with tastytrade's chains. The core prices option Positions by the last trade, so one whose chain Robinhood serves has no live price there; a Linked Portfolio's then shows its Broker's mark.
+- **Expirations.** One that is over is left out, today's as soon as its options stop trading.
+- **Left to the next source:** a stock with no options; an adjusted chain (a `trade_value_multiplier` other than 100, a `cash_component`, more than one underlying stock, or a symbol other than the stock's, such as `XYZ1`); an index's chains, since the shape of `get_index_quotes`, which has the index's value, wasn't recorded, and SPX and SPXW can share an expiration; a chain in which no contract has a bid or an ask; and a chain whose stock has no price, since the core would show every contract as out of the money.
+- **Unconfirmed** (#135): how Robinhood writes a class share's chain (`BRK.B` or `BRKB`; both are taken), and that an adjusted chain's symbol differs from the stock's.
 
 ## Findings
 
