@@ -6,7 +6,7 @@ import express from "express";
 import type { AddressInfo, Server } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
-import { account, answersFrom, book, contract, option, portfolio, stock, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
+import { account, answersFrom, book, contract, leg, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 
 // The Robinhood Broker (#125) through the core: the real loader, a sign-in over the plugin's own
@@ -20,6 +20,7 @@ const MARGIN = "5RH98765432";
 const AGENTIC = "5RH12340987";
 const realFetch = globalThis.fetch;
 
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 const held = book({
   accounts: [account({ account_number: MARGIN, is_default: true, brokerage_account_type: "ira_roth" }), account({ account_number: AGENTIC, agentic_allowed: true })],
   portfolios: {
@@ -28,6 +29,21 @@ const held = book({
   },
   stocks: { [MARGIN]: [stock("AAPL", "20")] },
   options: { [MARGIN]: [option("opt", { quantity: "1", average_price: "250" })] },
+  stockOrders: {
+    [MARGIN]: [stockOrder("shares", { cumulative_quantity: "20", last_transaction_at: daysAgo(30), executions: [stockExecution("s1", "15", "100", daysAgo(31)), stockExecution("s2", "5", "100", daysAgo(30))] })],
+  },
+  optionOrders: {
+    [MARGIN]: [
+      optionOrder(
+        "spread",
+        [
+          leg("long", { executions: [optionExecution("l1", "1", "2.50", daysAgo(20))] }),
+          leg("short", { side: "sell", strike_price: "610.0000", executions: [optionExecution("l2", "1", "1.25", daysAgo(20))] }),
+        ],
+        { last_transaction_at: daysAgo(20) }
+      ),
+    ],
+  },
   contracts: [contract("opt")],
   stockQuotes: [stockQuote("AAPL", "200")],
   optionMarks: { opt: "2" },
@@ -103,8 +119,27 @@ describe("a Robinhood account as a Linked Portfolio", () => {
     const linked = await call("POST", "/api/portfolios/linked", { brokerId: "robinhood", accountId: MARGIN });
     expect(linked).toMatchObject({ status: 201, body: { name: "Robinhood Roth IRA (••••5432)", accountType: "roth_ira", link: { environment: "production" } } });
     portfolioId = linked.body.id;
-    // Its fills weren't read (#126), so no history is claimed, and all of it is imported once they are.
-    expect(linked.body.link).toMatchObject({ fillsFrom: null, fillsThrough: null });
+    expect(linked.body.link).toMatchObject({ fillsFrom: expect.any(String), fillsThrough: expect.any(String) });
+  });
+
+  it("has its fills as Transactions, a spread's Legs together, and none twice after another sync (#126)", async () => {
+    const transactions = () =>
+      db
+        .prepare("SELECT broker_fill_id AS id, symbol, side, quantity, price, strike, spread_id AS spread FROM transactions WHERE portfolio_id = ? AND source = 'broker' ORDER BY executed_at, id")
+        .all(portfolioId);
+    const imported = [
+      { id: "s1", symbol: "AAPL", side: "BUY", quantity: 15, price: 100, strike: null, spread: null },
+      { id: "s2", symbol: "AAPL", side: "BUY", quantity: 5, price: 100, strike: null, spread: null },
+      { id: "l1", symbol: "SPY", side: "BUY", quantity: 1, price: 2.5, strike: 600, spread: "broker-order:spread" },
+      { id: "l2", symbol: "SPY", side: "SELL", quantity: 1, price: 1.25, strike: 610, spread: "broker-order:spread" },
+    ];
+    expect(transactions()).toEqual(imported);
+    // Read again from the start, as if nothing had been imported, so every fill is answered a second time.
+    db.prepare("UPDATE portfolio_links SET fills_from = NULL, fills_through = NULL WHERE portfolio_id = ?").run(portfolioId);
+    const { brokerRegistry } = await import("./brokers.js");
+    const { catchUpFills } = await import("../linkedPortfolioFills.js");
+    expect(await catchUpFills(brokerRegistry, portfolioId)).toMatchObject({ ok: true, imported: 0 });
+    expect(transactions()).toEqual(imported);
   });
 
   it("shows its positions and balances", async () => {

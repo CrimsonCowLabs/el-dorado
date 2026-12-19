@@ -1,6 +1,6 @@
 // @ts-check
-// Robinhood accounts for the fake MCP server (#125): the account, balance, position, contract and
-// quote tools, answering in the shapes the spike recorded. Every call's arguments and every answer
+// Robinhood accounts for the fake MCP server (#125): the account, balance, position, order, contract
+// and quote tools, answering in the shapes the spike recorded. Every call's arguments and every answer
 // are checked against that tool's own schemas in docs/research/robinhood-mcp-tools.json, so a test
 // can't pass on a shape Robinhood doesn't have. All numbers are made up.
 import { readFileSync } from "node:fs";
@@ -100,6 +100,83 @@ export const contract = (id, over) => ({
   ...over,
 });
 
+/** One fill of a stock order. @param {string} id @param {string} quantity @param {string} price @param {string} timestamp @param {string} [fees] */
+export const stockExecution = (id, quantity, price, timestamp, fees = "0.00") => ({ id, quantity, price, timestamp, fees });
+
+/** A stock order, filled unless `over` says otherwise. @param {string} id @param {Record<string, unknown>} [over] */
+export const stockOrder = (id, over) => ({
+  id,
+  instrument_id: "instrument-1",
+  symbol: "AAPL",
+  side: "buy",
+  type: "limit",
+  state: "filled",
+  quantity: "1.000000",
+  cumulative_quantity: "1.000000",
+  price: "100.00",
+  stop_price: null,
+  average_price: "100.00",
+  fees: "0.00",
+  dollar_based_amount: null,
+  time_in_force: "gfd",
+  market_hours: "regular_hours",
+  trigger: "immediate",
+  placed_agent: "user",
+  agent_initiated: false,
+  created_at: "2026-12-21T14:00:00Z",
+  last_transaction_at: "2026-12-21T14:30:00Z",
+  executions: null,
+  ...over,
+});
+
+/** One fill of an option order's leg. @param {string} id @param {string} quantity @param {string} price @param {string} timestamp */
+export const optionExecution = (id, quantity, price, timestamp) => ({ id, quantity, price, timestamp, trade_date: timestamp.slice(0, 10), settlement_date: timestamp.slice(0, 10) });
+
+/** One leg of an option order. @param {string} id @param {Record<string, unknown>} [over] */
+export const leg = (id, over) => ({
+  id,
+  option_id: `option-of-${id}`,
+  side: "buy",
+  position_effect: "open",
+  ratio_quantity: 1,
+  expiration_date: "2027-01-15",
+  strike_price: "600.0000",
+  option_type: "call",
+  executions: null,
+  ...over,
+});
+
+/** An option order, filled unless `over` says otherwise. @param {string} id @param {any[] | null} legs @param {Record<string, unknown>} [over] */
+export const optionOrder = (id, legs, over) => ({
+  id,
+  chain_id: "chain-1",
+  chain_symbol: "SPY",
+  state: "filled",
+  type: "limit",
+  trigger: "immediate",
+  direction: "debit",
+  quantity: "1.00000",
+  processed_quantity: "1.00000",
+  pending_quantity: "0.00000",
+  canceled_quantity: "0.00000",
+  price: "2.50000000",
+  stop_price: null,
+  premium: "250.00000000",
+  processed_premium: "250.0000",
+  trade_value_multiplier: "100.0000",
+  time_in_force: "gfd",
+  market_hours: "regular_hours",
+  opening_strategy: null,
+  closing_strategy: null,
+  placed_agent: "user",
+  agent_initiated: false,
+  created_at: "2026-12-21T14:00:00Z",
+  last_transaction_at: "2026-12-21T14:30:00Z",
+  is_replaceable: false,
+  legs,
+  ...over,
+});
+
 /** @param {string} symbol @param {string} price @param {Record<string, unknown>} [over] */
 export const stockQuote = (symbol, price, over) => ({
   symbol,
@@ -154,6 +231,8 @@ const optionQuote = (id, mark) => ({
  *   portfolios: Record<string, any>;
  *   stocks: Record<string, any[]>;
  *   options: Record<string, any[]>;
+ *   stockOrders: Record<string, any[]>;
+ *   optionOrders: Record<string, any[]>;
  *   contracts: any[];
  *   stockQuotes: any[];
  *   optionMarks: Record<string, string>;
@@ -168,6 +247,8 @@ export const book = (over) => ({
   portfolios: {},
   stocks: {},
   options: {},
+  stockOrders: {},
+  optionOrders: {},
   contracts: [],
   stockQuotes: [],
   optionMarks: {},
@@ -189,6 +270,17 @@ export function answersFrom(held) {
     // As Robinhood may, an empty list is null and the last page has no next.
     return { [key]: items?.length ? items.slice(from, to) : null, ...(items && to < items.length ? { next: `cursor-${to}` } : {}) };
   };
+  /**
+   * A page of an account's orders, newest first, under the two time filters both order tools have.
+   * An order last changed at its last fill, cancel or reject.
+   * @param {any[] | undefined} orders @param {any} args
+   */
+  const orderPage = (orders, args) => {
+    /** @param {string} at @param {string | undefined} bound */
+    const notBefore = (at, bound) => bound === undefined || Date.parse(at) >= Date.parse(bound);
+    const found = (orders ?? []).filter((o) => o === null || (notBefore(o.created_at, args.created_at_gte) && notBefore(o.last_transaction_at ?? o.created_at, args.updated_at_gte)));
+    return page("orders", found.sort((a, b) => Date.parse(b?.created_at) - Date.parse(a?.created_at)), args.cursor);
+  };
   /** @param {string} name @param {any} args */
   const dataOf = (name, args) => {
     switch (name) {
@@ -200,6 +292,10 @@ export function answersFrom(held) {
         return page("positions", held.stocks[args.account_number], args.cursor);
       case "get_option_positions":
         return page("positions", held.options[args.account_number], args.cursor);
+      case "get_equity_orders":
+        return orderPage(held.stockOrders[args.account_number], args);
+      case "get_option_orders":
+        return orderPage(held.optionOrders[args.account_number], args);
       case "get_option_instruments": {
         const ids = args.ids.split(",");
         return page("instruments", held.contracts.filter((c) => ids.includes(c.id) && c.state === (args.state ?? "active")), args.cursor);

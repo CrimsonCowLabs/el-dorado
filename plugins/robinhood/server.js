@@ -10,7 +10,8 @@
 //   - a router that runs the OAuth sign-in and sign-out (signIn.js), which the setup steps' buttons
 //     press.
 //   - the setup steps (Plugin API 2.4.0), with what the User must know before they sign in.
-//   - a Broker, read-only so far (broker.js, #125): each User's accounts, balances and positions.
+//   - a Broker, read-only so far (broker.js, #125): each User's accounts, balances,
+//     positions and fills (#126).
 //   - a connection check, read-only (connectionCheck.js). Between Checks the Plugin reports a
 //     sign-in Robinhood refuses, and a sign-out, the moment it happens (Plugin API 2.2.0).
 //

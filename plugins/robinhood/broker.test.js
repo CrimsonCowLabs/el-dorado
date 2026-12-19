@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTRACT_TTL_MS, FRESH_MS, createRobinhoodBroker } from "./broker.js";
 import { createRobinhoodClient } from "./client.js";
 import { MCP_URL, authorizeUrl, discover, exchangeCode, pkce, register } from "./oauth.js";
-import { account, answersFrom, book, contract, option, portfolio, stock, stockQuote } from "./testing/fakeAccounts.js";
+import { account, answersFrom, book, contract, leg, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "./testing/fakeAccounts.js";
 import { createFakeRobinhood } from "./testing/fakeRobinhood.js";
 
 // The Robinhood Broker (#125) against the fake MCP server, whose answers are checked against the
@@ -256,8 +256,183 @@ describe("the Robinhood Broker's positions", () => {
   });
 });
 
+describe("the Robinhood Broker's fills", () => {
+  const SINCE = "2026-12-20T00:00:00.000Z";
+  const stockFill = { symbol: "AAPL", instrumentType: "EQUITY", optionType: null, strike: null, expiration: null };
+  const spy = { symbol: "SPY", instrumentType: "OPTION", expiration: "2027-01-15", fees: null };
+  const AT = "2026-12-21T14:30:00Z";
+
+  it("gives each execution of a stock order with its own time, price, quantity and fees, not the order's", async () => {
+    const { broker } = await setup(
+      book({
+        stockOrders: {
+          [MARGIN]: [
+            stockOrder("buy", { fees: "0.05", executions: [stockExecution("e2", "0.250000", "101.5000", "2026-12-21T14:30:00.123456Z", "0.03"), stockExecution("e1", "2", "101", "2026-12-21T14:29:00Z", "0.02")] }),
+            stockOrder("sell", { symbol: "BRK.B", side: "sell", executions: [stockExecution("e3", "1", "450", "2026-12-21T14:31:00Z")] }),
+            stockOrder("short", { symbol: "TSLA", side: "sell_short", executions: [stockExecution("e4", "3", "250", "2026-12-21T14:32:00Z")] }),
+            stockOrder("dollars", { quantity: null, dollar_based_amount: { amount: "10.00", currency_code: "USD" }, executions: [stockExecution("e5", "0.051234", "195.18", "2026-12-21T14:33:00Z")] }),
+          ],
+        },
+      })
+    );
+    expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([
+      { ...stockFill, id: "e1", orderId: "buy", side: "BUY", quantity: 2, price: 101, executedAt: "2026-12-21T14:29:00.000Z", fees: 0.02 },
+      { ...stockFill, id: "e2", orderId: "buy", side: "BUY", quantity: 0.25, price: 101.5, executedAt: "2026-12-21T14:30:00.123Z", fees: 0.03 },
+      { ...stockFill, symbol: "BRK-B", id: "e3", orderId: "sell", side: "SELL", quantity: 1, price: 450, executedAt: "2026-12-21T14:31:00.000Z", fees: 0 },
+      { ...stockFill, symbol: "TSLA", id: "e4", orderId: "short", side: "SELL", quantity: 3, price: 250, executedAt: "2026-12-21T14:32:00.000Z", fees: 0 },
+      { ...stockFill, id: "e5", orderId: "dollars", side: "BUY", quantity: 0.051234, price: 195.18, executedAt: "2026-12-21T14:33:00.000Z", fees: 0 },
+    ]);
+  });
+
+  it("gives every leg's executions of an option order, priced per share, without looking its contracts up", async () => {
+    const { broker, fake } = await setup(
+      book({
+        optionOrders: {
+          [MARGIN]: [
+            optionOrder("spread", [
+              leg("short", { side: "sell", option_type: "put", strike_price: "590.0000", ratio_quantity: 2, executions: [optionExecution("s1", "2.00000", "3.10000000", AT)] }),
+              leg("long", { option_id: undefined, option_type: "put", strike_price: "580.5000", executions: [optionExecution("l1", "1.00000", "1.90000000", AT)] }),
+            ]),
+            optionOrder("close", [leg("only", { side: "sell", position_effect: "close", executions: [optionExecution("c1", "1", "0.0100", "2026-12-21T14:31:00Z")] })]),
+            // An adjusted contract: 150 shares, still priced per share.
+            optionOrder("adjusted", [leg("adj", { executions: [optionExecution("a1", "1", "2.00", "2026-12-21T14:32:00Z")] })], { chain_symbol: "XYZ", trade_value_multiplier: "150.0000", premium: "300", processed_premium: "300" }),
+          ],
+        },
+      })
+    );
+    expect(await broker.fills(MARGIN, { since: SINCE })).toEqual([
+      { ...spy, id: "s1", orderId: "spread", optionType: "PUT", strike: 590, side: "SELL", quantity: 2, price: 3.1, executedAt: "2026-12-21T14:30:00.000Z" },
+      { ...spy, id: "l1", orderId: "spread", optionType: "PUT", strike: 580.5, side: "BUY", quantity: 1, price: 1.9, executedAt: "2026-12-21T14:30:00.000Z" },
+      { ...spy, id: "c1", orderId: "close", optionType: "CALL", strike: 600, side: "SELL", quantity: 1, price: 0.01, executedAt: "2026-12-21T14:31:00.000Z" },
+      { ...spy, symbol: "XYZ", id: "a1", orderId: "adjusted", optionType: "CALL", strike: 600, side: "BUY", quantity: 1, price: 2, executedAt: "2026-12-21T14:32:00.000Z" },
+    ]);
+    expect(new Set(fake.log.toolCalls.map((c) => c.name))).toEqual(new Set(["get_equity_orders", "get_option_orders"]));
+  });
+
+  it("keeps the fills from since up to, not at, until, however long before its order was made", async () => {
+    const { broker } = await setup(
+      book({
+        stockOrders: {
+          [MARGIN]: [
+            stockOrder("gtc", {
+              created_at: "2026-10-01T14:00:00Z",
+              executions: [
+                stockExecution("before", "1", "100", "2026-12-19T23:59:59.999Z"),
+                stockExecution("first", "1", "100", "2026-12-20T00:00:00Z"),
+                stockExecution("last", "1", "100", "2026-12-21T13:59:59.999Z"),
+                stockExecution("after", "1", "100", "2026-12-21T14:00:00Z"),
+              ],
+            }),
+          ],
+        },
+      })
+    );
+    const ids = async (request) => (await broker.fills(MARGIN, request)).map((f) => f.id);
+    expect(await ids({ since: SINCE, until: "2026-12-21T14:00:00.000Z" })).toEqual(["first", "last"]);
+    expect(await ids({})).toEqual(["before", "first", "last", "after"]);
+    await expect(broker.fills(MARGIN, { since: "lately" })).rejects.toThrow(/isn't a date-time/);
+  });
+
+  it("gives what did fill of an order partly filled, cancelled or still working, and nothing of one that never did", async () => {
+    const { broker } = await setup(
+      book({
+        stockOrders: {
+          [MARGIN]: [
+            stockOrder("working", { state: "partially_filled", quantity: "10", executions: [stockExecution("w", "1", "100", AT)] }),
+            stockOrder("rest-cancelled", { state: "partially_filled_rest_cancelled", quantity: "10", executions: [stockExecution("r", "1", "100", AT)] }),
+            stockOrder("new", { state: "new", cumulative_quantity: "0", last_transaction_at: null }),
+            stockOrder("rejected", { state: "rejected", cumulative_quantity: "0", executions: [] }),
+          ],
+        },
+        optionOrders: {
+          [MARGIN]: [
+            optionOrder("cancelled", [leg("x", { executions: [optionExecution("o", "1", "2", AT)] })], { state: "cancelled", quantity: "5", canceled_quantity: "4" }),
+            optionOrder("unfilled", [leg("y")], { state: "cancelled", processed_quantity: "0" }),
+            optionOrder("no-legs", null, { state: "failed", processed_quantity: "0" }),
+          ],
+        },
+      })
+    );
+    expect((await broker.fills(MARGIN, { since: SINCE })).map((f) => f.id).sort()).toEqual(["o", "r", "w"]);
+  });
+
+  it("gives a fill the same id every time, so the core imports it once, and finds new ones at once", async () => {
+    const order = stockOrder("o", { state: "partially_filled", executions: [stockExecution("e1", "1", "100", AT)] });
+    const { broker } = await setup(book({ stockOrders: { [MARGIN]: [order] } }));
+    const first = await broker.fills(MARGIN, { since: SINCE });
+    order.executions.push(stockExecution("e2", "1", "100", "2026-12-21T14:59:00Z"));
+    const again = await broker.fills(MARGIN, { since: SINCE });
+    expect(again.map((f) => f.id)).toEqual(["e1", "e2"]);
+    expect(again[0]).toEqual(first[0]);
+  });
+
+  it("follows every page of both lists, with the same filters", async () => {
+    const ids = ["1", "2", "3", "4", "5"];
+    const { broker, calls } = await setup(
+      book({
+        stockOrders: { [MARGIN]: ids.map((id) => stockOrder(`s${id}`, { executions: [stockExecution(`s${id}`, "1", "100", AT)] })) },
+        optionOrders: { [MARGIN]: ids.map((id) => optionOrder(`o${id}`, [leg(id, { executions: [optionExecution(`o${id}`, "1", "2", AT)] })])) },
+      })
+    );
+    expect(await broker.fills(MARGIN, { since: SINCE })).toHaveLength(10);
+    for (const tool of ["get_equity_orders", "get_option_orders"]) {
+      expect(calls(tool).map((c) => c.arguments)).toEqual([undefined, "cursor-2", "cursor-4"].map((cursor) => ({ account_number: MARGIN, updated_at_gte: SINCE, ...(cursor ? { cursor } : {}) })));
+    }
+  });
+
+  it.each(["get_equity_orders", "get_option_orders"])("fails whole when a later page of %s fails, with the account number masked", async (tool) => {
+    const ids = ["1", "2", "3"];
+    const { broker } = await setup(
+      book({
+        stockOrders: { [MARGIN]: ids.map((id) => stockOrder(id, { executions: [stockExecution(`s${id}`, "1", "100", AT)] })) },
+        optionOrders: { [MARGIN]: ids.map((id) => optionOrder(id, [leg(id, { executions: [optionExecution(`o${id}`, "1", "2", AT)] })])) },
+        failing: (name, args) => (name === tool && args.cursor ? `try ${MARGIN} later` : undefined),
+      })
+    );
+    await expect(broker.fills(MARGIN, { since: SINCE })).rejects.toThrow("Robinhood answered: try ••••5432 later");
+  });
+
+  const stockWith = (over, execution) => ({ stockOrders: { [MARGIN]: [stockOrder("o", { executions: [{ ...stockExecution("e", "1", "100", AT), ...execution }], ...over })] } });
+  const optionWith = (over) => ({ optionOrders: { [MARGIN]: [optionOrder("o", [leg("l", { executions: [optionExecution("e", "1", "2", AT)], ...over })])] } });
+  it.each([
+    ["no time it can read", stockWith({}, { timestamp: "recently" }), /a fill El Dorado can't read/],
+    ["no price it can read", stockWith({}, { price: "" }), /a fill El Dorado can't read/],
+    ["a side it doesn't know", stockWith({ side: "sideways" }), /a fill El Dorado can't read/],
+    ["no strike it can read", optionWith({ strike_price: "" }), /a fill El Dorado can't read/],
+    ["neither call nor put", optionWith({ option_type: "other" }), /a fill El Dorado can't read/],
+    ["shares filled but no executions listed", stockWith({ executions: null }), /didn't list/],
+    ["contracts filled but a leg's executions missing", optionWith({ executions: null }), /didn't list/],
+    ["contracts filled but no legs", { optionOrders: { [MARGIN]: [optionOrder("o", null)] } }, /didn't list/],
+    ["a null order", { stockOrders: { [MARGIN]: [null] } }, /an order El Dorado can't read/],
+  ])("fails rather than leave a fill out: %s", async (_what, over, message) => {
+    const { broker, log } = await setup(book(over));
+    await expect(broker.fills(MARGIN, { since: SINCE })).rejects.toThrow(message);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("isn't stopped by an order without its executions that can't have filled in the range", async () => {
+    const { broker } = await setup(
+      book({
+        stockOrders: {
+          [MARGIN]: [
+            stockOrder("later"),
+            stockOrder("earlier", { created_at: "2026-11-01T14:00:00Z", last_transaction_at: "2026-11-01T14:30:00Z", executions: [stockExecution("e", "1", "100", "2026-11-01T14:30:00Z")] }),
+          ],
+        },
+      })
+    );
+    expect(await broker.fills(MARGIN, { since: "2026-10-01T00:00:00Z", until: SINCE })).toMatchObject([{ id: "e" }]);
+    await expect(broker.fills(MARGIN, { since: SINCE })).rejects.toThrow(/didn't list/);
+  });
+
+  it("leaves another account's fills out, and gives none for an account with no orders", async () => {
+    const { broker } = await setup(book({ stockOrders: { [MARGIN]: [stockOrder("o", { executions: [stockExecution("e", "1", "100", AT)] })] } }));
+    expect(await broker.fills(AGENTIC, { since: SINCE })).toEqual([]);
+  });
+});
+
 describe("what the Robinhood Broker doesn't do yet", () => {
-  it("declares no order types, and refuses orders and fills plainly without calling Robinhood", async () => {
+  it("declares no order types, and refuses orders plainly without calling Robinhood", async () => {
     const { broker, fake } = await setup(book());
     expect(broker.limits.orderTypes).toEqual([]);
     await expect(broker.previewOrder(AGENTIC, {})).rejects.toThrow(/can't trade at Robinhood yet/);
@@ -265,7 +440,6 @@ describe("what the Robinhood Broker doesn't do yet", () => {
     await expect(broker.replaceOrder(AGENTIC, "1", {})).rejects.toThrow(/can't trade at Robinhood yet/);
     await expect(broker.cancelOrder(AGENTIC, "1")).rejects.toThrow(/can't cancel/);
     await expect(broker.orders(AGENTIC)).rejects.toThrow(/can't list/);
-    await expect(broker.fills(AGENTIC, {})).rejects.toThrow(/can't import Robinhood's fills yet/);
     expect(fake.log.toolCalls).toEqual([]);
   });
 });

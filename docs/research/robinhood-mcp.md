@@ -83,9 +83,9 @@ The redacted shapes keep the tools verbatim and each answer's field names and va
 - **The redirect is `http://localhost:<port>/callback`**, on the web app's own port, so an SSH tunnel to that one port is enough. The spike confirmed this form with the check script's port 8765; the web app's port, usually 3000, hasn't been tried.
 - **Calls** go through `client.js`: `asUser(userId).callTool(name, args)` for a User's Broker and `asFirstAdmin().callTool(name, args)` for market data, both answering the tool's `data`. Calls that share a sign-in share one refresh, since Robinhood may replace the refresh token each time.
 
-## The Plugin's Broker (#125)
+## The Plugin's Broker (#125, #126)
 
-Read-only so far (`broker.js`, `accountData.js`). No position has been seen live, so the points marked **unconfirmed** are read from the schemas and need checking on an account that holds something.
+Read-only so far (`broker.js`, `accountData.js`, `fillData.js`). No position or order has been seen live, so the points marked **unconfirmed** are read from the schemas and need checking on an account that holds something.
 
 - **Accounts.** The id is `account_number`; a name shows only its last 4 digits. `individual`, `ira_traditional` and `ira_roth` have an Account Type here; any other type is left for the User to confirm. An account is left out only when `permanently_deactivated`.
 - **Positions** follow every `next`. Any page that fails, or a position El Dorado can't read, fails the sync, and the last one stays on show.
@@ -94,6 +94,10 @@ Read-only so far (`broker.js`, `accountData.js`). No position has been seen live
 - **Marks** are the newest trade of `get_equity_quotes` and the `mark_price` of `get_option_quotes`. They are left out when they fail, or haven't come 3.5 seconds into a sync (the core allows 5).
 - **Pacing.** A sign-in has at most 4 calls under way at once. After a 429, its calls fail at once until Robinhood's `Retry-After` has passed (10 seconds without one, at most 60).
 - **Account value.** A Portfolio's value and its Daily Valuation are its Positions plus `cash`, as for tastytrade. Crypto, futures, event contracts, mutual funds and fixed income aren't Positions here, so only Net Liq (`total_value`) counts them. Whether `cash` leaves out money held for open orders or as option collateral is **unconfirmed**: if it does, the value is short by that much.
+- **Fills** are the executions of `get_equity_orders` and `get_option_orders`, whatever the order's state, under their own ids. Orders are asked for by `updated_at_gte`, not `created_at_gte`, so an order that fills long after it was made is found. A page that fails, a fill El Dorado can't read, or an order that says it filled but lists no executions fails the import.
+- **An option execution's `price`** is described as "per contract", but an order's `premium` as "price × quantity × multiplier", so it is taken as per share. **Unconfirmed.**
+- **Fees** come with a stock execution only. Neither an option order nor its executions has a fee field, so an option fill's fees are unknown.
+- **What fills leave out.** Assignments, exercises, expirations, transfers, splits and dividends aren't orders, so they make no Transactions, as for tastytrade. The tools' descriptions suggest that OCO orders' stock orders may come only from `get_advanced_orders`, which isn't read and has no output schema recorded: whether `get_equity_orders` lists them too is **unconfirmed**, and if it doesn't, their fills are missing.
 - **Symbols.** Robinhood's `BRK.B` is `BRK-B` in El Dorado.
 
 ## Findings

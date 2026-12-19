@@ -1,13 +1,15 @@
 // @ts-check
 // The Robinhood Broker (ADR-0026, #125), read-only so far: every account a User's sign-in can read,
-// and each one's balances and positions, from Robinhood's MCP tools. It takes no orders (#130,
-// #131) and gives no fills (#126) yet: it declares no order types, so the core offers it none, and
-// those methods refuse.
+// and each one's balances, positions and fills (#126), from Robinhood's MCP tools. It takes no
+// orders yet (#130, #131): it declares no order types, so the core offers it none, and those
+// methods refuse.
 //
 // A sync is whole or it fails, and then the core keeps the last one: every page of positions is
 // read, and an answer El Dorado can't read, or an option whose contract Robinhood doesn't describe,
-// fails it. Only the marks are optional, since a position is complete without one.
+// fails it. Only the marks are optional, since a position is complete without one. An import of
+// fills is whole or it fails too, so the core never counts a time it wasn't given as imported.
 import { decimal, equityMark, fromRobinhoodSymbol, maskedIn, toAccount, toBalances, toContract, toEquityPosition, toUnresolvedOption, unreadable } from "./accountData.js";
+import { toOptionFills, toStockFills } from "./fillData.js";
 import { RobinhoodError } from "./http.js";
 
 /** @typedef {import("@crimsoncowlabs/el-dorado-plugin-api").Broker} Broker */
@@ -51,6 +53,14 @@ function batches(items) {
   const out = [];
   for (let i = 0; i < items.length; i += PER_CALL) out.push(items.slice(i, i + PER_CALL));
   return out;
+}
+
+/** A bound of a fills request as epoch ms, or `fallback` when it has none. @param {string | undefined} at @param {number} fallback */
+function bound(at, fallback) {
+  if (at === undefined) return fallback;
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) throw new Error(`"${at}" isn't a date-time.`);
+  return ms;
 }
 
 /** A tool's list, which Robinhood may send as null when it is empty. @param {any} data @param {string} key @returns {any[]} */
@@ -103,6 +113,27 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
   }
 
   /**
+   * One read of an account as the acting User, asked of Robinhood every time, its failure masked and logged.
+   * @template T
+   * @param {string} what @param {string} accountNumber
+   * @param {(call: CallTool) => Promise<T>} read
+   * @returns {Promise<T>}
+   */
+  function readAfresh(what, accountNumber, read) {
+    return read(client.asUser(userOf()).callTool).catch((err) => {
+      if (!(err instanceof RobinhoodError)) throw err;
+      // Robinhood's own words may name the account, and the message goes on to the app and its AI.
+      const message = maskedIn(err.message, accountNumber);
+      // The core shows only that the Broker can't be reached, so what El Dorado couldn't read is logged.
+      if (err.reason === "failed" && !logged.has(message)) {
+        logged.add(message);
+        log(`[robinhood] Couldn't read an account's ${what}: ${message}`);
+      }
+      throw new RobinhoodError(err.reason, message, { retryAfterMs: err.retryAfterMs });
+    });
+  }
+
+  /**
    * One read of an account as the acting User: the one under way or just answered, or a new one.
    * @template T
    * @param {string} what @param {string} accountNumber
@@ -118,17 +149,7 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
     const found = latest.get(key);
     if (found && now() - found.at < FRESH_MS) return found.answer;
 
-    const answer = read(client.asUser(userId).callTool).catch((err) => {
-      if (!(err instanceof RobinhoodError)) throw err;
-      // Robinhood's own words may name the account, and the message goes on to the app and its AI.
-      const message = maskedIn(err.message, accountNumber);
-      // The core shows only that the Broker can't be reached, so what El Dorado couldn't read is logged.
-      if (err.reason === "failed" && !logged.has(message)) {
-        logged.add(message);
-        log(`[robinhood] Couldn't read an account's ${what}: ${message}`);
-      }
-      throw new RobinhoodError(err.reason, message, { retryAfterMs: err.retryAfterMs });
-    });
+    const answer = readAfresh(what, accountNumber, read);
     // Under way, it is fresh however long it takes.
     const entry = { answer, at: Infinity };
     latest.set(key, entry);
@@ -224,6 +245,25 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
     ];
   }
 
+  /**
+   * Every fill in the range, oldest first. Orders are asked for by when they last changed, not when
+   * they were made, since one good till cancelled can fill long after: an order with a fill at or
+   * after `since` has changed since then. The tools have no upper bound, so `until` is kept here.
+   * @param {CallTool} call @param {string} accountNumber
+   * @param {import("@crimsoncowlabs/el-dorado-plugin-api").BrokerFillsRequest} request
+   */
+  async function readFills(call, accountNumber, { since, until }) {
+    const range = { from: bound(since, -Infinity), to: bound(until, Infinity) };
+    const args = { account_number: accountNumber, ...(since === undefined ? {} : { updated_at_gte: since }) };
+    const [stockOrders, optionOrders] = await Promise.all([
+      everyPage(call, "get_equity_orders", args, "orders"),
+      everyPage(call, "get_option_orders", args, "orders"),
+    ]);
+    // Robinhood lists the newest order first; reversed, fills at the same time keep their orders' order.
+    const fills = [...stockOrders.reverse().flatMap((raw) => toStockFills(raw, range)), ...optionOrders.reverse().flatMap((raw) => toOptionFills(raw, range))];
+    return fills.sort((a, b) => Date.parse(a.executedAt) - Date.parse(b.executedAt));
+  }
+
   /** @type {Broker} */
   const broker = {
     name: "Robinhood",
@@ -234,8 +274,7 @@ export function createRobinhoodBroker({ client, actingUserId, log = () => {}, no
     },
     balances: (id) => ofAccount("balances", id, async (call) => toBalances(await call("get_portfolio", { account_number: id }))),
     positions: (id) => ofAccount("positions", id, (call) => readPositions(call, id)),
-    // Never an empty list, which the core would take for a history with no fills in it.
-    fills: refuse("El Dorado can't import Robinhood's fills yet."),
+    fills: async (id, request) => readAfresh("fills", id, (call) => readFills(call, id, request)),
     orders: refuse("El Dorado can't list Robinhood's orders yet: see them in the Robinhood app."),
     previewOrder: refuse(NO_ORDERS),
     placeOrder: refuse(NO_ORDERS),
