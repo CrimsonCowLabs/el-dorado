@@ -153,6 +153,37 @@ export function firstOption(payload) {
   return { occ, id: id ?? occ };
 }
 
+/**
+ * The contract whose strike is nearest the underlying's `price`, else the first one named.
+ * Robinhood's contracts come in no strike order, and the deep in-the-money one the spike asked
+ * about first (#122) had null greeks.
+ * @param {unknown} payload
+ * @param {number | null} price
+ */
+export function nearestTheMoney(payload, price) {
+  let nearest = Infinity;
+  /** @type {unknown} */
+  let contract;
+  for (const leaf of price === null ? [] : leaves(payload)) {
+    if (!/^strike(_?price)?$/i.test(leaf.key)) continue;
+    const distance = Math.abs(Number(leaf.value) - Number(price));
+    if (distance < nearest) {
+      nearest = distance;
+      contract = leaf.parent;
+    }
+  }
+  const found = firstOption(contract);
+  return found.id ? found : firstOption(payload);
+}
+
+/** `symbol`'s last trade price in a quotes answer. @param {unknown} payload @param {string} symbol @returns {number | null} */
+export function lastPrice(payload, symbol) {
+  for (const leaf of leaves(payload)) {
+    if (/^last_?(trade_?)?price$/i.test(leaf.key) && leaf.parent.symbol === symbol && Number(leaf.value) > 0) return Number(leaf.value);
+  }
+  return null;
+}
+
 /** The account numbers in an accounts answer. @param {unknown} payload @returns {string[]} */
 export function accountNumbers(payload) {
   const out = new Set();
@@ -224,9 +255,13 @@ export async function runCheck({ client, guard, now, log }) {
   const symbolProperty = propertiesOf(byName.get(mapping.quotes ?? "")?.inputSchema).find((p) => p.role === "symbol");
   /** @type {any[]} */
   const quotes = [];
+  /** @type {number | null} */
+  let underlyingPrice = null;
   for (const symbols of symbolProperty?.list ? [QUOTE_SYMBOLS] : QUOTE_SYMBOLS.map((s) => [s])) {
     const answer = await call("quotes", mapping.quotes, { symbol: symbols });
-    if (answer) quotes.push({ symbols, timestamps: quoteTimestamps(answer.payload, answer.answeredAt) });
+    if (!answer) continue;
+    quotes.push({ symbols, timestamps: quoteTimestamps(answer.payload, answer.answeredAt) });
+    underlyingPrice ??= lastPrice(answer.payload, CHAIN_SYMBOL);
   }
 
   const historyProperties = propertiesOf(byName.get(mapping.historicals ?? "")?.inputSchema);
@@ -268,7 +303,7 @@ export async function runCheck({ client, guard, now, log }) {
     const instruments = await call("optionInstruments", mapping.optionInstruments, { symbol: CHAIN_SYMBOL, expiration: options.nearestExpiry ?? undefined, optionType: "call" });
     if (instruments) {
       options.greeksInInstruments = hasGreeks(instruments.payload);
-      const found = firstOption(instruments.payload);
+      const found = nearestTheMoney(instruments.payload, underlyingPrice);
       option = { occ: option.occ ?? found.occ, id: found.id ?? option.id };
     }
   }

@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ACCOUNT_NUMBER, ALLOWLIST, MCP_ACCOUNT_NUMBER, BALANCES, createFakeRobinhood, OPTION_OCC, POSITION } from "../testing/fakeRobinhood.js";
+import { ACCOUNT_NUMBER, ALLOWLIST, MCP_ACCOUNT_NUMBER, BALANCES, createFakeRobinhood, OPTION_ID, OPTION_OCC, POSITION } from "../testing/fakeRobinhood.js";
 import { main } from "./cli.js";
 import { PACE_MS } from "./pacing.js";
 
@@ -210,6 +210,8 @@ describe("a check run", () => {
     // The nearest expiry's chain, and where greeks show up.
     expect(record.analysis.options.nearestExpiry).toBe("2026-12-18");
     expect(t.fake.log.toolCalls).toContainEqual({ name: "get_option_instruments", arguments: { chain_symbol: "SPY", expiration_date: "2026-12-18", type: "call" } });
+    // Greeks are asked of the contract nearest the money, not the first one listed.
+    expect(t.fake.log.toolCalls).toContainEqual({ name: "get_option_market_data", arguments: { instrument_ids: [OPTION_ID] } });
     expect(record.analysis.options).toMatchObject({ greeksInChain: false, greeksInInstruments: false, greeksInOptionQuote: true, greeksInQuote: false });
     expect(t.fake.log.toolCalls).toContainEqual({ name: "get_quotes", arguments: { symbols: [OPTION_OCC] } });
 
