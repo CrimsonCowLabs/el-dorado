@@ -1,0 +1,43 @@
+# Publishes packages/plugin-api to npm (#143). The only workflow this repo runs on GitHub: npm's
+# trusted publishing and provenance need a cloud runner. Every other check is the README's local gate.
+# npm's trusted publisher setting names this file, so renaming it breaks publishing.
+# How to cut a release: packages/plugin-api/README.md, "Releasing".
+name: Release Plugin API
+
+on:
+  push:
+    tags: ["plugin-api-v*"]
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing (OIDC), so there is no npm token to store
+
+concurrency:
+  group: release-plugin-api
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          # Trusted publishing needs npm 11.5.1, which Node 24.5.0 is the first to bundle.
+          node-version: ">=24.5.0 <25"
+          cache: npm
+      - name: Check the tag against the package and npm
+        id: guard
+        run: node scripts/plugin-api-release-guard.mjs "$GITHUB_REF_NAME"
+      # No install scripts: this job can publish, and the checks below don't need them.
+      - run: npm ci --ignore-scripts
+      - run: npm test -w packages/plugin-api
+      - run: npm run typecheck -w packages/plugin-api
+      - run: npm run check:plugin-api-tarball
+      - name: Publish
+        run: npm publish -w packages/plugin-api --provenance --access public --tag "$DIST_TAG"
+        env:
+          DIST_TAG: ${{ steps.guard.outputs.dist-tag }}

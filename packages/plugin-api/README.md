@@ -75,6 +75,30 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 
+## Releasing
+
+For maintainers of El Dorado. Pushing a `plugin-api-vX.Y.Z` tag publishes this package, and only this package, to npm. App releases and other tags never do.
+
+1. Bump `version` in this folder's `package.json` and `PLUGIN_API_VERSION` in `index.js` and `index.d.ts` together, and run `npm install` at the repo root to update the lockfile. Add the version to the history above and to the Plugin API entry in `CONTEXT.md`, and update the tests that name the current version (`npm test` finds them). Merge that to `main`.
+2. Tag the merged commit on `main` and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag plugin-api-vX.Y.Z
+   git push origin plugin-api-vX.Y.Z
+   ```
+
+The tag starts [`release-plugin-api.yml`](https://github.com/CrimsonCowLabs/el-dorado/blob/main/.github/workflows/release-plugin-api.yml). It refuses to publish when the tag's version isn't both the manifest's and `PLUGIN_API_VERSION`, when that version is already on npm, or when this package's tests, typecheck or tarball check fail. It publishes with npm trusted publishing, so there is no npm token, and npm shows the version's provenance. A prerelease such as `plugin-api-vX.Y.Z-rc.0` is published under the `next` dist-tag, not `latest`.
+
+### The first release
+
+npm sets up a trusted publisher per package, so the package has to be on npm before the workflow can publish it. The first version is therefore published by hand, from a clean checkout and without provenance, in one of two ways:
+
+- **As 2.11.0**: run `npm publish --access public` in this folder. The workflow then publishes from the next version on, and refuses a `plugin-api-v2.11.0` tag. A trusted publisher that publishes nothing within 2 days expires, so set it up when that next version is ready.
+- **As a placeholder, 2.11.0-rc.0**: set the manifest's `version` to `2.11.0-rc.0` in that checkout without committing it, and run `npm publish --access public --tag next` in this folder. Once the trusted publisher is set up, and within 2 days, pushing `plugin-api-v2.11.0` publishes 2.11.0 with provenance.
+
+[#142](https://github.com/CrimsonCowLabs/el-dorado/issues/142) has the npm and GitHub settings this needs. The trusted publisher must be allowed to run `npm publish`: by default npm allows only `npm stage publish`.
+
 ## License
 
 MIT
