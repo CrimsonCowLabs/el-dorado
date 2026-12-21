@@ -2,8 +2,8 @@
 // Checks the tarball npm would publish for the Plugin API package (ADR-0008, ADR-0015, #141),
 // and publishes nothing: it runs `npm pack`, checks that the tarball holds exactly the intended
 // files, installs it into a throwaway plugin outside this repo, and typechecks that plugin
-// against it. A step in ci.yml. Needs no network: the throwaway plugin borrows this repo's TypeScript
-// and @types/react.
+// against it. Part of the README's local gate, and a step in release-plugin-api.yml. Needs no
+// network: the throwaway plugin borrows this repo's TypeScript and @types/react.
 //
 // Usage: node scripts/check-plugin-api-tarball.mjs
 
