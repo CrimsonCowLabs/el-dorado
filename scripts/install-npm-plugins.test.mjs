@@ -107,7 +107,7 @@ test("a mistake in the list fails the build, naming the file and the entry", () 
   assert.throws(install("plugin-b@1.2.3"), /eldorado\.extra\.json: "plugins\[0\]" must be an npm package name/);
   assert.throws(install("plugin-b", { name: "plugin-c", version: 2 }), /eldorado\.extra\.json: "plugins\[1\]\.version" must be/);
   assert.throws(install({ name: "plugin-c", version: "" }), /"plugins\[0\]\.version" must be/);
-  assert.throws(install({ name: "plugin-c", verison: "1" }), /"plugins\[0\]" has an unknown key "verison"/);
+  assert.throws(install({ name: "plugin-c", verison: "1" }), /"plugins\[0\]" has an unknown key "verison" \(expected "name", "version" and "enabled"\)/);
   assert.throws(install({ name: "first-party", enabled: true }), /eldorado\.extra\.json lists "first-party", which this image already includes/);
 });
 

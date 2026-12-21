@@ -48,7 +48,8 @@ function writeIfChanged(/** @type {string} */ file, /** @type {string} */ conten
 /**
  * The plugins config the build reads: ELDORADO_CONFIG, else the repo-root file. Same file
  * the API server reads. In the web Docker image (/app) the default resolves to
- * /eldorado.config.json, absent unless copied in, so a stock image has no plugins.
+ * /eldorado.config.json, absent unless copied in, so a stock image has no plugins
+ * (unless eldorado.extra.json listed some for the build, #144).
  * `||`, not `??`: an empty ELDORADO_CONFIG means unset, as everywhere else (eodgooch/OpenTerminal#190).
  * @param {Record<string, string | undefined>} [env]
  */

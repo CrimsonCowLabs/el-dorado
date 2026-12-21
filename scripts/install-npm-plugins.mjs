@@ -44,6 +44,8 @@ function readExtraPlugins(path) {
     raw.plugins = raw.plugins.map((/** @type {any} */ item, /** @type {number} */ i) => {
       if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
       const { version, ...entry } = item;
+      const unknown = Object.keys(entry).find((key) => key !== "name" && key !== "enabled");
+      if (unknown) throw new Error(`${path}: "plugins[${i}]" has an unknown key "${unknown}" (expected "name", "version" and "enabled")`);
       versions[i] = version;
       return entry;
     });

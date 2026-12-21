@@ -631,9 +631,9 @@ The stock images contain no `eldorado.config.json` unless you add plugins from n
 
 3. Open **the Plugins page** (**Manage plugins →** in Settings), switch the plugin on if it started off, and Save. For a paid plugin, paste your License Key there too.
 
-The extra plugins are added to whichever plugin set you build, for both the API server and the web app. To update one, change its `version` and rebuild. Docker reuses the last install while the list is unchanged, so with a range or no version, a newer release is picked up only by `docker compose build --no-cache`. Always build the two images together, as `docker compose` does, or give an exact version; otherwise they could end up with different versions.
+The extra plugins are added to whichever plugin set you build, for both the API server and the web app. To update one, change its `version` and rebuild. Docker usually reuses the last install while the list is unchanged, so with a range or no version, run `docker compose build --no-cache` to pick up a newer release. Always build the two images together, as `docker compose` does, or give an exact version; otherwise they could end up with different versions.
 
-A plugin's own dependencies are installed inside it, apart from the app's. Its peer dependencies aren't installed: `express`, `react` and `@crimsoncowlabs/el-dorado-plugin-api` are the app's own copies. A plugin for another `pluginApi` major is skipped with one log line (`docker compose logs api`), and the app runs without it. A package or version npm can't find fails the build.
+A plugin's own dependencies are installed inside it, apart from the app's. Its peer dependencies aren't installed: `express`, `react` and `@crimsoncowlabs/el-dorado-plugin-api` are the app's own copies. A plugin must therefore list anything else it needs, including a dependency's own peers, in its `dependencies`. A plugin for another `pluginApi` major is skipped with one log line (`docker compose logs api`), and the app runs without it. A package or version npm can't find fails the build. So does a `file:` version, since local files aren't copied into the build.
 
 For a private registry, pass your `.npmrc` as a build secret, which isn't kept in the images, in a `docker-compose.override.yml`:
 
