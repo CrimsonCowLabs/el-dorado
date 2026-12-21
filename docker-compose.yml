@@ -1,6 +1,7 @@
 # The batteries-included images: every first-party plugin installed, switched off, ready to
 # switch on in Settings › Plugins. For the stock images with no plugins, build with
 # PLUGIN_SET=none (`PLUGIN_SET=none docker compose up -d --build`); see README > Docker.
+# To add plugins from npm to either, list them in eldorado.extra.json and rebuild.
 services:
   api:
     # Fixed image names, so they read as El Dorado whatever the checkout's folder is called.
