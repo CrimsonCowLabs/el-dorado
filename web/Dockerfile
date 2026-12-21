@@ -4,6 +4,10 @@
 # stage leaves an overlay in /out that the stages below copy onto /: the config at
 # /eldorado.config.json and each plugin under /app/node_modules. Only the chosen stage
 # is built, so the stock build doesn't read plugins/ at all.
+# Either set can have extra plugins from npm (#144), listed in eldorado.extra.json.
+#
+# Everything down to "Which commit" is the same in server/Dockerfile and web/Dockerfile, so
+# Docker runs these steps once and both images get the same plugins at the same versions.
 ARG PLUGIN_SET=batteries
 
 FROM node:22-slim AS plugins-none
@@ -16,7 +20,14 @@ COPY plugins /plugins
 COPY eldorado.batteries.json /out/eldorado.config.json
 RUN node /scripts/install-plugin-set.mjs /out/eldorado.config.json /plugins /out/app/node_modules
 
+# The extra plugins. With none listed, this leaves the overlay as it is. A .npmrc for a private
+# registry is passed as the build secret "npmrc", so it isn't kept in any layer.
 FROM plugins-${PLUGIN_SET} AS plugin-set
+COPY packages/plugin-api /packages/plugin-api
+COPY scripts/install-npm-plugins.mjs /scripts/
+COPY eldorado.extra.json /
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    node /scripts/install-npm-plugins.mjs /eldorado.extra.json /out/eldorado.config.json /out/app/node_modules /packages/plugin-api
 
 # Which commit this image is built from (eodgooch/OpenTerminal#164): {"sha","builtAt"} from the repo's .git,
 # or the GIT_SHA/BUILD_TIME build args if given; "dev" if neither is available.
@@ -38,8 +49,8 @@ COPY web/scripts ./scripts
 RUN npm install
 COPY web/ ./
 # The plugin set chosen above. prebuild regenerates generated/webPlugins.ts from
-# /eldorado.config.json, which the stock image doesn't have, so it builds with no plugins.
-# Every listed plugin is compiled in, switched on or off. For other plugins, see "Plugins" in the README.
+# /eldorado.config.json, which a stock image with no extra plugins doesn't have, so it builds
+# with none. Every listed plugin is compiled in, switched on or off. See "Plugins in Docker" in the README.
 COPY --from=plugin-set /out/ /
 # The web UI shows its own build SHA and flags when the API's differs (eodgooch/OpenTerminal#164). Next inlines
 # NEXT_PUBLIC_* into the client bundle at build time, so they must be set for this step.

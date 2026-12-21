@@ -58,6 +58,15 @@ describe("generateWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  // `next build` type-checks this module, and a published plugin may ship plain JavaScript, whose
+  // import is an error (TS7016) without declarations. The loader checks each entry when it runs.
+  it("doesn't let a web entry without type declarations fail the build's type check (#144)", () => {
+    installPackage("@acme/js", { eldorado: { id: "js", pluginApi: 2 }, exports: { "./web": "./web.js" } });
+    const { module } = run({ plugins: ["@acme/js"] });
+
+    expect(module).toMatch(/^\/\/ @ts-ignore.*\nimport entry0 from "@acme\/js\/web";$/m);
+  });
+
   // ADR-0010: switching a plugin on or off happens at runtime, so one that starts off is
   // still compiled in, ready to be switched on without a rebuild.
   it("compiles in a plugin whose config entry starts it switched off", () => {

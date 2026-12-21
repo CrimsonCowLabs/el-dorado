@@ -368,6 +368,8 @@ There are two images:
   PLUGIN_SET=none docker compose up -d --build
   ```
 
+Either one can also include plugins from npm, such as a paid plugin you bought: see [Add a plugin from npm](#add-a-plugin-from-npm).
+
 Both images use the same `terminal-data` volume, so your data and settings carry over when you switch between them. Either variant builds the same `el-dorado-api` and `el-dorado-web` images, so building one replaces the other.
 
 ### HTTPS on a tailnet with `tailscale serve`
@@ -441,7 +443,7 @@ A plugin is an npm package that adds widgets, AI tools and API routes without to
 { "plugins": ["@crimsoncowlabs/el-dorado-plugin-example"] }
 ```
 
-The list is empty by default, and with no plugins the app behaves exactly as it does without the feature. The API server reads the list at start-up. The web app reads it at build time, because Next.js compiles the UI ahead of time: `npm run dev` and `npm run build` regenerate `web/generated/webPlugins.ts` first (it's gitignored), so **restart `dev` or rebuild after changing the list**. Set `ELDORADO_CONFIG` to read the config from another path.
+The list is empty by default, and with no plugins the app behaves exactly as it does without the feature. The API server reads the list at start-up. The web app reads it at build time, because Next.js compiles the UI ahead of time: `npm run dev` and `npm run build` regenerate `web/generated/webPlugins.ts` first (it's gitignored), so **restart `dev` or rebuild after changing the list**. In Docker, add a plugin [this way](#add-a-plugin-from-npm) instead. Set `ELDORADO_CONFIG` to read the config from another path.
 
 A listed plugin can be switched off and on without a restart on the **Plugins page** ([ADR-0010](docs/adr/0010-first-run-setup-stores-settings-in-sqlite-with-env-overrides-and-one-account-license-key.md)), at `/settings/plugins`: open it with **Manage plugins →** in Settings, or the **Plugins** command in the Command Palette (Ctrl/Cmd+K). It lists the License Key, the order of Market Data Sources and each plugin with a status dot, and each one has its own link, such as `/settings/plugins/tastytrade`. A plugin's switch is saved with its settings by its panel's one Save, together or not at all; its Trade Grant, after a confirmation, applies at once; the License Key and the Market Data Sources each have their own Save. A switched-off plugin's routes answer 404 and the AI assistant isn't offered its tools from the next request; its widgets leave the add-widget menu, and any already in the workspace show a "this add-on is disabled" placeholder, from the next page load. A plain package name in the list starts the plugin switched on; an entry like `{ "name": "@crimsoncowlabs/el-dorado-plugin-example", "enabled": false }` starts it switched off. What you choose on the Plugins page overrides the list, and an `ELDORADO_PLUGIN_<ID>_ENABLED=true|false` env var (e.g. `ELDORADO_PLUGIN_EXAMPLE_ENABLED`) overrides both.
 
@@ -605,12 +607,46 @@ Types and the `PLUGIN_API_VERSION` constant come from `@crimsoncowlabs/el-dorado
 
 ### Plugins in Docker
 
-The stock images contain no `eldorado.config.json`, so they run with no plugins. The [batteries-included images](#-docker), the default, have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (the default in both Dockerfiles and in `docker-compose.yml`) makes both Dockerfiles install the plugins listed in `eldorado.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks, unless it is still being built and that test's `NOT_SHIPPED_YET` names the issue that will ship it. Each plugin's folder is copied in, leaving out its tests and its `probe` and `testing` folders (a maintainer's check scripts, and the fakes tests use). Nothing else is installed for it, so it may depend only on `@crimsoncowlabs/el-dorado-plugin-api` and `@crimsoncowlabs/el-dorado-market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
+The stock images contain no `eldorado.config.json` unless you add plugins from npm, so they run with no plugins. The [batteries-included images](#-docker), the default, have every plugin in `plugins/` installed and switched off: the `PLUGIN_SET=batteries` build arg (the default in both Dockerfiles and in `docker-compose.yml`) makes both Dockerfiles install the plugins listed in `eldorado.batteries.json` and use that file as the image's config. A new first-party plugin in `plugins/` must be added to that file, switched off, which `npm run test:scripts` checks, unless it is still being built and that test's `NOT_SHIPPED_YET` names the issue that will ship it. Each plugin's folder is copied in, leaving out its tests and its `probe` and `testing` folders (a maintainer's check scripts, and the fakes tests use). Nothing else is installed for it, so it may depend only on `@crimsoncowlabs/el-dorado-plugin-api` and `@crimsoncowlabs/el-dorado-market-calendar` (and on `express` and `react` as peer dependencies); the build fails on any other dependency.
 
-To bake in other plugins:
+#### Add a plugin from npm
 
-1. Install each plugin into both images: add it to the `dependencies` of `server/package.json` and `web/package.json`. For a plugin in this repo, use a `file:` path and copy its folder in, the same way both Dockerfiles copy `packages/plugin-api`.
-2. Copy the config into both images: `COPY eldorado.config.json /eldorado.config.json`. Put it in the web image's build stage, and in the api image's final stage.
+1. List it in `eldorado.extra.json`, next to `docker-compose.yml`:
+
+   ```json
+   {
+     "plugins": [
+       { "name": "@crimsoncowlabs/el-dorado-congress-pro", "version": "1.0.0", "enabled": false }
+     ]
+   }
+   ```
+
+   Entries are like those in `eldorado.config.json` (a plain package name starts switched on), plus an optional `version`: an exact version, a range such as `^1.0.0`, or a tag. Without one you get the latest release.
+
+2. Rebuild both images, adding `PLUGIN_SET=none` if you run the stock images:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. Open **the Plugins page** (**Manage plugins →** in Settings), switch the plugin on if it started off, and Save. For a paid plugin, paste your License Key there too.
+
+The extra plugins are added to whichever plugin set you build, for both the API server and the web app. To update one, change its `version` and rebuild. Docker usually reuses the last install while the list is unchanged, so with a range or no version, run `docker compose build --no-cache` to pick up a newer release. Always build the two images together, as `docker compose` does, or give an exact version; otherwise they could end up with different versions.
+
+A plugin's own dependencies are installed inside it, apart from the app's. Its peer dependencies aren't installed: `express`, `react` and `@crimsoncowlabs/el-dorado-plugin-api` are the app's own copies. A plugin must therefore list anything else it needs, including a dependency's own peers, in its `dependencies`. A plugin for another `pluginApi` major is skipped with one log line (`docker compose logs api`), and the app runs without it. A package or version npm can't find fails the build. So does a `file:` version, since local files aren't copied into the build.
+
+For a private registry, pass your `.npmrc` as a build secret, which isn't kept in the images, in a `docker-compose.override.yml`:
+
+```yaml
+services:
+  api:
+    build: { secrets: [npmrc] }
+  web:
+    build: { secrets: [npmrc] }
+secrets:
+  npmrc:
+    file: ~/.npmrc
+```
 
 <br/>
 
@@ -631,6 +667,7 @@ To bake in other plugins:
 ```
 ├── eldorado.config.json # Plugins to load (empty by default; see Plugins)
 ├── eldorado.batteries.json # Plugins in the batteries-included image (see Docker)
+├── eldorado.extra.json # Extra npm plugins for the Docker images (empty by default; see Plugins in Docker)
 ├── packages/plugin-api/     # @crimsoncowlabs/el-dorado-plugin-api: Plugin API version + types
 ├── packages/market-calendar/ # @crimsoncowlabs/el-dorado-market-calendar: Market Sessions and options windows
 ├── plugins/example/         # Example plugin (not enabled by default)
