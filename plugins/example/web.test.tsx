@@ -9,7 +9,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginPageDefinition, PluginPageProps, PluginTourStep, WebPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
-import registerExampleWidgets, { DailyClosesView, loadCloses, ProverbPanel, ProverbsPageView, type ClosesState } from "./web.js";
+import registerExampleWidgets, { DailyClosesView, loadCloses, ProverbPanel, ProverbsPageView, type ClosesState, type Starts } from "./web.js";
 
 // Plugin tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178).
 describe("the example web entry's tour step", () => {
@@ -138,6 +138,16 @@ describe("the example web entry's page", () => {
     const html = view(["topic", "risk"]);
     expect(html).toContain("Proverbs about risk");
     expect(html).toContain('href="/p/example/"');
+  });
+
+  it("says at its root how many times the plugin has started, from its data directory (#150)", () => {
+    const Link: PluginPageProps["Link"] = ({ to, children }) => <a href={to}>{children}</a>;
+    const root = (starts?: Starts) =>
+      renderToStaticMarkup(<ProverbsPageView path={[]} query={new URLSearchParams()} href={(to) => to} navigate={() => {}} Link={Link} state={{ status: "loading" }} starts={starts} />);
+    expect(root({ count: 3, firstStartedAt: "2026-12-28T00:00:00.000Z" })).toContain("started 3 times since 2026-12-28T00:00:00.000Z");
+    expect(root({ count: 1, firstStartedAt: "2026-12-28T00:00:00.000Z" })).toContain("started 1 time since");
+    expect(root(null)).not.toContain("started");
+    expect(root()).not.toContain("started");
   });
 
   it("says so for a topic it doesn't know", () => {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readInstalledPackageJson, readPluginsConfig } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { aiToolRegistry } from "../llm/aiTools.js";
 import { envString } from "../env.js";
+import { dataDir } from "../db.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
 import { brokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
@@ -37,6 +38,8 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     marketDataSources: marketDataSourceRegistry,
     // The registry the Linked Portfolio routes reach Brokers through (eodgooch/OpenTerminal#196).
     brokers: brokerRegistry,
+    // Each plugin's Plugin data directory is DATA_DIR/plugins/<id> (#150).
+    dataDir,
     log: (line) => console.warn(line),
   });
   if (result.loaded.length > 0) console.log(`[plugins] Loaded ${result.loaded.map((p) => p.name).join(", ")}`);

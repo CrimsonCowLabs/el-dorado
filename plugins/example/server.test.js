@@ -1,6 +1,9 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import express from "express";
 import { describe, expect, it } from "vitest";
-import registerExamplePlugin from "./server.js";
+import registerExamplePlugin, { STARTS_FILE, readStarts, recordStart } from "./server.js";
 import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
@@ -15,7 +18,9 @@ import { pickProverb } from "./proverbs.js";
  * the declaration, and `getSetting` reads `opts.settings` (what Settings would hold), else the
  * declared default, at call time like the real one.
  *
- * @param {{ hostedGet?: (path: string) => import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<any>; settings?: Record<string, string> }} [opts]
+ * Its `dataDir` (Plugin API 2.12.0, #150) is `opts.dataDir`, else a new temporary directory.
+ *
+ * @param {{ hostedGet?: (path: string) => import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<any>; settings?: Record<string, string>; dataDir?: string }} [opts]
  */
 function fakeApi(opts = {}) {
   /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginAiTool[]} */
@@ -35,6 +40,7 @@ function fakeApi(opts = {}) {
   const checks = [];
   /** @type {(readonly import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[])[]} */
   const setupSteps = [];
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "el-dorado-example-"));
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
   return {
     tools,
@@ -46,7 +52,9 @@ function fakeApi(opts = {}) {
     values,
     checks,
     setupSteps,
+    dataDir,
     api: {
+      dataDir: () => dataDir,
       registerConnectionCheck: (/** @type {any} */ c) => checks.push(c),
       registerSetupSteps: (/** @type {any} */ steps) => setupSteps.push(steps),
       registerMarketDataSource: (/** @type {any} */ s) => sources.push(s),
@@ -310,6 +318,31 @@ describe("its demo Market Data Source", () => {
     expect(later.price).toBe(105);
     expect(later.change).toBe(5);
     expect(later.changePercent).toBe(5);
+  });
+});
+
+// Plugin API 2.12.0 (#150): a start-up count kept in its Plugin data directory.
+describe("its start-up count", () => {
+  it("adds one on every start, keeping when it first started, and serves it at /starts", async () => {
+    const first = fakeApi();
+    await registerExamplePlugin(first.api);
+    const { count, firstStartedAt } = JSON.parse(readFileSync(join(first.dataDir, STARTS_FILE), "utf8"));
+    expect(count).toBe(1);
+    const again = fakeApi({ dataDir: first.dataDir });
+    await registerExamplePlugin(again.api);
+    expect(await get(again.routers[0], "/starts")).toEqual({ status: 200, body: { count: 2, firstStartedAt } });
+  });
+
+  it("starts over from a file it didn't write, and serves no count before its first start", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "el-dorado-example-"));
+    expect(readStarts(dir)).toBeNull();
+    writeFileSync(join(dir, STARTS_FILE), "not json");
+    expect(readStarts(dir)).toBeNull();
+    expect(recordStart(dir, new Date("2026-12-28T00:00:00.000Z"))).toEqual({ count: 1, firstStartedAt: "2026-12-28T00:00:00.000Z" });
+    const { api, routers } = fakeApi({ dataDir: dir });
+    await registerExamplePlugin(api);
+    writeFileSync(join(dir, STARTS_FILE), "{}");
+    expect(await get(routers[0], "/starts")).toEqual({ status: 200, body: { count: 0, firstStartedAt: null } });
   });
 });
 

@@ -5,7 +5,9 @@
 // one Tour step pointing into that widget (Plugin API 1.1.0), and a page, Proverbs, at
 // /p/example (Plugin API 2.12.0, ADR-0027), whose views link to each other. One of its views,
 // /p/example/closes/<symbol>, reads the symbol's whole daily history through the Plugin API's
-// dailyPriceBars (2.12.0, #147) and says what it closed at on a day years ago.
+// dailyPriceBars (2.12.0, #147) and says what it closed at on a day years ago. Its root says how
+// many times the plugin's server entry has started, a count kept in its Plugin data directory
+// (2.12.0, #150) and read from its own /starts route.
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
 //
 // The route it calls is proxied through the core's hosted-API client (ADR-0008, eodgooch/OpenTerminal#146), so
@@ -111,12 +113,27 @@ function makeProverbWidget(url: string) {
   };
 }
 
+/** The /starts route's answer (server.js): how many times the server entry has started, kept in
+ * its Plugin data directory (Plugin API 2.12.0, #150); null while loading or if it can't be read. */
+export type Starts = { count: number; firstStartedAt: string | null } | null;
+
+/** Reads the start-up count from the plugin's own /starts route. */
+async function fetchStarts(url: string): Promise<Starts> {
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    return res.ok ? ((await res.json()) as Starts) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The page's views (Plugin API 2.12.0, ADR-0027): the topics at /p/example, and a topic's proverb
  * at /p/example/topic/<topic>, where ANOTHER moves to `?n=<next>` so the back button returns to
- * the proverb before. `state` is the topic view's proverb. Pure and exported, like ProverbPanel.
+ * the proverb before. `state` is the topic view's proverb, and `starts` the start-up count the
+ * root shows. Pure and exported, like ProverbPanel.
  */
-export function ProverbsPageView({ path, query, Link, navigate, state }: PluginPageProps & { state: State }) {
+export function ProverbsPageView({ path, query, Link, navigate, state, starts = null }: PluginPageProps & { state: State; starts?: Starts }) {
   const topic = path[0] === "topic" ? path[1] : undefined;
   if (path.length === 0) {
     return (
@@ -133,6 +150,11 @@ export function ProverbsPageView({ path, query, Link, navigate, state }: PluginP
         <p className="dim">
           Or, as the proverb goes, history rhymes: <Link to={`/closes/${CLOSES_SYMBOL}`} className="amber">{CLOSES_SYMBOL}&rsquo;s daily closes</Link>
         </p>
+        {starts && starts.count > 0 && starts.firstStartedAt && (
+          <p className="dim text-[10px]">
+            The example plugin has started {starts.count} {starts.count === 1 ? "time" : "times"} since {starts.firstStartedAt}, counted in its data directory.
+          </p>
+        )}
       </main>
     );
   }
@@ -221,9 +243,11 @@ export async function loadCloses(api: Pick<WebPluginApi, "dailyPriceBars">, symb
   return api.dailyPriceBars(symbol);
 }
 
-function makeProverbsPage(url: string, api: WebPluginApi) {
+function makeProverbsPage(url: string, startsUrl: string, api: WebPluginApi) {
   return function ExampleProverbsPage(props: PluginPageProps) {
     const [state, setState] = useState<State>({ status: "loading" });
+    const [starts, setStarts] = useState<Starts>(null);
+    const atRoot = props.path.length === 0;
     const [closes, setCloses] = useState<ClosesState>({ status: "loading" });
     const topic = props.path[0] === "topic" ? props.path[1] : undefined;
     const closesOf = props.path[0] === "closes" && props.path.length === 2 ? props.path[1].toUpperCase() : undefined;
@@ -240,6 +264,15 @@ function makeProverbsPage(url: string, api: WebPluginApi) {
     }, [topic, n]);
 
     useEffect(() => {
+      if (!atRoot) return;
+      let current = true;
+      void fetchStarts(startsUrl).then((next) => current && setStarts(next));
+      return () => {
+        current = false;
+      };
+    }, [atRoot]);
+
+    useEffect(() => {
       if (!closesOf) return;
       let current = true;
       setCloses({ status: "loading" });
@@ -250,7 +283,7 @@ function makeProverbsPage(url: string, api: WebPluginApi) {
     }, [closesOf]);
 
     if (closesOf) return <DailyClosesView symbol={closesOf} on={props.query.get("on")} state={closes} Link={props.Link} />;
-    return <ProverbsPageView {...props} state={state} />;
+    return <ProverbsPageView {...props} state={state} starts={starts} />;
   };
 }
 
@@ -273,7 +306,7 @@ const registerExampleWidgets: WebPluginEntry = (api) => {
   });
   // Plugin API 2.12.0 (ADR-0027): a page at /p/example, with a TopBar tab and a Command Palette
   // command. Optional, so the entry still loads in a core older than 2.12.0, which has none.
-  api.registerPage?.({ label: "Proverbs", component: makeProverbsPage(api.routePath("/proverb"), api) });
+  api.registerPage?.({ label: "Proverbs", component: makeProverbsPage(api.routePath("/proverb"), api.routePath("/starts"), api) });
 };
 
 export default registerExampleWidgets;

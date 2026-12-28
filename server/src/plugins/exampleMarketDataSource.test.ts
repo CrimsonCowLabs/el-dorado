@@ -11,6 +11,7 @@ import { marketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 // The example plugin's made-up symbol, the only one its demo quote source serves.
 import { DEMO_SYMBOL } from "../../../plugins/example/demoQuotes.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193), end to end with the real example plugin: loaded through
 // the real loader into the server's Market Data Source registry, its demo source is the first
@@ -32,6 +33,7 @@ beforeAll(async () => {
     toolRegistry: createAiToolRegistry(),
     marketDataSources: marketDataSourceRegistry,
     brokers: createBrokerRegistry(),
+    dataDir: tempDataDir(),
     log: (line) => {
       throw new Error(line);
     },

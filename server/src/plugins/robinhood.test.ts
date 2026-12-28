@@ -9,6 +9,7 @@ import { createAiToolRegistry } from "../llm/toolRegistry.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // The Robinhood plugin (ADR-0026, #124), loaded through the real loader from its installed package
 // beside tastytrade, and signed in to over HTTP as two Users with their own Web Sessions, as the web
@@ -55,6 +56,7 @@ beforeAll(async () => {
     toolRegistry: createAiToolRegistry(),
     marketDataSources: createMarketDataSourceRegistry(),
     brokers: createBrokerRegistry(),
+    dataDir: tempDataDir(),
     log,
   });
   const app = express();

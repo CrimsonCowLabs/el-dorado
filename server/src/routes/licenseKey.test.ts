@@ -12,6 +12,7 @@ import { openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } fro
 import { DEMO_HOSTED_TOKEN, startHostedApiStub } from "../../../plugins/example/hostedApiStub.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
+import { tempDataDir } from "../plugins/dataDir.testSupport.js";
 
 // The acceptance tests for eodgooch/OpenTerminal#179 (ADR-0010, "The License Key becomes a UI setting, one per
 // account"): the License Key saved on the Plugins page through PUT /api/settings is what the
@@ -54,6 +55,7 @@ beforeAll(async () => {
     toolRegistry: aiToolRegistry,
     marketDataSources: createMarketDataSourceRegistry(),
     brokers: createBrokerRegistry(),
+    dataDir: tempDataDir(),
     log: (line) => {
       throw new Error(line);
     },

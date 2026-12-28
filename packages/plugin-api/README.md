@@ -69,6 +69,21 @@ else if (result?.status === "no_price_data") console.log("no such symbol");
 else if (result) console.log("try again later:", result.message);
 ```
 
+A server entry can also keep files between restarts in its own Plugin data directory, `DATA_DIR/plugins/<plugin id>`, with `dataDir` (2.12.0). The first call makes it. It is per plugin, not per User, so keep each User's data apart yourself, by `actingUserId()`. The core never deletes it, not even when the plugin is switched off or removed:
+
+```js
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const register = (api) => {
+  const file = join(api.dataDir(), "state.json"); // DATA_DIR/plugins/foo/state.json
+  let state;
+  try { state = JSON.parse(readFileSync(file, "utf8")); } catch { state = { starts: 0 }; }
+  writeFileSync(file, JSON.stringify({ starts: state.starts + 1 }));
+};
+export default register;
+```
+
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
 ## Versioning
@@ -97,7 +112,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

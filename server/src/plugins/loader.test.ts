@@ -12,6 +12,7 @@ import { loadServerPlugins, notifyPluginsUserRemoved, resetUserRemovedListeners 
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -48,6 +49,7 @@ function setup(packages: Record<string, { pkg: unknown; entry?: () => Promise<un
       toolRegistry,
       marketDataSources,
       brokers,
+      dataDir: tempDataDir(),
       log,
     });
   return { toolRegistry, marketDataSources, brokers, log, importServerEntry, load };

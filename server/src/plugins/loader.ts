@@ -48,6 +48,9 @@
 //
 // Plugin API 2.8.0 (#124) adds setSetting, with which a plugin saves its own `managed` Settings (a
 // sign-in's refresh token), and a setup step's `action`, a button on one of its own routes.
+//
+// Plugin API 2.12.0 (#150) adds dataDir: a plugin's own Plugin data directory,
+// DATA_DIR/plugins/<id>, made on its first call (see dataDir.ts).
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
@@ -76,6 +79,7 @@ import { createPluginTradingApi, type TradingPluginState } from "./trading.js";
 import { forgetUsersConnections, recordConnectionReport } from "./connectionChecks.js";
 import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, saveManagedPluginSetting, type PluginSetting } from "./settings.js";
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
+import { ensurePluginDataDir } from "./dataDir.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -89,6 +93,8 @@ export interface LoadServerPluginsOptions {
   marketDataSources: MarketDataSourceRegistry;
   /** Receives each loaded plugin's Broker (Plugin API 1.2.0, ADR-0011), in load order. */
   brokers: BrokerRegistry;
+  /** DATA_DIR: each plugin's Plugin data directory is `<dataDir>/plugins/<id>` (Plugin API 2.12.0, #150). */
+  dataDir: string;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
 }
@@ -183,6 +189,7 @@ async function runEntry(
   id: string,
   state: TradingPluginState,
   brokers: BrokerRegistry,
+  dataDir: string,
   log: (line: string) => void
 ): Promise<Staged> {
   const entry = (mod as { default?: unknown } | null)?.default;
@@ -249,6 +256,8 @@ async function runEntry(
       saveManagedPluginSetting(id, declared(key), value, ownerOf(options));
     },
     actingUserId,
+    // Plugin API 2.12.0 (#150): this plugin's own directory, from its id, never an argument.
+    dataDir: () => ensurePluginDataDir(dataDir, id),
     // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): declared while the entry runs, like a Setting.
     registerMarketDataSource(source: MarketDataSource) {
       if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
@@ -396,7 +405,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       // Its trading API (eodgooch/OpenTerminal#203) refuses until its registrations have landed, and for good if they never do.
       let landed = false;
       const state: TradingPluginState = { pluginId: plugin.id, loaded: () => landed, enabled: () => isPluginEnabled(plugin) };
-      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, state, opts.brokers, opts.log);
+      const staged = await runEntry(await opts.importServerEntry(plugin.name), plugin.id, state, opts.brokers, opts.dataDir, opts.log);
       assertNoToolClash(opts.toolRegistry, staged.tools);
       assertNoEnvVarClash(envVarOwners, plugin.id, staged.settings);
       checkPluginSettingConditions(staged.settings);

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PluginOrderDraft, PluginTradingApi, ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // Trade Grants (ADR-0011, eodgooch/OpenTerminal#203): a Plugin that declares it trades reaches Brokers only through
 // the core's order path, and only while it is switched on and holds a Trade Grant. Tested with
@@ -69,6 +70,7 @@ async function load(extra: Array<{ packageJson: unknown; entry: (api: ServerPlug
     toolRegistry: createAiToolRegistry(),
     marketDataSources: createMarketDataSourceRegistry(),
     brokers: registry,
+    dataDir: tempDataDir(),
     log,
   });
   return { registry, loaded: result.loaded };

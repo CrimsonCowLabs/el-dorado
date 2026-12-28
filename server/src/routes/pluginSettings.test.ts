@@ -12,6 +12,7 @@ import { definePluginSetting } from "../plugins/settings.js";
 import { defineSetupSteps } from "../plugins/setupSteps.js";
 import { createMarketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { createBrokerRegistry } from "../plugins/brokers.js";
+import { tempDataDir } from "../plugins/dataDir.testSupport.js";
 
 // the Plugins page's API (ADR-0010, eodgooch/OpenTerminal#176), over real HTTP with the real requireApiKey. As in
 // settings.test.ts, auth.ts and db.ts read API_KEY and DATA_DIR at import time, so the
@@ -451,6 +452,7 @@ describe("the tastytrade plugin's required secrets (#40)", () => {
       toolRegistry: (await import("../llm/toolRegistry.js")).createAiToolRegistry(),
       marketDataSources: createMarketDataSourceRegistry(),
       brokers: createBrokerRegistry(),
+      dataDir: tempDataDir(),
       log: (line) => {
         throw new Error(line);
       },
@@ -570,6 +572,7 @@ describe("the tastytrade plugin's setup steps (#42)", () => {
       toolRegistry: (await import("../llm/toolRegistry.js")).createAiToolRegistry(),
       marketDataSources: createMarketDataSourceRegistry(),
       brokers: createBrokerRegistry(),
+      dataDir: tempDataDir(),
       log: (line) => {
         throw new Error(line);
       },
@@ -635,6 +638,7 @@ describe("switching the example plugin off in Settings, with no restart", () => 
       toolRegistry: aiToolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
       brokers: createBrokerRegistry(),
+      dataDir: tempDataDir(),
       log: (line) => {
         throw new Error(line);
       },
@@ -673,6 +677,7 @@ describe("the example plugin's Proverb topic Setting", () => {
       toolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
       brokers: createBrokerRegistry(),
+      dataDir: tempDataDir(),
       log: (line) => {
         throw new Error(line);
       },

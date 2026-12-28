@@ -123,6 +123,9 @@
 // stock splits, paced so many symbols' requests don't crowd out the quotes on screen. Its
 // answer says apart "this symbol has no price data" from "the providers failed". An older core
 // has none, so a plugin calls it as `api.dailyPriceBars?.(...)`.
+// 2.12.0 also gives a server entry `dataDir()` (#150): the absolute path of its own Plugin data
+// directory, `DATA_DIR/plugins/<plugin id>`, made on the first call, where it keeps its own files
+// or SQLite between restarts. It is per Plugin, not per User, and the core never deletes it.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -1139,6 +1142,19 @@ export interface ServerPluginApi {
    * has no such method: call it as `api.onUserRemoved?.(listener)`.
    */
   onUserRemoved(listener: (userId: number) => void): void;
+  /**
+   * The absolute path of this plugin's own Plugin data directory (Plugin API 2.12.0, #150),
+   * `DATA_DIR/plugins/<plugin id>`, where it keeps files between restarts: its own files or a
+   * SQLite database of its own. The first call makes the directory, with its parents; later calls
+   * return the same path. A plugin that never calls it gets no directory. The path comes from the
+   * plugin's own id, so a plugin sees only its own.
+   *
+   * It is per Plugin, not per User (ADR-0021): a plugin that keeps a User's own data there keeps
+   * each User's apart itself, for example by `actingUserId()`. The core never deletes or clears
+   * it: it lasts through restarts, upgrades of the core or the plugin, switching the plugin off and
+   * on, and removing it from the `plugins` config. Backing up DATA_DIR backs it up.
+   */
+  dataDir(): string;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

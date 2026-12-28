@@ -15,6 +15,7 @@ import * as nasdaqModule from "../providers/nasdaq.js";
 import { allStats } from "../providers/registry.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // Robinhood's quotes (#127), Price Bars (#128) and option chains (#129) through the core: the real loader, the first Admin's sign-in over the
 // plugin's own routes, the Market data order, and /api/quotes as the widgets poll it. Robinhood is
@@ -70,6 +71,7 @@ beforeAll(async () => {
     toolRegistry: createAiToolRegistry(),
     marketDataSources: marketDataSourceRegistry,
     brokers: createBrokerRegistry(),
+    dataDir: tempDataDir(),
     log: (line) => {
       throw new Error(line);
     },

@@ -6,6 +6,7 @@ import type { Request, Response } from "express";
 import type { ServerPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // A plugin tool goes through the same chat loop as a built-in, so its Tool Calls are
 // recorded in the Audit Log exactly like any other (eodgooch/OpenTerminal#145 acceptance). Uses the real shared
@@ -55,6 +56,7 @@ describe("a plugin AI tool called by the assistant", () => {
       toolRegistry: aiToolRegistry,
       marketDataSources: createMarketDataSourceRegistry(),
       brokers: createBrokerRegistry(),
+      dataDir: tempDataDir(),
       log: () => {},
     });
 

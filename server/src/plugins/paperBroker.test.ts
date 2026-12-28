@@ -11,6 +11,7 @@ import { createBrokerRegistry } from "./brokers.js";
 import { loadServerPlugins } from "./loader.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // The paper-broker plugin (ADR-0011, eodgooch/OpenTerminal#196), the reference Broker, loaded through the real
 // loader from its installed package, the way the batteries-included image loads it.
@@ -28,6 +29,7 @@ async function load(enabled: boolean, log: (line: string) => void = () => {}) {
     toolRegistry: createAiToolRegistry(),
     marketDataSources: createMarketDataSourceRegistry(),
     brokers,
+    dataDir: tempDataDir(),
     log: (line) => {
       if (loading) throw new Error(line);
       log(line);

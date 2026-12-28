@@ -33,6 +33,12 @@
 //     and option chains (with greeks) for the made-up
 //     symbol OTDEMO only (see demoQuotes.js). While the plugin is on, the core asks it first
 //     for those, and the built-in sources serve every symbol it leaves out.
+//   - a start-up count kept in its Plugin data directory (Plugin API 2.12.0, #150), starts.json
+//     under `api.dataDir()`: every start of its server entry adds one, and keeps when it first
+//     started. GET /api/plugins/example/starts reads it back, and the Proverbs page shows it, so
+//     it can be seen to outlast a restart and switching the plugin off and on.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import express from "express";
 import { demoMarketDataSource } from "./demoQuotes.js";
 import { TOPICS, pickProverb } from "./proverbs.js";
@@ -77,8 +83,45 @@ export const SETUP_STEPS = [
   { text: "Press Check to ask the hosted API for a proverb.", connected: true },
 ];
 
+/** @typedef {{ count: number; firstStartedAt: string }} Starts */
+
+/** The file in the plugin's data directory its start-up count is kept in. */
+export const STARTS_FILE = "starts.json";
+
+/**
+ * The start-up count kept in `dir`, or null before the first start (or if the file isn't one
+ * this plugin wrote).
+ * @param {string} dir
+ * @returns {Starts | null}
+ */
+export function readStarts(dir) {
+  try {
+    const starts = JSON.parse(readFileSync(join(dir, STARTS_FILE), "utf8"));
+    return Number.isInteger(starts?.count) && typeof starts.firstStartedAt === "string" ? starts : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adds one start to the count kept in `dir` and returns it.
+ * @param {string} dir
+ * @param {Date} [now]
+ * @returns {Starts}
+ */
+export function recordStart(dir, now = new Date()) {
+  const before = readStarts(dir);
+  const starts = { count: (before?.count ?? 0) + 1, firstStartedAt: before?.firstStartedAt ?? now.toISOString() };
+  writeFileSync(join(dir, STARTS_FILE), JSON.stringify(starts));
+  return starts;
+}
+
 /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
+  // Plugin API 2.12.0 (#150): its own directory, DATA_DIR/plugins/example, kept between starts.
+  const dataDir = api.dataDir();
+  recordStart(dataDir);
+
   api.registerSetting({
     key: "topic",
     label: "Proverb topic",
@@ -139,6 +182,10 @@ export default function registerExamplePlugin(api) {
     const result = await hostedClient.get(path);
     const { httpStatus, body } = toResponse(result);
     res.status(httpStatus).json(body);
+  });
+  // The start-up count, read from the plugin's data directory on every request.
+  router.get("/starts", (_req, res) => {
+    res.json(readStarts(dataDir) ?? { count: 0, firstStartedAt: null });
   });
   api.registerRouter(router);
 

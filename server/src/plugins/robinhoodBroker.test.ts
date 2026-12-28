@@ -9,6 +9,7 @@ import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/l
 import { account, advancedOrder, answersFrom, book, chain, contract, leg, link, option, optionExecution, optionOrder, portfolio, stock, stockExecution, stockOrder, stockQuote } from "../../../plugins/robinhood/testing/fakeAccounts.js";
 import { createOrderDesk } from "../../../plugins/robinhood/testing/fakeOrders.js";
 import { createFakeRobinhood } from "../../../plugins/robinhood/testing/fakeRobinhood.js";
+import { tempDataDir } from "./dataDir.testSupport.js";
 
 // The Robinhood Broker (#125) through the core: the real loader, a sign-in over the plugin's own
 // routes, and an account linked and read as the Portfolio widget, the Accounts page and the Daily
@@ -91,6 +92,7 @@ beforeAll(async () => {
     toolRegistry: (await import("../llm/toolRegistry.js")).createAiToolRegistry(),
     marketDataSources: (await import("./marketDataSources.js")).createMarketDataSourceRegistry(),
     brokers: brokerRegistry,
+    dataDir: tempDataDir(),
     log: (line) => {
       throw new Error(line);
     },

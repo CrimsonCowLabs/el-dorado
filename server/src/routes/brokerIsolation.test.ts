@@ -5,6 +5,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BrokerAccount, ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { tempDataDir } from "../plugins/dataDir.testSupport.js";
 
 // Each User's Broker credentials are their own (Plugin API 2.6.0, ADR-0021, #65). A Broker Plugin
 // declares its credentials per-user and its host as a server Setting. Ann, the first Admin, and
@@ -117,6 +118,7 @@ beforeAll(async () => {
     toolRegistry: createAiToolRegistry(),
     marketDataSources: createMarketDataSourceRegistry(),
     brokers: brokerRegistry,
+    dataDir: tempDataDir(),
     log: (line) => {
       throw new Error(line);
     },
