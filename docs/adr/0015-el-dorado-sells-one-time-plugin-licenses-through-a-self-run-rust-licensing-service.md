@@ -69,3 +69,7 @@ There is no fallback to the old names, because nobody else runs this fork. The r
 - The El Dorado product page is rewritten to describe this fork. Its earlier promises (a Rust desktop binary, Telegram control, crypto whale flow, prediction markets) move to a roadmap of future Plugins.
 - The §13107 legal gate still blocks congress-pro. The Licensing Service is plugin-agnostic, and whichever Plugin clears first uses it.
 - "No fallback to the old names" has one deliberate exception: the web app moves the browser's saved workspace and Tour progress from their old localStorage keys to the new `eldorado-*` keys once, on first load (#13), so an existing layout isn't lost.
+
+## Amendment (ADR-0028): a paid Plugin is built only on data that is free to collect
+
+A one-time price pays once, but a Plugin's hosted routes keep running for the lifetime of the product. The pricing above holds up because the hosted data is small and LLM inference runs on the buyer's own LLM Provider. It wouldn't hold up if a Plugin depended on a licensed data feed billed every month. So a paid Plugin is built only on data that is free or cheap to collect: government portals, SEC EDGAR filings and our own computation over them. A Plugin that would need a recurring licensed feed isn't built. El Dorado never licenses market data at all: real-time quotes and option chains come from the User's own Broker (ADR-0028).
