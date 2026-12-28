@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join, relative, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import { actAs } from "../auth.js";
 import { memorySettingsStore, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
@@ -22,12 +23,12 @@ function manifest(id: string) {
   return { name: id, eldorado: { id, pluginApi: 2 }, exports: { "./server": "./server.js" } };
 }
 
-/** Loads `entries` (package name to server entry) over `dataDir`, failing the test on any log line. */
-function load(dataDir: string, entries: Record<string, (api: ServerPluginApi) => void>) {
+/** Loads plugins over `dataDir` as one start of the server, failing the test on any log line. */
+function loadOver(dataDir: string, plugins: PluginConfigEntry[], readPackageJson: (name: string) => unknown, importServerEntry: (name: string) => Promise<unknown>) {
   return loadServerPlugins({
-    plugins: Object.keys(entries).map((name) => ({ name, enabled: true })),
-    readPackageJson: (name) => (name in entries ? manifest(name) : null),
-    importServerEntry: async (name) => ({ default: entries[name] }),
+    plugins,
+    readPackageJson,
+    importServerEntry,
     toolRegistry: createAiToolRegistry(),
     marketDataSources: createMarketDataSourceRegistry(),
     brokers: createBrokerRegistry(),
@@ -38,20 +39,24 @@ function load(dataDir: string, entries: Record<string, (api: ServerPluginApi) =>
   });
 }
 
-/** Loads the real example plugin over `dataDir`, as one start of the server. */
-function loadExample(dataDir: string, plugins = [{ name: EXAMPLE, enabled: true }]) {
-  return loadServerPlugins({
-    plugins,
-    readPackageJson: () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
-    importServerEntry: (name) => import(`${name}/server`),
-    toolRegistry: createAiToolRegistry(),
-    marketDataSources: createMarketDataSourceRegistry(),
-    brokers: createBrokerRegistry(),
+/** Loads `entries` (package name to server entry) over `dataDir`. */
+function load(dataDir: string, entries: Record<string, (api: ServerPluginApi) => void>) {
+  return loadOver(
     dataDir,
-    log: (line) => {
-      throw new Error(line);
-    },
-  });
+    Object.keys(entries).map((name) => ({ name, enabled: true })),
+    (name) => (name in entries ? manifest(name) : null),
+    async (name) => ({ default: entries[name] })
+  );
+}
+
+/** Loads the real example plugin over `dataDir`. */
+function loadExample(dataDir: string, plugins: PluginConfigEntry[] = [{ name: EXAMPLE, enabled: true }]) {
+  return loadOver(
+    dataDir,
+    plugins,
+    () => ({ eldorado: { id: "example", pluginApi: 2 }, exports: { "./server": "./server.js" } }),
+    (name) => import(`${name}/server`)
+  );
 }
 
 /** Mounts `router` as index.ts does, as the first Admin, and GETs `path`. */

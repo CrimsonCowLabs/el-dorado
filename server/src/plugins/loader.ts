@@ -180,6 +180,7 @@ export function resetUserRemovedListeners(): void {
 }
 
 /**
+ * `dataRoot` is DATA_DIR, under which the plugin's own data directory is made.
  * `state` says whether the plugin has loaded and is switched on, asked by its trading API (eodgooch/OpenTerminal#203)
  * and its connection reports (#33); `brokers` is the registry it trades through. `log` takes a
  * misused report's line.
@@ -189,7 +190,7 @@ async function runEntry(
   id: string,
   state: TradingPluginState,
   brokers: BrokerRegistry,
-  dataDir: string,
+  dataRoot: string,
   log: (line: string) => void
 ): Promise<Staged> {
   const entry = (mod as { default?: unknown } | null)?.default;
@@ -257,7 +258,7 @@ async function runEntry(
     },
     actingUserId,
     // Plugin API 2.12.0 (#150): this plugin's own directory, from its id, never an argument.
-    dataDir: () => ensurePluginDataDir(dataDir, id),
+    dataDir: () => ensurePluginDataDir(dataRoot, id),
     // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193): declared while the entry runs, like a Setting.
     registerMarketDataSource(source: MarketDataSource) {
       if (!loading) throw new Error("registerMarketDataSource must be called while the plugin loads, before its entry returns");
