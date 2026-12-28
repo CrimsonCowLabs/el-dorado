@@ -16,8 +16,11 @@ import {
   isDailyRange,
   isIntradayRange,
   MAX_WARMUP_BARS,
+  NoPriceDataError,
   sliceWithWarmup,
+  splitFactor,
 } from "./priceHistory.js";
+import { createPacer, type Pacer } from "./concurrency.js";
 import type { PriceBarSource } from "./plugins/marketDataSources.js";
 import type { MarketDataBarsRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
@@ -432,13 +435,14 @@ describe("price-history service: incremental refresh of the stored daily series"
     seed("INCFIX");
     const fixedDay = utc("2026-11-30");
     const olderDay = utc("2026-11-20");
-    // A provider that ignores the range (as Stooq does) and revises every close.
-    const revised = dailySeries("2025-11-28", "2026-12-03").map((c) => ({ ...c, close: 9 }));
+    // A provider that ignores the range (as Stooq does) and revises every close by a
+    // correction's few cents (a change of scale, as after a split, is rescaled instead: #147).
+    const revised = dailySeries("2025-11-28", "2026-12-03").map((c) => ({ ...c, close: 1.52 }));
     const { sources: s } = sources({ nasdaq: async () => revised });
 
     await refresh(s, "INCFIX", NOW);
 
-    expect(stored("INCFIX", fixedDay).close).toBe(9);
+    expect(stored("INCFIX", fixedDay).close).toBe(1.52);
     expect(stored("INCFIX", olderDay).close).toBe(1.5);
   });
 
@@ -2771,5 +2775,296 @@ describe("price-history service: YTD before the year's first trading bar (eodgoo
 
     expect(result.candles).toEqual([]);
     expect(result.emptyWindow).toBeUndefined();
+  });
+});
+
+// ---- #147: full daily history, and stock splits in the stored daily series ----
+
+describe("splitFactor", () => {
+  const at = (day: number, close: number) => ({ time: day * DAY, open: close, high: close, low: close, close, volume: 0 });
+  const series = (closes: number[]) => closes.map((c, i) => at(i, c));
+
+  it("is null when the provider answers the stored bars on the same scale", () => {
+    expect(splitFactor(series([100, 101, 102]), series([100, 101, 102]))).toBeNull();
+  });
+
+  it("is null for a late correction of a close or two", () => {
+    expect(splitFactor(series([100, 101, 102]), series([100.5, 101, 102]))).toBeNull();
+    expect(splitFactor(series([100, 101, 102]), series([100, 104, 102]))).toBeNull();
+  });
+
+  it("is the split's factor when every overlapping bar is on the new scale", () => {
+    expect(splitFactor(series([100, 102, 104]), series([50, 51, 52]))).toBe(0.5);
+    expect(splitFactor(series([3, 3.3, 3.6]), series([30, 33, 36]))).toBe(10);
+    expect(splitFactor(series([90, 93, 96]), series([60, 62, 64]))).toBe(2 / 3);
+  });
+
+  it("goes by the oldest overlapping bars, for a provider that adjusted its history late", () => {
+    // The newest stored bar, the split day, was stored already on the new scale.
+    expect(splitFactor(series([100, 102, 51]), series([50, 51, 51]))).toBe(0.5);
+  });
+
+  it("is null when the oldest bar alone disagrees", () => {
+    expect(splitFactor(series([100, 102, 104]), series([50, 102, 104]))).toBeNull();
+  });
+
+  it("is null with no overlapping bars", () => {
+    expect(splitFactor(series([100]), [at(5, 50)])).toBeNull();
+  });
+});
+
+describe("price-history service: a stock split in the stored daily series (#147)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  /** Weekday bars on a price scale: close `close`, the rest around it. */
+  const scaled = (from: string, to: string, close: number, volume = 1000): Candle[] =>
+    dailySeries(from, to).map((c) => ({ ...c, open: close * 0.98, high: close * 1.01, low: close * 0.97, close, volume }));
+
+  /** Stores the series through `to` at the old scale, fetched a minute before NOW (stale)
+   * and recorded as full history, so the next refresh is incremental. */
+  function seed(symbol: string, bars: Candle[]) {
+    store.upsertBars(symbol, "1d", bars);
+    store.recordFetch(symbol, "1d", NOW.getTime() - 60_000);
+    store.recordCoveredFrom(symbol, "1d", 0);
+  }
+
+  const closes = (symbol: string) => store.getBars(symbol, "1d", 0, Number.MAX_SAFE_INTEGER).map((b) => b.close);
+
+  it("puts the whole stored series on the provider's new scale after a 2-for-1 split", async () => {
+    seed("SPLITTWO", scaled("2024-01-01", "2026-12-02", 100));
+    // After the split the provider answers every day, the old ones included, at half the price.
+    const { sources: s } = sources({ nasdaq: ranged(scaled("2024-01-01", "2026-12-03", 50, 2000)) });
+    const svc = createPriceHistoryService(s, { store, now: () => NOW });
+
+    const { candles } = await svc.getFullDailyHistory("SPLITTWO");
+
+    expect(new Set(closes("SPLITTWO"))).toEqual(new Set([50]));
+    expect(new Set(candles.map((c) => c.close))).toEqual(new Set([50]));
+    const oldest = store.getBars("SPLITTWO", "1d", 0, Number.MAX_SAFE_INTEGER)[0];
+    expect(oldest).toMatchObject({ open: 49, high: 50.5, low: 48.5, close: 50, volume: 2000 });
+    // Only the recent bars were fetched: the older ones were rescaled, not refetched.
+    expect(s.nasdaq).toHaveBeenCalledTimes(1);
+    expect(s.nasdaq).toHaveBeenCalledWith("SPLITTWO", { dailyFrom: utc("2026-12-02") - CORRECTION_DAYS * DAY });
+  });
+
+  it("does so through a Chart Window's refresh too, so 5Y and MAX don't jump at the split", async () => {
+    seed("SPLITWIN", scaled("2020-01-01", "2026-12-02", 30));
+    const { sources: s } = sources({ nasdaq: ranged(scaled("2020-01-01", "2026-12-03", 90, 333)) }); // 1-for-3 reverse
+    const svc = createPriceHistoryService(s, { store, now: () => NOW });
+
+    await svc.getHistory("SPLITWIN", "6M");
+    cacheDeletePrefix("history:SPLITWIN:");
+    const max = await svc.getHistory("SPLITWIN", "MAX");
+
+    expect(new Set(closes("SPLITWIN"))).toEqual(new Set([90]));
+    expect(new Set(max.map((c) => c.close))).toEqual(new Set([90]));
+  });
+
+  it("rescales by the oldest overlapping bars when the split day was stored already on the new scale", async () => {
+    // Stored through Wed 2026-12-02, the split day, which a live provider already had at 50.
+    seed("SPLITLATE", [...scaled("2025-01-01", "2026-12-01", 100), ...scaled("2026-12-02", "2026-12-02", 50)]);
+    const { sources: s } = sources({ nasdaq: ranged(scaled("2025-01-01", "2026-12-03", 50)) });
+
+    await createPriceHistoryService(s, { store, now: () => NOW }).getFullDailyHistory("SPLITLATE");
+
+    expect(new Set(closes("SPLITLATE"))).toEqual(new Set([50]));
+  });
+
+  it("leaves the stored series alone when the provider answers on the same scale", async () => {
+    seed("NOSPLIT", scaled("2025-01-01", "2026-12-02", 100));
+    const { sources: s } = sources({ nasdaq: ranged(scaled("2025-01-01", "2026-12-03", 100)) });
+
+    await createPriceHistoryService(s, { store, now: () => NOW }).getFullDailyHistory("NOSPLIT");
+
+    expect(new Set(closes("NOSPLIT"))).toEqual(new Set([100]));
+    expect(store.getBars("NOSPLIT", "1d", 0, utc("2025-01-02"))[0].volume).toBe(1000);
+  });
+});
+
+describe("price-history service: a symbol's full daily history (#147)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const history = dailySeries("2015-01-05", "2026-12-03");
+  const fullHistory = (overrides: Partial<PriceHistorySources> = {}) =>
+    sources({
+      nasdaq: ranged(history),
+      appendTodaysBar: vi.fn(async (_s: string, candles: Candle[]) => candles),
+      ...overrides,
+    });
+  const service = (s: PriceHistorySources, now: () => Date = () => NOW, fullHistoryPacer?: Pacer) =>
+    createPriceHistoryService(s, { store, now, ...(fullHistoryPacer && { fullHistoryPacer }) });
+
+  it("serves every daily bar since the listing, backfilled once and then from the store", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+
+    const first = await svc.getFullDailyHistory("FULLDAILY");
+    const second = await svc.getFullDailyHistory("FULLDAILY");
+
+    expect(s.nasdaq).toHaveBeenCalledWith("FULLDAILY", { dailyFrom: 0 });
+    expect(calls).toEqual(["nasdaq"]);
+    // One bar per trading day, never aggregated into weeks or months.
+    expect(first.candles).toHaveLength(history.length);
+    expect(first.candles.map((c) => c.time)).toEqual(history.map((c) => c.time));
+    expect(second.candles).toEqual(first.candles);
+    expect(second).toMatchObject({ stale: false, asOf: NOW.getTime() });
+  });
+
+  it("answers what a stock closed on a given day years ago", async () => {
+    const { sources: s } = fullHistory({
+      nasdaq: ranged(history.map((c) => (isoDay(c.time) === "2016-03-15" ? { ...c, close: 42 } : c))),
+    });
+
+    const { candles } = await service(s).getFullDailyHistory("ONADAY");
+
+    expect(candles.find((c) => isoDay(c.time) === "2016-03-15")?.close).toBe(42);
+  });
+
+  it("serves from a given date, from the store once it covers that far back", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+    await svc.getFullDailyHistory("FROMDATE");
+
+    const { candles } = await svc.getFullDailyHistory("FROMDATE", utc("2020-03-16"));
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(isoDay(candles[0].time)).toBe("2020-03-16");
+    expect(isoDay(candles.at(-1)!.time)).toBe("2026-12-03");
+  });
+
+  it("shares the stored series with the Chart Windows, which answer as before", async () => {
+    const { sources: s, calls } = fullHistory();
+    const svc = service(s);
+    await svc.getFullDailyHistory("SHARED");
+
+    const max = await svc.getHistory("SHARED", "MAX");
+    const oneYear = await svc.getHistory("SHARED", "1Y");
+
+    expect(calls).toEqual(["nasdaq"]);
+    expect(max.every((b) => new Date(b.time * 1000).getUTCDate() === 1)).toBe(true);
+    expect(isoDay(oneYear[0].time)).toBe("2025-12-03");
+  });
+
+  it("refreshes a stale stored series incrementally, not with another backfill", async () => {
+    const { sources: s } = fullHistory();
+    await service(s).getFullDailyHistory("STALEFULL");
+
+    await service(s, () => new Date(NOW.getTime() + 60_000)).getFullDailyHistory("STALEFULL");
+
+    expect(s.nasdaq).toHaveBeenCalledTimes(2);
+    expect(s.nasdaq).toHaveBeenLastCalledWith("STALEFULL", { dailyFrom: utc("2026-12-03") - CORRECTION_DAYS * DAY });
+  });
+
+  describe("a symbol with no history", () => {
+    const noData = (name: string) => async () => Promise.reject(new Error(`${name}: no data for NOSUCH`));
+
+    it("is a NoPriceDataError when every provider says it has no data", async () => {
+      const { sources: s } = sources({
+        nasdaq: async () => Promise.reject(new Error("nasdaq: no data in response for https://api.nasdaq.com/...")),
+        yahoo: async () => Promise.reject(new Error("yahoo 404 for https://query1.finance.yahoo.com/...")),
+        stooq: noData("stooq"),
+        finnhub: async () => Promise.reject(new Error("finnhub: FINNHUB_API_KEY not set")),
+      });
+
+      await expect(service(s).getFullDailyHistory("NOSUCH")).rejects.toBeInstanceOf(NoPriceDataError);
+    });
+
+    it("is a NoPriceDataError when a provider answers with no bars", async () => {
+      const { sources: s } = sources({ nasdaq: async () => [] });
+
+      await expect(service(s).getFullDailyHistory("EMPTYSYM")).rejects.toBeInstanceOf(NoPriceDataError);
+    });
+
+    it("isn't asked of the providers again straight away", async () => {
+      const { sources: s, calls } = sources({ nasdaq: async () => [] });
+      const svc = service(s);
+      await expect(svc.getFullDailyHistory("ASKONCE")).rejects.toBeInstanceOf(NoPriceDataError);
+      const asked = calls.length;
+
+      await expect(svc.getFullDailyHistory("ASKONCE")).rejects.toBeInstanceOf(NoPriceDataError);
+
+      expect(calls).toHaveLength(asked);
+    });
+
+    it("isn't one provider's 'no data' alone, which can be a hiccup", async () => {
+      const { sources: s } = sources({
+        stooq: noData("stooq"),
+        nasdaq: async () => Promise.reject(new Error("nasdaq: no data in response")),
+        yahoo: async () => Promise.reject(new Error("yahoo rate-limited (cooling down)")),
+        finnhub: async () => Promise.reject(new Error("finnhub: FINNHUB_API_KEY not set")),
+      });
+      const err = await service(s).getFullDailyHistory("ONEHICCUP").catch((e: unknown) => e);
+      expect(err).not.toBeInstanceOf(NoPriceDataError);
+    });
+
+    it("is told apart from every provider failing, which is a plain error", async () => {
+      const { sources: s } = sources({ stooq: noData("stooq") }); // the rest are "down"
+
+      const err = await service(s).getFullDailyHistory("PROVDOWN").catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(NoPriceDataError);
+      expect((err as Error).message).toContain("nasdaq down");
+    });
+
+    it("is a NoPriceDataError with no store attached too", async () => {
+      const { sources: s } = fullHistory({ nasdaq: async () => [] });
+
+      await expect(createPriceHistoryService(s, { now: () => NOW }).getFullDailyHistory("NOSTORENONE")).rejects.toBeInstanceOf(
+        NoPriceDataError
+      );
+    });
+  });
+
+  it("with no store attached, asks the providers for the daily range and keys each bar to UTC midnight", async () => {
+    const { sources: s } = fullHistory({ nasdaq: ranged(dailySeries("2015-01-05", "2026-12-03", 14.5 * 3600)) });
+
+    const { candles } = await createPriceHistoryService(s, { now: () => NOW }).getFullDailyHistory("NOSTOREFULL", utc("2026-01-05"));
+
+    expect(s.nasdaq).toHaveBeenCalledWith("NOSTOREFULL", { dailyFrom: utc("2026-01-05") });
+    expect(isoDay(candles[0].time)).toBe("2026-01-05");
+    expect(candles.every((c) => c.time % DAY === 0)).toBe(true);
+  });
+
+  describe("pacing (#147)", () => {
+    it("fetches many symbols' histories one at a time", async () => {
+      let active = 0;
+      let maxActive = 0;
+      const nasdaq: EquityCandleSource = async (_symbol, request) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 2));
+        active--;
+        return ranged(history)(_symbol, request);
+      };
+      const { sources: s } = fullHistory({ nasdaq });
+      const svc = service(s, () => NOW, createPacer({ concurrency: 1, spacingMs: 0 }));
+
+      const results = await Promise.all(["PACEA", "PACEB", "PACEC", "PACED", "PACEE"].map((sym) => svc.getFullDailyHistory(sym)));
+
+      expect(results.every((r) => r.candles.length === history.length)).toBe(true);
+      expect(maxActive).toBe(1);
+    });
+
+    it("doesn't pace a read the stored series serves fresh", async () => {
+      const run = vi.fn((fn: () => Promise<unknown>) => fn());
+      const pacer = { run } as unknown as Pacer;
+      const { sources: s } = fullHistory();
+      const svc = service(s, () => NOW, pacer);
+
+      await svc.getFullDailyHistory("PACEFRESH");
+      await svc.getFullDailyHistory("PACEFRESH");
+      await svc.getFullDailyHistory("PACEFRESH", utc("2024-01-02"));
+
+      expect(run).toHaveBeenCalledTimes(1);
+    });
   });
 });

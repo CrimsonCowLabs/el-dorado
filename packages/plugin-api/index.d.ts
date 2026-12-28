@@ -118,6 +118,11 @@
 // tab and a Command Palette command, and gives it the rest of the path, the query and a way to
 // move between its own views. One page per Plugin. An older core has no `registerPage`, so a
 // plugin calls it as `api.registerPage?.(...)`.
+// 2.12.0 also gives a web entry `dailyPriceBars` (#147): a symbol's daily Price Bars for its whole
+// history, or from a date, out of the core's durable Price Bar store, on one price scale across
+// stock splits, paced so many symbols' requests don't crowd out the quotes on screen. Its
+// answer says apart "this symbol has no price data" from "the providers failed". An older core
+// has none, so a plugin calls it as `api.dailyPriceBars?.(...)`.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -1213,6 +1218,41 @@ export interface PluginPageDefinition {
   component: ComponentType<PluginPageProps>;
 }
 
+/**
+ * One daily Price Bar `dailyPriceBars` answers with (Plugin API 2.12.0, #147): `time` is the UTC
+ * midnight of its trading day in epoch seconds. Prices are split-adjusted: every bar of a series
+ * is on the scale of the latest one.
+ */
+export interface DailyPriceBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/** What `dailyPriceBars` is asked for (Plugin API 2.12.0, #147). */
+export interface DailyPriceBarsOptions {
+  /** The first day: a date (`"2016-03-15"`) or UTC epoch seconds. Left out, the symbol's whole history. */
+  from?: string | number;
+}
+
+/**
+ * `dailyPriceBars`'s answer (Plugin API 2.12.0, #147). It never rejects:
+ * - `ok`: the bars, oldest first (empty if none fall on or after `from`), with when they were
+ *   last fetched from a provider (`asOf`, epoch ms) and whether they are older than usual
+ *   because a refresh failed and stored bars were served (`stale`).
+ * - `no_price_data`: the symbol has no Price Bars at all, such as a symbol that doesn't exist.
+ *   Asking again soon gives the same answer.
+ * - `unavailable`: the providers failed and nothing is stored, or the request didn't reach the
+ *   core; `message` says which. Worth asking again later.
+ */
+export type DailyPriceBarsResult =
+  | { status: "ok"; symbol: string; bars: DailyPriceBar[]; asOf: number | null; stale: boolean }
+  | { status: "no_price_data"; symbol: string }
+  | { status: "unavailable"; symbol: string; message: string };
+
 export interface WebPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -1238,6 +1278,17 @@ export interface WebPluginApi {
    * older core has none, so call it as `api.registerPage?.(...)`.
    */
   registerPage(def: PluginPageDefinition): void;
+  /**
+   * A symbol's daily Price Bars (Plugin API 2.12.0, #147): its whole history, or from
+   * `options.from` on, one bar per trading day, never aggregated into weeks or months as the
+   * 5Y and MAX Chart Windows are. Read from the core's durable Price Bar store, filled once
+   * from the providers the first time a symbol's history is asked for. Calls are queued and
+   * sent a few at a time, so asking for many symbols at once is fine: they arrive in turn,
+   * without crowding out the quotes on screen. A crypto symbol has only its last year. Never
+   * rejects; see DailyPriceBarsResult. An
+   * older core has none, so call it as `api.dailyPriceBars?.(...)`.
+   */
+  dailyPriceBars(symbol: string, options?: DailyPriceBarsOptions): Promise<DailyPriceBarsResult>;
 }
 
 /** The default export of a plugin's "./web" entry. Called once, synchronously, when the web app loads. */

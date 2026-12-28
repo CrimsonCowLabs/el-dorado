@@ -20,6 +20,7 @@ import * as tradingviewModule from "../providers/tradingview.js";
 import {
   priceHistory,
   createPriceHistoryService,
+  NoPriceDataError,
   isDailyRange,
   type Candle,
   type PriceHistorySources,
@@ -450,6 +451,71 @@ describe("GET /history/:symbol freshness headers", () => {
     expect(res.json).toHaveBeenCalledWith({
       error: "All data providers are temporarily unavailable. Try again shortly.",
     });
+  });
+});
+
+// #147: a symbol's daily Price Bars for its whole history, opt-in beside /history.
+describe("GET /daily-history/:symbol", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const candle = { time: 86_400, open: 1, high: 1, low: 1, close: 1, volume: 0 };
+  const call = async (query: Record<string, string>) => {
+    const res = fakeRes();
+    await getHandler("/daily-history/:symbol")({ params: { symbol: "dly" }, query } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it("serves the whole history by default, as a bare array with the freshness headers", async () => {
+    vi.spyOn(priceHistory, "getFullDailyHistory").mockResolvedValue({ candles: [candle], asOf: 0, stale: false });
+
+    const res = await call({});
+
+    expect(priceHistory.getFullDailyHistory).toHaveBeenCalledWith("DLY", 0);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith([candle]);
+    expect(res.set).toHaveBeenCalledWith("X-Data-Stale", "false");
+  });
+
+  it("takes `from` as a date or as epoch seconds", async () => {
+    vi.spyOn(priceHistory, "getFullDailyHistory").mockResolvedValue({ candles: [candle], asOf: 0, stale: false });
+
+    await call({ from: "2020-03-16" });
+    await call({ from: "1584316800" });
+
+    expect(vi.mocked(priceHistory.getFullDailyHistory).mock.calls).toEqual([
+      ["DLY", 1584316800],
+      ["DLY", 1584316800],
+    ]);
+  });
+
+  it("refuses a `from` that is neither", async () => {
+    vi.spyOn(priceHistory, "getFullDailyHistory");
+    for (const from of ["yesterday", "2020-02-30", "-5"]) {
+      const res = await call({ from });
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(priceHistory.getFullDailyHistory).not.toHaveBeenCalled();
+  });
+
+  it("answers a symbol with no Price Bars with a 404 a caller can tell from a provider failure", async () => {
+    vi.spyOn(priceHistory, "getFullDailyHistory").mockRejectedValue(new NoPriceDataError("DLY"));
+
+    const res = await call({});
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({ error: "No price data for DLY.", code: "no_price_data" });
+  });
+
+  it("answers every provider failing with a 502 coded unavailable", async () => {
+    vi.spyOn(priceHistory, "getFullDailyHistory").mockRejectedValue(new Error("nasdaq: down | yahoo: down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await call({});
+
+    expect(res.status).toHaveBeenCalledWith(502);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: "unavailable" }));
   });
 });
 

@@ -5,6 +5,7 @@ import {
   type PluginWidgetDefinition,
   type WebPluginApi,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { dailyPriceBars, type DailyPriceBarsReader } from "./dailyPriceBars";
 import type { LoadedPluginPage } from "./pluginPages";
 import type { LoadedPluginTourStep } from "./tour";
 import type { WidgetDefinition, WidgetRegistry } from "./widgetRegistry";
@@ -33,6 +34,8 @@ type Deps = {
   registerPage: (page: LoadedPluginPage) => void;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
+  /** Every plugin's `dailyPriceBars` (Plugin API 2.12.0, #147): one shared, paced reader. */
+  dailyPriceBars?: DailyPriceBarsReader;
 };
 
 const TOUR_STEP_FIELDS = ["id", "target", "title", "body"] as const;
@@ -65,7 +68,8 @@ function oneLine(err: unknown): string {
 /**
  * Runs each plugin's web entry with a WebPluginApi and registers its widgets after the
  * built-ins, through the same registerWidget the built-ins use (ADR-0008), and hands on its
- * Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178) and its page (Plugin API 2.12.0, ADR-0027, #146). A
+ * Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178) and its page (Plugin API 2.12.0, ADR-0027, #146), and
+ * gives it `dailyPriceBars` (Plugin API 2.12.0, #147) to read a symbol's daily Price Bars. A
  * plugin whose entry throws, whose widget type is already taken, whose tour step is bad, or that
  * registers a bad page or a second one is skipped with one log line and none of its widgets,
  * steps or page are registered, so a bad plugin never breaks the workspace.
@@ -102,6 +106,7 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
           if (stagedPage) throw new Error("A plugin may register only one page");
           stagedPage = checkedPage(def);
         },
+        dailyPriceBars: deps.dailyPriceBars ?? dailyPriceBars,
       };
       plugin.entry(api);
       const seen = new Set<string>();

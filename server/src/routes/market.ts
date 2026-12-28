@@ -28,7 +28,7 @@ import { heldCreditSpreadPairs } from "../positions.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
-import { isVix, priceHistory, type PriceHistoryService } from "../priceHistory.js";
+import { isVix, NoPriceDataError, priceHistory, type PriceHistoryService } from "../priceHistory.js";
 import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
@@ -352,6 +352,56 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     res.json(data);
   } catch (err) {
     fail(req, res, err);
+  }
+});
+
+/** The `code` of GET /daily-history's 404 for a symbol with no Price Bars at all (#147). */
+export const NO_PRICE_DATA_CODE = "no_price_data";
+/** The `code` of GET /daily-history's 502 when every provider failed and nothing is stored. */
+export const PRICE_DATA_UNAVAILABLE_CODE = "unavailable";
+
+/** A `from` of GET /daily-history: a date (YYYY-MM-DD, its UTC midnight) or UTC epoch
+ * seconds; absent, 0, the symbol's whole history. Null when it is neither. */
+export function parseDailyFrom(raw: unknown): number | null {
+  if (raw === undefined || raw === "") return 0;
+  const text = String(raw);
+  if (/^\d+$/.test(text)) return Number(text);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const ms = Date.parse(`${text}T00:00:00Z`);
+    return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(text) ? Math.max(0, ms / 1000) : null;
+  }
+  return null;
+}
+
+/**
+ * A symbol's daily Price Bars for its whole history, or from `from` (#147): opt-in, beside
+ * /history, whose 5Y and MAX Chart Windows are weekly and monthly bars. One bar per trading
+ * day, keyed to UTC midnight, oldest first, as a bare array with /history's freshness
+ * headers. Read from the stored daily series, backfilled once on the first request that
+ * reaches further back than it holds. A symbol with no Price Bars answers 404 with `code`
+ * "no_price_data"; every provider failing with nothing stored answers 502 with `code`
+ * "unavailable". Plugins read it through the Plugin API's `dailyPriceBars` (2.12.0).
+ */
+marketRouter.get("/daily-history/:symbol", async (req, res) => {
+  const symbol = req.params.symbol.toUpperCase();
+  const from = parseDailyFrom(req.query.from);
+  if (from === null) {
+    return res.status(400).json({ error: "from must be a date (YYYY-MM-DD) or UTC epoch seconds" });
+  }
+  try {
+    const { candles, asOf, stale } = await priceHistory.getFullDailyHistory(symbol, from);
+    if (asOf !== null) res.set(HISTORY_AS_OF_HEADER, new Date(asOf).toISOString());
+    res.set(HISTORY_STALE_HEADER, String(stale));
+    res.json(candles);
+  } catch (err) {
+    if (err instanceof NoPriceDataError) {
+      return res.status(404).json({ error: `No price data for ${symbol}.`, code: NO_PRICE_DATA_CODE });
+    }
+    console.error("[market]", req.path, err instanceof Error ? err.message : String(err));
+    res.status(502).json({
+      error: "All data providers are temporarily unavailable. Try again shortly.",
+      code: PRICE_DATA_UNAVAILABLE_CODE,
+    });
   }
 });
 

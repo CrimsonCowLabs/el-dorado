@@ -10,6 +10,7 @@ import type { PriceBar, PriceBarStore } from "./priceBarStore.js";
 import type { MarketDataBarSessions, MarketDataBarsRequest } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { coreHours, etClock, etMinutesSinceMidnight, marketSession, tradingDayOf } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } from "./plugins/marketDataSources.js";
+import { createPacer, type Pacer } from "./concurrency.js";
 
 /**
  * The price-history service (issue eodgooch/OpenTerminal#157): the one place that turns a symbol
@@ -35,6 +36,10 @@ import { marketDataSourceRegistry, priceBarsFromSource, type PriceBarSource } fr
  * The intraday series hold every Market Session
  * a source has (eodgooch/OpenTerminal#215): each bar's session is derived from its time on read,
  * and the intraday windows show `core` only unless all sessions are asked for.
+ * The stored daily series is also served whole, as daily bars rather than a
+ * Chart Window, to whoever asks for a symbol's full daily history (#147); and
+ * a refresh that finds the provider now answers the stored bars on another
+ * scale (a stock split) rescales the older stored bars to match.
  */
 
 export type Candle = yahoo.Candle;
@@ -139,7 +144,32 @@ export type PriceHistoryOptions = {
    * other answers `core` only. None by default; the live service reads the
    * plugin registry. */
   priceBarSources?: () => PriceBarSource[];
+  /** Paces the upstream fetches of getFullDailyHistory() (#147), so a caller asking for
+   * many symbols at once doesn't get the server rate-limited by its providers or starve
+   * the quotes on screen of them. Defaults to FULL_HISTORY_PACING. */
+  fullHistoryPacer?: Pacer;
 };
+
+/** How getFullDailyHistory() paces its upstream fetches by default (#147): one at a time,
+ * at least half a second apart. Reads served from the store aren't paced. */
+export const FULL_HISTORY_PACING = { concurrency: 1, spacingMs: 500 } as const;
+
+/** How long a symbol found to have no Price Bars is answered so from memory (#147). */
+const NO_DATA_TTL_MS = 2 * 60_000;
+
+/**
+ * Thrown when a symbol has no Price Bars at all (#147): every provider that could be asked
+ * answered that it has no data for it, or answered with no bars, and nothing is stored. A
+ * caller can tell it apart from every provider failing, which throws a plain Error naming
+ * each one's failure.
+ */
+export class NoPriceDataError extends Error {
+  readonly code = "no_price_data";
+  constructor(readonly symbol: string, detail?: string) {
+    super(`no price data for ${symbol}${detail ? ` (${detail})` : ""}`);
+    this.name = "NoPriceDataError";
+  }
+}
 
 /**
  * Candles plus how fresh they are (issue eodgooch/OpenTerminal#162). `asOf` is when the bars were
@@ -207,6 +237,19 @@ export type PriceHistoryService = {
    * Without a store, and for crypto and VIX, this is the 1Y window.
    */
   getDailyHistory(symbol: string, from: number): Promise<Candle[]>;
+  /**
+   * A symbol's daily Price Bars from `from` (UTC epoch seconds, default 0: its whole
+   * history) through today, with their freshness (#147). Unlike the 5Y and MAX Chart
+   * Windows these are never aggregated: one bar per trading day, keyed to UTC midnight. An
+   * equity's are read from the stored daily series, which is backfilled to full history
+   * the first time a request reaches further back than the series is known complete;
+   * after that a request is served from the store, refreshed incrementally once stale.
+   * Upstream fetches go through the full-history pacer; store reads don't. Throws
+   * NoPriceDataError for a symbol with no Price Bars at all, and a plain Error when every
+   * provider fails with nothing stored. Crypto is its 1Y window's daily bars; VIX is
+   * FRED's whole daily series.
+   */
+  getFullDailyHistory(symbol: string, from?: number): Promise<HistoryResult>;
 };
 
 const HISTORY_TTL = 20_000;
@@ -568,6 +611,102 @@ function todaysBarTime(now: Date): number {
 function toDailyBar(c: Candle): PriceBar {
   const day = Math.floor(c.time / 86_400) * 86_400;
   return { time: day, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume ?? 0 };
+}
+
+// ---- stock splits in the stored daily series (#147) ----
+//
+// Every daily source serves split-adjusted bars: after a split, Nasdaq, Yahoo, Stooq and
+// Finnhub answer the days before it at the new scale. The stored series is refreshed
+// incrementally, though, so without a check the bars stored before the split would keep
+// the old scale and the series would jump at the split. An incremental refresh re-fetches
+// CORRECTION_DAYS of bars the store already holds; when the provider now answers those on
+// another scale, every older stored bar is rescaled by the same factor, as the provider
+// rescaled its own. (A full fetch after a long gap has no such overlap; the bars it leaves
+// older than its reach are outside the recorded coverage, so a request for them backfills
+// full history first, which rewrites them.)
+
+/** How far the provider's closes must differ from the stored ones, as a ratio, before the
+ * difference counts as a change of scale rather than a late correction of a close. */
+const SCALE_CHANGE_MIN = 0.02;
+/** How closely the overlapping bars' ratios must agree to count as one change of scale. */
+const SCALE_AGREEMENT = 0.005;
+
+/**
+ * The factor the provider's answer puts the stored bars' prices on another scale by (0.5
+ * after a 2-for-1 split, 10 after a 1-for-10 reverse split), or null when they are on the
+ * same scale. Compares the closes of the stored bars `stored` that `fetched` also has, oldest
+ * first: the oldest ones say what scale the bars before them are on, since a provider that
+ * adjusted its history late can still answer the days since the split as they were stored.
+ * At least two of them (one if only one overlaps) must agree. A factor close to a simple
+ * fraction (3/2, 1/4, 10) is snapped to it, so rescaled prices round-trip.
+ */
+export function splitFactor(stored: PriceBar[], fetched: PriceBar[]): number | null {
+  const fetchedClose = new Map(fetched.map((b) => [b.time, b.close]));
+  const ratios: number[] = [];
+  for (const b of [...stored].sort((x, y) => x.time - y.time)) {
+    const close = fetchedClose.get(b.time);
+    if (close !== undefined && close > 0 && b.close > 0) ratios.push(close / b.close);
+  }
+  if (ratios.length === 0) return null;
+  const first = ratios[0];
+  const agreeing: number[] = [];
+  for (const r of ratios) {
+    if (Math.abs(r / first - 1) > SCALE_AGREEMENT) break;
+    agreeing.push(r);
+  }
+  if (agreeing.length < Math.min(2, ratios.length)) return null;
+  agreeing.sort((x, y) => x - y);
+  const median = agreeing[Math.floor(agreeing.length / 2)];
+  if (Math.abs(median - 1) <= SCALE_CHANGE_MIN) return null;
+  return snapToFraction(median);
+}
+
+/** `ratio` as p/q with q <= 20, if one is within 0.1% of it; else `ratio` itself. */
+function snapToFraction(ratio: number): number {
+  for (let q = 1; q <= 20; q++) {
+    const p = Math.round(ratio * q);
+    if (p > 0 && Math.abs(p / q / ratio - 1) < 0.001) return p / q;
+  }
+  return ratio;
+}
+
+/** A stored bar moved to another scale: prices times `factor`, volume divided by it. */
+function rescaleBar(b: PriceBar, factor: number): PriceBar {
+  const price = (x: number) => Math.round(x * factor * 1e6) / 1e6;
+  return {
+    time: b.time,
+    open: price(b.open),
+    high: price(b.high),
+    low: price(b.low),
+    close: price(b.close),
+    volume: Math.round((b.volume ?? 0) / factor),
+  };
+}
+
+// ---- telling "no price data" from a provider failure (#147) ----
+
+/** A provider's error that says it has no data for the symbol, not that it failed. */
+const NO_DATA_ERROR = /no data|no chart data|no candle data|no_data|\b404\b/i;
+/** A provider's error that says it isn't set up (Finnhub without a key): no answer either way. */
+const NOT_CONFIGURED_ERROR = /not set\b|not configured/i;
+
+/**
+ * Tallies a chain's failed attempts, to tell "no price data" from a provider failure: only
+ * when at least two providers said they have no data for the symbol, and every other failure
+ * was a provider that isn't set up (Finnhub without a key), does the symbol have none. One
+ * provider's "no data" alone can be a hiccup, such as a quota page or an answer without data.
+ */
+function noDataTally(): { note(err: unknown): void; noPriceData(): boolean } {
+  let noData = 0;
+  let failed = 0;
+  return {
+    note(err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (NO_DATA_ERROR.test(message)) noData++;
+      else if (!NOT_CONFIGURED_ERROR.test(message)) failed++;
+    },
+    noPriceData: () => failed === 0 && noData >= 2,
+  };
 }
 
 // ---- intraday Chart Windows served from the Price Bar store (eodgooch/OpenTerminal#161) ----
@@ -1208,22 +1347,37 @@ export function createPriceHistoryService(
       const { from, hasStored, coveredFrom } = refreshPlan(symbol, store, backfill);
       const range: DailyRange = { dailyFrom: from };
       let answered: { name: string; candles: Candle[] };
+      // Whether the attempts that failed say the symbol has no data (#147).
+      const tally = noDataTally();
+      const noting =
+        (fetch: () => Promise<Candle[]>) =>
+        async (): Promise<Candle[]> => {
+          try {
+            return await fetch();
+          } catch (err) {
+            tally.note(err);
+            throw err;
+          }
+        };
       try {
         // The plugins' Price Bar sources first (ADR-0011, eodgooch/OpenTerminal#194), then the built-ins.
         answered = await withFallback([
           ...pluginAttempts({ symbol, interval: "1d", from }).map(
             ([name, fetch]): [string, () => Promise<{ name: string; candles: Candle[] }>] => [
               name,
-              async () => ({ name, candles: await fetch() }),
+              async () => ({ name, candles: await noting(fetch)() }),
             ]
           ),
           ...DAILY_RANGE_PROVIDERS.map((name): [string, () => Promise<{ name: string; candles: Candle[] }>] => [
             name,
-            async () => ({ name, candles: await sources[name](symbol, range) }),
+            async () => ({ name, candles: await noting(() => sources[name](symbol, range))() }),
           ]),
         ]);
       } catch (err) {
-        if (!hasStored) throw err;
+        if (!hasStored) {
+          const message = err instanceof Error ? err.message : String(err);
+          throw tally.noPriceData() ? new NoPriceDataError(symbol, message) : err;
+        }
         console.warn(
           `[price-bars] ${backfill ? "backfill" : "refresh"} of ${symbol} failed, serving stored bars:`,
           err instanceof Error ? err.message : err
@@ -1240,10 +1394,26 @@ export function createPriceHistoryService(
         const todayBar = await fetchTodaysBar(symbol, answered.name, bars, today);
         if (todayBar) bars = [...bars, todayBar];
       }
+      // A provider that now answers the stored bars on another scale (a split, #147): the
+      // older stored bars are rescaled with it, in the same write as the new bars.
+      let rescaled: PriceBar[] = [];
+      if (hasStored && coveredFrom === null) {
+        const factor = splitFactor(store.getBars(symbol, "1d", from, today), bars);
+        if (factor !== null) {
+          // Every stored bar the answer doesn't replace: those before it, and any day in it
+          // the provider left out.
+          const answeredDays = new Set(bars.map((b) => b.time));
+          rescaled = store
+            .getBars(symbol, "1d", 0, OPEN_ENDED)
+            .filter((b) => !answeredDays.has(b.time))
+            .map((b) => rescaleBar(b, factor));
+          console.warn(`[price-bars] ${symbol}'s daily bars changed scale by ${factor} (a split?); rescaled ${rescaled.length} stored bars`);
+        }
+      }
       let saved = true;
       if (bars.length > 0) {
         try {
-          store.upsertBars(symbol, "1d", bars);
+          store.upsertBars(symbol, "1d", [...rescaled, ...bars]);
           store.recordFetch(symbol, "1d", fetchedAt);
           if (coveredFrom !== null) store.recordCoveredFrom(symbol, "1d", coveredFrom);
         } catch (err) {
@@ -1600,12 +1770,96 @@ export function createPriceHistoryService(
     return (await dailyFromStore(symbol, Math.floor(from), store, false)).candles;
   }
 
+  const fullHistoryPacer = options.fullHistoryPacer ?? createPacer(FULL_HISTORY_PACING);
+  /** Until when (epoch ms) each symbol found to have no Price Bars is answered so without asking again. */
+  const noDataUntil = new Map<string, number>();
+
+  async function getFullDailyHistory(rawSymbol: string, rawFrom = FULL_HISTORY_FROM): Promise<HistoryResult> {
+    const symbol = rawSymbol.toUpperCase();
+    const from = Math.max(FULL_HISTORY_FROM, Math.floor(rawFrom));
+    const store = getStore();
+    if (binance.CRYPTO_SYMBOLS.has(symbol)) {
+      const result = await getHistoryWithFreshness(symbol, "1Y");
+      return { ...result, candles: result.candles.filter((c) => c.time >= from) };
+    }
+    if (isVix(symbol)) {
+      const candles = await fullHistoryPacer.run(() => vixSeries());
+      return { candles: candles.filter((c) => c.time >= from), asOf: now().getTime(), stale: false };
+    }
+    if (!store) return dailyFromProviders(symbol, from);
+    // A symbol just found to have no Price Bars isn't asked of the providers again for a while.
+    const noData = noDataUntil.get(symbol);
+    if (noData !== undefined && now().getTime() < noData) throw new NoPriceDataError(symbol);
+    // Backfilled to full history the first time a request reaches further back than the
+    // series is known complete, as 5Y and MAX are.
+    const coveredFrom = store.coveredFrom(symbol, "1d");
+    const backfill = coveredFrom === null || coveredFrom > from;
+    const fetchedAt = store.fetchedAt(symbol, "1d");
+    const fresh = !backfill && fetchedAt !== null && now().getTime() - fetchedAt < dailySeriesTtlMs;
+    let result: HistoryResult;
+    try {
+      result = fresh
+        ? await dailyFromStore(symbol, from, store, false)
+        : await fullHistoryPacer.run(() => dailyFromStore(symbol, from, store, backfill));
+      if (result.candles.length === 0 && store.latestBarTime(symbol, "1d") === null) throw new NoPriceDataError(symbol);
+    } catch (err) {
+      if (err instanceof NoPriceDataError) {
+        const at = now().getTime();
+        if (noDataUntil.size >= 1_000) for (const [s, until] of noDataUntil) if (until <= at) noDataUntil.delete(s);
+        noDataUntil.set(symbol, at + NO_DATA_TTL_MS);
+      }
+      throw err;
+    }
+    noDataUntil.delete(symbol);
+    return result;
+  }
+
+  /** getFullDailyHistory() with no store attached: the daily range from `from`, straight
+   * from the plugins' Price Bar sources and then the built-in providers, paced, and shaped
+   * as the store would shape it. */
+  async function dailyFromProviders(symbol: string, from: number): Promise<HistoryResult> {
+    const value = await cached<HistoryResult>(`daily-history:${symbol}:${from}`, HISTORY_TTL, () =>
+      fullHistoryPacer.run(async () => {
+        const tally = noDataTally();
+        const attempts: Attempt[] = [
+          ...pluginAttempts({ symbol, interval: "1d", from }).map(([name, fetch]): Attempt => [name, fetch]),
+          ...equityRangeAttempts(symbol, { symbol, interval: "1d", from }),
+        ].map(([name, fetch]): Attempt => [
+          name,
+          async () => {
+            try {
+              return await fetch();
+            } catch (err) {
+              tally.note(err);
+              throw err;
+            }
+          },
+        ]);
+        const asOf = now().getTime();
+        let candles: Candle[];
+        try {
+          candles = await withFallback(attempts);
+        } catch (err) {
+          if (tally.noPriceData()) throw new NoPriceDataError(symbol, err instanceof Error ? err.message : String(err));
+          throw err;
+        }
+        const byTime = new Map<number, PriceBar>();
+        for (const b of candles.map(toDailyBar)) if (b.time >= from) byTime.set(b.time, b);
+        const bars = [...byTime.values()].sort((a, b) => a.time - b.time);
+        if (bars.length === 0) throw new NoPriceDataError(symbol);
+        return { candles: bars, asOf, stale: false };
+      })
+    );
+    return value;
+  }
+
   return {
     async getHistory(symbol, window, sessions, warmup) {
       return (await getHistoryWithFreshness(symbol, window, sessions, warmup)).candles;
     },
     getHistoryWithFreshness,
     getDailyHistory,
+    getFullDailyHistory,
   };
 }
 

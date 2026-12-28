@@ -3,7 +3,9 @@
 // The example plugin's web entry. Registers one widget that calls the plugin's own server
 // route through the web app's normal /api proxy (which attaches the API key server-side),
 // one Tour step pointing into that widget (Plugin API 1.1.0), and a page, Proverbs, at
-// /p/example (Plugin API 2.12.0, ADR-0027), whose views link to each other.
+// /p/example (Plugin API 2.12.0, ADR-0027), whose views link to each other. One of its views,
+// /p/example/closes/<symbol>, reads the symbol's whole daily history through the Plugin API's
+// dailyPriceBars (2.12.0, #147) and says what it closed at on a day years ago.
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
 //
 // The route it calls is proxied through the core's hosted-API client (ADR-0008, eodgooch/OpenTerminal#146), so
@@ -12,7 +14,14 @@
 // HostedApiResult in @crimsoncowlabs/el-dorado-plugin-api.
 
 import { useCallback, useEffect, useState } from "react";
-import type { HostedApiFailureReason, PluginPageProps, PluginWidgetInstance, WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type {
+  DailyPriceBarsResult,
+  HostedApiFailureReason,
+  PluginPageProps,
+  PluginWidgetInstance,
+  WebPluginApi,
+  WebPluginEntry,
+} from "@crimsoncowlabs/el-dorado-plugin-api";
 import { TOPICS } from "./proverbs.js";
 
 type Proverb = { topic: string; proverb: string; servedAt: string };
@@ -121,6 +130,9 @@ export function ProverbsPageView({ path, query, Link, navigate, state }: PluginP
             </li>
           ))}
         </ul>
+        <p className="dim">
+          Or, as the proverb goes, history rhymes: <Link to={`/closes/${CLOSES_SYMBOL}`} className="amber">{CLOSES_SYMBOL}&rsquo;s daily closes</Link>
+        </p>
       </main>
     );
   }
@@ -142,10 +154,79 @@ export function ProverbsPageView({ path, query, Link, navigate, state }: PluginP
   );
 }
 
-function makeProverbsPage(url: string) {
+/** The symbol the page's root links to for its daily closes. */
+const CLOSES_SYMBOL = "SPY";
+
+/** The daily-closes view's data: dailyPriceBars's answer, or `unsupported` in a core older than 2.12.0. */
+export type ClosesState = { status: "loading" } | { status: "unsupported" } | DailyPriceBarsResult;
+
+const day = (time: number) => new Date(time * 1000).toISOString().slice(0, 10);
+
+/**
+ * The page's daily-closes view, /p/example/closes/<symbol> (Plugin API 2.12.0, #147): how far
+ * back the symbol's daily history goes, its latest close, and what it closed at on the day
+ * `?on=<YYYY-MM-DD>` names (or the trading day before it), with links to 1, 5 and 10 years
+ * before its latest bar. Pure and exported, like ProverbPanel.
+ */
+export function DailyClosesView({ symbol, on, state, Link }: { symbol: string; on: string | null; state: ClosesState } & Pick<PluginPageProps, "Link">) {
+  const back = <Link to="/" className="dim">All topics</Link>;
+  if (state.status === "loading") return <main className="p-3"><div className="dim">Loading {symbol}&rsquo;s daily closes…</div>{back}</main>;
+  if (state.status === "unsupported") return <main className="p-3"><div className="down">Daily closes need El Dorado with Plugin API 2.12.0 or later.</div>{back}</main>;
+  if (state.status === "no_price_data") return <main className="p-3"><div className="down">There is no price data for {symbol}.</div>{back}</main>;
+  if (state.status === "unavailable") return <main className="p-3"><div className="down">{symbol}&rsquo;s prices are unavailable right now: {state.message}</div>{back}</main>;
+  const { bars } = state;
+  if (bars.length === 0) return <main className="p-3"><div className="dim">No daily closes for {symbol}.</div>{back}</main>;
+  const first = bars[0];
+  const last = bars[bars.length - 1];
+  const onTime = on && /^\d{4}-\d{2}-\d{2}$/.test(on) ? Date.parse(`${on}T00:00:00Z`) / 1000 : NaN;
+  const onBar = Number.isFinite(onTime) ? [...bars].reverse().find((b) => b.time <= onTime) : undefined;
+  const yearsBack = [1, 5, 10].map((n) => {
+    const d = new Date(last.time * 1000);
+    d.setUTCFullYear(d.getUTCFullYear() - n);
+    return { n, date: d.toISOString().slice(0, 10) };
+  });
+  return (
+    <main className="p-3 flex flex-col gap-2 items-start">
+      <h1 className="amber">{symbol}&rsquo;s daily closes</h1>
+      <p>
+        {bars.length.toLocaleString("en-US")} trading days since {day(first.time)}. Latest close {last.close.toFixed(2)} on {day(last.time)}
+        {state.stale ? " (stored, the providers are unavailable)" : ""}.
+      </p>
+      {on && (
+        <p className="amber">
+          {onBar
+            ? `Closed at ${onBar.close.toFixed(2)} on ${day(onBar.time)}.`
+            : `${symbol} has no close on or before ${on}.`}
+        </p>
+      )}
+      <p className="dim">
+        What did it close at{" "}
+        {yearsBack.map(({ n, date }, i) => (
+          <span key={n}>
+            {i > 0 && ", "}
+            <Link to={`/closes/${encodeURIComponent(symbol)}?on=${date}`} className="amber">{n} {n === 1 ? "year" : "years"} ago</Link>
+          </span>
+        ))}
+        ?
+      </p>
+      {back}
+    </main>
+  );
+}
+
+/** A symbol's whole daily history, read through the Plugin API (2.12.0, #147), as the
+ * daily-closes view's state. A core older than 2.12.0 has no dailyPriceBars. */
+export async function loadCloses(api: Pick<WebPluginApi, "dailyPriceBars">, symbol: string): Promise<ClosesState> {
+  if (typeof api.dailyPriceBars !== "function") return { status: "unsupported" };
+  return api.dailyPriceBars(symbol);
+}
+
+function makeProverbsPage(url: string, api: WebPluginApi) {
   return function ExampleProverbsPage(props: PluginPageProps) {
     const [state, setState] = useState<State>({ status: "loading" });
+    const [closes, setCloses] = useState<ClosesState>({ status: "loading" });
     const topic = props.path[0] === "topic" ? props.path[1] : undefined;
+    const closesOf = props.path[0] === "closes" && props.path.length === 2 ? props.path[1].toUpperCase() : undefined;
     const n = props.query.get("n");
 
     useEffect(() => {
@@ -158,6 +239,17 @@ function makeProverbsPage(url: string) {
       };
     }, [topic, n]);
 
+    useEffect(() => {
+      if (!closesOf) return;
+      let current = true;
+      setCloses({ status: "loading" });
+      void loadCloses(api, closesOf).then((next) => current && setCloses(next));
+      return () => {
+        current = false;
+      };
+    }, [closesOf]);
+
+    if (closesOf) return <DailyClosesView symbol={closesOf} on={props.query.get("on")} state={closes} Link={props.Link} />;
     return <ProverbsPageView {...props} state={state} />;
   };
 }
@@ -181,7 +273,7 @@ const registerExampleWidgets: WebPluginEntry = (api) => {
   });
   // Plugin API 2.12.0 (ADR-0027): a page at /p/example, with a TopBar tab and a Command Palette
   // command. Optional, so the entry still loads in a core older than 2.12.0, which has none.
-  api.registerPage?.({ label: "Proverbs", component: makeProverbsPage(api.routePath("/proverb")) });
+  api.registerPage?.({ label: "Proverbs", component: makeProverbsPage(api.routePath("/proverb"), api) });
 };
 
 export default registerExampleWidgets;

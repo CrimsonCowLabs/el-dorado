@@ -7,9 +7,9 @@
 // data-fetching `ExampleProverbWidget` specifically so its rendering can be exercised this
 // way, with no `useEffect`/`fetch` lifecycle to drive.
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PluginPageDefinition, PluginPageProps, PluginTourStep, WebPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api";
-import registerExampleWidgets, { ProverbPanel, ProverbsPageView } from "./web.js";
+import registerExampleWidgets, { DailyClosesView, loadCloses, ProverbPanel, ProverbsPageView, type ClosesState } from "./web.js";
 
 // Plugin tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178).
 describe("the example web entry's tour step", () => {
@@ -22,6 +22,7 @@ describe("the example web entry's tour step", () => {
       registerWidget: (def) => widgets.push(def.type),
       registerTourStep: (step) => steps.push(step),
       registerPage: () => {},
+      dailyPriceBars: async (symbol) => ({ status: "no_price_data", symbol }),
     };
     registerExampleWidgets(api);
     return { steps, widgets };
@@ -105,7 +106,7 @@ describe("the example web entry's page", () => {
       registerWidget: () => {},
       registerTourStep: () => {},
       ...(registerPage ? { registerPage } : {}),
-    }) as WebPluginApi;
+    }) as unknown as WebPluginApi; // without registerPage, a core older than 2.12.0
 
   it("registers one page, Proverbs", () => {
     const pages: PluginPageDefinition[] = [];
@@ -142,5 +143,73 @@ describe("the example web entry's page", () => {
   it("says so for a topic it doesn't know", () => {
     expect(view(["topic", "luck"])).toContain("No such topic");
     expect(view(["elsewhere"])).toContain("No such topic");
+  });
+});
+
+// The page's daily-closes view reads a daily series through the Plugin API (2.12.0, #147).
+describe("the example page's daily-closes view", () => {
+  const Link: PluginPageProps["Link"] = ({ to, children, className }) => <a href={`/p/example${to}`} className={className}>{children}</a>;
+  const utc = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
+  const bar = (date: string, close: number) => ({ time: utc(date), open: close, high: close, low: close, close, volume: 0 });
+  const series: ClosesState = {
+    status: "ok",
+    symbol: "SPY",
+    bars: [bar("1993-01-29", 43.94), bar("2016-03-14", 202.5), bar("2016-03-15", 202.17), bar("2026-12-03", 680.12)],
+    asOf: 0,
+    stale: false,
+  };
+  const view = (state: ClosesState, on: string | null = null) => renderToStaticMarkup(<DailyClosesView symbol="SPY" on={on} state={state} Link={Link} />);
+
+  it("says how far back the history goes and the latest close", () => {
+    const html = view(series);
+    expect(html).toContain("4 trading days since 1993-01-29");
+    expect(html).toContain("Latest close 680.12 on 2026-12-03");
+  });
+
+  it("says what it closed at on a day years ago, or the trading day before", () => {
+    expect(view(series, "2016-03-15")).toContain("Closed at 202.17 on 2016-03-15");
+    expect(view(series, "2016-03-13")).toContain("Closed at 43.94 on 1993-01-29");
+    expect(view(series, "1990-01-02")).toContain("SPY has no close on or before 1990-01-02");
+  });
+
+  it("links to the closes 1, 5 and 10 years before its latest bar", () => {
+    const html = view(series);
+    for (const date of ["2025-12-03", "2021-12-03", "2016-12-03"]) expect(html).toContain(`href="/p/example/closes/SPY?on=${date}"`);
+  });
+
+  it("tells a symbol with no price data apart from prices that are unavailable", () => {
+    expect(view({ status: "no_price_data", symbol: "SPY" })).toContain("no price data for SPY");
+    expect(view({ status: "unavailable", symbol: "SPY", message: "HTTP 502" })).toContain("unavailable right now: HTTP 502");
+    expect(view({ status: "unsupported" })).toContain("Plugin API 2.12.0");
+  });
+
+  it("is linked from the page's root", () => {
+    const html = renderToStaticMarkup(
+      <ProverbsPageView path={[]} query={new URLSearchParams()} href={(to) => to} navigate={() => {}} Link={Link} state={{ status: "loading" }} />
+    );
+    expect(html).toContain('href="/p/example/closes/SPY"');
+  });
+
+  it("is read through the Plugin API's dailyPriceBars, and says so in a core that has none", async () => {
+    const dailyPriceBars = vi.fn(async () => series);
+
+    await expect(loadCloses({ dailyPriceBars }, "SPY")).resolves.toBe(series);
+    expect(dailyPriceBars).toHaveBeenCalledWith("SPY");
+    await expect(loadCloses({} as Pick<WebPluginApi, "dailyPriceBars">, "SPY")).resolves.toEqual({ status: "unsupported" });
+  });
+
+  it("is the page's view at /closes/<symbol>, loading at first", () => {
+    const pages: PluginPageDefinition[] = [];
+    registerExampleWidgets({
+      pluginId: "example",
+      routePath: (path) => `/api/plugins/example${path}`,
+      registerWidget: () => {},
+      registerTourStep: () => {},
+      registerPage: (def) => pages.push(def),
+      dailyPriceBars: async () => series,
+    });
+    const Page = pages[0].component;
+    const html = renderToStaticMarkup(<Page path={["closes", "spy"]} query={new URLSearchParams()} href={(to) => to} navigate={() => {}} Link={Link} />);
+    expect(html).toContain("Loading SPY");
   });
 });

@@ -53,6 +53,26 @@ describe("registerWebPlugins", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  // Plugin API 2.12.0 (#147): every plugin reads daily Price Bars through the one paced reader.
+  it("gives every plugin the same dailyPriceBars reader", async () => {
+    const reader = vi.fn(async (symbol: string) => ({ status: "no_price_data" as const, symbol }));
+    const readers: unknown[] = [];
+    const entry: WebPluginEntry = (api) => {
+      readers.push(api.dailyPriceBars);
+      void api.dailyPriceBars("spy", { from: "2020-01-02" });
+    };
+    registerWebPlugins(
+      [
+        { name: "a", id: "a", entry },
+        { name: "b", id: "b", entry },
+      ],
+      { registerWidget: vi.fn(), getWidget: () => undefined, registerTourStep: vi.fn(), registerPage: vi.fn(), log: vi.fn(), dailyPriceBars: reader }
+    );
+
+    expect(readers).toEqual([reader, reader]);
+    expect(reader).toHaveBeenCalledWith("spy", { from: "2020-01-02" });
+  });
+
   // So the workspace can tell which widgets belong to a switched-off Plugin (ADR-0010, eodgooch/OpenTerminal#176).
   it("records which plugin each of its widgets belongs to, even if the plugin claims another", () => {
     const entry: WebPluginEntry = (api) => api.registerWidget({ ...widget("example-proverb"), pluginId: "spoofed" } as never);
