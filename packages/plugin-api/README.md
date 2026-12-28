@@ -1,6 +1,6 @@
 # @crimsoncowlabs/el-dorado-plugin-api
 
-The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a self-hosted market terminal. A plugin is an npm package that adds widgets, AI tools, server routes, Market Data Sources and Brokers to the app. This package is what a plugin builds against:
+The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a self-hosted market terminal. A plugin is an npm package that adds widgets, a page, AI tools, server routes, Market Data Sources and Brokers to the app. This package is what a plugin builds against:
 
 - **`@crimsoncowlabs/el-dorado-plugin-api`**: the types of everything a plugin is given and may register, the version constants `PLUGIN_API_VERSION` and `PLUGIN_API_MAJOR`, and the lists of values the contracts allow, such as `BROKER_ORDER_TYPES`.
 - **`@crimsoncowlabs/el-dorado-plugin-api/loader`**: the helpers the API server and the web app share to read the `plugins` config and check a plugin's manifest. Plugins don't need it.
@@ -44,6 +44,22 @@ const register: ServerPluginEntry = (api) => {
 export default register;
 ```
 
+A web entry can also add one page with `registerPage` (2.12.0). It is served at `/p/<plugin id>` and every path below it, and its component is given that rest of the path, the query, and `href`, `navigate` and `Link` to move between its own views:
+
+```tsx
+import type { PluginPageProps, WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
+
+function FooPage({ path, query, Link }: PluginPageProps) {
+  if (path[0] === "item") return <p>Item {path[1]}, sorted by {query.get("sort") ?? "name"}. <Link to="/">All items</Link></p>;
+  return <Link to="/item/42?sort=date">Item 42</Link>; // /p/foo/item/42?sort=date
+}
+
+const register: WebPluginEntry = (api) => {
+  api.registerPage?.({ label: "Foo", component: FooPage });
+};
+export default register;
+```
+
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
 ## Versioning
@@ -72,6 +88,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

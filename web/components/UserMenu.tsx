@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { APP_PAGES, appPageOf, isHere, WORKSPACE_PATH } from "../lib/appPages";
+import { appPageOf, appTabOf, appTabs, isHere, WORKSPACE_PATH } from "../lib/appPages";
 import { nextMenuIndex } from "../lib/menuKeys";
 import { pluginsPageHref } from "../lib/pluginsPage";
 import { settingsHref } from "../lib/settingsPage";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
+import { useShownPluginPages } from "./useShownPluginPages";
 
 /** Below this width the TopBar's tabs fold into the user menu (ADR-0018). Tailwind's
  * `min-[720px]:` hides the tabs row at the same width. */
@@ -33,7 +34,7 @@ const ITEM =
 /**
  * The TopBar's user menu (#52, ADR-0018): a dropdown under the signed-in username holding
  * Plugins and Users (for an Admin, #64, #67), Tour, Command Palette (⌘K) and Sign out, which replaced the ⏻ button. Below about
- * 720px wide it also holds the page tabs. It opens on click, or with the arrow keys from its
+ * 720px wide it also holds the page tabs, Plugin pages' included (#146). It opens on click, or with the arrow keys from its
  * button, which moves focus to the first (or last) item; the arrows, Home and End move between
  * items, and Esc, Tab or a click outside close it.
  */
@@ -60,6 +61,9 @@ export default function UserMenu({
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const setTourOpen = useTerminal((s) => s.setTourOpen);
   const current = appPageOf(pathname);
+  // Where the tabs fold, the Plugin pages' tabs (ADR-0027, #146) fold with them.
+  const tabs = appTabs(useShownPluginPages());
+  const currentTab = appTabOf(pathname);
 
   const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 
@@ -162,14 +166,14 @@ export default function UserMenu({
         >
           {narrow && (
             <>
-              {APP_PAGES.map((page) => (
+              {tabs.map((page) => (
                 <Link
                   key={page.id}
                   href={page.href}
                   role="menuitem"
                   tabIndex={-1}
-                  aria-current={page.id === current ? "page" : undefined}
-                  className={`${ITEM} ${page.id === current ? "amber" : ""}`}
+                  aria-current={page.id === currentTab ? "page" : undefined}
+                  className={`${ITEM} ${page.id === currentTab ? "amber" : ""}`}
                   onClick={onLinkClick(page.href)}
                 >
                   {page.label}

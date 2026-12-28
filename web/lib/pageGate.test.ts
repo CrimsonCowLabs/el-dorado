@@ -26,6 +26,18 @@ describe("pageGate", () => {
     expect(pageGate({ pathname: "/sign-in", usersExist: true, signedIn: false })).toBeNull();
   });
 
+  // A pasted deep link into a Plugin page (ADR-0027, #146) comes back with its view and query.
+  it("remembers the query too, and gates Plugin pages like every page", () => {
+    expect(pageGate({ pathname: "/p/example/topic/risk", search: "?sort=new", usersExist: true, signedIn: false })).toEqual({
+      redirect: "/sign-in?next=%2Fp%2Fexample%2Ftopic%2Frisk%3Fsort%3Dnew",
+    });
+    expect(pageGate({ pathname: "/p/example", search: "", usersExist: true, signedIn: false })).toEqual({
+      redirect: "/sign-in?next=%2Fp%2Fexample",
+    });
+    expect(pageGate({ pathname: "/p/example/topic/risk", search: "?sort=new", usersExist: true, signedIn: true })).toBeNull();
+    expect(safeNextPath("/p/example/topic/risk?sort=new")).toBe("/p/example/topic/risk?sort=new");
+  });
+
   it("lets a signed-in owner through, and away from the sign-in and setup pages", () => {
     expect(pageGate({ pathname: "/", usersExist: true, signedIn: true })).toBeNull();
     expect(pageGate({ pathname: "/accounts", usersExist: true, signedIn: true })).toBeNull();

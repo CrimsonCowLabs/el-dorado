@@ -113,6 +113,12 @@
 // isn't a warning (`BrokerOrderPreview.notes`), and that the Broker can't replace orders
 // (`limits.replace: false`). All are additive; a plugin that reads an order's status may meet the new one.
 //
+// Plugin API 2.12.0 lets a web entry add a page (ADR-0027, #146) with `registerPage`: the core
+// serves it at `/p/<plugin id>` and every path below it, behind the sign-in gate, with a TopBar
+// tab and a Command Palette command, and gives it the rest of the path, the query and a way to
+// move between its own views. One page per Plugin. An older core has no `registerPage`, so a
+// plugin calls it as `api.registerPage?.(...)`.
+//
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
 // and exports a server entry ("./server") and/or a web entry ("./web"), each with a default
@@ -120,14 +126,16 @@
 //
 // Contains no licensing code, by design (ADR-0008).
 
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 /** The Plugin API version the core implements. */
-export declare const PLUGIN_API_VERSION: "2.11.0";
+export declare const PLUGIN_API_VERSION: "2.12.0";
 /** The major a plugin must declare as `eldorado.pluginApi` to be loaded. */
 export declare const PLUGIN_API_MAJOR: number;
 /** A plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
 export declare const PLUGIN_ROUTE_PREFIX: "/api/plugins";
+/** A plugin's page is served at `${PLUGIN_PAGE_PREFIX}/<plugin id>` and every path below it (Plugin API 2.12.0, ADR-0027). */
+export declare const PLUGIN_PAGE_PREFIX: "/p";
 /**
  * The data kinds the core routes to a Market Data Source (Plugin API 1.2.0, ADR-0011). A source
  * that names any other kind fails its plugin. Later minor versions add kinds here.
@@ -1177,6 +1185,34 @@ export interface PluginTourStep {
   body: string;
 }
 
+/**
+ * What a plugin's page component is rendered with (Plugin API 2.12.0, ADR-0027). The page owns
+ * every URL under `/p/<plugin id>`; `to` below is a path within it, such as `""` (the page's
+ * root), `"/topic/risk"` or `"/topic/risk?sort=new"`, which the core puts under that prefix.
+ */
+export interface PluginPageProps {
+  /** The path below `/p/<plugin id>`, split at `/` and decoded: `[]` at the page's root,
+   * `["topic", "risk"]` at `/p/<plugin id>/topic/risk`. */
+  path: readonly string[];
+  /** The URL's query. A copy, so changing it changes nothing: move with `navigate` or `Link`. */
+  query: URLSearchParams;
+  /** The full URL of one of the page's own views, for an `<a href>`, a copied link or `navigate`. */
+  href(to: string): string;
+  /** Moves to one of the page's own views without reloading. The back button returns to the view
+   * before, unless `replace` is set, which replaces the current entry in the history instead. */
+  navigate(to: string, options?: { replace?: boolean }): void;
+  /** A link to one of the page's own views. It moves without reloading, and opens in a new tab
+   * like any link. Its other props are an `<a>`'s. */
+  Link: ComponentType<{ to: string; children?: ReactNode; className?: string; title?: string }>;
+}
+
+/** A page a web entry adds with `registerPage` (Plugin API 2.12.0, ADR-0027). */
+export interface PluginPageDefinition {
+  /** Its TopBar tab's and Command Palette command's text, e.g. "Congressional Data". */
+  label: string;
+  component: ComponentType<PluginPageProps>;
+}
+
 export interface WebPluginApi {
   /** The plugin's id from its package.json manifest. */
   readonly pluginId: string;
@@ -1194,6 +1230,14 @@ export interface WebPluginApi {
    * Enabling a plugin doesn't start the Tour; the TopBar's ? shows a dot for new steps.
    */
   registerTourStep(step: PluginTourStep): void;
+  /**
+   * Adds the plugin's page (Plugin API 2.12.0, ADR-0027), served at `/p/<plugin id>` and every path
+   * below it, after the built-in pages in the TopBar and the Command Palette. A plugin has at most
+   * one page: a second call, an empty label or a missing component fails the plugin. While the
+   * plugin is switched off, its tab and command are gone and its URL says the plugin is off. An
+   * older core has none, so call it as `api.registerPage?.(...)`.
+   */
+  registerPage(def: PluginPageDefinition): void;
 }
 
 /** The default export of a plugin's "./web" entry. Called once, synchronously, when the web app loads. */

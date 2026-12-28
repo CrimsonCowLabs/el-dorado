@@ -2,8 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { usePathname, useRouter } from "next/navigation";
+import { useDisabledPlugins } from "../lib/pluginAvailability";
+import { registerPluginPage } from "../lib/pluginPages";
 import { useTerminal } from "../store/terminal";
 import { LeaveGuardContext } from "./leaveGuard";
+import { useWebPluginsLoaded } from "./useShownPluginPages";
 import UserMenu, { NARROW_QUERY } from "./UserMenu";
 
 // The TopBar's user menu (#52, ADR-0018): opened by click or keyboard, closed by Esc or a click
@@ -180,5 +183,20 @@ describe("UserMenu", () => {
     expect(item("Accounts").getAttribute("aria-current")).toBe("page");
     expect(item("Workspace").getAttribute("href")).toBe("/");
     expect(item("Settings").getAttribute("href")).toBe("/settings");
+  });
+
+  // A Plugin page's tab folds with the others (Plugin API 2.12.0, ADR-0027, #146).
+  it("holds a switched-on Plugin page's tab too when narrow, marked on its views", async () => {
+    registerPluginPage({ pluginId: "example", label: "Proverbs", component: () => null });
+    useWebPluginsLoaded.setState({ loaded: true });
+    useDisabledPlugins.setState({ disabled: new Set() });
+    stubWidth(true);
+    renderAt("/p/example/topic/risk");
+    await act(async () => {});
+    fireEvent.click(menuButton());
+    expect(itemNames().slice(0, 4)).toEqual(["Workspace", "Accounts", "Settings", "Proverbs"]);
+    expect(item("Proverbs").getAttribute("href")).toBe("/p/example");
+    expect(item("Proverbs").getAttribute("aria-current")).toBe("page");
+    useDisabledPlugins.setState({ disabled: undefined });
   });
 });

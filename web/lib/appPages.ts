@@ -1,6 +1,8 @@
 // The web app's pages (ADR-0018, #52): the Workspace, the Accounts page and the Settings page,
-// one TopBar tab each, and which one a URL belongs to, kept free of React like settingsPage.ts.
+// one TopBar tab each, then a tab per Plugin page (ADR-0027, #146), and which one a URL belongs
+// to, kept free of React like settingsPage.ts.
 
+import { pluginPageHref, pluginPageOf } from "./pluginPages";
 import { SETTINGS_PATH, settingsHref } from "./settingsPage";
 
 export const WORKSPACE_PATH = "/";
@@ -38,4 +40,21 @@ export function appPageOf(pathname: string): AppPageId | undefined {
   if (within(path, ACCOUNTS_PATH)) return "accounts";
   if (within(path, SETTINGS_PATH)) return "settings";
   return undefined;
+}
+
+/** A TopBar tab: a built-in page's, or a Plugin page's, whose id is `page:<plugin id>`. */
+export type AppTab = { id: string; label: string; href: string };
+
+/** The TopBar's tabs, in order: the built-in pages, then the shown Plugin pages (#146). */
+export function appTabs(pluginPages: ReadonlyArray<{ pluginId: string; label: string }>): AppTab[] {
+  return [
+    ...APP_PAGES,
+    ...pluginPages.map((page) => ({ id: `page:${page.pluginId}`, label: page.label, href: pluginPageHref(page.pluginId) })),
+  ];
+}
+
+/** The id of the tab a path belongs to, a Plugin page's on every path below it; undefined for any other. */
+export function appTabOf(pathname: string): string | undefined {
+  const page = pluginPageOf(normalizePath(pathname));
+  return page ? `page:${page.pluginId}` : appPageOf(pathname);
 }

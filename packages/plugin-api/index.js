@@ -11,13 +11,16 @@
  * package.json manifest a plugin declares (as 2.0.0 did, #12); the core refuses plugins
  * that declare a different major (see loader.js).
  */
-export const PLUGIN_API_VERSION = "2.11.0";
+export const PLUGIN_API_VERSION = "2.12.0";
 
 /** The major part of PLUGIN_API_VERSION, which is what a plugin declares and is checked against. */
 export const PLUGIN_API_MAJOR = Number(PLUGIN_API_VERSION.split(".")[0]);
 
 /** Every plugin's router is mounted at `${PLUGIN_ROUTE_PREFIX}/<plugin id>` on the API server. */
 export const PLUGIN_ROUTE_PREFIX = "/api/plugins";
+
+/** A plugin's page is served at `${PLUGIN_PAGE_PREFIX}/<plugin id>` and every path below it (Plugin API 2.12.0, ADR-0027). */
+export const PLUGIN_PAGE_PREFIX = "/p";
 
 /**
  * The data kinds the core routes to a plugin's Market Data Source (Plugin API 1.2.0, ADR-0011).

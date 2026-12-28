@@ -10,6 +10,7 @@ import { PLUGIN_SETTINGS_QUERY_KEY, PLUGINS_PATH, type PluginsResponse } from ".
 import { useIsAdmin } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
+import { useShownPluginPages } from "./useShownPluginPages";
 
 type SearchResult = { symbol: string; name: string; exchange: string; type: string };
 
@@ -51,9 +52,11 @@ export default function CommandPalette() {
 
   // The Plugins commands are only an Admin's (#64).
   const admin = useIsAdmin() === true;
+  // A command per switched-on Plugin's page (ADR-0027, #146), for every User.
+  const pages = useShownPluginPages();
 
   // Commands (e.g. Settings) come first, then symbol results; one selection runs across both.
-  const commands = matchPaletteCommands(query, plugins?.plugins, admin);
+  const commands = matchPaletteCommands(query, plugins?.plugins, admin, pages);
   const total = commands.length + results.length;
 
   useEffect(() => setSelected(0), [results.length, commands.length]);

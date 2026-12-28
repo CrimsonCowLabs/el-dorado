@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { usePathname, useRouter } from "next/navigation";
+import { useDisabledPlugins } from "../lib/pluginAvailability";
+import { registerPluginPage } from "../lib/pluginPages";
 import { LeaveGuardContext } from "./leaveGuard";
+import { useWebPluginsLoaded } from "./useShownPluginPages";
 import TopBar from "./TopBar";
 
 // The TopBar (#52, ADR-0018): sticky, the same on every page, with the Workspace · Accounts ·
@@ -41,6 +44,7 @@ describe("TopBar", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    useDisabledPlugins.setState({ disabled: undefined });
   });
 
   it("stays at the top while the page scrolls", () => {
@@ -105,5 +109,31 @@ describe("TopBar", () => {
     renderAt("/settings/ai", guard);
     expect(fireEvent.click(tab("Workspace"), { button: 0 })).toBe(false);
     expect(guard).toHaveBeenCalledTimes(1);
+  });
+
+  // A Plugin page's tab (Plugin API 2.12.0, ADR-0027, #146).
+  describe("with a Plugin page", () => {
+    registerPluginPage({ pluginId: "example", label: "Proverbs", component: () => null });
+    useWebPluginsLoaded.setState({ loaded: true });
+
+    it("has its tab after the built-ins, marked on every path below it", () => {
+      useDisabledPlugins.setState({ disabled: new Set() });
+      renderAt("/p/example/topic/risk");
+      const names = Array.from(tabs().querySelectorAll("a")).map((a) => a.textContent);
+      expect(names).toEqual(["Workspace", "Accounts", "Settings", "Proverbs"]);
+      expect(tab("Proverbs").getAttribute("href")).toBe("/p/example");
+      expect(tab("Proverbs").getAttribute("aria-current")).toBe("page");
+      expect(tab("Workspace").getAttribute("aria-current")).toBeNull();
+    });
+
+    it("has no tab while its Plugin is switched off, or before the page knows", () => {
+      useDisabledPlugins.setState({ disabled: new Set(["example"]) });
+      renderAt("/");
+      expect(screen.queryByRole("link", { name: "Proverbs" })).toBeNull();
+      cleanup();
+      useDisabledPlugins.setState({ disabled: undefined });
+      renderAt("/");
+      expect(screen.queryByRole("link", { name: "Proverbs" })).toBeNull();
+    });
   });
 });

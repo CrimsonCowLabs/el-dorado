@@ -35,12 +35,12 @@ export function offeredWidgets(defs: readonly WidgetDefinition[], disabled: Disa
 }
 
 /**
- * Loads which Plugins are switched off. With no Plugin widgets registered there is nothing to
- * ask, so the server isn't called. If the server can't say, every Plugin counts as on, which
- * is how the workspace behaved before Plugins could be switched off.
+ * Loads which Plugins are switched off. With no Plugin widgets or pages (ADR-0027, #146)
+ * registered there is nothing to ask, so the server isn't called. If the server can't say, every
+ * Plugin counts as on, which is how the workspace behaved before Plugins could be switched off.
  */
 export async function loadDisabledPlugins(
-  defs: readonly WidgetDefinition[],
+  defs: readonly { pluginId?: string }[],
   get: (path: string) => Promise<PluginsResponse>
 ): Promise<Set<string>> {
   if (!defs.some((def) => def.pluginId)) return new Set();

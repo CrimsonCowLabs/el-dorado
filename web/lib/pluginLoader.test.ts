@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { createWidgetRegistry, type WidgetDefinition } from "./widgetRegistry";
 import { registerWebPlugins } from "./pluginLoader";
+import type { LoadedPluginPage } from "./pluginPages";
 import type { LoadedPluginTourStep } from "./tour";
 
 const Noop = () => null;
@@ -17,14 +18,16 @@ function setup() {
   registry.register(BUILTIN);
   const log = vi.fn<(line: string) => void>();
   const tourSteps: LoadedPluginTourStep[] = [];
+  const pages: LoadedPluginPage[] = [];
   const load = (plugins: { name: string; id: string; entry: unknown }[]) =>
     registerWebPlugins(plugins, {
       registerWidget: registry.register,
       getWidget: registry.get,
       registerTourStep: (step) => tourSteps.push(step),
+      registerPage: (page) => pages.push(page),
       log,
     });
-  return { registry, log, load, tourSteps };
+  return { registry, log, load, tourSteps, pages };
 }
 
 describe("registerWebPlugins", () => {
@@ -170,5 +173,62 @@ describe("registerWebPlugins: tour steps", () => {
     expect(tourSteps).toEqual([]);
     expect(registry.get("w")).toBeUndefined();
     expect(log.mock.calls[0][0]).toMatch(message);
+  });
+});
+
+// A Plugin page (Plugin API 2.12.0, ADR-0027, #146).
+describe("registerWebPlugins: pages", () => {
+  it("hands on a plugin's page with its plugin's id, alongside its widgets", () => {
+    const entry: WebPluginEntry = (api) => {
+      api.registerWidget(widget("example-proverb"));
+      api.registerPage({ label: "Proverbs", component: Noop });
+    };
+    const { registry, pages, log, load } = setup();
+    expect(load([{ name: "@acme/example", id: "example", entry }])).toEqual(["@acme/example"]);
+    expect(pages).toEqual([{ pluginId: "example", label: "Proverbs", component: Noop }]);
+    expect(registry.get("example-proverb")).toBeDefined();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("loads a plugin with a page and no widgets", () => {
+    const { pages, load } = setup();
+    load([{ name: "pages-only", id: "pages-only", entry: ((api) => api.registerPage({ label: "Data", component: Noop })) satisfies WebPluginEntry }]);
+    expect(pages.map((p) => p.pluginId)).toEqual(["pages-only"]);
+  });
+
+  it("loads a plugin built for 2.11.0, which registers no page, unchanged", () => {
+    const { registry, pages, log, load } = setup();
+    load([{ name: "old", id: "old", entry: ((api) => api.registerWidget(widget("old-widget"))) satisfies WebPluginEntry }]);
+    expect(registry.get("old-widget")).toBeDefined();
+    expect(pages).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("ignores any pluginId the plugin passes itself", () => {
+    const { pages, load } = setup();
+    load([{ name: "x", id: "x", entry: ((api) => api.registerPage({ label: "X", component: Noop, pluginId: "y" } as never)) satisfies WebPluginEntry }]);
+    expect(pages).toEqual([{ pluginId: "x", label: "X", component: Noop }]);
+  });
+
+  it.each([
+    ["a second page", (api: Parameters<WebPluginEntry>[0]) => {
+      api.registerPage({ label: "One", component: Noop });
+      api.registerPage({ label: "Two", component: Noop });
+    }, "A plugin may register only one page"],
+    ["an empty label", (api: Parameters<WebPluginEntry>[0]) => api.registerPage({ label: " ", component: Noop }), "A page's label must be a non-empty string"],
+    ["no component", (api: Parameters<WebPluginEntry>[0]) => api.registerPage({ label: "X" } as never), "A page's component must be a React component"],
+    ["no definition", (api: Parameters<WebPluginEntry>[0]) => api.registerPage(undefined as never), "A page's label must be a non-empty string"],
+  ])("fails only the plugin that registers %s, with one log line, keeping none of its widgets", (_name, register, message) => {
+    const bad: WebPluginEntry = (api) => {
+      api.registerWidget(widget("bad-widget"));
+      register(api);
+    };
+    const good: WebPluginEntry = (api) => api.registerPage({ label: "Good", component: Noop });
+    const { registry, pages, log, load } = setup();
+    expect(load([{ name: "bad", id: "bad", entry: bad }, { name: "good", id: "good", entry: good }])).toEqual(["good"]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(`[plugins] Skipping plugin "bad": its web entry failed: ${message}`);
+    expect(registry.get("bad-widget")).toBeUndefined();
+    expect(pages.map((p) => p.pluginId)).toEqual(["good"]);
   });
 });

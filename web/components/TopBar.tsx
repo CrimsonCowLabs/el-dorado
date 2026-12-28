@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { apiGet } from "../lib/api";
-import { APP_PAGES, appPageOf, isHere } from "../lib/appPages";
+import { appTabOf, appTabs, isHere } from "../lib/appPages";
 import { type BuildInfo, compareBuilds, webBuild } from "../lib/buildVersion";
 import { compactMarketStatusLabel, marketStatusLabel } from "../lib/marketStatusLabel";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
@@ -19,6 +19,7 @@ import { useTerminal } from "../store/terminal";
 import FeedsLamp from "./FeedsLamp";
 import { useLeaveGuard } from "./leaveGuard";
 import UserMenu from "./UserMenu";
+import { useShownPluginPages } from "./useShownPluginPages";
 
 function Clock({ tz, label, className }: { tz: string; label: string; className: string }) {
   const [now, setNow] = useState<Date | null>(null);
@@ -40,7 +41,8 @@ function Clock({ tz, label, className }: { tz: string; label: string; className:
 
 /**
  * The TopBar (ADR-0018, #52), the same on every page and sticky at the top while a page scrolls:
- * the logo and the Workspace · Accounts · Settings tabs at the left, the current page marked;
+ * the logo and the Workspace · Accounts · Settings tabs at the left, then one per switched-on
+ * Plugin's page (ADR-0027, #146), the current page marked;
  * the Market Session, clocks and symbol search in the middle; the feeds lamp, AI lamp, build and
  * user menu at the right. Leaving a page with unsaved edits by a tab asks first (see leaveGuard.ts).
  *
@@ -59,7 +61,9 @@ export default function TopBar() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const activeSymbol = useTerminal((s) => s.activeSymbol);
   const pathname = usePathname();
-  const current = appPageOf(pathname);
+  const current = appTabOf(pathname);
+  // The built-in pages' tabs, then a tab per switched-on Plugin's page (ADR-0027, #146).
+  const tabs = appTabs(useShownPluginPages());
   const confirmLeave = useLeaveGuard();
   const { data: status } = useQuery(statusQuery);
   // Whether the signed-in User's AI assistant can answer, on their own LLM Provider or a shared one (#69).
@@ -92,7 +96,7 @@ export default function TopBar() {
     >
       <span className="amber font-bold tracking-widest">EL DORADO</span>
       <nav aria-label="Pages" className="hidden min-[720px]:flex items-center gap-3" data-tour="tabs">
-        {APP_PAGES.map((page) => {
+        {tabs.map((page) => {
           const isCurrent = page.id === current;
           return (
             <Link

@@ -17,6 +17,7 @@ export async function middleware(request: NextRequest) {
     const signedIn = session !== null;
     const gate = pageGate({
       pathname: request.nextUrl.pathname,
+      search: request.nextUrl.search,
       // A live session means the account exists; only ask when signed out.
       usersExist: signedIn || (await usersExist()),
       signedIn,

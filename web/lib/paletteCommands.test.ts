@@ -62,4 +62,19 @@ describe("matchPaletteCommands", () => {
     expect(matchPaletteCommands("sett", plugins, false).map((c) => c.id)).toEqual(["settings"]);
     expect(matchPaletteCommands("AAPL")).toEqual([]);
   });
+
+  // A Plugin page's command (Plugin API 2.12.0, ADR-0027, #146), for every User, not only an Admin.
+  it("opens each shown Plugin page by typing the start of its label", () => {
+    const pages = [{ pluginId: "example", label: "Proverbs" }];
+    expect(matchPaletteCommands("prov", [], true, pages).map((c) => [c.id, c.label, c.href])).toEqual([
+      ["page:example", "Proverbs", "/p/example"],
+    ]);
+    expect(matchPaletteCommands("prov", [], false, pages).map((c) => c.id)).toEqual(["page:example"]);
+    expect(matchPaletteCommands("prov")).toEqual([]);
+  });
+
+  it("lists Plugin pages after the built-in pages", () => {
+    const pages = [{ pluginId: "example", label: "Settled trades" }];
+    expect(matchPaletteCommands("sett", [], true, pages).map((c) => c.id)).toEqual(["settings", "page:example"]);
+  });
 });

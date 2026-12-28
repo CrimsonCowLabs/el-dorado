@@ -61,6 +61,14 @@ describe("loadDisabledPlugins", () => {
     expect(get).toHaveBeenCalledWith("/api/settings/plugins");
   });
 
+  // A Plugin with a page and no widget (ADR-0027, #146) still needs to know whether it is on.
+  it("asks the server when a plugin has only a page", async () => {
+    const get = vi.fn().mockResolvedValue({
+      plugins: [{ id: "data", name: "d", enabled: false, source: "stored", editable: true, settings: [] }],
+    });
+    expect(await loadDisabledPlugins([chart, { pluginId: "data" }], get)).toEqual(new Set(["data"]));
+  });
+
   it("treats every plugin as on if the server can't say, as before plugins could be switched off", async () => {
     const get = vi.fn().mockRejectedValue(new Error("HTTP 502"));
     expect(await loadDisabledPlugins([proverb], get)).toEqual(new Set());

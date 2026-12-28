@@ -11,6 +11,7 @@ import { useTerminal } from "../store/terminal";
 import { listWidgets } from "../lib/widgetRegistry";
 import { apiGet } from "../lib/api";
 import { loadDisabledPlugins, offeredWidgets, useDisabledPlugins } from "../lib/pluginAvailability";
+import { listPluginPages } from "../lib/pluginPages";
 import type { PluginsResponse } from "../lib/pluginSettings";
 import { SETUP_MARKER, shouldShowSetupWizard } from "../lib/setupWizard";
 import { useMarker } from "../lib/useMarker";
@@ -33,7 +34,7 @@ export default function Terminal() {
   // Which Plugins are switched off is read once per page load (ADR-0010, eodgooch/OpenTerminal#176), so a change
   // saved on the Plugins page reaches the workspace on the next load.
   useEffect(() => {
-    void loadDisabledPlugins(listWidgets(), apiGet<PluginsResponse>).then(setDisabledPlugins);
+    void loadDisabledPlugins([...listWidgets(), ...listPluginPages()], apiGet<PluginsResponse>).then(setDisabledPlugins);
   }, [setDisabledPlugins]);
 
   useEffect(() => {

@@ -2,7 +2,8 @@
 
 // The example plugin's web entry. Registers one widget that calls the plugin's own server
 // route through the web app's normal /api proxy (which attaches the API key server-side),
-// and one Tour step pointing into that widget (Plugin API 1.1.0).
+// one Tour step pointing into that widget (Plugin API 1.1.0), and a page, Proverbs, at
+// /p/example (Plugin API 2.12.0, ADR-0027), whose views link to each other.
 // Shipped as TSX source: the web build compiles it (see web/next.config.ts).
 //
 // The route it calls is proxied through the core's hosted-API client (ADR-0008, eodgooch/OpenTerminal#146), so
@@ -11,7 +12,8 @@
 // HostedApiResult in @crimsoncowlabs/el-dorado-plugin-api.
 
 import { useCallback, useEffect, useState } from "react";
-import type { HostedApiFailureReason, PluginWidgetInstance, WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { HostedApiFailureReason, PluginPageProps, PluginWidgetInstance, WebPluginEntry } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { TOPICS } from "./proverbs.js";
 
 type Proverb = { topic: string; proverb: string; servedAt: string };
 
@@ -66,25 +68,30 @@ export function ProverbPanel({ state, onReload }: { state: State; onReload: () =
   );
 }
 
+/** Fetches a proverb from the plugin's own route, as a `State`. */
+async function fetchProverb(url: string): Promise<State> {
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    const body = (await res.json().catch(() => ({ status: "error" }))) as Partial<ProverbResponse>;
+    if (body.status === "ok") {
+      return { status: "ok", data: { topic: body.topic as string, proverb: body.proverb as string, servedAt: body.servedAt as string }, deprecated: Boolean(body.deprecated) };
+    }
+    if (body.status && body.status in UNAVAILABLE_MESSAGE) {
+      return { status: "unavailable", reason: body.status as HostedApiFailureReason, deprecated: Boolean(body.deprecated) };
+    }
+    return { status: "error", message: `HTTP ${res.status}` };
+  } catch (err) {
+    return { status: "error", message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function makeProverbWidget(url: string) {
   return function ExampleProverbWidget(_props: { widget: PluginWidgetInstance }) {
     const [state, setState] = useState<State>({ status: "loading" });
 
     const load = useCallback(async () => {
       setState({ status: "loading" });
-      try {
-        const res = await fetch(url, { cache: "no-store" });
-        const body = (await res.json().catch(() => ({ status: "error" }))) as Partial<ProverbResponse>;
-        if (body.status === "ok") {
-          setState({ status: "ok", data: { topic: body.topic as string, proverb: body.proverb as string, servedAt: body.servedAt as string }, deprecated: Boolean(body.deprecated) });
-        } else if (body.status && body.status in UNAVAILABLE_MESSAGE) {
-          setState({ status: "unavailable", reason: body.status as HostedApiFailureReason, deprecated: Boolean(body.deprecated) });
-        } else {
-          setState({ status: "error", message: `HTTP ${res.status}` });
-        }
-      } catch (err) {
-        setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
-      }
+      setState(await fetchProverb(url));
     }, []);
 
     useEffect(() => {
@@ -92,6 +99,66 @@ function makeProverbWidget(url: string) {
     }, [load]);
 
     return <ProverbPanel state={state} onReload={() => void load()} />;
+  };
+}
+
+/**
+ * The page's views (Plugin API 2.12.0, ADR-0027): the topics at /p/example, and a topic's proverb
+ * at /p/example/topic/<topic>, where ANOTHER moves to `?n=<next>` so the back button returns to
+ * the proverb before. `state` is the topic view's proverb. Pure and exported, like ProverbPanel.
+ */
+export function ProverbsPageView({ path, query, Link, navigate, state }: PluginPageProps & { state: State }) {
+  const topic = path[0] === "topic" ? path[1] : undefined;
+  if (path.length === 0) {
+    return (
+      <main className="p-3 flex flex-col gap-2">
+        <h1 className="amber">Market proverbs</h1>
+        <p className="dim">A page from the example plugin. Pick a topic:</p>
+        <ul>
+          {TOPICS.map((t) => (
+            <li key={t}>
+              <Link to={`/topic/${t}`} className="amber">{t}</Link>
+            </li>
+          ))}
+        </ul>
+      </main>
+    );
+  }
+  if (!topic || path.length !== 2 || !TOPICS.some((t) => t === topic)) {
+    return (
+      <main className="p-3 flex flex-col gap-2">
+        <h1 className="amber">No such topic</h1>
+        <Link to="/" className="amber">All topics</Link>
+      </main>
+    );
+  }
+  const n = Number(query.get("n") ?? "1") || 1;
+  return (
+    <main className="p-3 flex flex-col gap-2 items-start">
+      <h1 className="amber">Proverbs about {topic}</h1>
+      <ProverbPanel state={state} onReload={() => navigate(`/topic/${topic}?n=${n + 1}`)} />
+      <Link to="/" className="dim">All topics</Link>
+    </main>
+  );
+}
+
+function makeProverbsPage(url: string) {
+  return function ExampleProverbsPage(props: PluginPageProps) {
+    const [state, setState] = useState<State>({ status: "loading" });
+    const topic = props.path[0] === "topic" ? props.path[1] : undefined;
+    const n = props.query.get("n");
+
+    useEffect(() => {
+      if (!topic) return;
+      let current = true;
+      setState({ status: "loading" });
+      void fetchProverb(`${url}?topic=${encodeURIComponent(topic)}`).then((next) => current && setState(next));
+      return () => {
+        current = false;
+      };
+    }, [topic, n]);
+
+    return <ProverbsPageView {...props} state={state} />;
   };
 }
 
@@ -112,6 +179,9 @@ const registerExampleWidgets: WebPluginEntry = (api) => {
     title: "Example: Market Proverb",
     body: "This widget comes from the example plugin. Click ANOTHER for a new market proverb from its own server route.",
   });
+  // Plugin API 2.12.0 (ADR-0027): a page at /p/example, with a TopBar tab and a Command Palette
+  // command. Optional, so the entry still loads in a core older than 2.12.0, which has none.
+  api.registerPage?.({ label: "Proverbs", component: makeProverbsPage(api.routePath("/proverb")) });
 };
 
 export default registerExampleWidgets;

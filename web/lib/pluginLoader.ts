@@ -1,9 +1,11 @@
 import {
   PLUGIN_ROUTE_PREFIX,
+  type PluginPageDefinition,
   type PluginTourStep,
   type PluginWidgetDefinition,
   type WebPluginApi,
 } from "@crimsoncowlabs/el-dorado-plugin-api";
+import type { LoadedPluginPage } from "./pluginPages";
 import type { LoadedPluginTourStep } from "./tour";
 import type { WidgetDefinition, WidgetRegistry } from "./widgetRegistry";
 
@@ -27,6 +29,8 @@ type Deps = {
   getWidget: WidgetRegistry["get"];
   /** Receives each loaded plugin's Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178), in order. */
   registerTourStep: (step: LoadedPluginTourStep) => void;
+  /** Receives each loaded plugin's page (Plugin API 2.12.0, ADR-0027, #146), in order. */
+  registerPage: (page: LoadedPluginPage) => void;
   /** Receives one line per skipped plugin. */
   log: (line: string) => void;
 };
@@ -43,6 +47,17 @@ function checkedTourStep(step: PluginTourStep): PluginTourStep {
   return { id: step.id, target: step.target, title: step.title, body: step.body };
 }
 
+/** Copies only the two fields a plugin may set, so it can't pass a pluginId of its own. */
+function checkedPage(def: PluginPageDefinition): PluginPageDefinition {
+  const { label, component } = (def ?? {}) as Partial<PluginPageDefinition>;
+  if (typeof label !== "string" || label.trim() === "") throw new Error("A page's label must be a non-empty string");
+  // A function component or class, or an object such as React.memo's or React.lazy's.
+  if (typeof component !== "function" && (typeof component !== "object" || component === null)) {
+    throw new Error("A page's component must be a React component");
+  }
+  return { label, component };
+}
+
 function oneLine(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/\s*\n\s*/g, " ");
 }
@@ -50,9 +65,10 @@ function oneLine(err: unknown): string {
 /**
  * Runs each plugin's web entry with a WebPluginApi and registers its widgets after the
  * built-ins, through the same registerWidget the built-ins use (ADR-0008), and hands on its
- * Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178). A plugin whose entry throws, whose widget type is
- * already taken, or whose tour step is bad is skipped with one log line and none of its
- * widgets or steps are registered, so a bad plugin never breaks the workspace.
+ * Tour steps (Plugin API 1.1.0, eodgooch/OpenTerminal#178) and its page (Plugin API 2.12.0, ADR-0027, #146). A
+ * plugin whose entry throws, whose widget type is already taken, whose tour step is bad, or that
+ * registers a bad page or a second one is skipped with one log line and none of its widgets,
+ * steps or page are registered, so a bad plugin never breaks the workspace.
  *
  * A step's target lives inside one of the plugin's own widgets, so a plugin with steps must
  * register a widget. When it registers exactly one, that widget is the one the step's Add
@@ -70,6 +86,7 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
       // Held back until the whole entry has run, so a failure halfway leaves no trace.
       const staged: WidgetDefinition[] = [];
       const stagedSteps: PluginTourStep[] = [];
+      let stagedPage: PluginPageDefinition | undefined;
       const api: WebPluginApi = {
         pluginId: plugin.id,
         routePath: (path) => `${PLUGIN_ROUTE_PREFIX}/${plugin.id}${path.startsWith("/") ? path : `/${path}`}`,
@@ -80,6 +97,10 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
           const checked = checkedTourStep(step);
           if (stagedSteps.some((s) => s.id === checked.id)) throw new Error(`Tour step "${checked.id}" is already registered`);
           stagedSteps.push(checked);
+        },
+        registerPage: (def: PluginPageDefinition) => {
+          if (stagedPage) throw new Error("A plugin may register only one page");
+          stagedPage = checkedPage(def);
         },
       };
       plugin.entry(api);
@@ -96,6 +117,7 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
       for (const step of stagedSteps) {
         deps.registerTourStep({ ...step, id: `${plugin.id}.${step.id}`, pluginId: plugin.id, ...(widget ? { widget } : {}) });
       }
+      if (stagedPage) deps.registerPage({ ...stagedPage, pluginId: plugin.id });
       loaded.push(plugin.name);
     } catch (err) {
       deps.log(`[plugins] Skipping plugin "${plugin.name}": its web entry failed: ${oneLine(err)}`);

@@ -16,11 +16,14 @@ export const CHANGE_PASSWORD_PATH = "/change-password";
 
 export function pageGate({
   pathname,
+  search = "",
   usersExist,
   signedIn,
   mustChangePassword = false,
 }: {
   pathname: string;
+  /** The URL's query, with its "?", kept in `next` so a deep link comes back whole (#146). */
+  search?: string;
   usersExist: boolean;
   signedIn: boolean;
   /** The signed-in User has a temporary password, and must choose their own first (#67). */
@@ -33,7 +36,7 @@ export function pageGate({
   }
   if (pathname === SIGN_IN_PATH || pathname === SIGN_UP_PATH) return null;
   if (pathname === "/" || pathname === SETUP_PATH) return { redirect: SIGN_IN_PATH };
-  return { redirect: `${SIGN_IN_PATH}?next=${encodeURIComponent(pathname)}` };
+  return { redirect: `${SIGN_IN_PATH}?next=${encodeURIComponent(pathname + search)}` };
 }
 
 /** The page to open after signing in: `next` when it is a path on this site, else "/". */

@@ -2,10 +2,18 @@
 // action by id, or a page to go to by `href`; CommandPalette maps the id to what it does.
 
 import { ACCOUNTS_PATH, WORKSPACE_PATH } from "./appPages";
+import { pluginPageHref } from "./pluginPages";
 import { pluginsPageHref } from "./pluginsPage";
 import { settingsHref } from "./settingsPage";
 
-export type PaletteCommandId = "workspace" | "accounts" | "settings" | "tour" | "plugins" | `plugin:${string}`;
+export type PaletteCommandId =
+  | "workspace"
+  | "accounts"
+  | "settings"
+  | "tour"
+  | "plugins"
+  | `plugin:${string}`
+  | `page:${string}`;
 
 export type PaletteCommand = { id: PaletteCommandId; label: string; hint: string; href?: string };
 
@@ -31,18 +39,31 @@ function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): P
   }));
 }
 
+/** One command per shown Plugin page (Plugin API 2.12.0, ADR-0027, #146), opening it. */
+function pageCommands(pages: ReadonlyArray<{ pluginId: string; label: string }>): PaletteCommand[] {
+  return pages.map((p) => ({
+    id: `page:${p.pluginId}`,
+    label: p.label,
+    hint: `A page from the ${p.pluginId} Plugin`,
+    href: pluginPageHref(p.pluginId),
+  }));
+}
+
 /** The commands whose name starts with what's typed (case-insensitive). None for an empty
  * or short query, so Enter on an empty palette still does nothing. `plugins` are the
  * installed Plugins, in `plugins` config order; their commands follow Plugins. The Plugins page
- * is the server's (ADR-0021, #64), so a User who isn't an Admin (`admin` false) gets none of them. */
+ * is the server's (ADR-0021, #64), so a User who isn't an Admin (`admin` false) gets none of them.
+ * `pages` are the Plugin pages the TopBar shows (#146), whose commands follow the built-in pages'. */
 export function matchPaletteCommands(
   query: string,
   plugins: ReadonlyArray<{ id: string; name: string }> = [],
-  admin = true
+  admin = true,
+  pages: ReadonlyArray<{ pluginId: string; label: string }> = []
 ): PaletteCommand[] {
   const q = query.trim().toLowerCase();
   if (q.length < MIN_QUERY_LENGTH) return [];
   const commands = PALETTE_COMMANDS.flatMap((c) => {
+    if (c.id === "settings") return [c, ...pageCommands(pages)];
     if (c.id !== "plugins") return [c];
     return admin ? [c, ...pluginCommands(plugins)] : [];
   });
