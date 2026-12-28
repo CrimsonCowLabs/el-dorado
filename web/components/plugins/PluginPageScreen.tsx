@@ -135,8 +135,8 @@ export function PluginPageBody({
   );
 }
 
-/** A Plugin page URL, /p/<plugin id>/…, in the frame every page but the Workspace has. */
-export default function PluginPageRoute() {
+/** What a Plugin page URL, /p/<plugin id>/…, shows, in the frame every page but the Workspace has. */
+export default function PluginPageScreen() {
   const pathname = usePathname();
   const search = useSearchParams().toString();
   const router = useRouter();

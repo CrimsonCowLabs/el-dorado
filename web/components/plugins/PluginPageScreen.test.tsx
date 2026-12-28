@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PluginPageProps } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { LoadedPluginPage } from "../../lib/pluginPages";
-import { PluginPageBody } from "./PluginPageRoute";
+import { PluginPageBody } from "./PluginPageScreen";
 
 // What a Plugin page URL shows (Plugin API 2.12.0, ADR-0027, #146).
 

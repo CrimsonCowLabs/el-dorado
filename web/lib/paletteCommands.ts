@@ -2,7 +2,7 @@
 // action by id, or a page to go to by `href`; CommandPalette maps the id to what it does.
 
 import { ACCOUNTS_PATH, WORKSPACE_PATH } from "./appPages";
-import { pluginPageHref } from "./pluginPages";
+import { pluginPageHref, pluginPageTabId, type PluginPageEntry } from "./pluginPages";
 import { pluginsPageHref } from "./pluginsPage";
 import { settingsHref } from "./settingsPage";
 
@@ -40,9 +40,9 @@ function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): P
 }
 
 /** One command per shown Plugin page (Plugin API 2.12.0, ADR-0027, #146), opening it. */
-function pageCommands(pages: ReadonlyArray<{ pluginId: string; label: string }>): PaletteCommand[] {
+function pageCommands(pages: readonly PluginPageEntry[]): PaletteCommand[] {
   return pages.map((p) => ({
-    id: `page:${p.pluginId}`,
+    id: pluginPageTabId(p.pluginId),
     label: p.label,
     hint: `A page from the ${p.pluginId} Plugin`,
     href: pluginPageHref(p.pluginId),
@@ -58,7 +58,7 @@ export function matchPaletteCommands(
   query: string,
   plugins: ReadonlyArray<{ id: string; name: string }> = [],
   admin = true,
-  pages: ReadonlyArray<{ pluginId: string; label: string }> = []
+  pages: readonly PluginPageEntry[] = []
 ): PaletteCommand[] {
   const q = query.trim().toLowerCase();
   if (q.length < MIN_QUERY_LENGTH) return [];

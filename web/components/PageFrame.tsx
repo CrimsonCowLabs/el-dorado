@@ -34,7 +34,12 @@ export default function PageFrame({ children }: { children: ReactNode }) {
     }
     void import("./allWidgets")
       .then(() => loadDisabledPlugins([...listWidgets(), ...listPluginPages()], apiGet<PluginsResponse>))
-      .then(setDisabledPlugins);
+      .then(setDisabledPlugins, (err) => {
+        // Without them, no Plugin page can show; say so rather than load for ever.
+        console.error("[plugins] Couldn't load the Plugins' web entries:", err);
+        useWebPluginsLoaded.setState({ loaded: true });
+        setDisabledPlugins(new Set());
+      });
   }, [setDisabledPlugins]);
 
   useEffect(() => {
