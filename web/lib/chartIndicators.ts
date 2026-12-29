@@ -60,7 +60,7 @@ export function paramValueProblem(p: IndicatorParameterInfo, value: number): str
 /** Why an Indicator can't be calculated with `params`: the first that isn't a value it can take
  * (paramValueProblem), else the first rule they break together (paramsProblem); else null. A
  * parameter left out is its default, as the server takes it. */
-export function allParamsProblem(info: IndicatorInfo, params: Readonly<Record<string, number>>): string | null {
+export function resolvedParamsProblem(info: IndicatorInfo, params: Readonly<Record<string, number>>): string | null {
   const full = Object.fromEntries(info.parameters.map((p) => [p.key, params[p.key] ?? p.default]));
   for (const p of info.parameters) {
     const problem = paramValueProblem(p, full[p.key]);

@@ -12,7 +12,7 @@ import {
   paramsOf,
   paramsProblem,
   paramValueProblem,
-  allParamsProblem,
+  resolvedParamsProblem,
   shownIndicators,
   valuesByCopy,
   aheadTimes,
@@ -62,7 +62,7 @@ describe("paramsProblem (#174)", () => {
   });
 });
 
-describe("paramValueProblem and allParamsProblem (#180)", () => {
+describe("paramValueProblem and resolvedParamsProblem (#180)", () => {
   it("say why a parameter's value isn't one it can take, as the server words it", () => {
     const length = { key: "length", label: "Length", type: "integer" as const, default: 20, min: 1, max: 1000 };
     expect(paramValueProblem(length, 20)).toBeNull();
@@ -74,9 +74,9 @@ describe("paramValueProblem and allParamsProblem (#180)", () => {
   });
 
   it("check each parameter, then the rules between them, a parameter left out taken as its default", () => {
-    expect(allParamsProblem(sma, { length: 0 })).toBe("Length must be 1 or more");
-    expect(allParamsProblem(macd, { fast: 26 })).toBe("Fast must be less than Slow");
-    expect(allParamsProblem(macd, {})).toBeNull();
+    expect(resolvedParamsProblem(sma, { length: 0 })).toBe("Length must be 1 or more");
+    expect(resolvedParamsProblem(macd, { fast: 26 })).toBe("Fast must be less than Slow");
+    expect(resolvedParamsProblem(macd, {})).toBeNull();
   });
 });
 

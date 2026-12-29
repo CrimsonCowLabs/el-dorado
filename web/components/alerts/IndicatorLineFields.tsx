@@ -4,11 +4,14 @@ import { useState } from "react";
 import type { IndicatorInfo } from "../../lib/indicatorsApi";
 import { lineOptionKey, type IndicatorLineOption, type IndicatorLineRef } from "../../lib/priceAlerts";
 
+/** Each parameter's value as its field shows it. */
+const textsOf = (params: Record<string, number>) => Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));
+
 /**
  * One side of an edited Indicator alert (#180): what crosses (`of`: the price or a line) or what
  * it crosses (`against`: a line or a level), picked from every registered Indicator's lines, with
- * that Indicator's parameters. A different Indicator starts at its defaults; another output of the
- * same one keeps its parameters. A line on an Indicator that isn't listed now (its Plugin is
+ * that Indicator's parameters. A different Indicator starts at its defaults (the one it was saved
+ * on, at its saved ones); another output of the same one keeps its parameters. A line on an Indicator that isn't listed now (its Plugin is
  * switched off) stays offered as it was saved, named as the server names it, with its parameters
  * as they were. What is typed in a parameter is kept as typed; the form says what's wrong with it.
  */
@@ -31,7 +34,7 @@ export default function IndicatorLineFields<Plain extends "price" | "level">({
   onChange: (value: IndicatorLineRef | Plain) => void;
 }) {
   const [texts, setTexts] = useState<Record<string, string>>(() =>
-    typeof value === "object" ? Object.fromEntries(Object.entries(value.params).map(([k, v]) => [k, String(v)])) : {}
+    typeof value === "object" ? textsOf(value.params) : {}
   );
   const savedUnlisted = saved && !options.some((o) => o.key === lineOptionKey(saved.ref)) ? saved : null;
   const selected = typeof value === "object" ? lineOptionKey(value) : value;
@@ -40,14 +43,19 @@ export default function IndicatorLineFields<Plain extends "price" | "level">({
   const pick = (key: string) => {
     if (key === plain.value) return onChange(plain.value);
     if (savedUnlisted && key === lineOptionKey(savedUnlisted.ref)) {
-      setTexts(Object.fromEntries(Object.entries(savedUnlisted.ref.params).map(([k, v]) => [k, String(v)])));
+      setTexts(textsOf(savedUnlisted.ref.params));
       return onChange(savedUnlisted.ref);
     }
     const option = options.find((o) => o.key === key);
     if (!option) return;
     const sameIndicator = typeof value === "object" && value.indicator === option.info.key;
-    const params = sameIndicator ? value.params : Object.fromEntries(option.info.parameters.map((p) => [p.key, p.default]));
-    if (!sameIndicator) setTexts(Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])));
+    // The Indicator it was saved on comes back with its saved parameters; another starts at its defaults.
+    const params = sameIndicator
+      ? value.params
+      : saved?.ref.indicator === option.info.key
+        ? saved.ref.params
+        : Object.fromEntries(option.info.parameters.map((p) => [p.key, p.default]));
+    if (!sameIndicator) setTexts(textsOf(params));
     onChange({ indicator: option.info.key, params, output: option.output });
   };
 

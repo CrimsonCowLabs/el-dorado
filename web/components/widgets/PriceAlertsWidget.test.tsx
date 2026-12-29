@@ -154,6 +154,10 @@ describe("PriceAlertsWidget", () => {
     it("edits it to the price against a line, or a line against a level", async () => {
       alerts = [onSmas()];
       const form = await edit();
+      fireEvent.change(within(form).getByLabelText("Against"), { target: { value: "level" } });
+      fireEvent.change(within(form).getByLabelText("Against"), { target: { value: "sma|sma" } });
+      // Back on the Indicator it was saved on, at its saved parameters.
+      expect((within(form).getByLabelText("Against Length") as HTMLInputElement).value).toBe("50");
       fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "price" } });
       expect(within(form).queryByLabelText("Line Length")).toBeNull();
       fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "macd|macd" } });

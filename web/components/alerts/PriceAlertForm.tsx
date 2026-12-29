@@ -17,6 +17,7 @@ import {
   indicatorLineOptions,
   indicatorParamsProblem,
   sameLine,
+  sameSide,
   sentInput,
   type AlertCondition,
   type AlertFiring,
@@ -103,7 +104,7 @@ export default function PriceAlertForm({
   };
   // Why it waits is about the lines it was saved on.
   const linesAsSaved =
-    !!onIndicator && !!savedTarget && JSON.stringify([onIndicator.of, onIndicator.against]) === JSON.stringify([savedTarget.of, savedTarget.against]);
+    !!onIndicator && !!savedTarget && sameSide(onIndicator.of, savedTarget.of) && sameSide(onIndicator.against, savedTarget.against);
   const problem = alertDraftProblem(withPrice, allHours) ?? (onIndicator && infos ? indicatorParamsProblem(onIndicator, infos) : null);
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
     set({ sessions: ALERT_SESSIONS.filter((x) => (x === s ? on : draft.sessions.includes(x))) });

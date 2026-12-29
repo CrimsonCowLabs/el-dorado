@@ -14,7 +14,7 @@
 // its lines and their parameters can be changed to any registered Indicator's (#180).
 
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
-import { allParamsProblem } from "./chartIndicators";
+import { resolvedParamsProblem } from "./chartIndicators";
 import type { BarInterval } from "./chartState";
 import type { IndicatorInfo } from "./indicatorsApi";
 import { TOOLS, type Drawing, type DrawingTool } from "./drawings";
@@ -166,6 +166,10 @@ export function newIndicatorAlertInput(symbol: string, line: IndicatorLineChoice
   return { ...newAlertInput(symbol, 0, interval), price: level, target, ...(ext && { sessions: [...ALERT_SESSIONS] }) };
 }
 
+/** Whether two sides of an Indicator alert are the same: the price, a level, or the same line. */
+export const sameSide = (a: IndicatorLineRef | "price" | "level", b: IndicatorLineRef | "price" | "level") =>
+  typeof a === "object" && typeof b === "object" ? sameLine(a, b) : a === b;
+
 /** Whether two refs name the same line: the same Indicator, output and parameters. */
 export const sameLine = (a: IndicatorLineRef, b: IndicatorLineRef) =>
   a.indicator === b.indicator && a.output === b.output && JSON.stringify(Object.entries(a.params).sort()) === JSON.stringify(Object.entries(b.params).sort());
@@ -182,20 +186,20 @@ export function indicatorTargetProblem(target: IndicatorTarget): string | null {
  * it has more than one ("MACD Signal"). */
 export type IndicatorLineOption = { key: string; info: IndicatorInfo; output: string; label: string };
 
+/** The option a line is, by key; it may name an Indicator that isn't listed now. */
+export const lineOptionKey = (ref: IndicatorLineRef): string => `${ref.indicator}|${ref.output}`;
+
 /** Every registered Indicator's lines, in the order they are listed. */
 export function indicatorLineOptions(infos: readonly IndicatorInfo[]): IndicatorLineOption[] {
   return infos.flatMap((info) =>
     info.outputs.map((o) => ({
-      key: `${info.key}|${o.key}`,
+      key: lineOptionKey({ indicator: info.key, params: {}, output: o.key }),
       info,
       output: o.key,
       label: info.outputs.length > 1 ? `${info.shortName} ${o.label}` : info.shortName,
     }))
   );
 }
-
-/** The option a line is, by key; it may name an Indicator that isn't listed now. */
-export const lineOptionKey = (ref: IndicatorLineRef): string => `${ref.indicator}|${ref.output}`;
 
 /** Why an edited alert's lines can't be saved for their parameters, as the server says it
  * ("MACD: Fast length must be less than Slow length."), or null. A line on an Indicator that
@@ -204,7 +208,7 @@ export function indicatorParamsProblem(target: IndicatorTarget, infos: readonly 
   for (const line of [target.of, target.against]) {
     if (typeof line !== "object") continue;
     const info = infos.find((i) => i.key === line.indicator);
-    const problem = info ? allParamsProblem(info, line.params) : null;
+    const problem = info ? resolvedParamsProblem(info, line.params) : null;
     if (info && problem) return `${info.name}: ${problem}.`;
   }
   return null;
