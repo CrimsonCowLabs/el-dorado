@@ -159,12 +159,12 @@ describe("fetchHistory at another Bar Interval", () => {
   });
 
   it("throws a HistoryError carrying the server's code", async () => {
-    stubFetch(404, { error: "None of the Market Data Sources serves 1m Price Bars for X.", code: NO_INTERVAL_BARS_CODE });
+    stubFetch(404, { error: "None of X's sources serves 1m Price Bars.", code: NO_INTERVAL_BARS_CODE });
 
     const err = await fetchHistory("X", "1D", "core", 0, "1m").catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(HistoryError);
-    expect(err).toMatchObject({ code: "no_interval_bars", message: "None of the Market Data Sources serves 1m Price Bars for X." });
+    expect(err).toMatchObject({ code: "no_interval_bars", message: "None of X's sources serves 1m Price Bars." });
   });
 });
 

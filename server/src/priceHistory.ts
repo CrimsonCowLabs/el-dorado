@@ -66,8 +66,8 @@ export type ChartWindow = string;
  * own, read like 1D's 5m bars; 30m is built from the stored 5m series over 5D's
  * span; 4h from the stored 1h series over 1M's.
  */
-export const BUILT_INTERVAL_WINDOWS = { "1m": "1D", "30m": "5D", "4h": "1M" } as const;
-export type BuiltInterval = keyof typeof BUILT_INTERVAL_WINDOWS;
+export const OTHER_INTERVAL_WINDOWS = { "1m": "1D", "30m": "5D", "4h": "1M" } as const;
+export type OtherInterval = keyof typeof OTHER_INTERVAL_WINDOWS;
 
 /** The Bar Interval each Chart Window is served at by default. */
 const OWN_INTERVAL: Record<string, string> = {
@@ -90,7 +90,7 @@ const OWN_INTERVAL: Record<string, string> = {
 export function windowAt(window: string, interval?: string): ChartWindow | null {
   if (!Object.hasOwn(OWN_INTERVAL, window)) return null;
   if (interval === undefined || OWN_INTERVAL[window] === interval) return window;
-  return Object.hasOwn(BUILT_INTERVAL_WINDOWS, interval) && BUILT_INTERVAL_WINDOWS[interval as BuiltInterval] === window
+  return Object.hasOwn(OTHER_INTERVAL_WINDOWS, interval) && OTHER_INTERVAL_WINDOWS[interval as OtherInterval] === window
     ? `${window}@${interval}`
     : null;
 }
@@ -800,7 +800,7 @@ function rescaleBar(b: PriceBar, factor: number): PriceBar {
 export class NoIntervalBarsError extends Error {
   readonly code = "no_interval_bars";
   constructor(readonly symbol: string, readonly interval: string) {
-    super(`no Market Data Source serves ${interval} Price Bars for ${symbol}`);
+    super(`no source serves ${interval} Price Bars for ${symbol}`);
     this.name = "NoIntervalBarsError";
   }
 }
@@ -824,13 +824,18 @@ const NOT_CONFIGURED_ERROR = /not set\b|not configured/i;
  * was a provider that isn't set up (Finnhub without a key), does the symbol have none. One
  * provider's "no data" alone can be a hiccup, such as a quota page or an answer without data.
  */
-function noDataTally(): { note(err: unknown): void; noPriceData(): boolean; noIntervalBars(): boolean } {
+function noDataTally(
+  { intervalBars = false }: { intervalBars?: boolean } = {}
+): { note(err: unknown): void; noPriceData(): boolean; noIntervalBars(): boolean } {
   let noData = 0;
   let failed = 0;
   return {
     note(err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (NO_DATA_ERROR.test(message) || NO_INTERVAL_BARS_ERROR.test(message)) noData++;
+      // A source with no bars of the interval asked for counts as having no data only when a
+      // tally is about an interval not every source serves (#159); for "no price data" at
+      // all (#147) it is still a failure.
+      if (NO_DATA_ERROR.test(message) || (intervalBars && NO_INTERVAL_BARS_ERROR.test(message))) noData++;
       else if (!NOT_CONFIGURED_ERROR.test(message)) failed++;
     },
     noPriceData: () => failed === 0 && noData >= 2,
@@ -1000,7 +1005,7 @@ export function isIntradayStoreWindow(window: ChartWindow): boolean {
 }
 
 /** Whether a window key names a Chart Window at a Bar Interval other than its own (#159). */
-function isBuiltIntervalWindow(window: ChartWindow): boolean {
+function isOtherIntervalWindow(window: ChartWindow): boolean {
   return window !== baseWindow(window) && isIntradayStoreWindow(window);
 }
 
@@ -1433,7 +1438,7 @@ export function createPriceHistoryService(
     // A window at another Bar Interval (#159) has no Chart Window request a
     // provider knows: its stored interval's range is asked of the true intraday
     // sources and shaped as the store would shape it.
-    const plan = isBuiltIntervalWindow(window) ? windowPlan(symbol, window, TRADING_DAYS, sessions, 0) : null;
+    const plan = isOtherIntervalWindow(window) ? windowPlan(symbol, window, TRADING_DAYS, sessions, 0) : null;
     if (plan) {
       return equityRangeAttempts(symbol, plan.request).map(([name, fetch]): [string, () => Promise<Candle[]>] => [
         name,
@@ -1779,7 +1784,7 @@ export function createPriceHistoryService(
       let bars: PriceBar[];
       let answered: Sessions;
       // Whether the attempts that failed say no source has bars at this interval (#159).
-      const tally = noDataTally();
+      const tally = noDataTally({ intervalBars: true });
       try {
         // The plugins' Price Bar sources first (ADR-0011, eodgooch/OpenTerminal#194), then the built-ins.
         const attempts: Array<[string, () => Promise<Candle[]>, Sessions]> = [
@@ -1930,7 +1935,6 @@ export function createPriceHistoryService(
         const at = now().getTime();
         if (noIntervalBarsUntil.size >= 1_000) for (const [k, until] of noIntervalBarsUntil) if (until <= at) noIntervalBarsUntil.delete(k);
         noIntervalBarsUntil.set(noBarsKey, at + NO_DATA_TTL_MS);
-        throw new NoIntervalBarsError(symbol, err.interval);
       }
       throw err;
     }

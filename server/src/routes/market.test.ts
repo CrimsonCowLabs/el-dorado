@@ -761,7 +761,7 @@ describe("GET /history/:symbol interval (#159)", () => {
 
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith({
-      error: "None of the Market Data Sources serves 1m Price Bars for IVL.",
+      error: "None of IVL's sources serves 1m Price Bars.",
       code: "no_interval_bars",
     });
   });

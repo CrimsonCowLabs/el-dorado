@@ -92,9 +92,9 @@ const RANGE_TO_KLINE: Record<string, { interval: string; limit: number }> = {
   "1Y": { interval: "1d", limit: 365 },
   "5Y": { interval: "1w", limit: 260 },
   MAX: { interval: "1M", limit: 200 },
-  // The Chart Windows at another Bar Interval (#159), at that interval: 1m is the most one
-  // request holds (about 17 hours), 30m five days, 4h thirty.
-  "1D@1m": { interval: "1m", limit: 1000 },
+  // The Chart Windows at another Bar Interval (#159), at that interval: 1m a day, as 1D's 5m
+  // bars are (in two requests), 30m five days, 4h thirty.
+  "1D@1m": { interval: "1m", limit: 1440 },
   "5D@30m": { interval: "30m", limit: 240 },
   "1M@4h": { interval: "4h", limit: 180 },
 };
@@ -114,10 +114,17 @@ export async function history(
   barsBefore?: { before: number; bars: number }
 ): Promise<Candle[]> {
   const { interval, limit } = RANGE_TO_KLINE[rangeKey] ?? RANGE_TO_KLINE["6M"];
+  if (barsBefore) return klines(symbol, interval, Math.min(MAX_KLINES, Math.max(1, barsBefore.bars)), barsBefore.before);
+  // More than one request holds (1m's day, #159): the latest ones, then those before them.
+  const latest = await klines(symbol, interval, Math.min(MAX_KLINES, limit));
+  if (limit <= MAX_KLINES || latest.length < MAX_KLINES) return latest;
+  return [...(await klines(symbol, interval, limit - MAX_KLINES, latest[0].time)), ...latest];
+}
+
+/** Up to `limit` klines at `interval`, the latest ones or those opening before `before` (epoch seconds). */
+async function klines(symbol: string, interval: string, limit: number, before?: number): Promise<Candle[]> {
   const pair = symbol.toUpperCase() + "USDT";
-  const range = barsBefore
-    ? `&endTime=${barsBefore.before * 1000 - 1}&limit=${Math.min(MAX_KLINES, Math.max(1, barsBefore.bars))}`
-    : `&limit=${limit}`;
+  const range = before === undefined ? `&limit=${limit}` : `&endTime=${before * 1000 - 1}&limit=${limit}`;
   const res = await fetch(
     `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${interval}${range}`,
     { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }

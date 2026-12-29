@@ -53,6 +53,25 @@ describe("binance provider URL encoding", () => {
     expect(url.searchParams.get("limit")).toBe("200");
   });
 
+  it("asks for a day of 1m klines in two requests, the latest then the ones before them (#159)", async () => {
+    const row = (openMs: number) => [openMs, "1", "1", "1", "1", "1"];
+    const latest = Array.from({ length: 1000 }, (_, i) => row(1_800_000_000_000 + i * 60_000));
+    const earlier = Array.from({ length: 440 }, (_, i) => row(1_800_000_000_000 - (440 - i) * 60_000));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => latest })
+      .mockResolvedValueOnce({ ok: true, json: async () => earlier });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const candles = await history("BTC", "1D@1m");
+
+    expect(candles).toHaveLength(1440);
+    expect(candles.every((c, i) => i === 0 || c.time - candles[i - 1].time === 60)).toBe(true);
+    const [first, second] = fetchMock.mock.calls.map(([u]) => new URL(u as string).searchParams);
+    expect([first.get("interval"), first.get("limit"), first.get("endTime")]).toEqual(["1m", "1000", null]);
+    expect([second.get("limit"), second.get("endTime")]).toEqual(["440", String(1_800_000_000_000 - 1)]);
+  });
+
   it("fails fast when a request hangs past PROVIDER_FETCH_TIMEOUT_MS instead of hanging forever", async () => {
     const ORIGINAL_TIMEOUT = process.env.PROVIDER_FETCH_TIMEOUT_MS;
     process.env.PROVIDER_FETCH_TIMEOUT_MS = "50";

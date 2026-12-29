@@ -741,7 +741,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       {/* A symbol whose sources serve no 1m bars (#159) is said so, not drawn as an empty pane. */}
       {error instanceof HistoryError && error.code === NO_INTERVAL_BARS_CODE ? (
         <div className="p-2 dim">
-          None of {symbol}&apos;s Market Data Sources serves {state.interval} Price Bars. Pick another Bar Interval.
+          None of {symbol}&apos;s sources serves {state.interval} Price Bars. Pick another Bar Interval.
         </div>
       ) : (
         error && <div className="p-2 down">Error: {(error as Error).message}</div>

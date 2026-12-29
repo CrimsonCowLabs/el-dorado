@@ -251,14 +251,14 @@ describe("ChartWidget at 1m, 30m and 4h", () => {
     onTestFinished(() => void fetchMock.mockImplementation(usual));
     fetchMock.mockImplementation(async (url: string) =>
       url.includes("interval=1m")
-        ? new Response(JSON.stringify({ error: "None of the Market Data Sources serves 1m Price Bars for AAPL.", code: "no_interval_bars" }), {
+        ? new Response(JSON.stringify({ error: "None of AAPL's sources serves 1m Price Bars.", code: "no_interval_bars" }), {
             status: 404,
           })
         : new Response(JSON.stringify(served), { headers: { "x-window-start": String(windowStart) } })
     );
     show({ window: "1D", interval: "1m" });
 
-    expect(await screen.findByText("None of AAPL's Market Data Sources serves 1m Price Bars. Pick another Bar Interval.")).toBeTruthy();
+    expect(await screen.findByText("None of AAPL's sources serves 1m Price Bars. Pick another Bar Interval.")).toBeTruthy();
     expect(screen.queryByText(/^Error:/)).toBeNull();
   });
 });

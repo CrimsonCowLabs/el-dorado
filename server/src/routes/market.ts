@@ -328,9 +328,6 @@ export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 /** How many older Price Bars GET /history?before= serves when `bars` isn't given (#158). */
 export const DEFAULT_BARS_BEFORE = 500;
 
-/** The `code` of GET /history's 404 when no Market Data Source serves a symbol's 1m Price Bars (#159). */
-export const NO_INTERVAL_BARS_CODE = "no_interval_bars";
-
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const range = String(req.query.range ?? "6M");
@@ -390,8 +387,8 @@ marketRouter.get("/history/:symbol", async (req, res) => {
   } catch (err) {
     if (err instanceof NoIntervalBarsError) {
       return res.status(404).json({
-        error: `None of the Market Data Sources serves ${err.interval} Price Bars for ${symbol}.`,
-        code: NO_INTERVAL_BARS_CODE,
+        error: `None of ${symbol}'s sources serves ${err.interval} Price Bars.`,
+        code: err.code,
       });
     }
     fail(req, res, err);

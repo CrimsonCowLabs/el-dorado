@@ -232,7 +232,7 @@ describe("price-history service: 1m, 30m and 4h from the Price Bar store (#159)"
     const service = svc(sources({ yahoo }), [plugin]);
 
     await expect(fresh(service, "NOMINUTES", "1D@1m")).rejects.toBeInstanceOf(NoIntervalBarsError);
-    await expect(fresh(service, "NOMINUTES", "1D@1m")).rejects.toThrow("no Market Data Source serves 1m Price Bars for NOMINUTES");
+    await expect(fresh(service, "NOMINUTES", "1D@1m")).rejects.toThrow("no source serves 1m Price Bars for NOMINUTES");
     expect(yahoo).toHaveBeenCalledTimes(1);
     // The other intervals are unaffected.
     yahoo.mockImplementation(intradaySource());
