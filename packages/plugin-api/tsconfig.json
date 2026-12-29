@@ -16,5 +16,7 @@
   // its JSDoc types and the declarations: index.js and loader.js against their own, and the fake in
   // testing.js against ServerPluginApi, so a member the interface gains and it lacks fails typecheck.
   // A new published .js goes here too; typecheck.test.js fails until it does (#155).
+  // tsc still checks each .js only against its JSDoc, never against the .d.ts of its name, which is
+  // what imports load: check-declarations.js, run after tsc by the typecheck script, compares the two (#156).
   "files": ["index.js", "loader.js", "testing.js"]
 }

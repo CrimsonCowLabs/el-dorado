@@ -6,7 +6,7 @@ The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a se
 - **`@crimsoncowlabs/el-dorado-plugin-api/loader`**: the helpers the API server and the web app share to read the `plugins` config and check a plugin's manifest. Plugins don't need it.
 - **`@crimsoncowlabs/el-dorado-plugin-api/testing`**: a fake `ServerPluginApi` for a plugin's own tests (2.12.0). See [Test a server entry](#test-a-server-entry).
 
-It is plain JavaScript with hand-written types, has no dependencies, and contains no licensing code.
+It is plain JavaScript with hand-written types, has no dependencies, and contains no licensing code. Its typecheck holds each runtime file to its types: an export, a constant's value, a list's members or a function's signature that differs between the two fails it.
 
 ## Target a major version
 
@@ -147,7 +147,7 @@ The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado
 
 For maintainers of El Dorado. Pushing a `plugin-api-vX.Y.Z` tag publishes this package, and only this package, to npm. App releases and other tags never do.
 
-1. Bump `version` in this folder's `package.json` and `PLUGIN_API_VERSION` in `index.js` and `index.d.ts` together, and run `npm install` at the repo root to update the lockfile. Add the version to the history above and to the Plugin API entry in `CONTEXT.md`, and update the tests that name the current version (`npm test` finds them). Merge that to `main`.
+1. Bump `version` in this folder's `package.json` and `PLUGIN_API_VERSION` in `index.js` and `index.d.ts` together (typecheck fails when the two differ), and run `npm install` at the repo root to update the lockfile. Add the version to the history above and to the Plugin API entry in `CONTEXT.md`, and update the tests that name the current version (`npm test` finds them). Merge that to `main`.
 2. Tag the merged commit on `main` and push the tag:
 
    ```sh

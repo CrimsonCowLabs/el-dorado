@@ -25,14 +25,14 @@ export const PLUGIN_PAGE_PREFIX = "/p";
 /**
  * The data kinds the core routes to a plugin's Market Data Source (Plugin API 1.2.0, ADR-0011).
  * A source naming any other kind fails its plugin. Later minor versions add kinds here.
- * @type {readonly import("./index.js").MarketDataKind[]}
+ * @satisfies {readonly import("./index.js").MarketDataKind[]}
  */
 export const MARKET_DATA_KINDS = Object.freeze(/** @type {const} */ (["quotes", "priceBars", "optionChains"]));
 
 /**
  * The Market Sessions a Price Bar request or a source's `priceBarSessions` can name (Plugin API
  * 1.3.0, eodgooch/OpenTerminal#215): `core` (regular hours) or `all`.
- * @type {readonly import("./index.js").MarketDataBarSessions[]}
+ * @satisfies {readonly import("./index.js").MarketDataBarSessions[]}
  */
 export const MARKET_DATA_BAR_SESSIONS = Object.freeze(/** @type {const} */ (["core", "all"]));
 
@@ -41,7 +41,7 @@ export const MARKET_DATA_BAR_SESSIONS = Object.freeze(/** @type {const} */ (["co
  * run in one trading day: NYSE Arca's `overnight`, `early`, `core` and `late` (ADR-0012). An
  * order's `sessions` and a Broker's `limits.sessions` are sets of these. It is separate from
  * MARKET_DATA_BAR_SESSIONS, whose `core` or `all` is a Price Bar request's scope, not a session.
- * @type {readonly import("./index.js").BrokerSession[]}
+ * @satisfies {readonly import("./index.js").BrokerSession[]}
  */
 export const BROKER_SESSIONS = Object.freeze(/** @type {const} */ (["overnight", "early", "core", "late"]));
 
@@ -50,26 +50,26 @@ export const BROKER_MAX_LEGS = 4;
 
 /**
  * The instrument types a Broker may declare it carries (Plugin API 1.2.0, ADR-0011).
- * @type {readonly import("./index.js").BrokerInstrumentType[]}
+ * @satisfies {readonly import("./index.js").BrokerInstrumentType[]}
  */
 export const BROKER_INSTRUMENT_TYPES = Object.freeze(/** @type {const} */ (["EQUITY", "OPTION"]));
 
 /**
  * The order types a Broker may declare it takes (Plugin API 1.2.0, ADR-0011).
- * @type {readonly import("./index.js").BrokerOrderType[]}
+ * @satisfies {readonly import("./index.js").BrokerOrderType[]}
  */
 export const BROKER_ORDER_TYPES = Object.freeze(/** @type {const} */ (["market", "limit", "stop", "stop_limit"]));
 
 /**
  * The time-in-force values a Broker may declare it takes (Plugin API 1.2.0, ADR-0011).
- * @type {readonly import("./index.js").BrokerTimeInForce[]}
+ * @satisfies {readonly import("./index.js").BrokerTimeInForce[]}
  */
 export const BROKER_TIME_IN_FORCE = Object.freeze(/** @type {const} */ (["day", "gtc"]));
 
 /**
  * Every Account Type (Plugin API 2.5.0, ADR-0019), in the order the app lists them: what a
  * Portfolio is, and what a Broker's account may say it is (`BrokerAccount.accountType`).
- * @type {readonly import("./index.js").AccountType[]}
+ * @satisfies {readonly import("./index.js").AccountType[]}
  */
 export const ACCOUNT_TYPES = Object.freeze(
   /** @type {const} */ (["taxable", "traditional_ira", "roth_ira", "401k", "roth_401k", "hsa", "529", "other"])

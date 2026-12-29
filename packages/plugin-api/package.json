@@ -40,7 +40,7 @@
   ],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p . && node check-declarations.js"
   },
   "peerDependencies": {
     "@types/react": ">=19"

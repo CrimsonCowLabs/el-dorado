@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { declarationDrift, typecheckProgram } from "./check-declarations.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(join(here, "package.json"))("typescript");
@@ -13,30 +14,6 @@ const readManifest = (packageDir) => JSON.parse(readFileSync(join(packageDir, "p
 
 /** The `.js` files this package publishes. */
 const publishedJs = readManifest(here).files.filter((/** @type {string} */ file) => file.endsWith(".js"));
-
-/**
- * The program `tsc -p` builds from `packageDir`'s tsconfig, with `replacements`
- * (file name to text) read in place of the files on disk.
- *
- * @param {string} packageDir
- * @param {Record<string, string>} [replacements]
- */
-function typecheckProgram(packageDir, replacements = {}) {
-  const config = ts.getParsedCommandLineOfConfigFile(join(packageDir, "tsconfig.json"), {}, {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (/** @type {unknown} */ diagnostic) => {
-      throw new Error(ts.flattenDiagnosticMessageText(/** @type {any} */ (diagnostic).messageText, "\n"));
-    },
-  });
-  if (config.errors.length > 0) throw new Error(ts.formatDiagnostics(config.errors, ts.createCompilerHost(config.options)));
-  const host = ts.createCompilerHost(config.options);
-  const readFile = host.readFile;
-  host.readFile = (/** @type {string} */ fileName) => {
-    const name = relative(packageDir, fileName);
-    return name in replacements ? replacements[name] : readFile(fileName);
-  };
-  return ts.createProgram({ rootNames: config.fileNames, options: config.options, host });
-}
 
 /**
  * The `.js` files `packageDir` publishes (its manifest's `files`) that its typecheck leaves out.
@@ -86,4 +63,76 @@ describe("the package's typecheck (#155)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe("each runtime file against its declarations (#156)", () => {
+  /** What the check finds with `replacements` (file name to text) read in place of the files on disk. */
+  const driftWith = (/** @type {Record<string, string>} */ replacements = {}) => declarationDrift(typecheckProgram(here, replacements), here);
+
+  /** `file` with `from` replaced by `to`, failing if `from` isn't in it. */
+  const edited = (/** @type {string} */ file, /** @type {string} */ from, /** @type {string} */ to) => {
+    const source = readFileSync(join(here, file), "utf8");
+    expect(source).toContain(from);
+    return { [file]: source.replace(from, to) };
+  };
+
+  it("finds no drift today", () => {
+    expect(driftWith()).toEqual([]);
+  }, 30_000);
+
+  it("fails when a constant's value differs between index.js and index.d.ts", () => {
+    expect(driftWith(edited("index.js", 'PLUGIN_API_VERSION = "2.12.0"', 'PLUGIN_API_VERSION = "2.13.0"'))).toEqual([
+      'index.js exports PLUGIN_API_VERSION as "2.13.0", but index.d.ts declares it "2.12.0"',
+    ]);
+    expect(driftWith(edited("index.d.ts", 'PLUGIN_API_VERSION: "2.12.0"', 'PLUGIN_API_VERSION: "2.13.0"'))).toEqual([
+      'index.js exports PLUGIN_API_VERSION as "2.12.0", but index.d.ts declares it "2.13.0"',
+    ]);
+  }, 30_000);
+
+  it("fails when a list constant's members differ from its declared element type", () => {
+    expect(driftWith(edited("index.js", '["quotes", "priceBars", "optionChains"]', '["quotes", "priceBars"]'))).toEqual([
+      'index.js exports MARKET_DATA_KINDS as readonly ["quotes", "priceBars"], but index.d.ts declares it readonly MarketDataKind[]: it lacks "optionChains"',
+    ]);
+    expect(driftWith(edited("index.d.ts", 'MarketDataKind = "quotes" | "priceBars" | "optionChains";', 'MarketDataKind = "quotes" | "priceBars" | "optionChains" | "news";'))).toEqual([
+      'index.js exports MARKET_DATA_KINDS as readonly ["quotes", "priceBars", "optionChains"], but index.d.ts declares it readonly MarketDataKind[]: it lacks "news"',
+    ]);
+  }, 30_000);
+
+  it("fails when a loader.js function's signature differs from loader.d.ts", () => {
+    // A parameter the runtime takes wider than declared.
+    expect(driftWith(edited("loader.js", "@param {readonly string[]} names", "@param {readonly unknown[]} names"))).toEqual([
+      "loader.js exports planPlugins as (names: readonly unknown[], readPackageJson: (name: string) => unknown) => PluginPlan, but loader.d.ts declares it (names: readonly string[], readPackageJson: (name: string) => unknown) => PluginPlan",
+    ]);
+    // A return type that differs.
+    expect(driftWith(edited("loader.d.ts", "readPluginsConfig(path: string): PluginsConfig;", "readPluginsConfig(path: string): PluginsConfig | undefined;"))).toEqual([
+      "loader.js exports readPluginsConfig as (path: string) => PluginsConfig, but loader.d.ts declares it (path: string) => PluginsConfig | undefined",
+    ]);
+    // A parameter the declaration has and the runtime doesn't.
+    expect(driftWith(edited("loader.d.ts", "readPluginsConfig(path: string)", "readPluginsConfig(path: string, source: string)"))).toEqual([
+      "loader.js exports readPluginsConfig as (path: string) => PluginsConfig, but loader.d.ts declares it (path: string, source: string) => PluginsConfig",
+    ]);
+  }, 30_000);
+
+  it("fails when an export is in only one half of a pair", () => {
+    expect(
+      driftWith({
+        ...edited("loader.js", "export function isHttpsUrl(", "export function isHttpUrl("),
+        ...edited("index.d.ts", "export declare const BROKER_MAX_LEGS: 4;", "export declare const BROKER_MAX_LEGS: 4;\nexport declare const BROKER_MAX_ORDERS: 10;"),
+      })
+    ).toEqual([
+      "index.d.ts declares BROKER_MAX_ORDERS, but index.js doesn't export it",
+      "loader.js exports isHttpUrl, but loader.d.ts doesn't declare it",
+      "loader.d.ts declares isHttpsUrl, but loader.js doesn't export it",
+    ]);
+  }, 30_000);
+
+  it("checks testing.js against testing.d.ts too", () => {
+    expect(driftWith(edited("testing.js", "export function cleanupFakeServerPluginApis()", "export function cleanupFakeServerPluginApis(/** @type {string} */ only)"))).toEqual([
+      "testing.js exports cleanupFakeServerPluginApis as (only: string) => void, but testing.d.ts declares it () => void",
+    ]);
+  }, 30_000);
+
+  it("is part of the package's typecheck script", () => {
+    expect(readManifest(here).scripts.typecheck).toBe("tsc --noEmit -p . && node check-declarations.js");
+  });
 });
