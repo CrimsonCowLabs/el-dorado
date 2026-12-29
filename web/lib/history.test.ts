@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { asOfLabel, fetchBarsBefore, fetchHistory, readFreshness } from "./history";
+import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE, readFreshness } from "./history";
 import { bollinger, macd, rsi, sma } from "./indicators";
 
 const DAY = 86_400;
@@ -133,6 +133,38 @@ describe("fetchBarsBefore", () => {
     stubFetch(502, { error: "All data providers are temporarily unavailable." });
 
     await expect(fetchBarsBefore("AAPL", "6M", "core", 1, 500)).rejects.toThrow("All data providers");
+  });
+
+  it("asks for the bars before a time at another Bar Interval (#159)", async () => {
+    const fetchMock = stubFetch(200, []);
+
+    await fetchBarsBefore("AAPL", "1M", "core", 1_780_000_000, 500, "4h");
+
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe("/api/history/AAPL?range=1M&interval=4h&before=1780000000&bars=500");
+  });
+});
+
+// #159: a Chart Window at a Bar Interval other than its own.
+describe("fetchHistory at another Bar Interval", () => {
+  it("names the interval, and leaves it out otherwise", async () => {
+    const fetchMock = stubFetch(200, []);
+
+    await fetchHistory("AAPL", "1D", "all", 200, "1m");
+    await fetchHistory("AAPL", "1D", "core", 200);
+
+    expect(fetchMock.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
+      "/api/history/AAPL?range=1D&sessions=all&interval=1m&warmup=200",
+      "/api/history/AAPL?range=1D&warmup=200",
+    ]);
+  });
+
+  it("throws a HistoryError carrying the server's code", async () => {
+    stubFetch(404, { error: "None of the Market Data Sources serves 1m Price Bars for X.", code: NO_INTERVAL_BARS_CODE });
+
+    const err = await fetchHistory("X", "1D", "core", 0, "1m").catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(HistoryError);
+    expect(err).toMatchObject({ code: "no_interval_bars", message: "None of the Market Data Sources serves 1m Price Bars for X." });
   });
 });
 

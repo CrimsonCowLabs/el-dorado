@@ -151,8 +151,10 @@ export function nearFirstBar(range: LogicalRange): boolean {
 }
 
 const SERVED_INTERVALS: Array<[number, string]> = [
+  [60, "1m"],
   [300, "5m"],
   [900, "15m"],
+  [1_800, "30m"],
   [3_600, "1h"],
   [14_400, "4h"],
   [86_400, "1D"],

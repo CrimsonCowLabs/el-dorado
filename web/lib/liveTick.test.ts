@@ -60,6 +60,13 @@ describe("shouldApplyLiveTick", () => {
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1M", lastCandle: coreCandle, price: 101.5 })).toBe(false);
   });
 
+  it("is true at 1m, 30m and 4h (#159), and so for 4h on 1M, whose own 1h bars don't tick", () => {
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1M", interval: "4h", lastCandle: coreCandle, price: 101.5 })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", interval: "1m", lastCandle: coreCandle, price: 101.5 })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "core", range: "5D", interval: "30m", lastCandle: coreCandle, price: 101.5 })).toBe(true);
+    expect(shouldApplyLiveTick({ equitySession: "late", range: "1M", interval: "4h", lastCandle: coreCandle, price: 101.5 })).toBe(false);
+  });
+
   it("is false without a baseline candle", () => {
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: null, price: 101.5 })).toBe(false);
     expect(shouldApplyLiveTick({ equitySession: "core", range: "1D", lastCandle: undefined, price: 101.5 })).toBe(false);

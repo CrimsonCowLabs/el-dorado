@@ -272,10 +272,16 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
   return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=1d`, false);
 }
 
-/** Intraday bars at `interval` ("5m" or "1h") from `fromSec` up to `toSec`
+/** Yahoo serves 1m bars for the last 30 days only, at most this many days a request (#159). */
+const ONE_MINUTE_DAYS_BACK = 30;
+const ONE_MINUTE_DAYS_PER_REQUEST = 7;
+
+/** Intraday bars at `interval` ("1m", "5m" or "1h") from `fromSec` up to `toSec`
  * (UTC epoch seconds; open-ended reaches past now, so the still-forming bar
  * is included), asked as an explicit period1/period2 range. Yahoo serves 5m
- * bars for about the last 60 days and 1h bars for about 730. Note Yahoo also
+ * bars for about the last 60 days and 1h bars for about 730. 1m bars (#159)
+ * reach back 30 days and come at most a week a request, so a longer range is
+ * asked for a week at a time, from no further back than Yahoo has. Note Yahoo also
  * appends its latest live point (stamped at the last trade time) even when
  * it falls outside the period; callers keep only the bars in their range.
  * Every session Yahoo has is included (eodgooch/OpenTerminal#215): `early` from 04:00 ET and `late`
@@ -284,12 +290,23 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
  * about 19:00 (probed 2026-12-07). Its core bars are the same either way. */
 export async function intradayHistory(
   symbol: string,
-  interval: "5m" | "1h",
+  interval: "1m" | "5m" | "1h",
   fromSec: number,
   toSec?: number
 ): Promise<Candle[]> {
-  const period2 = toSec ?? Math.floor(Date.now() / 1000) + 86_400;
-  return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${Math.floor(period2)}&interval=${interval}`, true);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const period2 = Math.floor(toSec ?? nowSec + 86_400);
+  if (interval !== "1m") {
+    return chart(symbol, `period1=${Math.floor(fromSec)}&period2=${period2}&interval=${interval}`, true);
+  }
+  // A minute's margin inside the 30 days, so the oldest request isn't refused as too old.
+  const first = Math.max(Math.floor(fromSec), nowSec - ONE_MINUTE_DAYS_BACK * 86_400 + 60);
+  const candles: Candle[] = [];
+  for (let from = first; from < period2; from += ONE_MINUTE_DAYS_PER_REQUEST * 86_400) {
+    const to = Math.min(period2, from + ONE_MINUTE_DAYS_PER_REQUEST * 86_400);
+    candles.push(...(await chart(symbol, `period1=${from}&period2=${to}&interval=1m`, true)));
+  }
+  return candles;
 }
 
 /** `includePrePost` adds the early and late sessions' bars; daily bars are the same either way. */

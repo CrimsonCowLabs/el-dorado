@@ -139,7 +139,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

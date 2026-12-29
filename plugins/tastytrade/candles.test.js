@@ -49,6 +49,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("tastytrade Price Bars", () => {
   it("names regular-hours candles at each Bar Interval the core stores", () => {
+    expect(candleSymbol("AAPL", "1m")).toBe("AAPL{=1m,tho=true}");
     expect(candleSymbol("AAPL", "5m")).toBe("AAPL{=5m,tho=true}");
     expect(candleSymbol("AAPL", "1h")).toBe("AAPL{=1h,a=s,tho=true}");
     expect(candleSymbol("BRK/B", "1d")).toBe("BRK/B{=1d,tho=true}");

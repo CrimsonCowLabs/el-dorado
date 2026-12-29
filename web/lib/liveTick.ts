@@ -14,6 +14,17 @@ import { barSession } from "./extendedHours";
 export const LIVE_TICK_RANGES = new Set(["1D", "5D"]);
 
 /**
+ * The Bar Intervals that tick live on whatever window they load (#159): 1m and 30m load 1D's
+ * and 5D's spans, which tick anyway, and 4h loads 1M's, whose own 1h bars don't.
+ */
+export const LIVE_TICK_INTERVALS: ReadonlySet<string> = new Set(["1m", "30m", "4h"]);
+
+/** Whether a chart at Chart Window `range` and Bar Interval `interval` ticks live. */
+export function ticksLive(range: string, interval?: string): boolean {
+  return LIVE_TICK_RANGES.has(range) || (interval !== undefined && LIVE_TICK_INTERVALS.has(interval));
+}
+
+/**
  * Merges a live price tick into a candle: moves the close to the new price
  * and extends the high/low if the tick exceeds them. `open`, `time`, and
  * `volume` are left untouched — this never changes which bucket the candle
@@ -43,11 +54,13 @@ export function shouldApplyLiveTick(params: {
   /** The equity part of the Market Session now (packages/market-calendar). */
   equitySession: EquitySession;
   range: string;
+  /** The chart's Bar Interval, when it isn't the window's own (#159). */
+  interval?: string;
   lastCandle: Candle | null | undefined;
   price: number | null | undefined;
 }): boolean {
-  const { equitySession, range, lastCandle, price } = params;
-  if (!LIVE_TICK_RANGES.has(range)) return false;
+  const { equitySession, range, interval, lastCandle, price } = params;
+  if (!ticksLive(range, interval)) return false;
   if (equitySession !== "core") return false;
   if (!lastCandle) return false;
   if (barSession(lastCandle.time) !== "core") return false;

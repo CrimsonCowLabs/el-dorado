@@ -6,6 +6,7 @@ import {
   pickInterval,
   pickPreset,
   readChartState,
+  requestedInterval,
   toggleIndicator,
   WINDOW_INTERVAL,
   type ChartState,
@@ -50,6 +51,19 @@ describe("readChartState", () => {
   it("keeps a window at its own Bar Interval", () => {
     expect(readChartState({ window: "1D", interval: "1W" }).interval).toBe("5m");
   });
+
+  it.each([
+    ["1D", "1m"],
+    ["5D", "30m"],
+    ["1M", "4h"],
+  ] as const)("reads back %s at %s, the Bar Interval that loads it (#159)", (window, interval) => {
+    expect(readChartState({ window, interval })).toMatchObject({ window, interval });
+  });
+
+  it("puts right a Bar Interval saved with a window it doesn't load (#159)", () => {
+    expect(readChartState({ window: "6M", interval: "4h" }).interval).toBe("1D");
+    expect(readChartState({ window: "1M", interval: "1m" }).interval).toBe("1h");
+  });
 });
 
 describe("zoom presets and the Bar Interval picker", () => {
@@ -69,6 +83,21 @@ describe("zoom presets and the Bar Interval picker", () => {
 
     expect(state).toMatchObject({ interval: "1h", window: "1M", view });
     expect(activePreset(state)).toBeNull();
+  });
+
+  it.each([
+    ["1m", "1D"],
+    ["30m", "5D"],
+    ["4h", "1M"],
+  ] as const)("picking %s (#159) loads %s's span at that interval, and asks the server for it", (interval, window) => {
+    const state = pickInterval(DEFAULT_CHART_STATE, interval, null);
+
+    expect(state).toMatchObject({ interval, window });
+    expect(requestedInterval(state)).toBe(interval);
+  });
+
+  it("asks for no interval when a window is shown at its own", () => {
+    for (const window of CHART_WINDOWS) expect(requestedInterval(pickPreset(DEFAULT_CHART_STATE, window))).toBeUndefined();
   });
 
   it("picking the Bar Interval already shown changes nothing", () => {

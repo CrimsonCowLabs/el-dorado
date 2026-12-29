@@ -126,6 +126,9 @@
 // 2.12.0 also gives a server entry `dataDir()` (#150): the absolute path of its own Plugin data
 // directory, `DATA_DIR/plugins/<plugin id>`, made on the first call, where it keeps its own files
 // or SQLite between restarts. It is per Plugin, not per User, and the core never deletes it.
+// 2.12.0 also asks a Market Data Source for 1m Price Bars (#159): `"1m"` joins
+// MarketDataBarInterval, for the chart's 1m Bar Interval, kept 30 days. A source that can't serve
+// them answers an empty array, as for any interval it doesn't serve, and the next source is asked.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -442,8 +445,9 @@ export interface MarketDataQuote {
   time?: number | null;
 }
 
-/** A Bar Interval the core asks a Market Data Source for: the ones it stores Price Bars at. */
-export type MarketDataBarInterval = "5m" | "1h" | "1d";
+/** A Bar Interval the core asks a Market Data Source for: the ones it stores Price Bars at (1m from
+ * Plugin API 2.12.0, #159). */
+export type MarketDataBarInterval = "1m" | "5m" | "1h" | "1d";
 
 /**
  * Which Market Sessions' Price Bars a request covers (Plugin API 1.3.0, eodgooch/OpenTerminal#215): `core` is
@@ -466,7 +470,7 @@ export interface MarketDataBarsRequest {
   /**
    * Optional (Plugin API 1.3.0, eodgooch/OpenTerminal#215): the Market Sessions to answer with. Left out, it is
    * `core`. Only a source that declares `priceBarSessions: "all"` is ever asked for `all`, and
-   * only for 5m and 1h bars: 1d bars are always `core`.
+   * only for 1m, 5m and 1h bars: 1d bars are always `core`.
    */
   sessions?: MarketDataBarSessions;
 }
@@ -544,7 +548,7 @@ export interface MarketDataSource {
   quotes?: (symbols: readonly string[]) => Promise<MarketDataQuote[]>;
   /**
    * Price Bars for one symbol, Bar Interval and range, for charts at any Chart Window (the
-   * core aggregates 15m, 1wk and 1mo bars from these). They are stored like the built-in
+   * core aggregates 15m, 30m, 4h, 1wk and 1mo bars from these). They are stored like the built-in
    * sources' bars (ADR-0009), so the core asks only for the range it is missing. Resolve to
    * an empty array for a symbol it can't serve, or throw, or take longer than a few seconds,
    * and the built-in sources are asked instead. Only charts ask: bulk features never do.
@@ -552,7 +556,7 @@ export interface MarketDataSource {
   priceBars?: (request: MarketDataBarsRequest) => Promise<MarketDataBar[]>;
   /**
    * Optional (Plugin API 1.3.0, eodgooch/OpenTerminal#215): the Market Sessions `priceBars` can serve. Declare
-   * `"all"` to be asked for every session's 5m and 1h bars (`sessions: "all"`); the answer then
+   * `"all"` to be asked for every session's 1m, 5m and 1h bars (`sessions: "all"`); the answer then
    * replaces the stored bars of every session in the range asked. Left out, it is `"core"`:
    * the source is never asked for all sessions, and its answer replaces only the stored `core`
    * bars, so extended-hours bars another source stored are kept (and any extended-hours bars

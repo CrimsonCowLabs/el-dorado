@@ -2,8 +2,9 @@
 // The Robinhood Plugin's Price Bar Market Data Source (#128): `get_equity_historicals` with the first
 // Admin's sign-in, at the pace all market data shares (marketDataCalls.js).
 //
-// The core stores bars at three Bar Intervals and shapes every chart from them, so only these are
+// The core stores bars at four Bar Intervals and shapes every chart from them, so only these are
 // served, each from the Robinhood interval whose bars start where the core's do:
+// - 1m from `minute` (#159);
 // - 5m from `5minute`;
 // - 1h from `30minute`, put together here. Robinhood's own `hour` bars start on the clock hour, so
 //   one would mix the half hour before the open with the one after it. The other sources' hours
@@ -38,17 +39,21 @@ import { NOT_SERVED_MS, PACE_MS, WAIT_MS, aboutTheCall, inTime, marketDataSymbol
 const HOUR = 3_600;
 const DAY = 86_400;
 
+/** @type {Interval} */
+const MINUTE = { name: "minute", seconds: 60, maxDays: 3 };
+/** @type {Interval} */
+const FIFTEEN_SECONDS = { name: "15second", seconds: 15, maxDays: 0.75 };
 // Robinhood takes at most 5,000 bars a call, counted in the hours its bounds cover. These stay under
 // that for `24_5`, the longest: every hour of 5 days a week, and Sunday's from 20:00 ET.
 /** @type {Record<BarsRequest["interval"], Interval>} */
 const HISTORY = {
+  "1m": MINUTE,
   "5m": { name: "5minute", seconds: 300, maxDays: 21 },
   "1h": { name: "30minute", seconds: 1_800, maxDays: 140 },
   "1d": { name: "day", seconds: DAY, maxDays: 18 * 365 },
 };
-const MINUTE = { name: "minute", seconds: 60, maxDays: 3 };
 /** The short bars a forming bar is made of. @type {Record<BarsRequest["interval"], Interval>} */
-const LIVE = { "5m": { name: "15second", seconds: 15, maxDays: 0.75 }, "1h": MINUTE, "1d": MINUTE };
+const LIVE = { "1m": FIFTEEN_SECONDS, "5m": FIFTEEN_SECONDS, "1h": MINUTE, "1d": MINUTE };
 
 /**
  * Daily history from before this goes to the next source: Robinhood's real bars for SPY start in
@@ -75,7 +80,12 @@ function hourStart(time) {
 }
 
 /** @type {Record<BarsRequest["interval"], (time: number) => number>} */
-const START_OF = { "5m": (time) => floorTo(time, 300), "1h": hourStart, "1d": (time) => floorTo(time, DAY) };
+const START_OF = {
+  "1m": (time) => floorTo(time, 60),
+  "5m": (time) => floorTo(time, 300),
+  "1h": hourStart,
+  "1d": (time) => floorTo(time, DAY),
+};
 
 /** A range in calls of at most what one takes. @param {Interval} interval @param {string} bounds @param {number} start @param {number} end @returns {Call[]} */
 function callsFor(interval, bounds, start, end) {

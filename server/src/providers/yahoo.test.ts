@@ -114,6 +114,25 @@ describe("yahoo intradayHistory", () => {
     expect(url.searchParams.getAll("includePrePost")).toEqual(["true"]);
   });
 
+  it("asks for 1m bars a week at a time, from no further back than Yahoo's 30 days (#159)", async () => {
+    const fetchMock = mockChart();
+    const now = Math.floor(Date.now() / 1000);
+    const DAY = 86_400;
+
+    await intradayHistory("AAPL", "1m", now - 40 * DAY, now);
+
+    const periods = fetchMock.mock.calls.map(([u]) => {
+      const url = new URL(u);
+      expect(url.searchParams.get("interval")).toBe("1m");
+      return [Number(url.searchParams.get("period1")), Number(url.searchParams.get("period2"))];
+    });
+    expect(periods).toHaveLength(5);
+    expect(periods[0][0]).toBeGreaterThanOrEqual(now - 30 * DAY);
+    expect(periods.every(([from, to]) => to - from <= 7 * DAY)).toBe(true);
+    expect(periods.every(([from], i) => i === 0 || from === periods[i - 1][1])).toBe(true);
+    expect(periods.at(-1)![1]).toBe(now);
+  });
+
   it("runs an open-ended period past now, so the forming bar is inside it", async () => {
     const fetchMock = mockChart();
 

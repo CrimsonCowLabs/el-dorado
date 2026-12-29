@@ -1,7 +1,7 @@
 // @ts-check
 // The tastytrade plugin's Price Bar Market Data Source (Plugin API 1.2.0, ADR-0011, eodgooch/OpenTerminal#205).
 //
-// The core asks for one symbol's bars at one Bar Interval (5m, 1h, 1d) over a range, and gives
+// The core asks for one symbol's bars at one Bar Interval (1m, 5m, 1h, 1d) over a range, and gives
 // a source about 5 seconds. A DXLink Candle subscription is history plus live updates from its
 // `fromTime`: dxFeed sends the history as a snapshot, newest first, the first event flagged
 // SNAPSHOT_BEGIN and the last SNAPSHOT_END (or SNAPSHOT_SNIP when the history was cut short).
@@ -26,6 +26,7 @@ const DEFAULT_MAX_CANDLES = 50;
 
 /** The dxFeed candle attributes for each Bar Interval the core stores. */
 const CANDLE_ATTRIBUTES = /** @type {const} */ ({
+  "1m": "=1m,tho=true",
   "5m": "=5m,tho=true",
   "1h": "=1h,a=s,tho=true",
   "1d": "=1d,tho=true",

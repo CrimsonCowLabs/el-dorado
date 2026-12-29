@@ -89,15 +89,15 @@ export async function dailyHistory(symbol: string, fromSec: number): Promise<Can
   return candles(symbol, "D", Math.floor(fromSec), Math.floor(Date.now() / 1000));
 }
 
-/** Intraday bars at `interval` ("5m" or "1h") from `fromSec` to `toSec`
+/** Intraday bars at `interval` ("1m", "5m" or "1h") from `fromSec` to `toSec`
  * (UTC epoch seconds; defaults to now). */
 export async function intradayHistory(
   symbol: string,
-  interval: "5m" | "1h",
+  interval: "1m" | "5m" | "1h",
   fromSec: number,
   toSec?: number
 ): Promise<Candle[]> {
-  const resolution = interval === "5m" ? "5" : "60";
+  const resolution = { "1m": "1", "5m": "5", "1h": "60" }[interval];
   return candles(symbol, resolution, Math.floor(fromSec), Math.floor(toSec ?? Date.now() / 1000));
 }
 

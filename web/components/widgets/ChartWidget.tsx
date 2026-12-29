@@ -45,6 +45,7 @@ import {
   pickInterval,
   pickPreset,
   readChartState,
+  requestedInterval,
   toggleIndicator,
   type ChartState,
   type ChartType,
@@ -52,9 +53,9 @@ import {
 } from "../../lib/chartState";
 import { chartTimeOptions } from "../../lib/chartTime";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
-import { asOfLabel, fetchBarsBefore, fetchHistory } from "../../lib/history";
+import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
 import type { Point } from "../../lib/indicators";
-import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
+import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import ChartIndicatorsMenu from "./ChartIndicatorsMenu";
@@ -211,6 +212,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   );
 
   const range = state.window;
+  // The Bar Interval the window is asked for at, when it isn't the window's own (1m on 1D, 30m
+  // on 5D, 4h on 1M, #159).
+  const interval = requestedInterval(state);
+  // Whether the chart's last bar ticks live with the quote: 1D, 5D and the intervals of #159.
+  const live = ticksLive(range, interval);
   // EXT (eodgooch/OpenTerminal#216): show extended-hours bars, dimmed, on 1D/5D/1M. Off by default,
   // so the chart and its indicators stay on regular-hours (`core`) bars.
   const sessions = historySessions(range, state.ext);
@@ -227,13 +233,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const lastMergedCandleRef = useRef<Candle | null>(null);
 
   const { data: history, error } = useQuery({
-    queryKey: ["history", symbol, range, sessions],
+    queryKey: interval ? ["history", symbol, range, sessions, interval] : ["history", symbol, range, sessions],
     // Every window asks for warmup bars too (eodgooch/OpenTerminal#224, eodgooch/OpenTerminal#232), and the server
     // decides which windows serve them (MAX doesn't): the indicators are
     // computed over them and the window, while only the window is drawn
     // (and the live tick merges into its last bar).
-    queryFn: () => fetchHistory(symbol, range, sessions, INDICATOR_WARMUP_BARS),
-    refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
+    queryFn: () => fetchHistory(symbol, range, sessions, INDICATOR_WARMUP_BARS, interval),
+    refetchInterval: live ? 8_000 : 60_000,
   });
   // The window's bars.
   const candles = history?.candles;
@@ -242,7 +248,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const asOf = asOfLabel(history);
 
   // ---- older Price Bars, loaded as the chart is scrolled left (#158) ----
-  const loadKey = `${symbol}|${range}|${sessions}`;
+  const loadKey = `${symbol}|${range}|${interval ?? ""}|${sessions}`;
   // The pages belong to one load and one oldest window bar: a new day's 1D window, or another
   // symbol, starts again from its own warmup bars.
   const baseOldest = history ? (history.warmup?.[0] ?? history.candles[0])?.time ?? null : null;
@@ -267,7 +273,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (busy && busy.key === `${loadKey}|${before}` && Date.now() < busy.until) return;
     const key = `${loadKey}|${before}`;
     loadingOlderRef.current = { key, until: Number.POSITIVE_INFINITY };
-    fetchBarsBefore(symbol, range, sessions, before, OLDER_PAGE_BARS).then(
+    fetchBarsBefore(symbol, range, sessions, before, OLDER_PAGE_BARS, interval).then(
       (page) => {
         const fresh = page.filter((c) => c.time < before);
         setOlderState((prev) => {
@@ -281,7 +287,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         loadingOlderRef.current = { key, until: Date.now() + OLDER_RETRY_MS };
       }
     );
-  }, [history, older.exhausted, bars, loadKey, symbol, range, sessions, baseOldest]);
+  }, [history, older.exhausted, bars, loadKey, symbol, range, sessions, interval, baseOldest]);
   const loadOlderRef = useRef(loadOlder);
   loadOlderRef.current = loadOlder;
 
@@ -336,11 +342,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [loadKey]);
 
   // Same fast-polled quote the quote widget uses, shared via the react-query
-  // cache — only polled while on an intraday range (1D/5D), where live-ticking applies.
-  const { data: liveQuote, error: liveQuoteError, dataUpdatedAt: liveQuoteUpdatedAt } = useLivePrice(
-    symbol,
-    LIVE_TICK_RANGES.has(range)
-  );
+  // cache — only polled while the chart ticks live (1D/5D, and 1m, 30m and 4h).
+  const { data: liveQuote, error: liveQuoteError, dataUpdatedAt: liveQuoteUpdatedAt } = useLivePrice(symbol, live);
   const livePrice = liveQuote?.price ?? null;
 
   // Ticks once a second purely to re-evaluate freshness (see below) against
@@ -348,10 +351,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // (shown as "stale") even though nothing else about the component changed.
   const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => {
-    if (!LIVE_TICK_RANGES.has(range)) return;
+    if (!live) return;
     const t = setInterval(() => setNowTick(Date.now()), 1_000);
     return () => clearInterval(t);
-  }, [range]);
+  }, [live]);
 
   // The Market Sessions the chart is showing: `core`, plus with EXT on each
   // extended session the served bars cover (extendedHours.ts).
@@ -363,6 +366,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // keeps a dead/rate-limited provider from showing a misleading "LIVE" tag.
   const freshness: FreshnessState | null = chartFreshnessState({
     range,
+    interval,
     equitySession: marketSession(new Date(nowTick)).equity,
     shownSessions: shown,
     quoteHasError: !!liveQuoteError,
@@ -604,13 +608,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
-  // Runs only on 1D/5D (useLivePrice is disabled otherwise, so livePrice won't change),
+  // Runs only while the chart ticks live (useLivePrice is disabled otherwise, so livePrice won't change),
   // and only in `core`: quotes carry the regular-market price only (eodgooch/OpenTerminal#216).
   useEffect(() => {
     const series = seriesRef.current?.price;
     const baseline = lastMergedCandleRef.current;
     const equitySession = marketSession(new Date()).equity;
-    if (!shouldApplyLiveTick({ equitySession, range, lastCandle: baseline, price: livePrice })) return;
+    if (!shouldApplyLiveTick({ equitySession, range, interval, lastCandle: baseline, price: livePrice })) return;
 
     const merged = applyLiveTick(baseline as Candle, livePrice as number);
     lastMergedCandleRef.current = merged;
@@ -627,7 +631,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // the last candle (default view, or crosshair resting on it) — don't
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
-  }, [livePrice, range, state.chartType]);
+  }, [livePrice, range, interval, state.chartType]);
 
   // ---- the User's choices ----
   const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
@@ -734,7 +738,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           {maximized ? "Restore" : "Maximize"}
         </button>
       </div>
-      {error && <div className="p-2 down">Error: {(error as Error).message}</div>}
+      {/* A symbol whose sources serve no 1m bars (#159) is said so, not drawn as an empty pane. */}
+      {error instanceof HistoryError && error.code === NO_INTERVAL_BARS_CODE ? (
+        <div className="p-2 dim">
+          None of {symbol}&apos;s Market Data Sources serves {state.interval} Price Bars. Pick another Bar Interval.
+        </div>
+      ) : (
+        error && <div className="p-2 down">Error: {(error as Error).message}</div>
+      )}
       {/* An empty window is expected, not an error: YTD before the year's
           first trading bar (eodgooch/OpenTerminal#230). Nothing is drawn, warmup bars included. */}
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}

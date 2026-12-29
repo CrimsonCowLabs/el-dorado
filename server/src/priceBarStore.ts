@@ -9,7 +9,7 @@ import Database from "better-sqlite3";
 // The store only knows bars. The price-history service owns which Chart
 // Window maps to which Bar Interval, the provider fallback, and freshness.
 
-export type BarInterval = "5m" | "15m" | "1h" | "1d" | "1wk" | "1mo";
+export type BarInterval = "1m" | "5m" | "15m" | "1h" | "1d" | "1wk" | "1mo";
 
 /** One OHLCV bar; `time` is the bar's start in UTC epoch seconds. Same shape as `Candle`. */
 export type PriceBar = { time: number; open: number; high: number; low: number; close: number; volume: number };

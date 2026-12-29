@@ -36,6 +36,26 @@ async function setup({ trades = { SPY: priceAt }, quotes = [], failing, ...optio
 }
 const times = (bars) => bars.map((b) => iso(b.time));
 
+describe("1m bars (#159)", () => {
+  it("are refreshed in one call of short bars, the minute still forming included", async () => {
+    const { bars, asked } = await setup();
+    const answer = await bars("1m", "2026-12-21T15:05:00Z", { sessions: "all" });
+    expect(answer.slice(0, 2)).toEqual([barOf("2026-12-21T15:05:00Z", 1), barOf("2026-12-21T15:06:00Z", 1)]);
+    // 15:07:00 to 15:07:30, the last short bar that is complete.
+    expect(answer[2]).toMatchObject({ time: sec("2026-12-21T15:07:00Z"), volume: 10 });
+    expect(asked()).toEqual([{ symbols: ["SPY"], interval: "15second", bounds: "24_5", start_time: "2026-12-21T15:05:00Z", adjustment_type: "split" }]);
+  });
+
+  it("over days come in calls of Robinhood's minute bars, three days at most, with none missing", async () => {
+    const { bars, asked } = await setup();
+    const answer = await bars("1m", "2026-12-17T14:30:00Z", { to: sec("2026-12-19T00:00:00Z") });
+    expect(asked().map((a) => [a.interval, a.bounds])).toEqual([["minute", "regular"]]);
+    // Two regular-hours sessions, a bar a minute.
+    expect(answer).toHaveLength(2 * 390);
+    expect(answer.slice(0, 2)).toEqual([barOf("2026-12-17T14:30:00Z", 1), barOf("2026-12-17T14:31:00Z", 1)]);
+  });
+});
+
 describe("5m bars", () => {
   it("are refreshed in one call, the bar still forming included", async () => {
     const { bars, asked } = await setup();

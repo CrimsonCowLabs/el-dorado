@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
@@ -210,6 +210,56 @@ describe("ChartWidget top bar and zoom presets", () => {
 
     expect(saved()).toMatchObject({ view: { range: { from: served[220].time, to: served[235].time } } });
     expect(screen.queryByRole("button", { name: "6M", pressed: true })).toBeNull();
+  });
+});
+
+// #159: the Bar Intervals 1m, 30m and 4h.
+describe("ChartWidget at 1m, 30m and 4h", () => {
+  it.each([
+    ["1m", "1D"],
+    ["30m", "5D"],
+    ["4h", "1M"],
+  ])("picking %s asks for %s's span at that Bar Interval", async (interval, window) => {
+    show();
+    await loaded();
+
+    fireEvent.click(screen.getByRole("button", { name: interval }));
+
+    expect(saved()).toMatchObject({ interval, window });
+    await waitFor(() => expect(historyCalls()).toContain(`/api/history/AAPL?range=${window}&interval=${interval}&warmup=200`));
+    expect(screen.getByRole("button", { name: interval, pressed: true })).toBeTruthy();
+  });
+
+  it("comes back after a reload at 4h, and loads older bars at 4h", async () => {
+    show({ window: "1M", interval: "4h" });
+    await loaded();
+    expect(historyCalls()[0]).toBe("/api/history/AAPL?range=1M&interval=4h&warmup=200");
+
+    fireEvent.pointerDown(canvas(document.body));
+    act(() => {
+      fake.state.range = { from: 5, to: 30 };
+      fake.state.onRange?.(fake.state.range);
+    });
+
+    await waitFor(() =>
+      expect(olderCalls()).toEqual([`/api/history/AAPL?range=1M&interval=4h&before=${served[0].time}&bars=${OLDER_PAGE_BARS}`])
+    );
+  });
+
+  it("says so when none of the symbol's sources serves 1m bars, rather than an empty pane", async () => {
+    const usual = fetchMock.getMockImplementation()!;
+    onTestFinished(() => void fetchMock.mockImplementation(usual));
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("interval=1m")
+        ? new Response(JSON.stringify({ error: "None of the Market Data Sources serves 1m Price Bars for AAPL.", code: "no_interval_bars" }), {
+            status: 404,
+          })
+        : new Response(JSON.stringify(served), { headers: { "x-window-start": String(windowStart) } })
+    );
+    show({ window: "1D", interval: "1m" });
+
+    expect(await screen.findByText("None of AAPL's Market Data Sources serves 1m Price Bars. Pick another Bar Interval.")).toBeTruthy();
+    expect(screen.queryByText(/^Error:/)).toBeNull();
   });
 });
 

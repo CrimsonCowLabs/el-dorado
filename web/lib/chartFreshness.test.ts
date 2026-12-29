@@ -32,6 +32,20 @@ describe("chartFreshnessState", () => {
     ).toBeNull();
   });
 
+  it("is shown for 4h on 1M (#159), which ticks live", () => {
+    expect(
+      chartFreshnessState({
+        range: "1M",
+        interval: "4h",
+        equitySession: "core",
+        shownSessions: CORE_ONLY,
+        quoteHasError: false,
+        lastQuoteUpdatedAt: NOW - 500,
+        now: NOW,
+      })
+    ).toBe("live");
+  });
+
   it("is 'live' on 5D too (also an intraday range), same as 1D", () => {
     expect(
       chartFreshnessState({

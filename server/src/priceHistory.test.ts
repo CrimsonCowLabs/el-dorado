@@ -842,7 +842,7 @@ describe("price-history service: intraday windows from the Price Bar store", () 
   const intradaySource =
     (clock: () => Date = () => NOW): EquityCandleSource =>
     async (_symbol, req) => {
-      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      if (!isIntradayRange(req) || req.interval === "1m") throw new Error("expected a 5m or 1h range");
       const all = session(req.interval, "2026-10-01", clock().getTime() / 1000);
       return all.filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
     };
@@ -1160,11 +1160,11 @@ describe("price-history service: intraday windows from the Price Bar store", () 
   });
 
   it("prunes stored intraday bars older than any window reads", async () => {
-    store.upsertBars("INTRAPRUNE", "5m", session("5m", "2026-10-15", NOW_S - 60 * MIN));
-    store.recordCoveredFrom("INTRAPRUNE", "5m", utc("2026-10-15"));
+    store.upsertBars("INTRAPRUNE", "5m", session("5m", "2026-10-10", NOW_S - 60 * MIN));
+    store.recordCoveredFrom("INTRAPRUNE", "5m", utc("2026-10-10"));
     store.recordFetch("INTRAPRUNE", "5m", NOW.getTime() - 60_000);
-    store.upsertBars("INTRAPRUNE", "1h", session("1h", "2026-08-03", NOW_S - 60 * MIN));
-    store.recordCoveredFrom("INTRAPRUNE", "1h", utc("2026-08-03"));
+    store.upsertBars("INTRAPRUNE", "1h", session("1h", "2026-05-01", NOW_S - 60 * MIN));
+    store.recordCoveredFrom("INTRAPRUNE", "1h", utc("2026-05-01"));
     store.recordFetch("INTRAPRUNE", "1h", NOW.getTime() - 60_000);
     const { sources: s } = sources({ yahoo: intradaySource() });
     const service = svc(s);
@@ -1172,15 +1172,16 @@ describe("price-history service: intraday windows from the Price Bar store", () 
     await fresh(service, "INTRAPRUNE", "1D");
     await fresh(service, "INTRAPRUNE", "1M");
 
-    // 5m is kept back to 5D's warmup reach (eodgooch/OpenTerminal#227): 10 days, then 8 trading days' worth of
-    // calendar days (26) for 200 core 15m bars. 1h back to 1M's warmup reach (eodgooch/OpenTerminal#226): a calendar
-    // month, then 34 trading days' worth of calendar days (62) for 200 core bars.
-    expect(store.getBars("INTRAPRUNE", "5m", 0, NOW_S - 36 * DAY)).toEqual([]);
-    expect(store.getBars("INTRAPRUNE", "5m", NOW_S - 36 * DAY, NOW_S).length).toBeGreaterThan(1500);
-    expect(store.coveredFrom("INTRAPRUNE", "5m")).toBe(NOW_S - 36 * DAY);
-    expect(store.getBars("INTRAPRUNE", "1h", 0, utc("2026-09-02"))).toEqual([]);
-    expect(store.getBars("INTRAPRUNE", "1h", utc("2026-09-02"), NOW_S).length).toBeGreaterThan(400);
-    expect(store.coveredFrom("INTRAPRUNE", "1h")).toBe(utc("2026-09-02"));
+    // 5m is kept back to 30m's warmup reach (#159), the furthest of the windows that read it: 10
+    // days, then 16 trading days' worth of calendar days (37) for 200 core 30m bars. 1h back to
+    // 4h's (#159): a calendar month, then 100 trading days' worth of calendar days (154) for 200
+    // core 4h bars.
+    expect(store.getBars("INTRAPRUNE", "5m", 0, NOW_S - 47 * DAY)).toEqual([]);
+    expect(store.getBars("INTRAPRUNE", "5m", NOW_S - 47 * DAY, NOW_S).length).toBeGreaterThan(2400);
+    expect(store.coveredFrom("INTRAPRUNE", "5m")).toBe(NOW_S - 47 * DAY);
+    expect(store.getBars("INTRAPRUNE", "1h", 0, utc("2026-06-02"))).toEqual([]);
+    expect(store.getBars("INTRAPRUNE", "1h", utc("2026-06-02"), NOW_S).length).toBeGreaterThan(800);
+    expect(store.coveredFrom("INTRAPRUNE", "1h")).toBe(utc("2026-06-02"));
   });
 
   it("serves the stored bars, without an error, when every intraday source fails during a refresh", async () => {
@@ -1502,7 +1503,7 @@ describe("price-history service: extended-hours bars (eodgooch/OpenTerminal#215)
   const sourceOf =
     (sessions: Session[], clock: () => Date = () => NOW, close?: number): EquityCandleSource =>
     async (_symbol, req) => {
-      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      if (!isIntradayRange(req) || req.interval === "1m") throw new Error("expected a 5m or 1h range");
       return bars(req.interval, sessions, "2026-10-01", clock().getTime() / 1000)
         .filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity))
         .map((c) => (close === undefined ? c : { ...c, close }));

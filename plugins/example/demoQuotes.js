@@ -40,7 +40,7 @@ export function demoQuote(nowMs) {
   };
 }
 
-const STEP_S = { "5m": 300, "1h": 3600, "1d": DAY_S };
+const STEP_S = { "1m": 60, "5m": 300, "1h": 3600, "1d": DAY_S };
 /** How far back the demo's bars go: five years is plenty for a demo. */
 const HISTORY_S = 5 * 365 * DAY_S;
 

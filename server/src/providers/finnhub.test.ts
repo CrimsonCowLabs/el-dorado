@@ -92,6 +92,7 @@ describe("finnhub provider", () => {
   });
 
   it.each([
+    ["1m", "1"],
     ["5m", "5"],
     ["1h", "60"],
   ] as const)("intradayHistory asks for %s candles as resolution %s over the given range", async (interval, resolution) => {

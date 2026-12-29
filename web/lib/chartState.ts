@@ -13,8 +13,9 @@ import { INDICATORS, type Indicator } from "./chartIndicators";
  * (which keeps the visible span).
  */
 
-/** The Bar Intervals the picker offers: the ones the Price Bar store holds or builds. */
-export const BAR_INTERVALS = ["5m", "15m", "1h", "1D", "1W", "1M"] as const;
+/** The Bar Intervals the picker offers: the ones the Price Bar store holds or builds (1m, 30m
+ * and 4h from #159). */
+export const BAR_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const;
 export type BarInterval = (typeof BAR_INTERVALS)[number];
 
 /** The Chart Windows, as zoom presets along the chart's bottom. */
@@ -36,11 +37,15 @@ export const WINDOW_INTERVAL: Record<ChartWindow, BarInterval> = {
   MAX: "1M",
 };
 
-/** The Chart Window whose bars a Bar Interval picked on its own loads; older bars load on scroll. */
+/** The Chart Window whose bars a Bar Interval picked on its own loads; older bars load on scroll.
+ * 1m, 30m and 4h (#159) load the span of the window they sit beside, at their own interval. */
 export const INTERVAL_WINDOW: Record<BarInterval, ChartWindow> = {
+  "1m": "1D",
   "5m": "1D",
   "15m": "5D",
+  "30m": "5D",
   "1h": "1M",
+  "4h": "1M",
   "1D": "1Y",
   "1W": "5Y",
   "1M": "MAX",
@@ -102,9 +107,12 @@ export function readChartState(raw: unknown): ChartState {
     for (const [pane, size] of Object.entries(raw.paneSizes)) if (finite(size) && size > 0) paneSizes[pane] = size;
   }
   return {
-    // A window is always loaded at its own Bar Interval, so a saved one that isn't is put
-    // right. It is saved anyway, for the Bar Intervals built from others (30m, 4h) to come.
-    interval: WINDOW_INTERVAL[window],
+    // A window is loaded at its own Bar Interval, or at one picked that loads it (1m on 1D,
+    // 30m on 5D, 4h on 1M, #159); a saved pair that is neither is put right.
+    interval:
+      oneOf(BAR_INTERVALS, raw.interval) && (INTERVAL_WINDOW[raw.interval] === window || WINDOW_INTERVAL[window] === raw.interval)
+        ? raw.interval
+        : WINDOW_INTERVAL[window],
     window,
     view: readView(raw.view),
     chartType: oneOf(CHART_TYPES, raw.chartType) ? raw.chartType : d.chartType,
@@ -123,6 +131,12 @@ export function pickPreset(state: ChartState, window: ChartWindow): ChartState {
 export function pickInterval(state: ChartState, interval: BarInterval, view: ChartView | null): ChartState {
   if (interval === state.interval) return state;
   return { ...state, interval, window: INTERVAL_WINDOW[interval], view };
+}
+
+/** The Bar Interval to ask the server for the chart's window at (#159): left out (undefined)
+ * when it is the window's own, so every Chart Window asks as it did before. */
+export function requestedInterval(state: Pick<ChartState, "interval" | "window">): BarInterval | undefined {
+  return state.interval === WINDOW_INTERVAL[state.window] ? undefined : state.interval;
 }
 
 /** The zoom preset a chart is showing: its window, until the User moves the view off it. */

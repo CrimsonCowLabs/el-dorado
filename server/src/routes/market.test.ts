@@ -20,6 +20,7 @@ import * as tradingviewModule from "../providers/tradingview.js";
 import {
   priceHistory,
   createPriceHistoryService,
+  NoIntervalBarsError,
   NoPriceDataError,
   isDailyRange,
   type Candle,
@@ -702,6 +703,67 @@ describe("GET /history/:symbol before (#158)", () => {
     const res = await ask({ range: "6M", before: "100" });
 
     expect(res.status).toHaveBeenCalledWith(502);
+  });
+});
+
+// #159: a Chart Window at a Bar Interval other than its own.
+describe("GET /history/:symbol interval (#159)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const at = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 0 });
+  const ask = async (query: Record<string, string>) => {
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "ivl" }, query } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it.each([
+    ["1D", "1m", "1D@1m"],
+    ["5D", "30m", "5D@30m"],
+    ["1M", "4h", "1M@4h"],
+    ["1D", "5m", "1D"],
+  ])("serves %s at %s as the window %s", async (range, interval, window) => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockResolvedValue({ candles: [at(1)], asOf: 1, stale: false });
+
+    const res = await ask({ range, interval });
+
+    expect(priceHistory.getHistoryWithFreshness).toHaveBeenCalledWith("IVL", window);
+    expect(res.json).toHaveBeenCalledWith([at(1)]);
+  });
+
+  it("serves the bars before a time at the interval asked for", async () => {
+    vi.spyOn(priceHistory, "getBarsBefore").mockResolvedValue([at(1)]);
+
+    await ask({ range: "1M", interval: "4h", before: "100", bars: "10" });
+
+    expect(priceHistory.getBarsBefore).toHaveBeenCalledWith("IVL", "1M@4h", 100, 10, "core");
+  });
+
+  it.each([
+    [{ range: "1M", interval: "1m" }, "interval 1m isn't served on range 1M"],
+    [{ range: "6M", interval: "2h" }, "interval 2h isn't served on range 6M"],
+  ])("refuses %o", async (query, error) => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness");
+
+    const res = await ask(query);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error });
+    expect(priceHistory.getHistoryWithFreshness).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 with code no_interval_bars when no source serves a symbol's 1m bars", async () => {
+    vi.spyOn(priceHistory, "getHistoryWithFreshness").mockRejectedValue(new NoIntervalBarsError("IVL", "1m"));
+
+    const res = await ask({ range: "1D", interval: "1m" });
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "None of the Market Data Sources serves 1m Price Bars for IVL.",
+      code: "no_interval_bars",
+    });
   });
 });
 

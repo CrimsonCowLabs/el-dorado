@@ -229,7 +229,9 @@ describe("its demo Market Data Source", () => {
     ]);
     const hourly = demoBars({ symbol: DEMO_SYMBOL, interval: "1h", from: Date.parse("2026-12-04T00:00:00Z") / 1000, to: Date.parse("2026-12-05T00:00:00Z") / 1000 }, now);
     expect(hourly.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(["15:00", "16:00", "17:00", "18:00", "19:00", "20:00"]);
-    for (const b of [...daily, ...hourly]) expect(b.low).toBeLessThanOrEqual(Math.min(b.open, b.close));
+    const minutes = demoBars({ symbol: DEMO_SYMBOL, interval: "1m", from: Date.parse("2026-12-04T14:28:00Z") / 1000, to: Date.parse("2026-12-04T14:33:00Z") / 1000 }, now);
+    expect(minutes.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(["14:30", "14:31", "14:32"]);
+    for (const b of [...daily, ...hourly, ...minutes]) expect(b.low).toBeLessThanOrEqual(Math.min(b.open, b.close));
   });
 
   it("has an option chain with greeks for each of its expirations, and none for another", () => {

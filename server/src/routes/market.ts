@@ -28,7 +28,15 @@ import { heldCreditSpreadPairs } from "../positions.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
-import { isChartWindow, isVix, NoPriceDataError, priceHistory, type PriceHistoryService } from "../priceHistory.js";
+import {
+  isChartWindow,
+  isVix,
+  NoIntervalBarsError,
+  NoPriceDataError,
+  priceHistory,
+  windowAt,
+  type PriceHistoryService,
+} from "../priceHistory.js";
 import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
@@ -320,9 +328,17 @@ export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 /** How many older Price Bars GET /history?before= serves when `bars` isn't given (#158). */
 export const DEFAULT_BARS_BEFORE = 500;
 
+/** The `code` of GET /history's 404 when no Market Data Source serves a symbol's 1m Price Bars (#159). */
+export const NO_INTERVAL_BARS_CODE = "no_interval_bars";
+
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
-  const rangeKey = String(req.query.range ?? "6M");
+  const range = String(req.query.range ?? "6M");
+  // The Bar Interval to serve the Chart Window at (#159): left out, the window's own; 1m on
+  // 1D, 30m on 5D and 4h on 1M.
+  const interval = req.query.interval === undefined ? undefined : String(req.query.interval);
+  const rangeKey = interval === undefined ? range : windowAt(range, interval);
+  if (rangeKey === null) return res.status(400).json({ error: `interval ${interval} isn't served on range ${range}` });
   // Which Market Sessions an intraday window shows (eodgooch/OpenTerminal#215): `core` (regular
   // hours) by default, so every Chart Window reads as it did before, or `all`.
   const sessions = String(req.query.sessions ?? "core");
@@ -347,7 +363,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     if (!/^\d+$/.test(barsRaw) || Number(barsRaw) < 1) {
       return res.status(400).json({ error: "bars must be a whole number of bars, 1 or more" });
     }
-    if (!isChartWindow(rangeKey)) return res.status(400).json({ error: `unknown range ${rangeKey}` });
+    if (!isChartWindow(rangeKey)) return res.status(400).json({ error: `unknown range ${range}` });
     try {
       res.json(await priceHistory.getBarsBefore(symbol, rangeKey, Number(beforeRaw), Number(barsRaw), sessions));
     } catch (err) {
@@ -372,6 +388,12 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     if (warmup > 0 && windowStart !== undefined) res.set(HISTORY_WINDOW_START_HEADER, String(windowStart));
     res.json(data);
   } catch (err) {
+    if (err instanceof NoIntervalBarsError) {
+      return res.status(404).json({
+        error: `None of the Market Data Sources serves ${err.interval} Price Bars for ${symbol}.`,
+        code: NO_INTERVAL_BARS_CODE,
+      });
+    }
     fail(req, res, err);
   }
 });

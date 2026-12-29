@@ -92,6 +92,11 @@ const RANGE_TO_KLINE: Record<string, { interval: string; limit: number }> = {
   "1Y": { interval: "1d", limit: 365 },
   "5Y": { interval: "1w", limit: 260 },
   MAX: { interval: "1M", limit: 200 },
+  // The Chart Windows at another Bar Interval (#159), at that interval: 1m is the most one
+  // request holds (about 17 hours), 30m five days, 4h thirty.
+  "1D@1m": { interval: "1m", limit: 1000 },
+  "5D@30m": { interval: "30m", limit: 240 },
+  "1M@4h": { interval: "4h", limit: 180 },
 };
 
 /** Most klines Binance returns for one request. */

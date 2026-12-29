@@ -1,5 +1,5 @@
 import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { LIVE_TICK_RANGES } from "./liveTick";
+import { ticksLive } from "./liveTick";
 
 export type FreshnessState = "live" | "closed" | "stale";
 
@@ -31,6 +31,8 @@ export type FreshnessState = "live" | "closed" | "stale";
  */
 export function chartFreshnessState(params: {
   range: string;
+  /** The chart's Bar Interval, when it isn't the window's own: 4h ticks live on 1M (#159). */
+  interval?: string;
   /** The equity part of the Market Session at `now` (packages/market-calendar). */
   equitySession: EquitySession;
   /** The Market Sessions whose bars the chart is showing. */
@@ -41,10 +43,10 @@ export function chartFreshnessState(params: {
   now: number;
   staleAfterMs?: number;
 }): FreshnessState | null {
-  const { range, equitySession, shownSessions, quoteHasError, lastQuoteUpdatedAt, historyHasError = false, now, staleAfterMs = 5_000 } =
+  const { range, interval, equitySession, shownSessions, quoteHasError, lastQuoteUpdatedAt, historyHasError = false, now, staleAfterMs = 5_000 } =
     params;
 
-  if (!LIVE_TICK_RANGES.has(range)) return null;
+  if (!ticksLive(range, interval)) return null;
   if (!shownSessions.has(equitySession)) return "closed";
 
   if (quoteHasError) return "stale";
