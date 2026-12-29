@@ -646,6 +646,65 @@ describe("GET /history/:symbol warmup (eodgooch/OpenTerminal#224)", () => {
   });
 });
 
+// #158: a chart scrolled left past its loaded Price Bars asks for the ones before them.
+describe("GET /history/:symbol before (#158)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const at = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 0 });
+  const ask = async (query: Record<string, string>) => {
+    const res = fakeRes();
+    await getHandler("/history/:symbol")({ params: { symbol: "old" }, query } as unknown as Request, res, () => {});
+    return res;
+  };
+
+  it("serves the bars before a time at the window's Bar Interval as a bare array", async () => {
+    vi.spyOn(priceHistory, "getBarsBefore").mockResolvedValue([at(1), at(2)]);
+    vi.spyOn(priceHistory, "getHistoryWithFreshness");
+
+    const res = await ask({ range: "1D", before: "1800000000", bars: "300", sessions: "all" });
+
+    expect(priceHistory.getBarsBefore).toHaveBeenCalledWith("OLD", "1D", 1_800_000_000, 300, "all");
+    expect(priceHistory.getHistoryWithFreshness).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith([at(1), at(2)]);
+  });
+
+  it("asks for 300 bars in core when neither is given, and serves an empty answer as one", async () => {
+    vi.spyOn(priceHistory, "getBarsBefore").mockResolvedValue([]);
+
+    const res = await ask({ range: "MAX", before: "100" });
+
+    expect(priceHistory.getBarsBefore).toHaveBeenCalledWith("OLD", "MAX", 100, 300, "core");
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith([]);
+  });
+
+  it.each<[Record<string, string>, string]>([
+    [{ range: "1Y", before: "abc" }, "before must be UTC epoch seconds"],
+    [{ range: "1Y", before: "-5" }, "before must be UTC epoch seconds"],
+    [{ range: "1Y", before: "100", bars: "0" }, "bars must be a whole number of bars, 1 or more"],
+    [{ range: "1Y", before: "100", bars: "2.5" }, "bars must be a whole number of bars, 1 or more"],
+    [{ range: "2W", before: "100" }, "unknown range 2W"],
+  ])("refuses %o", async (query, error) => {
+    vi.spyOn(priceHistory, "getBarsBefore");
+
+    const res = await ask(query);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error });
+    expect(priceHistory.getBarsBefore).not.toHaveBeenCalled();
+  });
+
+  it("answers 502 when every provider fails", async () => {
+    vi.spyOn(priceHistory, "getBarsBefore").mockRejectedValue(new Error("all down"));
+
+    const res = await ask({ range: "6M", before: "100" });
+
+    expect(res.status).toHaveBeenCalledWith(502);
+  });
+});
+
 describe("GET /history/:symbol cache TTL", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

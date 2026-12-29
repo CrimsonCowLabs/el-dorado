@@ -65,7 +65,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 
 - 🖥️ **Widget-based workspace** — drag, resize, add, and remove panels (`react-grid-layout`); your layout is saved locally and restored on reload
 - ⌘K **global command palette** — instantly search stocks, ETFs, and crypto and jump straight to them
-- 📈 **Professional charting** (via [`lightweight-charts`](https://github.com/tradingview/lightweight-charts)) — candlesticks, bars, line, area, volume, 8 Chart Windows (1D → MAX), and SMA / EMA / VWAP / Bollinger Bands / RSI / MACD indicators, each with a live hover legend showing OHLC, volume, and every active indicator's value under your cursor. Indicators are computed over warmup bars from before the window, an EXT toggle (1D, 5D, 1M) adds dimmed extended‑hours bars, and stored Price Bars are shown with an "as of" time when every source fails
+- 📈 **Professional charting** (via [`lightweight-charts`](https://github.com/tradingview/lightweight-charts)) — TradingView's layout: a top bar with symbol search (or just type a symbol on the chart), Bar Interval (5m, 15m, 1h, 1D, 1W, 1M), chart type (candlesticks, bars, line, area), an Indicators menu (SMA / EMA / VWAP / Bollinger Bands / RSI / MACD) and EXT; 8 Chart Windows along the bottom as zoom presets (1D → MAX); older bars load as you scroll left; an OHLC legend that follows your cursor with every active indicator's value; and a Maximize button (Esc restores the grid). Each chart remembers its interval, view, chart type, indicators, EXT and pane sizes in your Workspace, on every device. Indicators are computed over warmup bars from before the window, an EXT toggle (1D, 5D, 1M) adds dimmed extended‑hours bars, and stored Price Bars are shown with an "as of" time when every source fails
 - 💹 **Quote panel** — last / bid / ask / OHLC, volume, market cap, P/E, EPS, dividend yield, 52‑week range, beta, shares outstanding
 - 📰 **News feed** — aggregated and de‑duplicated from RSS feeds, press releases and SEC EDGAR filings (plus Finnhub news with a key), per‑symbol or global
 - 🔎 **Full‑market screener** — filter by sector, market cap, % change, and volume across the entire US equity market, sortable on every column
@@ -90,7 +90,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 
 ### Charting
 
-Candlesticks, bars, line, or area — 8 Chart Windows, six technical indicators, and a live legend under your cursor showing OHLC, volume, and every active indicator's value for the bar you're pointing at.
+Candlesticks, bars, line, or area at six Bar Intervals, with 8 Chart Windows as zoom presets, older bars loaded as you scroll left, six technical indicators, and a live legend under your cursor showing OHLC, volume, and every active indicator's value for the bar you're pointing at. Maximize a chart to fill the Workspace; Esc restores the grid.
 
 <img src="docs/screenshots/chart.png" alt="Candlestick chart with SMA/RSI/MACD indicators and hover legend" width="100%" />
 

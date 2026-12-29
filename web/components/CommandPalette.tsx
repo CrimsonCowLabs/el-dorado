@@ -11,8 +11,7 @@ import { useIsAdmin } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
 import { useLeaveGuard } from "./leaveGuard";
 import { useShownPluginPages } from "./useShownPluginPages";
-
-type SearchResult = { symbol: string; name: string; exchange: string; type: string };
+import { useSymbolSearch, type SearchResult } from "../lib/symbolSearch";
 
 export default function CommandPalette() {
   const open = useTerminal((s) => s.commandOpen);
@@ -27,12 +26,7 @@ export default function CommandPalette() {
   const pathname = usePathname();
   const confirmLeave = useLeaveGuard();
 
-  const { data: results = [] } = useQuery({
-    queryKey: ["search", query],
-    queryFn: () => apiGet<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),
-    enabled: open && query.trim().length > 0,
-    staleTime: 300_000,
-  });
+  const { data: results = [] } = useSymbolSearch(query, open);
 
   useEffect(() => {
     if (open) {

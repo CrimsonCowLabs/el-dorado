@@ -28,7 +28,7 @@ import { heldCreditSpreadPairs } from "../positions.js";
 import { readLatestUniverseScan } from "../universeScanCache.js";
 import universe from "../data/sp500-nasdaq100.json" with { type: "json" };
 import { db } from "../db.js";
-import { isVix, NoPriceDataError, priceHistory, type PriceHistoryService } from "../priceHistory.js";
+import { isChartWindow, isVix, NoPriceDataError, priceHistory, type PriceHistoryService } from "../priceHistory.js";
 import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
@@ -317,6 +317,9 @@ export const HISTORY_STALE_HEADER = "X-Data-Stale";
  * warmup bars, for the chart's indicators only. */
 export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 
+/** How many older Price Bars GET /history?before= serves when `bars` isn't given (#158). */
+export const DEFAULT_BARS_BEFORE = 300;
+
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
   const rangeKey = String(req.query.range ?? "6M");
@@ -334,6 +337,24 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     return res.status(400).json({ error: "warmup must be a whole number of bars, 0 or more" });
   }
   const warmup = Number(warmupRaw);
+  // Older Price Bars, for a chart scrolled left past the ones it has (#158): up to `bars` at
+  // the Chart Window's Bar Interval, all before `before` (UTC epoch seconds), as a bare
+  // array, oldest first. Fewer than asked means the symbol's history starts there.
+  if (req.query.before !== undefined) {
+    const beforeRaw = String(req.query.before);
+    const barsRaw = String(req.query.bars ?? String(DEFAULT_BARS_BEFORE));
+    if (!/^\d+$/.test(beforeRaw)) return res.status(400).json({ error: "before must be UTC epoch seconds" });
+    if (!/^\d+$/.test(barsRaw) || Number(barsRaw) < 1) {
+      return res.status(400).json({ error: "bars must be a whole number of bars, 1 or more" });
+    }
+    if (!isChartWindow(rangeKey)) return res.status(400).json({ error: `unknown range ${rangeKey}` });
+    try {
+      res.json(await priceHistory.getBarsBefore(symbol, rangeKey, Number(beforeRaw), Number(barsRaw), sessions));
+    } catch (err) {
+      fail(req, res, err);
+    }
+    return;
+  }
   try {
     const { candles: data, asOf, stale, windowStart, emptyWindow } =
       warmup > 0

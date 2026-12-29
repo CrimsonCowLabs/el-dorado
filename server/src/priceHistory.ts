@@ -250,6 +250,18 @@ export type PriceHistoryService = {
    * FRED's whole daily series.
    */
   getFullDailyHistory(symbol: string, from?: number): Promise<HistoryResult>;
+  /**
+   * Up to `bars` Price Bars (capped at MAX_BARS_BEFORE) at `window`'s Bar Interval, all
+   * starting before `before` (UTC epoch seconds), oldest first and shaped as the window's
+   * own bars are (#158): what a chart scrolled left past its loaded bars draws next. Fewer
+   * than asked means the symbol's history runs out there. The daily windows and 5Y and
+   * MAX read the stored daily series, backfilled to full history the first time; the
+   * intraday windows read their stored series, fetched back to how far the store keeps
+   * it, in `sessions`. Crypto and VIX ask their sources for the bars before, and a window
+   * with no store attached asks the providers for a range reaching back far enough. A
+   * window key the service doesn't know serves none.
+   */
+  getBarsBefore(symbol: string, window: ChartWindow, before: number, bars: number, sessions?: Sessions): Promise<Candle[]>;
 };
 
 const HISTORY_TTL = 20_000;
@@ -431,6 +443,17 @@ const WEEK_SECONDS = 7 * DAY_SECONDS;
 /** The most warmup bars a Chart Window is served before its start (eodgooch/OpenTerminal#224):
  * the longest lookback among the chart's indicators (SMA200). */
 export const MAX_WARMUP_BARS = 200;
+
+/** The most Price Bars one getBarsBefore() serves (#158), which is also Binance's limit
+ * for one request. */
+export const MAX_BARS_BEFORE = 1000;
+
+/** The Chart Windows getBarsBefore() serves the bars before (#158). */
+const BARS_BEFORE_WINDOWS = new Set(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"]);
+
+export function isChartWindow(window: string): boolean {
+  return BARS_BEFORE_WINDOWS.has(window);
+}
 
 /** Calendar days that hold at least `bars` daily bars: five trading days a
  * week, plus two weeks' margin for market holidays. */
@@ -1853,6 +1876,108 @@ export function createPriceHistoryService(
     return value;
   }
 
+  async function getBarsBefore(
+    rawSymbol: string,
+    window: ChartWindow,
+    before: number,
+    barsAsked: number,
+    sessions: Sessions = "core"
+  ): Promise<Candle[]> {
+    const symbol = rawSymbol.toUpperCase();
+    const bars = Math.min(MAX_BARS_BEFORE, Math.max(0, Math.floor(barsAsked)));
+    if (bars === 0 || !isChartWindow(window) || !Number.isFinite(before)) return [];
+    // Only the intraday windows have bars outside `core`.
+    const shown: Sessions = isIntradayStoreWindow(window) ? sessions : "core";
+    const lastBefore = <T extends { time: number }>(candles: T[]) => candles.filter((c) => c.time < before).slice(-bars);
+    return cached(`history-before:${symbol}:${window}:${shown}:${before}:${bars}`, HISTORY_TTL, async () => {
+      if (binance.CRYPTO_SYMBOLS.has(symbol)) return lastBefore(await sources.binance(symbol, { window, before, bars }));
+      if (isVix(symbol)) return lastBefore(await sources.vix(symbol, { window, before, bars }));
+      const store = getStore();
+      if (store && isStoreWindow(window)) return lastBefore(await storedDailyBefore(symbol, window, before));
+      if (store && isIntradayStoreWindow(window)) return lastBefore(await storedIntradayBefore(symbol, window, store, before, shown));
+      return lastBefore(await rangeBefore(symbol, window, before, bars, shown));
+    });
+  }
+
+  /** The stored daily series before `before`, backfilled to full history the first time
+   * (getFullDailyHistory()), aggregated into 5Y's weeks or MAX's months. */
+  async function storedDailyBefore(symbol: string, window: ChartWindow, before: number): Promise<PriceBar[]> {
+    let daily: PriceBar[];
+    try {
+      daily = (await getFullDailyHistory(symbol)).candles;
+    } catch (err) {
+      if (err instanceof NoPriceDataError) return [];
+      throw err;
+    }
+    const older = daily.filter((b) => b.time < before);
+    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    return aggregate ? aggregateBars(older, aggregate) : older;
+  }
+
+  /** An intraday window's stored series before `before`, in `sessions`, shaped as its
+   * warmup bars are (5D's into 15m bars on the clock quarters). The series is first
+   * fetched back to how far the store keeps it, unless it is already complete from there;
+   * if that fetch fails, what is stored is served. */
+  async function storedIntradayBefore(
+    symbol: string,
+    window: ChartWindow,
+    store: PriceBarStore,
+    before: number,
+    sessions: Sessions
+  ): Promise<PriceBar[]> {
+    const spec = INTRADAY_STORE_WINDOWS[window];
+    const keepFrom = intradayRetentionStart(spec.interval, now());
+    const covered = store.coveredFrom(symbol, spec.interval);
+    if (covered === null || covered > keepFrom) {
+      try {
+        await fetchIntradaySeries(symbol, store, spec.interval, keepFrom);
+      } catch (err) {
+        console.warn(
+          `[price-history] ${spec.interval} bars before ${before} for ${symbol} failed, serving stored bars:`,
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+    const stored = store.getBars(symbol, spec.interval, keepFrom, before);
+    return spec.shape(inSessions(stored, sessions), everyTradingDay);
+  }
+
+  /** The bars before `before` with no store attached: the plugins' Price Bar sources and
+   * then the built-in range providers, asked for a range reaching back far enough for
+   * `bars` of them, shaped as the store would shape them. */
+  async function rangeBefore(
+    symbol: string,
+    window: ChartWindow,
+    before: number,
+    bars: number,
+    sessions: Sessions
+  ): Promise<PriceBar[]> {
+    const spec = INTRADAY_STORE_WINDOWS[window];
+    if (spec) {
+      const from = before - dailyWarmupDays(Math.ceil(bars / spec.coreBarsPerDay)) * DAY_SECONDS;
+      const request: MarketDataBarsRequest = { symbol, interval: spec.interval, from };
+      const candles = await withFallback([
+        ...pluginAttempts(request, sessions).map(([name, fetch]): Attempt => [name, fetch]),
+        ...equityRangeAttempts(symbol, request),
+      ]);
+      const inRange = toIntradayBars(candles, spec.interval).filter((b) => b.time >= from && b.time < before);
+      return spec.shape(inSessions(inRange, sessions), everyTradingDay);
+    }
+    const aggregate = AGGREGATED_STORE_WINDOWS[window];
+    const reach =
+      aggregate === "1mo" ? (bars + 1) * 31 * DAY_SECONDS : aggregate === "1wk" ? (bars + 1) * WEEK_SECONDS : dailyWarmupDays(bars) * DAY_SECONDS;
+    const from = Math.max(FULL_HISTORY_FROM, before - reach);
+    const request: MarketDataBarsRequest = { symbol, interval: "1d", from };
+    const candles = await withFallback([
+      ...pluginAttempts(request).map(([name, fetch]): Attempt => [name, fetch]),
+      ...equityRangeAttempts(symbol, request),
+    ]);
+    const byTime = new Map<number, PriceBar>();
+    for (const b of candles.map(toDailyBar)) if (b.time >= from && b.time < before) byTime.set(b.time, b);
+    const daily = [...byTime.values()].sort((a, b) => a.time - b.time);
+    return aggregate ? aggregateBars(daily, aggregate) : daily;
+  }
+
   return {
     async getHistory(symbol, window, sessions, warmup) {
       return (await getHistoryWithFreshness(symbol, window, sessions, warmup)).candles;
@@ -1860,6 +1985,7 @@ export function createPriceHistoryService(
     getHistoryWithFreshness,
     getDailyHistory,
     getFullDailyHistory,
+    getBarsBefore,
   };
 }
 

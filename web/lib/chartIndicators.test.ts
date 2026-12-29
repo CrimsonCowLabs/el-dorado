@@ -49,6 +49,12 @@ describe("windowIndicators", () => {
     expect(windowIndicators(warmup, window, all)!.VWAP).toEqual(vwap(window));
   });
 
+  // #158: with older bars drawn before the window, VWAP stays anchored to the Chart Window.
+  it("anchors VWAP to the bars it is given when older bars are drawn", () => {
+    const anchor = window.slice(-5);
+    expect(windowIndicators(warmup, window, all, anchor)!.VWAP).toEqual(vwap(anchor));
+  });
+
   it("computes only the active indicators", () => {
     const data = windowIndicators(warmup, window, new Set(["SMA50"] as const))!;
 

@@ -61,6 +61,27 @@ export async function fetchHistory(
   return { candles: served.slice(split), warmup: served.slice(0, split), ...freshness };
 }
 
+/**
+ * Up to `bars` Price Bars at a Chart Window's Bar Interval, all before `before` (UTC epoch
+ * seconds), oldest first (#158): the page a chart scrolled left past its loaded bars draws
+ * next. Fewer than asked means the symbol's history runs out there.
+ */
+export async function fetchBarsBefore(
+  symbol: string,
+  range: string,
+  sessions: HistorySessions,
+  before: number,
+  bars: number
+): Promise<Candle[]> {
+  const query = `range=${range}${sessions === "all" ? "&sessions=all" : ""}&before=${before}&bars=${bars}`;
+  const res = await fetch(`/api/history/${encodeURIComponent(symbol)}?${query}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 /** The chart's "as of" label: shown only while the served bars are stale,
  * in the viewer's local time, e.g. "AS OF Dec 3, 14:50". */
 export function asOfLabel(history: Pick<HistoryResponse, "asOf" | "stale"> | undefined): string | null {

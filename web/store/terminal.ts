@@ -18,6 +18,10 @@ export type WidgetInstance = {
   type: WidgetType;
   symbol?: string;
   linked: boolean; // follows the globally active symbol
+  /** The widget's own saved state, kept with the Workspace (#158): the chart's Bar Interval,
+   * view, chart type, Indicators, EXT and pane sizes (lib/chartState.ts). Plain JSON; each
+   * widget type reads its own and defaults what it doesn't find. */
+  state?: Record<string, unknown>;
 };
 
 export type LayoutItem = { i: string; x: number; y: number; w: number; h: number };
@@ -30,6 +34,10 @@ type TerminalState = {
   commandOpen: boolean;
   /** The Tour (ADR-0010, eodgooch/OpenTerminal#175) is running. Not persisted, so a reload never restarts it. */
   tourOpen: boolean;
+  /** The widget filling the Workspace (#158), or null for the grid. Not persisted, and the
+   * grid's layout is never changed by it, so restoring shows the grid as it was. */
+  maximizedWidget: string | null;
+  setMaximizedWidget: (id: string | null) => void;
   setActiveSymbol: (s: string) => void;
   setCommandOpen: (open: boolean) => void;
   setTourOpen: (open: boolean) => void;
@@ -37,6 +45,7 @@ type TerminalState = {
   removeWidget: (id: string) => void;
   setWidgetSymbol: (id: string, symbol: string) => void;
   toggleLinked: (id: string) => void;
+  setWidgetState: (id: string, state: Record<string, unknown>) => void;
   setLayout: (layout: LayoutItem[]) => void;
   addToWatchlist: (s: string) => void;
   removeFromWatchlist: (s: string) => void;
@@ -77,6 +86,8 @@ export const useTerminal = create<TerminalState>()(
       ...DEFAULT_WORKSPACE,
       commandOpen: false,
       tourOpen: false,
+      maximizedWidget: null,
+      setMaximizedWidget: (id) => set({ maximizedWidget: id }),
       setActiveSymbol: (s) => {
         const sym = normalizeSymbol(s);
         if (sym) set({ activeSymbol: sym });
@@ -97,6 +108,7 @@ export const useTerminal = create<TerminalState>()(
         set((st) => ({
           widgets: st.widgets.filter((w) => w.id !== id),
           layout: st.layout.filter((l) => l.i !== id),
+          maximizedWidget: st.maximizedWidget === id ? null : st.maximizedWidget,
         })),
       setWidgetSymbol: (id, symbol) => {
         const sym = normalizeSymbol(symbol);
@@ -108,6 +120,10 @@ export const useTerminal = create<TerminalState>()(
       toggleLinked: (id) =>
         set((st) => ({
           widgets: st.widgets.map((w) => (w.id === id ? { ...w, linked: !w.linked } : w)),
+        })),
+      setWidgetState: (id, state) =>
+        set((st) => ({
+          widgets: st.widgets.map((w) => (w.id === id ? { ...w, state } : w)),
         })),
       setLayout: (layout) => set({ layout }),
       addToWatchlist: (s) => {

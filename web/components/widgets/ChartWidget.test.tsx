@@ -14,25 +14,29 @@ import type { WidgetInstance } from "../../store/terminal";
 
 vi.mock("../../store/terminal", () => ({
   useWidgetSymbol: () => "AAPL",
+  useTerminal: (select: (s: unknown) => unknown) =>
+    select({
+      maximizedWidget: null,
+      setWidgetState: vi.fn(),
+      setActiveSymbol: vi.fn(),
+      setWidgetSymbol: vi.fn(),
+      setMaximizedWidget: vi.fn(),
+    }),
 }));
 
 vi.mock("../../lib/useLivePrice", () => ({
   useLivePrice: () => ({ data: undefined, error: null, dataUpdatedAt: 0 }),
 }));
 
-// No DOM here to click the range buttons or EXT, so these tests start the widget
-// on a chosen range and EXT state by overriding useState's initial "6M" and false.
+// No DOM here to click the zoom presets or EXT, so these tests start the widget on a chosen
+// Chart Window and EXT state through its saved state (#158), as a reload does.
 const initial = vi.hoisted(() => ({ range: "6M", ext: false }));
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
-  const useState = ((init: unknown) =>
-    actual.useState(init === "6M" ? initial.range : init === false ? initial.ext : init)) as typeof actual.useState;
-  return { ...actual, useState };
-});
 
-const useQueryMock = vi.fn();
+const historyQueryMock = vi.fn();
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: (...args: unknown[]) => useQueryMock(...args),
+  useQuery: (options: { queryKey: unknown[] }) =>
+    // The symbol search's lookup, closed here, has no answer.
+    options.queryKey[0] === "search" ? { data: undefined } : historyQueryMock(options),
 }));
 
 vi.mock("../../lib/indicators", async (importOriginal) => {
@@ -40,7 +44,12 @@ vi.mock("../../lib/indicators", async (importOriginal) => {
   return { ...actual, sma: vi.fn(actual.sma) };
 });
 
-const widget: WidgetInstance = { id: "w-chart", type: "chart", linked: true };
+const widget = (): WidgetInstance => ({
+  id: "w-chart",
+  type: "chart",
+  linked: true,
+  state: { window: initial.range, ext: initial.ext },
+});
 
 const DAY = 86_400;
 const storedBars = Array.from({ length: 60 }, (_, i) => {
@@ -50,8 +59,8 @@ const storedBars = Array.from({ length: 60 }, (_, i) => {
 const AS_OF = Date.UTC(2026, 11, 3, 14, 50);
 
 function render(history: HistoryResponse | undefined, error: unknown = null) {
-  useQueryMock.mockReturnValue({ data: history, error });
-  return renderToStaticMarkup(<ChartWidget widget={widget} />);
+  historyQueryMock.mockReturnValue({ data: history, error });
+  return renderToStaticMarkup(<ChartWidget widget={widget()} />);
 }
 
 afterEach(() => {
@@ -99,7 +108,7 @@ describe("ChartWidget as-of label", () => {
 // eodgooch/OpenTerminal#224: the chart asks for warmup bars on every Chart Window, and the server
 // alone decides which windows serve them (eodgooch/OpenTerminal#232); indicators use them, drawing doesn't.
 describe("ChartWidget warmup bars", () => {
-  const queryFn = () => (useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
+  const queryFn = () => (historyQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
   it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"])("on %s asks /history for 200 warmup bars", async (range) => {
     initial.range = range;
@@ -175,7 +184,7 @@ describe("ChartWidget empty window", () => {
     initial.range = "YTD";
     vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
     render(undefined);
-    const { queryFn } = useQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> };
+    const { queryFn } = historyQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> };
 
     const history = await queryFn();
 
@@ -201,7 +210,7 @@ describe("ChartWidget empty window", () => {
 // eodgooch/OpenTerminal#216: the EXT toggle on the intraday Chart Windows.
 describe("ChartWidget EXT toggle", () => {
   const extButton = /<button[^>]*>EXT<\/button>/;
-  const queryKey = () => (useQueryMock.mock.calls[0][0] as { queryKey: unknown[] }).queryKey;
+  const queryKey = () => (historyQueryMock.mock.calls[0][0] as { queryKey: unknown[] }).queryKey;
 
   it.each(["1D", "5D", "1M"])("is offered on %s, off by default, asking for core bars", (range) => {
     initial.range = range;

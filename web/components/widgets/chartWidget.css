@@ -1,0 +1,255 @@
+/*
+ * The chart widget's TradingView-style frame (#158) in DESIGN.md's palette and type: a top
+ * bar (symbol, Bar Interval, chart type, Indicators, EXT, maximize), the OHLC legend top left
+ * and the zoom presets along the bottom. Barlow Condensed in caps for the bars' voice, Public
+ * Sans with tabular figures for the numbers; amber marks what is picked, as a lit lamp. The
+ * faces come from board.css's @font-face rules. Every rule is under .chart-widget, so the rest
+ * of the Workspace keeps globals.css's look.
+ */
+
+.chart-widget {
+  --cw-ground: #121417;
+  --cw-face: #17191c;
+  --cw-flap-top: #1d1f21;
+  --cw-well: #0c0d0f;
+  --cw-rule: #2c3035;
+  --cw-row-rule: #15171a;
+  --cw-text: #ebe8e0;
+  --cw-flap-text: #f1eee6;
+  --cw-muted: #a4a9b0;
+  --cw-steel-lo: #6b7179;
+  --cw-amber: #ffb020;
+  --cw-amber-dim: #6e5216;
+  background: var(--cw-well);
+  outline: none;
+}
+
+.chart-widget:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--cw-amber);
+}
+
+.chart-widget .chart-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  padding: 2px 4px;
+  background: var(--cw-face);
+  border-bottom: 1px solid var(--cw-rule);
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--cw-muted);
+}
+
+.chart-widget .chart-presets {
+  border-bottom: 0;
+  border-top: 1px solid var(--cw-rule);
+}
+
+.chart-widget .chart-group {
+  display: flex;
+  gap: 1px;
+}
+
+.chart-widget .chart-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--cw-rule);
+}
+
+.chart-widget .chart-btn,
+.chart-widget .chart-symbol,
+.chart-widget .chart-select {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--cw-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 1px 6px 0;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.chart-widget .chart-btn:hover,
+.chart-widget .chart-symbol:hover,
+.chart-widget .chart-select:hover {
+  color: var(--cw-text);
+  background: var(--cw-flap-top);
+}
+
+.chart-widget .chart-btn.active {
+  color: var(--cw-flap-text);
+  border-bottom-color: var(--cw-amber);
+}
+
+.chart-widget .chart-btn:focus-visible,
+.chart-widget .chart-symbol:focus-visible,
+.chart-widget .chart-select:focus-visible {
+  outline: 1px solid var(--cw-amber);
+  outline-offset: -1px;
+}
+
+.chart-widget .chart-symbol {
+  color: var(--cw-flap-text);
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 4.5em;
+  text-align: left;
+}
+
+.chart-widget .chart-select {
+  border-bottom: 2px solid transparent;
+  appearance: auto;
+}
+.chart-widget .chart-select option {
+  background: var(--cw-face);
+  color: var(--cw-text);
+}
+
+.chart-widget .chart-status {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  padding: 0 4px;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.chart-widget .chart-menu-root,
+.chart-widget .chart-search {
+  position: relative;
+}
+
+.chart-widget .chart-search input {
+  width: 9em;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 13px;
+  text-transform: uppercase;
+  color: var(--cw-text);
+  background: var(--cw-well);
+  border: 1px solid var(--cw-amber);
+  border-radius: 0;
+  padding: 1px 6px;
+  line-height: 18px;
+}
+
+.chart-widget .chart-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 30;
+  min-width: 9em;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0;
+  margin: 0;
+  list-style: none;
+  background: var(--cw-face);
+  border: 1px solid var(--cw-rule);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+}
+
+.chart-widget .chart-menu-item {
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  color: var(--cw-muted);
+  background: transparent;
+  border: 0;
+  border-left: 2px solid transparent;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.chart-widget .chart-menu-item:hover {
+  background: var(--cw-flap-top);
+  color: var(--cw-text);
+}
+.chart-widget .chart-menu-item.active {
+  color: var(--cw-flap-text);
+  border-left-color: var(--cw-amber);
+}
+
+.chart-widget .chart-search-results {
+  min-width: 22em;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.chart-widget .chart-search-results li {
+  display: flex;
+  gap: 10px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 12px;
+  color: var(--cw-text);
+}
+.chart-widget .chart-search-results li[aria-selected="true"],
+.chart-widget .chart-search-results li:hover {
+  background: var(--cw-flap-top);
+}
+.chart-widget .chart-search-symbol {
+  min-width: 5.5em;
+  font-weight: 700;
+}
+.chart-widget .chart-search-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cw-muted);
+}
+.chart-widget .chart-search-exchange {
+  color: var(--cw-steel-lo);
+}
+
+.chart-widget .chart-legend {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 95%;
+  pointer-events: none;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-feature-settings: "tnum" 1;
+  font-size: 11px;
+  color: var(--cw-muted);
+}
+
+.chart-widget .chart-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.chart-widget .chart-legend b {
+  font-weight: 500;
+}
+.chart-widget .chart-legend b:not(.up):not(.down) {
+  color: var(--cw-text);
+}
+
+.chart-widget .chart-legend-symbol,
+.chart-widget .chart-legend-interval {
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  color: var(--cw-flap-text);
+}
+
+.chart-widget .chart-canvas {
+  /* Pan and pinch belong to the chart on a tablet, not to the page. */
+  touch-action: none;
+}

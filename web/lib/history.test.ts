@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { asOfLabel, fetchHistory, readFreshness } from "./history";
+import { asOfLabel, fetchBarsBefore, fetchHistory, readFreshness } from "./history";
 import { bollinger, macd, rsi, sma } from "./indicators";
 
 const DAY = 86_400;
@@ -111,6 +111,28 @@ describe("fetchHistory", () => {
     expect(finite(boll.upper) && finite(boll.middle) && finite(boll.lower)).toBe(true);
     const m = macd(candles);
     expect(finite(m.macd) && finite(m.signal) && finite(m.histogram)).toBe(true);
+  });
+});
+
+// #158: the page of older bars a chart scrolled left asks for.
+describe("fetchBarsBefore", () => {
+  it("asks for the bars before a time at the window's Bar Interval, in the chart's sessions", async () => {
+    const fetchMock = stubFetch(200, storedBars.slice(0, 3));
+
+    const older = await fetchBarsBefore("BRK-B", "1D", "all", 1_780_000_000, 500);
+    await fetchBarsBefore("AAPL", "6M", "core", 1_780_000_000, 500);
+
+    expect(older).toEqual(storedBars.slice(0, 3));
+    expect(fetchMock.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
+      "/api/history/BRK-B?range=1D&sessions=all&before=1780000000&bars=500",
+      "/api/history/AAPL?range=6M&before=1780000000&bars=500",
+    ]);
+  });
+
+  it("throws the server's error", async () => {
+    stubFetch(502, { error: "All data providers are temporarily unavailable." });
+
+    await expect(fetchBarsBefore("AAPL", "6M", "core", 1, 500)).rejects.toThrow("All data providers");
   });
 });
 

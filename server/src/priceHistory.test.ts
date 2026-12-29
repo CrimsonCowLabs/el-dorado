@@ -15,6 +15,7 @@ import {
   aggregateBars,
   isDailyRange,
   isIntradayRange,
+  MAX_BARS_BEFORE,
   MAX_WARMUP_BARS,
   NoPriceDataError,
   sliceWithWarmup,
@@ -3066,5 +3067,178 @@ describe("price-history service: a symbol's full daily history (#147)", () => {
 
       expect(run).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+// ---- older Price Bars for a chart scrolled left (#158) ----
+
+describe("price-history service: the bars before a time (#158)", () => {
+  let store: PriceBarStore;
+  beforeEach(() => {
+    store = openPriceBarStore(":memory:");
+  });
+  afterEach(() => store.close());
+
+  const history = dailySeries("2015-01-05", "2026-12-03");
+  const deep = (overrides: Partial<PriceHistorySources> = {}) =>
+    sources({ nasdaq: ranged(history), appendTodaysBar: vi.fn(async (_s: string, c: Candle[]) => c), ...overrides });
+  const service = (s: PriceHistorySources) => createPriceHistoryService(s, { store, now: () => NOW });
+
+  it("serves the daily bars before the first loaded one, backfilled once and then from the store", async () => {
+    const { sources: s, calls } = deep();
+    const svc = service(s);
+    const warmed = await svc.getHistoryWithFreshness("OLDDAILY", "6M", "core", 200);
+    const first = warmed.candles[0].time;
+
+    const older = await svc.getBarsBefore("OLDDAILY", "6M", first, 300);
+    const oldest = await svc.getBarsBefore("OLDDAILY", "6M", older[0].time, 300);
+
+    expect(older).toHaveLength(300);
+    expect(older.at(-1)!.time).toBe(history[history.findIndex((c) => c.time === first) - 1].time);
+    expect(older.every((b) => b.time < first)).toBe(true);
+    expect(oldest.at(-1)!.time).toBeLessThan(older[0].time);
+    // One full-history backfill serves every later page.
+    expect(s.nasdaq).toHaveBeenCalledWith("OLDDAILY", { dailyFrom: 0 });
+    expect(calls.filter((c) => c === "nasdaq")).toHaveLength(2);
+  });
+
+  it("serves fewer bars than asked at the start of the symbol's history, then none", async () => {
+    const svc = service(deep().sources);
+    const second = history[1].time;
+
+    const atStart = await svc.getBarsBefore("OLDSTART", "1Y", second, 300);
+    const beyond = await svc.getBarsBefore("OLDSTART", "1Y", history[0].time, 300);
+
+    expect(atStart).toEqual([{ ...history[0] }]);
+    expect(beyond).toEqual([]);
+  });
+
+  it.each([
+    ["5Y", "1wk"],
+    ["MAX", "1mo"],
+  ] as const)("serves %s's older bars as %s bars aggregated from the stored daily series", async (window, interval) => {
+    const svc = service(deep().sources);
+    const loaded = await svc.getHistory(`OLDAGG${window}`, window);
+    const first = loaded[0].time;
+
+    const older = await svc.getBarsBefore(`OLDAGG${window}`, window, first, 10);
+
+    const daily = history.filter((c) => c.time < first).map((c) => ({ ...c }));
+    expect(older).toEqual(aggregateBars(daily, interval).slice(-10));
+  });
+
+  it("serves none for a symbol with no Price Bars at all", async () => {
+    const { sources: s } = sources({ nasdaq: async () => [], yahoo: async () => [] });
+
+    await expect(service(s).getBarsBefore("OLDNONE", "6M", utc("2026-01-05"), 300)).resolves.toEqual([]);
+  });
+
+  it("caps a request at MAX_BARS_BEFORE bars and serves none for an unknown window", async () => {
+    const svc = service(deep().sources);
+
+    await expect(svc.getBarsBefore("OLDCAP", "6M", utc("2026-01-05"), 5000)).resolves.toHaveLength(MAX_BARS_BEFORE);
+    await expect(svc.getBarsBefore("OLDCAP", "2W", utc("2026-01-05"), 10)).resolves.toEqual([]);
+  });
+
+  describe("intraday windows", () => {
+    const MONDAY = new Date("2026-11-30T15:00:00Z");
+
+    /** 5m bars in early, core and late from `fromDay` until `until`; volume 1 in core, 0 outside. */
+    function fiveMinute(fromDay: string, until: number): Candle[] {
+      const out: Candle[] = [];
+      for (let t = utc(fromDay); t < until; t += 300) {
+        const equity = marketSession(new Date(t * 1000)).equity;
+        if (equity === "closed" || equity === "overnight") continue;
+        out.push({ time: t, open: t, high: t + 1, low: t - 1, close: t, volume: equity === "core" ? 1 : 0 });
+      }
+      return out;
+    }
+    const fiveMinuteSource: EquityCandleSource = async (_symbol, req) => {
+      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      return fiveMinute("2026-09-01", MONDAY.getTime() / 1000).filter((c) => c.time >= req.from && c.time < (req.to ?? Infinity));
+    };
+    const svc = (s: PriceHistorySources) => createPriceHistoryService(s, { store, now: () => MONDAY });
+
+    it("serves 1D's older 5m bars in core, fetched back as far as the store keeps them", async () => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource });
+      const service5m = svc(s);
+      const warmed = await service5m.getHistoryWithFreshness("OLD1D", "1D", "core", 200);
+      const first = warmed.candles[0].time;
+
+      const older = await service5m.getBarsBefore("OLD1D", "1D", first, 300);
+
+      expect(older).toHaveLength(300);
+      expect(older.every((b) => b.volume === 1 && b.time < first)).toBe(true);
+      // Contiguous with the loaded bars: the newest older bar is the core bar just before them.
+      const allCore = fiveMinute("2026-09-01", MONDAY.getTime() / 1000).filter((c) => c.volume === 1);
+      const firstIdx = allCore.findIndex((c) => c.time === first);
+      expect(older.at(-1)!.time).toBe(allCore[firstIdx - 1].time);
+      // The series is fetched back from where it was complete to how far the store keeps it.
+      expect(s.yahoo).toHaveBeenLastCalledWith("OLD1D", expect.objectContaining({ interval: "5m", to: expect.any(Number) }));
+    });
+
+    it("runs out where the store stops keeping 5m bars", async () => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource });
+      const service5m = svc(s);
+      let before = (await service5m.getHistoryWithFreshness("OLDRUN", "1D", "core", 200)).candles[0].time;
+      const pages: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        const page = await service5m.getBarsBefore("OLDRUN", "1D", before, 1000);
+        pages.push(page.length);
+        if (page.length < 1000) break;
+        before = page[0].time;
+      }
+
+      expect(pages.at(-1)!).toBeLessThan(1000);
+      expect(pages.length).toBeLessThan(20);
+    });
+
+    it("serves 5D's older bars as 15m bars on the clock quarters, every session with EXT on", async () => {
+      const { sources: s } = sources({ yahoo: fiveMinuteSource });
+      const service5m = svc(s);
+      const first = (await service5m.getHistoryWithFreshness("OLD5D", "5D", "all", 200)).candles[0].time;
+
+      const older = await service5m.getBarsBefore("OLD5D", "5D", first, 100, "all");
+
+      expect(older).toHaveLength(100);
+      expect(older.every((b) => b.time % 900 === 0 && b.time < first)).toBe(true);
+      expect(older.some((b) => b.volume === 0)).toBe(true);
+      // Contiguous with the loaded bars: the newest older bar is the quarter just before them.
+      const quarters = aggregateBars(fiveMinute("2026-09-01", MONDAY.getTime() / 1000), "15m");
+      expect(older.at(-1)!.time).toBe(quarters[quarters.findIndex((q) => q.time === first) - 1].time);
+    });
+  });
+
+  it("asks Binance for crypto's bars before, at the window's own interval", async () => {
+    const binance = vi.fn(async (_symbol: string, request: unknown) => {
+      const { before } = request as { before: number };
+      return [1, 2, 3].map((i) => ({ ...bar(1), time: before - i * 300 })).reverse();
+    });
+    const { sources: s } = sources({ binance });
+
+    const older = await createPriceHistoryService(s).getBarsBefore("BTC", "1D", 1_800_000_000, 3);
+
+    expect(binance).toHaveBeenCalledWith("BTC", { window: "1D", before: 1_800_000_000, bars: 3 });
+    expect(older.map((b) => b.time)).toEqual([1_800_000_000 - 900, 1_800_000_000 - 600, 1_800_000_000 - 300]);
+  });
+
+  it("serves VIX's closes before, from FRED's series", async () => {
+    const vix = vi.fn(async () => [{ ...bar(20), time: 100 }]);
+    const { sources: s } = sources({ vix });
+
+    await expect(createPriceHistoryService(s).getBarsBefore("^VIX", "1Y", 1000, 5)).resolves.toEqual([{ ...bar(20), time: 100 }]);
+    expect(vix).toHaveBeenCalledWith("^VIX", { window: "1Y", before: 1000, bars: 5 });
+  });
+
+  it("asks the range providers with no store attached", async () => {
+    const { sources: s } = sources({ nasdaq: ranged(history) });
+    const svc = createPriceHistoryService(s, { now: () => NOW, priceBarSources: () => [] });
+    const before = utc("2026-06-01");
+
+    const older = await svc.getBarsBefore("OLDNOSTORE", "6M", before, 50);
+
+    expect(older).toHaveLength(50);
+    expect(older.at(-1)!.time).toBe(utc("2026-05-29"));
+    expect(s.nasdaq).toHaveBeenCalledWith("OLDNOSTORE", { dailyFrom: before - (Math.ceil((50 * 7) / 5) + 14) * DAY });
   });
 });

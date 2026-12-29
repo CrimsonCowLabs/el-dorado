@@ -1,8 +1,10 @@
 "use client";
 
+import "../board/board.css";
+import "./chartWidget.css";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createChart,
   CandlestickSeries,
@@ -12,25 +14,49 @@ import {
   BarSeries,
   type IChartApi,
   type ISeriesApi,
+  type LogicalRange as ChartLogicalRange,
   type SeriesType,
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
+import { INDICATOR_WARMUP_BARS, windowIndicators, type IndicatorData } from "../../lib/chartIndicators";
+import {
+  carriedRange,
+  chartBars,
+  nearFirstBar,
+  needsOlderFor,
+  NO_OLDER_BARS,
+  OLDER_PAGE_BARS,
+  oldestLoaded,
+  presetRange,
+  rangeOf,
+  viewOf,
+  type LogicalRange,
+  type OlderBars,
+} from "../../lib/chartSeries";
+import {
+  activePreset,
+  BAR_INTERVALS,
+  CHART_TYPES,
+  CHART_WINDOWS,
+  pickInterval,
+  pickPreset,
+  readChartState,
+  toggleIndicator,
+  type ChartState,
+  type ChartType,
+  type ChartView,
+} from "../../lib/chartState";
 import { chartTimeOptions } from "../../lib/chartTime";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
-import { asOfLabel, fetchHistory } from "../../lib/history";
-import { INDICATOR_WARMUP_BARS, INDICATORS, windowIndicators, type Indicator } from "../../lib/chartIndicators";
+import { asOfLabel, fetchBarsBefore, fetchHistory } from "../../lib/history";
 import type { Point } from "../../lib/indicators";
 import { applyLiveTick, LIVE_TICK_RANGES, shouldApplyLiveTick } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
-import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
-
-const RANGES = ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"] as const;
-const CHART_TYPES = ["candles", "bars", "line", "area"] as const;
-
-type Range = (typeof RANGES)[number];
-type ChartType = (typeof CHART_TYPES)[number];
+import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
+import ChartIndicatorsMenu from "./ChartIndicatorsMenu";
+import ChartSymbolSearch from "./ChartSymbolSearch";
 
 const ts = (t: number) => t as UTCTimestamp;
 const toMap = (pts: Point[]) => new Map(pts.map((p) => [p.time, p.value]));
@@ -40,21 +66,150 @@ const INDICATOR_COLOR: Record<string, string> = {
   VWAP: "#80cbc4", RSI: "#ff9900", BOLL: "#ff9900", MACD: "#4fc3f7",
 };
 
+const CHART_TYPE_LABEL: Record<ChartType, string> = { candles: "Candles", bars: "Bars", line: "Line", area: "Area" };
+
+// DESIGN.md's palette for the chart's own canvas: the well behind it, row rules for the grid,
+// rules for its borders, muted text for its scales, Public Sans with tabular figures.
+const CANVAS = {
+  background: "#0c0d0f",
+  grid: "#15171a",
+  rule: "#2c3035",
+  text: "#a4a9b0",
+  font: '"Public Sans", system-ui, sans-serif',
+};
+
+/** How long after the last pan or zoom the view is saved to the Workspace. */
+const SAVE_VIEW_MS = 500;
+/** How long a failed scroll-back waits before it is tried again. */
+const OLDER_RETRY_MS = 10_000;
+
+/** The lightweight-charts series one chart draws, rebuilt when its chart type or Indicators change. */
+type SeriesSet = {
+  key: string;
+  price: ISeriesApi<SeriesType>;
+  setData: (drawn: Candle[], indicators: IndicatorData | null, dimExtended: boolean) => void;
+  /** The pane ids, in pane order: `price`, then each pane Indicator's. */
+  panes: string[];
+  remove: () => void;
+};
+
+function buildSeries(chart: IChartApi, chartType: ChartType, indicators: IndicatorData | null, key: string): SeriesSet {
+  const created: ISeriesApi<SeriesType>[] = [];
+  const add = <T extends SeriesType>(s: ISeriesApi<T>) => {
+    created.push(s as unknown as ISeriesApi<SeriesType>);
+    return s;
+  };
+  const upColor = "#00c853";
+  const downColor = "#ff3d3d";
+
+  // With EXT on, bars outside `core` carry dimmed per-bar colours (eodgooch/OpenTerminal#216).
+  let price: ISeriesApi<SeriesType>;
+  let setPrice: (drawn: Candle[], dim: boolean) => void;
+  if (chartType === "candles" || chartType === "bars") {
+    price =
+      chartType === "candles"
+        ? add(chart.addSeries(CandlestickSeries, {
+            upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
+            wickUpColor: upColor, wickDownColor: downColor,
+          }))
+        : // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
+          add(chart.addSeries(BarSeries, { upColor, downColor }));
+    setPrice = (drawn, dim) => price.setData(priceBarData(drawn, dim));
+  } else {
+    price =
+      chartType === "line"
+        ? add(chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 }))
+        : add(chart.addSeries(AreaSeries, { lineColor: "#ff9900", topColor: "rgba(255,153,0,0.25)", bottomColor: "rgba(255,153,0,0)" }));
+    setPrice = (drawn) => price.setData(drawn.map((c) => ({ time: ts(c.time), value: c.close })));
+  }
+
+  // volume histogram on its own scale at the bottom of the main pane
+  const vol = add(chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" } }));
+  vol.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+
+  const setters: Array<(d: IndicatorData) => void> = [];
+  const points = (pts: Point[]) => pts.map((p) => ({ time: ts(p.time), value: p.value }));
+  const overlay = (color: string, pick: (d: IndicatorData) => Point[] | undefined) => {
+    const s = add(chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false }));
+    setters.push((d) => s.setData(points(pick(d) ?? [])));
+  };
+  if (indicators?.SMA20) overlay(INDICATOR_COLOR.SMA20, (d) => d.SMA20 ?? undefined);
+  if (indicators?.SMA50) overlay(INDICATOR_COLOR.SMA50, (d) => d.SMA50 ?? undefined);
+  if (indicators?.SMA200) overlay(INDICATOR_COLOR.SMA200, (d) => d.SMA200 ?? undefined);
+  if (indicators?.EMA20) overlay(INDICATOR_COLOR.EMA20, (d) => d.EMA20 ?? undefined);
+  if (indicators?.VWAP) overlay(INDICATOR_COLOR.VWAP, (d) => d.VWAP ?? undefined);
+  if (indicators?.BOLL) {
+    overlay("rgba(255,153,0,0.5)", (d) => d.BOLL?.upper);
+    overlay("rgba(255,153,0,0.8)", (d) => d.BOLL?.middle);
+    overlay("rgba(255,153,0,0.5)", (d) => d.BOLL?.lower);
+  }
+
+  const panes = ["price"];
+  if (indicators?.RSI) {
+    const s = add(chart.addSeries(LineSeries, { color: INDICATOR_COLOR.RSI, lineWidth: 1 }, panes.length));
+    panes.push("RSI");
+    setters.push((d) => s.setData(points(d.RSI ?? [])));
+  }
+  if (indicators?.MACD) {
+    const pane = panes.length;
+    panes.push("MACD");
+    const h = add(chart.addSeries(HistogramSeries, { color: "#4fc3f7" }, pane));
+    const m = add(chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 }, pane));
+    const sig = add(chart.addSeries(LineSeries, { color: "#ffffff", lineWidth: 1 }, pane));
+    setters.push((d) => {
+      if (!d.MACD) return;
+      h.setData(d.MACD.histogram.map((p) => ({ time: ts(p.time), value: p.value, color: p.value >= 0 ? "rgba(0,200,83,0.6)" : "rgba(255,61,61,0.6)" })));
+      m.setData(points(d.MACD.macd));
+      sig.setData(points(d.MACD.signal));
+    });
+  }
+
+  return {
+    key,
+    price,
+    panes,
+    setData(drawn, data, dim) {
+      setPrice(drawn, dim);
+      vol.setData(
+        drawn.map((c) => ({ time: ts(c.time), value: c.volume, color: c.close >= c.open ? "rgba(0,200,83,0.4)" : "rgba(255,61,61,0.4)" }))
+      );
+      if (data) for (const set of setters) set(data);
+    },
+    remove() {
+      for (const s of created) chart.removeSeries(s);
+    },
+  };
+}
+
 export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
-  const [range, setRange] = useState<Range>("6M");
-  const [chartType, setChartType] = useState<ChartType>("candles");
-  const [active, setActive] = useState<Set<Indicator>>(new Set(["SMA20"]));
+  const setWidgetState = useTerminal((s) => s.setWidgetState);
+  const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
+  const setWidgetSymbol = useTerminal((s) => s.setWidgetSymbol);
+  const maximized = useTerminal((s) => s.maximizedWidget === widget.id);
+  const setMaximizedWidget = useTerminal((s) => s.setMaximizedWidget);
+
+  // Everything the User chooses is saved in the widget's Workspace entry (#158).
+  const state = useMemo(() => readChartState(widget.state), [widget.state]);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const save = useCallback(
+    (next: ChartState) => setWidgetState(widget.id, next as unknown as Record<string, unknown>),
+    [setWidgetState, widget.id]
+  );
+
+  const range = state.window;
   // EXT (eodgooch/OpenTerminal#216): show extended-hours bars, dimmed, on 1D/5D/1M. Off by default,
   // so the chart and its indicators stay on regular-hours (`core`) bars.
-  const [ext, setExt] = useState(false);
-  const sessions = historySessions(range, ext);
+  const sessions = historySessions(range, state.ext);
   // EXT is in effect only on the windows that offer it.
   const showExtended = sessions === "all";
+  const active = useMemo(() => new Set(state.indicators), [state.indicators]);
   const [legend, setLegend] = useState<Candle | null>(null);
+  const [search, setSearch] = useState<{ open: boolean; with: string }>({ open: false, with: "" });
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const priceSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const seriesRef = useRef<SeriesSet | null>(null);
   // Baseline for merging live ticks: the last authoritative candle, extended
   // in place as ticks come in, until the next history refetch replaces it.
   const lastMergedCandleRef = useRef<Candle | null>(null);
@@ -68,12 +223,98 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     queryFn: () => fetchHistory(symbol, range, sessions, INDICATOR_WARMUP_BARS),
     refetchInterval: LIVE_TICK_RANGES.has(range) ? 8_000 : 60_000,
   });
-  // The window's bars: everything drawn (candles, volume, the legend) reads these.
+  // The window's bars.
   const candles = history?.candles;
-  const warmupBars = history?.warmup;
   // Shown while every provider is failing and stored bars are served instead
   // (issue eodgooch/OpenTerminal#162); the next fresh response hides it.
   const asOf = asOfLabel(history);
+
+  // ---- older Price Bars, loaded as the chart is scrolled left (#158) ----
+  const loadKey = `${symbol}|${range}|${sessions}`;
+  // The pages belong to one load and one oldest window bar: a new day's 1D window, or another
+  // symbol, starts again from its own warmup bars.
+  const baseOldest = history ? (history.warmup?.[0] ?? history.candles[0])?.time ?? null : null;
+  const [olderState, setOlderState] = useState<{ key: string; anchor: number | null } & OlderBars>({
+    key: "",
+    anchor: null,
+    ...NO_OLDER_BARS,
+  });
+  const older: OlderBars = olderState.key === loadKey && olderState.anchor === baseOldest ? olderState : NO_OLDER_BARS;
+  const bars = useMemo(
+    () => (history ? chartBars(history, older) : { drawn: [] as Candle[], hidden: [] as Candle[] }),
+    [history, older]
+  );
+  const drawn = bars.drawn;
+  const loadingOlderRef = useRef<{ key: string; until: number } | null>(null);
+
+  const loadOlder = useCallback(() => {
+    if (!history || older.exhausted) return;
+    const before = oldestLoaded(bars);
+    if (before === null) return;
+    const busy = loadingOlderRef.current;
+    if (busy && busy.key === `${loadKey}|${before}` && Date.now() < busy.until) return;
+    const key = `${loadKey}|${before}`;
+    loadingOlderRef.current = { key, until: Number.POSITIVE_INFINITY };
+    fetchBarsBefore(symbol, range, sessions, before, OLDER_PAGE_BARS).then(
+      (page) => {
+        const fresh = page.filter((c) => c.time < before);
+        setOlderState((prev) => {
+          const kept = prev.key === loadKey && prev.anchor === baseOldest ? prev.bars : [];
+          return { key: loadKey, anchor: baseOldest, bars: [...fresh, ...kept], exhausted: page.length < OLDER_PAGE_BARS };
+        });
+        loadingOlderRef.current = null;
+      },
+      () => {
+        // Tried again on the next scroll after a while, not in a loop.
+        loadingOlderRef.current = { key, until: Date.now() + OLDER_RETRY_MS };
+      }
+    );
+  }, [history, older.exhausted, bars, loadKey, symbol, range, sessions, baseOldest]);
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+
+  // ---- the view ----
+  // A saved view waiting to be shown: restored on load, or kept from before a Bar Interval
+  // change. It stays until the bars it needs are loaded (or history runs out), or the User
+  // moves the chart.
+  const pendingViewRef = useRef<ChartView | null>(state.view);
+  // The User has moved the chart since its zoom preset was picked.
+  const userMovedRef = useRef(state.view !== null);
+  // The visible span is changing because of the User (a drag, pinch or wheel), not the code.
+  const userDrivingRef = useRef(false);
+  const drawnTimesRef = useRef<number[]>([]);
+  const saveViewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [presetNonce, setPresetNonce] = useState(0);
+
+  const saveViewSoon = useCallback(() => {
+    if (saveViewTimer.current) clearTimeout(saveViewTimer.current);
+    saveViewTimer.current = setTimeout(() => {
+      saveViewTimer.current = null;
+      const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+      const view = r ? viewOf(r, drawnTimesRef.current) : null;
+      if (view) save({ ...stateRef.current, view });
+    }, SAVE_VIEW_MS);
+  }, [save]);
+  // A view not saved yet when the widget goes (maximized, restored, removed) is saved now.
+  const flushViewRef = useRef<() => void>(() => {});
+  flushViewRef.current = () => {
+    if (!saveViewTimer.current) return;
+    clearTimeout(saveViewTimer.current);
+    saveViewTimer.current = null;
+    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+    const view = r ? viewOf(r, drawnTimesRef.current) : null;
+    if (view) save({ ...stateRef.current, view });
+  };
+  useEffect(() => () => flushViewRef.current(), []);
+
+  // Another symbol, window or sessions loads other bars: the saved view (if the User moved
+  // the chart) is shown again over them, as on a reload.
+  const loadKeyRef = useRef(loadKey);
+  useEffect(() => {
+    if (loadKeyRef.current === loadKey) return;
+    loadKeyRef.current = loadKey;
+    pendingViewRef.current = stateRef.current.view;
+  }, [loadKey]);
 
   // Same fast-polled quote the quote widget uses, shared via the react-query
   // cache — only polled while on an intraday range (1D/5D), where live-ticking applies.
@@ -119,16 +360,19 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Fast time -> candle lookup for the crosshair legend, independent of chart type.
   const byTime = useMemo(() => {
     const m = new Map<number, Candle>();
-    for (const c of candles ?? []) m.set(c.time, c);
+    for (const c of drawn) m.set(c.time, c);
     return m;
-  }, [candles]);
+  }, [drawn]);
+  const byTimeRef = useRef(byTime);
+  byTimeRef.current = byTime;
 
-  // Computed once per candles/active change, shared by both the chart overlays
+  // Computed once per bars/active change, shared by both the chart overlays
   // below and the hover legend — avoids recomputing the same series twice.
-  // Computed over the warmup bars too, but cut to the window (eodgooch/OpenTerminal#224).
+  // Computed over the hidden warmup bars too, but cut to what is drawn (eodgooch/OpenTerminal#224);
+  // VWAP stays anchored to the Chart Window's own bars.
   const indicatorData = useMemo(
-    () => (candles ? windowIndicators(warmupBars ?? [], candles, active) : null),
-    [candles, warmupBars, active]
+    () => (candles && drawn.length > 0 ? windowIndicators(bars.hidden, drawn, active, candles) : null),
+    [candles, drawn, bars.hidden, active]
   );
 
   const indicatorMaps = useMemo(() => {
@@ -184,121 +428,157 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [legend, indicatorMaps]);
 
   useEffect(() => {
-    setLegend(candles && candles.length > 0 ? candles[candles.length - 1] : null);
-  }, [candles]);
+    setLegend(drawn.length > 0 ? drawn[drawn.length - 1] : null);
+  }, [drawn]);
 
+  // ---- the chart itself: made once, its series and data updated in place ----
+  const hasBars = drawn.length > 0;
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || !candles || candles.length === 0) return;
-
-    // Times are shown whenever the bars are intraday (1D/5D, and 1M's hourly
-    // bars), never for daily UTC-midnight bars such as VIX's (issue eodgooch/OpenTerminal#167).
-    const time = chartTimeOptions(candles);
+    if (!el || !hasBars) return;
     const chart = createChart(el, {
-      layout: { background: { color: "#0a0a0a" }, textColor: "#808080", fontSize: 10, attributionLogo: false },
-      grid: { vertLines: { color: "#1a1a1a" }, horzLines: { color: "#1a1a1a" } },
+      layout: {
+        background: { color: CANVAS.background },
+        textColor: CANVAS.text,
+        fontSize: 11,
+        fontFamily: CANVAS.font,
+        attributionLogo: false,
+        panes: { separatorColor: CANVAS.rule, separatorHoverColor: "rgba(255,176,32,0.25)" },
+      },
+      grid: { vertLines: { color: CANVAS.grid }, horzLines: { color: CANVAS.grid } },
       crosshair: { mode: 0 },
-      timeScale: { borderColor: "#262626", ...time.timeScale },
-      localization: time.localization,
-      rightPriceScale: { borderColor: "#262626" },
+      timeScale: { borderColor: CANVAS.rule },
+      rightPriceScale: { borderColor: CANVAS.rule },
       autoSize: true,
-      // Mouse-wheel is left free for page scrolling — zoom via drag, pinch, or the range buttons instead.
+      // Mouse-wheel is left free for page scrolling in the grid — zoom via drag, pinch (a
+      // tablet's two fingers), or the zoom presets; a maximized chart takes the wheel (below).
       handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
       handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
     });
     chartRef.current = chart;
 
-    const upColor = "#00c853";
-    const downColor = "#ff3d3d";
-
-    // With EXT on, bars outside `core` carry dimmed per-bar colours (eodgooch/OpenTerminal#216).
-    let priceSeries: ISeriesApi<SeriesType>;
-    if (chartType === "candles") {
-      priceSeries = chart.addSeries(CandlestickSeries, {
-        upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
-        wickUpColor: upColor, wickDownColor: downColor,
-      });
-      priceSeries.setData(priceBarData(candles, showExtended));
-    } else if (chartType === "bars") {
-      priceSeries = chart.addSeries(BarSeries, { upColor, downColor });
-      // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
-      priceSeries.setData(priceBarData(candles, showExtended));
-    } else if (chartType === "line") {
-      priceSeries = chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 });
-      priceSeries.setData(candles.map((c) => ({ time: ts(c.time), value: c.close })));
-    } else {
-      priceSeries = chart.addSeries(AreaSeries, { lineColor: "#ff9900", topColor: "rgba(255,153,0,0.25)", bottomColor: "rgba(255,153,0,0)" });
-      priceSeries.setData(candles.map((c) => ({ time: ts(c.time), value: c.close })));
-    }
-    priceSeriesRef.current = priceSeries;
-    // Reset the live-tick baseline to the fresh authoritative last candle —
-    // this is what reconciles any in-progress live ticks with the server data.
-    lastMergedCandleRef.current = candles[candles.length - 1] ?? null;
-
-    // volume histogram on its own scale at the bottom of the main pane
-    const vol = chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" } });
-    vol.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-    vol.setData(
-      candles.map((c) => ({ time: ts(c.time), value: c.volume, color: c.close >= c.open ? "rgba(0,200,83,0.4)" : "rgba(255,61,61,0.4)" }))
-    );
-
-    const overlay = (points: Point[], color: string) =>
-      chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false })
-        .setData(points.map((p) => ({ time: ts(p.time), value: p.value })));
-
-    if (indicatorData?.SMA20) overlay(indicatorData.SMA20, INDICATOR_COLOR.SMA20);
-    if (indicatorData?.SMA50) overlay(indicatorData.SMA50, INDICATOR_COLOR.SMA50);
-    if (indicatorData?.SMA200) overlay(indicatorData.SMA200, INDICATOR_COLOR.SMA200);
-    if (indicatorData?.EMA20) overlay(indicatorData.EMA20, INDICATOR_COLOR.EMA20);
-    if (indicatorData?.VWAP) overlay(indicatorData.VWAP, INDICATOR_COLOR.VWAP);
-    if (indicatorData?.BOLL) {
-      overlay(indicatorData.BOLL.upper, "rgba(255,153,0,0.5)");
-      overlay(indicatorData.BOLL.middle, "rgba(255,153,0,0.8)");
-      overlay(indicatorData.BOLL.lower, "rgba(255,153,0,0.5)");
-    }
-
-    let paneIdx = 1;
-    if (indicatorData?.RSI) {
-      const s = chart.addSeries(LineSeries, { color: INDICATOR_COLOR.RSI, lineWidth: 1 }, paneIdx++);
-      s.setData(indicatorData.RSI.map((p) => ({ time: ts(p.time), value: p.value })));
-    }
-    if (indicatorData?.MACD) {
-      const m = indicatorData.MACD;
-      const pane = paneIdx++;
-      chart.addSeries(HistogramSeries, { color: "#4fc3f7" }, pane).setData(
-        m.histogram.map((p) => ({ time: ts(p.time), value: p.value, color: p.value >= 0 ? "rgba(0,200,83,0.6)" : "rgba(255,61,61,0.6)" }))
-      );
-      chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 }, pane).setData(
-        m.macd.map((p) => ({ time: ts(p.time), value: p.value }))
-      );
-      chart.addSeries(LineSeries, { color: "#ffffff", lineWidth: 1 }, pane).setData(
-        m.signal.map((p) => ({ time: ts(p.time), value: p.value }))
-      );
-    }
-
+    const onRange = (r: ChartLogicalRange | null) => {
+      if (!r || !userDrivingRef.current) return;
+      userMovedRef.current = true;
+      pendingViewRef.current = null;
+      saveViewSoon();
+      if (nearFirstBar(r)) loadOlderRef.current();
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
-        setLegend(lastMergedCandleRef.current ?? candles[candles.length - 1]);
+        setLegend(lastMergedCandleRef.current);
         return;
       }
-      const hit = byTime.get(param.time as number);
+      const hit = byTimeRef.current.get(param.time as number);
       if (hit) setLegend(hit);
     });
 
-    chart.timeScale().fitContent();
+    // What the User does to the chart, so its range changes are saved as their view.
+    const drive = () => {
+      userDrivingRef.current = true;
+    };
+    const driveIfPressed = (e: PointerEvent) => {
+      if (e.buttons) drive();
+    };
+    // A pane separator dragged: keep each pane's share of the height.
+    const savePanes = () => {
+      const set = seriesRef.current;
+      if (!set) return;
+      const panes = chart.panes();
+      const sizes = { ...stateRef.current.paneSizes };
+      let changed = false;
+      set.panes.forEach((id, i) => {
+        const f = panes[i]?.getStretchFactor();
+        if (f !== undefined && Math.abs((sizes[id] ?? 1) - f) > 1e-3) {
+          sizes[id] = Math.round(f * 1000) / 1000;
+          changed = true;
+        }
+      });
+      if (changed) save({ ...stateRef.current, paneSizes: sizes });
+    };
+    el.addEventListener("pointerdown", drive);
+    el.addEventListener("pointermove", driveIfPressed);
+    el.addEventListener("wheel", drive, { passive: true });
+    el.addEventListener("touchstart", drive, { passive: true });
+    el.addEventListener("pointerup", savePanes);
     return () => {
+      el.removeEventListener("pointerdown", drive);
+      el.removeEventListener("pointermove", driveIfPressed);
+      el.removeEventListener("wheel", drive);
+      el.removeEventListener("touchstart", drive);
+      el.removeEventListener("pointerup", savePanes);
       chart.remove();
       chartRef.current = null;
-      priceSeriesRef.current = null;
+      seriesRef.current = null;
+      drawnTimesRef.current = [];
     };
-  }, [candles, chartType, indicatorData, byTime, showExtended]);
+  }, [hasBars, save, saveViewSoon]);
+
+  // A maximized chart has no page to scroll, so the wheel scrolls and zooms it.
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      handleScroll: { mouseWheel: maximized },
+      handleScale: { mouseWheel: maximized },
+    });
+  }, [maximized, hasBars]);
+
+  const structureKey = `${state.chartType}|${indicatorData ? Object.keys(indicatorData).filter((k) => indicatorData[k as keyof IndicatorData]).join(",") : ""}`;
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || drawn.length === 0) return;
+    const timeScale = chart.timeScale();
+    const prevRange: LogicalRange | null = timeScale.getVisibleLogicalRange();
+    const prevTimes = drawnTimesRef.current;
+
+    let set = seriesRef.current;
+    if (!set || set.key !== structureKey) {
+      set?.remove();
+      set = buildSeries(chart, state.chartType, indicatorData, structureKey);
+      seriesRef.current = set;
+      const panes = chart.panes();
+      set.panes.forEach((id, i) => panes[i]?.setStretchFactor(stateRef.current.paneSizes[id] ?? 1));
+    }
+    // Times are shown whenever the bars are intraday (1D/5D, and 1M's hourly
+    // bars), never for daily UTC-midnight bars such as VIX's (issue eodgooch/OpenTerminal#167).
+    const time = chartTimeOptions(drawn);
+    chart.applyOptions({ timeScale: time.timeScale, localization: time.localization });
+    set.setData(drawn, indicatorData, showExtended);
+    // Reset the live-tick baseline to the fresh authoritative last candle —
+    // this is what reconciles any in-progress live ticks with the server data.
+    lastMergedCandleRef.current = drawn[drawn.length - 1] ?? null;
+
+    const times = drawn.map((c) => c.time);
+    drawnTimesRef.current = times;
+    let target: LogicalRange | null = null;
+    const pending = pendingViewRef.current;
+    if (!userMovedRef.current && stateRef.current.view === null) {
+      // A zoom preset: its window's span.
+      target = candles ? presetRange(candles, times) : null;
+    } else if (pending) {
+      target = rangeOf(pending, times);
+      if (needsOlderFor(pending, times) && !older.exhausted) {
+        loadOlderRef.current();
+      } else {
+        pendingViewRef.current = null;
+        // Saved as it ended up: a span reaching the newest bar follows it from now on.
+        saveViewSoon();
+      }
+    } else if (prevRange && prevTimes.length > 0) {
+      target = carriedRange(prevRange, prevTimes, times);
+    }
+    if (target) {
+      userDrivingRef.current = false;
+      timeScale.setVisibleLogicalRange(target);
+    }
+  }, [drawn, indicatorData, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
   // Runs only on 1D/5D (useLivePrice is disabled otherwise, so livePrice won't change),
   // and only in `core`: quotes carry the regular-market price only (eodgooch/OpenTerminal#216).
   useEffect(() => {
-    const series = priceSeriesRef.current;
+    const series = seriesRef.current?.price;
     const baseline = lastMergedCandleRef.current;
     const equitySession = marketSession(new Date()).equity;
     if (!shouldApplyLiveTick({ equitySession, range, lastCandle: baseline, price: livePrice })) return;
@@ -307,7 +587,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     lastMergedCandleRef.current = merged;
 
     if (series) {
-      if (chartType === "candles" || chartType === "bars") {
+      if (state.chartType === "candles" || state.chartType === "bars") {
         series.update({ time: ts(merged.time), open: merged.open, high: merged.high, low: merged.low, close: merged.close });
       } else {
         series.update({ time: ts(merged.time), value: merged.close });
@@ -318,56 +598,116 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // the last candle (default view, or crosshair resting on it) — don't
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
-  }, [livePrice, range, chartType]);
+  }, [livePrice, range, state.chartType]);
 
-  const toggleIndicator = (ind: Indicator) =>
-    setActive((prev) => {
-      const next = new Set(prev);
-      if (next.has(ind)) next.delete(ind);
-      else next.add(ind);
-      return next;
-    });
+  // ---- the User's choices ----
+  const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
+    userMovedRef.current = false;
+    pendingViewRef.current = null;
+    setPresetNonce((n) => n + 1);
+    save(pickPreset(state, w));
+  };
+  const chooseInterval = (interval: (typeof BAR_INTERVALS)[number]) => {
+    if (interval === state.interval) return;
+    // Keep what is in view: as a span of times, since the new interval's bars are others.
+    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+    const times = drawnTimesRef.current;
+    let view: ChartView | null = null;
+    if (r && times.length > 0) {
+      const at = (i: number) => times[Math.min(times.length - 1, Math.max(0, Math.round(i)))];
+      const from = at(r.from);
+      const to = at(r.to);
+      if (from < to) view = { range: { from, to } };
+    }
+    const next = pickInterval(state, interval, view);
+    pendingViewRef.current = next.view;
+    userMovedRef.current = next.view !== null;
+    if (next.view === null) setPresetNonce((n) => n + 1);
+    save(next);
+  };
+  const pickSymbol = (s: string) => {
+    if (widget.linked) setActiveSymbol(s);
+    else setWidgetSymbol(widget.id, s);
+  };
 
+  // Typing a symbol while the chart is focused opens the symbol search with that key.
+  const onChartKey = (e: React.KeyboardEvent) => {
+    if (search.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.target as HTMLElement).closest("input, select, textarea")) return;
+    if (!/^[a-z0-9^]$/i.test(e.key)) return;
+    e.preventDefault();
+    setSearch({ open: true, with: e.key.toUpperCase() });
+  };
+
+  const preset = activePreset(state);
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex gap-1 p-1 flex-wrap shrink-0">
-        {RANGES.map((r) => (
-          <button key={r} className={`term-btn ${range === r ? "active" : ""}`} onClick={() => setRange(r)}>
-            {r}
-          </button>
-        ))}
+    <div className="chart-widget flex flex-col h-full" tabIndex={0} onKeyDown={onChartKey} aria-label={`${symbol} chart`}>
+      <div className="chart-bar">
+        <ChartSymbolSearch
+          symbol={symbol}
+          open={search.open}
+          openWith={search.with}
+          onOpen={() => setSearch({ open: true, with: "" })}
+          onClose={() => setSearch({ open: false, with: "" })}
+          onPick={pickSymbol}
+        />
+        <span className="chart-sep" />
+        <div className="chart-group" role="group" aria-label="Bar Interval">
+          {BAR_INTERVALS.map((i) => (
+            <button
+              key={i}
+              type="button"
+              className={`chart-btn ${state.interval === i ? "active" : ""}`}
+              aria-pressed={state.interval === i}
+              title={`${i} bars`}
+              onClick={() => chooseInterval(i)}
+            >
+              {i}
+            </button>
+          ))}
+        </div>
+        <span className="chart-sep" />
+        <select
+          className="chart-select"
+          aria-label="Chart type"
+          value={state.chartType}
+          onChange={(e) => save({ ...state, chartType: e.target.value as ChartType })}
+        >
+          {CHART_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {CHART_TYPE_LABEL[t]}
+            </option>
+          ))}
+        </select>
+        <ChartIndicatorsMenu active={state.indicators} onToggle={(ind) => save(toggleIndicator(state, ind))} />
         {EXT_RANGES.has(range) && (
           <button
-            className={`term-btn ${ext ? "active" : ""}`}
-            onClick={() => setExt((on) => !on)}
+            type="button"
+            className={`chart-btn ${state.ext ? "active" : ""}`}
+            onClick={() => save({ ...state, ext: !state.ext })}
             title="Show extended-hours bars (dimmed); indicators then include them"
-            aria-pressed={ext}
+            aria-pressed={state.ext}
           >
             EXT
           </button>
         )}
-        <span className="w-2" />
-        {CHART_TYPES.map((t) => (
-          <button key={t} className={`term-btn ${chartType === t ? "active" : ""}`} onClick={() => setChartType(t)}>
-            {t.toUpperCase()}
-          </button>
-        ))}
-        <span className="w-2" />
-        {INDICATORS.map((ind) => (
-          <button key={ind} className={`term-btn ${active.has(ind) ? "active" : ""}`} onClick={() => toggleIndicator(ind)}>
-            {ind}
-          </button>
-        ))}
-        {asOf && (
-          <span className="amber ml-auto self-center text-[11px] pr-1" title="Every data provider is failing; showing stored bars">
-            {asOf}
-          </span>
-        )}
-        {freshness && (
-          <span className={`${freshnessLabel[freshness].className} ${asOf ? "" : "ml-auto "}self-center text-[11px] pr-1`}>
-            {freshnessLabel[freshness].text}
-          </span>
-        )}
+        <span className="chart-status">
+          {asOf && (
+            <span className="amber" title="Every data provider is failing; showing stored bars">
+              {asOf}
+            </span>
+          )}
+          {freshness && <span className={freshnessLabel[freshness].className}>{freshnessLabel[freshness].text}</span>}
+        </span>
+        <button
+          type="button"
+          className="chart-btn chart-maximize"
+          aria-pressed={maximized}
+          title={maximized ? "Restore the grid (Esc)" : "Maximize the chart"}
+          onClick={() => setMaximizedWidget(maximized ? null : widget.id)}
+        >
+          {maximized ? "Restore" : "Maximize"}
+        </button>
       </div>
       {error && <div className="p-2 down">Error: {(error as Error).message}</div>}
       {/* An empty window is expected, not an error: YTD before the year's
@@ -375,26 +715,42 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}
       <div className="relative flex-1 min-h-0">
         {legend && (
-          <div className="absolute top-1 left-2 z-10 flex flex-col gap-0.5 text-[11px] pointer-events-none bg-[rgba(10,10,10,0.7)] px-2 py-1 rounded max-w-[95%]">
-            <div className="flex gap-3">
-              <span className="dim">O <span className="text-[var(--text)]">{fmt(legend.open)}</span></span>
-              <span className="dim">H <span className="up">{fmt(legend.high)}</span></span>
-              <span className="dim">L <span className="down">{fmt(legend.low)}</span></span>
-              <span className="dim">C <span className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</span></span>
-              <span className="dim">Vol <span className="text-[var(--text)]">{fmtBig(legend.volume)}</span></span>
+          <div className="chart-legend">
+            <div className="chart-legend-row">
+              <span className="chart-legend-symbol">{symbol}</span>
+              <span className="chart-legend-interval">{state.interval}</span>
+              <span>O <b>{fmt(legend.open)}</b></span>
+              <span>H <b className="up">{fmt(legend.high)}</b></span>
+              <span>L <b className="down">{fmt(legend.low)}</b></span>
+              <span>C <b className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</b></span>
+              <span>Vol <b>{fmtBig(legend.volume)}</b></span>
             </div>
             {indicatorRows.length > 0 && (
-              <div className="flex gap-3 flex-wrap">
+              <div className="chart-legend-row">
                 {indicatorRows.map((r) => (
-                  <span key={r.label} className="dim">
-                    {r.label} <span style={{ color: r.color }}>{r.value}</span>
+                  <span key={r.label}>
+                    {r.label} <b style={{ color: r.color }}>{r.value}</b>
                   </span>
                 ))}
               </div>
             )}
           </div>
         )}
-        <div ref={containerRef} className="w-full h-full" />
+        <div ref={containerRef} className="w-full h-full chart-canvas" />
+      </div>
+      <div className="chart-bar chart-presets" role="group" aria-label="Chart Window">
+        {CHART_WINDOWS.map((w) => (
+          <button
+            key={w}
+            type="button"
+            className={`chart-btn ${preset === w ? "active" : ""}`}
+            aria-pressed={preset === w}
+            title={`Zoom to ${w}`}
+            onClick={() => choosePreset(w)}
+          >
+            {w}
+          </button>
+        ))}
       </div>
     </div>
   );
