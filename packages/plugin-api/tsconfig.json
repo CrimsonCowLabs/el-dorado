@@ -11,7 +11,10 @@
   },
   "include": ["*.js", "*.d.ts"],
   "exclude": ["*.test.js"],
-  // A .js beside a .d.ts of its name is left out of `include`, so the fake is named here, to be
-  // checked against ServerPluginApi: a member the interface gains and it lacks fails typecheck.
-  "files": ["testing.js"]
+  // Every runtime .js the package publishes is named here, because TypeScript leaves a .js beside
+  // a .d.ts of its name out of `include`, and nothing would check it. Named, each is checked against
+  // its JSDoc types and the declarations: index.js and loader.js against their own, and the fake in
+  // testing.js against ServerPluginApi, so a member the interface gains and it lacks fails typecheck.
+  // A new published .js goes here too; typecheck.test.js fails until it does (#155).
+  "files": ["index.js", "loader.js", "testing.js"]
 }
