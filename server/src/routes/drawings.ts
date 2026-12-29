@@ -3,7 +3,9 @@
 // answer ever holds another User's, and an id names a Drawing only among the current User's.
 //
 //   GET    /api/drawings?symbol=AAPL  -> { drawings: [...] }, oldest first
-//   PUT    /api/drawings/:id          { drawing } -> { drawing }, after placing or replacing it
+//   PUT    /api/drawings/:id          { drawing } -> { drawing }, after placing or replacing it;
+//                                        409 for a move to another symbol while it has Price
+//                                        Alerts (#181), which are on its symbol's price
 //   DELETE /api/drawings/:id          -> 204, or 404 when the User has none by that id. Its Price
 //                                        Alerts (#166) go with it, or with ?alerts=keep become
 //                                        alerts on the price where the line is now
@@ -15,8 +17,9 @@ import { currentUser, requireApiKey } from "../auth.js";
 import { drawingProblem, DRAWINGS_PER_SYMBOL, isDrawingSymbol, type Drawing, type DrawingStore } from "../drawings.js";
 import type { PriceAlertStore } from "../priceAlerts/store.js";
 
-/** What a deleted Drawing's Price Alerts need: to go with it, or to be kept on the price. */
-export type DrawingAlerts = Pick<PriceAlertStore, "drawingDeleted">;
+/** What a Drawing's Price Alerts need: to go with it when it is deleted, or to be kept on the
+ * price, and to hold it on their symbol while they name it (#181). */
+export type DrawingAlerts = Pick<PriceAlertStore, "drawingDeleted" | "onDrawing">;
 
 function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, now: () => number) {
   const router = Router();
@@ -32,7 +35,14 @@ function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, 
     const problem = drawingProblem(drawing);
     if (problem) return res.status(400).json({ error: problem });
     if ((drawing as Drawing).id !== req.params.id) return res.status(400).json({ error: "The Drawing's id isn't the one in the path." });
-    if (!store.put(currentUser(req).id, drawing as Drawing)) {
+    const userId = currentUser(req).id;
+    // An alert is on its symbol's price, so a Drawing it names stays on that symbol (#181):
+    // carried to another, the alert would watch a price its User never asked about.
+    const was = store.get(userId, req.params.id);
+    if (was && was.symbol !== (drawing as Drawing).symbol && alerts && alerts.onDrawing(userId, was.id).length > 0) {
+      return res.status(409).json({ error: `The Drawing has Price Alerts on ${was.symbol}: delete them, or the Drawing, before moving it to another symbol.` });
+    }
+    if (!store.put(userId, drawing as Drawing)) {
       return res.status(409).json({ error: `A symbol keeps at most ${DRAWINGS_PER_SYMBOL} Drawings.` });
     }
     res.json({ drawing });

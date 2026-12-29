@@ -9,7 +9,8 @@
 //
 // An alert on a line Drawing (#166) names the Drawing, never a copy of its points. When the
 // Drawing is deleted its alerts go with it, or are kept as alerts on the price where the line is
-// then (drawingDeleted), so none is left on a Drawing no one can see.
+// then (drawingDeleted), so none is left on a Drawing no one can see; and a Drawing with alerts
+// isn't moved to another symbol (onDrawing, routes/drawings.ts, #181).
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "../users.js";

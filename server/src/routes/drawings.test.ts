@@ -252,3 +252,55 @@ describe("a deleted Drawing's Price Alerts (#166)", () => {
     expect((await call("DELETE", `/api/drawings/${trend.id}?alerts=maybe`, ann)).status).toBe(400);
   });
 });
+
+describe("a Drawing with Price Alerts moved to another symbol (#181)", () => {
+  const onTrend: PriceAlertInput = {
+    symbol: "AAPL",
+    condition: "crossing",
+    price: 195,
+    firing: "once",
+    interval: "1D",
+    sessions: ["core"],
+    note: "",
+    status: "active",
+    target: { kind: "drawing", drawingId: trend.id },
+  };
+
+  it("is refused while it has alerts, so none is left on a Drawing that isn't on its symbol", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    const moved = await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, symbol: "MSFT" } });
+    expect(moved.status).toBe(409);
+    expect(moved.body.error).toMatch(/Price Alert/);
+    expect(store.get(ANN, trend.id)?.symbol).toBe("AAPL");
+    expect(alerts.get(ANN, a.id)?.target).toEqual({ kind: "drawing", drawingId: trend.id });
+  });
+
+  it("is refused while its only alert is paused, which still names it", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    alerts.create(ANN, { ...onTrend, status: "paused" });
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, symbol: "MSFT" } })).status).toBe(409);
+  });
+
+  it("still moves, restyles or replaces it on its own symbol", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    alerts.create(ANN, onTrend);
+    const points = [trend.points[0], { time: trend.points[1].time, price: 199 }];
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, points } })).status).toBe(200);
+    expect(store.get(ANN, trend.id)?.points).toEqual(points);
+  });
+
+  it("moves one with no alerts, as before, and another User's alerts don't hold it back", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    alerts.create(BEA, onTrend);
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, symbol: "MSFT" } })).status).toBe(200);
+    expect(store.get(ANN, trend.id)?.symbol).toBe("MSFT");
+  });
+
+  it("moves it once its alerts are deleted", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    alerts.remove(ANN, a.id);
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, symbol: "MSFT" } })).status).toBe(200);
+  });
+});
