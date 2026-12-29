@@ -30,6 +30,7 @@ import { fetchChartOverlays, fetchOverlayEvents, type ChartOverlayEvent } from "
 import {
   barsFingerprint,
   calculationBars,
+  calculationWait,
   fillStyle,
   indicatorLabel,
   indicatorLineChoices,
@@ -627,23 +628,42 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // included, and calculates each copy; only the drawn bars' values are drawn. VWAP is anchored
   // to the Chart Window's own first bar.
   const specs = useMemo(() => indicatorSpecs(copies), [copies]);
-  const calcBars = useMemo(
+  const wantedBars = useMemo(
     () => calculationBars(bars.hidden, drawn, liveBar && liveBar.drawn === drawn ? liveBar.bar : null),
     [bars.hidden, drawn, liveBar]
   );
   const anchor = candles?.[0]?.time;
-  const { data: calculated } = useQuery({
-    queryKey: ["indicator-values", symbol, JSON.stringify(specs), anchor, barsFingerprint(calcBars)],
+  const specsKey = JSON.stringify(specs);
+  const wanted = useMemo(
+    () => ({ key: JSON.stringify([symbol, specsKey, anchor]), bars: wantedBars, copies, specs, anchor }),
+    [symbol, specsKey, anchor, wantedBars, copies, specs]
+  );
+  // What is calculated (#173): what's wanted, but a live tick or a replay step only once the last
+  // calculation is answered and CALCULATION_INTERVAL_MS has passed since it was sent.
+  const [sent, setSent] = useState<{ calc: typeof wanted; at: number } | null>(null);
+  const calc = sent?.calc ?? wanted;
+  const calcBars = calc.bars;
+  const { data: calculated, isFetching: calculating } = useQuery({
+    queryKey: ["indicator-values", symbol, JSON.stringify(calc.specs), calc.anchor, barsFingerprint(calcBars)],
     queryFn: async () => {
-      const results = await calculateIndicators(calcBars, anchor, specs);
-      return { values: valuesByCopy(copies, calcBars.map((b) => b.time), results), last: calcBars.at(-1)?.time ?? null };
+      const results = await calculateIndicators(calcBars, calc.anchor, calc.specs);
+      return { values: valuesByCopy(calc.copies, calcBars.map((b) => b.time), results), last: calcBars.at(-1)?.time ?? null };
     },
-    enabled: specs.length > 0 && drawn.length > 0,
+    enabled: calc.specs.length > 0 && calcBars.length > 0 && drawn.length > 0,
     staleTime: Number.POSITIVE_INFINITY,
     // The lines stay up while the next values are calculated (each live tick, say): values are
     // keyed by bar time, so last answer's are drawn at the right bars.
     placeholderData: keepPreviousData,
   });
+  useEffect(() => {
+    if (sent?.calc === wanted) return;
+    const wait = calculationWait(sent && { key: sent.calc.key, bars: sent.calc.bars, at: sent.at }, wanted, Date.now(), calculating);
+    if (wait === null) return;
+    const send = () => setSent({ calc: wanted, at: Date.now() });
+    if (wait === 0) return send();
+    const timer = setTimeout(send, wait);
+    return () => clearTimeout(timer);
+  }, [sent, wanted, calculating]);
   // The last answer stays up while the next is calculated, but in replay only one calculated over
   // bars it shows: entering it, the live bars' values (Ichimoku's lagging span is a later close,
   // its leading spans run ahead of the last bar) wait for the replayed bars' own.

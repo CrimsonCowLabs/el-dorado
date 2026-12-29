@@ -6,6 +6,7 @@ import { LineSeries } from "lightweight-charts";
 import type { Candle } from "../../lib/api";
 import type { OverlayGroup } from "../../lib/chartOverlays";
 import type { PriceAlert } from "../../lib/priceAlerts";
+import { CALCULATION_INTERVAL_MS } from "../../lib/chartIndicators";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { OverlayLayer } from "./chartOverlayLayer";
 import ChartWidget from "./ChartWidget";
@@ -133,7 +134,37 @@ const SMA_INFO = {
 };
 type Calculation = { bars: number[][] };
 const calculations: Calculation[] = [];
-const server = { alerts: [] as PriceAlert[], events: [] as unknown[], calculating: Promise.resolve() as Promise<unknown> };
+const server = {
+  alerts: [] as PriceAlert[],
+  events: [] as unknown[],
+  calculating: Promise.resolve() as Promise<unknown>,
+  /** AAPL's bars, when a test serves others. */
+  bars: null as Candle[] | null,
+};
+// EMA and RSI (#173) smooth over their own earlier values, so a value is only right calculated
+// over every bar before it: the fake server's are the textbook ones, over whatever it is posted.
+const EMA_INFO = { ...SMA_INFO, key: "ema", name: "Exponential Moving Average", shortName: "EMA", outputs: [{ key: "ema", label: "EMA", kind: "line", color: "#ff8a65" }] };
+const RSI_INFO = { ...SMA_INFO, key: "rsi", name: "Relative Strength Index", shortName: "RSI", placement: "pane", outputs: [{ key: "rsi", label: "RSI", kind: "line", color: "#ba68c8" }] };
+const LENGTH = 5;
+function ema(closes: readonly number[]): number[] {
+  const k = 2 / (LENGTH + 1);
+  const out: number[] = [];
+  closes.forEach((c, i) => out.push(i === 0 ? c : c * k + out[i - 1] * (1 - k)));
+  return out;
+}
+function rsi(closes: readonly number[]): (number | null)[] {
+  let gain = 0;
+  let loss = 0;
+  return closes.map((c, i) => {
+    if (i === 0) return null;
+    const up = Math.max(0, c - closes[i - 1]);
+    const down = Math.max(0, closes[i - 1] - c);
+    // Wilder's smoothing: the first average is the plain one, each after it carries the last on.
+    gain = i <= LENGTH ? gain + up / LENGTH : (gain * (LENGTH - 1) + up) / LENGTH;
+    loss = i <= LENGTH ? loss + down / LENGTH : (loss * (LENGTH - 1) + down) / LENGTH;
+    return i < LENGTH ? null : loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  });
+}
 const AHEAD_INFO = { ...SMA_INFO, key: "ahead", name: "Ahead", shortName: "AHD", parameters: [], outputs: [{ key: "lead", label: "Lead", kind: "line", color: "#4fc3f7" }] };
 const EARNINGS = { key: "earnings", name: "Earnings", label: "E", color: "#ffb020" };
 
@@ -141,7 +172,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
   if (url.startsWith("/api/alerts")) return new Response(JSON.stringify({ alerts: server.alerts, allHours: false }));
-  if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO, AHEAD_INFO] }));
+  if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO, AHEAD_INFO, EMA_INFO, RSI_INFO] }));
   if (url === "/api/chart-overlays") return new Response(JSON.stringify({ overlays: [EARNINGS] }));
   if (url.startsWith("/api/chart-overlays/")) return new Response(JSON.stringify({ events: server.events }));
   if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: 0 }));
@@ -155,14 +186,20 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return new Response(
       JSON.stringify({
         results: body.indicators.map((i) =>
-          i.indicator === "ahead" ? { values: { lead: [...closes, closes.at(-1)!, closes.at(-1)!] } } : { values: { sma: closes } }
+          i.indicator === "ahead"
+            ? { values: { lead: [...closes, closes.at(-1)!, closes.at(-1)!] } }
+            : i.indicator === "ema"
+              ? { values: { ema: ema(closes) } }
+              : i.indicator === "rsi"
+                ? { values: { rsi: rsi(closes) } }
+                : { values: { sma: closes } }
         ),
       })
     );
   }
   const u = new URL(url, "http://x");
   if (u.searchParams.has("before")) return new Response("[]");
-  const bars = u.pathname.endsWith("/SPY") ? spy : aapl;
+  const bars = u.pathname.endsWith("/SPY") ? spy : (server.bars ?? aapl);
   return new Response(JSON.stringify(bars), { headers: { "x-window-start": String(bars[0].time) } });
 });
 
@@ -215,6 +252,7 @@ beforeEach(() => {
   server.alerts = [];
   server.events = [];
   server.calculating = Promise.resolve();
+  server.bars = null;
   live.price = undefined;
 });
 afterEach(() => {
@@ -378,5 +416,115 @@ describe("bar replay", () => {
     fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { code: "KeyA", key: "a", altKey: true });
     const form = await screen.findByRole("form", { name: "Create alert for AAPL" });
     expect((within(form).getByLabelText("Price") as HTMLInputElement).value).toBe(String(aapl[49].close));
+  });
+});
+
+describe("bounded Indicator calculations (#173)", () => {
+  const copies = [
+    { id: "sma-1", indicator: "sma", params: {}, styles: {} },
+    { id: "ema-1", indicator: "ema", params: { length: LENGTH }, styles: {} },
+    { id: "rsi-1", indicator: "rsi", params: { length: LENGTH }, styles: {} },
+  ];
+  const sleep = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+  // A bar with no value is drawn as a gap: a point with no value.
+  const values = (color: string) => line(color).data.flatMap((d) => (d.value === undefined ? [] : [[d.time, d.value]]));
+  /** What a full calculation over `bars` draws for each Indicator: SMA, EMA, RSI. */
+  const full = (bars: readonly Candle[]) => {
+    const closes = bars.map((b) => b.close);
+    const at = (vs: readonly (number | null)[]) => vs.flatMap((v, i) => (v === null ? [] : [[bars[i].time, v]]));
+    return { sma: at(closes), ema: at(ema(closes)), rsi: at(rsi(closes)) };
+  };
+  const drawnValues = () => ({ sma: values("#ffd966"), ema: values("#ff8a65"), rsi: values("#ba68c8") });
+
+  it.each([50, 3000])("sends a bounded number of calculations a second as the price ticks, with %i bars loaded, and draws the last tick's", async (count) => {
+    const bars: Candle[] = Array.from({ length: count }, (_, k) => {
+      const open = 100 + Math.sin(k / 7) * 10;
+      const close = open + (k % 4) - 1.5;
+      return { time: START + k * 300, open, high: Math.max(open, close) + 1, low: Math.min(open, close) - 1, close, volume: 1000 };
+    });
+    server.bars = bars;
+    const view = show({ window: "1D", interval: "5m", indicators: copies });
+    await waitFor(() => expect(drawnValues()).toEqual(full(bars)));
+    const before = calculations.length;
+
+    // A quote every 50ms or so: 40 ticks.
+    let price = bars.at(-1)!.close;
+    const started = Date.now();
+    for (let i = 0; i < 40; i++) {
+      price += i % 2 === 0 ? 0.75 : -0.25;
+      live.price = price;
+      rerender(view);
+      await sleep(50);
+    }
+    // At most one a CALCULATION_INTERVAL_MS (500ms) of the time the ticks took, not one a tick.
+    const elapsed = Date.now() - started;
+    expect(calculations.length - before).toBeLessThanOrEqual(Math.floor(elapsed / CALCULATION_INTERVAL_MS) + 1);
+    expect(calculations.length - before).toBeLessThan(40);
+    expect(calculations.length - before).toBeGreaterThan(0);
+
+    // Once the ticks stop, the last one is calculated, and the lines are a full calculation over
+    // the bars as it moved the last one.
+    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(price));
+    expect(calculations.at(-1)!.bars).toHaveLength(count);
+    const last = bars.at(-1)!;
+    const ticked = [...bars.slice(0, -1), { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) }];
+    await waitFor(() => expect(drawnValues()).toEqual(full(ticked)));
+  });
+
+  it("sends no more while a calculation is unanswered, however many ticks come", async () => {
+    const view = show({ window: "1D", interval: "5m", indicators: copies });
+    await loaded();
+    await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
+    let release = () => {};
+    server.calculating = new Promise<void>((r) => (release = r));
+    const before = calculations.length;
+    for (let i = 0; i < 20; i++) {
+      live.price = 150 + i;
+      rerender(view);
+      await sleep(100);
+    }
+    expect(calculations.length - before).toBe(1);
+    await act(async () => release());
+    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(169));
+  });
+
+  it("at 10x replay sends a calculation for some steps, not each, and draws only full calculations' values up to the replay point", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      show({ indicators: copies });
+      await loaded();
+      await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
+      await replayFrom(5);
+      await waitFor(() => expect(drawnValues()).toEqual(full(aapl.slice(0, 6))));
+      const before = calculations.length;
+      fireEvent.change(screen.getByLabelText("Replay speed"), { target: { value: "10" } });
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      // 44 steps at 10 a second, looked at after each.
+      const started = Date.now();
+      for (let i = 0; i < 44; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        const shown = shownBars();
+        const drawn = drawnValues();
+        const replayed = full(aapl.slice(0, shown));
+        // Each value drawn is one a full calculation over the bars shown has, at a bar shown: none
+        // from after the replay point, though the last calculated may be a step or more behind.
+        for (const key of ["sma", "ema", "rsi"] as const) {
+          for (const [time, value] of drawn[key]) {
+            expect(time).toBeLessThanOrEqual(aapl[shown - 1].time);
+            expect(replayed[key].find(([t]) => t === time)?.[1]).toBe(value);
+          }
+        }
+      }
+      expect(shownBars()).toBe(50);
+      // At most one a CALCULATION_INTERVAL_MS (500ms) of the 4.4s or so played, not one for each of the 44 steps.
+      const elapsed = Date.now() - started;
+      expect(calculations.length - before).toBeLessThanOrEqual(Math.floor(elapsed / CALCULATION_INTERVAL_MS) + 1);
+      expect(calculations.length - before).toBeLessThan(44);
+      // Stopped at the last bar, it is all calculated.
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

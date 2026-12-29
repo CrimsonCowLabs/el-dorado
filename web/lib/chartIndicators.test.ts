@@ -3,6 +3,8 @@ import type { Candle } from "./api";
 import {
   barsFingerprint,
   calculationBars,
+  calculationWait,
+  CALCULATION_INTERVAL_MS,
   indicatorLabel,
   indicatorSpecs,
   lookbackSpecs,
@@ -170,6 +172,39 @@ describe("calculationBars", () => {
     const live = bar(4, 11.5);
     expect(calculationBars(hidden, drawn, live)).toEqual([...hidden, bar(3), live]);
     expect(calculationBars(hidden, drawn, bar(5, 11.5))).toEqual([...hidden, ...drawn]);
+  });
+});
+
+describe("calculationWait (#173)", () => {
+  const bar = (time: number, close = 10): Candle => ({ time, open: 10, high: 12, low: 9, close, volume: 1 });
+  const bars = [bar(1), bar(2), bar(3)];
+  const sent = { key: "AAPL|sma", bars, at: 1_000 };
+  const soon = sent.at + 100;
+
+  it("sends the first calculation, and another chart's, symbol's or Indicators', at once", () => {
+    expect(calculationWait(null, { key: "AAPL|sma", bars }, soon, false)).toBe(0);
+    expect(calculationWait(sent, { key: "AAPL|ema", bars }, soon, true)).toBe(0);
+  });
+
+  it("sends bars that aren't the last ones carried on at once: older bars loaded, a replay started earlier", () => {
+    expect(calculationWait(sent, { key: sent.key, bars: [bar(0), ...bars] }, soon, true)).toBe(0);
+    expect(calculationWait(sent, { key: sent.key, bars: bars.slice(0, 2) }, soon, true)).toBe(0);
+    // An earlier bar revised by a refetch.
+    expect(calculationWait(sent, { key: sent.key, bars: [bar(1), bar(2, 11), bar(3)] }, soon, true)).toBe(0);
+  });
+
+  it("holds a live tick or a replay step until the last calculation is answered and the interval since it has passed", () => {
+    const ticked = { key: sent.key, bars: [bar(1), bar(2), bar(3, 10.5)] };
+    const stepped = { key: sent.key, bars: [...bars, bar(4)] };
+    for (const wanted of [ticked, stepped]) {
+      expect(calculationWait(sent, wanted, soon, true)).toBeNull();
+      expect(calculationWait(sent, wanted, soon, false)).toBe(CALCULATION_INTERVAL_MS - 100);
+      expect(calculationWait(sent, wanted, sent.at + CALCULATION_INTERVAL_MS, false)).toBe(0);
+    }
+  });
+
+  it("takes the same bars at once, as they ask for no calculation", () => {
+    expect(calculationWait(sent, { key: sent.key, bars: bars.map((b) => ({ ...b })) }, soon, true)).toBe(0);
   });
 });
 

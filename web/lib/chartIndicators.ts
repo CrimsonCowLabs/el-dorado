@@ -152,6 +152,43 @@ export function calculationBars(hidden: readonly Candle[], drawn: readonly Candl
   return all;
 }
 
+/**
+ * The least time between a chart's calculations that only carry its bars on (#173): a live
+ * tick's, a replay step's. Each is a full calculation over every bar, so the values drawn are
+ * exactly the server's; the chart just asks for them at most this often, and never while the
+ * last is unanswered, however many bars are loaded or however fast a replay plays.
+ */
+export const CALCULATION_INTERVAL_MS = 500;
+
+const sameBar = (a: Candle, b: Candle) =>
+  a === b || (a.time === b.time && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume);
+
+/** Whether `next` is `prev` carried on: the same bars, but for its last one moved (a live tick)
+ * and any after it (a new bar, a replay step). */
+function carriesOn(prev: readonly Candle[], next: readonly Candle[]): boolean {
+  if (prev.length === 0 || next.length < prev.length) return false;
+  for (let i = 0; i < prev.length - 1; i++) if (!sameBar(prev[i], next[i])) return false;
+  return prev[prev.length - 1].time === next[prev.length - 1].time;
+}
+
+/**
+ * How long to wait before sending the calculation `wanted`, after `sent` was sent at `sent.at`
+ * (ms): 0 to send it now, null until the one sent is answered. `key` is what's calculated apart
+ * from the bars (the symbol, the Indicators, the anchor). Only bars carried on wait: anything
+ * else (other Indicators, older bars loaded, a replay started) is sent at once.
+ */
+export function calculationWait(
+  sent: { key: string; bars: readonly Candle[]; at: number } | null,
+  wanted: { key: string; bars: readonly Candle[] },
+  now: number,
+  busy: boolean
+): number | null {
+  if (!sent || sent.key !== wanted.key || !carriesOn(sent.bars, wanted.bars)) return 0;
+  if (sent.bars.length === wanted.bars.length && sameBar(sent.bars[sent.bars.length - 1], wanted.bars[wanted.bars.length - 1])) return 0;
+  if (busy) return null;
+  return Math.max(0, sent.at + CALCULATION_INTERVAL_MS - now);
+}
+
 /** A short fingerprint of bars, so the same bars aren't calculated twice and changed ones always are. */
 export function barsFingerprint(bars: readonly Candle[]): string {
   let hash = 2166136261;
