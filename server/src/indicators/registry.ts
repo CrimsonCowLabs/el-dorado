@@ -88,7 +88,7 @@ function checkOutput(raw: unknown, seen: Set<string>): IndicatorOutput {
   };
 }
 
-function checkFill(raw: unknown, seen: Set<string>, outputs: ReadonlySet<string>): IndicatorFill {
+function checkFill(raw: unknown, seen: Set<string>, lines: ReadonlySet<string>): IndicatorFill {
   if (!isObject(raw)) throw new Error("each fill must be an object");
   const { key, label, from, to, color, negativeColor } = raw;
   if (typeof key !== "string" || !KEY.test(key)) throw new Error(`a fill's key must be lower-case letters, digits and underscores, starting with a letter (got ${JSON.stringify(key)})`);
@@ -96,7 +96,7 @@ function checkFill(raw: unknown, seen: Set<string>, outputs: ReadonlySet<string>
   seen.add(key);
   if (!text(label)) throw new Error(`the fill "${key}" needs a label`);
   for (const [name, value] of [["from", from], ["to", to]] as const) {
-    if (typeof value !== "string" || !outputs.has(value)) throw new Error(`the fill "${key}"'s ${name} must be one of its outputs' keys`);
+    if (typeof value !== "string" || !lines.has(value)) throw new Error(`the fill "${key}"'s ${name} must be the key of one of its line or dots outputs`);
   }
   if (from === to) throw new Error(`the fill "${key}" must be between two different outputs`);
   if (typeof color !== "string" || !COLOR.test(color)) throw new Error(`the fill "${key}"'s color must be #rrggbb`);
@@ -146,7 +146,8 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
     checkedOutputs = outputs.map((o) => checkOutput(o, outputKeys));
     // A fill's key shares the outputs' namespace: the chart keeps the User's colours by key.
     const styleKeys = new Set(outputKeys);
-    checkedFills = ((fills as unknown[] | undefined) ?? []).map((f) => checkFill(f, styleKeys, outputKeys));
+    const lineKeys = new Set(checkedOutputs.filter((o) => o.kind !== "histogram").map((o) => o.key));
+    checkedFills = ((fills as unknown[] | undefined) ?? []).map((f) => checkFill(f, styleKeys, lineKeys));
   } catch (err) {
     throw new Error(`${where}: ${err instanceof Error ? err.message : String(err)}`);
   }

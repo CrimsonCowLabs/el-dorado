@@ -71,7 +71,7 @@ const DAY = 86_400;
 /**
  * The times of `count` bars after the last of `times` (#163), for values an Indicator draws past
  * the last bar: a Bar Interval apart, the smallest step between the last bars, so a night's or a
- * weekend's gap doesn't widen it. Daily bars skip Saturdays and Sundays, as the bars do.
+ * weekend's gap doesn't widen it. Daily bars that skip Saturdays and Sundays skip them here too.
  */
 export function aheadTimes(times: readonly number[], count: number): number[] {
   if (times.length < 2 || count <= 0) return [];
@@ -81,15 +81,14 @@ export function aheadTimes(times: readonly number[], count: number): number[] {
     if (gap > 0) step = Math.min(step, gap);
   }
   if (!Number.isFinite(step)) return [];
-  const daily = step >= DAY && step < 7 * DAY;
+  // Weekends are skipped for daily bars that skip them (a stock's), not for those that don't (crypto's).
+  const weekend = (t: number) => [0, 6].includes(new Date(t * 1000).getUTCDay());
+  const daily = step >= DAY && step < 7 * DAY && !times.slice(-10).some(weekend);
   const out: number[] = [];
   let t = times[times.length - 1];
   while (out.length < count) {
     t += step;
-    if (daily) {
-      const weekday = new Date(t * 1000).getUTCDay();
-      if (weekday === 0 || weekday === 6) continue;
-    }
+    if (daily && weekend(t)) continue;
     out.push(t);
   }
   return out;

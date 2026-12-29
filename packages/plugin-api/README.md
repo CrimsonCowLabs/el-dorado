@@ -111,7 +111,7 @@ fills: [{ key: "cloud", label: "Cloud", from: "span_a", to: "span_b", color: "#4
 ahead: (params) => params.displacement - 1, // up to 500
 ```
 
- `anchor`, the third field `calculate` is given, is the index of the Chart Window's first bar, for an Indicator anchored there, as VWAP is. `INDICATOR_PLACEMENTS`, `INDICATOR_PARAMETER_TYPES` and `INDICATOR_OUTPUT_KINDS` list the values each field allows.
+`anchor`, the third field `calculate` is given, is the index of the Chart Window's first bar, for an Indicator anchored there, as VWAP is. `INDICATOR_PLACEMENTS`, `INDICATOR_PARAMETER_TYPES` and `INDICATOR_OUTPUT_KINDS` list the values each field allows.
 
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 

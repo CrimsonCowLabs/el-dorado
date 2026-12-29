@@ -58,7 +58,8 @@ describe("defineIndicator", () => {
     // #163: fills between two outputs, and values past the last bar.
     [{ ...base, fills: {} }, /fills must be an array/],
     [{ ...base, fills: [{ key: "value", label: "Band", from: "value", to: "value", color: "#ffffff" }] }, /the fill "value" is declared twice/],
-    [{ ...base, fills: [{ key: "band", label: "Band", from: "value", to: "other", color: "#ffffff" }] }, /the fill "band"'s to must be one of its outputs/],
+    [{ ...base, fills: [{ key: "band", label: "Band", from: "value", to: "other", color: "#ffffff" }] }, /the fill "band"'s to must be the key of one of its line or dots outputs/],
+    [{ ...base, outputs: [...base.outputs, { key: "h", label: "H", kind: "histogram", color: "#ffffff" }], fills: [{ key: "band", label: "Band", from: "value", to: "h", color: "#ffffff" }] }, /the fill "band"'s to must be the key of one of its line or dots outputs/],
     [{ ...base, fills: [{ key: "band", label: "Band", from: "value", to: "value", color: "#ffffff" }] }, /the fill "band" must be between two different outputs/],
     [{ ...base, fills: [{ key: "band", label: " ", from: "value", to: "value", color: "#ffffff" }] }, /the fill "band" needs a label/],
     [{ ...base, ahead: 25 }, /ahead must be a function/],

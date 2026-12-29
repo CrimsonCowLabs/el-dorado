@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { registerCoreIndicators } from "./builtins.js";
 import { aheadOf, calculateIndicator, createIndicatorRegistry, defaultParams, lookbackOf } from "./registry.js";
-import { rmaOf, trueRange } from "./series.js";
+import { rmaOf, rsiOf, trueRange } from "./series.js";
 
 // #163: the rest of the core's built-in Indicators, at their default parameters (TradingView's),
 // held to published reference values for one fixed series of Price Bars.
@@ -18,6 +18,10 @@ import { rmaOf, trueRange } from "./series.js";
 //   STOCHRSI(14, 14, 3, SMA) and SMA(its fastD, 3)   ADX, PLUS_DI, MINUS_DI(14)   CCI(20)
 //   OBV   MFI(14)   WILLR(14)   SMA(volume, 20)
 //
+// To make it again: `pip install TA-Lib numpy`, read the five 252-value arrays of test_data.c
+// (TA_SREF_{open,high,low,close,volume}_daily_ref_0_PRIV) and call talib.WMA(close, 9),
+// talib.STOCH(high, low, close, 14, 1, 0, 3, 0) and the rest as listed, with NaN as null.
+//
 // Where TradingView's built-ins and TA-Lib differ, the Indicators follow TradingView (their Pine
 // definitions, in the Pine Script reference) and the tests say how:
 //   - Wilder's smoothing (ATR, ADX/DMI, Keltner's ATR): TradingView seeds it with the average of
@@ -28,6 +32,8 @@ import { rmaOf, trueRange } from "./series.js";
 //   - Parabolic SAR: TradingView starts the trend at the second bar from whether it closed up;
 //     TA-Lib from the first two bars' directional movement. They agree from the first reversal on.
 //   - OBV: TradingView's starts at 0, TA-Lib's at the first bar's volume.
+//   - MFI: TradingView counts the first bar as both an up and a down flow, so its first value is
+//     a bar before TA-Lib's; from TA-Lib's first on they agree.
 //   - Supertrend has no TA-Lib function: its ATR is held to TA-Lib's as above, and its bands and
 //     trend to a worked example, by hand, of TradingView's `ta.supertrend` definition.
 
@@ -157,8 +163,10 @@ describe("the rest of the core's Indicators against TA-Lib's reference values", 
     expectReference(obv, talib.OBV, { offset: -bars[0].volume });
   });
 
-  it("MFI 14 is TA-Lib's MFI(14)", async () => {
-    expectReference((await run("mfi")).mfi, talib.MFI);
+  it("MFI 14 is TA-Lib's MFI(14), from a bar sooner", async () => {
+    const { mfi } = await run("mfi");
+    expect(firstAt(mfi)).toBe(13);
+    expectReference(mfi, talib.MFI);
   });
 
   it("Williams %R 14 is TA-Lib's WILLR(14)", async () => {
@@ -176,21 +184,27 @@ describe("the rest of the core's Indicators against TA-Lib's reference values", 
 });
 
 describe("Supertrend", () => {
-  it("its ATR 10 is TA-Lib's, so its bands are 3 of TA-Lib's ATRs from the midpoint where they move", async () => {
+  it("on TA-Lib's bars, with its ATR 10 once the seed has faded, is each bar's band 3 ATRs from hl2 or the band held from the bar before", async () => {
     const st = await run("supertrend");
     const line = st.up.map((u, i) => u ?? st.down[i]);
     expect(firstAt(line)).toBe(9);
     // Every bar has one trend's value, never both.
     st.up.forEach((u, i) => i >= 9 && expect((u === null) !== (st.down[i] === null)).toBe(true));
-    // Where a band moved on a bar, it is that bar's midpoint 3 ATRs away.
-    let moved = 0;
-    for (let i = 200; i < bars.length; i++) {
-      const mid = (bars[i].high + bars[i].low) / 2;
-      const atr = talib.ATR10[i] as number;
+    let own = 0;
+    for (let i = 150; i < bars.length; i++) {
+      const b = bars[i];
+      const band = (b.high + b.low) / 2 + (st.up[i] !== null ? -3 : 3) * (talib.ATR10[i] as number);
       const value = line[i] as number;
-      if (Math.abs(value - (mid - 3 * atr)) < 1e-6 || Math.abs(value - (mid + 3 * atr)) < 1e-6) moved++;
+      const sameTrend = (st.up[i] === null) === (st.up[i - 1] === null);
+      if (Math.abs(value - band) < 1e-6) own++;
+      // A band only ever closes in on the price while its trend holds: an up line never falls, a down line never rises.
+      else if (sameTrend) expect(value, `bar ${i}`).toBe(line[i - 1]);
+      else throw new Error(`bar ${i}: a new trend starts at its own band`);
+      // The line is under the close in an up trend and over it in a down trend.
+      if (st.up[i] !== null) expect(value).toBeLessThanOrEqual(b.close);
+      else expect(value).toBeGreaterThanOrEqual(b.close);
     }
-    expect(moved).toBeGreaterThan(0);
+    expect(own).toBeGreaterThan(10);
   });
 
   it("follows TradingView's definition in a worked example: ATR 1, factor 1", async () => {
@@ -212,6 +226,13 @@ describe("Supertrend", () => {
     const st = await run("supertrend", worked, { atr_length: 1, factor: 1 });
     expect(st.up).toEqual([null, null, 9, 12, null]);
     expect(st.down).toEqual([11, 11, null, null, 16]);
+  });
+});
+
+describe("RSI (Stoch RSI's)", () => {
+  it("is 100 with no losses, gains or not, as Pine's ta.rsi is, and 0 with no gains", () => {
+    expect(rsiOf([1, 1, 1, 1], 2).slice(2)).toEqual([100, 100]);
+    expect(rsiOf([4, 3, 2, 1], 2).slice(2)).toEqual([0, 0]);
   });
 });
 
@@ -281,7 +302,7 @@ describe("the whole built-in set", () => {
     expect(lookback("ichimoku")).toBe(77);
     expect(lookback("stoch")).toBe(16);
     expect(lookback("cci")).toBe(20);
-    expect(lookback("mfi")).toBe(15);
+    expect(lookback("mfi")).toBe(14);
     expect(lookback("willr")).toBe(14);
     expect(lookback("volume")).toBe(20);
     expect(lookback("obv")).toBe(0);

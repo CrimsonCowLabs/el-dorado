@@ -143,7 +143,9 @@ export function rsiOf(values: readonly (number | null)[], length: number): Serie
   return up.map((u, i) => {
     const d = down[i];
     if (u === null || d === null) return null;
-    if (d === 0) return u === 0 ? null : 100;
+    // As Pine's: 100 with no losses (even with no gains), 0 with no gains.
+    if (d === 0) return 100;
+    if (u === 0) return 0;
     return 100 - 100 / (1 + u / d);
   });
 }
@@ -241,13 +243,15 @@ export function obv(bars: readonly Bar[]): Series {
 }
 
 /** Money Flow Index (TradingView's "Money Flow Index" of hlc3): the RSI of the typical price
- * weighted by volume, over `length` bars, each counted from the bar before it, so its first value
- * is at bar `length`, as TA-Lib's is. (Pine counts the very first bar, which has no bar before it,
- * as both an up and a down flow, for one value a bar sooner; from bar `length` on they agree.) */
+ * weighted by volume, over `length` bars, each counted up or down from the bar before it. As in
+ * Pine, the very first bar, with no bar before it, counts as both an up and a down flow, so the
+ * first value is at bar `length` - 1; TA-Lib leaves that bar out and starts a bar later, and from
+ * there the two agree. */
 export function mfi(bars: readonly Bar[], length: number): Series {
   const typical = bars.map((b) => (b.high + b.low + b.close) / 3);
-  const up: Series = typical.map((t, i) => (i === 0 ? null : t > typical[i - 1] ? t * bars[i].volume : 0));
-  const down: Series = typical.map((t, i) => (i === 0 ? null : t < typical[i - 1] ? t * bars[i].volume : 0));
+  const flow = (i: number) => typical[i] * bars[i].volume;
+  const up: Series = typical.map((t, i) => (i === 0 || t > typical[i - 1] ? flow(i) : 0));
+  const down: Series = typical.map((t, i) => (i === 0 || t < typical[i - 1] ? flow(i) : 0));
   const upSum = sumOf(up, length);
   const downSum = sumOf(down, length);
   return upSum.map((u, i) => {
@@ -346,10 +350,11 @@ export function parabolicSar(bars: readonly Bar[], start: number, increment: num
  * below the lower band, down (the upper band) until a close above the upper band. It is down
  * until its ATR has a value for the bar before.
  */
-export function supertrend(bars: readonly Bar[], atrLength: number, factor: number): { line: Series; up: Series } {
+export function supertrend(bars: readonly Bar[], atrLength: number, factor: number): { line: Series; up: boolean[] } {
   const atr = atrOf(bars, atrLength);
   const line: Series = [];
-  const up: Series = [];
+  /** Whether the trend is up at each bar (false where there is no line). */
+  const up: boolean[] = [];
   let prevUpper: number | null = null;
   let prevLower: number | null = null;
   let prevLine: number | null = null;
@@ -357,7 +362,7 @@ export function supertrend(bars: readonly Bar[], atrLength: number, factor: numb
     const a = atr[i];
     if (a === null) {
       line.push(null);
-      up.push(null);
+      up.push(false);
       continue;
     }
     const b = bars[i];
@@ -380,7 +385,7 @@ export function supertrend(bars: readonly Bar[], atrLength: number, factor: numb
     else isUp = !(b.close < lower);
     const value = isUp ? lower : upper;
     line.push(value);
-    up.push(isUp ? 1 : 0);
+    up.push(isUp);
     prevUpper = upper;
     prevLower = lower;
     prevLine = value;

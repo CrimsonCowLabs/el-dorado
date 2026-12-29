@@ -39,7 +39,7 @@ const length = (def: number, label = "Length", key = "length"): IndicatorParamet
   max: MAX_LENGTH,
 });
 
-const number = (key: string, label: string, def: number, min: number, max: number, step: number): IndicatorParameter => ({
+const numberParam = (key: string, label: string, def: number, min: number, max: number, step: number): IndicatorParameter => ({
   key,
   label,
   type: "number",
@@ -53,7 +53,7 @@ const number = (key: string, label: string, def: number, min: number, max: numbe
 const MAX_DISPLACEMENT = 250;
 
 /** A value per bar only where `keep` says, null elsewhere: one trend's stretches of a line. */
-const where = (values: Series, keep: (i: number) => boolean): Series => values.map((v, i) => (keep(i) ? v : null));
+const onlyWhere = (values: Series, keep: (i: number) => boolean): Series => values.map((v, i) => (keep(i) ? v : null));
 
 /** EMA, RSI and MACD smooth over every bar before a bar, so they never quite finish warming up:
  * they take every warmup bar the chart is served, as they always had, so their values are the
@@ -164,7 +164,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     shortName: "KC",
     description: "An EMA of the closes with bands a number of Average True Ranges above and below it.",
     placement: "price",
-    parameters: [length(20), number("mult", "Multiplier", 2, 0.1, 10, 0.1), length(10, "ATR length", "atr_length")],
+    parameters: [length(20), numberParam("mult", "Multiplier", 2, 0.1, 10, 0.1), length(10, "ATR length", "atr_length")],
     outputs: [
       { key: "upper", label: "Upper", color: "#2962ff" },
       { key: "basis", label: "Basis", color: "#2962ff" },
@@ -245,7 +245,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     shortName: "SAR",
     description: "A stop that trails the price and closes in on it as the trend goes on, flipping sides when the price crosses it.",
     placement: "price",
-    parameters: [number("start", "Start", 0.02, 0.001, 1, 0.01), number("increment", "Increment", 0.02, 0.001, 1, 0.01), number("max", "Maximum", 0.2, 0.001, 1, 0.01)],
+    parameters: [numberParam("start", "Start", 0.02, 0.001, 1, 0.01), numberParam("increment", "Increment", 0.02, 0.001, 1, 0.01), numberParam("max", "Maximum", 0.2, 0.001, 1, 0.01)],
     outputs: [{ key: "sar", label: "SAR", kind: "dots", color: "#2962ff" }],
     // Each value follows from every bar before it, as the smoothed averages' do.
     lookback: () => SMOOTHED_LOOKBACK,
@@ -257,7 +257,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     shortName: "Supertrend",
     description: "A line a number of Average True Ranges from the price, below it in an uptrend and above it in a downtrend.",
     placement: "price",
-    parameters: [length(10, "ATR length", "atr_length"), number("factor", "Factor", 3, 0.1, 20, 0.1)],
+    parameters: [length(10, "ATR length", "atr_length"), numberParam("factor", "Factor", 3, 0.1, 20, 0.1)],
     outputs: [
       { key: "up", label: "Up trend", color: "#089981" },
       { key: "down", label: "Down trend", color: "#f23645" },
@@ -265,7 +265,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     lookback: () => SMOOTHED_LOOKBACK,
     calculate: ({ bars, params }) => {
       const s = supertrend(bars, params.atr_length, params.factor);
-      return { up: where(s.line, (i) => s.up[i] === 1), down: where(s.line, (i) => s.up[i] === 0) };
+      return { up: onlyWhere(s.line, (i) => s.up[i]), down: onlyWhere(s.line, (i) => !s.up[i]) };
     },
   },
   // ---- #163: in their own panes ----
@@ -361,7 +361,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     placement: "pane",
     parameters: [length(14)],
     outputs: [{ key: "mfi", label: "MF", color: "#7e57c2" }],
-    lookback: (p) => p.length + 1,
+    lookback: (p) => p.length,
     calculate: ({ bars, params }) => ({ mfi: mfi(bars, params.length) }),
   },
   {

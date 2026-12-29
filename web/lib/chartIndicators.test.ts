@@ -121,6 +121,11 @@ describe("aheadTimes (#163)", () => {
     expect(aheadTimes(week, 3)).toEqual([monday + 7 * DAY, monday + 8 * DAY, monday + 9 * DAY]);
   });
 
+  it("keeps weekends for daily bars that have them, as crypto's do", () => {
+    const days = [0, 1, 2, 3, 4, 5, 6].map((d) => monday + d * DAY);
+    expect(aheadTimes(days, 2)).toEqual([monday + 7 * DAY, monday + 8 * DAY]);
+  });
+
   it("has no times to step from with fewer than two bars", () => {
     expect(aheadTimes([100], 2)).toEqual([]);
   });

@@ -646,7 +646,7 @@ export interface IndicatorOutput {
 export interface IndicatorFill {
   key: string;
   label: string;
-  /** Two of the Indicator's own outputs' keys, not the same one. */
+  /** Two of the Indicator's own outputs' keys, not the same one, each a `line` or `dots`. */
   from: string;
   to: string;
   color: string;
