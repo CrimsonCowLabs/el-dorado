@@ -104,9 +104,14 @@ describe("checkAlert's Market Sessions", () => {
     expect(checkAlert(above, quote(250), NO_ALERT_STATE, CORE, false).kind).toBe("fire");
   });
 
-  it("reads the session at the price's own time, so a pre-market price seen after the open is skipped", () => {
+  it("reads the session at the price's own time, so an early-session price seen after the open is skipped", () => {
     const above = { ...alert, condition: "greater-than" as const };
     expect(checkAlert(above, quote(250, EARLY), NO_ALERT_STATE, CORE, false)).toEqual({ kind: "skip" });
+  });
+
+  it("doesn't fire a core alert after hours on the regular-hours close a source still quotes", () => {
+    const above = { ...alert, condition: "greater-than" as const };
+    expect(checkAlert(above, quote(250, CORE), NO_ALERT_STATE, LATE, false)).toEqual({ kind: "skip" });
   });
 
   it("fires an extended-hours alert in the sessions it names", () => {

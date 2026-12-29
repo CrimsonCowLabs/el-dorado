@@ -24,11 +24,12 @@ export const ALERT_FIRING_LABELS: Record<AlertFiring, string> = { once: "Once", 
 /** The equity Market Sessions a stock alert may watch, in time order. */
 export const ALERT_SESSIONS = ["overnight", "early", "core", "late"] as const;
 export type AlertSession = (typeof ALERT_SESSIONS)[number];
+/** Each session by its name and its hours (ET, ADR-0012). */
 export const ALERT_SESSION_LABELS: Record<AlertSession, string> = {
-  overnight: "Overnight",
-  early: "Pre-market",
-  core: "Regular hours",
-  late: "After hours",
+  overnight: "Overnight 21:00–04:00",
+  early: "Early 04:00–09:30",
+  core: "Core 09:30–16:00",
+  late: "Late 16:00–20:00",
 };
 
 export type AlertStatus = "active" | "paused" | "triggered";
@@ -76,7 +77,7 @@ export const ALERT_NOTICES_QUERY_KEY = ["price-alert-notices"] as const;
 /** How often the app asks for new notices and alerts, besides on focus. */
 export const ALERTS_REFRESH_MS = 30_000;
 
-/** A new alert's defaults: crossing the price, once, in regular hours. */
+/** A new alert's defaults: crossing the price, once, in `core`. */
 export function newAlertInput(symbol: string, price: number, interval: BarInterval): PriceAlertInput {
   return { symbol, condition: "crossing", price: roundAlertPrice(price), firing: "once", interval, sessions: ["core"], note: "", status: "active" };
 }
@@ -93,14 +94,14 @@ export function formatAlertPrice(price: number): string {
   return String(Number(price.toPrecision(4)));
 }
 
-/** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · regular hours". */
+/** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core". */
 export function describeAlert(alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours">): string {
   const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
   const sessions = alert.allHours
     ? "all hours"
     : alert.sessions.length === ALERT_SESSIONS.length
       ? "all sessions"
-      : alert.sessions.map((s) => ALERT_SESSION_LABELS[s].toLowerCase()).join(", ");
+      : alert.sessions.join(", ");
   return `${ALERT_CONDITION_LABELS[alert.condition]} ${formatAlertPrice(alert.price)} · ${firing} · ${sessions}`;
 }
 

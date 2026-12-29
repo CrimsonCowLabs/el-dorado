@@ -307,8 +307,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [alertMenu, setAlertMenu] = useState<{ x: number; y: number; price: number } | null>(null);
   // The price series the alert lines are drawn on, rebuilt with the series.
   const [priceSeries, setPriceSeries] = useState<ISeriesApi<SeriesType> | null>(null);
-  // Where the pointer is over the price pane, for Alt+A.
-  const pointerYRef = useRef<number | null>(null);
+  // Where the pointer is over the chart, for Alt+A.
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
 
   // ---- Indicators (#162): registered on the server, the core's and each switched-on Plugin's ----
   const { data: indicatorInfos, error: indicatorsError } = useQuery({
@@ -887,9 +887,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     else setWidgetSymbol(widget.id, s);
   };
 
-  /** The price at a height over the price pane, or null off it. */
-  const priceAtY = (y: number | null): number | null => {
-    if (y === null || !priceSeries) return null;
+  /** The price at a point on the price pane, or null off it (an Indicator's pane, the scales). */
+  const priceAt = (at: { x: number; y: number } | null): number | null => {
+    const chart = chartRef.current;
+    if (at === null || !priceSeries || !chart) return null;
+    const height = chart.panes()[0]?.getHeight() ?? 0;
+    if (at.x < 0 || at.y < 0 || at.x > chart.timeScale().width() || at.y > height) return null;
+    const y = at.y;
     const price = priceSeries.coordinateToPrice(y);
     return price === null || !Number.isFinite(price) || price <= 0 ? null : roundAlertPrice(price);
   };
@@ -903,7 +907,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // Alt+A (#165): a new Price Alert at the pointer's price, else at the last close.
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
-      const price = priceAtY(pointerYRef.current) ?? lastClose;
+      const price = priceAt(pointerRef.current) ?? lastClose;
       if (price !== null) setAlertRequest({ price, nonce: Date.now() });
       return;
     }
@@ -1030,17 +1034,17 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           className="relative flex-1 min-h-0 min-w-0"
           onPointerMove={(e) => {
             const box = containerRef.current?.getBoundingClientRect();
-            pointerYRef.current = box ? e.clientY - box.top : null;
+            pointerRef.current = box ? { x: e.clientX - box.left, y: e.clientY - box.top } : null;
           }}
           onPointerLeave={() => {
-            pointerYRef.current = null;
+            pointerRef.current = null;
           }}
           onContextMenu={(e) => {
             // A right-click on a Drawing is the Drawing's (useChartDrawings); one on a price offers an alert there.
             if (e.defaultPrevented) return;
             const box = containerRef.current?.getBoundingClientRect();
             if (!box) return;
-            const price = priceAtY(e.clientY - box.top);
+            const price = priceAt({ x: e.clientX - box.left, y: e.clientY - box.top });
             if (price === null) return;
             e.preventDefault();
             setAlertMenu({ x: e.clientX - box.left, y: e.clientY - box.top, price });

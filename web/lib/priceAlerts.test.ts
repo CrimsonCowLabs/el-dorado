@@ -23,7 +23,7 @@ const alert: PriceAlert = {
 };
 
 describe("a new alert", () => {
-  it("crosses the price picked, once, in regular hours, at the chart's Bar Interval", () => {
+  it("crosses the price picked, once, in core, at the chart's Bar Interval", () => {
     expect(newAlertInput("AAPL", 201.23456, "1h")).toEqual({
       symbol: "AAPL",
       condition: "crossing",
@@ -44,9 +44,9 @@ describe("a new alert", () => {
 
 describe("describeAlert", () => {
   it("reads as its condition, firing and Market Sessions", () => {
-    expect(describeAlert(alert)).toBe("Crossing 200.00 · once · regular hours");
+    expect(describeAlert(alert)).toBe("Crossing 200.00 · once · core");
     expect(describeAlert({ ...alert, condition: "crossing-up", firing: "once-per-bar", sessions: ["early", "core"] })).toBe(
-      "Crossing up 200.00 · once per bar (5m) · pre-market, regular hours"
+      "Crossing up 200.00 · once per bar (5m) · early, core"
     );
     expect(describeAlert({ ...alert, sessions: ["overnight", "early", "core", "late"] })).toMatch(/all sessions$/);
     expect(describeAlert({ ...alert, allHours: true })).toMatch(/all hours$/);

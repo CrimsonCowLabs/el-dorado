@@ -184,16 +184,22 @@ describe("ChartWidget Price Alerts (#165)", () => {
     const form = await screen.findByRole("form", { name: "Create alert for AAPL" });
     fireEvent.change(within(form).getByLabelText("Fires"), { target: { value: "once-per-bar" } });
     fireEvent.change(within(form).getByLabelText("Bar Interval"), { target: { value: "5m" } });
-    fireEvent.click(within(form).getByLabelText("Pre-market"));
+    fireEvent.click(within(form).getByLabelText("Early 04:00–09:30"));
     fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
     await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ price: 100, firing: "once-per-bar", interval: "5m", sessions: ["early", "core"] })]));
+  });
+
+  it("offers no alert for a right-click off the price pane", async () => {
+    await show();
+    fireEvent.contextMenu(canvas(), { clientX: 300, clientY: 450 });
+    expect(screen.queryByRole("menuitem")).toBeNull();
   });
 
   it("won't make a stock alert that watches no Market Session", async () => {
     await show();
     fireEvent.keyDown(chartWidget(), { key: "a", code: "KeyA", altKey: true });
     const form = await screen.findByRole("form", { name: "Create alert for AAPL" });
-    fireEvent.click(within(form).getByLabelText("Regular hours"));
+    fireEvent.click(within(form).getByLabelText("Core 09:30–16:00"));
     expect((within(form).getByRole("button", { name: "Create alert" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(form).getByRole("alert").textContent).toMatch(/Market Session/);
   });

@@ -219,10 +219,11 @@ export function conditionMet(condition: AlertCondition, level: number, previous:
 
 /**
  * Checks one alert against one quote at `now` (epoch ms), given what the last check saw. A stock
- * alert (not `allHours`) is checked only on a price made in a Market Session it watches: the
- * session at the quote's time, or at `now` when the quote doesn't say. A price outside them is
+ * alert (not `allHours`) is checked only in a Market Session it watches, on a price made in one:
+ * the sessions at `now` and at the quote's time, when it says, must both be. A price outside them is
  * skipped and not remembered, so a crossing is measured from the last price the alert watched.
- * A once-per-bar alert fires at most once in each bar of its Bar Interval.
+ * A once-per-bar alert fires at most once in each bar of its Bar Interval: the bar the price was
+ * made in, or the one at `now` when the quote doesn't say when.
  */
 export function checkAlert(
   alert: Pick<PriceAlertInput, "condition" | "price" | "firing" | "interval" | "sessions">,
@@ -232,13 +233,17 @@ export function checkAlert(
   allHours: boolean
 ): AlertCheck {
   if (!quote || !Number.isFinite(quote.price)) return { kind: "skip" };
-  const madeAt = quote.time ?? now;
   if (!allHours) {
-    const { equity } = marketSession(new Date(madeAt));
-    if (equity === "closed" || !(alert.sessions as string[]).includes(equity)) return { kind: "skip" };
+    // Both the session now and the one the price was made in: a regular-hours close still quoted
+    // after hours is no price for a `core` alert to fire on then, nor for an after-hours one.
+    const watched = (at: number) => {
+      const { equity } = marketSession(new Date(at));
+      return equity !== "closed" && (alert.sessions as string[]).includes(equity);
+    };
+    if (!watched(now) || (quote.time !== null && !watched(quote.time))) return { kind: "skip" };
   }
   const met = conditionMet(alert.condition, alert.price, state.lastPrice, quote.price);
-  const bar = alert.firing === "once-per-bar" ? barKey(alert.interval, now, allHours) : null;
+  const bar = alert.firing === "once-per-bar" ? barKey(alert.interval, quote.time ?? now, allHours) : null;
   const watched: AlertState = { lastPrice: quote.price, lastFiredBar: state.lastFiredBar };
   if (!met || (bar !== null && bar === state.lastFiredBar)) return { kind: "watch", state: watched };
   return {
@@ -262,18 +267,6 @@ const CONDITION_WORDS: Record<AlertCondition, string> = {
 export function formatAlertPrice(price: number): string {
   if (Math.abs(price) >= 1) return price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return String(Number(price.toPrecision(4)));
-}
-
-/** How the condition reads: "crossing up 200.00". */
-export function describeCondition(alert: Pick<PriceAlertInput, "condition" | "price">): string {
-  const words: Record<AlertCondition, string> = {
-    crossing: "crossing",
-    "crossing-up": "crossing up",
-    "crossing-down": "crossing down",
-    "greater-than": "greater than",
-    "less-than": "less than",
-  };
-  return `${words[alert.condition]} ${formatAlertPrice(alert.price)}`;
 }
 
 /** What an alert says when it fires: the symbol, what happened, the price and the Market Data

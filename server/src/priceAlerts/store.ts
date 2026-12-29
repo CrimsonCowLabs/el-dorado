@@ -195,7 +195,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const NOTICE_COLUMNS = "id, alert_id, symbol, message, price, source, delayed, fired_at, seen, deliveries";
-  const getNotice = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM price_alert_notices WHERE id = ?`);
+  const getNotice = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM price_alert_notices WHERE user_id = ? AND id = ?`);
   const trimNotices = db.prepare(
     `DELETE FROM price_alert_notices WHERE user_id = ? AND id NOT IN
        (SELECT id FROM price_alert_notices WHERE user_id = ? ORDER BY id DESC LIMIT ${NOTICES_KEPT})`
@@ -258,7 +258,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
         insertNotice.run(userId, alert.id, alert.symbol, message, fire.price, fire.source, fire.delayed ? 1 : 0, when).lastInsertRowid
       );
       trimNotices.run(userId, userId);
-      return noticeOf(getNotice.get(id) as NoticeRow);
+      return noticeOf(getNotice.get(userId, id) as NoticeRow);
     }),
     recordDeliveries(userId, noticeId, deliveries) {
       setDeliveries.run(JSON.stringify(deliveries), userId, noticeId);

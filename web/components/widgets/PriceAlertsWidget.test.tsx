@@ -66,7 +66,7 @@ describe("PriceAlertsWidget", () => {
     alerts = [alert("a-1"), alert("a-2", { symbol: "BTC", status: "triggered", allHours: true }), alert("a-3", { symbol: "MSFT", status: "paused" })];
     show();
     const active = await screen.findByRole("list");
-    expect(within(active).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("AAPLCrossing 200.00 · once · regular hours")]);
+    expect(within(active).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("AAPLCrossing 200.00 · once · core")]);
     fireEvent.click(screen.getByRole("tab", { name: "Paused & triggered" }));
     const others = await screen.findByRole("list");
     expect(within(others).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
