@@ -94,6 +94,17 @@ describe("the Drawings store", () => {
     expect(store().pending).toEqual({});
   });
 
+  it("drops an edit the server refuses for good, shows the server's Drawings again and says why", async () => {
+    const kept = hline(100);
+    server.set(kept.id, kept);
+    await store().load("AAPL");
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "A symbol keeps at most 500 Drawings." }), { status: 409 }));
+    store().edit("AAPL", { before: null, after: hline(120) });
+    await settled();
+    await vi.waitFor(() => expect(shown()).toEqual([kept]));
+    expect(store().saveError).toBe("A symbol keeps at most 500 Drawings.");
+  });
+
   it("undoes and redoes placing, moving, restyling and deleting, saving each", async () => {
     const d = hline(100);
     const moved = { ...d, points: [{ ...d.points[0], price: 110 }] };

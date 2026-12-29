@@ -52,6 +52,7 @@ import {
   type ChartView,
 } from "../../lib/chartState";
 import { chartTimeOptions } from "../../lib/chartTime";
+import { useDrawingsStore } from "../../lib/drawingsStore";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
 import type { Point } from "../../lib/indicators";
@@ -237,6 +238,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
   const drawings = useChartDrawings(symbol, containerRef);
   const { mount: mountDrawings, show: showDrawings } = drawings;
+  const drawingsSaveError = useDrawingsStore((s) => s.saveError);
 
   const { data: history, error } = useQuery({
     queryKey: interval ? ["history", symbol, range, sessions, interval] : ["history", symbol, range, sessions],
@@ -671,7 +673,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (search.open) return;
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
-    if (search.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, select, textarea")) return;
     if (!/^[a-z0-9^]$/i.test(e.key)) return;
     e.preventDefault();
@@ -733,6 +735,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           </button>
         )}
         <span className="chart-status">
+          {drawingsSaveError && (
+            <span className="amber" title={drawingsSaveError}>
+              Drawings not saved
+            </span>
+          )}
           {asOf && (
             <span className="amber" title="Every data provider is failing; showing stored bars">
               {asOf}

@@ -4,7 +4,9 @@
 // (`/api/drawings`). Every chart widget of a symbol reads the same copy, so an edit in one shows
 // in the others at once. Each edit changes the copy first and is then saved; one that fails stays
 // in the page and is tried again with the next edit, when the tab is focused, and on the next
-// refresh. A refresh (on opening a symbol, on focus and every minute) takes the server's Drawings,
+// refresh, unless the server refused it for good (a Drawing it can't take, or a symbol at its
+// limit): that edit is dropped, the symbol's Drawings are taken from the server again, and the
+// chart says why. A refresh (on opening a symbol, on focus and every minute) takes the server's Drawings,
 // those of another device included, except where this page has an edit not saved yet.
 //
 // Undo and redo are per symbol, over the edits made in this page: placing, moving, restyling,
@@ -43,6 +45,9 @@ type DrawingsState = {
   /** Sends every unsaved edit. */
   flush: () => Promise<void>;
 };
+
+/** A refusal that sending again won't change: the server can't take this edit. */
+const refusedForGood = (err: unknown) => err instanceof ApiError && [400, 409, 413].includes(err.status);
 
 const EMPTY: SymbolDrawings = { loaded: false, drawings: [], history: EMPTY_HISTORY };
 
@@ -161,6 +166,15 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
             });
           } catch (err) {
             set({ saveError: err instanceof Error ? err.message : String(err) });
+            if (refusedForGood(err) && get().pending[id] === pending) {
+              set((s) => {
+                const rest = { ...s.pending };
+                delete rest[id];
+                return { pending: rest };
+              });
+              const symbol = pending.op === "put" ? pending.drawing.symbol : pending.symbol;
+              void get().load(symbol).catch(() => {});
+            }
           } finally {
             inFlight.delete(id);
           }

@@ -145,6 +145,10 @@ describe("the Drawings API", () => {
     for (let i = 0; i < DRAWINGS_PER_SYMBOL; i++) store.put(ANN, { ...hline, id: `d-${i}` });
     expect((await call("PUT", "/api/drawings/d-one-more", ann, { drawing: { ...hline, id: "d-one-more" } })).status).toBe(409);
     expect((await call("PUT", "/api/drawings/d-0", ann, { drawing: { ...hline, id: "d-0", hidden: true } })).status).toBe(200);
+    // Nor can one join them from another symbol.
+    store.put(ANN, { ...hline, id: "d-elsewhere", symbol: "MSFT" });
+    expect((await call("PUT", "/api/drawings/d-elsewhere", ann, { drawing: { ...hline, id: "d-elsewhere" } })).status).toBe(409);
+    expect(store.list(ANN, "MSFT").map((d) => d.id)).toEqual(["d-elsewhere"]);
     // Another symbol has its own allowance.
     expect((await call("PUT", "/api/drawings/d-msft", ann, { drawing: { ...hline, id: "d-msft", symbol: "MSFT" } })).status).toBe(200);
   });

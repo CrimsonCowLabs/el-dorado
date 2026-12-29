@@ -92,7 +92,7 @@ export interface DrawingStore {
   /** The User's Drawings on a symbol, oldest first, the order they are drawn in. */
   list(userId: number, symbol: string): Drawing[];
   /** Places or replaces one of the User's Drawings. False when the symbol already has
-   * DRAWINGS_PER_SYMBOL of them and this is a new one. */
+   * DRAWINGS_PER_SYMBOL of them and this one isn't among them. */
   put(userId: number, drawing: Drawing): boolean;
   /** Deletes one of the User's Drawings; false when they have none by that id. */
   remove(userId: number, id: string): boolean;
@@ -115,7 +115,7 @@ export function openDrawingStore(db: Database.Database, now: () => number = Date
   db.exec(DRAWINGS_TABLE_SQL);
   // Upserting keeps a row's rowid, so a moved or restyled Drawing keeps its place in the order.
   const select = db.prepare("SELECT data FROM drawings WHERE user_id = ? AND symbol = ? ORDER BY rowid");
-  const exists = db.prepare("SELECT 1 FROM drawings WHERE user_id = ? AND id = ?");
+  const storedSymbol = db.prepare("SELECT symbol FROM drawings WHERE user_id = ? AND id = ?");
   const count = db.prepare("SELECT COUNT(*) AS n FROM drawings WHERE user_id = ? AND symbol = ?");
   const upsert = db.prepare(
     `INSERT INTO drawings (user_id, id, symbol, data, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -129,7 +129,10 @@ export function openDrawingStore(db: Database.Database, now: () => number = Date
     },
     put: db.transaction((userId: number, drawing: Drawing) => {
       const kept = drawingOf(drawing);
-      if (!exists.get(userId, kept.id) && (count.get(userId, kept.symbol) as { n: number }).n >= DRAWINGS_PER_SYMBOL) return false;
+      // A Drawing already on this symbol only changes; a new one, or one moved here from another
+      // symbol, counts against the symbol's allowance.
+      const was = storedSymbol.get(userId, kept.id) as { symbol: string } | undefined;
+      if (was?.symbol !== kept.symbol && (count.get(userId, kept.symbol) as { n: number }).n >= DRAWINGS_PER_SYMBOL) return false;
       upsert.run(userId, kept.id, kept.symbol, JSON.stringify(kept), new Date(now()).toISOString());
       return true;
     }),
