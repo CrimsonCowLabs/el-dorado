@@ -9,7 +9,7 @@ import { createIndicatorRegistry, defineIndicator } from "../indicators/registry
 import type { HistoryResult } from "../priceHistory.js";
 import { indicatorsRouter } from "../routes/indicators.js";
 import type { AlertFire, IndicatorLineRef, PriceAlertInput } from "./alerts.js";
-import { alertHistorySessions, indicatorAlertCalculator, withLiveTick } from "./indicatorAlerts.js";
+import { alertHistorySessions, indicatorAlertCalculator, indicatorAlertPause, withLiveTick } from "./indicatorAlerts.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
 
@@ -257,6 +257,16 @@ describe("other alerts on an Indicator", () => {
     expect(store.get(ANN, alert.id)!.status).toBe("active");
     exampleOn = true;
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
+  });
+});
+
+describe("an alert kept with parameters its Indicator now refuses (#174)", () => {
+  it("is paused, saying which rule, rather than failing each round", () => {
+    const macd = (fast: number, slow: number): IndicatorLineRef => ({ indicator: "macd", params: { fast, slow, signal: 9 }, output: "macd" });
+    expect(indicatorAlertPause(registry, { kind: "indicator", of: macd(30, 26), against: "level" })).toBe(
+      "paused: MACD: Fast length must be less than Slow length"
+    );
+    expect(indicatorAlertPause(registry, { kind: "indicator", of: macd(12, 26), against: "level" })).toBeNull();
   });
 });
 

@@ -106,13 +106,23 @@ const pluginOfKey = (key: string): string | undefined => (key.includes(":") ? ke
 
 /**
  * Why an alert on an Indicator is waiting rather than checked, or null when it can be checked:
- * its Plugin is switched off, or isn't loaded (or there is no such Indicator now). It is checked
- * again as soon as the reason goes; nothing is deleted.
+ * its Plugin is switched off, or isn't loaded (or there is no such Indicator now), or it was kept
+ * with parameters its Indicator now refuses (#174). It is checked again as soon as the reason
+ * goes; nothing is deleted.
  */
 export function indicatorAlertPause(registry: IndicatorRegistry, target: IndicatorTarget): string | null {
   for (const line of linesOf(target)) {
     const entry = registry.find(line.indicator);
-    if (entry?.enabled()) continue;
+    if (entry?.enabled()) {
+      // Kept before its Indicator refused these parameters (#174): it can't be checked until edited.
+      try {
+        resolveParams(entry.definition, line.params);
+      } catch (err) {
+        if (err instanceof IndicatorParamsError) return `paused: ${entry.definition.name}: ${err.message}`;
+        throw err;
+      }
+      continue;
+    }
     const plugin = entry?.pluginId ?? pluginOfKey(line.indicator);
     if (entry && plugin) return `paused: the ${plugin} Plugin is switched off`;
     if (plugin) return `paused: the ${plugin} Plugin isn't loaded`;

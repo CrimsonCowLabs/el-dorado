@@ -138,6 +138,9 @@
 // core's built-in set: an output of `dots` (Parabolic SAR), `fills` that shade the area between
 // two outputs (Ichimoku's cloud, a channel's band), and `ahead`, the bars past the last bar its
 // values reach (Ichimoku's cloud, drawn ahead of the price).
+// 2.12.0 also lets an Indicator's parameter name another it must be less than (`lessThan`, #174),
+// as MACD's fast length does its slow one: the dialog won't save, and the core won't calculate
+// with, a value equal to or above it.
 // 2.12.0 also adds `registerChartOverlay` to the server entry (#164, ADR-0028): a Chart Overlay,
 // events from a source other than Price Bars (earnings dates, insider or Congress trades) that
 // the chart marks at their time, with details on hover or tap. The core's own (earnings, insider

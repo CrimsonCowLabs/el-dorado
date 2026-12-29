@@ -51,6 +51,7 @@ function checkParameter(raw: unknown, seen: Set<string>): IndicatorParameter {
     }
   }
   if (step !== undefined && !(finite(step) && step > 0)) throw new Error(`the parameter "${key}"'s step must be a number above 0`);
+  if (lessThan !== undefined && typeof lessThan !== "string") throw new Error(`the parameter "${key}"'s lessThan must be the key of another of its parameters`);
   if ((finite(min) && (def as number) < min) || (finite(max) && (def as number) > max)) {
     throw new Error(`the parameter "${key}"'s default must be within its min and max`);
   }
@@ -62,7 +63,7 @@ function checkParameter(raw: unknown, seen: Set<string>): IndicatorParameter {
     ...(finite(min) && { min }),
     ...(finite(max) && { max }),
     ...(finite(step) && { step }),
-    ...(lessThan !== undefined && { lessThan: lessThan as string }),
+    ...(typeof lessThan === "string" && { lessThan }),
   };
 }
 
@@ -71,7 +72,7 @@ function checkLessThan(parameters: readonly IndicatorParameter[]): void {
   for (const p of parameters) {
     if (p.lessThan === undefined) continue;
     const other = parameters.find((o) => o.key === p.lessThan && o.key !== p.key);
-    if (typeof p.lessThan !== "string" || !other) throw new Error(`the parameter "${p.key}"'s lessThan must be the key of another of its parameters`);
+    if (!other) throw new Error(`the parameter "${p.key}"'s lessThan must be the key of another of its parameters`);
     if (!(p.default < other.default)) throw new Error(`the parameter "${p.key}"'s default must be less than "${other.key}"'s`);
   }
 }
