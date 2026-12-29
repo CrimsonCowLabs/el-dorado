@@ -3,7 +3,7 @@
 // The chart's left Drawings toolbar (#160, #161), as TradingView's: a button per tool, the magnet,
 // and the list of the symbol's Drawings, where a hidden one can be shown again. On a chart too
 // short for every tool the tools scroll; the magnet and the list stay in reach below them.
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { DEFAULT_TEXT, DRAWING_TOOLS, LINE_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
 import { fmt } from "../../lib/api";
 import type { ChartDrawings } from "./useChartDrawings";
@@ -107,6 +107,19 @@ export function describeDrawing(d: Drawing): string {
 
 export default function ChartDrawingsToolbar({ drawings: d }: { drawings: ChartDrawings }) {
   const [listOpen, setListOpen] = useState(false);
+  // Escape closes the list wherever the focus is, and goes no further: not leaving a replay nor
+  // restoring a maximized chart as well (#178). Capture, so it runs before the chart's own keys.
+  useEffect(() => {
+    if (!listOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setListOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [listOpen]);
   return (
     <div className="chart-tools" role="toolbar" aria-label="Drawings" aria-orientation="vertical">
       <div className="chart-tools-scroll">
@@ -170,13 +183,6 @@ export default function ChartDrawingsToolbar({ drawings: d }: { drawings: ChartD
             className="chart-menu chart-drawings-list"
             role="dialog"
             aria-label="Drawings on this symbol"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                setListOpen(false);
-              }
-            }}
           >
             {d.drawings.length === 0 && <div className="chart-drawings-empty">No Drawings on this symbol yet</div>}
             <ul>

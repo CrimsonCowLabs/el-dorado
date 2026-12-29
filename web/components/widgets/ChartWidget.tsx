@@ -1419,7 +1419,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (drawings.onKey(e)) return;
     // Escape then leaves a replay, or the picking of its start bar, as Exit replay does (#178). An
     // open menu took the key before it got here; restoring a maximized chart waits for the next one.
-    if (e.key === "Escape" && replay.mode !== "off" && !e.defaultPrevented && !(e.target as HTMLElement).closest("input, textarea")) {
+    // On the replay bar's speed select too, unlike the keys above, as it is the replay's own.
+    if (e.key === "Escape" && replay.mode !== "off" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !(e.target as HTMLElement).closest("input, textarea")) {
       e.preventDefault();
       exitReplay();
       return;

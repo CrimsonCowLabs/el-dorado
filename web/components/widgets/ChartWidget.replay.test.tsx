@@ -242,6 +242,13 @@ const replayFrom = async (k: number) => {
   fireEvent.click(canvas, { clientX: 10 + k * 20, clientY: 50 });
   await waitFor(() => expect(shownBars()).toBe(k + 1));
 };
+/** A press and let go on bar `k`, as a Drawing tool takes it. */
+const press = (k: number) => {
+  const canvas = document.querySelector(".chart-canvas")!;
+  fireEvent.pointerDown(canvas, { clientX: 10 + k * 20, clientY: 50, button: 0, buttons: 1, pointerType: "mouse" });
+  fireEvent.pointerUp(window, { clientX: 10 + k * 20, clientY: 50, button: 0, pointerType: "mouse" });
+};
+const placedDrawings = () => useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? [];
 const line = (title: string) => alive().find((s) => s.type === LineSeries && s.options.color === title)!;
 
 beforeEach(() => {
@@ -467,14 +474,23 @@ describe("bar replay", () => {
     expect(screen.queryByText("● REPLAY")).toBeNull();
   });
 
+  it("closes the Drawings list with Escape before leaving, wherever the focus is", async () => {
+    show({});
+    await loaded();
+    await replayFrom(30);
+    fireEvent.click(screen.getByRole("button", { name: "Drawings list" }));
+    expect(screen.getByRole("dialog", { name: "Drawings on this symbol" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Drawings on this symbol" })).toBeNull();
+    expect(screen.getByText("● REPLAY")).toBeTruthy();
+  });
+
   it("cancels a half-placed Drawing with Escape before leaving", async () => {
     show({});
     await loaded();
     await replayFrom(30);
-    const canvas = document.querySelector(".chart-canvas")!;
     fireEvent.click(screen.getByRole("button", { name: "Trend line" }));
-    fireEvent.pointerDown(canvas, { clientX: 10 + 5 * 20, clientY: 50, button: 0, buttons: 1, pointerType: "mouse" });
-    fireEvent.pointerUp(window, { clientX: 10 + 5 * 20, clientY: 50, button: 0, pointerType: "mouse" });
+    press(5);
     const chart = screen.getByLabelText("AAPL chart");
     // The half-placed Drawing, then the tool, then the replay.
     fireEvent.keyDown(chart, { key: "Escape" });
@@ -486,7 +502,7 @@ describe("bar replay", () => {
     fireEvent.keyDown(chart, { key: "Escape" });
     await loaded();
     expect(screen.queryByText("● REPLAY")).toBeNull();
-    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toEqual([]);
+    expect(placedDrawings()).toEqual([]);
   });
 
   it("puts the Drawing tool aside while its start bar is picked, so the click places no Drawing", async () => {
@@ -495,7 +511,7 @@ describe("bar replay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Horizontal line" }));
     expect(screen.getByRole("button", { name: "Horizontal line", pressed: true })).toBeTruthy();
     await replayFrom(30);
-    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toEqual([]);
+    expect(placedDrawings()).toEqual([]);
     expect(screen.getByRole("button", { name: "Horizontal line", pressed: false })).toBeTruthy();
   });
 
@@ -505,11 +521,9 @@ describe("bar replay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     fireEvent.click(screen.getByRole("button", { name: "Horizontal line" }));
     expect(screen.queryByText("Click a bar to replay from")).toBeNull();
-    const canvas = document.querySelector(".chart-canvas")!;
-    fireEvent.pointerDown(canvas, { clientX: 10 + 30 * 20, clientY: 50, button: 0, buttons: 1, pointerType: "mouse" });
-    fireEvent.pointerUp(window, { clientX: 10 + 30 * 20, clientY: 50, button: 0, pointerType: "mouse" });
-    fireEvent.click(canvas, { clientX: 10 + 30 * 20, clientY: 50 });
-    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toHaveLength(1);
+    press(30);
+    fireEvent.click(document.querySelector(".chart-canvas")!, { clientX: 10 + 30 * 20, clientY: 50 });
+    expect(placedDrawings()).toHaveLength(1);
     expect(screen.queryByText("● REPLAY")).toBeNull();
     expect(shownBars()).toBe(aapl.length);
   });
