@@ -38,13 +38,15 @@ export interface FakeServerPluginApiOptions {
   /** The plugin's id, which `routePrefix` and the data directory's name follow. Defaults to "fake". */
   pluginId?: string;
   /**
-   * Settings' values, by key: what env or a stored value would give. Read live, so a test can
-   * change them between calls. A Setting with no value here has its default.
-   * For a `perUser` Setting it is every User's value, and the value read for no User, unless
-   * `userSettings` gives a User their own.
+   * The server's Settings' values, by key: what env or a stored value would give. Read live, so a
+   * test can change them between calls. A Setting with no value here has its default. A `perUser`
+   * Setting's values are in `userSettings` instead, unless the test deletes `api.actingUserId` to
+   * play a core before Plugin API 2.6.0, which ignored `perUser`.
    */
   settings?: Record<string, string>;
-  /** Each User's own values of `perUser` Settings, by User id then key. Read live too. */
+  /** Each User's own values of `perUser` Settings, by User id then key. Read live too. As in the
+   * core, a User with no value of their own, or a read for no User, has the default: one User's
+   * value never becomes another's. */
   userSettings?: Record<number, Record<string, string>>;
   /** The id `{ server: true }` reads and reports for. Defaults to 1. */
   firstAdminId?: number;

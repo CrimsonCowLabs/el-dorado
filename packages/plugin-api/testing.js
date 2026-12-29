@@ -114,9 +114,13 @@ export function fakeServerPluginApi(options = {}) {
     registerSetting: (setting) => void fake.settingDefinitions.push(setting),
     getSetting: (key, readOptions) => {
       const definition = declared(key);
-      const userId = definition.perUser ? whose(readOptions) : undefined;
-      const own = userId === undefined ? undefined : userSettings[userId]?.[key];
-      return own ?? settings[key] ?? defaultOf(definition);
+      // As the core reads a per-user Setting: that User's own value, else the default, also with
+      // no User. A core before 2.6.0, which a test plays by deleting `actingUserId`, ignored perUser.
+      if (definition.perUser && typeof api.actingUserId === "function") {
+        const userId = whose(readOptions);
+        return (userId === undefined ? undefined : userSettings[userId]?.[key]) ?? defaultOf(definition);
+      }
+      return settings[key] ?? defaultOf(definition);
     },
     setSetting: (key, value, readOptions) => {
       const definition = declared(key);
@@ -124,7 +128,7 @@ export function fakeServerPluginApi(options = {}) {
       if (value !== "" && !allowed(definition, value)) throw new Error(`The ${pluginId} plugin's Setting ${key} can't have that value.`);
       /** @type {Record<string, string>} */
       let values = settings;
-      if (definition.perUser) {
+      if (definition.perUser && typeof api.actingUserId === "function") {
         const userId = whose(readOptions);
         if (userId === undefined) throw new Error(`The ${pluginId} plugin's Setting ${key} is per-user, and no User was named.`);
         values = userSettings[userId] ??= {};
@@ -197,6 +201,7 @@ function refusal() {
 
 /**
  * A Setting's default as `getSetting` reads it: always a string, and "false" for a `boolean` with none.
+ * Kept in step with the core's own, in server/src/plugins/settings.ts, which this package can't import.
  * @param {PluginSettingDefinition} definition
  */
 function defaultOf(definition) {

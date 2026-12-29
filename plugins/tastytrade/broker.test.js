@@ -31,18 +31,18 @@ const PRODUCTION = { production_client_secret: "prod-secret", production_refresh
  * so no `actingUserId`: one session serves everything.
  */
 function fakeApi(values) {
-  const registered = fakeServerPluginApi({ pluginId: "tastytrade", settings: values });
-  delete registered.api.actingUserId;
-  return { api: registered.api, registered };
+  const core = fakeServerPluginApi({ pluginId: "tastytrade", settings: values });
+  delete core.api.actingUserId;
+  return { api: core.api, core };
 }
 
-/** The plugin with `routes` answering fetch, and its registered Broker. */
+/** The plugin with `routes` answering fetch, and its core Broker. */
 function plugin(routes, values = { ...SANDBOX }) {
   const fetch = fakeFetch({ "POST /oauth/token": () => tokenResponse("access-1"), ...routes });
   const { WebSocket, sockets } = fakeWebSocketClass();
-  const { api, registered } = fakeApi(values);
+  const { api, core } = fakeApi(values);
   createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
-  return { fetch, sockets, values, registered, broker: registered.brokers[0] };
+  return { fetch, sockets, values, core, broker: core.brokers[0] };
 }
 
 /** The calls made to one path, as URLs. */
@@ -56,8 +56,8 @@ afterEach(() => {
 
 describe("the Order Environment", () => {
   it("is a select Plugin Setting, sandbox by default", () => {
-    const { registered } = plugin({});
-    const setting = registered.settingDefinitions.find((s) => s.key === "order_environment");
+    const { core } = plugin({});
+    const setting = core.settingDefinitions.find((s) => s.key === "order_environment");
     expect(setting).toMatchObject({ type: "select", default: "sandbox" });
     expect(setting.options.map((o) => o.value)).toEqual(["sandbox", "production"]);
   });
@@ -96,7 +96,7 @@ describe("the Order Environment", () => {
   it("on invalid_credentials (#30), stops, and tells the user in every Broker error and in the Check", async () => {
     const HINT = "These credentials may belong to the other environment";
     let valid = false;
-    const { broker, fetch, registered } = plugin({
+    const { broker, fetch, core } = plugin({
       "GET /customers/me/accounts": () =>
         valid ? accountsResponse([{ number: "5WT0001" }]) : json(401, { error: { code: "invalid_credentials", message: "Invalid credentials" } }),
       "GET /customers/me": () => json(200, { data: { id: "me" } }),
@@ -107,12 +107,12 @@ describe("the Order Environment", () => {
     await expect(broker.accounts()).rejects.toThrow(/Check is pressed in Settings › tastytrade/);
     expect(fetch.calls).toHaveLength(sent);
     // Check tries again, and shows the same reason while it holds.
-    const check = await registered.connectionChecks[0]();
+    const check = await core.connectionChecks[0]();
     expect(check.ok).toBe(false);
     expect(check.message).toContain(HINT);
     for (const secret of ["sb-secret", "sb-refresh", "access-1"]) expect(check.message).not.toContain(secret);
     valid = true;
-    expect((await registered.connectionChecks[0]()).ok).toBe(true);
+    expect((await core.connectionChecks[0]()).ok).toBe(true);
     expect(await broker.accounts()).toEqual([{ id: "sandbox:5WT0001", name: "Individual (5WT0001)", environment: "sandbox" }]);
   });
 

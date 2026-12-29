@@ -107,11 +107,11 @@ test("its AI tool greets each User by their own name", async () => {
 ```
 
 - **Registrations** are kept, in order, in `routers`, `aiTools`, `settingDefinitions`, `marketDataSources`, `brokers`, `connectionChecks`, `setupSteps`, `userRemovedListeners`, `hostedApiClients` and `tradingApis`, and each `reportConnectionStatus` in `connectionReports`, with whose it is. The fake doesn't check them as the core's loader does.
-- **Settings** come from `settings` (by key) and, for a `perUser` Setting, each User's own from `userSettings` (by User id, then key), else `settings`, else the default. Both are read live, so a test can change them between calls; `setSetting` writes to them, and refuses what the core refuses. `{ server: true }` is the first Admin, `firstAdminId` (1 by default).
+- **Settings** come from `settings` (by key), and a `perUser` Setting's from `userSettings` (by User id, then key), else the default, as in the core: a read for no User has the default too. Both are read live, so a test can change them between calls; `setSetting` writes to them, and refuses what the core refuses. `{ server: true }` is the first Admin, `firstAdminId` (1 by default).
 - **The acting User** is `actingUserId` (none by default) until `actAs(userId)` changes it, and `userId` inside `runAs(userId, run)` and the work `run` starts, as with the core. `removeUser(userId)` deletes a User's `userSettings` and tells every `onUserRemoved` listener.
 - **`dataDir()`** makes a temporary directory of its own the first time, never the real `DATA_DIR`. `cleanup()` removes it, and `cleanupFakeServerPluginApis()` removes every fake's; any left are removed when the process exits. Give `dataDir` to start a plugin again over a directory you keep.
 - **The hosted API** answers each call with `hostedApi(call)`, else `missing-key`, and keeps the calls in `hostedApiCalls`. **Trading** refuses with `no_trade_grant`, but for the methods `trading` gives.
-- `api` is a plain object, so delete or replace a member to play an older core.
+- `api` is a plain object, so delete or replace a member to play an older core. Without `actingUserId`, it is a core before 2.6.0, which ignored `perUser`, and every Setting comes from `settings`.
 
 ## Versioning
 

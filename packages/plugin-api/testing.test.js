@@ -62,19 +62,28 @@ describe("fakeServerPluginApi (#152)", () => {
       expect(() => api.getSetting("nope")).toThrow(/declared no Setting nope/);
     });
 
-    it("reads a per-user Setting as the acting User's, the named User's or the first Admin's, falling back to everyone's", () => {
-      const fake = fakeServerPluginApi({ settings: { key: "shared" }, userSettings: { 1: { key: "ann" }, 2: { key: "bea" } } });
+    it("reads a per-user Setting as the acting User's, the named User's or the first Admin's, else its default, as the core does", () => {
+      const fake = fakeServerPluginApi({ settings: { key: "server's" }, userSettings: { 1: { key: "ann" }, 2: { key: "bea" } } });
       const { api } = fake;
-      api.registerSetting({ key: "key", label: "Key", type: "secret", perUser: true });
+      api.registerSetting({ key: "key", label: "Key", type: "text", default: "none", perUser: true });
       api.registerSetting({ key: "server_only", label: "Server", type: "text" });
-      expect(api.getSetting("key")).toBe("shared");
+      expect(api.getSetting("key")).toBe("none");
       fake.actAs(2);
       expect(api.getSetting("key")).toBe("bea");
       expect(api.getSetting("key", { userId: 1 })).toBe("ann");
       expect(api.getSetting("key", { server: true })).toBe("ann");
-      expect(api.getSetting("key", { userId: 3 })).toBe("shared");
+      expect(api.getSetting("key", { userId: 3 })).toBe("none");
       fake.userSettings[1].server_only = "ignored";
       expect(api.getSetting("server_only", { userId: 1 })).toBeUndefined();
+    });
+
+    it("reads every Setting from settings once actingUserId is deleted, as a core before 2.6.0 ignored perUser", () => {
+      const { api } = fakeServerPluginApi({ settings: { key: "only" } });
+      delete (/** @type {any} */ (api)).actingUserId;
+      api.registerSetting({ key: "key", label: "Key", type: "secret", perUser: true, managed: true });
+      expect(api.getSetting("key")).toBe("only");
+      api.setSetting("key", "saved");
+      expect(api.getSetting("key")).toBe("saved");
     });
 
     it("saves a managed Setting for whose it is, clears it with an empty value, and refuses what the core refuses", () => {
