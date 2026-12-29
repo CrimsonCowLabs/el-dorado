@@ -408,7 +408,8 @@ describe("ChartWidget room ahead of the last bar", () => {
     fake.state.setRanges = [];
     show(state);
     await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
-    // Still saved as the bars it shows, without the room.
+    // Still saved as the bars it shows, without the room, once the view's save (500ms after it
+    // is set) has been made.
     await act(() => new Promise((r) => setTimeout(r, 600)));
     expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } });
   });
