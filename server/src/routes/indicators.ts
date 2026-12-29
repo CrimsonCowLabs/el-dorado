@@ -18,6 +18,7 @@ import { requireApiKey } from "../auth.js";
 import { priceHistory, windowAt } from "../priceHistory.js";
 import { calculateForSymbol, IndicatorUnavailableError, type ReadHistory } from "../indicators/forSymbol.js";
 import {
+  anchorIndex,
   calculateIndicator,
   IndicatorParamsError,
   lookbackOf,
@@ -102,9 +103,8 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
     if (!bars) {
       return res.status(400).json({ error: `Send bars: up to ${MAX_CALCULATE_BARS} rows of [time, open, high, low, close, volume].` });
     }
-    const anchorTime = req.body?.anchor;
-    const found = typeof anchorTime === "number" ? bars.findIndex((b) => b.time >= anchorTime) : 0;
-    const anchor = found === -1 ? bars.length : found;
+    const anchorTime: unknown = req.body?.anchor;
+    const anchor = anchorIndex(bars, typeof anchorTime === "number" ? anchorTime : undefined);
     const results = await Promise.all(
       specs.map(async (spec) => {
         const entry = registry.get(spec.indicator);

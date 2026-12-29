@@ -1,9 +1,9 @@
-// The core's own Indicators (#162): the eight fixed toggles the chart had before (SMA20, SMA50,
+// The core's own Indicators (#162): the eight fixed toggles the chart had before #162 (SMA20, SMA50,
 // SMA200, EMA20, VWAP, RSI, BOLL, MACD) as six Indicators with editable parameters, registered
 // through the same check as a Plugin's (registry.ts). Their maths is maths.ts, unchanged, so
 // their values are what the chart drew before. #163 adds the rest of the built-in set here.
 import type { IndicatorDefinition, IndicatorParameter } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { alignPoints, defineIndicator, type IndicatorRegistry } from "./registry.js";
+import { alignPoints, defineIndicator, MAX_LOOKBACK_BARS, type IndicatorRegistry } from "./registry.js";
 import { bollinger, ema, macd, rsi, sma, vwap } from "./maths.js";
 
 /** The longest length the dialog takes for a core Indicator. */
@@ -18,11 +18,10 @@ const length = (def: number, label = "Length"): IndicatorParameter => ({
   max: MAX_LENGTH,
 });
 
-/** An exponential average leans on every bar before it; four times its length is where the
- * oldest bars' weight is gone (under 0.1%), so that many warm it up. */
-const EMA_WARMUP = 4;
-/** RSI's Wilder smoothing forgets more slowly than an EMA of the same length. */
-const RSI_WARMUP = 10;
+/** EMA, RSI and MACD smooth over every bar before a bar, so they never quite finish warming up:
+ * they take every warmup bar the chart is served, as they always had, so their values are the
+ * ones the chart drew before #162. */
+const SMOOTHED_LOOKBACK = MAX_LOOKBACK_BARS;
 
 export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
   {
@@ -44,7 +43,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     placement: "price",
     parameters: [length(20)],
     outputs: [{ key: "ema", label: "EMA", color: "#ff8a65" }],
-    lookback: (p) => EMA_WARMUP * p.length,
+    lookback: () => SMOOTHED_LOOKBACK,
     calculate: ({ bars, params }) => ({ ema: alignPoints(bars, ema(bars, params.length)) }),
   },
   {
@@ -67,7 +66,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     placement: "pane",
     parameters: [length(14)],
     outputs: [{ key: "rsi", label: "RSI", color: "#ff9900" }],
-    lookback: (p) => RSI_WARMUP * p.length,
+    lookback: () => SMOOTHED_LOOKBACK,
     calculate: ({ bars, params }) => ({ rsi: alignPoints(bars, rsi(bars, params.length)) }),
   },
   {
@@ -104,7 +103,7 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
       { key: "macd", label: "MACD", color: "#ff9900" },
       { key: "signal", label: "Signal", color: "#ffffff" },
     ],
-    lookback: (p) => EMA_WARMUP * Math.max(p.fast, p.slow) + p.signal,
+    lookback: () => SMOOTHED_LOOKBACK,
     calculate: ({ bars, params }) => {
       const m = macd(bars, params.fast, params.slow, params.signal);
       return { macd: alignPoints(bars, m.macd), signal: alignPoints(bars, m.signal), histogram: alignPoints(bars, m.histogram) };

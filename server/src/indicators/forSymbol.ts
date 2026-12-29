@@ -4,7 +4,7 @@
 // Indicator (#171) checks.
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { HistoryResult, Sessions } from "../priceHistory.js";
-import { calculateIndicator, lookbackOf, resolveParams, type IndicatorRegistry } from "./registry.js";
+import { anchorIndex, calculateIndicator, lookbackOf, resolveParams, type IndicatorRegistry } from "./registry.js";
 
 /** The Indicator isn't registered, or its Plugin is switched off. */
 export class IndicatorUnavailableError extends Error {
@@ -45,8 +45,7 @@ export async function calculateForSymbol(
   const warmup = lookbackOf(entry.definition, params);
   const history = await readHistory(request.symbol, request.window, request.sessions ?? "core", warmup);
   const bars: IndicatorBar[] = history.candles.map((c) => ({ ...c, volume: c.volume ?? 0 }));
-  const found = history.windowStart === undefined ? 0 : bars.findIndex((b) => b.time >= history.windowStart!);
-  const anchor = found === -1 ? bars.length : found;
+  const anchor = anchorIndex(bars, history.windowStart);
   const values = await calculateIndicator(entry.definition, bars, params, anchor);
   return {
     bars: bars.slice(anchor),

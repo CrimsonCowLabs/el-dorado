@@ -106,7 +106,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
 };
 
 /**
- * Today's eight fixed Indicators before #162, as the copies of registered Indicators they became,
+ * The eight fixed Indicators before #162, as the copies of registered Indicators they became,
  * in their old colours. A copy keeps the old name as its id, so a saved RSI or MACD pane keeps its
  * size.
  */
@@ -261,12 +261,11 @@ export function addIndicator(
   return { ...state, indicators: [...state.indicators, copy] };
 }
 
-/** One copy's parameters or styles changed: `params` replace its own, `styles` merge by output. */
-export function updateIndicator(
-  state: ChartState,
-  id: string,
-  change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }
-): ChartState {
+/** A change to one copy, from the Indicators dialog. */
+export type IndicatorChange = { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> };
+
+/** One copy's parameters or styles changed: each merges over its own, `styles` by output. */
+export function updateIndicator(state: ChartState, id: string, change: IndicatorChange): ChartState {
   return {
     ...state,
     indicators: state.indicators.map((c) => {

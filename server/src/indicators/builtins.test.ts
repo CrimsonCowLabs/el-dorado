@@ -4,7 +4,7 @@ import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { CORE_INDICATORS, registerCoreIndicators } from "./builtins.js";
 import { calculateIndicator, createIndicatorRegistry, defaultParams, lookbackOf, MAX_LOOKBACK_BARS } from "./registry.js";
 
-// #162: today's eight fixed toggles move onto registered Indicators. legacyValues.fixture.json holds
+// #162: the eight fixed toggles before #162 move onto registered Indicators. legacyValues.fixture.json holds
 // what the chart's own code (web/lib/chartIndicators.ts's windowIndicators, before #162) computed
 // over a fixed series of bars, so these tests show the registered Indicators give the same values.
 
@@ -105,8 +105,9 @@ describe("the core's Indicators", () => {
     expect(lookback("sma", { length: 500 })).toBe(MAX_LOOKBACK_BARS);
     expect(lookback("vwap")).toBe(0);
     expect(lookback("bb")).toBe(20);
-    expect(lookback("ema")).toBe(80);
-    expect(lookback("rsi")).toBe(140);
-    expect(lookback("macd")).toBe(4 * 26 + 9);
+    // The smoothed ones take every warmup bar served, as the chart always gave them.
+    expect(lookback("ema")).toBe(200);
+    expect(lookback("rsi")).toBe(200);
+    expect(lookback("macd")).toBe(200);
   });
 });

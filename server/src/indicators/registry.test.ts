@@ -26,6 +26,26 @@ describe("defineIndicator", () => {
     expect(checked.parameters).toEqual(base.parameters);
   });
 
+  it("keeps a class instance's methods bound to it", async () => {
+    class Offset {
+      id = "offset";
+      name = "Offset";
+      placement = "price" as const;
+      parameters = [];
+      outputs = [{ key: "value", label: "Value", color: "#ffffff" }];
+      by = 2;
+      lookback() {
+        return this.by;
+      }
+      calculate({ bars: b }: { bars: readonly { close: number }[] }) {
+        return { value: b.map((x) => x.close + this.by) };
+      }
+    }
+    const checked = defineIndicator(new Offset());
+    expect(checked.lookback({})).toBe(2);
+    expect(await calculateIndicator(checked, bars, {})).toEqual({ value: [3, 4, 5] });
+  });
+
   it.each([
     [{ ...base, name: " " }, /needs a name/],
     [{ ...base, parameters: [base.parameters[0], base.parameters[0]] }, /the parameter "length" is declared twice/],
@@ -46,6 +66,8 @@ describe("resolveParams", () => {
     expect(resolveParams(base, undefined)).toEqual({ length: 3, mult: 1.5 });
     expect(() => resolveParams(base, { length: 11 })).toThrow("Length must be from 1 to 10");
     expect(() => resolveParams(base, { mult: "2" })).toThrow("Multiplier must be a finite number");
+    const floorOnly = { ...base, parameters: [{ key: "n", label: "N", type: "integer" as const, default: 1, min: 1 }] };
+    expect(() => resolveParams(floorOnly, { n: 0 })).toThrow("N must be 1 or more");
   });
 });
 

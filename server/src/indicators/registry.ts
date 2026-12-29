@@ -123,8 +123,9 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
     placement: placement as IndicatorDefinition["placement"],
     parameters: checkedParameters,
     outputs: checkedOutputs,
-    lookback: lookback as IndicatorDefinition["lookback"],
-    calculate: calculate as IndicatorDefinition["calculate"],
+    // Bound, so a class instance's methods keep their `this`, as a Market Data Source's do.
+    lookback: (lookback as IndicatorDefinition["lookback"]).bind(raw),
+    calculate: (calculate as IndicatorDefinition["calculate"]).bind(raw),
   };
   // Its lookback must answer for its defaults, so a chart can always load its warmup bars.
   lookbackOf(definition, defaultParams(definition), where);
@@ -197,7 +198,8 @@ export function resolveParams(definition: IndicatorDefinition, given: unknown): 
       throw new IndicatorParamsError(`${p.label} must be a ${p.type === "integer" ? "whole" : "finite"} number`);
     }
     if ((p.min !== undefined && value < p.min) || (p.max !== undefined && value > p.max)) {
-      throw new IndicatorParamsError(`${p.label} must be from ${p.min ?? "any"} to ${p.max ?? "any"}`);
+      const range = p.min !== undefined && p.max !== undefined ? `from ${p.min} to ${p.max}` : p.min !== undefined ? `${p.min} or more` : `${p.max} or less`;
+      throw new IndicatorParamsError(`${p.label} must be ${range}`);
     }
     params[p.key] = value;
   }
@@ -248,6 +250,14 @@ export async function calculateIndicator(
     });
   }
   return values;
+}
+
+/** The index of the first bar at or after `time` (a Chart Window's first bar); `bars.length`
+ * when there is none, and 0 with no time. */
+export function anchorIndex(bars: readonly { time: number }[], time: number | undefined): number {
+  if (time === undefined) return 0;
+  const found = bars.findIndex((b) => b.time >= time);
+  return found === -1 ? bars.length : found;
 }
 
 /** Points (at bar times, from the first with a value) as one value per bar, null where none. */

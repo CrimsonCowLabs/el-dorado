@@ -20,6 +20,7 @@
   --cw-steel-lo: #6b7179;
   --cw-amber: #ffb020;
   --cw-amber-dim: #6e5216;
+  --cw-red: #f0706a;
   background: var(--cw-well);
   outline: none;
 }
@@ -273,7 +274,7 @@
   padding: 1px 4px;
 }
 .chart-widget .chart-indicators-number.invalid {
-  border-color: #f0706a;
+  border-color: var(--cw-red);
 }
 
 .chart-widget .chart-search-results {

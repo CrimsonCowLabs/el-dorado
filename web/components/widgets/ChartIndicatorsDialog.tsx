@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { indicatorLabel, outputStyle, paramsOf, type ShownIndicator } from "../../lib/chartIndicators";
-import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorStyle, type IndicatorWidth } from "../../lib/chartState";
+import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
 
 /**
@@ -25,7 +25,7 @@ export default function ChartIndicatorsDialog({
   /** Why the server couldn't list them, if it couldn't. */
   listError: string | null;
   onAdd: (info: IndicatorInfo) => void;
-  onChange: (id: string, change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }) => void;
+  onChange: (id: string, change: IndicatorChange) => void;
   onRemove: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -158,7 +158,7 @@ function CopyEditor({
 }: {
   shown: ShownIndicator;
   label: string;
-  onChange: (change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }) => void;
+  onChange: (change: IndicatorChange) => void;
 }) {
   const params = paramsOf(shown);
   return (
