@@ -11,8 +11,15 @@
 //
 // Undo and redo are per symbol, over the edits made in this page: placing, moving, restyling,
 // locking, hiding and deleting.
+//
+// A Drawing's Price Alerts (#166) go when it is deleted (the server deletes them with it), or are
+// kept on the price when the delete says so. An undo or redo that takes a Drawing away records
+// the alerts on it then, as a delete does; one that puts it back makes them again once the Drawing
+// is saved. So undoing and redoing never leaves an alert on a Drawing that isn't there, and never
+// loses one: what is taken away with a Drawing comes back with it.
 import { create } from "zustand";
 import { ApiError, apiGet, apiPut } from "./api";
+import { createAlert, type PriceAlertInput } from "./priceAlerts";
 import {
   EMPTY_HISTORY,
   readDrawing,
@@ -24,7 +31,13 @@ import {
   type DrawingHistory,
 } from "./drawings";
 
-type Pending = { op: "put"; drawing: Drawing } | { op: "delete"; symbol: string };
+/** An edit to send, and what to do once it is saved (make a Drawing's alerts again, say). */
+type Pending = ({ op: "put"; drawing: Drawing } | { op: "delete"; symbol: string; keepAlerts?: boolean }) & {
+  then?: () => Promise<void>;
+};
+
+/** The alerts on a Drawing now, as an undo or redo that takes it away records them. */
+export type AlertsOn = (drawingId: string) => PriceAlertInput[];
 
 type SymbolDrawings = { loaded: boolean; drawings: Drawing[]; history: DrawingHistory };
 
@@ -34,14 +47,19 @@ type DrawingsState = {
   pending: Record<string, Pending>;
   /** Why the last save failed, until one succeeds. */
   saveError: string | null;
+  /** Why a Drawing's alerts couldn't be made again after an undo or redo, until they next are. */
+  alertError: string | null;
+  /** Goes up each time a saved edit changed the User's alerts, so the lists of them refresh. */
+  alertsVersion: number;
   /** Takes the server's Drawings on the symbol, keeping this page's unsaved edits over them. */
   load: (symbol: string) => Promise<void>;
   /** Makes an edit: places, changes or (with `after` null) deletes a Drawing, then saves it. */
   edit: (symbol: string, edit: DrawingEdit) => void;
-  /** Undoes the symbol's last edit; false with nothing to undo. */
-  undo: (symbol: string) => boolean;
+  /** Undoes the symbol's last edit; false with nothing to undo. `alertsOn` names the alerts on a
+   * Drawing the undo takes away, so a redo can make them again. */
+  undo: (symbol: string, alertsOn?: AlertsOn) => boolean;
   /** Redoes the symbol's last undone edit; false with nothing to redo. */
-  redo: (symbol: string) => boolean;
+  redo: (symbol: string, alertsOn?: AlertsOn) => boolean;
   /** Sends every unsaved edit. */
   flush: () => Promise<void>;
 };
@@ -70,13 +88,41 @@ const loading = new Map<string, Promise<void>>();
 const editCount = new Map<string, number>();
 
 export const useDrawingsStore = create<DrawingsState>()((set, get) => {
-  const change = (symbol: string, edit: DrawingEdit, history: (h: DrawingHistory) => DrawingHistory) => {
+  const alertsChanged = () => set((s) => ({ alertsVersion: s.alertsVersion + 1 }));
+
+  /** Makes a Drawing's alerts again, once it is saved back. */
+  const remake = (alerts: readonly PriceAlertInput[]) => async () => {
+    const made = await Promise.allSettled(alerts.map((a) => createAlert(a)));
+    const failed = made.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    set({ alertError: failed ? `Couldn't make its Price Alert again: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}` : null });
+    alertsChanged();
+  };
+
+  /** What is done once an edit is saved: a delete that took alerts with it (or kept them on the
+   * price) refreshes the alert lists; putting back a Drawing deleted with alerts makes them again. */
+  const afterSave = (edit: DrawingEdit, restoring: boolean): Pending["then"] => {
+    if (edit.after && restoring && edit.alerts?.length) return remake(edit.alerts);
+    if (!edit.after && (edit.alerts?.length || edit.keepAlerts)) return async () => alertsChanged();
+    return undefined;
+  };
+
+  const change = (
+    symbol: string,
+    edit: DrawingEdit,
+    history: (h: DrawingHistory) => DrawingHistory,
+    then?: Pending["then"]
+  ) => {
     const id = (edit.after ?? edit.before)?.id;
     if (!id) return;
     editCount.set(symbol, (editCount.get(symbol) ?? 0) + 1);
     set((s) => {
       const current = s.bySymbol[symbol] ?? EMPTY;
-      const pending: Pending = edit.after ? { op: "put", drawing: edit.after } : { op: "delete", symbol };
+      const was = s.pending[id];
+      const pending: Pending = edit.after ? { op: "put", drawing: edit.after } : { op: "delete", symbol, keepAlerts: edit.keepAlerts };
+      // A put not saved yet that still has alerts to make again keeps them through a move or
+      // restyle; a delete drops them with the Drawing.
+      const thens = [edit.after && was?.op === "put" ? was.then : undefined, then].filter((t) => t !== undefined);
+      if (thens.length) pending.then = async () => void (await Promise.all(thens.map((t) => t())));
       return {
         bySymbol: { ...s.bySymbol, [symbol]: { ...current, drawings: applied(current.drawings, edit), history: history(current.history) } },
         pending: { ...s.pending, [id]: pending },
@@ -90,7 +136,8 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
       await apiPut(`/api/drawings/${encodeURIComponent(id)}`, { drawing: pending.drawing });
       return;
     }
-    const res = await fetch(`/api/drawings/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const keep = pending.keepAlerts ? "?alerts=keep" : "";
+    const res = await fetch(`/api/drawings/${encodeURIComponent(id)}${keep}`, { method: "DELETE" });
     // Already gone, as when it was never saved, is what a delete wants.
     if (!res.ok && res.status !== 404) {
       const data = await res.json().catch(() => ({}));
@@ -122,6 +169,8 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
     bySymbol: {},
     pending: {},
     saveError: null,
+    alertError: null,
+    alertsVersion: 0,
 
     load(symbol) {
       // Every chart of the symbol asks at once on focus; one answer does for them all.
@@ -133,20 +182,33 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
     },
 
     edit(symbol, edit) {
-      change(symbol, edit, (h) => recordEdit(h, edit));
+      change(symbol, edit, (h) => recordEdit(h, edit), afterSave(edit, false));
     },
 
-    undo(symbol) {
+    undo(symbol, alertsOn) {
       const undone = undoEdit(get().bySymbol[symbol]?.history ?? EMPTY_HISTORY);
       if (!undone) return false;
-      change(symbol, { before: undone.edit.after, after: undone.edit.before }, () => undone.history);
+      const { edit } = undone;
+      const applied: DrawingEdit = { before: edit.after, after: edit.before, alerts: edit.alerts, keepAlerts: edit.keepAlerts };
+      // Undoing a placing takes the Drawing away, and its alerts with it: the redo makes them again.
+      if (!applied.after && applied.before && alertsOn) {
+        const alerts = alertsOn(applied.before.id);
+        applied.alerts = alerts;
+        undone.history.future[undone.history.future.length - 1] = { ...edit, alerts };
+      }
+      change(symbol, applied, () => undone.history, afterSave(applied, true));
       return true;
     },
 
-    redo(symbol) {
+    redo(symbol, alertsOn) {
       const redone = redoEdit(get().bySymbol[symbol]?.history ?? EMPTY_HISTORY);
       if (!redone) return false;
-      change(symbol, redone.edit, () => redone.history);
+      const edit = { ...redone.edit };
+      // Redoing a delete takes the alerts on the Drawing now, which an undo makes again (unless the
+      // delete kept them on the price).
+      if (!edit.after && edit.before && alertsOn && !edit.keepAlerts) edit.alerts = alertsOn(edit.before.id);
+      redone.history.past[redone.history.past.length - 1] = edit;
+      change(symbol, edit, () => redone.history, afterSave(edit, true));
       return true;
     },
 
@@ -157,13 +219,16 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
           inFlight.add(id);
           try {
             await send(id, pending);
+            let saved = false;
             set((s) => {
               // A newer edit made meanwhile is still to be sent.
               if (s.pending[id] !== pending) return {};
+              saved = true;
               const rest = { ...s.pending };
               delete rest[id];
               return { pending: rest, saveError: null };
             });
+            if (saved && pending.then) await pending.then();
           } catch (err) {
             set({ saveError: err instanceof Error ? err.message : String(err) });
             if (refusedForGood(err) && get().pending[id] === pending) {

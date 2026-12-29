@@ -8,6 +8,8 @@
 // text's words and size). What a tool draws from its points is drawingGeometry.ts's; selecting,
 // moving, restyling, storage and undo work on any Drawing alike.
 
+import type { PriceAlertInput } from "./priceAlerts";
+
 /** The line tools (#160). */
 export const LINE_TOOLS = ["trend", "ray", "extended", "hline", "hray", "vline"] as const;
 /** The rest of the first set (#161). */
@@ -178,8 +180,17 @@ export function readDrawing(value: unknown): Drawing | null {
 // ---- undo and redo ----
 
 /** One edit: the Drawing before it and after it, null where there was none (placed) or is none
- * any more (deleted). Undoing puts `before` back; redoing puts `after`. */
-export type DrawingEdit = { before: Drawing | null; after: Drawing | null };
+ * any more (deleted). Undoing puts `before` back; redoing puts `after`.
+ *
+ * Deleting a Drawing with Price Alerts on it (#166) deletes them too, and `alerts` keeps what they
+ * were, so undoing the delete makes them again on the Drawing put back; or, with `keepAlerts`, it
+ * keeps them as alerts on the price, which undoing leaves as they are. Redoing does as the delete did. */
+export type DrawingEdit = {
+  before: Drawing | null;
+  after: Drawing | null;
+  alerts?: PriceAlertInput[];
+  keepAlerts?: boolean;
+};
 
 export type DrawingHistory = { past: DrawingEdit[]; future: DrawingEdit[] };
 

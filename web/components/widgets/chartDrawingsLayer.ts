@@ -22,8 +22,9 @@ import {
 import type { Drawing, DrawingDash } from "../../lib/drawings";
 
 /** What the layer draws: the symbol's Drawings (with one being placed or moved in place of its
- * saved copy) and the selected one, whose handles show. */
-export type DrawingsScene = { drawings: readonly Drawing[]; selected: string | null };
+ * saved copy), the selected one, whose handles show, and those with an active Price Alert on
+ * them (#166), each marked "Alert" in amber at its last point. */
+export type DrawingsScene = { drawings: readonly Drawing[]; selected: string | null; alerted?: ReadonlySet<string> };
 
 type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -180,6 +181,28 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
     s.lines.forEach((line, i) => ctx.fillText(line, x, s.at.y + pad + i * lineHeight + (lineHeight - s.size) / 2));
   }
 
+  /** "Alert", amber on the well, at the Drawing's last point, kept within the pane. */
+  private drawAlertMark(ctx: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], width: number): void {
+    const at = points.at(-1);
+    if (!at) return;
+    ctx.save();
+    ctx.font = `10px ${FONT}`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    const w = ctx.measureText("Alert").width + LABEL_PAD * 2;
+    const h = 14;
+    const x = Math.min(Math.max(at.x + 6, 2), width - w - 2);
+    const y = at.y - h - 4;
+    ctx.fillStyle = WELL;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = AMBER;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    ctx.fillStyle = AMBER;
+    ctx.fillText("Alert", x + LABEL_PAD, y + h / 2);
+    ctx.restore();
+  }
+
   private draw(target: CanvasRenderingTarget2D): void {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const proj = this.projection();
@@ -190,6 +213,7 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
         const on = placed.get(d.id);
         if (!on) continue;
         this.drawShapes(ctx, d, on.shapes);
+        if (this.scene.alerted?.has(d.id)) this.drawAlertMark(ctx, on.points, mediaSize.width);
         if (d.id === this.scene.selected) {
           ctx.save();
           ctx.setLineDash([]);

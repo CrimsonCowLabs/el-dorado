@@ -2,9 +2,14 @@
 // it reads, and the calls that make, change and delete one. The server keeps and checks them
 // (server/src/priceAlerts), so they fire with no browser open; the app shows the ones that fired
 // as notices on the next visit.
+//
+// An alert can be on a line Drawing (#166) rather than a price: a trend line, ray, extended line,
+// horizontal line or horizontal ray. The server reads the Drawing where it is at every check, so
+// moving it moves the alert, and deleting it deletes the alert or keeps it on the price.
 
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
 import type { BarInterval } from "./chartState";
+import { TOOLS, type Drawing, type DrawingTool } from "./drawings";
 
 export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
 export type AlertCondition = (typeof ALERT_CONDITIONS)[number];
@@ -36,11 +41,16 @@ export type AlertStatus = "active" | "paused" | "triggered";
 
 export const ALERT_NOTE_MAX_LENGTH = 200;
 
+/** What an alert is on, when not its own price: a line Drawing (#166). */
+export type AlertTarget = { kind: "drawing"; drawingId: string };
+
 /** What the User sets on an alert, as POST and PUT /api/alerts take it. */
 export type PriceAlertInput = {
   symbol: string;
   condition: AlertCondition;
+  /** The price level; on a line, where the line was when the alert was last saved (the server's). */
   price: number;
+  target?: AlertTarget;
   firing: AlertFiring;
   interval: BarInterval;
   sessions: AlertSession[];
@@ -56,6 +66,8 @@ export type PriceAlert = PriceAlertInput & {
   lastFiredAt: string | null;
   /** Whether the symbol is watched at all hours (crypto), whatever its sessions say. */
   allHours: boolean;
+  /** On a line: its tool and its level now, or null when the Drawing is gone. */
+  line?: { tool: DrawingTool; level: number | null } | null;
 };
 
 /** A fired alert, as the app shows it. */
@@ -82,6 +94,40 @@ export function newAlertInput(symbol: string, price: number, interval: BarInterv
   return { symbol, condition: "crossing", price: roundAlertPrice(price), firing: "once", interval, sessions: ["core"], note: "", status: "active" };
 }
 
+/** The tools an alert can be on: each has one price at each time it reaches. */
+export const ALERT_LINE_TOOLS: readonly DrawingTool[] = ["trend", "ray", "extended", "hline", "hray"];
+
+/** Whether a Drawing can carry an alert. */
+export const canCarryAlert = (drawing: Pick<Drawing, "tool">): boolean => ALERT_LINE_TOOLS.includes(drawing.tool);
+
+/**
+ * A line's price at `at` (Unix seconds), as the server's checks read it (server/src/priceAlerts/
+ * lines.ts): a trend line and an extended line carried on both ways, a ray only from its first
+ * point through its second, a horizontal line at every time and a horizontal ray from its point.
+ * Null where it has none.
+ */
+export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, at: number): number | null {
+  const [a, b] = drawing.points;
+  if (!a) return null;
+  if (drawing.tool === "hline") return a.price;
+  if (drawing.tool === "hray") return at >= a.time ? a.price : null;
+  if (drawing.tool !== "trend" && drawing.tool !== "extended" && drawing.tool !== "ray") return null;
+  if (!b || b.time === a.time) return null;
+  if (drawing.tool === "ray" && (at - a.time) * (b.time - a.time) < 0) return null;
+  return a.price + ((b.price - a.price) * (at - a.time)) / (b.time - a.time);
+}
+
+/** A new alert on a line: crossing it, once, in `core`. Its price is the server's to set. */
+export function newLineAlertInput(drawing: Drawing, interval: BarInterval, now: number = Date.now() / 1000): PriceAlertInput {
+  const level = lineLevelAt(drawing, now) ?? drawing.points[0].price;
+  return { ...newAlertInput(drawing.symbol, level, interval), target: { kind: "drawing", drawingId: drawing.id } };
+}
+
+/** The alerts on one Drawing. */
+export function alertsOnDrawing(alerts: readonly PriceAlert[] | undefined, drawingId: string): PriceAlert[] {
+  return (alerts ?? []).filter((a) => a.target?.drawingId === drawingId);
+}
+
 /** A price picked on the chart, cut to the cents from a dollar up and to four significant figures below. */
 export function roundAlertPrice(price: number): number {
   if (!Number.isFinite(price)) return price;
@@ -94,26 +140,37 @@ export function formatAlertPrice(price: number): string {
   return String(Number(price.toPrecision(4)));
 }
 
-/** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core". */
-export function describeAlert(alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours">): string {
+/** What an alert on a line is on, as it reads: "Trend line, now 110.50", or that it's gone. */
+export function describeLine(line: PriceAlert["line"]): string {
+  if (!line) return "a deleted Drawing";
+  const name = TOOLS[line.tool]?.label ?? "Line";
+  return line.level === null ? name : `${name}, now ${formatAlertPrice(line.level)}`;
+}
+
+/** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core", or on a line
+ * "Crossing up Trend line, now 110.50 · once · core". */
+export function describeAlert(
+  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line">
+): string {
   const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
   const sessions = alert.allHours
     ? "all hours"
     : alert.sessions.length === ALERT_SESSIONS.length
       ? "all sessions"
       : alert.sessions.join(", ");
-  return `${ALERT_CONDITION_LABELS[alert.condition]} ${formatAlertPrice(alert.price)} · ${firing} · ${sessions}`;
+  const level = alert.target ? describeLine(alert.line) : formatAlertPrice(alert.price);
+  return `${ALERT_CONDITION_LABELS[alert.condition]} ${level} · ${firing} · ${sessions}`;
 }
 
 /** The input of an existing alert, for PUT. */
 export function inputOf(alert: PriceAlert): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status } = alert;
-  return { symbol, condition, price, firing, interval, sessions, note, status };
+  const { symbol, condition, price, firing, interval, sessions, note, status, target } = alert;
+  return { symbol, condition, price, firing, interval, sessions, note, status, ...(target ? { target } : {}) };
 }
 
 /** Why an alert being edited can't be saved yet, or null. */
 export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean): string | null {
-  if (!Number.isFinite(draft.price) || draft.price <= 0) return "Enter a price above 0.";
+  if (!draft.target && (!Number.isFinite(draft.price) || draft.price <= 0)) return "Enter a price above 0.";
   if (!allHours && draft.sessions.length === 0) return "Pick at least one Market Session.";
   if (draft.note.length > ALERT_NOTE_MAX_LENGTH) return `Keep the note to ${ALERT_NOTE_MAX_LENGTH} characters.`;
   return null;
@@ -125,9 +182,15 @@ export function sentInput(draft: PriceAlertInput, allHours: boolean): PriceAlert
   return { ...draft, sessions, note: draft.note.trim() };
 }
 
-/** The active alerts drawn on the chart of a symbol: active ones only, not paused or triggered. */
+/** The active alerts drawn on the chart of a symbol as price lines: active ones only, not paused
+ * or triggered, and not those on a Drawing, which is marked instead (activeLineAlerts). */
 export function chartAlertLines(alerts: readonly PriceAlert[] | undefined): PriceAlert[] {
-  return (alerts ?? []).filter((a) => a.status === "active");
+  return (alerts ?? []).filter((a) => a.status === "active" && !a.target);
+}
+
+/** The Drawings with an active alert on them, which the chart marks. */
+export function activeLineAlerts(alerts: readonly PriceAlert[] | undefined): Set<string> {
+  return new Set((alerts ?? []).flatMap((a) => (a.status === "active" && a.target ? [a.target.drawingId] : [])));
 }
 
 const CHANNEL_NAMES: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram" };

@@ -23,6 +23,9 @@ const fake = vi.hoisted(() => {
     detachPrimitive: vi.fn(),
     priceToCoordinate: (p: number) => 400 - 2 * p,
     coordinateToPrice: (y: number) => (400 - y) / 2,
+    // A Price Alert on the price (#165) is a price line; one kept from a deleted Drawing becomes one.
+    createPriceLine: vi.fn(() => ({})),
+    removePriceLine: vi.fn(),
   });
   const chart = {
     addSeries: vi.fn(() => series()),
@@ -60,9 +63,18 @@ const xOf = (i: number) => 10 + 20 * i;
 const yOf = (price: number) => 400 - 2 * price;
 
 let server: Map<string, Drawing>;
+/** The server's Price Alerts (#166): a deleted Drawing's go with it, or are kept on the price. */
+let alerts: Array<Record<string, unknown> & { id: string; target?: { drawingId: string } }>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   if (url.startsWith("/api/search")) return new Response("[]");
+  if (url.startsWith("/api/alerts")) {
+    if (method === "GET") return new Response(JSON.stringify({ alerts, allHours: false }));
+    const { alert } = JSON.parse(String(init?.body));
+    const made = { ...alert, id: `a-${alerts.length + 1}`, allHours: false, line: { tool: "trend", level: 110 } };
+    alerts.push(made);
+    return new Response(JSON.stringify({ alert: made }), { status: 201 });
+  }
   if (url === "/api/chart-overlays") return new Response(JSON.stringify({ overlays: [] }));
   if (url.startsWith("/api/drawings")) {
     const u = new URL(url, "http://x");
@@ -76,6 +88,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       return new Response(String(init?.body));
     }
     server.delete(id);
+    const keep = u.searchParams.get("alerts") === "keep";
+    alerts = alerts.flatMap((a) => (a.target?.drawingId !== id ? [a] : keep ? [{ ...a, target: undefined }] : []));
     return new Response(null, { status: 204 });
   }
   return new Response(JSON.stringify(bars), { headers: { "x-window-start": String(bars[0].time) } });
@@ -146,9 +160,10 @@ function place(tool: DrawingTool, points: At[], id = "w-1") {
 
 beforeEach(() => {
   server = new Map();
+  alerts = [];
   fake.primitives.length = 0;
   vi.stubGlobal("fetch", fetchMock);
-  useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null });
+  useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null, alertError: null, alertsVersion: 0 });
 });
 afterEach(() => {
   cleanup();
@@ -556,5 +571,80 @@ describe("#161's tools", () => {
     expect(layerOf(1).placed(drawings()).has(d.id)).toBe(true);
     fireEvent.click(chartOf("w-2").getByRole("button", { name: "Drawings list" }));
     expect(within(chartOf("w-2").getByRole("dialog")).getByText(/Rectangle 100\.00 → 120\.00/)).toBeTruthy();
+  });
+});
+
+describe("Price Alerts on line Drawings (#166)", () => {
+  const posts = () =>
+    fetchMock.mock.calls.filter(([url, init]) => url === "/api/alerts" && init?.method === "POST").map(([, init]) => JSON.parse(String(init?.body)).alert);
+  const deletes = () => fetchMock.mock.calls.filter(([url, init]) => String(url).startsWith("/api/drawings/") && init?.method === "DELETE").map(([url]) => url);
+
+  /** Places a trend line, selects it and makes an alert on it with Alt+A. */
+  async function trendWithAlert() {
+    await show();
+    place("trend", [at(10, 100), at(20, 120)]);
+    await saved();
+    key("å", "KeyA", { altKey: true });
+    const form = await screen.findByRole("form", { name: "Create alert for AAPL" });
+    // No price to enter: it is the line's.
+    expect(within(form).queryByLabelText("Price")).toBeNull();
+    expect(within(form).getByLabelText("Line").textContent).toMatch(/^Trend line/);
+    fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+    const [id] = [...server.keys()];
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ target: { kind: "drawing", drawingId: id }, condition: "crossing" })]));
+    // Counted on the top bar's Alert button and the line's own.
+    await waitFor(() => expect(chartOf().getAllByRole("button", { name: "Alert 1" })).toHaveLength(2));
+    // A click elsewhere closes the alerts menu, as a press on the chart does.
+    fireEvent.mouseDown(document.body);
+    return id;
+  }
+
+  it("makes one on the selected line with Alt+A, and from its menu's Alert button", async () => {
+    const id = await trendWithAlert();
+    click(at(15, 110));
+    fireEvent.click(within(chartOf().getByRole("toolbar", { name: "Trend line menu" })).getByRole("button", { name: /^Alert/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create alert" }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].target).toEqual({ kind: "drawing", drawingId: id });
+  });
+
+  it("offers no alert on a Drawing that isn't a line", async () => {
+    await show();
+    place("rect", [at(10, 100), at(20, 120)]);
+    expect(within(chartOf().getByRole("toolbar", { name: "Rectangle menu" })).queryByRole("button", { name: /^Alert/ })).toBeNull();
+  });
+
+  it("asks, when the line is deleted, whether its alert goes too, and an undo brings both back", async () => {
+    const id = await trendWithAlert();
+    click(at(15, 110));
+    key("Delete", "Delete");
+    const ask = chartOf().getByRole("alertdialog", { name: "Delete Trend line" });
+    expect(ask.textContent).toMatch(/has 1 Price Alert/);
+    // Nothing is deleted until it is answered.
+    expect(server.has(id)).toBe(true);
+    fireEvent.click(within(ask).getByRole("button", { name: "Delete alert too" }));
+    await saved();
+    expect(server.has(id)).toBe(false);
+    expect(deletes()).toEqual([`/api/drawings/${id}`]);
+    await waitFor(() => expect(alerts).toEqual([]));
+
+    key("z", "KeyZ", { ctrlKey: true });
+    await saved();
+    expect(server.has(id)).toBe(true);
+    await waitFor(() => expect(alerts).toEqual([expect.objectContaining({ target: { kind: "drawing", drawingId: id } })]));
+  });
+
+  it("keeps the alert on the price when asked to, and Escape deletes nothing", async () => {
+    const id = await trendWithAlert();
+    click(at(15, 110));
+    key("Delete", "Delete");
+    key("Escape", "Escape");
+    expect(chartOf().queryByRole("alertdialog")).toBeNull();
+    expect(drawings()).toHaveLength(1);
+    key("Delete", "Delete");
+    fireEvent.click(within(chartOf().getByRole("alertdialog")).getByRole("button", { name: "Keep it on the price" }));
+    await saved();
+    expect(deletes()).toEqual([`/api/drawings/${id}?alerts=keep`]);
+    expect(alerts).toEqual([expect.objectContaining({ target: undefined })]);
   });
 });

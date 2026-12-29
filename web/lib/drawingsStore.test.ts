@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newDrawing, type Drawing } from "./drawings";
 import { useDrawingsStore } from "./drawingsStore";
+import { newLineAlertInput, type PriceAlertInput } from "./priceAlerts";
 
 // #160: the page's copy of the User's Drawings, saved to and refreshed from /api/drawings, here a
 // fake server that keeps what it is sent.
 
 let server: Map<string, Drawing>;
+/** The server's Price Alerts (#166), by id: a deleted Drawing's go with it, or with ?alerts=keep
+ * are kept on the price, as server/src/routes/drawings.ts does. */
+let alerts: Map<string, PriceAlertInput>;
+let alertIds: number;
+let refuseAlerts: boolean;
 let failing: boolean;
 const calls: string[] = [];
 
@@ -14,6 +20,13 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   calls.push(`${method} ${url}`);
   if (failing) return new Response(JSON.stringify({ error: "down" }), { status: 503 });
   const u = new URL(url, "http://x");
+  if (u.pathname === "/api/alerts" && method === "POST") {
+    const { alert } = JSON.parse(String(init?.body));
+    if (refuseAlerts || !server.has(alert.target?.drawingId)) return new Response(JSON.stringify({ error: "no such line" }), { status: 400 });
+    const id = `a-${++alertIds}`;
+    alerts.set(id, alert);
+    return new Response(JSON.stringify({ alert: { ...alert, id } }), { status: 201 });
+  }
   if (method === "GET") {
     const symbol = u.searchParams.get("symbol");
     return new Response(JSON.stringify({ drawings: [...server.values()].filter((d) => d.symbol === symbol) }));
@@ -25,6 +38,11 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return new Response(JSON.stringify({ drawing }));
   }
   if (!server.delete(id)) return new Response(JSON.stringify({ error: "no such Drawing" }), { status: 404 });
+  for (const [alertId, a] of alerts) {
+    if (a.target?.drawingId !== id) continue;
+    if (u.searchParams.get("alerts") === "keep") alerts.set(alertId, { ...a, target: undefined });
+    else alerts.delete(alertId);
+  }
   return new Response(null, { status: 204 });
 });
 
@@ -35,10 +53,13 @@ const hline = (price: number, symbol = "AAPL") => newDrawing(symbol, "hline", [{
 
 beforeEach(() => {
   server = new Map();
+  alerts = new Map();
+  alertIds = 0;
+  refuseAlerts = false;
   failing = false;
   calls.length = 0;
   vi.stubGlobal("fetch", fetchMock);
-  useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null });
+  useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null, alertError: null, alertsVersion: 0 });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -165,5 +186,85 @@ describe("a refresh overtaken by an edit", () => {
     answer(new Response(JSON.stringify({ drawings: [] })));
     await loading;
     expect(shown()).toEqual([d]);
+  });
+});
+
+describe("a Drawing's Price Alerts through delete, undo and redo (#166)", () => {
+  const trend = () => newDrawing("AAPL", "trend", [{ time: 1_765_375_200, price: 100 }, { time: 1_765_461_600, price: 110 }]);
+  const onLine = () => [...alerts.values()].filter((a) => a.target);
+  const alertsOn = (id: string) => [...alerts.values()].filter((a) => a.target?.drawingId === id);
+  /** Places the Drawing and puts an alert on it. */
+  async function withAlert() {
+    const d = trend();
+    store().edit("AAPL", { before: null, after: d });
+    await settled();
+    alerts.set("a-0", { ...newLineAlertInput(d, "1D"), note: "Breakout" });
+    return d;
+  }
+
+  it("deletes them with the Drawing, makes them again on undo and deletes them again on redo", async () => {
+    const d = await withAlert();
+    store().edit("AAPL", { before: d, after: null, alerts: alertsOn(d.id) });
+    await settled();
+    expect(alerts.size).toBe(0);
+    expect(store().alertsVersion).toBe(1);
+
+    store().undo("AAPL", alertsOn);
+    await vi.waitFor(() => expect(onLine()).toHaveLength(1));
+    expect(onLine()[0]).toMatchObject({ note: "Breakout", target: { kind: "drawing", drawingId: d.id } });
+    // Made after the Drawing was saved back, so the server took it.
+    expect(calls.findIndex((c) => c === "POST /api/alerts")).toBeGreaterThan(calls.lastIndexOf(`PUT /api/drawings/${d.id}`));
+
+    store().redo("AAPL", alertsOn);
+    await settled();
+    expect(alerts.size).toBe(0);
+    store().undo("AAPL", alertsOn);
+    await vi.waitFor(() => expect(onLine()).toHaveLength(1));
+  });
+
+  it("keeps them on the price when the delete says so, and an undo leaves them there", async () => {
+    const d = await withAlert();
+    store().edit("AAPL", { before: d, after: null, keepAlerts: true });
+    await settled();
+    expect(calls).toContain(`DELETE /api/drawings/${d.id}?alerts=keep`);
+    expect([...alerts.values()]).toEqual([expect.objectContaining({ note: "Breakout", target: undefined })]);
+    store().undo("AAPL", alertsOn);
+    await settled();
+    expect(server.has(d.id)).toBe(true);
+    expect(alerts.size).toBe(1);
+    expect(calls).not.toContain("POST /api/alerts");
+  });
+
+  it("makes them again when undoing a placing is redone", async () => {
+    const d = await withAlert();
+    store().undo("AAPL", alertsOn);
+    await settled();
+    expect(server.has(d.id)).toBe(false);
+    expect(alerts.size).toBe(0);
+    store().redo("AAPL", alertsOn);
+    await vi.waitFor(() => expect(onLine()).toHaveLength(1));
+  });
+
+  it("makes nothing when the Drawing put back is deleted again before it is saved", async () => {
+    const d = await withAlert();
+    store().edit("AAPL", { before: d, after: null, alerts: alertsOn(d.id) });
+    await settled();
+    failing = true;
+    store().undo("AAPL", alertsOn);
+    store().edit("AAPL", { before: d, after: null });
+    failing = false;
+    await store().flush();
+    await settled();
+    expect(calls).not.toContain("POST /api/alerts");
+    expect(alerts.size).toBe(0);
+  });
+
+  it("says so when an alert couldn't be made again", async () => {
+    const d = await withAlert();
+    store().edit("AAPL", { before: d, after: null, alerts: alertsOn(d.id) });
+    await settled();
+    refuseAlerts = true;
+    store().undo("AAPL", alertsOn);
+    await vi.waitFor(() => expect(store().alertError).toMatch(/Price Alert again: no such line/));
   });
 });

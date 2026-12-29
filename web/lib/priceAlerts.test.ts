@@ -8,8 +8,15 @@ import {
   noticeTime,
   roundAlertPrice,
   sentInput,
+  activeLineAlerts,
+  alertsOnDrawing,
+  canCarryAlert,
+  inputOf,
+  lineLevelAt,
+  newLineAlertInput,
   type PriceAlert,
 } from "./priceAlerts";
+import { newDrawing } from "./drawings";
 
 // Price Alerts (#165) on the web app's side: how one reads, starts and is checked before it's sent.
 const alert: PriceAlert = {
@@ -88,5 +95,57 @@ describe("a notice", () => {
     const now = new Date(2026, 11, 29, 18, 0);
     expect(noticeTime(new Date(2026, 11, 29, 10, 5).toISOString(), now)).toBe("10:05");
     expect(noticeTime(new Date(2026, 11, 27, 10, 5).toISOString(), now)).toBe("27 Dec 10:05");
+  });
+});
+
+describe("an alert on a line Drawing (#166)", () => {
+  const T0 = 1_767_000_000;
+  const trend = newDrawing("AAPL", "trend", [
+    { time: T0, price: 100 },
+    { time: T0 + 3600, price: 110 },
+  ]);
+  const onLine: PriceAlert = { ...alert, price: 120, target: { kind: "drawing", drawingId: trend.id }, line: { tool: "trend", level: 120.5 } };
+
+  it("reads the line where the server does: a trend line carried on, a ray one way only", () => {
+    expect(lineLevelAt(trend, T0 + 7200)).toBeCloseTo(120);
+    expect(lineLevelAt({ ...trend, tool: "ray" }, T0 - 1)).toBeNull();
+    expect(lineLevelAt({ tool: "hray", points: [{ time: T0, price: 50 }] }, T0 + 1)).toBe(50);
+    expect(lineLevelAt({ tool: "hray", points: [{ time: T0, price: 50 }] }, T0 - 1)).toBeNull();
+    expect(lineLevelAt({ ...trend, tool: "rect" }, T0)).toBeNull();
+  });
+
+  it("goes only on a line", () => {
+    expect(canCarryAlert(trend)).toBe(true);
+    expect(canCarryAlert({ tool: "vline" })).toBe(false);
+    expect(canCarryAlert({ tool: "fib" })).toBe(false);
+  });
+
+  it("starts as crossing the line, named by its Drawing", () => {
+    expect(newLineAlertInput(trend, "1h", T0 + 7200)).toMatchObject({
+      symbol: "AAPL",
+      condition: "crossing",
+      price: 120,
+      firing: "once",
+      interval: "1h",
+      target: { kind: "drawing", drawingId: trend.id },
+    });
+  });
+
+  it("reads as its line and where the line is now, or that its Drawing is gone", () => {
+    expect(describeAlert(onLine)).toBe("Crossing Trend line, now 120.50 · once · core");
+    expect(describeAlert({ ...onLine, line: null })).toBe("Crossing a deleted Drawing · once · core");
+  });
+
+  it("isn't a price line on the chart: its Drawing is marked instead", () => {
+    const paused = { ...onLine, id: "a-2", status: "paused" as const, target: { kind: "drawing" as const, drawingId: "other" } };
+    expect(chartAlertLines([alert, onLine])).toEqual([alert]);
+    expect([...activeLineAlerts([alert, onLine, paused])]).toEqual([trend.id]);
+    expect(alertsOnDrawing([alert, onLine, paused], trend.id)).toEqual([onLine]);
+  });
+
+  it("needs no price of its own, and keeps its Drawing when edited", () => {
+    expect(alertDraftProblem({ ...inputOf(onLine), price: Number.NaN }, false)).toBeNull();
+    expect(inputOf(onLine).target).toEqual({ kind: "drawing", drawingId: trend.id });
+    expect("target" in inputOf(alert)).toBe(false);
   });
 });

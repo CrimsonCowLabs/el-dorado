@@ -2,21 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BarInterval } from "../../lib/chartState";
-import { formatAlertPrice, inputOf, newAlertInput, type PriceAlert, type PriceAlertInput } from "../../lib/priceAlerts";
+import type { Drawing } from "../../lib/drawings";
+import { formatAlertPrice, inputOf, lineLevelAt, newAlertInput, newLineAlertInput, type PriceAlert, type PriceAlertInput } from "../../lib/priceAlerts";
 import PriceAlertForm from "../alerts/PriceAlertForm";
 import PriceAlertList from "../alerts/PriceAlertList";
 import { useAlertActions } from "../alerts/usePriceAlerts";
 
-/** A request to make an alert at a price, from Alt+A or a right-click on the chart. */
-export type AlertRequest = { price: number; nonce: number };
+/** A request to make an alert at a price, from Alt+A or a right-click on the chart, or on a line
+ * Drawing (#166), from its menu or Alt+A while it is selected. */
+export type AlertRequest = ({ price: number } | { drawing: Drawing }) & { nonce: number };
 
-type Editing = { id: string | null; input: PriceAlertInput; key: number };
+type Editing = { id: string | null; input: PriceAlertInput; key: number; line?: PriceAlert["line"] };
 
 /**
  * The chart's alerts menu (#165), under the Alert button in the top bar: the symbol's Price
  * Alerts, active, paused and triggered, to edit, pause or delete, and a form for a new one at
  * the last price. Alt+A and a right-click on a price open it with a new alert at that price
- * (`request`). A click elsewhere or Escape closes it; Escape goes no further, so it doesn't also
+ * (`request`); a line Drawing's Alert button, or Alt+A while one is selected, with a new alert on
+ * that line. A click elsewhere or Escape closes it; Escape goes no further, so it doesn't also
  * restore a maximized chart.
  */
 export default function ChartAlertsMenu({
@@ -40,15 +43,19 @@ export default function ChartAlertsMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const { save } = useAlertActions();
 
-  const startNew = (price: number) => {
+  const startNew = (on: number | Drawing) => {
     save.reset();
-    setEditing({ id: null, input: newAlertInput(symbol, price, interval), key: Date.now() });
+    if (typeof on === "number") setEditing({ id: null, input: newAlertInput(symbol, on, interval), key: Date.now() });
+    else {
+      const line = { tool: on.tool, level: lineLevelAt(on, Date.now() / 1000) };
+      setEditing({ id: null, input: newLineAlertInput(on, interval), key: Date.now(), line });
+    }
     setOpen(true);
   };
   const startNewRef = useRef(startNew);
   startNewRef.current = startNew;
   useEffect(() => {
-    if (request) startNewRef.current(request.price);
+    if (request) startNewRef.current("drawing" in request ? request.drawing : request.price);
   }, [request]);
   // Another symbol: an alert half made for the last one goes.
   useEffect(() => setEditing(null), [symbol]);
@@ -92,6 +99,7 @@ export default function ChartAlertsMenu({
             <PriceAlertForm
               key={editing.key}
               initial={editing.input}
+              line={editing.line}
               allHours={allHours}
               saving={save.isPending}
               error={save.error ? (save.error as Error).message : null}
@@ -106,7 +114,7 @@ export default function ChartAlertsMenu({
                 empty={alerts ? `No Price Alerts on ${symbol} yet.` : "Loading…"}
                 onEdit={(alert) => {
                   save.reset();
-                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now() });
+                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now(), line: alert.line });
                 }}
               />
               <div className="p-2">

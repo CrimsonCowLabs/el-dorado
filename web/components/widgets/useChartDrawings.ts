@@ -9,12 +9,16 @@
 // lightweight-charts pans on mouse and touch events. When a press is the Drawings' (placing, or
 // grabbing an unlocked Drawing), its mouse and touch events are stopped before the chart sees
 // them, so the chart doesn't pan under the drag; any other press pans the chart as before.
+//
+// A Drawing with Price Alerts on it (#166) asks, when deleted, whether its alerts go too or are
+// kept on the price where the line is; undo and redo carry them along (drawingsStore.ts).
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
 import type { Candle } from "../../lib/api";
 import { HIT_TOLERANCE, hitTest, magnetSnap, moveDrawing, moveHandle, type ScreenPoint } from "../../lib/drawingGeometry";
-import { newDrawing, TOOLS, type Drawing, type DrawingPoint, type DrawingTool } from "../../lib/drawings";
-import { useDrawings, useDrawingsStore } from "../../lib/drawingsStore";
+import { newDrawing, TOOLS, type Drawing, type DrawingEdit, type DrawingPoint, type DrawingTool } from "../../lib/drawings";
+import { useDrawings, useDrawingsStore, type AlertsOn } from "../../lib/drawingsStore";
+import { inputOf, type PriceAlert } from "../../lib/priceAlerts";
 import { DrawingsLayer } from "./chartDrawingsLayer";
 
 /** How often an open chart takes another device's Drawings, besides on focus. */
@@ -45,7 +49,14 @@ export type ChartDrawings = {
   fresh: string | null;
   /** Replaces a Drawing with a changed copy (restyled, locked, hidden), as one undoable edit. */
   change: (before: Drawing, after: Drawing) => void;
+  /** Deletes a Drawing, or first asks what becomes of its Price Alerts when it has any. */
   remove: (drawing: Drawing) => void;
+  /** A delete waiting on what becomes of the Drawing's alerts. */
+  deleting: { drawing: Drawing; alerts: PriceAlert[] } | null;
+  /** Answers it: the alerts go with the Drawing, are kept on the price, or nothing is deleted. */
+  confirmDelete: (choice: "delete" | "keep" | "cancel") => void;
+  /** The Drawings with an active alert, which the chart marks. */
+  setAlerted: (ids: ReadonlySet<string>) => void;
   /** Handles a key pressed on the chart; true when it was the Drawings'. */
   onKey: (e: React.KeyboardEvent) => boolean;
   /** Called when the chart is made; returns what to call when it goes. */
@@ -54,20 +65,36 @@ export type ChartDrawings = {
   show: (series: ISeriesApi<SeriesType>, bars: readonly Candle[]) => void;
 };
 
-export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDivElement | null>): ChartDrawings {
+/** The symbol's alerts on a Drawing, as the chart has them. */
+type AlertsOnDrawing = (drawingId: string) => PriceAlert[];
+
+const NO_ALERTS: AlertsOnDrawing = () => [];
+const NONE: ReadonlySet<string> = new Set();
+
+export function useChartDrawings(
+  symbol: string,
+  containerRef: RefObject<HTMLDivElement | null>,
+  alertsOnDrawing: AlertsOnDrawing = NO_ALERTS
+): ChartDrawings {
   const drawings = useDrawings(symbol);
   const store = useDrawingsStore;
   const [tool, setTool] = useState<DrawingTool | null>(null);
   const [magnet, setMagnet] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<ChartDrawings["deleting"]>(null);
+  const [alerted, setAlerted] = useState<ReadonlySet<string>>(NONE);
+  const alertsRef = useRef(alertsOnDrawing);
+  alertsRef.current = alertsOnDrawing;
+  /** What an undo or redo that takes a Drawing away records of its alerts. */
+  const alertInputsOn = useCallback<AlertsOn>((id) => alertsRef.current(id).map(inputOf), []);
 
   const layerRef = useRef<DrawingsLayer | null>(null);
   const barsRef = useRef<readonly Candle[]>([]);
   const draftRef = useRef<Draft | null>(null);
   const lastPointerRef = useRef<ScreenPoint | null>(null);
-  const live = useRef({ symbol, drawings, tool, magnet, selectedId });
-  live.current = { symbol, drawings, tool, magnet, selectedId };
+  const live = useRef({ symbol, drawings, tool, magnet, selectedId, deleting: deleting !== null });
+  live.current = { symbol, drawings, tool, magnet, selectedId, deleting: deleting !== null };
 
   const selected = useMemo(() => drawings.find((d) => d.id === selectedId) ?? null, [drawings, selectedId]);
 
@@ -95,6 +122,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
   useEffect(() => {
     draftRef.current = null;
     setSelectedId(null);
+    setDeleting(null);
   }, [symbol]);
 
   // ---- the scene the layer draws ----
@@ -104,9 +132,11 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
     if (draft?.kind === "place") shown = [...shown, draft.drawing];
     else if (draft?.kind === "move") shown = shown.map((d) => (d.id === draft.current.id ? draft.current : d));
     const selectedNow = draft?.kind === "move" ? draft.current.id : live.current.selectedId;
-    layerRef.current?.setScene({ drawings: shown, selected: selectedNow });
+    layerRef.current?.setScene({ drawings: shown, selected: selectedNow, alerted: alertedRef.current });
   }, []);
-  useEffect(pushScene, [drawings, selectedId, pushScene]);
+  const alertedRef = useRef(alerted);
+  alertedRef.current = alerted;
+  useEffect(pushScene, [drawings, selectedId, alerted, pushScene]);
 
   const mount = useCallback(
     (chart: IChartApi) => {
@@ -150,12 +180,33 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
     setFresh(null);
   }, []);
   const change = useCallback((before: Drawing, after: Drawing) => edit(before, after), [edit]);
-  const remove = useCallback(
-    (drawing: Drawing) => {
-      edit(drawing, null);
+  const removeNow = useCallback(
+    (drawing: Drawing, alerts: Pick<DrawingEdit, "alerts" | "keepAlerts"> = {}) => {
+      store.getState().edit(live.current.symbol, { before: drawing, after: null, ...alerts });
       setSelectedId((id) => (id === drawing.id ? null : id));
     },
-    [edit]
+    [store]
+  );
+  const remove = useCallback(
+    (drawing: Drawing) => {
+      const alerts = alertsRef.current(drawing.id);
+      if (alerts.length === 0) removeNow(drawing);
+      else setDeleting({ drawing, alerts });
+    },
+    [removeNow]
+  );
+  const confirmDelete = useCallback(
+    (choice: "delete" | "keep" | "cancel") => {
+      const asked = deleting;
+      setDeleting(null);
+      if (!asked || choice === "cancel") return;
+      // The Drawing as it is now, should it have changed while this was asked.
+      const drawing = live.current.drawings.find((d) => d.id === asked.drawing.id);
+      if (!drawing) return;
+      if (choice === "keep") removeNow(drawing, { keepAlerts: true });
+      else removeNow(drawing, { alerts: alertsRef.current(drawing.id).map(inputOf) });
+    },
+    [deleting, removeNow]
   );
 
   // ---- the pointer ----
@@ -372,12 +423,12 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
         return true;
       };
       if (mod && !e.altKey && e.code === "KeyZ") {
-        if (e.shiftKey) store.getState().redo(sym);
-        else store.getState().undo(sym);
+        if (e.shiftKey) store.getState().redo(sym, alertInputsOn);
+        else store.getState().undo(sym, alertInputsOn);
         return consume();
       }
       if (mod && !e.altKey && !e.shiftKey && e.code === "KeyY") {
-        store.getState().redo(sym);
+        store.getState().redo(sym, alertInputsOn);
         return consume();
       }
       if (e.altKey && !mod && e.code === "KeyT") {
@@ -400,8 +451,12 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
         return consume();
       }
       if (e.key === "Escape") {
-        // One step back at a time: the half-placed Drawing, the tool, then the selection. The
-        // Workspace's own Escape (restoring a maximized chart) comes after.
+        // One step back at a time: a delete being asked about, the half-placed Drawing, the tool,
+        // then the selection. The Workspace's own Escape (restoring a maximized chart) comes after.
+        if (live.current.deleting) {
+          setDeleting(null);
+          return consume();
+        }
         if (cancelPlacing()) return consume();
         if (live.current.tool) {
           setTool(null);
@@ -414,7 +469,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       }
       return false;
     },
-    [store, pickTool, pointAt, place, remove, cancelPlacing]
+    [store, pickTool, pointAt, place, remove, cancelPlacing, alertInputsOn]
   );
 
   return {
@@ -428,6 +483,9 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
     fresh,
     change,
     remove,
+    deleting,
+    confirmDelete,
+    setAlerted,
     onKey,
     mount,
     show,

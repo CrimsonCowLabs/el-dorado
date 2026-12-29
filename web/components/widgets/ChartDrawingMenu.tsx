@@ -5,6 +5,10 @@
 // Drawing selects it and so opens this. Below it, a text's words are edited, and a Fib
 // retracement's levels when its Levels button is on. Every change is one undoable edit; words and
 // ratios are taken when their field is left or Enter is pressed, not at each key.
+//
+// A line Drawing (trend line, ray, extended line, horizontal line or ray) has an Alert button
+// that makes a Price Alert on it (#166). Deleting one with alerts on it asks first whether they go
+// too or are kept on the price where the line is now.
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_FIB_LEVELS,
@@ -23,18 +27,57 @@ import {
   type DrawingWidth,
   type FibLevel,
 } from "../../lib/drawings";
+import { canCarryAlert } from "../../lib/priceAlerts";
 import type { ChartDrawings } from "./useChartDrawings";
 
 const DASH_LABEL: Record<DrawingDash, string> = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
 
-export default function ChartDrawingMenu({ drawings: d }: { drawings: ChartDrawings }) {
+type AlertProps = {
+  /** Opens a new Price Alert on the line. */
+  onAlert?: (drawing: Drawing) => void;
+  /** How many of the symbol's alerts are on a Drawing. */
+  alertCount?: (drawingId: string) => number;
+};
+
+export default function ChartDrawingMenu({ drawings: d, onAlert, alertCount }: { drawings: ChartDrawings } & AlertProps) {
+  if (d.deleting) return <DeleteWithAlerts d={d} />;
   const drawing = d.selected;
   if (!drawing) return null;
   // A fresh menu for each Drawing, so one's open Levels don't open on the next.
-  return <DrawingMenu key={drawing.id} drawing={drawing} d={d} />;
+  return <DrawingMenu key={drawing.id} drawing={drawing} d={d} onAlert={onAlert} alertCount={alertCount} />;
 }
 
-function DrawingMenu({ drawing, d }: { drawing: Drawing; d: ChartDrawings }) {
+/** Asks what becomes of a Drawing's alerts as it is deleted. Escape (useChartDrawings) cancels. */
+function DeleteWithAlerts({ d }: { d: ChartDrawings }) {
+  const { drawing, alerts } = d.deleting!;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.querySelector("button")?.focus(), []);
+  const n = alerts.length;
+  const them = n === 1 ? "it" : "them";
+  return (
+    <div ref={ref} className="chart-drawing-menu" role="alertdialog" aria-label={`Delete ${TOOLS[drawing.tool].label}`}>
+      <span className="chart-drawing-menu-name">
+        This {TOOLS[drawing.tool].label.toLowerCase()} has {n} Price Alert{n === 1 ? "" : "s"}. Delete {them} too?
+      </span>
+      <button type="button" className="chart-btn" onClick={() => d.confirmDelete("delete")}>
+        Delete {n === 1 ? "alert" : "alerts"} too
+      </button>
+      <button
+        type="button"
+        className="chart-btn"
+        title={`Keep ${them} as alerts on the price where the line is now`}
+        onClick={() => d.confirmDelete("keep")}
+      >
+        Keep {them} on the price
+      </button>
+      <button type="button" className="chart-btn" onClick={() => d.confirmDelete("cancel")}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+function DrawingMenu({ drawing, d, onAlert, alertCount }: { drawing: Drawing; d: ChartDrawings } & AlertProps) {
   const [levelsOpen, setLevelsOpen] = useState(false);
   // A text just placed has its words typed at once, until its field is first left.
   const [typing, setTyping] = useState(d.fresh === drawing.id);
@@ -129,6 +172,11 @@ function DrawingMenu({ drawing, d }: { drawing: Drawing; d: ChartDrawings }) {
         >
           {drawing.hidden ? "Show" : "Hide"}
         </button>
+        {onAlert && canCarryAlert(drawing) && (
+          <button type="button" className="chart-btn" title="Add a Price Alert on this line (Alt+A)" onClick={() => onAlert(drawing)}>
+            Alert{alertCount && alertCount(drawing.id) > 0 ? ` ${alertCount(drawing.id)}` : ""}
+          </button>
+        )}
         <button type="button" className="chart-btn" title="Delete (Del)" onClick={() => d.remove(drawing)}>
           Delete
         </button>

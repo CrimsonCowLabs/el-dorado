@@ -3,7 +3,7 @@
 import "../board/board.css";
 import "./chartWidget.css";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createChart,
@@ -77,7 +77,7 @@ import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/i
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
-import { chartAlertLines, roundAlertPrice } from "../../lib/priceAlerts";
+import { activeLineAlerts, alertsOnDrawing, canCarryAlert, chartAlertLines, PRICE_ALERTS_QUERY_KEY, roundAlertPrice } from "../../lib/priceAlerts";
 import { useSymbolAlerts } from "../alerts/usePriceAlerts";
 import ChartAlertsMenu, { ChartPriceMenu, type AlertRequest } from "./ChartAlertsMenu";
 import ChartDrawingMenu from "./ChartDrawingMenu";
@@ -296,12 +296,21 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Baseline for merging live ticks: the last authoritative candle, extended
   // in place as ticks come in, until the next history refetch replaces it.
   const lastMergedCandleRef = useRef<Candle | null>(null);
-  // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
-  const drawings = useChartDrawings(symbol, containerRef);
-  const { mount: mountDrawings, show: showDrawings } = drawings;
-  const drawingsSaveError = useDrawingsStore((s) => s.saveError);
-  // The symbol's Price Alerts (#165): the active ones are lines on the price pane.
+  // The symbol's Price Alerts (#165): the active ones are lines on the price pane, and those on a
+  // line Drawing (#166) mark it.
   const { data: symbolAlerts } = useSymbolAlerts(symbol);
+  // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
+  const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id));
+  const { mount: mountDrawings, show: showDrawings, setAlerted } = drawings;
+  const drawingsSaveError = useDrawingsStore((s) => s.saveError);
+  const drawingAlertError = useDrawingsStore((s) => s.alertError);
+  // A Drawing's delete, undo or redo changed the User's alerts (#166): the lists show it.
+  const alertsVersion = useDrawingsStore((s) => s.alertsVersion);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (alertsVersion > 0) void queryClient.invalidateQueries({ queryKey: PRICE_ALERTS_QUERY_KEY });
+  }, [alertsVersion, queryClient]);
+  useEffect(() => setAlerted(activeLineAlerts(symbolAlerts?.alerts)), [symbolAlerts, setAlerted]);
   const [alertRequest, setAlertRequest] = useState<AlertRequest | null>(null);
   // A right-click on a price, offering an alert there.
   const [alertMenu, setAlertMenu] = useState<{ x: number; y: number; price: number } | null>(null);
@@ -904,9 +913,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (search.open) return;
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
-    // Alt+A (#165): a new Price Alert at the pointer's price, else at the last close.
+    // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
+    // price, else at the last close.
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
+      const selected = drawings.selected;
+      if (selected && canCarryAlert(selected)) {
+        setAlertRequest({ drawing: selected, nonce: Date.now() });
+        return;
+      }
       const price = priceAt(pointerRef.current) ?? lastClose;
       if (price !== null) setAlertRequest({ price, nonce: Date.now() });
       return;
@@ -1000,6 +1015,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               Drawings not saved
             </span>
           )}
+          {drawingAlertError && (
+            <span className="amber" title={drawingAlertError}>
+              Alert not restored
+            </span>
+          )}
           {asOf && (
             <span className="amber" title="Every data provider is failing; showing stored bars">
               {asOf}
@@ -1050,7 +1070,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             setAlertMenu({ x: e.clientX - box.left, y: e.clientY - box.top, price });
           }}
         >
-          <ChartDrawingMenu drawings={drawings} />
+          <ChartDrawingMenu
+            drawings={drawings}
+            onAlert={(drawing) => setAlertRequest({ drawing, nonce: Date.now() })}
+            alertCount={(id) => alertsOnDrawing(symbolAlerts?.alerts, id).length}
+          />
           {alertMenu && (
             <ChartPriceMenu
               {...alertMenu}

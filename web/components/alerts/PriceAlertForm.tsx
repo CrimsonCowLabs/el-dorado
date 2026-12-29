@@ -11,9 +11,11 @@ import {
   ALERT_SESSION_LABELS,
   ALERT_SESSIONS,
   alertDraftProblem,
+  describeLine,
   sentInput,
   type AlertCondition,
   type AlertFiring,
+  type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
 
@@ -21,10 +23,12 @@ import {
  * A Price Alert's settings (#165), to make one or edit one: its condition and price, whether it
  * fires once or once per bar (of which Bar Interval), the Market Sessions a stock alert watches
  * (crypto is watched at all hours) and a note for its message. The chart's alerts menu and the
- * Price Alerts widget both show it.
+ * Price Alerts widget both show it. An alert on a line Drawing (#166) has no price to enter: it
+ * names its line, and where the line is now (`line`).
  */
 export default function PriceAlertForm({
   initial,
+  line,
   allHours,
   saving,
   error,
@@ -33,6 +37,8 @@ export default function PriceAlertForm({
   onCancel,
 }: {
   initial: PriceAlertInput;
+  /** On a line: its tool and level now, or null when the Drawing is gone. */
+  line?: PriceAlert["line"];
   allHours: boolean;
   saving: boolean;
   /** Why the last save failed, if it did. */
@@ -44,7 +50,7 @@ export default function PriceAlertForm({
   const [draft, setDraft] = useState(initial);
   const [priceText, setPriceText] = useState(String(initial.price));
   const set = (change: Partial<PriceAlertInput>) => setDraft((d) => ({ ...d, ...change }));
-  const withPrice = { ...draft, price: priceText.trim() === "" ? Number.NaN : Number(priceText) };
+  const withPrice = draft.target ? draft : { ...draft, price: priceText.trim() === "" ? Number.NaN : Number(priceText) };
   const problem = alertDraftProblem(withPrice, allHours);
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
     set({ sessions: ALERT_SESSIONS.filter((x) => (x === s ? on : draft.sessions.includes(x))) });
@@ -78,19 +84,28 @@ export default function PriceAlertForm({
           ))}
         </select>
       </label>
-      <label className="flex items-center gap-2">
-        <span className="w-20 dim">Price</span>
-        <input
-          type="number"
-          inputMode="decimal"
-          step="any"
-          min="0"
-          className="w-28 tabular-nums"
-          value={priceText}
-          autoFocus
-          onChange={(e) => setPriceText(e.target.value)}
-        />
-      </label>
+      {draft.target ? (
+        <div className="flex items-center gap-2">
+          <span className="w-20 dim">Line</span>
+          <span className="tabular-nums" aria-label="Line">
+            {describeLine(line ?? null)}
+          </span>
+        </div>
+      ) : (
+        <label className="flex items-center gap-2">
+          <span className="w-20 dim">Price</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            step="any"
+            min="0"
+            className="w-28 tabular-nums"
+            value={priceText}
+            autoFocus
+            onChange={(e) => setPriceText(e.target.value)}
+          />
+        </label>
+      )}
       <div className="flex items-center gap-2">
         <label className="flex items-center gap-2">
           <span className="w-20 dim">Fires</span>
