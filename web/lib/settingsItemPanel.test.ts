@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftAfterSave, panelStatus, savesDraft, settingsItemSettings, settingsItemUpdate } from "./settingsItemPanel";
+import { channelTestValues, draftAfterSave, panelStatus, savesDraft, settingsItemSettings, settingsItemUpdate } from "./settingsItemPanel";
 import type { SettingView } from "./settingsForm";
 
 // Each Settings item's panel saves on its own (#85): which Settings an item's panel shows, what
@@ -132,5 +132,34 @@ describe("panelStatus", () => {
       kind: "ok",
       text: "Connected to Anthropic.",
     });
+  });
+});
+
+describe("channelTestValues (#165)", () => {
+  const channels: SettingView[] = [
+    plain("NTFY_TOPIC_URL", "https://ntfy.sh/saved", { tier: "advanced" }),
+    secret("NTFY_ACCESS_TOKEN", true, { tier: "advanced" }),
+    secret("TELEGRAM_BOT_TOKEN", true, { tier: "advanced" }),
+    plain("TELEGRAM_CHAT_ID", "42", { tier: "advanced", source: "env", editable: false }),
+  ];
+
+  it("sends only the channel's edited Settings, so the rest are the saved ones", () => {
+    expect(channelTestValues("ntfy", channels, {})).toEqual({});
+    expect(channelTestValues("ntfy", channels, { NTFY_TOPIC_URL: " https://ntfy.sh/new ", TELEGRAM_CHAT_ID: "7" })).toEqual({
+      NTFY_TOPIC_URL: "https://ntfy.sh/new",
+    });
+  });
+
+  it("sends a cleared Setting as none, never an untouched secret or one set by environment", () => {
+    expect(channelTestValues("ntfy", channels, { NTFY_TOPIC_URL: "", NTFY_ACCESS_TOKEN: null })).toEqual({
+      NTFY_TOPIC_URL: null,
+      NTFY_ACCESS_TOKEN: null,
+    });
+    expect(channelTestValues("telegram", channels, { TELEGRAM_BOT_TOKEN: "", TELEGRAM_CHAT_ID: "9" })).toEqual({});
+  });
+
+  it("puts a channel's test answer in the status line, over the hint", () => {
+    expect(panelStatus({ saveError: null, saved: false, test: null, channelTest: { ok: true, message: "Sent." } })).toEqual({ kind: "ok", text: "Sent." });
+    expect(panelStatus({ saveError: null, saved: false, test: null, channelTest: { ok: false, message: "No." } })).toEqual({ kind: "warning", text: "No." });
   });
 });

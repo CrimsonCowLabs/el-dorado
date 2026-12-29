@@ -210,6 +210,47 @@ describe("an item's panel", () => {
     });
   });
 
+  describe("Alert delivery (#165)", () => {
+    const withChannels: SettingView[] = [
+      ...settings,
+      plain("NTFY_TOPIC_URL", null),
+      { name: "NTFY_ACCESS_TOKEN", tier: "advanced", source: "default", editable: true, secret: true, set: false, last4: null },
+      { name: "TELEGRAM_BOT_TOKEN", tier: "advanced", source: "stored", editable: true, secret: true, set: true, last4: "9xYz" },
+      plain("TELEGRAM_CHAT_ID", "42"),
+    ];
+    beforeEach(() => {
+      vi.mocked(apiGet).mockImplementation((path: string) =>
+        path === "/api/settings" ? Promise.resolve({ settings: withChannels }) : new Promise(() => {})
+      );
+    });
+
+    it("tests ntfy with the topic typed, unsaved, and says it was sent", async () => {
+      vi.mocked(apiPost).mockResolvedValue({ ok: true, message: "Sent a test message to your ntfy topic." });
+      renderAt("/settings/alert-delivery");
+      fireEvent.change(await field("ntfy topic URL"), { target: { value: "https://ntfy.sh/ann-alerts" } });
+      click(button("Test ntfy"));
+      await screen.findByText("✓ Sent a test message to your ntfy topic.");
+      expect(apiPost).toHaveBeenCalledWith("/api/alerts/channels/ntfy/test", { NTFY_TOPIC_URL: "https://ntfy.sh/ann-alerts" });
+    });
+
+    it("tests Telegram with the saved token, which the browser never holds, and shows why it failed", async () => {
+      vi.mocked(apiPost).mockResolvedValue({ ok: false, message: "Couldn't send it: Telegram answered: Unauthorized." });
+      renderAt("/settings/alert-delivery");
+      await field("Telegram chat ID");
+      click(button("Test Telegram"));
+      await screen.findByText("Couldn't send it: Telegram answered: Unauthorized.");
+      expect(apiPost).toHaveBeenCalledWith("/api/alerts/channels/telegram/test", {});
+    });
+
+    it("saves the channels as the User's own Settings", async () => {
+      vi.mocked(apiPut).mockResolvedValue({ settings: withChannels });
+      renderAt("/settings/alert-delivery");
+      fireEvent.change(await field("Telegram chat ID"), { target: { value: "@ann_alerts" } });
+      click(button("Save"));
+      await waitFor(() => expect(apiPut).toHaveBeenCalledWith("/api/settings", { TELEGRAM_CHAT_ID: "@ann_alerts" }));
+    });
+  });
+
   describe("the status line", () => {
     it("shows a failed save's error in place, and keeps the edit", async () => {
       vi.mocked(apiPut).mockRejectedValue(new Error("TRADING_ENABLED must be true or false"));

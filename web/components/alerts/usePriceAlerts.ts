@@ -1,0 +1,60 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ALERT_NOTICES_QUERY_KEY,
+  ALERTS_REFRESH_MS,
+  createAlert,
+  deleteAlert,
+  fetchAlerts,
+  fetchNotices,
+  inputOf,
+  markNoticesSeen,
+  PRICE_ALERTS_QUERY_KEY,
+  updateAlert,
+  type PriceAlert,
+  type PriceAlertInput,
+} from "../../lib/priceAlerts";
+
+/** The User's alerts on one symbol, and whether it is watched at all hours (crypto). */
+export function useSymbolAlerts(symbol: string) {
+  return useQuery({
+    queryKey: [...PRICE_ALERTS_QUERY_KEY, "symbol", symbol],
+    queryFn: () => fetchAlerts(symbol),
+    refetchInterval: ALERTS_REFRESH_MS,
+  });
+}
+
+/** Every one of the User's alerts. */
+export function useAllAlerts() {
+  return useQuery({
+    queryKey: [...PRICE_ALERTS_QUERY_KEY, "all"],
+    queryFn: async () => (await fetchAlerts()).alerts,
+    refetchInterval: ALERTS_REFRESH_MS,
+  });
+}
+
+/** The latest notices of the alerts that fired, and how many the User hasn't seen. */
+export function useAlertNotices() {
+  return useQuery({ queryKey: ALERT_NOTICES_QUERY_KEY, queryFn: fetchNotices, refetchInterval: ALERTS_REFRESH_MS });
+}
+
+/** Making, changing, pausing and deleting alerts, and marking notices seen; each refreshes what shows them. */
+export function useAlertActions() {
+  const queryClient = useQueryClient();
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: PRICE_ALERTS_QUERY_KEY });
+  const save = useMutation({
+    mutationFn: ({ id, input }: { id: string | null; input: PriceAlertInput }) => (id ? updateAlert(id, input) : createAlert(input)),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({ mutationFn: (id: string) => deleteAlert(id), onSuccess: refresh });
+  const setStatus = useMutation({
+    mutationFn: ({ alert, status }: { alert: PriceAlert; status: PriceAlert["status"] }) => updateAlert(alert.id, { ...inputOf(alert), status }),
+    onSuccess: refresh,
+  });
+  const markSeen = useMutation({
+    mutationFn: (upTo?: number) => markNoticesSeen(upTo),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ALERT_NOTICES_QUERY_KEY }),
+  });
+  return { save, remove, setStatus, markSeen };
+}

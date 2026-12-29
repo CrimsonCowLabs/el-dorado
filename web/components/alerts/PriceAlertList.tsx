@@ -1,0 +1,74 @@
+"use client";
+
+import { describeAlert, type PriceAlert } from "../../lib/priceAlerts";
+import { useAlertActions } from "./usePriceAlerts";
+
+const STATUS_TEXT: Record<PriceAlert["status"], string> = { active: "Active", paused: "Paused", triggered: "Triggered" };
+const STATUS_CLASS: Record<PriceAlert["status"], string> = { active: "up", paused: "dim", triggered: "amber" };
+
+/**
+ * A list of Price Alerts (#165), each with what it watches, whether it is active, paused or
+ * triggered, and its buttons: Edit, Pause or Resume (a triggered one is resumed to watch again),
+ * and Delete. `showSymbol` names each alert's symbol, for a list of every symbol's.
+ */
+export default function PriceAlertList({
+  alerts,
+  showSymbol = false,
+  onEdit,
+  empty,
+}: {
+  alerts: readonly PriceAlert[];
+  showSymbol?: boolean;
+  onEdit: (alert: PriceAlert) => void;
+  empty: string;
+}) {
+  const { remove, setStatus } = useAlertActions();
+  const failed = remove.error ?? setStatus.error;
+  if (alerts.length === 0) return <p className="dim p-2 text-[11px]">{empty}</p>;
+  return (
+    <>
+      {failed && (
+        <p className="down px-2 text-[11px]" role="alert">
+          {(failed as Error).message}
+        </p>
+      )}
+      <ul className="price-alert-list text-[11px]">
+        {alerts.map((alert) => {
+          const what = describeAlert(alert);
+          const name = `${alert.symbol} ${what}`;
+          return (
+            <li key={alert.id} className="flex items-center gap-2 px-2 py-1 border-b border-[var(--border)]">
+              <span className={`w-16 shrink-0 ${STATUS_CLASS[alert.status]}`}>{STATUS_TEXT[alert.status]}</span>
+              <span className="flex-1 min-w-0 truncate" title={alert.note ? `${what} · ${alert.note}` : what}>
+                {showSymbol && <b className="mr-1">{alert.symbol}</b>}
+                <span className="tabular-nums">{what}</span>
+                {alert.note && <span className="dim"> · {alert.note}</span>}
+              </span>
+              <button type="button" className="term-btn" aria-label={`Edit ${name}`} onClick={() => onEdit(alert)}>
+                Edit
+              </button>
+              <button
+                type="button"
+                className="term-btn"
+                aria-label={`${alert.status === "active" ? "Pause" : "Resume"} ${name}`}
+                disabled={setStatus.isPending}
+                onClick={() => setStatus.mutate({ alert, status: alert.status === "active" ? "paused" : "active" })}
+              >
+                {alert.status === "active" ? "Pause" : "Resume"}
+              </button>
+              <button
+                type="button"
+                className="term-btn"
+                aria-label={`Delete ${name}`}
+                disabled={remove.isPending}
+                onClick={() => remove.mutate(alert.id)}
+              >
+                Delete
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}

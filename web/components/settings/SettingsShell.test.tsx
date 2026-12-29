@@ -141,6 +141,7 @@ describe("SettingsShell", () => {
       "LLM Provider",
       "LLM Provider advanced",
       "Trading Switch",
+      "Alert delivery",
       "Passkeys",
       "Password",
       "Sessions",

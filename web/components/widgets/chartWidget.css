@@ -682,3 +682,25 @@
     font-size: 16px;
   }
 }
+
+/* Price Alerts (#165): the alerts menu under the Alert button, in the app's plain voice for its
+ * form and list, and the menu a right-click on a price opens at the pointer. */
+.chart-widget .chart-alerts {
+  width: 26em;
+  max-height: 60vh;
+  overflow-y: auto;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--cw-text);
+}
+.chart-widget .chart-price-menu {
+  white-space: nowrap;
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}

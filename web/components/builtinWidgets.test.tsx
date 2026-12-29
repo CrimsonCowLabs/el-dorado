@@ -30,6 +30,7 @@ const MENU = [
   { type: "order-ticket", label: "ORDER TICKET", key: undefined },
   { type: "open-orders", label: "OPEN ORDERS", key: undefined },
   { type: "pending-orders", label: "PENDING ORDERS", key: undefined },
+  { type: "price-alerts", label: "PRICE ALERTS", key: undefined },
 ];
 
 const TITLES: Record<string, string> = {
@@ -45,6 +46,7 @@ const TITLES: Record<string, string> = {
   "order-ticket": "Order Ticket",
   "open-orders": "Open Orders",
   "pending-orders": "Pending Orders",
+  "price-alerts": "Price Alerts",
 };
 
 const SYMBOL_AWARE = ["quote", "chart", "news", "options", "insider", "congress-trades"];
@@ -73,6 +75,7 @@ const SIZES: Record<string, { w: number; h: number }> = {
   "order-ticket": { w: 5, h: 9 },
   "open-orders": { w: 7, h: 9 },
   "pending-orders": { w: 7, h: 10 },
+  "price-alerts": { w: 6, h: 8 },
 };
 
 describe("built-in widgets", () => {

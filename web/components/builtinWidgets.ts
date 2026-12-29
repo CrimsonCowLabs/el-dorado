@@ -30,6 +30,7 @@ import CongressTradesWidget from "./widgets/CongressTradesWidget";
 import OrderTicketWidget from "./widgets/OrderTicketWidget";
 import OpenOrdersWidget from "./widgets/OpenOrdersWidget";
 import PendingOrdersWidget from "./widgets/PendingOrdersWidget";
+import PriceAlertsWidget from "./widgets/PriceAlertsWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -59,3 +60,5 @@ registerWidget({ type: "order-ticket", title: "Order Ticket", menuLabel: "ORDER 
 registerWidget({ type: "open-orders", title: "Open Orders", menuLabel: "OPEN ORDERS", component: OpenOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 9 } });
 // Pending Orders (ADR-0011, eodgooch/OpenTerminal#202): orders the AI assistant proposed, confirmed or rejected here.
 registerWidget({ type: "pending-orders", title: "Pending Orders", menuLabel: "PENDING ORDERS", component: PendingOrdersWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
+// Price Alerts (#165): every alert the User's server checks, and the ones that fired.
+registerWidget({ type: "price-alerts", title: "Price Alerts", menuLabel: "PRICE ALERTS", component: PriceAlertsWidget, symbolAware: false, defaultSize: { w: 6, h: 8 } });

@@ -16,6 +16,7 @@ import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import { statusQuery } from "../lib/status";
 import { isAdminSession, webSessionQuery } from "../lib/useWebSession";
 import { useTerminal } from "../store/terminal";
+import AlertsLamp from "./AlertsLamp";
 import FeedsLamp from "./FeedsLamp";
 import { useLeaveGuard } from "./leaveGuard";
 import UserMenu from "./UserMenu";
@@ -43,8 +44,8 @@ function Clock({ tz, label, className }: { tz: string; label: string; className:
  * The TopBar (ADR-0018, #52), the same on every page and sticky at the top while a page scrolls:
  * the logo and the Workspace · Accounts · Settings tabs at the left, then one per switched-on
  * Plugin's page (ADR-0027, #146), the current page marked;
- * the Market Session, clocks and symbol search in the middle; the feeds lamp, AI lamp, build and
- * user menu at the right. Leaving a page with unsaved edits by a tab asks first (see leaveGuard.ts).
+ * the Market Session, clocks and symbol search in the middle; the feeds lamp, the alerts lamp
+ * (#165), AI lamp, build and user menu at the right. Leaving a page with unsaved edits by a tab asks first (see leaveGuard.ts).
  *
  * It is always one line (h-8): nothing in it wraps, and only the symbol search (never under
  * 220px from 1280px wide, 160px below, 96px on a phone) and the wide-screen feed list shrink.
@@ -141,6 +142,7 @@ export default function TopBar() {
         <span className="ml-auto shrink-0">⌘K</span>
       </button>
       <FeedsLamp providers={status?.providers} />
+      <AlertsLamp />
       <span className={ai?.available ? "up" : "dim"}>AI {ai?.available ? "●" : "○"}</span>
       {build.mismatch ? (
         // A mismatch always shows: the ⚠ alone below 1024px, which keeps the label for its tooltip and screen readers.

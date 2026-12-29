@@ -7,6 +7,7 @@ import { connectionSaveWarning, type ConnectionTestResult } from "./connectionTe
 import type { SettingsItemId } from "./settingsBoard";
 import {
   AI_ADVANCED_FIELDS,
+  ALERT_DELIVERY_FIELDS,
   BROKERS_FIELDS,
   buildSettingsUpdate,
   chosenProvider,
@@ -24,6 +25,7 @@ const ITEM_SETTINGS: Record<string, (settings: SettingView[], draft: SettingsDra
     settingsFieldsFor(chosenProvider(settings, draft)).filter((name) => name !== "FINNHUB_API_KEY"),
   "llm-advanced": () => AI_ADVANCED_FIELDS,
   "trading-switch": () => BROKERS_FIELDS,
+  "alert-delivery": () => ALERT_DELIVERY_FIELDS,
   finnhub: () => ["FINNHUB_API_KEY"],
   "license-key": () => [LICENSE_KEY_SETTING],
   "shared-ai": () => ["SHARED_AI"],
@@ -73,17 +75,49 @@ export function panelStatus({
   saveError,
   saved,
   test,
+  channelTest = null,
   hint = PANEL_HINT,
 }: {
   saveError: Error | null;
   saved: boolean;
   test: ConnectionTestResult | null;
+  /** An alert delivery channel's test message (#165): sent, or why not. */
+  channelTest?: { ok: boolean; message: string } | null;
   hint?: string;
 }): PanelStatus {
   if (saveError) return { kind: "error", text: saveError.message };
   if (saved) return { kind: "saved", text: "Saved" };
+  if (channelTest) return { kind: channelTest.ok ? "ok" : "warning", text: channelTest.message };
   const warning = connectionSaveWarning(test);
   if (test && !test.ok && warning) return { kind: "warning", text: `${test.message} ${warning}` };
   if (test?.ok) return { kind: "ok", text: test.message };
   return { kind: "hint", text: hint };
+}
+
+/** The Settings each alert delivery channel's test message is sent with (#165). */
+export const CHANNEL_TEST_SETTINGS = {
+  ntfy: ["NTFY_TOPIC_URL", "NTFY_ACCESS_TOKEN"],
+  telegram: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"],
+} as const;
+
+/**
+ * What a channel's test sends: each of its Settings edited in the draft, so an unsaved value is
+ * what's tested. A Setting left out is the saved one, which is how a saved token is tested
+ * without the browser ever holding it; null means none (cleared). A secret's empty draft is no
+ * edit, as in a save.
+ */
+export function channelTestValues(
+  channel: keyof typeof CHANNEL_TEST_SETTINGS,
+  settings: SettingView[],
+  draft: SettingsDraft
+): Record<string, string | null> {
+  const values: Record<string, string | null> = {};
+  for (const name of CHANNEL_TEST_SETTINGS[channel]) {
+    const setting = settings.find((s) => s.name === name);
+    const edit = draft[name];
+    if (!setting || !setting.editable || edit === undefined) continue;
+    if (setting.secret && edit !== null && edit.trim() === "") continue;
+    values[name] = edit === null ? null : edit.trim() || null;
+  }
+  return values;
 }

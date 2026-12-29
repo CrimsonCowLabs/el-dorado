@@ -22,7 +22,15 @@ import {
   type SettingsResponse,
   type SettingsUpdate,
 } from "../../lib/settingsForm";
-import { draftAfterSave, PANEL_HINT, panelStatus, settingsItemSettings, settingsItemUpdate } from "../../lib/settingsItemPanel";
+import { testAlertChannel, type ChannelTestResult } from "../../lib/priceAlerts";
+import {
+  channelTestValues,
+  draftAfterSave,
+  PANEL_HINT,
+  panelStatus,
+  settingsItemSettings,
+  settingsItemUpdate,
+} from "../../lib/settingsItemPanel";
 import { useConnectionTest } from "../../lib/useConnectionTest";
 
 /**
@@ -35,7 +43,8 @@ import { useConnectionTest } from "../../lib/useConnectionTest";
  * The LLM Provider's panel also has Test connection, whose failure warns under Save but never
  * disables it, and says whose LLM Provider the AI assistant uses (#69). It reports its unsaved
  * edits to SettingsShell, which asks before they're left behind, and what it is doing, which
- * its row shows (#87).
+ * its row shows (#87). Alert delivery's panel (#165) has a Test button for ntfy and one for
+ * Telegram, each sending a test message with the values shown, saved or not.
  */
 export default function DraftPanel({ id }: { id: SettingsItemId }) {
   const queryClient = useQueryClient();
@@ -65,6 +74,11 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
       if (id === "llm-provider" || id === "llm-advanced") void queryClient.resetQueries({ queryKey: LLM_CHECKS_QUERY_KEY });
     },
   });
+  // Alert delivery's channels (#165), each tested with a message sent with this draft.
+  const alertDelivery = id === "alert-delivery";
+  const channelTest = useMutation<ChannelTestResult, Error, "ntfy" | "telegram">({
+    mutationFn: (channel) => testAlertChannel(channel, channelTestValues(channel, data?.settings ?? [], draft)),
+  });
   // Only the LLM Provider's panel tests a connection: with this draft, so with the saved advanced Settings.
   const connectionTest = useConnectionTest(llmProvider ? data?.settings : undefined, draft);
 
@@ -74,18 +88,20 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
   const dirty = Object.keys(update).length > 0;
   useUnsavedEdits(dirty);
   // The row's lamp: out while saving, breathing while Test connection runs, red when it failed (#87).
-  usePanelBusy(save.isPending, connectionTest.pending);
+  usePanelBusy(save.isPending, connectionTest.pending || channelTest.isPending);
   useLlmCheckResult(connectionTest.result);
 
   const onChange = (name: string, value: string | null | undefined) => {
     // The next edit ends the save's confirmation (and a failed save's error), but never a save under way.
     if (!save.isPending) save.reset();
+    channelTest.reset();
     setDraft((d) => editDraft(settings, d, name, value));
   };
   const discard = () => {
     setDraft({});
     save.reset();
     connectionTest.reset();
+    channelTest.reset();
   };
 
   if (isLoading) return <PanelBody><p className="so-note">Loading settings…</p></PanelBody>;
@@ -131,18 +147,43 @@ export default function DraftPanel({ id }: { id: SettingsItemId }) {
             saveError: save.error,
             saved: save.isSuccess && !dirty,
             test: connectionTest.result,
+            channelTest: channelTest.error ? { ok: false, message: channelTest.error.message } : (channelTest.data ?? null),
             hint: connectionTest.available
               ? `${PANEL_HINT} Test connection checks the values above, with the saved advanced Settings, without saving them.`
-              : PANEL_HINT,
+              : alertDelivery
+                ? "Your Price Alerts always show in the app, and also go to each channel set up here. Test sends a test message with the values above, without saving them."
+                : PANEL_HINT,
           })}
           dirty={dirty}
           saving={save.isPending}
           onDiscard={discard}
           actions={
-            connectionTest.available && (
-              <button type="button" className="so-btn" onClick={connectionTest.run} disabled={connectionTest.pending}>
-                {connectionTest.pending ? "Testing…" : "Test connection"}
-              </button>
+            alertDelivery ? (
+              <>
+                {(["ntfy", "telegram"] as const).map((channel) => (
+                  <button
+                    key={channel}
+                    type="button"
+                    className="so-btn"
+                    onClick={() => {
+                      // The test's answer, not an earlier save's, is the status line's.
+                      if (!save.isPending) save.reset();
+                      channelTest.mutate(channel);
+                    }}
+                    disabled={channelTest.isPending}
+                  >
+                    {channelTest.isPending && channelTest.variables === channel
+                      ? "Sending…"
+                      : `Test ${channel === "ntfy" ? "ntfy" : "Telegram"}`}
+                  </button>
+                ))}
+              </>
+            ) : (
+              connectionTest.available && (
+                <button type="button" className="so-btn" onClick={connectionTest.run} disabled={connectionTest.pending}>
+                  {connectionTest.pending ? "Testing…" : "Test connection"}
+                </button>
+              )
             )
           }
         />

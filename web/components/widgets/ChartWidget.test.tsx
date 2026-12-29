@@ -54,8 +54,12 @@ vi.mock("@tanstack/react-query", () => ({
     if (options.queryKey[0] === "indicator-values") return valuesQueryMock(options) ?? { data: undefined };
     // Chart Overlays (#164): none listed here; ChartWidget.interaction.test.tsx marks them.
     if (options.queryKey[0] === "chart-overlays") return { data: [], error: null };
+    // Price Alerts (#165): none here; ChartWidget.interaction.test.tsx draws them.
+    if (options.queryKey[0] === "price-alerts") return { data: undefined };
     return historyQueryMock(options);
   },
+  useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }),
+  useMutation: () => ({ mutate: () => {}, reset: () => {}, isPending: false, error: null }),
   useQueries: (options: { queries: unknown[]; combine: (results: unknown[]) => unknown }) =>
     options.combine(options.queries.map(() => ({ data: undefined, error: null }))),
 }));

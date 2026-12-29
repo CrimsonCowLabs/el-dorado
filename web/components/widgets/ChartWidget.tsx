@@ -77,6 +77,9 @@ import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/i
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
+import { chartAlertLines, roundAlertPrice } from "../../lib/priceAlerts";
+import { useSymbolAlerts } from "../alerts/usePriceAlerts";
+import ChartAlertsMenu, { ChartPriceMenu, type AlertRequest } from "./ChartAlertsMenu";
 import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
 import { FillLayer } from "./chartFillLayer";
@@ -297,6 +300,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const drawings = useChartDrawings(symbol, containerRef);
   const { mount: mountDrawings, show: showDrawings } = drawings;
   const drawingsSaveError = useDrawingsStore((s) => s.saveError);
+  // The symbol's Price Alerts (#165): the active ones are lines on the price pane.
+  const { data: symbolAlerts } = useSymbolAlerts(symbol);
+  const [alertRequest, setAlertRequest] = useState<AlertRequest | null>(null);
+  // A right-click on a price, offering an alert there.
+  const [alertMenu, setAlertMenu] = useState<{ x: number; y: number; price: number } | null>(null);
+  // The price series the alert lines are drawn on, rebuilt with the series.
+  const [priceSeries, setPriceSeries] = useState<ISeriesApi<SeriesType> | null>(null);
+  // Where the pointer is over the price pane, for Alt+A.
+  const pointerYRef = useRef<number | null>(null);
 
   // ---- Indicators (#162): registered on the server, the core's and each switched-on Plugin's ----
   const { data: indicatorInfos, error: indicatorsError } = useQuery({
@@ -664,6 +676,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      setPriceSeries(null);
       drawnTimesRef.current = [];
     };
   }, [hasBars, save, saveViewSoon, mountDrawings]);
@@ -701,6 +714,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       set?.remove();
       set = buildSeries(chart, state.chartType, copiesRef.current, structureKey);
       seriesRef.current = set;
+      setPriceSeries(set.price);
       const panes = chart.panes();
       set.panes.forEach((id, i) => panes[i]?.setStretchFactor(stateRef.current.paneSizes[id] ?? 1));
     }
@@ -739,6 +753,32 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       timeScale.setVisibleLogicalRange(target);
     }
   }, [drawn, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
+
+  // Each active Price Alert (#165) is a dashed amber line at its price, drawn again when the
+  // series are rebuilt (which takes the old lines with them) or the alerts change.
+  const alertLines = useMemo(() => chartAlertLines(symbolAlerts?.alerts), [symbolAlerts]);
+  useEffect(() => {
+    if (!priceSeries) return;
+    const lines = alertLines.map((a) =>
+      priceSeries.createPriceLine({
+        price: a.price,
+        color: "#ffb020",
+        lineWidth: 1,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: "Alert",
+      })
+    );
+    return () => {
+      for (const line of lines) {
+        try {
+          priceSeries.removePriceLine(line);
+        } catch {
+          // The series went first, with its lines.
+        }
+      }
+    };
+  }, [priceSeries, alertLines]);
 
   // The Indicators' values, set after the series above are (re)built: on new bars, new
   // parameters and each live tick's calculation.
@@ -847,11 +887,26 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     else setWidgetSymbol(widget.id, s);
   };
 
+  /** The price at a height over the price pane, or null off it. */
+  const priceAtY = (y: number | null): number | null => {
+    if (y === null || !priceSeries) return null;
+    const price = priceSeries.coordinateToPrice(y);
+    return price === null || !Number.isFinite(price) || price <= 0 ? null : roundAlertPrice(price);
+  };
+  const lastClose = drawn.at(-1)?.close ?? null;
+
   // Typing a symbol while the chart is focused opens the symbol search with that key.
   const onChartKey = (e: React.KeyboardEvent) => {
     if (search.open) return;
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
+    // Alt+A (#165): a new Price Alert at the pointer's price, else at the last close.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
+      e.preventDefault();
+      const price = priceAtY(pointerYRef.current) ?? lastClose;
+      if (price !== null) setAlertRequest({ price, nonce: Date.now() });
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, select, textarea")) return;
     if (!/^[a-z0-9^]$/i.test(e.key)) return;
@@ -909,6 +964,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
         />
+        <ChartAlertsMenu
+          symbol={symbol}
+          interval={state.interval}
+          lastPrice={lastClose}
+          alerts={symbolAlerts?.alerts}
+          allHours={symbolAlerts?.allHours ?? false}
+          request={alertRequest}
+        />
         <ChartOverlaysMenu
           on={state.overlays}
           infos={overlayInfos}
@@ -963,8 +1026,38 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}
       <div className="chart-body flex flex-1 min-h-0">
         <ChartDrawingsToolbar drawings={drawings} />
-        <div className="relative flex-1 min-h-0 min-w-0">
+        <div
+          className="relative flex-1 min-h-0 min-w-0"
+          onPointerMove={(e) => {
+            const box = containerRef.current?.getBoundingClientRect();
+            pointerYRef.current = box ? e.clientY - box.top : null;
+          }}
+          onPointerLeave={() => {
+            pointerYRef.current = null;
+          }}
+          onContextMenu={(e) => {
+            // A right-click on a Drawing is the Drawing's (useChartDrawings); one on a price offers an alert there.
+            if (e.defaultPrevented) return;
+            const box = containerRef.current?.getBoundingClientRect();
+            if (!box) return;
+            const price = priceAtY(e.clientY - box.top);
+            if (price === null) return;
+            e.preventDefault();
+            setAlertMenu({ x: e.clientX - box.left, y: e.clientY - box.top, price });
+          }}
+        >
           <ChartDrawingMenu drawings={drawings} />
+          {alertMenu && (
+            <ChartPriceMenu
+              {...alertMenu}
+              symbol={symbol}
+              onAdd={() => {
+                setAlertRequest({ price: alertMenu.price, nonce: Date.now() });
+                setAlertMenu(null);
+              }}
+              onClose={() => setAlertMenu(null)}
+            />
+          )}
           {legend && (
             <div className="chart-legend">
               <div className="chart-legend-row">

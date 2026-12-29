@@ -142,6 +142,23 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
     ],
     hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
   },
+  // A Price Alert's delivery channels (#165): each User's own ntfy topic and Telegram bot.
+  NTFY_TOPIC_URL: {
+    label: "ntfy topic URL",
+    placeholder: "https://ntfy.sh/my-alerts",
+    hint: "Your ntfy topic, on ntfy.sh or your own ntfy server. Anyone who knows a public topic's name can read it, so pick a hard one to guess.",
+  },
+  NTFY_ACCESS_TOKEN: { label: "ntfy access token", placeholder: "tk_…", hint: "Optional. For a topic that needs signing in." },
+  TELEGRAM_BOT_TOKEN: {
+    label: "Telegram bot token",
+    placeholder: "123456:ABC-…",
+    hint: "From @BotFather, for a bot of your own. Send it a message first, so it may write to you.",
+  },
+  TELEGRAM_CHAT_ID: {
+    label: "Telegram chat ID",
+    placeholder: "123456789",
+    hint: "Your chat with the bot, or a group's or channel's (@name), which the bot has to be in.",
+  },
   // The Plugins page (ADR-0010's plugins tier, eodgooch/OpenTerminal#179). Never shown by the Setup Wizard.
   ELDORADO_LICENSE_KEY: {
     label: "License Key",
@@ -177,6 +194,10 @@ export const ADVANCED_FIELDS = ["SHARED_AI", "BARGO_API_KEY"];
  * but is personal (ADR-0021), so it isn't in Settings › Advanced, which holds the server's. */
 export const BROKERS_FIELDS = ["TRADING_ENABLED"];
 
+/** The Alert delivery item's fields (#165): the User's own ntfy topic and Telegram bot, in the
+ * advanced tier but personal, so not in Settings › Advanced. */
+export const ALERT_DELIVERY_FIELDS = ["NTFY_TOPIC_URL", "NTFY_ACCESS_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"];
+
 /** Settings › Users' (#67): Sign-up mode and the maximum number of Users (#71), which that page
  * shows rather than Settings › Advanced. */
 export const USERS_FIELDS = ["SIGN_UP_MODE", "MAX_USERS"];
@@ -188,7 +209,7 @@ export function advancedSettings(settings: SettingView[]): SettingView[] {
     const i = ADVANCED_FIELDS.indexOf(name);
     return i === -1 ? ADVANCED_FIELDS.length : i;
   };
-  const elsewhere = [...AI_ADVANCED_FIELDS, ...BROKERS_FIELDS, ...USERS_FIELDS];
+  const elsewhere = [...AI_ADVANCED_FIELDS, ...BROKERS_FIELDS, ...USERS_FIELDS, ...ALERT_DELIVERY_FIELDS];
   return settings
     .filter((s) => s.tier === "advanced" && !elsewhere.includes(s.name))
     .sort((a, b) => rank(a.name) - rank(b.name));
@@ -256,6 +277,7 @@ export function buildSettingsUpdate(settings: SettingView[], draft: SettingsDraf
     ...advancedSettings(settings).map((s) => s.name),
     ...AI_ADVANCED_FIELDS,
     ...BROKERS_FIELDS,
+    ...ALERT_DELIVERY_FIELDS,
     LICENSE_KEY_SETTING,
   ]);
   for (const setting of settings) {

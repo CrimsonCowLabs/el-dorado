@@ -115,6 +115,8 @@ describe("SettingsBoard", () => {
       expect(document.activeElement?.textContent).toBe("Password");
       key(document.activeElement!, "ArrowUp");
       key(document.activeElement!, "ArrowUp");
+      expect(document.activeElement?.textContent).toBe("Alert delivery");
+      key(document.activeElement!, "ArrowUp");
       expect(document.activeElement?.textContent).toBe("Trading Switch");
     });
 

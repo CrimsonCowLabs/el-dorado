@@ -25,6 +25,7 @@ import { describePluginStatusDot, pluginsPageItemId, pluginStatusDot } from "./p
 import type { ProviderSignInStatus } from "./providerSignIn";
 import {
   AI_ADVANCED_FIELDS,
+  ALERT_DELIVERY_FIELDS,
   LICENSE_KEY_SETTING,
   LLM_PROVIDER_CHOICES,
   SETTING_FIELDS,
@@ -68,6 +69,7 @@ export const PERSONAL_ITEMS: readonly SettingsItemId[] = [
   "llm-provider",
   "llm-advanced",
   "trading-switch",
+  "alert-delivery",
   "passkeys",
   "password",
   "sessions",
@@ -82,6 +84,9 @@ export const SERVER_ITEMS: readonly SettingsItemId[] = [
   "shared-ai",
   "bargo",
 ];
+
+/** The Alert delivery row's name (#165), which the Price Alerts widget's link to it says too. */
+export const ALERT_DELIVERY_LABEL = "Alert delivery";
 
 /** The Trading Switch row's name, which the order widgets' links to it say too (#94). */
 export const TRADING_SWITCH_LABEL = "Trading Switch";
@@ -248,6 +253,7 @@ export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
     ["llm-advanced", fromSettings(llmAdvancedRow(input, find, loaded))],
     ["trading-switch", fromSettings(switchRow(TRADING_SWITCH_LABEL, find("TRADING_ENABLED"), loaded))],
     ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, from("plugins", brokerRow(p))]),
+    ["alert-delivery", fromSettings(alertDeliveryRow(find, loaded))],
     ["passkeys", from("passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey"))],
     ["password", { label: "Password", value: "set", on: true }],
     ["sessions", { label: "Sessions", value: "signed in", on: true, settingLabels: ["Sign out other sessions"] }],
@@ -411,6 +417,19 @@ function llmAdvancedRow(input: SettingsBoardInput, find: Find, loaded: boolean):
   // Its probe costs tokens, so it is never checked on load.
   if (NOT_CHECKED_ON_LOAD.includes(fallback.value)) return { ...state, value: `Fallback ${name} · not checked yet` };
   return { ...state, value, checking: !!input.llmOnLoadChecking };
+}
+
+/** A Price Alert's delivery channels (#165): which of ntfy and Telegram are set up. Telegram needs
+ * both its bot token and its chat. */
+function alertDeliveryRow(find: Find, loaded: boolean): RowState {
+  const base = { label: ALERT_DELIVERY_LABEL, settingLabels: [...ALERT_DELIVERY_FIELDS.map(fieldLabel), "ntfy", "Telegram", "Price Alerts"] };
+  if (!loaded) return { ...base, value: "", on: false };
+  const present = ALERT_DELIVERY_FIELDS.flatMap((name) => find(name) ?? []);
+  const channels = [
+    ...(isSet(find("NTFY_TOPIC_URL")) ? ["ntfy"] : []),
+    ...(isSet(find("TELEGRAM_BOT_TOKEN")) && isSet(find("TELEGRAM_CHAT_ID")) ? ["Telegram"] : []),
+  ];
+  return { ...base, value: channels.length > 0 ? channels.join(" · ") : "in the app only", on: channels.length > 0, sources: present.map(editableOf) };
 }
 
 /** A "true"/"false" Setting, on or off. */

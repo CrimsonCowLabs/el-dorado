@@ -170,6 +170,7 @@ describe("settingsBoard: groups and Admin gating", () => {
       "llm-advanced",
       "trading-switch",
       "brokers/tasty",
+      "alert-delivery",
       "passkeys",
       "password",
       "sessions",
@@ -391,6 +392,23 @@ describe("settingsBoard: the LLM Provider's advanced settings", () => {
 });
 
 describe("settingsBoard: switches and keys", () => {
+  it("shows which alert delivery channels are set up (#165), Telegram only with its bot and its chat", () => {
+    const channels = (url: string | null, token: boolean, chat: string | null) => [
+      plain("NTFY_TOPIC_URL", url),
+      secret("NTFY_ACCESS_TOKEN", false),
+      secret("TELEGRAM_BOT_TOKEN", token),
+      plain("TELEGRAM_CHAT_ID", chat),
+    ];
+    expect(shown(row({ settings: channels(null, false, null) }, "alert-delivery"))).toEqual({ value: "in the app only", source: "own", lamp: "unlit" });
+    expect(shown(row({ settings: channels("https://ntfy.sh/a", true, "42") }, "alert-delivery"))).toEqual({
+      value: "ntfy · Telegram",
+      source: "own",
+      lamp: "lit",
+    });
+    expect(row({ settings: channels(null, true, null) }, "alert-delivery").value).toBe("in the app only");
+    expect(row({ settings: channels(null, false, null) }, "alert-delivery").settingLabels).toEqual(expect.arrayContaining(["ntfy topic URL", "Telegram"]));
+  });
+
   it("shows the Trading Switch on or off, and locked when set by environment", () => {
     expect(shown(row({ settings: [plain("TRADING_ENABLED", "true", "default")] }, "trading-switch"))).toEqual({
       value: "on",
