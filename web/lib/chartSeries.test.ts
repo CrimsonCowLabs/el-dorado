@@ -10,6 +10,7 @@ import {
   rangeOf,
   servedIntervalLabel,
   viewOf,
+  withRoomAhead,
 } from "./chartSeries";
 
 const bars = (from: number, n: number): Candle[] =>
@@ -112,6 +113,20 @@ describe("saved views", () => {
     const all = bars(800, 250);
     expect(presetRange(all.slice(200), times(all))).toEqual({ from: 199.5, to: 249.5 });
     expect(presetRange([], times(all))).toBeNull();
+  });
+});
+
+// #177: a view ending at the last bar leaves room for the values an Indicator draws ahead of it.
+describe("withRoomAhead", () => {
+  it("widens a view ending at the last bar to the last value ahead, keeping its left edge", () => {
+    expect(withRoomAhead({ from: 199.5, to: 249.5 }, 250, 25)).toEqual({ from: 199.5, to: 274.5 });
+    // Already past it (a live bar carried the view on): to the same place.
+    expect(withRoomAhead({ from: 200.5, to: 275.5 }, 251, 25)).toEqual({ from: 200.5, to: 275.5 });
+  });
+
+  it("leaves a view as it is with nothing drawn ahead, or one that ends before the last bar", () => {
+    expect(withRoomAhead({ from: 199.5, to: 249.5 }, 250, 0)).toEqual({ from: 199.5, to: 249.5 });
+    expect(withRoomAhead({ from: 100, to: 200 }, 250, 25)).toEqual({ from: 100, to: 200 });
   });
 });
 

@@ -140,6 +140,14 @@ export function presetRange(windowCandles: readonly Candle[], times: readonly nu
   return rangeOf({ range: { from: windowCandles[0].time, to: windowCandles[windowCandles.length - 1].time } }, times);
 }
 
+/** A view the code sets that ends at the newest of `count` bars, widened to the last of the
+ * `ahead` values an Indicator draws past it (Ichimoku's cloud, #177), its left edge kept. One
+ * ending before the newest bar, or with nothing ahead, is left as it is. */
+export function withRoomAhead(range: LogicalRange, count: number, ahead: number): LogicalRange {
+  if (ahead <= 0 || !atLatest(range, count)) return range;
+  return { from: range.from, to: count - 1 + 0.5 + ahead };
+}
+
 /** Whether a saved view reaches back before the first drawn bar, so older bars must load to show it. */
 export function needsOlderFor(view: ChartView, times: readonly number[]): boolean {
   return "range" in view && times.length > 0 && view.range.from < times[0];

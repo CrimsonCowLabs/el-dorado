@@ -351,6 +351,70 @@ describe("ChartWidget top bar and zoom presets", () => {
 });
 
 // #159: the Bar Intervals 1m, 30m and 4h.
+// #177: values an Indicator draws ahead of the last bar (Ichimoku's cloud) are in the default view.
+describe("ChartWidget room ahead of the last bar", () => {
+  const ichimoku = { id: "ich", indicator: "ichimoku", params: {}, styles: {} };
+  const PRESET = { from: -0.5, to: 49.5 };
+  const WITH_CLOUD = { from: -0.5, to: 49.5 + CLOUD_AHEAD };
+  beforeEach(() => {
+    indicatorServer.cloudOn = true;
+  });
+
+  it("opens with Ichimoku's cloud ahead of the last bar in view", async () => {
+    show({ window: "6M", indicators: [ichimoku] });
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+  });
+
+  it("keeps the right edge at the last bar when no Indicator draws ahead", async () => {
+    show({ window: "6M", indicators: [{ id: "sar", indicator: "psar", params: {}, styles: {} }] });
+    await waitFor(() => expect(calculations.length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(fake.state.setRanges.at(-1)).toEqual(PRESET);
+  });
+
+  it("leaves the room again after picking a Chart Window, and a Bar Interval at the last bar", async () => {
+    show({ window: "6M", indicators: [ichimoku] });
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    // The User pans back, then picks a Chart Window.
+    fireEvent.pointerDown(canvas(document.body));
+    act(() => {
+      fake.state.range = { from: 20, to: 35 };
+      fake.state.onRange?.(fake.state.range);
+    });
+    fireEvent.pointerUp(canvas(document.body));
+    fireEvent.click(screen.getByRole("button", { name: "6M", description: "Zoom to 6M" }));
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+
+    // A Bar Interval picked with the last bar in view keeps the span, and the room past it.
+    const before = fake.state.setRanges.length;
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL?range=1M&warmup=200"));
+    await waitFor(() => expect(fake.state.setRanges.length).toBeGreaterThan(before));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD);
+    // Saved as the bars it shows, without the room: a reload follows the last bar as before.
+    await waitFor(() => expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } }));
+  });
+
+  it("leaves a Bar Interval's span ending before the last bar, a saved view and the User's own as they are", async () => {
+    const view = { range: { from: served[230].time, to: served[245].time } };
+    show({ window: "6M", interval: "1D", view, indicators: [ichimoku] });
+    await waitFor(() => expect(calculations.length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    const restored = rangeOf(view, served.slice(200).map((b) => b.time));
+    expect(fake.state.setRanges.at(-1)).toEqual(restored);
+
+    act(() => {
+      fake.state.range = { from: 10, to: 40 };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL?range=1M&warmup=200"));
+    await waitFor(() => expect(fake.state.setRanges.at(-1)?.to).toBe(40.5));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(fake.state.setRanges.at(-1)).toMatchObject({ to: 40.5 });
+  });
+});
+
 describe("ChartWidget at 1m, 30m and 4h", () => {
   it.each([
     ["1m", "1D"],
