@@ -5,12 +5,14 @@
 // the Bar Interval changes.
 //
 // The web app makes a Drawing's id, so undoing a delete puts the same Drawing back. The server
-// checks the shape every tool shares (web/lib/drawings.ts) and the number of points each line
-// tool takes: Price Alerts on line Drawings (#166) will read them here, with no browser open.
+// checks the shape every tool shares (web/lib/drawings.ts, which checks it too), the number of
+// points each tool takes and the options of the tools that have them (a Fib retracement's levels,
+// a text's words and size): Price Alerts on line Drawings (#166) will read them here, with no
+// browser open.
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
-/** The line tools (#160) and how many points each takes. #161's tools join them here. */
+/** Every tool and how many points it takes: the line tools (#160), then the rest (#161). */
 export const DRAWING_TOOL_POINTS: Record<string, number> = {
   trend: 2,
   ray: 2,
@@ -18,7 +20,20 @@ export const DRAWING_TOOL_POINTS: Record<string, number> = {
   hline: 1,
   hray: 1,
   vline: 1,
+  rect: 2,
+  fib: 2,
+  channel: 3,
+  text: 1,
+  measure: 2,
 };
+
+/** The most levels a Fib retracement has, and how far past its anchors one may sit. */
+export const FIB_MAX_LEVELS = 24;
+export const FIB_MAX_RATIO = 100;
+/** A text's longest words, and its sizes in pixels. */
+export const TEXT_MAX_LENGTH = 1000;
+export const TEXT_MIN_SIZE = 8;
+export const TEXT_MAX_SIZE = 72;
 
 export const DRAWING_DASHES = ["solid", "dashed", "dotted"] as const;
 export const DRAWING_WIDTHS = [1, 2, 3, 4] as const;
@@ -31,6 +46,18 @@ export interface DrawingPoint {
   price: number;
 }
 
+export interface FibLevel {
+  ratio: number;
+  on: boolean;
+}
+
+/** What only some tools have: a Fib retracement's levels, a text's words and size. */
+export interface DrawingOptions {
+  levels?: FibLevel[];
+  text?: string;
+  size?: number;
+}
+
 export interface Drawing {
   id: string;
   symbol: string;
@@ -39,6 +66,8 @@ export interface Drawing {
   style: { color: string; width: number; dash: string };
   locked: boolean;
   hidden: boolean;
+  /** Only on a fib (its levels) and a text (its words and size). */
+  options?: DrawingOptions;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -71,13 +100,36 @@ export function drawingProblem(value: unknown): string | null {
   if (!(DRAWING_WIDTHS as readonly unknown[]).includes(style.width)) return "A Drawing's width is 1, 2, 3 or 4.";
   if (!(DRAWING_DASHES as readonly unknown[]).includes(style.dash)) return "A Drawing's dash is solid, dashed or dotted.";
   if (typeof locked !== "boolean" || typeof hidden !== "boolean") return "A Drawing's locked and hidden are true or false.";
+  return optionsProblem(tool, value.options);
+}
+
+/** Why a fib's or a text's options aren't theirs; other tools' are dropped, so never wrong. */
+function optionsProblem(tool: string, options: unknown): string | null {
+  if (tool === "fib") {
+    const levels = isObject(options) ? options.levels : undefined;
+    if (!Array.isArray(levels) || levels.length === 0 || levels.length > FIB_MAX_LEVELS) {
+      return `A Fib retracement has 1 to ${FIB_MAX_LEVELS} levels.`;
+    }
+    const ok = (l: unknown) => isObject(l) && isFiniteNumber(l.ratio) && Math.abs(l.ratio) <= FIB_MAX_RATIO && typeof l.on === "boolean";
+    if (!levels.every(ok)) return `A Fib level has a ratio from -${FIB_MAX_RATIO} to ${FIB_MAX_RATIO} and is on or off.`;
+  }
+  if (tool === "text") {
+    if (!isObject(options)) return "A text Drawing has its words and size.";
+    const { text, size } = options;
+    if (typeof text !== "string" || text.trim() === "" || text.length > TEXT_MAX_LENGTH) {
+      return `A text Drawing's words are 1 to ${TEXT_MAX_LENGTH} characters.`;
+    }
+    if (!Number.isInteger(size) || (size as number) < TEXT_MIN_SIZE || (size as number) > TEXT_MAX_SIZE) {
+      return `A text Drawing's size is ${TEXT_MIN_SIZE} to ${TEXT_MAX_SIZE} pixels.`;
+    }
+  }
   return null;
 }
 
 /** Only a Drawing's own fields, so nothing else sent along is stored. */
 function drawingOf(value: Drawing): Drawing {
-  const { id, symbol, tool, points, style, locked, hidden } = value;
-  return {
+  const { id, symbol, tool, points, style, locked, hidden, options } = value;
+  const kept: Drawing = {
     id,
     symbol,
     tool,
@@ -86,6 +138,9 @@ function drawingOf(value: Drawing): Drawing {
     locked,
     hidden,
   };
+  if (tool === "fib") kept.options = { levels: options!.levels!.map(({ ratio, on }) => ({ ratio, on })) };
+  if (tool === "text") kept.options = { text: options!.text, size: options!.size };
+  return kept;
 }
 
 export interface DrawingStore {

@@ -4,12 +4,17 @@
 // absolute times (Unix seconds) and prices, never bar indexes or pixels.
 //
 // A Drawing is one shape for every tool: its tool, its points, its style and whether it is locked
-// or hidden. What a tool draws from its points is drawingGeometry.ts's; selecting, moving,
-// restyling, storage and undo work on any Drawing alike, so the tools of #161 add a TOOLS entry
-// and a shape, not another framework.
+// or hidden, plus the options of the two tools that have their own (a Fib retracement's levels, a
+// text's words and size). What a tool draws from its points is drawingGeometry.ts's; selecting,
+// moving, restyling, storage and undo work on any Drawing alike.
 
+/** The line tools (#160). */
 export const LINE_TOOLS = ["trend", "ray", "extended", "hline", "hray", "vline"] as const;
-export type DrawingTool = (typeof LINE_TOOLS)[number];
+/** The rest of the first set (#161). */
+export const SHAPE_TOOLS = ["rect", "fib", "channel", "text", "measure"] as const;
+/** Every tool, in the Drawings toolbar's order. */
+export const DRAWING_TOOLS = [...LINE_TOOLS, ...SHAPE_TOOLS] as const;
+export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 
 export type DrawingPoint = { time: number; price: number };
 
@@ -19,6 +24,13 @@ export const DRAWING_WIDTHS = [1, 2, 3, 4] as const;
 export type DrawingWidth = (typeof DRAWING_WIDTHS)[number];
 
 export type DrawingStyle = { color: string; width: DrawingWidth; dash: DrawingDash };
+
+/** A Fib retracement's level: its ratio (0 at the second anchor, 1 at the first) and whether it
+ * is drawn. */
+export type FibLevel = { ratio: number; on: boolean };
+
+/** What only some tools have: a fib's levels, a text's words and size (its colour is the style's). */
+export type DrawingOptions = { levels?: FibLevel[]; text?: string; size?: number };
 
 export type Drawing = {
   /** Made by the browser that placed it, so an undo can put a deleted Drawing back as itself. */
@@ -31,14 +43,18 @@ export type Drawing = {
   locked: boolean;
   /** A hidden Drawing isn't drawn; the Drawings list shows it again. */
   hidden: boolean;
+  /** Only on a fib (its levels) and a text (its words and size). */
+  options?: DrawingOptions;
 };
 
 export type ToolInfo = {
   label: string;
-  /** How many points placing it takes: two clicks (or a drag), or one. */
-  points: 1 | 2;
+  /** How many points placing it takes: a click or tap each (a drag places the first two). */
+  points: 1 | 2 | 3;
   /** Its keyboard shortcut, as TradingView's. */
   shortcut?: string;
+  /** False for a tool drawn with no line, whose width and dash mean nothing (text). */
+  lines?: false;
 };
 
 export const TOOLS: Record<DrawingTool, ToolInfo> = {
@@ -48,7 +64,44 @@ export const TOOLS: Record<DrawingTool, ToolInfo> = {
   hline: { label: "Horizontal line", points: 1, shortcut: "Alt+H" },
   hray: { label: "Horizontal ray", points: 1 },
   vline: { label: "Vertical line", points: 1 },
+  rect: { label: "Rectangle", points: 2 },
+  fib: { label: "Fib retracement", points: 2 },
+  channel: { label: "Parallel channel", points: 3 },
+  text: { label: "Text", points: 1, lines: false },
+  measure: { label: "Measure", points: 2 },
 };
+
+/** TradingView's Fib retracement levels: the usual seven on, the extensions past 1 off. */
+export const DEFAULT_FIB_LEVELS: readonly FibLevel[] = [
+  { ratio: 0, on: true },
+  { ratio: 0.236, on: true },
+  { ratio: 0.382, on: true },
+  { ratio: 0.5, on: true },
+  { ratio: 0.618, on: true },
+  { ratio: 0.786, on: true },
+  { ratio: 1, on: true },
+  { ratio: 1.618, on: false },
+  { ratio: 2.618, on: false },
+  { ratio: 3.618, on: false },
+  { ratio: 4.236, on: false },
+];
+/** The most levels a fib has, and how far past its anchors one sits (the server's too). */
+export const FIB_MAX_LEVELS = 24;
+export const FIB_MAX_RATIO = 100;
+
+/** A text's sizes in pixels, as its menu offers them, within what the server takes. */
+export const TEXT_SIZES = [10, 12, 14, 16, 20, 24, 28, 32, 40, 48] as const;
+export const TEXT_MIN_SIZE = 8;
+export const TEXT_MAX_SIZE = 72;
+export const TEXT_MAX_LENGTH = 1000;
+export const DEFAULT_TEXT = { text: "Text", size: 16 } as const;
+
+/** The options a tool starts with, or none. */
+function defaultOptions(tool: DrawingTool): DrawingOptions | undefined {
+  if (tool === "fib") return { levels: DEFAULT_FIB_LEVELS.map((l) => ({ ...l })) };
+  if (tool === "text") return { ...DEFAULT_TEXT };
+  return undefined;
+}
 
 /** The colours a Drawing can be given, from DESIGN.md's palette and the chart's own. */
 export const DRAWING_COLORS = ["#4fc3f7", "#ffb020", "#f0706a", "#00c853", "#ba68c8", "#ebe8e0"] as const;
@@ -64,11 +117,35 @@ export function newDrawingId(): string {
 
 /** A fresh Drawing of the tool, placed at its points. */
 export function newDrawing(symbol: string, tool: DrawingTool, points: DrawingPoint[], style: DrawingStyle = DEFAULT_STYLE): Drawing {
-  return { id: newDrawingId(), symbol, tool, points: points.slice(0, TOOLS[tool].points), style: { ...style }, locked: false, hidden: false };
+  const drawing: Drawing = { id: newDrawingId(), symbol, tool, points: points.slice(0, TOOLS[tool].points), style: { ...style }, locked: false, hidden: false };
+  const options = defaultOptions(tool);
+  if (options) drawing.options = options;
+  return drawing;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const isLevel = (l: unknown): l is FibLevel =>
+  isObject(l) && isFiniteNumber(l.ratio) && Math.abs(l.ratio) <= FIB_MAX_RATIO && typeof l.on === "boolean";
+
+/** A fib's or a text's options as read, the tool's defaults where they aren't usable; none on
+ * another tool. The server (server/src/drawings.ts) checks the same. */
+function readOptions(tool: DrawingTool, value: unknown): DrawingOptions | undefined {
+  const options = isObject(value) ? value : {};
+  if (tool === "fib") {
+    const { levels } = options;
+    const ok = Array.isArray(levels) && levels.length > 0 && levels.length <= FIB_MAX_LEVELS && levels.every(isLevel);
+    return ok ? { levels: levels.map((l: FibLevel) => ({ ratio: l.ratio, on: l.on })) } : defaultOptions(tool);
+  }
+  if (tool === "text") {
+    const { text, size } = options;
+    const ok =
+      typeof text === "string" && text.trim() !== "" && text.length <= TEXT_MAX_LENGTH && Number.isInteger(size) && (size as number) >= TEXT_MIN_SIZE && (size as number) <= TEXT_MAX_SIZE;
+    return ok ? { text, size: size as number } : defaultOptions(tool);
+  }
+  return undefined;
+}
 
 /** A Drawing read from the server, or null when it isn't one this browser can draw (another
  * version's tool, say), which is then left out rather than shown wrong. */
@@ -76,7 +153,7 @@ export function readDrawing(value: unknown): Drawing | null {
   if (!isObject(value)) return null;
   const { id, symbol, tool, points, style, locked, hidden } = value;
   if (typeof id !== "string" || !ID_RE.test(id) || typeof symbol !== "string" || symbol === "") return null;
-  if (typeof tool !== "string" || !(LINE_TOOLS as readonly string[]).includes(tool)) return null;
+  if (typeof tool !== "string" || !(DRAWING_TOOLS as readonly string[]).includes(tool)) return null;
   const info = TOOLS[tool as DrawingTool];
   if (!Array.isArray(points) || points.length !== info.points) return null;
   if (!points.every((p) => isObject(p) && isFiniteNumber(p.time) && isFiniteNumber(p.price))) return null;
@@ -84,7 +161,7 @@ export function readDrawing(value: unknown): Drawing | null {
   const color = typeof style.color === "string" && COLOR_RE.test(style.color) ? style.color : DEFAULT_STYLE.color;
   const width = (DRAWING_WIDTHS as readonly unknown[]).includes(style.width) ? (style.width as DrawingWidth) : DEFAULT_STYLE.width;
   const dash = (DRAWING_DASHES as readonly unknown[]).includes(style.dash) ? (style.dash as DrawingDash) : DEFAULT_STYLE.dash;
-  return {
+  const drawing: Drawing = {
     id,
     symbol,
     tool: tool as DrawingTool,
@@ -93,6 +170,9 @@ export function readDrawing(value: unknown): Drawing | null {
     locked: locked === true,
     hidden: hidden === true,
   };
+  const options = readOptions(tool as DrawingTool, value.options);
+  if (options) drawing.options = options;
+  return drawing;
 }
 
 // ---- undo and redo ----

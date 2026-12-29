@@ -1,12 +1,12 @@
-// Where a Drawing (#160) goes on a chart, and what a pointer over the chart is touching.
+// Where a Drawing (#160, #161) goes on a chart, and what a pointer over the chart is touching.
 //
 // A Drawing's points are times and prices. The chart places bars by their logical index (bar 0,
 // 1, 2 … of what is drawn), so a time is turned into a fractional index between the bars either
 // side of it, and beyond the first or last bar at the bars' usual spacing. The same time thus
 // falls in the same place among any Bar Interval's bars, which is what keeps a Drawing put when
 // the interval changes. Everything here is pure; the chart's own scales are passed in.
-import type { Candle } from "./api";
-import type { Drawing, DrawingPoint } from "./drawings";
+import { fmt, type Candle } from "./api";
+import { DEFAULT_FIB_LEVELS, DEFAULT_TEXT, type Drawing, type DrawingDash, type DrawingPoint } from "./drawings";
 
 export type ScreenPoint = { x: number; y: number };
 
@@ -65,10 +65,13 @@ export type ChartScales = {
 export type Projection = {
   toScreen(p: DrawingPoint): ScreenPoint | null;
   fromScreen(s: ScreenPoint): DrawingPoint | null;
+  /** The bars' times it places by. */
+  index: TimeIndex;
 };
 
 export function projection(index: TimeIndex, scales: ChartScales): Projection {
   return {
+    index,
     toScreen(p) {
       const l = index.toLogical(p.time);
       const x = l === null ? null : scales.xOf(l);
@@ -84,8 +87,31 @@ export function projection(index: TimeIndex, scales: ChartScales): Projection {
   };
 }
 
-/** What a tool draws, in screen coordinates. Lines only for now; #161 adds its own kinds. */
-export type Shape = { kind: "line"; a: ScreenPoint; b: ScreenPoint };
+/** What a tool draws, in screen coordinates: a line (in the Drawing's dash unless it has its
+ * own), a filled area, or a label (its lines of words from `at` down, at `size` pixels, `at`
+ * being its left, middle or right as it is aligned; a boxed one is drawn on a box). */
+export type Shape =
+  | { kind: "line"; a: ScreenPoint; b: ScreenPoint; dash?: DrawingDash }
+  | { kind: "area"; points: ScreenPoint[] }
+  | { kind: "label"; at: ScreenPoint; lines: string[]; size: number; align: "left" | "center" | "right"; box: boolean };
+
+export type LabelShape = Extract<Shape, { kind: "label" }>;
+
+/** A label's line height and box padding, for its size. */
+export const LABEL_LINE = 1.25;
+export const LABEL_PAD = 4;
+/** About how wide a character of the chart's font is, for its size: what hit-testing a label
+ * goes by, since measuring words needs a canvas. */
+const CHAR_WIDTH = 0.6;
+
+/** The box a label covers. */
+export function labelBox(label: LabelShape): { x: number; y: number; w: number; h: number } {
+  const pad = label.box ? LABEL_PAD : 0;
+  const w = Math.max(1, ...label.lines.map((l) => l.length)) * label.size * CHAR_WIDTH + pad * 2;
+  const h = label.lines.length * label.size * LABEL_LINE + pad * 2;
+  const x = label.align === "left" ? label.at.x : label.align === "right" ? label.at.x - w : label.at.x - w / 2;
+  return { x, y: label.at.y, w, h };
+}
 
 export type PaneSize = { width: number; height: number };
 
@@ -99,9 +125,111 @@ function farEnd(from: ScreenPoint, through: ScreenPoint, size: PaneSize): Screen
   return { x: from.x + (dx / len) * reach, y: from.y + (dy / len) * reach };
 }
 
-/** The shapes a Drawing makes from its points on screen (in its tool's order). */
-export function drawingShapes(drawing: Drawing, screen: ScreenPoint[], size: PaneSize): Shape[] {
-  const [a, b] = screen;
+// ---- #161's tools ----
+
+/** A Fib retracement's levels and their prices: 1 at its first anchor, 0 at its second, each
+ * other at its ratio along the way (or past an anchor). Off levels are included, marked off. */
+export function fibLevelPrices(drawing: Drawing): { ratio: number; on: boolean; price: number }[] {
+  const [a, b] = drawing.points;
+  const levels = drawing.options?.levels ?? DEFAULT_FIB_LEVELS;
+  return levels.map(({ ratio, on }) => ({ ratio, on, price: b.price + (a.price - b.price) * ratio }));
+}
+
+/** What a measure spans, from its first point to its second: the change in price, the percent
+ * change (null from a price of 0), the bars as the chart draws them, and the seconds. */
+export function measureOf(drawing: Drawing, index: TimeIndex): { change: number; percent: number | null; bars: number; seconds: number } {
+  const [a, b] = drawing.points;
+  const change = b.price - a.price;
+  const la = index.toLogical(a.time);
+  const lb = index.toLogical(b.time);
+  return {
+    change,
+    percent: a.price === 0 ? null : (change / a.price) * 100,
+    bars: la === null || lb === null ? 0 : Math.round(lb - la),
+    seconds: b.time - a.time,
+  };
+}
+
+/** A time span in days, hours and minutes, as "1d 2h", "5h 30m" or "45m". */
+export function formatSpan(seconds: number): string {
+  const sign = seconds < 0 ? "-" : "";
+  const total = Math.round(Math.abs(seconds) / 60);
+  const d = Math.floor(total / 1440);
+  const h = Math.floor((total % 1440) / 60);
+  const m = total % 60;
+  const parts = d > 0 ? [`${d}d`, h ? `${h}h` : ""] : h > 0 ? [`${h}h`, m ? `${m}m` : ""] : [`${m}m`];
+  return sign + parts.filter(Boolean).join(" ");
+}
+
+const signed = (n: number, text: string) => (n > 0 ? `+${text}` : text);
+
+/** A parallel channel's third point's height off its line, in screen pixels, at its x. */
+function channelOffset(a: ScreenPoint, b: ScreenPoint, c: ScreenPoint): number {
+  const onLine = b.x === a.x ? a.y : a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x);
+  return c.y - onLine;
+}
+
+const shifted = (p: ScreenPoint, dy: number): ScreenPoint => ({ x: p.x, y: p.y + dy });
+
+function boxOf(a: ScreenPoint, b: ScreenPoint): ScreenPoint[] {
+  return [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
+}
+
+function edges(points: ScreenPoint[]): Shape[] {
+  return points.map((p, i) => ({ kind: "line", a: p, b: points[(i + 1) % points.length] }));
+}
+
+/** The size of a Fib's level labels and a measure's numbers. */
+const SMALL_LABEL = 11;
+
+function fibShapes(drawing: Drawing, a: ScreenPoint, b: ScreenPoint, proj?: Projection): Shape[] {
+  const left = Math.min(a.x, b.x);
+  const right = Math.max(a.x, b.x);
+  const shapes: Shape[] = [];
+  for (const level of fibLevelPrices(drawing)) {
+    if (!level.on) continue;
+    // A price scale may be logarithmic, so a level's height is the chart's, not a/b's share.
+    const y = proj?.toScreen({ time: drawing.points[0].time, price: level.price })?.y ?? b.y + (a.y - b.y) * level.ratio;
+    shapes.push({ kind: "line", a: { x: left, y }, b: { x: right, y } });
+    shapes.push({
+      kind: "label",
+      at: { x: left + 2, y: y - SMALL_LABEL * LABEL_LINE },
+      lines: [`${level.ratio} (${fmt(level.price)})`],
+      size: SMALL_LABEL,
+      align: "left",
+      box: false,
+    });
+  }
+  shapes.push({ kind: "line", a, b, dash: "dashed" });
+  return shapes;
+}
+
+function measureShapes(drawing: Drawing, a: ScreenPoint, b: ScreenPoint, proj?: Projection): Shape[] {
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const shapes: Shape[] = [
+    { kind: "area", points: boxOf(a, b) },
+    { kind: "line", a: { x: a.x, y: mid.y }, b: { x: b.x, y: mid.y } },
+    { kind: "line", a: { x: mid.x, y: a.y }, b: { x: mid.x, y: b.y } },
+  ];
+  if (!proj) return shapes;
+  const m = measureOf(drawing, proj.index);
+  const percent = m.percent === null ? "—" : `${signed(m.percent, fmt(m.percent))}%`;
+  shapes.push({
+    kind: "label",
+    at: { x: mid.x, y: Math.max(a.y, b.y) + 6 },
+    lines: [`${signed(m.change, fmt(m.change))} (${percent})`, `${m.bars} bars, ${formatSpan(m.seconds)}`],
+    size: SMALL_LABEL + 1,
+    align: "center",
+    box: true,
+  });
+  return shapes;
+}
+
+/** The shapes a Drawing makes from its points on screen (in its tool's order). A Fib's levels
+ * and a measure's bars are placed by `proj`, the chart's; without it a Fib's are shared out
+ * between its anchors and a measure has no numbers. */
+export function drawingShapes(drawing: Drawing, screen: ScreenPoint[], size: PaneSize, proj?: Projection): Shape[] {
+  const [a, b, c] = screen;
   if (!a) return [];
   switch (drawing.tool) {
     case "trend":
@@ -116,6 +244,29 @@ export function drawingShapes(drawing: Drawing, screen: ScreenPoint[], size: Pan
       return [{ kind: "line", a, b: { x: Math.max(size.width, a.x), y: a.y } }];
     case "vline":
       return [{ kind: "line", a: { x: a.x, y: 0 }, b: { x: a.x, y: size.height } }];
+    case "rect": {
+      if (!b) return [];
+      const box = boxOf(a, b);
+      return [{ kind: "area", points: box }, ...edges(box)];
+    }
+    case "fib":
+      return b ? fibShapes(drawing, a, b, proj) : [];
+    case "channel": {
+      if (!b || !c) return [];
+      const dy = channelOffset(a, b, c);
+      return [
+        { kind: "area", points: [a, b, shifted(b, dy), shifted(a, dy)] },
+        { kind: "line", a, b },
+        { kind: "line", a: shifted(a, dy), b: shifted(b, dy) },
+        { kind: "line", a: shifted(a, dy / 2), b: shifted(b, dy / 2), dash: "dashed" },
+      ];
+    }
+    case "text": {
+      const { text, size: px } = { ...DEFAULT_TEXT, ...drawing.options };
+      return [{ kind: "label", at: a, lines: text.split("\n"), size: px, align: "left", box: false }];
+    }
+    case "measure":
+      return b ? measureShapes(drawing, a, b, proj) : [];
   }
 }
 
@@ -138,7 +289,7 @@ export function placeDrawings(drawings: readonly Drawing[], proj: Projection, si
   const placed = new Map<string, Placed>();
   for (const d of drawings) {
     const points = screenPoints(d, proj);
-    if (points) placed.set(d.id, { points, shapes: drawingShapes(d, points, size) });
+    if (points) placed.set(d.id, { points, shapes: drawingShapes(d, points, size, proj) });
   }
   return placed;
 }
@@ -149,6 +300,24 @@ function distanceToSegment(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): numb
   const len2 = dx * dx + dy * dy;
   const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function insidePolygon(p: ScreenPoint, points: ScreenPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i];
+    const b = points[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Whether a pointer is on a shape: near a line, inside an area, or over a label's words. */
+function onShape(s: Shape, at: ScreenPoint, tolerance: number): boolean {
+  if (s.kind === "line") return distanceToSegment(at, s.a, s.b) <= tolerance;
+  if (s.kind === "area") return insidePolygon(at, s.points);
+  const box = labelBox(s);
+  return at.x >= box.x && at.x <= box.x + box.w && at.y >= box.y && at.y <= box.y + box.h;
 }
 
 /** What a pointer is on: a Drawing's handle (one of its points) or its body. */
@@ -174,7 +343,7 @@ export function hitTest(
     if (!on) continue;
     const handle = on.points.findIndex((p) => Math.hypot(p.x - at.x, p.y - at.y) <= tolerance);
     if (handle >= 0) return { id: d.id, handle };
-    if (on.shapes.some((s) => distanceToSegment(at, s.a, s.b) <= tolerance)) return { id: d.id, handle: null };
+    if (on.shapes.some((s) => onShape(s, at, tolerance))) return { id: d.id, handle: null };
   }
   return null;
 }
@@ -211,14 +380,30 @@ export function moveDrawing(drawing: Drawing, from: DrawingPoint, to: DrawingPoi
   return { ...drawing, points };
 }
 
+/** The price on the line through a and b at a time, the line being straight among the bars
+ * (by `index`) as the chart draws it, or in time with no bars. */
+function priceOnLine(a: DrawingPoint, b: DrawingPoint, time: number, index?: TimeIndex): number {
+  const at = (t: number) => index?.toLogical(t) ?? t;
+  const la = at(a.time);
+  const lb = at(b.time);
+  return la === lb ? a.price : a.price + ((b.price - a.price) * (at(time) - la)) / (lb - la);
+}
+
 /** A Drawing with one of its points moved to `to`. A horizontal line's handle moves only its
- * price and a vertical line's only its time, as they are drawn. */
-export function moveHandle(drawing: Drawing, handle: number, to: DrawingPoint): Drawing {
+ * price and a vertical line's only its time, as they are drawn. Moving an end of a parallel
+ * channel's line keeps the channel as wide (its third point as far off the line, by `index`'s
+ * bars); its third point's handle changes how wide it is. */
+export function moveHandle(drawing: Drawing, handle: number, to: DrawingPoint, index?: TimeIndex): Drawing {
   const points = drawing.points.map((p, i) => {
     if (i !== handle) return p;
     if (drawing.tool === "hline") return { time: p.time, price: to.price };
     if (drawing.tool === "vline") return { time: to.time, price: p.price };
     return to;
   });
+  if (drawing.tool === "channel" && handle < 2) {
+    const [a, b, c] = drawing.points;
+    const offset = c.price - priceOnLine(a, b, c.time, index);
+    points[2] = { time: c.time, price: priceOnLine(points[0], points[1], c.time, index) + offset };
+  }
   return { ...drawing, points };
 }

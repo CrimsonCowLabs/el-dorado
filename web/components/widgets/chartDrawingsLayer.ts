@@ -1,17 +1,22 @@
-// Drawings (#160) on a lightweight-charts chart, as a series primitive on its price series
+// Drawings (#160, #161) on a lightweight-charts chart, as a series primitive on its price series
 // (ADR-0028's amendment): it draws whatever scene it is given, in the price pane, under the
 // crosshair. The chart's own scales place each Drawing (drawingGeometry.ts), so it follows every
 // pan and zoom with no work of ours. The chart widget rebuilds its price series when the chart
 // type or Indicators change, and moves the layer onto the new one (attachTo).
 import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, Logical, SeriesType, Time } from "lightweight-charts";
 import {
+  LABEL_LINE,
+  LABEL_PAD,
+  labelBox,
   placeDrawings,
   projection,
   timeIndex,
   type ChartScales,
   type PaneSize,
+  type LabelShape,
   type Placed,
   type Projection,
+  type Shape,
   type TimeIndex,
 } from "../../lib/drawingGeometry";
 import type { Drawing, DrawingDash } from "../../lib/drawings";
@@ -25,7 +30,11 @@ type CanvasRenderingTarget2D = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 const AMBER = "#ffb020";
 const WELL = "#0c0d0f";
 const MUTED = "#a4a9b0";
+const TEXT = "#ebe8e0";
 const HANDLE_RADIUS = 4.5;
+const FONT = '"Public Sans", system-ui, sans-serif';
+/** How strongly an area (a rectangle, a channel's band, a measure) is filled with its colour. */
+const AREA_ALPHA = "26"; // 0x26 / 255, about 15%
 
 function dashOf(dash: DrawingDash, width: number): number[] {
   if (dash === "dashed") return [6 * width, 4 * width];
@@ -121,6 +130,56 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
     return proj ? placeDrawings(drawings, proj, this.paneSize()) : new Map();
   }
 
+  /** Areas under lines under labels, so a fill never covers an edge or words. */
+  private drawShapes(ctx: CanvasRenderingContext2D, d: Drawing, shapes: readonly Shape[]): void {
+    ctx.save();
+    ctx.fillStyle = d.style.color + AREA_ALPHA;
+    for (const s of shapes) {
+      if (s.kind !== "area" || s.points.length < 3) continue;
+      ctx.beginPath();
+      ctx.moveTo(s.points[0].x, s.points[0].y);
+      for (const p of s.points.slice(1)) ctx.lineTo(p.x, p.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = d.style.color;
+    ctx.lineWidth = d.style.width;
+    ctx.lineCap = "round";
+    for (const s of shapes) {
+      if (s.kind !== "line") continue;
+      ctx.setLineDash(dashOf(s.dash ?? d.style.dash, s.dash ? 1 : d.style.width));
+      ctx.lineWidth = s.dash ? 1 : d.style.width;
+      ctx.beginPath();
+      ctx.moveTo(s.a.x, s.a.y);
+      ctx.lineTo(s.b.x, s.b.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for (const s of shapes) if (s.kind === "label") this.drawLabel(ctx, d, s);
+    ctx.restore();
+  }
+
+  private drawLabel(ctx: CanvasRenderingContext2D, d: Drawing, s: LabelShape): void {
+    ctx.font = `${s.size}px ${FONT}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = s.align;
+    const lineHeight = s.size * LABEL_LINE;
+    const pad = s.box ? LABEL_PAD : 0;
+    if (s.box) {
+      const w = Math.max(...s.lines.map((l) => ctx.measureText(l).width)) + pad * 2;
+      const { h } = labelBox(s);
+      const x = s.align === "left" ? s.at.x : s.align === "right" ? s.at.x - w : s.at.x - w / 2;
+      ctx.fillStyle = WELL;
+      ctx.fillRect(x, s.at.y, w, h);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = d.style.color;
+      ctx.strokeRect(x + 0.5, s.at.y + 0.5, w - 1, h - 1);
+    }
+    ctx.fillStyle = s.box ? TEXT : d.style.color;
+    const x = s.align === "left" ? s.at.x + pad : s.align === "right" ? s.at.x - pad : s.at.x;
+    s.lines.forEach((line, i) => ctx.fillText(line, x, s.at.y + pad + i * lineHeight + (lineHeight - s.size) / 2));
+  }
+
   private draw(target: CanvasRenderingTarget2D): void {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const proj = this.projection();
@@ -130,18 +189,7 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       for (const d of shown) {
         const on = placed.get(d.id);
         if (!on) continue;
-        ctx.save();
-        ctx.strokeStyle = d.style.color;
-        ctx.lineWidth = d.style.width;
-        ctx.lineCap = "round";
-        ctx.setLineDash(dashOf(d.style.dash, d.style.width));
-        ctx.beginPath();
-        for (const s of on.shapes) {
-          ctx.moveTo(s.a.x, s.a.y);
-          ctx.lineTo(s.b.x, s.b.y);
-        }
-        ctx.stroke();
-        ctx.restore();
+        this.drawShapes(ctx, d, on.shapes);
         if (d.id === this.scene.selected) {
           ctx.save();
           ctx.setLineDash([]);

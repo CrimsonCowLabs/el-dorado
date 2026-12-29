@@ -39,6 +39,15 @@ const trend = {
   hidden: false,
 };
 const hline = { ...trend, id: "d-hline-1", tool: "hline", points: [{ time: 1_765_375_200, price: 200 }] };
+// #161's tools: two of them carry options of their own, a Fib's levels and a text's words and size.
+const fib = {
+  ...trend,
+  id: "d-fib-1",
+  tool: "fib",
+  options: { levels: [{ ratio: 0, on: true }, { ratio: 0.618, on: true }, { ratio: 1.618, on: false }] },
+};
+const text = { ...hline, id: "d-text-1", tool: "text", options: { text: "Earnings gap\nfilled", size: 16 } };
+const channel = { ...trend, id: "d-channel-1", tool: "channel", points: [...trend.points, { time: 1_765_418_400, price: 199 }] };
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-drawings-test-"));
@@ -114,9 +123,35 @@ describe("the Drawings API", () => {
     expect((await call("GET", "/api/drawings?symbol=AAPL", ann)).body.drawings).toEqual([]);
   });
 
+  it.each([
+    ["a rectangle", { ...trend, id: "d-rect-1", tool: "rect" }],
+    ["a Fib retracement with its levels", fib],
+    ["a parallel channel's three points", channel],
+    ["a text with its words and size", text],
+    ["a measure", { ...trend, id: "d-measure-1", tool: "measure" }],
+  ])("keeps %s", async (_, drawing) => {
+    expect((await call("PUT", `/api/drawings/${drawing.id}`, ann, { drawing })).status).toBe(200);
+    expect(store.list(ANN, "AAPL")).toEqual([drawing]);
+  });
+
+  it("keeps a Fib's edited levels", async () => {
+    await call("PUT", `/api/drawings/${fib.id}`, ann, { drawing: fib });
+    const edited = { ...fib, options: { levels: [{ ratio: 0.5, on: false }, { ratio: 0.705, on: true }] } };
+    await call("PUT", `/api/drawings/${fib.id}`, ann, { drawing: edited });
+    expect(store.list(ANN, "AAPL")).toEqual([edited]);
+  });
+
+  it("keeps no options on a tool that has none", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, options: { text: "x", size: 12 } } });
+    expect(store.list(ANN, "AAPL")).toEqual([trend]);
+  });
+
   it("stores only a Drawing's own fields", async () => {
     await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, extra: "x", style: { ...trend.style, glow: true } } });
     expect(store.list(ANN, "AAPL")).toEqual([trend]);
+    await call("PUT", `/api/drawings/${text.id}`, ann, { drawing: { ...text, options: { ...text.options, font: "serif" } } });
+    await call("PUT", `/api/drawings/${fib.id}`, ann, { drawing: { ...fib, options: { levels: [{ ratio: 0.5, on: true, label: "x" }] } } });
+    expect(store.list(ANN, "AAPL")).toEqual([trend, text, { ...fib, options: { levels: [{ ratio: 0.5, on: true }] } }]);
   });
 
   it.each([
@@ -130,6 +165,14 @@ describe("the Drawings API", () => {
     ["an unknown dash", { drawing: { ...trend, style: { ...trend.style, dash: "wavy" } } }],
     ["locked that isn't a boolean", { drawing: { ...trend, locked: "yes" } }],
     ["another id than the path's", { drawing: { ...trend, id: "d-other" } }],
+    ["a channel with two points", { drawing: { ...channel, id: trend.id, points: trend.points } }],
+    ["a Fib with no levels", { drawing: { ...fib, id: trend.id, options: {} } }],
+    ["a Fib level with no ratio", { drawing: { ...fib, id: trend.id, options: { levels: [{ on: true }] } } }],
+    ["a Fib level that isn't on or off", { drawing: { ...fib, id: trend.id, options: { levels: [{ ratio: 0.5, on: 1 }] } } }],
+    ["a Fib with too many levels", { drawing: { ...fib, id: trend.id, options: { levels: Array.from({ length: 25 }, (_, i) => ({ ratio: i, on: true })) } } }],
+    ["a text with no words", { drawing: { ...text, id: trend.id, options: { text: "", size: 16 } } }],
+    ["a text too long", { drawing: { ...text, id: trend.id, options: { text: "x".repeat(1001), size: 16 } } }],
+    ["a text size out of range", { drawing: { ...text, id: trend.id, options: { text: "x", size: 200 } } }],
   ])("refuses %s with 400 and stores nothing", async (_, body) => {
     const res = await call("PUT", `/api/drawings/${trend.id}`, ann, body);
     expect(res.status).toBe(400);

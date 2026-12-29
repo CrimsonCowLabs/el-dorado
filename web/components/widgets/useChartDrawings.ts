@@ -1,10 +1,10 @@
 "use client";
 
-// What the User does with Drawings (#160) on one chart widget: picking a tool, placing, selecting,
+// What the User does with Drawings (#160, #161) on one chart widget: picking a tool, placing, selecting,
 // moving by a handle or whole, the keyboard (Alt+T, Alt+H, Delete, Escape, Ctrl+Z, Ctrl+Shift+Z)
 // and keeping the symbol's Drawings in step with the server. Mouse, pen and touch all arrive as
 // pointer events, so a tablet places and moves Drawings as a mouse does: a tap for each point, or
-// a drag.
+// a drag for the first two (a parallel channel's third, its width, is a click or tap after).
 //
 // lightweight-charts pans on mouse and touch events. When a press is the Drawings' (placing, or
 // grabbing an unlocked Drawing), its mouse and touch events are stopped before the chart sees
@@ -23,7 +23,8 @@ const REFRESH_MS = 60_000;
 const DRAG_PX = 4;
 
 type Draft =
-  | { kind: "place"; drawing: Drawing; downAt: ScreenPoint; dragging: boolean }
+  // `fixed` of its points are placed; the rest follow the pointer.
+  | { kind: "place"; drawing: Drawing; fixed: number; downAt: ScreenPoint; dragging: boolean }
   | { kind: "move"; before: Drawing; current: Drawing; handle: number | null; from: DrawingPoint };
 
 export type ChartDrawings = {
@@ -34,6 +35,8 @@ export type ChartDrawings = {
   drawings: Drawing[];
   selected: Drawing | null;
   select: (id: string | null) => void;
+  /** The Drawing just placed, until another is selected: a text's words are then typed at once. */
+  fresh: string | null;
   /** Replaces a Drawing with a changed copy (restyled, locked, hidden), as one undoable edit. */
   change: (before: Drawing, after: Drawing) => void;
   remove: (drawing: Drawing) => void;
@@ -51,6 +54,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
   const [tool, setTool] = useState<DrawingTool | null>(null);
   const [magnet, setMagnet] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
 
   const layerRef = useRef<DrawingsLayer | null>(null);
   const barsRef = useRef<readonly Candle[]>([]);
@@ -130,10 +134,15 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
     (drawing: Drawing) => {
       edit(null, drawing);
       setSelectedId(drawing.id);
+      setFresh(drawing.id);
       setTool(null);
     },
     [edit]
   );
+  const select = useCallback((id: string | null) => {
+    setSelectedId(id);
+    setFresh(null);
+  }, []);
   const change = useCallback((before: Drawing, after: Drawing) => edit(before, after), [edit]);
   const remove = useCallback(
     (drawing: Drawing) => {
@@ -178,7 +187,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       const to = pointAt(at);
       if (!to) return;
       if (draft.kind === "place") {
-        draft.drawing = { ...draft.drawing, points: [draft.drawing.points[0], to] };
+        draft.drawing = { ...draft.drawing, points: draft.drawing.points.map((p, i) => (i < draft.fixed ? p : to)) };
         if (Math.hypot(at.x - draft.downAt.x, at.y - draft.downAt.y) > DRAG_PX) draft.dragging = true;
       } else {
         const index = layerRef.current?.timeIndex;
@@ -187,11 +196,23 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
           draft.handle === null
             ? // A whole Drawing moves by the pointer's travel, never snapped.
               moveDrawing(draft.before, draft.from, layerRef.current?.projection()?.fromScreen(at) ?? draft.from, index)
-            : moveHandle(draft.before, draft.handle, to);
+            : moveHandle(draft.before, draft.handle, to, index);
       }
       pushScene();
     };
 
+    /** The following point is placed where it is: the Drawing is placed with its last, or
+     * the next one follows the pointer. */
+    const fixPoint = (draft: Extract<Draft, { kind: "place" }>) => {
+      const fixed = draft.fixed + 1;
+      if (fixed >= TOOLS[draft.drawing.tool].points) {
+        draftRef.current = null;
+        place(draft.drawing);
+        return;
+      }
+      draftRef.current = { ...draft, fixed, dragging: false };
+      pushScene();
+    };
     const onWindowMove = (e: PointerEvent) => follow(local(e));
     const release = () => {
       owned = false;
@@ -204,11 +225,10 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       release();
       if (!draft) return;
       if (draft.kind === "place") {
-        // A click or tap waits for the second point; a drag ends at its release.
+        // A click or tap waits for the next point; a drag places one at its release.
         if (!draft.dragging) return;
         follow(local(e));
-        draftRef.current = null;
-        place(draft.drawing);
+        fixPoint(draft);
         return;
       }
       draftRef.current = null;
@@ -236,13 +256,13 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       const draft = draftRef.current;
 
       if (draft?.kind === "place") {
-        // The second click or tap of a two-point tool.
+        // The next click or tap of a tool of two or three points.
         // The press stays the Drawings' until it is let go, so the chart doesn't pan on it.
         own(e);
         const to = pointAt(at);
-        draftRef.current = null;
-        if (to) place({ ...draft.drawing, points: [draft.drawing.points[0], to] });
-        else pushScene();
+        if (!to) return;
+        const drawing = { ...draft.drawing, points: draft.drawing.points.map((p, i) => (i < draft.fixed ? p : to)) };
+        fixPoint({ ...draft, drawing, downAt: at, dragging: false });
         return;
       }
       if (active) {
@@ -253,7 +273,8 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
           place(newDrawing(sym, active, [point]));
           return;
         }
-        draftRef.current = { kind: "place", drawing: newDrawing(sym, active, [point, point]), downAt: at, dragging: false };
+        const points = Array.from({ length: TOOLS[active].points }, () => point);
+        draftRef.current = { kind: "place", drawing: newDrawing(sym, active, points), fixed: 1, downAt: at, dragging: false };
         pushScene();
         return;
       }
@@ -261,10 +282,10 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       const layer = layerRef.current;
       const hit = layer ? hitTest(all, layer.placed(all), at, e.pointerType === "touch" ? HIT_TOLERANCE.touch : HIT_TOLERANCE.mouse) : null;
       if (!hit) {
-        if (live.current.selectedId) setSelectedId(null);
+        if (live.current.selectedId) select(null);
         return;
       }
-      setSelectedId(hit.id);
+      select(hit.id);
       const drawing = all.find((d) => d.id === hit.id);
       const from = layer?.projection()?.fromScreen(at);
       // A locked Drawing is selected, never moved: the press pans the chart.
@@ -301,7 +322,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       if (!hit) return;
       // Its menu is the selected Drawing's bar above the chart.
       e.preventDefault();
-      setSelectedId(hit.id);
+      select(hit.id);
     };
 
     el.addEventListener("pointerdown", onDown, true);
@@ -317,7 +338,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       el.removeEventListener("contextmenu", onContextMenu);
       for (const type of swallowed) el.removeEventListener(type, swallow, true);
     };
-  }, [containerRef, pointAt, place, edit, pushScene]);
+  }, [containerRef, pointAt, place, select, edit, pushScene]);
 
   // ---- the keyboard ----
   const cancelPlacing = useCallback(() => {
@@ -398,7 +419,8 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
     setMagnet,
     drawings,
     selected,
-    select: setSelectedId,
+    select,
+    fresh,
     change,
     remove,
     onKey,

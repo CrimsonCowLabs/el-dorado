@@ -271,6 +271,7 @@
 .chart-widget .chart-tool {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -294,7 +295,20 @@
   outline-offset: -1px;
 }
 
+/* The tools scroll on a chart too short for them all, so the magnet and the list below them (whose
+   panel opens out past the toolbar) are never clipped. */
+.chart-widget .chart-tools-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
 .chart-widget .chart-tools-sep {
+  flex-shrink: 0;
   width: 18px;
   height: 1px;
   margin: 3px 0;
@@ -389,6 +403,74 @@
   text-transform: uppercase;
   color: var(--cw-muted);
   white-space: nowrap;
+}
+/* Under the menu: a text's words, a Fib's levels. */
+.chart-widget .chart-drawing-panel {
+  position: absolute;
+  top: 36px;
+  right: 64px;
+  z-index: 20;
+  padding: 4px;
+  background: var(--cw-face);
+  border: 1px solid var(--cw-rule);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--cw-muted);
+}
+.chart-widget .chart-drawing-text,
+.chart-widget .chart-fib-ratio {
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--cw-text);
+  background: var(--cw-well);
+  border: 1px solid var(--cw-rule);
+  border-radius: 0;
+  padding: 2px 6px;
+}
+.chart-widget .chart-drawing-text {
+  display: block;
+  width: 18em;
+  resize: vertical;
+}
+.chart-widget .chart-drawing-text:focus,
+.chart-widget .chart-fib-ratio:focus {
+  outline: none;
+  border-color: var(--cw-amber);
+}
+.chart-widget .chart-fib-levels {
+  max-height: 18em;
+  overflow-y: auto;
+}
+.chart-widget .chart-fib-levels ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chart-widget .chart-fib-levels li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+}
+.chart-widget .chart-fib-levels input[type="checkbox"] {
+  accent-color: var(--cw-amber);
+}
+.chart-widget .chart-fib-ratio {
+  width: 6em;
+}
+.chart-widget .chart-fib-actions {
+  display: flex;
+  gap: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--cw-rule);
+  margin-top: 4px;
 }
 .chart-widget .chart-drawing-menu-name {
   padding: 0 6px;

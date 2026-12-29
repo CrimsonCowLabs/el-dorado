@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { useDrawingsStore } from "../../lib/drawingsStore";
-import { LINE_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
+import { DEFAULT_FIB_LEVELS, LINE_TOOLS, SHAPE_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
+import type { DrawingsLayer } from "./chartDrawingsLayer";
 import ChartWidget from "./ChartWidget";
 
 // #160: Drawings on the chart widget, driven with pointer events and keys in happy-dom. The chart
@@ -364,5 +365,178 @@ describe("Drawings per User and symbol", () => {
 
     drag(at(30, 100), at(30, 125), "w-1");
     expect(list().getByText(/Horizontal line 125\.00/)).toBeTruthy();
+  });
+});
+
+// #161: the rest of the first set, on the same framework.
+
+/** Where each of #161's tools is placed in these tests, and a point on its body (not a handle). */
+const SHAPES: Record<(typeof SHAPE_TOOLS)[number], { points: At[]; body: At }> = {
+  rect: { points: [at(10, 100), at(20, 120)], body: at(15, 110) },
+  fib: { points: [at(10, 100), at(20, 120)], body: at(15, 110) },
+  channel: { points: [at(10, 100), at(20, 120), at(15, 130)], body: at(13, 120) },
+  text: { points: [at(10, 100)], body: { x: xOf(10) + 15, y: yOf(100) + 10 } },
+  measure: { points: [at(10, 100), at(20, 120)], body: at(13, 104) },
+};
+const layerOf = (n = 0) => fake.primitives[n] as DrawingsLayer;
+
+describe("#161's tools", () => {
+  it("are in the toolbar after the line tools", async () => {
+    await show();
+    const toolbar = chartOf().getByRole("toolbar", { name: "Drawings" });
+    for (const label of ["Rectangle", "Fib retracement", "Parallel channel", "Text", "Measure"]) {
+      expect(within(toolbar).getByRole("button", { name: label })).toBeTruthy();
+    }
+  });
+
+  it.each(SHAPE_TOOLS)("places a %s at its clicked points, and it comes back after a reload", async (tool) => {
+    await show();
+    place(tool, SHAPES[tool].points);
+    expect(drawings()).toHaveLength(1);
+    const [d] = drawings();
+    const expected = SHAPES[tool].points.map((p) => ({ time: timeOf((p.x - 10) / 20), price: (400 - p.y) / 2 }));
+    expect(d).toMatchObject({ symbol: "AAPL", tool, points: expected, locked: false, hidden: false });
+    expect(chartOf().getByRole("toolbar", { name: `${TOOLS[tool].label} menu` })).toBeTruthy();
+    await saved();
+    expect(server.get(d.id)).toEqual(d);
+
+    // A reload: the page starts again with nothing, and takes the server's.
+    cleanup();
+    useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null });
+    fake.primitives.length = 0;
+    await show();
+    expect(drawings()).toEqual([d]);
+  });
+
+  it.each(SHAPE_TOOLS)("moves, restyles, locks, hides and deletes a %s", async (tool) => {
+    await show();
+    place(tool, SHAPES[tool].points);
+    const before = drawings()[0];
+    const { body } = SHAPES[tool];
+    drag(body, { x: body.x, y: body.y - 40 });
+    drawings()[0].points.forEach((p, i) => expect(p.price).toBeCloseTo(before.points[i].price + 20));
+
+    const menu = () => within(chartOf().getByRole("toolbar", { name: `${TOOLS[tool].label} menu` }));
+    fireEvent.click(menu().getByRole("button", { name: "Colour #f0706a" }));
+    expect(drawings()[0].style.color).toBe("#f0706a");
+    fireEvent.click(menu().getByRole("button", { name: "Lock" }));
+    const locked = drawings()[0];
+    drag({ x: body.x, y: body.y - 40 }, { x: body.x, y: body.y - 80 });
+    expect(drawings()[0].points).toEqual(locked.points);
+    fireEvent.click(menu().getByRole("button", { name: "Hide" }));
+    expect(drawings()[0]).toMatchObject({ locked: true, hidden: true });
+    await saved();
+    expect(server.get(before.id)).toMatchObject({ style: { color: "#f0706a" }, locked: true, hidden: true, points: locked.points });
+
+    fireEvent.click(menu().getByRole("button", { name: "Delete" }));
+    expect(drawings()).toEqual([]);
+    key("z", "KeyZ", { ctrlKey: true });
+    expect(drawings()[0]).toMatchObject({ id: before.id, hidden: true });
+  });
+
+  it("places a parallel channel with a drag for its line and a tap for its width, on a tablet too", async () => {
+    await show();
+    fireEvent.click(chartOf().getByRole("button", { name: "Parallel channel" }));
+    drag(at(5, 100), at(15, 110), "w-1", "touch");
+    expect(drawings()).toEqual([]);
+    click(at(10, 115), "w-1", "touch");
+    expect(drawings()[0].points).toEqual([
+      { time: timeOf(5), price: 100 },
+      { time: timeOf(15), price: 110 },
+      { time: timeOf(10), price: 115 },
+    ]);
+  });
+
+  it("keeps a channel as wide when an end of its line is dragged", async () => {
+    await show();
+    place("channel", SHAPES.channel.points);
+    drag(at(20, 120), at(20, 140));
+    // The line now runs 100 to 140, at 120 by bar 15, and the parallel stays 20 above it.
+    expect(drawings()[0].points[2]).toEqual({ time: timeOf(15), price: 140 });
+  });
+
+  it("edits a Fib retracement's levels, turns them on and off, and saves them", async () => {
+    await show();
+    place("fib", [at(10, 100), at(20, 200)]);
+    fireEvent.click(chartOf().getByRole("button", { name: "Levels" }));
+    const levels = within(chartOf().getByRole("group", { name: "Fib levels" }));
+    expect(levels.getAllByRole("listitem")).toHaveLength(DEFAULT_FIB_LEVELS.length);
+
+    fireEvent.click(levels.getByRole("checkbox", { name: "Show level 0.236" }));
+    const ratio = levels.getByRole("spinbutton", { name: "Level 0.618" });
+    fireEvent.change(ratio, { target: { value: "0.65" } });
+    fireEvent.blur(ratio);
+    fireEvent.click(levels.getByRole("checkbox", { name: "Show level 1.618" }));
+
+    const kept = drawings()[0].options!.levels!;
+    expect(kept).toContainEqual({ ratio: 0.236, on: false });
+    expect(kept).toContainEqual({ ratio: 0.65, on: true });
+    expect(kept).toContainEqual({ ratio: 1.618, on: true });
+    expect(kept.some((l) => l.ratio === 0.618)).toBe(false);
+    await saved();
+    expect(server.get(drawings()[0].id)!.options!.levels).toEqual(kept);
+
+    // Its levels are drawn at their prices, and follow an anchor that moves.
+    const labels = () =>
+      layerOf()
+        .placed(drawings())
+        .get(drawings()[0].id)!
+        .shapes.flatMap((s) => (s.kind === "label" ? s.lines : []));
+    expect(labels()).toContain("0.65 (135.00)");
+    expect(labels()).not.toContain("0.236 (176.40)");
+    drag(at(10, 100), at(10, 150));
+    expect(labels()).toContain("0.65 (167.50)");
+
+    // A ratio that isn't one is put back as it was.
+    const half = within(chartOf().getByRole("group", { name: "Fib levels" })).getByRole("spinbutton", { name: "Level 0.5" });
+    fireEvent.change(half, { target: { value: "" } });
+    fireEvent.blur(half);
+    expect(drawings()[0].options!.levels).toContainEqual({ ratio: 0.5, on: true });
+  });
+
+  it("types a text's words as it is placed, and changes its size and words from its menu", async () => {
+    await show();
+    place("text", [at(10, 100)]);
+    const field = chartOf().getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, { target: { value: "Gap fill\nhere" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(drawings()[0].options).toEqual({ text: "Gap fill\nhere", size: 16 });
+
+    const menu = within(chartOf().getByRole("toolbar", { name: "Text menu" }));
+    expect(menu.queryByLabelText("Line width")).toBeNull();
+    fireEvent.change(menu.getByLabelText("Text size"), { target: { value: "24" } });
+    expect(drawings()[0].options).toEqual({ text: "Gap fill\nhere", size: 24 });
+
+    // Emptied, it keeps its words; Escape leaves them as they were.
+    fireEvent.change(field, { target: { value: "  " } });
+    fireEvent.blur(field);
+    fireEvent.change(field, { target: { value: "Other" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(drawings()[0].options!.text).toBe("Gap fill\nhere");
+    await saved();
+    expect(server.get(drawings()[0].id)!.options).toEqual({ text: "Gap fill\nhere", size: 24 });
+
+    fireEvent.click(chartOf().getByRole("button", { name: "Drawings list" }));
+    expect(within(chartOf().getByRole("dialog")).getByText(/Text “Gap fill”/)).toBeTruthy();
+  });
+
+  it("measures the change, the percent, the bars and the time between its points", async () => {
+    await show();
+    place("measure", [at(10, 100), at(22, 105)]);
+    const label = layerOf()
+      .placed(drawings())
+      .get(drawings()[0].id)!
+      .shapes.find((s) => s.kind === "label");
+    expect(label).toMatchObject({ lines: ["+5.00 (+5.00%)", "12 bars, 12h"] });
+  });
+
+  it("shows on every chart of the symbol", async () => {
+    await show(2);
+    place("rect", SHAPES.rect.points, "w-1");
+    const [d] = drawings();
+    expect(layerOf(1).placed(drawings()).has(d.id)).toBe(true);
+    fireEvent.click(chartOf("w-2").getByRole("button", { name: "Drawings list" }));
+    expect(within(chartOf("w-2").getByRole("dialog")).getByText(/Rectangle 100\.00 → 120\.00/)).toBeTruthy();
   });
 });

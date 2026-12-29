@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_FIB_LEVELS,
   DEFAULT_STYLE,
+  DEFAULT_TEXT,
+  DRAWING_TOOLS,
   EMPTY_HISTORY,
   HISTORY_LIMIT,
   LINE_TOOLS,
@@ -36,6 +39,34 @@ describe("newDrawing", () => {
     expect(LINE_TOOLS).toEqual(["trend", "ray", "extended", "hline", "hray", "vline"]);
     expect(TOOLS.trend.shortcut).toBe("Alt+T");
     expect(TOOLS.hline.shortcut).toBe("Alt+H");
+  });
+});
+
+describe("#161's tools", () => {
+  it("are the rectangle, Fib retracement, parallel channel, text and measure, after the line tools", () => {
+    expect(DRAWING_TOOLS).toEqual([...LINE_TOOLS, "rect", "fib", "channel", "text", "measure"]);
+    expect(TOOLS.channel.points).toBe(3);
+    expect(TOOLS.text.points).toBe(1);
+  });
+
+  it("start a Fib with TradingView's levels, some off, and a text with words and a size", () => {
+    const fib = newDrawing("AAPL", "fib", [{ time: 1, price: 2 }, { time: 3, price: 4 }]);
+    expect(fib.options?.levels).toEqual(DEFAULT_FIB_LEVELS);
+    expect(DEFAULT_FIB_LEVELS.filter((l) => l.on).map((l) => l.ratio)).toEqual([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]);
+    expect(DEFAULT_FIB_LEVELS.some((l) => !l.on)).toBe(true);
+    expect(newDrawing("AAPL", "text", [{ time: 1, price: 2 }]).options).toEqual(DEFAULT_TEXT);
+    expect(trend().options).toBeUndefined();
+  });
+
+  it("read back their options, and default ones they can't use", () => {
+    const fib = { ...newDrawing("AAPL", "fib", [{ time: 1, price: 2 }, { time: 3, price: 4 }]), options: { levels: [{ ratio: 0.705, on: true }] } };
+    expect(readDrawing(JSON.parse(JSON.stringify(fib)))).toEqual(fib);
+    expect(readDrawing({ ...fib, options: { levels: [{ ratio: "x", on: true }] } })?.options).toEqual({ levels: DEFAULT_FIB_LEVELS });
+    const text = { ...newDrawing("AAPL", "text", [{ time: 1, price: 2 }]), options: { text: "Gap", size: 24 } };
+    expect(readDrawing(JSON.parse(JSON.stringify(text)))).toEqual(text);
+    expect(readDrawing({ ...text, options: { text: 3, size: 500 } })?.options).toEqual(DEFAULT_TEXT);
+    // A line tool keeps none.
+    expect(readDrawing({ ...trend(), options: { text: "x", size: 12 } })).not.toHaveProperty("options");
   });
 });
 
