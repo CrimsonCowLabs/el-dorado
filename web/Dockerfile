@@ -48,6 +48,11 @@ COPY packages/market-calendar /packages/market-calendar
 COPY web/package.json ./
 COPY web/scripts ./scripts
 RUN npm install
+# The Plugin API's index.d.ts imports types from "react". TypeScript resolves that from the
+# package's real path, /packages/plugin-api, which has no node_modules above it, so the types
+# would turn to any and strict builds fail. In a checkout the repo root's node_modules serves;
+# here /node_modules points at the web install's.
+RUN ln -s /app/node_modules /node_modules
 COPY web/ ./
 # The plugin set chosen above. prebuild regenerates generated/webPlugins.ts from
 # /eldorado.config.json, which a stock image with no extra plugins doesn't have, so it builds
