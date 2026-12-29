@@ -79,6 +79,18 @@ import {
   type ChartType,
   type ChartView,
 } from "../../lib/chartState";
+import {
+  playReplay,
+  REPLAY_OFF,
+  REPLAY_SPEEDS,
+  replayed,
+  replayedEvents,
+  replayRange,
+  replayReducer,
+  type Replay,
+  type ReplayAction,
+  type ReplaySpeed,
+} from "../../lib/chartReplay";
 import { chartTimeOptions } from "../../lib/chartTime";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
@@ -138,7 +150,7 @@ type SeriesSet = {
   tick: (drawn: Candle[]) => void;
   /** The view moved: a baseline chart's base is the close of the first bar in view. */
   setView: (range: LogicalRange | null) => void;
-  /** Each copy's values, by its bars' times, drawn at the drawn bars that have one. */
+  /** Each copy's values, by its bars' times, drawn at the drawn bars that have one; none clears them. */
   setIndicators: (drawn: Candle[], values: ReadonlyMap<string, CopyValues> | null) => void;
   /** The pane ids, in pane order: `price`, then each pane Indicator copy's id. */
   panes: string[];
@@ -305,7 +317,8 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
       price.applyOptions({ baseValue: { type: "price", price: base.close } });
     },
     setIndicators(drawn, values) {
-      if (values) for (const set of setters) set(drawn, values);
+      // None (a replay's first values still to come) clears the lines rather than leave others up.
+      for (const set of setters) set(drawn, values ?? new Map());
     },
     remove() {
       for (const s of created) chart.removeSeries(s);
@@ -447,7 +460,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     () => (history ? chartBars(history, older, warmup ?? 0) : { drawn: [] as Candle[], hidden: [] as Candle[] }),
     [history, older, warmup]
   );
-  const drawn = bars.drawn;
+  // ---- bar replay (#170): the bars up to a moment in the past, moved on a bar at a time ----
+  // Not saved: a reload, like leaving it, shows the live chart.
+  const [replay, setReplay] = useState<Replay>(REPLAY_OFF);
+  const replayRef = useRef(replay);
+  replayRef.current = replay;
+  const replaying = replay.mode === "replaying";
+  // Every drawn bar, live; out of replay the chart draws them all.
+  const liveDrawn = bars.drawn;
+  const liveTimes = useMemo(() => liveDrawn.map((c) => c.time), [liveDrawn]);
+  const liveTimesRef = useRef(liveTimes);
+  liveTimesRef.current = liveTimes;
+  const shownCount = replayed(liveTimes, replay);
+  // What the chart draws, in replay only the bars that had ended by its moment: everything below
+  // (the Indicators' calculation, the markers, the comparison, the volume profile) goes by these.
+  const drawn = useMemo(() => (shownCount === liveDrawn.length ? liveDrawn : liveDrawn.slice(0, shownCount)), [liveDrawn, shownCount]);
+  const replayTo = useCallback((action: ReplayAction) => setReplay((r) => replayReducer(r, action, liveTimesRef.current)), []);
   const loadingOlderRef = useRef<{ key: string; until: number } | null>(null);
 
   const loadOlder = useCallback(() => {
@@ -475,6 +503,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [history, older.exhausted, bars, loadKey, symbol, range, sessions, interval, baseOldest]);
   const loadOlderRef = useRef(loadOlder);
   loadOlderRef.current = loadOlder;
+  // A replay at a moment before every bar of this Bar Interval (a finer one picked in it, whose
+  // bars aren't kept as far back) loads older bars until some ended by it, or history runs out.
+  const replayEmpty = replaying && drawn.length === 0 && liveDrawn.length > 0;
+  useEffect(() => {
+    if (replayEmpty) loadOlder();
+  }, [replayEmpty, loadOlder]);
 
   // ---- the view ----
   // A saved view waiting to be shown: restored on load, or kept from before a Bar Interval
@@ -485,6 +519,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const userMovedRef = useRef(state.view !== null);
   // The visible span is changing because of the User (a drag, pinch or wheel), not the code.
   const userDrivingRef = useRef(false);
+  // The view a replay last set, until the library applies it (onRange).
+  const replaySetRef = useRef<LogicalRange | null>(null);
   const drawnTimesRef = useRef<number[]>([]);
   // The drawn bars' usual spacing: how long a bar of this chart is, as its link group's other charts are told.
   const spacingRef = useRef(60);
@@ -494,6 +530,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const saveViewNow = useCallback(() => {
     if (saveViewTimer.current) clearTimeout(saveViewTimer.current);
     saveViewTimer.current = null;
+    // The view saved is the live chart's, which leaving a replay goes back to.
+    if (replayRef.current.mode === "replaying") return;
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
     const view = r ? viewOf(r, drawnTimesRef.current) : null;
     if (view) save({ ...stateRef.current, view });
@@ -530,7 +568,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Same fast-polled quote the quote widget uses, shared via the react-query
   // cache — only polled while the chart ticks live (1D/5D, and 1m, 30m and 4h).
-  const { data: liveQuote, error: liveQuoteError, dataUpdatedAt: liveQuoteUpdatedAt } = useLivePrice(symbol, live);
+  // A replay takes no live ticks; leaving it, they come again.
+  const { data: liveQuote, error: liveQuoteError, dataUpdatedAt: liveQuoteUpdatedAt } = useLivePrice(symbol, live && !replaying);
   const livePrice = liveQuote?.price ?? null;
 
   // Ticks once a second purely to re-evaluate freshness (see below) against
@@ -594,7 +633,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     queryKey: ["indicator-values", symbol, JSON.stringify(specs), anchor, barsFingerprint(calcBars)],
     queryFn: async () => {
       const results = await calculateIndicators(calcBars, anchor, specs);
-      return valuesByCopy(copies, calcBars.map((b) => b.time), results);
+      return { values: valuesByCopy(copies, calcBars.map((b) => b.time), results), last: calcBars.at(-1)?.time ?? null };
     },
     enabled: specs.length > 0 && drawn.length > 0,
     staleTime: Number.POSITIVE_INFINITY,
@@ -602,7 +641,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // keyed by bar time, so last answer's are drawn at the right bars.
     placeholderData: keepPreviousData,
   });
-  const indicatorValues = specs.length > 0 ? (calculated ?? null) : null;
+  // The last answer stays up while the next is calculated, but in replay only one calculated over
+  // bars it shows: entering it, the live bars' values (Ichimoku's lagging span is a later close,
+  // its leading spans run ahead of the last bar) wait for the replayed bars' own.
+  const lastShown = drawn.at(-1)?.time ?? null;
+  const indicatorValues =
+    specs.length > 0 && calculated && (!replaying || (calculated.last !== null && lastShown !== null && calculated.last <= lastShown))
+      ? calculated.values
+      : null;
 
   const indicatorRows = useMemo(() => {
     if (!legend) return [];
@@ -646,9 +692,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   });
   const overlayGroups = useMemo(() => {
     // One still loading, or failing, keeps its row, so the others' markers don't move.
-    const shown: OverlayEvents[] = shownOverlays.map((info, i) => ({ info, events: overlayResults[i]?.data ?? [] }));
-    return placeOverlayEvents(shown, drawn.map((c) => c.time), Date.now() / 1000);
-  }, [shownOverlays, overlayResults, drawn]);
+    // In replay, only the events that had happened by its moment, nothing still to come.
+    const shown: OverlayEvents[] = shownOverlays.map((info, i) => ({ info, events: replayedEvents(overlayResults[i]?.data ?? [], replay) }));
+    const now = replay.mode === "replaying" ? replay.until : Date.now() / 1000;
+    return placeOverlayEvents(shown, drawn.map((c) => c.time), now);
+  }, [shownOverlays, overlayResults, drawn, replay]);
   const overlayErrors = useMemo(() => {
     const out = new Map<string, string>();
     shownOverlays.forEach((info, i) => {
@@ -780,6 +828,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     el.addEventListener("pointerleave", onLeave);
 
     const onRange = (r: ChartLogicalRange | null) => {
+      // A replay's view set last has been applied, or the User moved it (the library's own moves
+      // as bars are set, before it applies it, aren't either).
+      const set = replaySetRef.current;
+      if (set && (userDrivingRef.current || (r && Math.abs(r.from - set.from) < 1e-6 && Math.abs(r.to - set.to) < 1e-6))) replaySetRef.current = null;
       // A comparison, a baseline's base and the volume profile are of the bars in view, however
       // the view moved.
       rebaseRef.current(false);
@@ -972,7 +1024,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // Times are shown whenever the bars are intraday (1D/5D, and 1M's hourly
     // bars), never for daily UTC-midnight bars such as VIX's (issue eodgooch/OpenTerminal#167).
     const time = chartTimeOptions(drawn);
-    chart.applyOptions({ timeScale: time.timeScale, localization: time.localization });
+    // In replay the view is moved here alone (replayRange): the library's own shift on a new bar,
+    // with the last bar in view, would move it a bar each step.
+    const shiftVisibleRangeOnNewBar = replayRef.current.mode !== "replaying";
+    chart.applyOptions({ timeScale: { ...time.timeScale, shiftVisibleRangeOnNewBar }, localization: time.localization });
     set.setBars(drawn, showExtended);
     showDrawings(set.price, drawn);
     overlayLayerRef.current?.attachTo(set.price);
@@ -985,7 +1040,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     spacingRef.current = barSpacing(times);
     let target: LogicalRange | null = null;
     const pending = pendingViewRef.current;
-    if (!userMovedRef.current && stateRef.current.view === null) {
+    if (replayRef.current.mode === "replaying" && !pending && prevRange && prevTimes.length > 0 && prevTimes[0] === times[0]) {
+      // Replayed bars hidden, or shown a step at a time, at the end (#170): the view stays where
+      // it is, following them once they reach its right edge. The library applies a view on its
+      // next frame, which a step can come before (a background tab has none), so the one set last
+      // is carried on until then.
+      target = replayRange(replaySetRef.current ?? prevRange, prevTimes.length, times.length);
+      replaySetRef.current = target;
+    } else if (!userMovedRef.current && stateRef.current.view === null) {
       // A zoom preset: its window's span.
       target = candles ? presetRange(candles, times) : null;
     } else if (pending) {
@@ -1129,6 +1191,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const series = seriesRef.current?.price;
     const baseline = lastMergedCandleRef.current;
     const equitySession = marketSession(new Date()).equity;
+    if (replayRef.current.mode === "replaying") return;
     if (!shouldApplyLiveTick({ equitySession, range, interval, lastCandle: baseline, price: livePrice })) return;
 
     const merged = applyLiveTick(baseline as Candle, livePrice as number);
@@ -1150,6 +1213,57 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
   }, [livePrice, range, interval]);
+
+  // ---- bar replay (#170): picking its start bar, playing it, leaving it ----
+  /** Replays from the drawn bar at `time`: it and every bar before it are shown. */
+  const startReplay = (time: number) => {
+    // The live bar's ticks are the live chart's, not the replay's.
+    setLiveBar(null);
+    tickedBarsRef.current = null;
+    setOverlayTip(null);
+    replayTo({ type: "start", time });
+  };
+  const startReplayRef = useRef(startReplay);
+  startReplayRef.current = startReplay;
+  /** Back to the live chart, its saved view shown again as on a reload. */
+  const exitReplay = () => {
+    if (replayRef.current.mode === "replaying") {
+      pendingViewRef.current = stateRef.current.view;
+      userMovedRef.current = stateRef.current.view !== null;
+      setPresetNonce((n) => n + 1);
+    }
+    setOverlayTip(null);
+    replayTo({ type: "exit" });
+  };
+  // Picking: a click on the chart (not the end of a drag) replays from the bar under it.
+  const picking = replay.mode === "picking";
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !hasBars || !picking) return;
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      down = { x: e.clientX, y: e.clientY };
+    };
+    const onClick = (e: MouseEvent) => {
+      const chart = chartRef.current;
+      const times = liveTimesRef.current;
+      if (!chart || times.length === 0) return;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+      const logical = chart.timeScale().coordinateToLogical(e.clientX - el.getBoundingClientRect().left);
+      if (logical === null) return;
+      startReplayRef.current(times[Math.min(times.length - 1, Math.max(0, Math.round(logical)))]);
+    };
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("click", onClick);
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("click", onClick);
+    };
+  }, [hasBars, picking]);
+  // Playing: a bar on at the chosen speed, until the last bar or a pause.
+  const playing = replay.mode === "replaying" && replay.playing;
+  const speed: ReplaySpeed = replay.mode === "replaying" ? replay.speed : 1;
+  useEffect(() => (playing ? playReplay(speed, () => replayTo({ type: "step" })) : undefined), [playing, speed, replayTo]);
 
   // ---- the User's choices ----
   const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
@@ -1195,11 +1309,18 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const price = priceSeries.coordinateToPrice(y);
     return price === null || !Number.isFinite(price) || price <= 0 ? null : roundAlertPrice(price);
   };
-  const lastClose = drawn.at(-1)?.close ?? null;
+  // A Price Alert is set at the real price, in replay too.
+  const lastClose = liveDrawn.at(-1)?.close ?? null;
 
   // Typing a symbol while the chart is focused opens the symbol search with that key.
   const onChartKey = (e: React.KeyboardEvent) => {
     if (search.open || compareOpen) return;
+    // Shift+Right steps a replay on a bar, as TradingView's does.
+    if (replaying && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "ArrowRight" && !(e.target as HTMLElement).closest("input, select, textarea")) {
+      e.preventDefault();
+      replayTo({ type: "step" });
+      return;
+    }
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
     // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
@@ -1343,6 +1464,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           errors={overlayErrors}
           onToggle={(key) => save(toggleOverlay(state, key))}
         />
+        <button
+          type="button"
+          className={`chart-btn ${replay.mode !== "off" ? "active" : ""}`}
+          aria-pressed={replay.mode !== "off"}
+          title={replay.mode === "off" ? "Bar replay: pick a bar, then step or play on from it" : "Leave the replay for the live chart"}
+          onClick={() => (replay.mode === "off" ? replayTo({ type: "pick" }) : exitReplay())}
+        >
+          Replay
+        </button>
         {EXT_RANGES.has(range) && (
           <button
             type="button"
@@ -1370,7 +1500,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               {asOf}
             </span>
           )}
-          {freshness && <span className={freshnessLabel[freshness].className}>{freshnessLabel[freshness].text}</span>}
+          {picking && <span className="amber">Click a bar to replay from</span>}
+          {replaying ? (
+            <span className="amber" title="Bar replay: no bar after the replay point is shown">
+              ● REPLAY
+            </span>
+          ) : (
+            freshness && <span className={freshnessLabel[freshness].className}>{freshnessLabel[freshness].text}</span>
+          )}
         </span>
         <button
           type="button"
@@ -1393,6 +1530,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       {/* An empty window is expected, not an error: YTD before the year's
           first trading bar (eodgooch/OpenTerminal#230). Nothing is drawn, warmup bars included. */}
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}
+      {replayEmpty && (
+        <div className="p-2 dim">
+          {older.exhausted ? `No ${state.interval} bars before the replay point. Pick another Bar Interval.` : `Loading ${state.interval} bars before the replay point…`}
+        </div>
+      )}
       <div className="chart-body flex flex-1 min-h-0">
         <ChartDrawingsToolbar drawings={drawings} />
         <div
@@ -1494,6 +1636,38 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             {w}
           </button>
         ))}
+        {replaying && (
+          <div className="chart-replay" role="group" aria-label="Replay">
+            <button
+              type="button"
+              className={`chart-btn ${playing ? "active" : ""}`}
+              aria-pressed={playing}
+              title={playing ? "Pause the replay" : "Play the replay on"}
+              onClick={() => replayTo({ type: playing ? "pause" : "play" })}
+            >
+              {playing ? "Pause" : "Play"}
+            </button>
+            <button type="button" className="chart-btn" title="Step forward one bar (Shift+Right)" onClick={() => replayTo({ type: "step" })}>
+              Step
+            </button>
+            <select
+              className="chart-select"
+              aria-label="Replay speed"
+              title="Bars a second while playing"
+              value={speed}
+              onChange={(e) => replayTo({ type: "speed", speed: Number(e.target.value) as ReplaySpeed })}
+            >
+              {REPLAY_SPEEDS.map((s) => (
+                <option key={s} value={s}>
+                  {s}×
+                </option>
+              ))}
+            </select>
+            <button type="button" className="chart-btn" title="Leave the replay for the live chart" onClick={exitReplay}>
+              Exit replay
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -741,3 +741,11 @@
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
+
+/* Bar replay's controls (#170), at the right of the zoom presets. */
+.chart-widget .chart-replay {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
