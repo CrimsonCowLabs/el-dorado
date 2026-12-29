@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { useDrawingsStore } from "../../lib/drawingsStore";
-import { DEFAULT_FIB_LEVELS, LINE_TOOLS, SHAPE_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
+import { DEFAULT_FIB_LEVELS, LINE_TOOLS, OTHER_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
 import type { DrawingsLayer } from "./chartDrawingsLayer";
 import ChartWidget from "./ChartWidget";
 
@@ -371,7 +371,7 @@ describe("Drawings per User and symbol", () => {
 // #161: the rest of the first set, on the same framework.
 
 /** Where each of #161's tools is placed in these tests, and a point on its body (not a handle). */
-const SHAPES: Record<(typeof SHAPE_TOOLS)[number], { points: At[]; body: At }> = {
+const SHAPES: Record<(typeof OTHER_TOOLS)[number], { points: At[]; body: At }> = {
   rect: { points: [at(10, 100), at(20, 120)], body: at(15, 110) },
   fib: { points: [at(10, 100), at(20, 120)], body: at(15, 110) },
   channel: { points: [at(10, 100), at(20, 120), at(15, 130)], body: at(13, 120) },
@@ -389,7 +389,7 @@ describe("#161's tools", () => {
     }
   });
 
-  it.each(SHAPE_TOOLS)("places a %s at its clicked points, and it comes back after a reload", async (tool) => {
+  it.each(OTHER_TOOLS)("places a %s at its clicked points, and it comes back after a reload", async (tool) => {
     await show();
     place(tool, SHAPES[tool].points);
     expect(drawings()).toHaveLength(1);
@@ -408,7 +408,7 @@ describe("#161's tools", () => {
     expect(drawings()).toEqual([d]);
   });
 
-  it.each(SHAPE_TOOLS)("moves, restyles, locks, hides and deletes a %s", async (tool) => {
+  it.each(OTHER_TOOLS)("moves, restyles, locks, hides and deletes a %s", async (tool) => {
     await show();
     place(tool, SHAPES[tool].points);
     const before = drawings()[0];
@@ -497,11 +497,14 @@ describe("#161's tools", () => {
   it("types a text's words as it is placed, and changes its size and words from its menu", async () => {
     await show();
     place("text", [at(10, 100)]);
-    const field = chartOf().getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement;
-    expect(document.activeElement).toBe(field);
-    fireEvent.change(field, { target: { value: "Gap fill\nhere" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    const field = () => chartOf().getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(field());
+    fireEvent.change(field(), { target: { value: "Gap fill\nhere" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
     expect(drawings()[0].options).toEqual({ text: "Gap fill\nhere", size: 16 });
+    // Enter gives the keys back to the chart, so Delete and Ctrl+Z are the Drawing's again.
+    expect(document.activeElement).toBe(widgetOf());
+    expect(field().value).toBe("Gap fill\nhere");
 
     const menu = within(chartOf().getByRole("toolbar", { name: "Text menu" }));
     expect(menu.queryByLabelText("Line width")).toBeNull();
@@ -509,16 +512,28 @@ describe("#161's tools", () => {
     expect(drawings()[0].options).toEqual({ text: "Gap fill\nhere", size: 24 });
 
     // Emptied, it keeps its words; Escape leaves them as they were.
-    fireEvent.change(field, { target: { value: "  " } });
-    fireEvent.blur(field);
-    fireEvent.change(field, { target: { value: "Other" } });
-    fireEvent.keyDown(field, { key: "Escape" });
+    fireEvent.change(field(), { target: { value: "  " } });
+    fireEvent.blur(field());
+    expect(field().value).toBe("Gap fill\nhere");
+    fireEvent.change(field(), { target: { value: "Other" } });
+    fireEvent.keyDown(field(), { key: "Escape" });
     expect(drawings()[0].options!.text).toBe("Gap fill\nhere");
+    expect(field().value).toBe("Gap fill\nhere");
+    expect(document.activeElement).toBe(widgetOf());
     await saved();
     expect(server.get(drawings()[0].id)!.options).toEqual({ text: "Gap fill\nhere", size: 24 });
 
     fireEvent.click(chartOf().getByRole("button", { name: "Drawings list" }));
     expect(within(chartOf().getByRole("dialog")).getByText(/Text “Gap fill”/)).toBeTruthy();
+  });
+
+  it("keeps a text's words typed when the chart is clicked away from it with no Enter", async () => {
+    await show();
+    place("text", [at(10, 100)]);
+    fireEvent.change(chartOf().getByRole("textbox", { name: "Text" }), { target: { value: "Typed" } });
+    click(at(40, 30));
+    expect(chartOf().queryByRole("textbox", { name: "Text" })).toBeNull();
+    expect(drawings()[0].options!.text).toBe("Typed");
   });
 
   it("measures the change, the percent, the bars and the time between its points", async () => {

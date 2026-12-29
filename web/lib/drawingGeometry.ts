@@ -144,7 +144,7 @@ export function measureOf(drawing: Drawing, index: TimeIndex): { change: number;
   const lb = index.toLogical(b.time);
   return {
     change,
-    percent: a.price === 0 ? null : (change / a.price) * 100,
+    percent: a.price === 0 ? null : (change / Math.abs(a.price)) * 100,
     bars: la === null || lb === null ? 0 : Math.round(lb - la),
     seconds: b.time - a.time,
   };
@@ -163,10 +163,19 @@ export function formatSpan(seconds: number): string {
 
 const signed = (n: number, text: string) => (n > 0 ? `+${text}` : text);
 
-/** A parallel channel's third point's height off its line, in screen pixels, at its x. */
-function channelOffset(a: ScreenPoint, b: ScreenPoint, c: ScreenPoint): number {
-  const onLine = b.x === a.x ? a.y : a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x);
-  return c.y - onLine;
+/** A parallel channel's parallel's ends on screen. It is as far in price off the line as the
+ * third point is, as moveHandle keeps it, so on a logarithmic price scale too; without the
+ * chart's projection, as far in pixels. */
+function channelParallel(drawing: Drawing, a: ScreenPoint, b: ScreenPoint, c: ScreenPoint, proj?: Projection): [ScreenPoint, ScreenPoint] {
+  const [pa, pb, pc] = drawing.points;
+  if (proj) {
+    const offset = pc.price - priceOnLine(pa, pb, pc.time, proj.index);
+    const a2 = proj.toScreen({ time: pa.time, price: pa.price + offset });
+    const b2 = proj.toScreen({ time: pb.time, price: pb.price + offset });
+    if (a2 && b2) return [{ x: a.x, y: a2.y }, { x: b.x, y: b2.y }];
+  }
+  const dy = c.y - (b.x === a.x ? a.y : a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x));
+  return [shifted(a, dy), shifted(b, dy)];
 }
 
 const shifted = (p: ScreenPoint, dy: number): ScreenPoint => ({ x: p.x, y: p.y + dy });
@@ -253,12 +262,13 @@ export function drawingShapes(drawing: Drawing, screen: ScreenPoint[], size: Pan
       return b ? fibShapes(drawing, a, b, proj) : [];
     case "channel": {
       if (!b || !c) return [];
-      const dy = channelOffset(a, b, c);
+      const [a2, b2] = channelParallel(drawing, a, b, c, proj);
+      const middle = (p: ScreenPoint, q: ScreenPoint) => ({ x: p.x, y: (p.y + q.y) / 2 });
       return [
-        { kind: "area", points: [a, b, shifted(b, dy), shifted(a, dy)] },
+        { kind: "area", points: [a, b, b2, a2] },
         { kind: "line", a, b },
-        { kind: "line", a: shifted(a, dy), b: shifted(b, dy) },
-        { kind: "line", a: shifted(a, dy / 2), b: shifted(b, dy / 2), dash: "dashed" },
+        { kind: "line", a: a2, b: b2 },
+        { kind: "line", a: middle(a, a2), b: middle(b, b2), dash: "dashed" },
       ];
     }
     case "text": {

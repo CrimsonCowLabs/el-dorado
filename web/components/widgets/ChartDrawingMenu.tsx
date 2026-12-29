@@ -5,7 +5,7 @@
 // Drawing selects it and so opens this. Below it, a text's words are edited, and a Fib
 // retracement's levels when its Levels button is on. Every change is one undoable edit; words and
 // ratios are taken when their field is left or Enter is pressed, not at each key.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_FIB_LEVELS,
   DEFAULT_TEXT,
@@ -36,6 +36,8 @@ export default function ChartDrawingMenu({ drawings: d }: { drawings: ChartDrawi
 
 function DrawingMenu({ drawing, d }: { drawing: Drawing; d: ChartDrawings }) {
   const [levelsOpen, setLevelsOpen] = useState(false);
+  // A text just placed has its words typed at once, until its field is first left.
+  const [typing, setTyping] = useState(d.fresh === drawing.id);
   const restyle = (style: Partial<Drawing["style"]>) => d.change(drawing, { ...drawing, style: { ...drawing.style, ...style } });
   const setOptions = (options: Partial<DrawingOptions>) => d.change(drawing, { ...drawing, options: { ...drawing.options, ...options } });
   const { label, lines } = TOOLS[drawing.tool];
@@ -134,7 +136,7 @@ function DrawingMenu({ drawing, d }: { drawing: Drawing; d: ChartDrawings }) {
       {drawing.tool === "text" && (
         <div className="chart-drawing-panel">
           {/* Its words as saved: an undo or another device's edit shows here at once. */}
-          <TextField key={text.text} value={text.text} autoFocus={d.fresh === drawing.id} onCommit={(t) => setOptions({ text: t })} />
+          <TextField key={text.text} value={text.text} autoFocus={typing} onLeave={() => setTyping(false)} onCommit={(t) => setOptions({ text: t })} />
         </div>
       )}
       {drawing.tool === "fib" && levelsOpen && (
@@ -150,11 +152,39 @@ function backToChart(el: HTMLElement) {
   (el.closest(".chart-widget") as HTMLElement | null)?.focus({ preventScroll: true });
 }
 
-function TextField({ value, autoFocus, onCommit }: { value: string; autoFocus: boolean; onCommit: (text: string) => void }) {
+function TextField({
+  value,
+  autoFocus,
+  onLeave,
+  onCommit,
+}: {
+  value: string;
+  autoFocus: boolean;
+  onLeave: () => void;
+  onCommit: (text: string) => void;
+}) {
   const [draft, setDraft] = useState(value);
   // Escape leaves the field as it was: the blur that follows takes nothing.
   const cancelled = useRef(false);
+  // What is typed and not yet taken, for when the field goes with no blur: a click on the
+  // chart that selects nothing removes the menu at once, and a removed field fires no blur.
+  const unsaved = useRef<string | null>(null);
+  const take = useRef(onCommit);
+  take.current = onCommit;
+  useEffect(
+    () => () => {
+      const words = unsaved.current;
+      if (words !== null && words.trim() !== "") take.current(words);
+    },
+    []
+  );
+  const type = (words: string) => {
+    setDraft(words);
+    unsaved.current = words === value ? null : words;
+  };
   const commit = () => {
+    onLeave();
+    unsaved.current = null;
     if (cancelled.current) {
       cancelled.current = false;
       return;
@@ -173,7 +203,7 @@ function TextField({ value, autoFocus, onCommit }: { value: string; autoFocus: b
       value={draft}
       autoFocus={autoFocus}
       onFocus={(e) => autoFocus && e.currentTarget.select()}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => type(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -183,7 +213,7 @@ function TextField({ value, autoFocus, onCommit }: { value: string; autoFocus: b
           e.preventDefault();
           e.stopPropagation();
           cancelled.current = true;
-          setDraft(value);
+          type(value);
           backToChart(e.currentTarget);
         }
       }}

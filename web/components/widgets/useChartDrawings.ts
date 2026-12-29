@@ -22,6 +22,12 @@ const REFRESH_MS = 60_000;
 /** How far a press must travel to count as a drag rather than a click or tap. */
 const DRAG_PX = 4;
 
+/** A Drawing being placed, its points past the placed ones at `to`. */
+const following = (drawing: Drawing, fixed: number, to: DrawingPoint): Drawing => ({
+  ...drawing,
+  points: drawing.points.map((p, i) => (i < fixed ? p : to)),
+});
+
 type Draft =
   // `fixed` of its points are placed; the rest follow the pointer.
   | { kind: "place"; drawing: Drawing; fixed: number; downAt: ScreenPoint; dragging: boolean }
@@ -187,7 +193,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
       const to = pointAt(at);
       if (!to) return;
       if (draft.kind === "place") {
-        draft.drawing = { ...draft.drawing, points: draft.drawing.points.map((p, i) => (i < draft.fixed ? p : to)) };
+        draft.drawing = following(draft.drawing, draft.fixed, to);
         if (Math.hypot(at.x - draft.downAt.x, at.y - draft.downAt.y) > DRAG_PX) draft.dragging = true;
       } else {
         const index = layerRef.current?.timeIndex;
@@ -261,8 +267,7 @@ export function useChartDrawings(symbol: string, containerRef: RefObject<HTMLDiv
         own(e);
         const to = pointAt(at);
         if (!to) return;
-        const drawing = { ...draft.drawing, points: draft.drawing.points.map((p, i) => (i < draft.fixed ? p : to)) };
-        fixPoint({ ...draft, drawing, downAt: at, dragging: false });
+        fixPoint({ ...draft, drawing: following(draft.drawing, draft.fixed, to), downAt: at, dragging: false });
         return;
       }
       if (active) {

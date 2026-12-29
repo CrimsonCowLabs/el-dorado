@@ -11,9 +11,9 @@
 /** The line tools (#160). */
 export const LINE_TOOLS = ["trend", "ray", "extended", "hline", "hray", "vline"] as const;
 /** The rest of the first set (#161). */
-export const SHAPE_TOOLS = ["rect", "fib", "channel", "text", "measure"] as const;
+export const OTHER_TOOLS = ["rect", "fib", "channel", "text", "measure"] as const;
 /** Every tool, in the Drawings toolbar's order. */
-export const DRAWING_TOOLS = [...LINE_TOOLS, ...SHAPE_TOOLS] as const;
+export const DRAWING_TOOLS = [...LINE_TOOLS, ...OTHER_TOOLS] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 
 export type DrawingPoint = { time: number; price: number };
