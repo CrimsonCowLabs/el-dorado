@@ -304,3 +304,75 @@ describe("a Drawing with Price Alerts moved to another symbol (#181)", () => {
     expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, symbol: "MSFT" } })).status).toBe(200);
   });
 });
+
+describe("a Drawing with Price Alerts made into another tool (#182)", () => {
+  const onTrend: PriceAlertInput = {
+    symbol: "AAPL",
+    condition: "crossing",
+    price: 195,
+    firing: "once",
+    interval: "1D",
+    sessions: ["core"],
+    note: "",
+    status: "active",
+    target: { kind: "drawing", drawingId: trend.id },
+  };
+  // Each tool that isn't a line, as the PUT would carry it: its own points and options.
+  const notLines = [
+    { ...trend, tool: "rect" },
+    { ...trend, tool: "fib", options: fib.options },
+    { ...trend, tool: "channel", points: channel.points },
+    { ...trend, tool: "text", points: text.points, options: text.options },
+    { ...trend, tool: "measure" },
+    { ...trend, tool: "vline", points: hline.points },
+  ];
+
+  it.each(notLines.map((d) => [d.tool, d]))("is refused as a %s while it has alerts, and nothing changes", async (_tool, made) => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    const res = await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: made });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/Price Alert/);
+    expect(store.get(ANN, trend.id)).toEqual(trend);
+    expect(alerts.get(ANN, a.id)).toEqual(a);
+  });
+
+  it.each(["paused", "triggered"] as const)("is refused while its only alert is %s, which still names it", async (status) => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, { ...onTrend, status })!;
+    const before = alerts.get(ANN, a.id);
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, tool: "rect" } })).status).toBe(409);
+    expect(store.get(ANN, trend.id)?.tool).toBe("trend");
+    expect(alerts.get(ANN, a.id)).toEqual(before);
+  });
+
+  it("allows another line tool, which its alerts follow", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    const lines = [
+      { ...trend, tool: "ray" },
+      { ...trend, tool: "extended" },
+      { ...trend, tool: "hline", points: hline.points },
+      { ...trend, tool: "hray", points: hline.points },
+    ];
+    for (const made of lines) {
+      expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: made })).status).toBe(200);
+      expect(store.get(ANN, trend.id)?.tool).toBe(made.tool);
+    }
+    expect(alerts.get(ANN, a.id)?.target).toEqual({ kind: "drawing", drawingId: trend.id });
+  });
+
+  it("makes one with no alerts into any tool, as before, and another User's alerts don't hold it back", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    alerts.create(BEA, onTrend);
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, tool: "rect" } })).status).toBe(200);
+    expect(store.get(ANN, trend.id)?.tool).toBe("rect");
+  });
+
+  it("makes it into another tool once its alerts are deleted", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    alerts.remove(ANN, a.id);
+    expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, tool: "rect" } })).status).toBe(200);
+  });
+});

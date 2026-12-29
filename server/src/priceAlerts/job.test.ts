@@ -182,6 +182,20 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
     expect(await tick(211)).toHaveLength(1);
   });
 
+  it("follows the Drawing made into another line tool, and the change itself never fires it (#182)", async () => {
+    const t = CORE / 1000;
+    drawings.put(ANN, line("trend", [[t - HOUR, 190], [t, 200]]));
+    store.create(ANN, onLine);
+    await tick(190);
+    // Made a horizontal ray at 192: 190 to 195 would be a rise through it, but the change starts
+    // the watch afresh, so only a rise seen after it fires.
+    drawings.put(ANN, line("hray", [[t, 192]]));
+    expect(await tick(195)).toEqual([]);
+    expect(await tick(191)).toEqual([]);
+    const [notice] = await tick(193);
+    expect(notice.message).toMatch(/crossed up through its horizontal ray at 192\.00/);
+  });
+
   it("never fires an alert whose Drawing is gone, is another User's or is on another symbol", async () => {
     store.create(ANN, onLine);
     drawings.put(BEA, line("hline", [[CORE / 1000, 200]]));

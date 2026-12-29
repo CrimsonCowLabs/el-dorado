@@ -4,8 +4,9 @@
 //
 //   GET    /api/drawings?symbol=AAPL  -> { drawings: [...] }, oldest first
 //   PUT    /api/drawings/:id          { drawing } -> { drawing }, after placing or replacing it;
-//                                        409 for a move to another symbol while it has Price
-//                                        Alerts (#181), which are on its symbol's price
+//                                        409 for a move to another symbol (#181), or to a tool
+//                                        that isn't a line (#182), while it has Price Alerts,
+//                                        which are on its symbol's price and need a line's level
 //   DELETE /api/drawings/:id          -> 204, or 404 when the User has none by that id. Its Price
 //                                        Alerts (#166) go with it, or with ?alerts=keep become
 //                                        alerts on the price where the line is now
@@ -15,10 +16,11 @@
 import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { drawingProblem, DRAWINGS_PER_SYMBOL, isDrawingSymbol, type Drawing, type DrawingStore } from "../drawings.js";
+import { ALERT_LINE_TOOLS, canCarryAlert, lineName } from "../priceAlerts/lines.js";
 import type { PriceAlertStore } from "../priceAlerts/store.js";
 
 /** What a Drawing's Price Alerts need. When it is deleted they go with it or are kept on the
- * price; while they name it, it stays on their symbol (#181). */
+ * price; while they name it, it stays a line (#182) on their symbol (#181). */
 export type DrawingAlerts = Pick<PriceAlertStore, "drawingDeleted" | "onDrawing">;
 
 function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, now: () => number) {
@@ -37,10 +39,18 @@ function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, 
     if (drawing.id !== req.params.id) return res.status(400).json({ error: "The Drawing's id isn't the one in the path." });
     const userId = currentUser(req).id;
     // An alert is on its symbol's price, so a Drawing it names stays on that symbol (#181):
-    // carried to another, the alert would watch a price its User never asked about.
+    // carried to another, the alert would watch a price its User never asked about. And it is
+    // checked against the line's level, so the Drawing stays a line (#182): made into a rectangle
+    // the alert would sit idle on a Drawing that has none. Another line tool has a level, which
+    // the alert follows as it follows a moved line.
     const was = store.get(userId, req.params.id);
-    if (was && was.symbol !== drawing.symbol && alerts && alerts.onDrawing(userId, was.id).length > 0) {
-      return res.status(409).json({ error: `The Drawing has Price Alerts on ${was.symbol}: delete them, or the Drawing, before moving it to another symbol.` });
+    const moved = was && was.symbol !== drawing.symbol;
+    const unlined = was && !canCarryAlert(drawing.tool);
+    if ((moved || unlined) && alerts && alerts.onDrawing(userId, was.id).length > 0) {
+      const error = moved
+        ? `The Drawing has Price Alerts on ${was.symbol}: delete them, or the Drawing, before moving it to another symbol.`
+        : `The Drawing has Price Alerts on its line: delete them before making it anything but a line (${ALERT_LINE_TOOLS.map(lineName).join(", ")}).`;
+      return res.status(409).json({ error });
     }
     if (!store.put(userId, drawing)) {
       return res.status(409).json({ error: `A symbol keeps at most ${DRAWINGS_PER_SYMBOL} Drawings.` });

@@ -9,8 +9,8 @@
 // An alert on a line Drawing (#166) reads the Drawing as it is kept now, at every check, so
 // moving it moves what is checked. One whose Drawing is gone, or isn't a line on its symbol any
 // more, is skipped: deleting a Drawing deletes its alerts or turns them into price alerts, and
-// moving one with alerts to another symbol is refused (routes/drawings.ts, #181), so that is only
-// ever a passing race.
+// moving one with alerts to another symbol (#181) or making it a tool that isn't a line (#182) is
+// refused (routes/drawings.ts), so that is only ever a passing race.
 //
 // An alert on an Indicator (#171) is checked on the Price Bars of its Bar Interval, calculated as
 // the chart calculates them (indicatorAlerts.ts), each history and Indicator once a round however
