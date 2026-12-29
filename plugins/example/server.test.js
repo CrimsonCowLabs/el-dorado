@@ -1,99 +1,26 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
 import express from "express";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import registerExamplePlugin, { STARTS_FILE, readStarts, recordStart } from "./server.js";
 import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
-/** @type {string[]} */
-const tempDirs = [];
-/** A new, empty directory for the plugin's dataDir, removed once this file's tests are done. */
-function tempDir() {
-  const dir = mkdtempSync(join(tmpdir(), "el-dorado-example-"));
-  tempDirs.push(dir);
-  return dir;
-}
-afterAll(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+// Each fake's own temporary dataDir is removed once its test is done.
+afterEach(cleanupFakeServerPluginApis);
 
 /**
- * Fakes the ServerPluginApi the loader hands a plugin's entry, same as before, plus a fake
- * `hostedApiClient` (ADR-0008, eodgooch/OpenTerminal#146): the real one's own cache/purge/classify behavior is
- * tested in isolation in server/src/plugins/hostedApiClient.test.ts, so here we only need a
- * stand-in whose `get()` returns whatever `hostedGet` says, to check that this plugin's
- * /proverb route maps a HostedApiResult onto the right HTTP status and JSON body.
- *
- * Plugin Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177) are faked the same way: `registerSetting` records
- * the declaration, and `getSetting` reads `opts.settings` (what Settings would hold), else the
- * declared default, at call time like the real one.
- *
- * Its `dataDir` (Plugin API 2.12.0, #150) is `opts.dataDir`, else a new temporary directory.
+ * The core as the plugin meets it: the Plugin API's fake ServerPluginApi (#152), whose hosted-API
+ * client answers whatever `hostedGet` says for the path, by default a proverb. The real client's
+ * own cache/purge/classify behavior is tested in isolation in server/src/plugins/hostedApiClient.test.ts,
+ * so here we only check that this plugin's /proverb route maps a HostedApiResult onto the right
+ * HTTP status and JSON body.
  *
  * @param {{ hostedGet?: (path: string) => import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiResult<any>; settings?: Record<string, string>; dataDir?: string }} [opts]
  */
-function fakeApi(opts = {}) {
-  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginAiTool[]} */
-  const tools = [];
-  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginRouter[]} */
-  const routers = [];
-  /** @type {{ baseUrl: string; path: string }[]} */
-  const hostedCalls = [];
-  /** The options each hostedApiClient call was given. @type {unknown[]} */
-  const clientOptions = [];
-  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginSettingDefinition[]} */
-  const settings = [];
-  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataSource[]} */
-  const sources = [];
-  const values = opts.settings ?? {};
-  /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").PluginConnectionCheck[]} */
-  const checks = [];
-  /** @type {(readonly import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[])[]} */
-  const setupSteps = [];
-  const dataDir = opts.dataDir ?? tempDir();
-  const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
-  return {
-    tools,
-    routers,
-    hostedCalls,
-    clientOptions,
-    settings,
-    sources,
-    values,
-    checks,
-    setupSteps,
-    dataDir,
-    api: {
-      dataDir: () => dataDir,
-      registerConnectionCheck: (/** @type {any} */ c) => checks.push(c),
-      registerSetupSteps: (/** @type {any} */ steps) => setupSteps.push(steps),
-      registerMarketDataSource: (/** @type {any} */ s) => sources.push(s),
-      pluginId: "example",
-      routePrefix: "/api/plugins/example",
-      registerAiTool: (/** @type {any} */ t) => tools.push(t),
-      registerRouter: (/** @type {any} */ r) => routers.push(r),
-      registerSetting: (/** @type {any} */ s) => settings.push(s),
-      getSetting: (/** @type {string} */ key) => {
-        const declared = settings.find((s) => s.key === key);
-        if (!declared) throw new Error(`undeclared setting ${key}`);
-        return values[key] ?? /** @type {string | undefined} */ (declared.default);
-      },
-      hostedApiClient: (
-        /** @type {string} */ baseUrl,
-        /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").HostedApiClientOptions | undefined} */ options
-      ) => {
-        clientOptions.push(options);
-        return {
-          get: async (/** @type {string} */ path) => {
-            hostedCalls.push({ baseUrl, path });
-            return hostedGet(path);
-          },
-        };
-      },
-    },
-  };
+function fakeApi({ hostedGet = () => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }), ...opts } = {}) {
+  return fakeServerPluginApi({ pluginId: "example", hostedApi: ({ path }) => hostedGet(path), ...opts });
 }
 
 /** Mounts `router` at root and GETs `path` (e.g. "/proverb?topic=crowd"). */
@@ -115,11 +42,11 @@ describe("example plugin server entry", () => {
     it("checks that the hosted API serves a proverb, saying why not when it doesn't", async () => {
       const ok = fakeApi();
       await registerExamplePlugin(ok.api);
-      expect(await ok.checks[0]()).toEqual({ ok: true, message: "The hosted API answered with a proverb." });
-      expect(ok.hostedCalls.at(-1)?.path).toBe("/proverb");
+      expect(await ok.connectionChecks[0]()).toEqual({ ok: true, message: "The hosted API answered with a proverb." });
+      expect(ok.hostedApiCalls.at(-1)?.path).toBe("/proverb");
       const down = fakeApi({ hostedGet: () => ({ ok: false, reason: "unreachable", deprecated: false }) });
       await registerExamplePlugin(down.api);
-      expect(await down.checks[0]()).toEqual({ ok: false, message: "The hosted API didn't answer with a proverb: unreachable." });
+      expect(await down.connectionChecks[0]()).toEqual({ ok: false, message: "The hosted API didn't answer with a proverb: unreachable." });
     });
 
     it("declares one setup step of each kind, once", async () => {
@@ -133,7 +60,7 @@ describe("example plugin server entry", () => {
     });
 
     it("still loads on a core without registerSetupSteps (Plugin API 2.3)", async () => {
-      const { api, tools } = fakeApi();
+      const { api, aiTools: tools } = fakeApi();
       delete (/** @type {any} */ (api)).registerSetupSteps;
       await registerExamplePlugin(api);
       expect(tools).toHaveLength(1);
@@ -141,7 +68,7 @@ describe("example plugin server entry", () => {
   });
 
   it("registers the example_market_proverb tool, which returns a proverb on the asked topic", async () => {
-    const { api, tools } = fakeApi();
+    const { api, aiTools: tools } = fakeApi();
     await registerExamplePlugin(api);
     expect(tools.map((t) => t.def.name)).toEqual(["example_market_proverb"]);
     const result = await tools[0].run({ topic: "risk" });
@@ -151,7 +78,7 @@ describe("example plugin server entry", () => {
 
   describe("its Proverb topic Setting (Plugin API 1.1.0, eodgooch/OpenTerminal#177)", () => {
     it("declares a select of every topic, defaulting to any, required (Plugin API 2.4.0, #40)", async () => {
-      const { api, settings } = fakeApi();
+      const { api, settingDefinitions: settings } = fakeApi();
       await registerExamplePlugin(api);
       expect(settings[0]).toEqual(
         {
@@ -174,7 +101,7 @@ describe("example plugin server entry", () => {
     });
 
     it("picks the AI tool's topic when the model doesn't ask for one, read on every call", async () => {
-      const { api, tools, values } = fakeApi({ settings: { topic: "crowd" } });
+      const { api, aiTools: tools, settings: values } = fakeApi({ settings: { topic: "crowd" } });
       await registerExamplePlugin(api);
       expect(await tools[0].run({})).toMatchObject({ topic: "crowd" });
       values.topic = "patience";
@@ -183,7 +110,7 @@ describe("example plugin server entry", () => {
     });
 
     it("picks the widget route's topic when the request doesn't name one", async () => {
-      const { api, routers, hostedCalls } = fakeApi({ settings: { topic: "trend" } });
+      const { api, routers, hostedApiCalls: hostedCalls } = fakeApi({ settings: { topic: "trend" } });
       await registerExamplePlugin(api);
       await get(routers[0], "/proverb");
       await get(routers[0], "/proverb?topic=risk");
@@ -193,7 +120,7 @@ describe("example plugin server entry", () => {
 
   describe("its signature Settings (Plugin API 2.4.0, #40: required when another Setting says so)", () => {
     it("declares a boolean to sign proverbs, and a signature required only while it is on", async () => {
-      const { api, settings } = fakeApi();
+      const { api, settingDefinitions: settings } = fakeApi();
       await registerExamplePlugin(api);
       expect(settings.slice(1).map((s) => [s.key, s.type, s.required])).toEqual([
         ["sign_proverbs", "boolean", undefined],
@@ -202,7 +129,7 @@ describe("example plugin server entry", () => {
     });
 
     it("signs the AI tool's proverbs with the signature while signing is on", async () => {
-      const { api, tools, values } = fakeApi();
+      const { api, aiTools: tools, settings: values } = fakeApi();
       await registerExamplePlugin(api);
       expect(await tools[0].run({})).not.toHaveProperty("signedBy");
       values.sign_proverbs = "true";
@@ -215,27 +142,27 @@ describe("example plugin server entry", () => {
 
   describe("GET /proverb (ADR-0008, eodgooch/OpenTerminal#146: proxied through the plugin's hosted-API client)", () => {
     it("declares the hosted stub's /status as its client's statusPath (Plugin API 1.1.0, eodgooch/OpenTerminal#180)", () => {
-      const { api, clientOptions } = fakeApi();
+      const { api, hostedApiClients } = fakeApi();
       registerExamplePlugin(api);
-      expect(clientOptions).toEqual([{ statusPath: "/status" }]);
+      expect(hostedApiClients.map((c) => c.options)).toEqual([{ statusPath: "/status" }]);
     });
 
     it("forwards the topic query to the hosted client and returns its data as status ok", async () => {
-      const { api, routers, hostedCalls } = fakeApi({
+      const { api, routers, hostedApiCalls: hostedCalls } = fakeApi({
         hostedGet: () => ({ ok: true, data: { topic: "crowd", proverb: "buy the rumour", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }),
       });
       await registerExamplePlugin(api);
       const { status, body } = await get(routers[0], "/proverb?topic=crowd");
       expect(status).toBe(200);
       expect(body).toEqual({ status: "ok", topic: "crowd", proverb: "buy the rumour", servedAt: "2024-01-01T00:00:00.000Z", deprecated: false });
-      expect(hostedCalls).toEqual([{ baseUrl: expect.any(String), path: "/proverb?topic=crowd" }]);
+      expect(hostedCalls).toEqual([{ baseUrl: expect.any(String), method: "GET", path: "/proverb?topic=crowd" }]);
     });
 
     it("omits the topic query when none is given", async () => {
-      const { api, routers, hostedCalls } = fakeApi();
+      const { api, routers, hostedApiCalls: hostedCalls } = fakeApi();
       await registerExamplePlugin(api);
       await get(routers[0], "/proverb");
-      expect(hostedCalls).toEqual([{ baseUrl: expect.any(String), path: "/proverb" }]);
+      expect(hostedCalls).toEqual([{ baseUrl: expect.any(String), method: "GET", path: "/proverb" }]);
     });
 
     it.each([
@@ -273,7 +200,7 @@ describe("example plugin server entry", () => {
 // covered end-to-end with this plugin in server/src/plugins/exampleMarketDataSource.test.ts.
 describe("its demo Market Data Source", () => {
   it("serves quotes, Price Bars and option chains, only for the made-up demo symbol", async () => {
-    const { api, sources } = fakeApi();
+    const { api, marketDataSources: sources } = fakeApi();
     await registerExamplePlugin(api);
     expect(sources).toHaveLength(1);
     expect(Object.keys(sources[0])).toEqual(["quotes", "priceBars", "optionChains"]);
@@ -338,20 +265,20 @@ describe("its start-up count", () => {
   it("adds one on every start, keeping when it first started, and serves it at /starts", async () => {
     const first = fakeApi();
     await registerExamplePlugin(first.api);
-    const { count, firstStartedAt } = JSON.parse(readFileSync(join(first.dataDir, STARTS_FILE), "utf8"));
+    const { count, firstStartedAt } = JSON.parse(readFileSync(join(first.api.dataDir(), STARTS_FILE), "utf8"));
     expect(count).toBe(1);
-    const again = fakeApi({ dataDir: first.dataDir });
+    const again = fakeApi({ dataDir: first.api.dataDir() });
     await registerExamplePlugin(again.api);
     expect(await get(again.routers[0], "/starts")).toEqual({ status: 200, body: { count: 2, firstStartedAt } });
   });
 
   it("starts over from a file it didn't write, and serves no count before its first start", async () => {
-    const dir = tempDir();
+    const { api, routers } = fakeApi();
+    const dir = api.dataDir();
     expect(readStarts(dir)).toBeNull();
     writeFileSync(join(dir, STARTS_FILE), "not json");
     expect(readStarts(dir)).toBeNull();
     expect(recordStart(dir, new Date("2026-12-28T00:00:00.000Z"))).toEqual({ count: 1, firstStartedAt: "2026-12-28T00:00:00.000Z" });
-    const { api, routers } = fakeApi({ dataDir: dir });
     await registerExamplePlugin(api);
     writeFileSync(join(dir, STARTS_FILE), "{}");
     expect(await get(routers[0], "/starts")).toEqual({ status: 200, body: { count: 0, firstStartedAt: null } });

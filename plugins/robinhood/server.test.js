@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRobinhoodPlugin, SETUP_STEPS } from "./server.js";
@@ -18,44 +18,34 @@ beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-21T15:00:00Z"), toF
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
   vi.useRealTimers();
+  cleanupFakeServerPluginApis();
 });
 
-/** The Plugin in a stand-in for the core: per-user Settings in a map, a router that acts for the
+/** The Plugin in the Plugin API's fake core (#152): per-user Settings, a router that acts for the
  * User an `x-user` header names, and each User's reports kept. */
 async function setup(options = {}) {
   const fake = createFakeRobinhood({ now: () => new Date(), ...options });
-  const acting = new AsyncLocalStorage();
-  const saved = new Map();
-  const reports = [];
-  const removed = [];
-  const registered = {};
+  const core = fakeServerPluginApi({ pluginId: "robinhood", firstAdminId: ADMIN });
+  const { api } = core;
   const log = vi.fn();
   let down = false;
   const hooks = { onToken: async () => {} };
-  const owner = (o) => (o?.server ? ADMIN : (o?.userId ?? acting.getStore()));
-  const api = {
-    pluginId: "robinhood",
-    routePrefix: "/api/plugins/robinhood",
-    registerSetting: (setting) => (registered.setting = setting),
-    getSetting: (_key, o) => saved.get(owner(o)),
-    setSetting: (_key, value, o) => void (value === "" ? saved.delete(owner(o)) : saved.set(owner(o), value)),
-    actingUserId: () => acting.getStore(),
-    registerSetupSteps: (steps) => (registered.steps = steps),
-    registerConnectionCheck: (check) => (registered.check = check),
-    registerRouter: (router) => (registered.router = router),
-    registerBroker: (broker) => (registered.broker = broker),
-    registerMarketDataSource: (source) => (registered.source = source),
-    reportConnectionStatus: (status, o) => reports.push([owner(o), status]),
-    onUserRemoved: (listener) => removed.push(listener),
-  };
   const fetch = async (input, init) => {
     if (String(input).endsWith("/oauth/token")) await hooks.onToken();
     if (down) throw new TypeError("fetch failed");
     return fake.fetch(input, init);
   };
   createRobinhoodPlugin({ fetch, log })(api);
+  const registered = {
+    setting: core.settingDefinitions[0],
+    steps: core.setupSteps[0],
+    check: core.connectionChecks[0],
+    router: core.routers[0],
+    broker: core.brokers[0],
+    source: core.marketDataSources[0],
+  };
   const app = express();
-  app.use((req, _res, next) => acting.run(Number(req.headers["x-user"]), next), registered.router);
+  app.use((req, _res, next) => core.runAs(Number(req.headers["x-user"]), next), registered.router);
   const server = app.listen(0, "127.0.0.1");
   servers.push(server);
   await new Promise((r) => server.once("listening", r));
@@ -72,11 +62,15 @@ async function setup(options = {}) {
   const allowed = async (userId) => fake.allow((await post(userId, "/sign-in", { origin: ORIGIN })).body.url);
   const signIn = async (userId) => callback(userId, (await allowed(userId)).search);
   return {
-    hooks, fake, api, saved, reports, registered, log, post, callback, allowed, signIn,
-    removeUser: (userId) => (saved.delete(userId), removed.forEach((listener) => listener(userId))),
+    hooks, fake, core, api, registered, log, post, callback, allowed, signIn,
+    /** Each User's saved sign-in, by User id. */
+    saved: () => new Map(Object.entries(core.userSettings).flatMap(([userId, values]) => (values.sign_in === undefined ? [] : [[Number(userId), values.sign_in]]))),
+    /** Each report, as [whose, status]. */
+    reports: () => core.connectionReports.map((r) => [r.userId, r.status]),
+    removeUser: (userId) => core.removeUser(userId),
     goDown: () => (down = true),
-    asUser: (userId, run) => acting.run(userId, run),
-    check: (userId) => acting.run(userId, () => registered.check()),
+    asUser: (userId, run) => core.runAs(userId, run),
+    check: (userId) => core.runAs(userId, () => registered.check()),
   };
 }
 
@@ -112,15 +106,15 @@ describe("signing in", () => {
     expect(searchParams.get("redirect_uri")).toBe("http://localhost:3000/callback");
     expect(searchParams.get("code_challenge_method")).toBe("S256");
     expect(searchParams.get("state")).toMatch(/^robinhood\.[\w-]{43}$/);
-    expect(t.saved.size).toBe(0);
+    expect(t.saved().size).toBe(0);
 
     const back = await t.fake.allow(body.url);
     expect(back.href).toMatch(/^http:\/\/localhost:3000\/callback\?/);
     const done = await t.callback(BEA, back.search);
     expect(done.status).toBe(200);
     expect(done.html).toContain('content="0;url=/settings/brokers/robinhood"');
-    expect([...t.saved.keys()]).toEqual([BEA]);
-    expect(t.reports).toEqual([[BEA, { ok: true, message: "Connected: 2 accounts, one of them the MCP account El Dorado can trade from. Whether Robinhood's quotes are real-time or delayed isn't confirmed." }]]);
+    expect([...t.saved().keys()]).toEqual([BEA]);
+    expect(t.reports()).toEqual([[BEA, { ok: true, message: "Connected: 2 accounts, one of them the MCP account El Dorado can trade from. Whether Robinhood's quotes are real-time or delayed isn't confirmed." }]]);
   });
 
   it("starts only from localhost with its port, and says how to get there", async () => {
@@ -137,7 +131,7 @@ describe("signing in", () => {
     const t = await setup();
     await t.signIn(BEA);
     for (const path of ["/sign-in", "/sign-out"]) expect((await t.post(BEA, path, { origin: ORIGIN }, { "content-type": "text/plain" })).status).toBe(415);
-    expect(t.saved.has(BEA)).toBe(true);
+    expect(t.saved().has(BEA)).toBe(true);
   });
 
   it("lets only the User who started a sign-in finish it, once", async () => {
@@ -148,7 +142,7 @@ describe("signing in", () => {
     expect(refused.html).toContain("isn&#39;t one you have under way");
     // Shown to anyone else, it is spent.
     expect((await t.callback(BEA, stolen.search)).status).toBe(400);
-    expect(t.saved.size).toBe(0);
+    expect(t.saved().size).toBe(0);
 
     const own = await t.allowed(BEA);
     expect((await t.callback(BEA, own.search)).status).toBe(200);
@@ -176,7 +170,7 @@ describe("signing in", () => {
     expect(odd.html).not.toContain("<script>");
     expect((await t.callback(BEA, `?state=${await stateOf()}`)).status).toBe(400);
     expect((await t.callback(BEA, "?code=x")).status).toBe(400);
-    expect(t.saved.size).toBe(0);
+    expect(t.saved().size).toBe(0);
   });
 
   it("never answers, reports or logs a token", async () => {
@@ -185,7 +179,7 @@ describe("signing in", () => {
     const done = await t.callback(BEA, (await t.fake.allow(started.body.url)).search);
     vi.setSystemTime(Date.now() + 3600_000);
     t.fake.revokeRefreshTokens();
-    const said = JSON.stringify([started, done, t.reports, await t.check(BEA), t.log.mock.calls]);
+    const said = JSON.stringify([started, done, t.reports(), await t.check(BEA), t.log.mock.calls]);
     expect(t.fake.log.issuedTokens).toHaveLength(2);
     for (const token of t.fake.log.issuedTokens) expect(said).not.toContain(token);
   });
@@ -195,7 +189,7 @@ describe("signing in", () => {
     await t.signIn(ADMIN);
     await t.signIn(BEA);
     expect(await t.post(BEA, "/sign-out")).toEqual({ status: 200, body: {} });
-    expect(t.reports.at(-1)).toEqual([BEA, { ok: false, message: "Signed out of Robinhood." }]);
+    expect(t.reports().at(-1)).toEqual([BEA, { ok: false, message: "Signed out of Robinhood." }]);
     expect(await t.check(BEA)).toMatchObject({ ok: false, message: expect.stringMatching(/^Signed out of Robinhood/) });
     expect(await t.check(ADMIN)).toMatchObject({ ok: true });
   });
@@ -206,7 +200,7 @@ describe("signing in", () => {
       const back = await t.allowed(BEA);
       t.hooks.onToken = leave;
       expect((await t.callback(BEA, back.search)).html).toContain("before this sign-in finished");
-      expect(t.saved.size).toBe(0);
+      expect(t.saved().size).toBe(0);
     }
   });
 
@@ -215,7 +209,7 @@ describe("signing in", () => {
     const back = await t.allowed(BEA);
     t.removeUser(BEA);
     expect((await t.callback(BEA, back.search)).status).toBe(400);
-    expect(t.saved.size).toBe(0);
+    expect(t.saved().size).toBe(0);
   });
 });
 
@@ -244,15 +238,15 @@ describe("the Market Data Source (#127, #128, #129)", () => {
   it("turns the first Admin's row red once when Robinhood refuses their sign-in, whoever asked for the quote", async () => {
     const t = await setup({ answers });
     await t.signIn(ADMIN);
-    t.reports.length = 0;
+    t.core.connectionReports.length = 0;
     t.fake.expireAccessTokens();
     t.fake.revokeRefreshTokens();
     const refused = [ADMIN, { ok: false, message: "Robinhood refused the sign-in (invalid_grant). Sign in again." }];
     await expect(t.asUser(BEA, () => t.registered.source.quotes(["SPY"]))).rejects.toThrow(/refused the first Admin's sign-in/);
-    expect(t.reports).toEqual([refused]);
+    expect(t.reports()).toEqual([refused]);
     vi.setSystemTime(Date.now() + 60_000);
     await expect(t.registered.source.quotes(["SPY"])).rejects.toThrow(/refused the first Admin's sign-in/);
-    expect(t.reports).toEqual([refused]);
+    expect(t.reports()).toEqual([refused]);
   });
 });
 

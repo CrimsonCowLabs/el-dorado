@@ -1,3 +1,4 @@
+import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTastytradePlugin } from "./server.js";
 import {
@@ -24,25 +25,15 @@ import {
 const SANDBOX = { sandbox_client_secret: "sb-secret", sandbox_refresh_token: "sb-refresh" };
 const PRODUCTION = { production_client_secret: "prod-secret", production_refresh_token: "prod-refresh" };
 
-/** A stand-in for the core's ServerPluginApi: Settings from a map, registrations captured. */
+/**
+ * The core as the plugin meets it: the Plugin API's fake ServerPluginApi (#152), with Settings from
+ * `values` and what the plugin registers kept, as a core before Plugin API 2.6.0, with no Users and
+ * so no `actingUserId`: one session serves everything.
+ */
 function fakeApi(values) {
-  const registered = { settings: [], broker: undefined };
-  const api = {
-    pluginId: "tastytrade",
-    routePrefix: "/api/plugins/tastytrade",
-    registerSetting: (s) => registered.settings.push(s),
-    getSetting: (key) => {
-      const setting = registered.settings.find((s) => s.key === key);
-      if (!setting) throw new Error(`undeclared ${key}`);
-      return values[key] ?? setting.default;
-    },
-    registerMarketDataSource: () => {},
-    registerConnectionCheck: (check) => (registered.check = check),
-    registerAiTool: () => {},
-    registerRouter: () => {},
-    registerBroker: (broker) => (registered.broker = broker),
-  };
-  return { api, registered };
+  const registered = fakeServerPluginApi({ pluginId: "tastytrade", settings: values });
+  delete registered.api.actingUserId;
+  return { api: registered.api, registered };
 }
 
 /** The plugin with `routes` answering fetch, and its registered Broker. */
@@ -51,19 +42,22 @@ function plugin(routes, values = { ...SANDBOX }) {
   const { WebSocket, sockets } = fakeWebSocketClass();
   const { api, registered } = fakeApi(values);
   createTastytradePlugin({ fetch, WebSocket, log: () => {} })(api);
-  return { fetch, sockets, values, registered, broker: registered.broker };
+  return { fetch, sockets, values, registered, broker: registered.brokers[0] };
 }
 
 /** The calls made to one path, as URLs. */
 const callsTo = (fetch, path) => fetch.calls.filter((c) => new URL(c.url).pathname === path).map((c) => new URL(c.url));
 
 beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-01T15:00:00.000Z"), toFake: FAKE_TIMERS }));
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  cleanupFakeServerPluginApis();
+});
 
 describe("the Order Environment", () => {
   it("is a select Plugin Setting, sandbox by default", () => {
     const { registered } = plugin({});
-    const setting = registered.settings.find((s) => s.key === "order_environment");
+    const setting = registered.settingDefinitions.find((s) => s.key === "order_environment");
     expect(setting).toMatchObject({ type: "select", default: "sandbox" });
     expect(setting.options.map((o) => o.value)).toEqual(["sandbox", "production"]);
   });
@@ -113,12 +107,12 @@ describe("the Order Environment", () => {
     await expect(broker.accounts()).rejects.toThrow(/Check is pressed in Settings › tastytrade/);
     expect(fetch.calls).toHaveLength(sent);
     // Check tries again, and shows the same reason while it holds.
-    const check = await registered.check();
+    const check = await registered.connectionChecks[0]();
     expect(check.ok).toBe(false);
     expect(check.message).toContain(HINT);
     for (const secret of ["sb-secret", "sb-refresh", "access-1"]) expect(check.message).not.toContain(secret);
     valid = true;
-    expect((await registered.check()).ok).toBe(true);
+    expect((await registered.connectionChecks[0]()).ok).toBe(true);
     expect(await broker.accounts()).toEqual([{ id: "sandbox:5WT0001", name: "Individual (5WT0001)", environment: "sandbox" }]);
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "@crimsoncowlabs/el-dorado-plugin-api",
   "version": "2.12.0",
-  "description": "The El Dorado Plugin API: the version constant and types a plugin builds against, plus the config and version check the core's loaders share.",
+  "description": "The El Dorado Plugin API: the version constant and types a plugin builds against, plus the config and version check the core's loaders share, and a fake ServerPluginApi for a plugin's tests.",
   "license": "MIT",
   "homepage": "https://github.com/CrimsonCowLabs/el-dorado/tree/main/packages/plugin-api#readme",
   "repository": {
@@ -24,13 +24,19 @@
     "./loader": {
       "types": "./loader.d.ts",
       "default": "./loader.js"
+    },
+    "./testing": {
+      "types": "./testing.d.ts",
+      "default": "./testing.js"
     }
   },
   "files": [
     "index.js",
     "index.d.ts",
     "loader.js",
-    "loader.d.ts"
+    "loader.d.ts",
+    "testing.js",
+    "testing.d.ts"
   ],
   "scripts": {
     "test": "vitest run",

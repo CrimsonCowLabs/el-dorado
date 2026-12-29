@@ -4,6 +4,7 @@ The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a se
 
 - **`@crimsoncowlabs/el-dorado-plugin-api`**: the types of everything a plugin is given and may register, the version constants `PLUGIN_API_VERSION` and `PLUGIN_API_MAJOR`, and the lists of values the contracts allow, such as `BROKER_ORDER_TYPES`.
 - **`@crimsoncowlabs/el-dorado-plugin-api/loader`**: the helpers the API server and the web app share to read the `plugins` config and check a plugin's manifest. Plugins don't need it.
+- **`@crimsoncowlabs/el-dorado-plugin-api/testing`**: a fake `ServerPluginApi` for a plugin's own tests (2.12.0). See [Test a server entry](#test-a-server-entry).
 
 It is plain JavaScript with hand-written types, has no dependencies, and contains no licensing code.
 
@@ -86,6 +87,32 @@ export default register;
 
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
+## Test a server entry
+
+`fakeServerPluginApi` from `@crimsoncowlabs/el-dorado-plugin-api/testing` (2.12.0) is a fake of what the core hands a server entry. It implements the whole `ServerPluginApi` and this package's typecheck holds it to the interface, so it gains every member the interface gains, in the same version: a plugin's tests run against the contract the core really gives, not a hand-rolled fake that has fallen behind. Pass its `api` to your entry, then read back what the entry registered. It works with any test runner, under Node only:
+
+```js
+import { afterEach, expect, test } from "vitest"; // or node:test, or any other
+import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
+import register from "./server.js";
+
+afterEach(cleanupFakeServerPluginApis); // removes each fake's temporary data directory
+
+test("its AI tool greets each User by their own name", async () => {
+  const fake = fakeServerPluginApi({ pluginId: "foo", userSettings: { 2: { name: "Bea" } } });
+  await register(fake.api);
+  const [greet] = fake.aiTools;
+  expect(await fake.runAs(2, () => greet.run({}))).toEqual({ greeting: "Hello, Bea" });
+});
+```
+
+- **Registrations** are kept, in order, in `routers`, `aiTools`, `settingDefinitions`, `marketDataSources`, `brokers`, `connectionChecks`, `setupSteps`, `userRemovedListeners`, `hostedApiClients` and `tradingApis`, and each `reportConnectionStatus` in `connectionReports`, with whose it is. The fake doesn't check them as the core's loader does.
+- **Settings** come from `settings` (by key) and, for a `perUser` Setting, each User's own from `userSettings` (by User id, then key), else `settings`, else the default. Both are read live, so a test can change them between calls; `setSetting` writes to them, and refuses what the core refuses. `{ server: true }` is the first Admin, `firstAdminId` (1 by default).
+- **The acting User** is `actingUserId` (none by default) until `actAs(userId)` changes it, and `userId` inside `runAs(userId, run)` and the work `run` starts, as with the core. `removeUser(userId)` deletes a User's `userSettings` and tells every `onUserRemoved` listener.
+- **`dataDir()`** makes a temporary directory of its own the first time, never the real `DATA_DIR`. `cleanup()` removes it, and `cleanupFakeServerPluginApis()` removes every fake's; any left are removed when the process exits. Give `dataDir` to start a plugin again over a directory you keep.
+- **The hosted API** answers each call with `hostedApi(call)`, else `missing-key`, and keeps the calls in `hostedApiCalls`. **Trading** refuses with `no_trade_grant`, but for the methods `trading` gives.
+- `api` is a plain object, so delete or replace a member to play an older core.
+
 ## Versioning
 
 The Plugin API has its own semver, `pluginApi`, separate from the app's version. This package's version is that version.
@@ -112,7 +139,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

@@ -26,7 +26,7 @@ function edit(file, from, to) {
 test("the Plugin API package packs only its intended files, and a plugin typechecks against the tarball", () => {
   const { files } = checkPluginApiTarball(pluginApiDir);
 
-  assert.deepEqual(files, ["LICENSE", "README.md", "index.d.ts", "index.js", "loader.d.ts", "loader.js", "package.json"]);
+  assert.deepEqual(files, ["LICENSE", "README.md", "index.d.ts", "index.js", "loader.d.ts", "loader.js", "package.json", "testing.d.ts", "testing.js"]);
 });
 
 test("a file that isn't meant to ship fails, naming it", (t) => {

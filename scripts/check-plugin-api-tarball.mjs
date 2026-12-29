@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Everything the tarball holds, sorted. A new entry point is added here and to the package's `files`. */
-const INTENDED_FILES = ["LICENSE", "README.md", "index.d.ts", "index.js", "loader.d.ts", "loader.js", "package.json"];
+const INTENDED_FILES = ["LICENSE", "README.md", "index.d.ts", "index.js", "loader.d.ts", "loader.js", "package.json", "testing.d.ts", "testing.js"];
 
 /**
  * @typedef {{ name: string; version: string; tarball: string; files: string[] }} PackedPackage
@@ -118,6 +118,19 @@ const register: WebPluginEntry = (api) => {
   });
 };
 export default register;
+`,
+    // The fake ServerPluginApi a plugin's tests use (#152) is a ServerPluginApi.
+    "server.test.ts": `
+import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "${name}/testing";
+import type { ServerPluginApi } from "${name}";
+import register from "./server.js";
+const fake = fakeServerPluginApi({ pluginId: "throwaway", settings: { greeting: "hi" } });
+const api: ServerPluginApi = fake.api;
+void register(api);
+export const greeting: string | undefined = api.getSetting("greeting");
+export const actingUser: number | undefined = fake.runAs(2, () => api.actingUserId());
+fake.cleanup();
+cleanupFakeServerPluginApis();
 `,
     // The version's literal type must be the manifest's version.
     "versions.ts": `
