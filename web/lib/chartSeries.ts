@@ -68,7 +68,7 @@ export function oldestLoaded(bars: ChartBars): number | null {
 export type LogicalRange = { from: number; to: number };
 
 /** Whether a view's right edge reaches the newest of `count` bars. */
-function atLatest(range: LogicalRange, count: number): boolean {
+export function atLatest(range: LogicalRange, count: number): boolean {
   return range.to >= count - 1;
 }
 
@@ -146,6 +146,12 @@ export function presetRange(windowCandles: readonly Candle[], times: readonly nu
 export function withRoomAhead(range: LogicalRange, count: number, ahead: number): LogicalRange {
   if (ahead <= 0 || !atLatest(range, count)) return range;
   return { from: range.from, to: count - 1 + 0.5 + ahead };
+}
+
+/** A view without the room past the newest of `count` bars (#177): what it shows of them, to
+ * save, or to start a replay from. */
+export function withoutRoomAhead(range: LogicalRange, count: number): LogicalRange {
+  return { from: range.from, to: Math.min(range.to, count - 1 + 0.5) };
 }
 
 /** Whether a saved view reaches back before the first drawn bar, so older bars must load to show it. */

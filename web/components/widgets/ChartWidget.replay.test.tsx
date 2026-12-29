@@ -378,6 +378,15 @@ describe("bar replay", () => {
     expect(fake.state.range).toEqual({ from: 21, to: 41.5 });
   });
 
+  it("starts from the bars a view leaving room for values ahead shows, not the room (#177)", async () => {
+    show({ indicators: [{ id: "ahead-1", indicator: "ahead", params: {}, styles: {} }] });
+    await loaded();
+    const last = aapl.length - 1 + 0.5;
+    await waitFor(() => expect(fake.state.range).toEqual({ from: -0.5, to: last + 2 }));
+    await replayFrom(39);
+    expect(fake.state.range).toEqual({ from: -0.5, to: last });
+  });
+
   it("takes no live ticks, and leaving it restores the live chart, its view and its ticks", async () => {
     const view = show({ window: "1D", interval: "5m" });
     await loaded();

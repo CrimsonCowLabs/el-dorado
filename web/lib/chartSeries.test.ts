@@ -10,6 +10,7 @@ import {
   rangeOf,
   servedIntervalLabel,
   viewOf,
+  withoutRoomAhead,
   withRoomAhead,
 } from "./chartSeries";
 
@@ -127,6 +128,11 @@ describe("withRoomAhead", () => {
   it("leaves a view as it is with nothing drawn ahead, or one that ends before the last bar", () => {
     expect(withRoomAhead({ from: 199.5, to: 249.5 }, 250, 0)).toEqual({ from: 199.5, to: 249.5 });
     expect(withRoomAhead({ from: 100, to: 200 }, 250, 25)).toEqual({ from: 100, to: 200 });
+  });
+
+  it("takes the room off again, leaving a view ending before the last bar as it is", () => {
+    expect(withoutRoomAhead({ from: 199.5, to: 274.5 }, 250)).toEqual({ from: 199.5, to: 249.5 });
+    expect(withoutRoomAhead({ from: 100, to: 200 }, 250)).toEqual({ from: 100, to: 200 });
   });
 });
 

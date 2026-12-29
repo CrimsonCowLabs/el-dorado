@@ -33,11 +33,11 @@ import {
   calculationWait,
   fillStyle,
   indicatorLabel,
-  barsAhead,
   indicatorLineChoices,
   indicatorSpecs,
   lookbackSpecs,
   MAX_WARMUP_BARS,
+  mostBarsAhead,
   outputStyle,
   shownIndicators,
   valuesByCopy,
@@ -45,6 +45,7 @@ import {
   type ShownIndicator,
 } from "../../lib/chartIndicators";
 import {
+  atLatest,
   carriedRange,
   chartBars,
   nearFirstBar,
@@ -57,6 +58,7 @@ import {
   servedIntervalLabel,
   spanOf,
   viewOf,
+  withoutRoomAhead,
   withRoomAhead,
   type LogicalRange,
   type OlderBars,
@@ -526,6 +528,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // values ahead (#177): its left edge, kept as they arrive or change. Null once the User, a
   // Link Group or a replay moves it, or for a saved view.
   const roomViewRef = useRef<{ from: number } | null>(null);
+  // The most bars the Indicators' values drawn reach past the last bar (aheadBars, below).
+  const aheadRef = useRef(0);
   // The User has moved the chart since its zoom preset was picked.
   const userMovedRef = useRef(state.view !== null);
   // The visible span is changing because of the User (a drag, pinch or wheel), not the code.
@@ -544,9 +548,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // The view saved is the live chart's, which leaving a replay goes back to.
     if (replayRef.current.mode === "replaying") return;
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
-    // Saved without the room left past the last bar for the values ahead (#177): its bars.
-    const last = drawnTimesRef.current.length - 0.5;
-    const shown = r && roomViewRef.current ? { from: r.from, to: Math.min(r.to, last) } : r;
+    // Saved without the room past the last bar for the values ahead (#177), however the User
+    // moved it since: the bars shown.
+    const shown = r && aheadRef.current > 0 ? withoutRoomAhead(r, drawnTimesRef.current.length) : r;
     const view = shown ? viewOf(shown, drawnTimesRef.current) : null;
     if (view) save({ ...stateRef.current, view });
   }, [save]);
@@ -688,8 +692,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       ? calculated.values
       : null;
   // The most bars the values drawn reach past the last bar (#177).
-  const aheadBars = barsAhead(indicatorValues);
-  const aheadRef = useRef(aheadBars);
+  const aheadBars = mostBarsAhead(indicatorValues);
   aheadRef.current = aheadBars;
 
   // The lines an alert on an Indicator can be on (#171), each with its value at the last bar.
@@ -1091,22 +1094,24 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     spacingRef.current = barSpacing(times);
     let target: LogicalRange | null = null;
     // Whether the view set leaves room past the last bar for the values ahead (#177).
-    let room = false;
+    let leavesRoom = false;
     const pending = pendingViewRef.current;
     if (replayRef.current.mode === "replaying" && !pending && prevRange && prevTimes.length > 0 && prevTimes[0] === times[0]) {
       // Replayed bars hidden, or shown a step at a time, at the end (#170): the view stays where
       // it is, following them once they reach its right edge. The library applies a view on its
       // next frame, which a step can come before (a background tab has none), so the one set last
       // is carried on until then.
-      target = replayRange(replaySetRef.current ?? prevRange, prevTimes.length, times.length);
+      // Started from a view leaving room for the values ahead (#177), from the bars it shows.
+      const start = replaySetRef.current ?? (roomViewRef.current ? withoutRoomAhead(prevRange, prevTimes.length) : prevRange);
+      target = replayRange(start, prevTimes.length, times.length);
       replaySetRef.current = target;
     } else if (!userMovedRef.current && stateRef.current.view === null) {
       // A zoom preset: its window's span.
       target = candles ? presetRange(candles, times) : null;
-      room = true;
+      leavesRoom = true;
     } else if (pending) {
       target = rangeOf(pending, times);
-      room = pendingRoomRef.current;
+      leavesRoom = pendingRoomRef.current;
       if (needsOlderFor(pending, times) && !older.exhausted) {
         loadOlderRef.current();
       } else {
@@ -1117,10 +1122,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       }
     } else if (prevRange && prevTimes.length > 0) {
       target = carriedRange(prevRange, prevTimes, times);
-      room = roomViewRef.current !== null;
+      leavesRoom = roomViewRef.current !== null;
     }
-    if (target && room) target = withRoomAhead(target, times.length, aheadRef.current);
-    roomViewRef.current = target && room ? { from: target.from } : null;
+    if (target && leavesRoom) target = withRoomAhead(target, times.length, aheadRef.current);
+    roomViewRef.current = target && leavesRoom ? { from: target.from } : null;
     if (target) {
       userDrivingRef.current = false;
       timeScale.setVisibleLogicalRange(target);
@@ -1195,11 +1200,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // change (#177), set after them: the library, given values past a last bar in view, moves the
   // view on with them.
   useEffect(() => {
-    const room = roomViewRef.current;
+    const roomView = roomViewRef.current;
     const chart = chartRef.current;
-    if (!room || !chart || pendingViewRef.current || replayRef.current.mode === "replaying") return;
+    if (!roomView || !chart || pendingViewRef.current || replayRef.current.mode === "replaying") return;
     const count = drawnTimesRef.current.length;
-    const target = withRoomAhead({ from: room.from, to: count - 0.5 }, count, aheadBars);
+    const target = withRoomAhead(withoutRoomAhead({ from: roomView.from, to: count }, count), count, aheadBars);
     const now = chart.timeScale().getVisibleLogicalRange();
     if (!(target.to > target.from) || (now && now.from === target.from && now.to === target.to)) return;
     userDrivingRef.current = false;
@@ -1364,7 +1369,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const next = pickInterval(current, interval, view);
     pendingViewRef.current = next.view;
     // One reaching the last bar leaves room past it again, over the new interval's bars (#177).
-    pendingRoomRef.current = !!r && r.to >= times.length - 1;
+    pendingRoomRef.current = !!r && atLatest(r, times.length);
     userMovedRef.current = next.view !== null;
     if (next.view === null) setPresetNonce((n) => n + 1);
     save(next);

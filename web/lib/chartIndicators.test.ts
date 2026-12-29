@@ -14,7 +14,7 @@ import {
   shownIndicators,
   valuesByCopy,
   aheadTimes,
-  barsAhead,
+  mostBarsAhead,
   fillStyle,
   indicatorLineChoices,
 } from "./chartIndicators";
@@ -146,7 +146,7 @@ describe("aheadTimes (#163)", () => {
   });
 });
 
-describe("barsAhead (#177)", () => {
+describe("mostBarsAhead (#177)", () => {
   const outputs = { a: new Map<number, number>() };
   it("is the most bars any copy draws past the last bar", () => {
     const values = new Map([
@@ -154,12 +154,12 @@ describe("barsAhead (#177)", () => {
       ["ich", { outputs, ahead: [1, 2, 3] }],
       ["bad", { error: "no" }],
     ]);
-    expect(barsAhead(values)).toBe(3);
+    expect(mostBarsAhead(values)).toBe(3);
   });
 
   it("is none without values, or with none ahead", () => {
-    expect(barsAhead(null)).toBe(0);
-    expect(barsAhead(new Map([["sma", { outputs, ahead: [] }]]))).toBe(0);
+    expect(mostBarsAhead(null)).toBe(0);
+    expect(mostBarsAhead(new Map([["sma", { outputs, ahead: [] }]]))).toBe(0);
   });
 });
 

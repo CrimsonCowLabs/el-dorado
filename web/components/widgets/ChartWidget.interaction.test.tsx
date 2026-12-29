@@ -350,7 +350,6 @@ describe("ChartWidget top bar and zoom presets", () => {
   });
 });
 
-// #159: the Bar Intervals 1m, 30m and 4h.
 // #177: values an Indicator draws ahead of the last bar (Ichimoku's cloud) are in the default view.
 describe("ChartWidget room ahead of the last bar", () => {
   const ichimoku = { id: "ich", indicator: "ichimoku", params: {}, styles: {} };
@@ -396,6 +395,23 @@ describe("ChartWidget room ahead of the last bar", () => {
     await waitFor(() => expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } }));
   });
 
+  it("saves a User's move from that view without the room, as the bars it shows", async () => {
+    show({ window: "6M", indicators: [ichimoku] });
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(canvas(document.body));
+      act(() => {
+        fake.state.range = { from: 0.5, to: 50.5 + CLOUD_AHEAD };
+        fake.state.onRange?.(fake.state.range);
+      });
+      act(() => vi.advanceTimersByTime(600));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(saved()).toMatchObject({ view: { latest: { bars: 49 } } });
+  });
+
   it("leaves a Bar Interval's span ending before the last bar, a saved view and the User's own as they are", async () => {
     const view = { range: { from: served[230].time, to: served[245].time } };
     show({ window: "6M", interval: "1D", view, indicators: [ichimoku] });
@@ -415,6 +431,7 @@ describe("ChartWidget room ahead of the last bar", () => {
   });
 });
 
+// #159: the Bar Intervals 1m, 30m and 4h.
 describe("ChartWidget at 1m, 30m and 4h", () => {
   it.each([
     ["1m", "1D"],

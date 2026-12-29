@@ -110,7 +110,7 @@ export function aheadTimes(times: readonly number[], count: number): number[] {
 export type CopyValues = { outputs: Record<string, Map<number, number>>; ahead: number[] } | { error: string };
 
 /** The most bars any copy draws past the last bar (#177): what a view ending at it leaves room for. */
-export function barsAhead(values: ReadonlyMap<string, CopyValues> | null | undefined): number {
+export function mostBarsAhead(values: ReadonlyMap<string, CopyValues> | null | undefined): number {
   let most = 0;
   for (const v of values?.values() ?? []) if ("ahead" in v) most = Math.max(most, v.ahead.length);
   return most;
