@@ -1,6 +1,6 @@
 import type { Candle } from "./api";
 import type { ChartIndicator, IndicatorWidth } from "./chartState";
-import type { IndicatorFillInfo, IndicatorInfo, IndicatorOutputInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
+import type { IndicatorFillInfo, IndicatorInfo, IndicatorOutputInfo, IndicatorParameterInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
 import type { IndicatorLineChoice } from "./priceAlerts";
 
 /**
@@ -42,6 +42,31 @@ export function paramsProblem(info: IndicatorInfo, params: Readonly<Record<strin
     if (other && !(params[p.key] < params[other.key])) return `${p.label} must be less than ${other.label}`;
   }
   return null;
+}
+
+/** Why `value` isn't one a parameter can take, as the server words it (resolveParams): a whole
+ * number for an `integer`, a finite one otherwise, within its bounds; else null. */
+export function paramValueProblem(p: IndicatorParameterInfo, value: number): string | null {
+  if (!Number.isFinite(value) || (p.type === "integer" && !Number.isInteger(value))) {
+    return `${p.label} must be a ${p.type === "integer" ? "whole" : "finite"} number`;
+  }
+  if ((p.min !== undefined && value < p.min) || (p.max !== undefined && value > p.max)) {
+    const range = p.min !== undefined && p.max !== undefined ? `from ${p.min} to ${p.max}` : p.min !== undefined ? `${p.min} or more` : `${p.max} or less`;
+    return `${p.label} must be ${range}`;
+  }
+  return null;
+}
+
+/** Why an Indicator can't be calculated with `params`: the first that isn't a value it can take
+ * (paramValueProblem), else the first rule they break together (paramsProblem); else null. A
+ * parameter left out is its default, as the server takes it. */
+export function allParamsProblem(info: IndicatorInfo, params: Readonly<Record<string, number>>): string | null {
+  const full = Object.fromEntries(info.parameters.map((p) => [p.key, params[p.key] ?? p.default]));
+  for (const p of info.parameters) {
+    const problem = paramValueProblem(p, full[p.key]);
+    if (problem) return problem;
+  }
+  return paramsProblem(info, full);
 }
 
 /** What to ask the server for, one per shown copy, in order. */

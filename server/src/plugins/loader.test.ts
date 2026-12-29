@@ -8,7 +8,7 @@ import { pluginSettingName, setPluginEnabled, memorySettingsStore, setSettingsSt
 import { createAiToolRegistry, executeToolCall } from "../llm/toolRegistry.js";
 import type { ToolDef } from "../llm/types.js";
 import { actAsUser } from "./actingUser.js";
-import { loadServerPlugins, notifyPluginsUserRemoved, resetUserRemovedListeners } from "./loader.js";
+import { loadServerPlugins, notifyPluginsUserRemoved, pluginDisplayName, resetUserRemovedListeners } from "./loader.js";
 import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
@@ -1308,6 +1308,15 @@ describe("onUserRemoved", () => {
 });
 
 // Plugin API 2.12.0 (#162): a plugin's Indicators join the core's in the Indicator registry.
+describe("pluginDisplayName (#180)", () => {
+  it("names a Plugin as the Plugins page does: its package name without the scope and the el-dorado-plugin- prefix", () => {
+    expect(pluginDisplayName("@crimsoncowlabs/el-dorado-plugin-tastytrade")).toBe("tastytrade");
+    expect(pluginDisplayName("el-dorado-plugin-paper-broker")).toBe("paper-broker");
+    expect(pluginDisplayName("@acme/charts")).toBe("charts");
+    expect(pluginDisplayName("ex")).toBe("ex");
+  });
+});
+
 describe("registerIndicator", () => {
   const momentum = {
     id: "momentum",
@@ -1345,7 +1354,7 @@ describe("registerIndicator", () => {
     });
     expect(log).not.toHaveBeenCalled();
     expect(indicators.list().map((i) => i.key)).toEqual([...CORE_INDICATORS.map((d) => d.id), "ex:momentum"]);
-    expect(indicators.get("ex:momentum")).toMatchObject({ pluginId: "ex", definition: { name: "Momentum", placement: "pane" } });
+    expect(indicators.get("ex:momentum")).toMatchObject({ pluginId: "ex", pluginName: "ex", definition: { name: "Momentum", placement: "pane" } });
 
     setPluginEnabled("ex", false);
     expect(indicators.list().map((i) => i.key)).not.toContain("ex:momentum");

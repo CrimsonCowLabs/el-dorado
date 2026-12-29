@@ -302,6 +302,25 @@ describe("ChartWidget Price Alerts on Indicators (#171)", () => {
     expect((within(form).getByRole("button", { name: "Create alert" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("edits the lines an alert watches from the chart's alerts menu (#180)", async () => {
+    const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
+    alerts = [alertAt(0, { target: { kind: "indicator", of: sma(20), against: sma(50) }, indicator: { of: "SMA 20", against: "SMA 50", paused: null } })];
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: /^Alert/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit AAPL/ }));
+    const form = await screen.findByRole("form", { name: "Save alert for AAPL" });
+    await within(form).findByLabelText("Against Length");
+    fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "rsi|rsi" } });
+    fireEvent.change(within(form).getByLabelText("Against"), { target: { value: "level" } });
+    fireEvent.change(within(form).getByLabelText("Level"), { target: { value: "70" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save alert" }));
+    await waitFor(() =>
+      expect(sent.find((s) => s.method === "PUT")?.body).toEqual({
+        alert: expect.objectContaining({ price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 20 }, output: "rsi" }, against: "level" } }),
+      })
+    );
+  });
+
   it("lists an alert waiting on a switched-off Plugin as paused, saying why", async () => {
     const momentum = { indicator: "example:momentum", params: { length: 10 }, output: "value" };
     alerts = [

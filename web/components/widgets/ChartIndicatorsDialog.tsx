@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fillStyle, indicatorLabel, outputStyle, paramsOf, paramsProblem, type ShownIndicator } from "../../lib/chartIndicators";
+import { fillStyle, indicatorLabel, outputStyle, paramsOf, paramsProblem, paramValueProblem, type ShownIndicator } from "../../lib/chartIndicators";
 import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
 
@@ -253,9 +253,7 @@ function CopyEditor({
 
 /** Whether `value` is one a parameter can take. */
 function validParam(p: IndicatorParameterInfo, value: number): boolean {
-  if (!Number.isFinite(value)) return false;
-  if (p.type === "integer" && !Number.isInteger(value)) return false;
-  return (p.min === undefined || value >= p.min) && (p.max === undefined || value <= p.max);
+  return paramValueProblem(p, value) === null;
 }
 
 /**

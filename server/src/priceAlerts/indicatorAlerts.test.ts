@@ -47,9 +47,14 @@ let reads: Array<{ symbol: string; window: string; sessions: string; warmup: num
 let quote: JobQuote | null;
 let now: number;
 let fires: AlertFire[];
+/** Runs once as the next history is read, in the middle of a check. */
+let duringRead: (() => void) | null;
 
 const readHistory: ReadHistory = async (symbol, window, sessions, warmup) => {
   reads.push({ symbol, window, sessions, warmup });
+  const during = duringRead;
+  duringRead = null;
+  during?.();
   // As the history service serves warmup bars: up to `warmup` before the window's first bar.
   const first = history.bars.findIndex((b) => b.time >= history.windowStart);
   const candles = history.bars.slice(Math.max(0, first - warmup));
@@ -144,6 +149,7 @@ beforeEach(() => {
   });
   reads = [];
   fires = [];
+  duringRead = null;
   const recordFire = store.recordFire.bind(store);
   vi.spyOn(store, "recordFire").mockImplementation((checked, state, fire, message) => {
     fires.push(fire);
@@ -212,6 +218,33 @@ describe("an SMA 20 / SMA 50 cross alert", () => {
   });
 });
 
+describe("an alert whose lines are edited (#180)", () => {
+  it("watches the new lines afresh, so moving it to lines on the other side never fires it", async () => {
+    const cross = await crossIndex();
+    const alert = store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }))!;
+    // SMA 20 is under SMA 50 three bars before the cross: watched, no fire.
+    dailyUpTo(cross - 3, "2026-12-23");
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(store.active()[0].state.lastPrice).not.toBeNull();
+    // Edited to SMA 5 crossing up SMA 20, which SMA 5 is already above on this bar and the last:
+    // the subject is now on the other side, but the new lines cross on no bar, so it doesn't fire.
+    store.update(ANN, alert.id, input({ kind: "indicator", of: sma(5), against: sma(20) }));
+    expect(store.active()[0].state).toEqual({ lastPrice: null, lastFiredBar: null });
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(store.get(ANN, alert.id)!.status).toBe("active");
+  });
+
+  it("never fires the old lines from a check that was running while it was edited", async () => {
+    const cross = await crossIndex();
+    const alert = store.create(ANN, input({ kind: "indicator", of: sma(20), against: sma(50) }))!;
+    dailyUpTo(cross, "2026-12-29");
+    // The User edits it to SMA 5 crossing up SMA 20 while the check reads the bars for the old lines.
+    duringRead = () => store.update(ANN, alert.id, input({ kind: "indicator", of: sma(5), against: sma(20) }));
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(store.get(ANN, alert.id)).toMatchObject({ status: "active", lastFiredAt: null, target: { of: sma(5), against: sma(20) } });
+  });
+});
+
 describe("other alerts on an Indicator", () => {
   it("fires on the price crossing a line, the live quote moving the last bar as the chart moves it", async () => {
     // 5m bars on 2026-12-29 from 09:30 ET: the price under its SMA 3 until the quote jumps.
@@ -257,6 +290,31 @@ describe("other alerts on an Indicator", () => {
     expect(store.get(ANN, alert.id)!.status).toBe("active");
     exampleOn = true;
     expect(await checkPriceAlerts(deps())).toHaveLength(1);
+  });
+});
+
+describe("an alert on a switched-off Plugin's Indicator (#180)", () => {
+  it("names the Plugin as the Plugins page does, not by its id", () => {
+    registry.register({
+      key: "cp:trades",
+      pluginId: "cp",
+      pluginName: "congress-pro",
+      enabled: () => false,
+      definition: defineIndicator({
+        id: "trades",
+        name: "Trades",
+        placement: "pane",
+        parameters: [],
+        outputs: [{ key: "value", label: "Trades", color: "#ffffff" }],
+        lookback: () => 0,
+        calculate: ({ bars }) => ({ value: bars.map(() => 0) }),
+      }),
+    });
+    const line: IndicatorLineRef = { indicator: "cp:trades", params: {}, output: "value" };
+    expect(indicatorAlertPause(registry, { kind: "indicator", of: line, against: "level" })).toBe("paused: the congress-pro Plugin is switched off");
+    // One no Plugin registered now is named by the only name it has, its key's.
+    const gone: IndicatorLineRef = { indicator: "gone:thing", params: {}, output: "value" };
+    expect(indicatorAlertPause(registry, { kind: "indicator", of: gone, against: "level" })).toBe("paused: the gone Plugin isn't loaded");
   });
 });
 

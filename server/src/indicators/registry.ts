@@ -191,6 +191,9 @@ export interface RegisteredIndicator {
   key: string;
   /** The Plugin that registered it; none for the core's own. */
   pluginId?: string;
+  /** That Plugin's name as the Plugins page shows it ("tastytrade", pluginDisplayName), for a
+   * Price Alert that waits on it (#180); none for the core's own. */
+  pluginName?: string;
   /** Whether it can be listed and calculated right now: its Plugin is switched on. */
   enabled: () => boolean;
   definition: IndicatorDefinition;

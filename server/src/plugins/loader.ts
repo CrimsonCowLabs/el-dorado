@@ -146,6 +146,16 @@ export interface LoadedPlugin {
   setupSteps?: SetupStep[];
 }
 
+/**
+ * A Plugin's name as the Plugins page shows it (web/lib/settingsBoard.ts's pluginBoardName): its
+ * npm package name without the scope and the `el-dorado-plugin-` prefix every Plugin's carries
+ * ("tastytrade" of `@crimsoncowlabs/el-dorado-plugin-tastytrade`). Any other name is kept as it is.
+ */
+export function pluginDisplayName(packageName: string): string {
+  const short = packageName.replace(/^@[^/]+\//, "").replace(/^el-dorado-plugin-/, "");
+  return short || packageName;
+}
+
 /** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */
 export interface StatusProbe {
   baseUrl: string;
@@ -467,6 +477,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
         indicators.register({
           key: pluginIndicatorKey(plugin.id, definition.id),
           pluginId: plugin.id,
+          pluginName: pluginDisplayName(plugin.name),
           enabled: () => isPluginEnabled(plugin),
           definition,
         });

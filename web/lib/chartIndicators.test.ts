@@ -11,6 +11,8 @@ import {
   outputStyle,
   paramsOf,
   paramsProblem,
+  paramValueProblem,
+  allParamsProblem,
   shownIndicators,
   valuesByCopy,
   aheadTimes,
@@ -57,6 +59,24 @@ describe("paramsProblem (#174)", () => {
     expect(paramsProblem(macd, { fast: 26, slow: 26, signal: 9 })).toBe("Fast must be less than Slow");
     expect(paramsProblem(macd, { fast: 40, slow: 26, signal: 9 })).toBe("Fast must be less than Slow");
     expect(paramsProblem(sma, { length: 20 })).toBeNull();
+  });
+});
+
+describe("paramValueProblem and allParamsProblem (#180)", () => {
+  it("say why a parameter's value isn't one it can take, as the server words it", () => {
+    const length = { key: "length", label: "Length", type: "integer" as const, default: 20, min: 1, max: 1000 };
+    expect(paramValueProblem(length, 20)).toBeNull();
+    expect(paramValueProblem(length, 2.5)).toBe("Length must be a whole number");
+    expect(paramValueProblem(length, Number.NaN)).toBe("Length must be a whole number");
+    expect(paramValueProblem(length, 0)).toBe("Length must be from 1 to 1000");
+    expect(paramValueProblem({ ...length, max: undefined }, 0)).toBe("Length must be 1 or more");
+    expect(paramValueProblem({ ...length, type: "number", min: undefined }, Number.POSITIVE_INFINITY)).toBe("Length must be a finite number");
+  });
+
+  it("check each parameter, then the rules between them, a parameter left out taken as its default", () => {
+    expect(allParamsProblem(sma, { length: 0 })).toBe("Length must be 1 or more");
+    expect(allParamsProblem(macd, { fast: 26 })).toBe("Fast must be less than Slow");
+    expect(allParamsProblem(macd, {})).toBeNull();
   });
 });
 

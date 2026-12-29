@@ -10,10 +10,13 @@
 // Or on an Indicator (#171): the price crossing an Indicator's line, two lines crossing (SMA 20
 // through SMA 50), or a line crossing a level (RSI through 70), calculated by the server on the
 // bars of the alert's Bar Interval as the chart calculates them. One on a Plugin's Indicator
-// waits while the Plugin is switched off, and the server says so (`indicator.paused`).
+// waits while the Plugin is switched off, and the server says so (`indicator.paused`). Edited,
+// its lines and their parameters can be changed to any registered Indicator's (#180).
 
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
+import { allParamsProblem } from "./chartIndicators";
 import type { BarInterval } from "./chartState";
+import type { IndicatorInfo } from "./indicatorsApi";
 import { TOOLS, type Drawing, type DrawingTool } from "./drawings";
 
 export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
@@ -171,6 +174,39 @@ export const sameLine = (a: IndicatorLineRef, b: IndicatorLineRef) =>
 export function indicatorTargetProblem(target: IndicatorTarget): string | null {
   if (target.of === "price" && target.against === "level") return "Pick an Indicator's line for the alert.";
   if (target.of !== "price" && target.against !== "level" && sameLine(target.of, target.against)) return "Pick two different lines.";
+  return null;
+}
+
+/** One line an edited alert can be on (#180): a registered Indicator's output, by `key`
+ * (`<Indicator key>|<output>`), named by the Indicator's short name, with the output's label when
+ * it has more than one ("MACD Signal"). */
+export type IndicatorLineOption = { key: string; info: IndicatorInfo; output: string; label: string };
+
+/** Every registered Indicator's lines, in the order they are listed. */
+export function indicatorLineOptions(infos: readonly IndicatorInfo[]): IndicatorLineOption[] {
+  return infos.flatMap((info) =>
+    info.outputs.map((o) => ({
+      key: `${info.key}|${o.key}`,
+      info,
+      output: o.key,
+      label: info.outputs.length > 1 ? `${info.shortName} ${o.label}` : info.shortName,
+    }))
+  );
+}
+
+/** The option a line is, by key; it may name an Indicator that isn't listed now. */
+export const lineOptionKey = (ref: IndicatorLineRef): string => `${ref.indicator}|${ref.output}`;
+
+/** Why an edited alert's lines can't be saved for their parameters, as the server says it
+ * ("MACD: Fast length must be less than Slow length."), or null. A line on an Indicator that
+ * isn't listed (its Plugin is switched off) is the server's to check. */
+export function indicatorParamsProblem(target: IndicatorTarget, infos: readonly IndicatorInfo[]): string | null {
+  for (const line of [target.of, target.against]) {
+    if (typeof line !== "object") continue;
+    const info = infos.find((i) => i.key === line.indicator);
+    const problem = info ? allParamsProblem(info, line.params) : null;
+    if (info && problem) return `${info.name}: ${problem}.`;
+  }
   return null;
 }
 

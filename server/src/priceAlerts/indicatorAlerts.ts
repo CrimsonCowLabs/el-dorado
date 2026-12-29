@@ -124,7 +124,8 @@ export function indicatorAlertPause(registry: IndicatorRegistry, target: Indicat
       continue;
     }
     const plugin = entry?.pluginId ?? pluginOfKey(line.indicator);
-    if (entry && plugin) return `paused: the ${plugin} Plugin is switched off`;
+    // Named as the Plugins page names it, where it is switched back on (#180).
+    if (entry && plugin) return `paused: the ${entry.pluginName ?? plugin} Plugin is switched off`;
     if (plugin) return `paused: the ${plugin} Plugin isn't loaded`;
     return `paused: there's no Indicator "${line.indicator}"`;
   }

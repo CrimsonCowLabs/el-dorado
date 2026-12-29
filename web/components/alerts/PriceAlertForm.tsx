@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { BAR_INTERVALS, type BarInterval } from "../../lib/chartState";
+import { fetchIndicators } from "../../lib/indicatorsApi";
 import {
   ALERT_CONDITION_LABELS,
   ALERT_CONDITIONS,
@@ -12,6 +14,8 @@ import {
   ALERT_SESSIONS,
   alertDraftProblem,
   describeLine,
+  indicatorLineOptions,
+  indicatorParamsProblem,
   sameLine,
   sentInput,
   type AlertCondition,
@@ -23,6 +27,7 @@ import {
   type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
+import IndicatorLineFields from "./IndicatorLineFields";
 
 /**
  * A Price Alert's settings (#165), to make one or edit one: its condition and price, whether it
@@ -33,8 +38,10 @@ import {
  *
  * An alert on an Indicator (#171) names what crosses (the price or a line) and what it crosses (a
  * line or a level), on the bars of its Bar Interval. Made from the chart, both are picked from
- * the chart's Indicator lines (`lineChoices`); edited, they are as they were saved, named by the
- * server (`indicator`), which also says why one on a switched-off Plugin's Indicator waits.
+ * the chart's Indicator lines (`lineChoices`). Edited (#180), they are picked from every
+ * registered Indicator's lines, with their parameters, checked as the server checks them; until
+ * the Indicators are listed, they show as they were saved, named by the server (`indicator`),
+ * which also says why one on a switched-off Plugin's Indicator waits.
  */
 export default function PriceAlertForm({
   initial,
@@ -85,7 +92,19 @@ export default function PriceAlertForm({
     }
     set({ target: next });
   };
-  const problem = alertDraftProblem(withPrice, allHours);
+  // Edited, the lines are picked from the registered Indicators (#180).
+  const editsLines = onIndicator !== null && !lineChoices;
+  const { data: infos } = useQuery({ queryKey: ["indicators"], queryFn: fetchIndicators, enabled: editsLines, staleTime: 30_000 });
+  const options = useMemo(() => (infos ? indicatorLineOptions(infos) : null), [infos]);
+  const savedTarget = initial.target?.kind === "indicator" ? initial.target : null;
+  const savedSide = (side: "of" | "against") => {
+    const ref = savedTarget?.[side];
+    return typeof ref === "object" ? { ref, name: indicator?.[side] ?? null } : null;
+  };
+  // Why it waits is about the lines it was saved on.
+  const linesAsSaved =
+    !!onIndicator && !!savedTarget && JSON.stringify([onIndicator.of, onIndicator.against]) === JSON.stringify([savedTarget.of, savedTarget.against]);
+  const problem = alertDraftProblem(withPrice, allHours) ?? (onIndicator && infos ? indicatorParamsProblem(onIndicator, infos) : null);
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
     set({ sessions: ALERT_SESSIONS.filter((x) => (x === s ? on : draft.sessions.includes(x))) });
 
@@ -145,6 +164,25 @@ export default function PriceAlertForm({
                 </select>
               </label>
             </>
+          ) : options ? (
+            <>
+              <IndicatorLineFields
+                label="Line"
+                plain={{ value: "price", label: "Price" }}
+                value={onIndicator.of}
+                saved={savedSide("of")}
+                options={options}
+                onChange={(of) => set({ target: { ...onIndicator, of } })}
+              />
+              <IndicatorLineFields
+                label="Against"
+                plain={{ value: "level", label: "A level" }}
+                value={onIndicator.against}
+                saved={savedSide("against")}
+                options={options}
+                onChange={(against) => set({ target: { ...onIndicator, against } })}
+              />
+            </>
           ) : (
             <div className="flex items-center gap-2">
               <span className="w-20 dim">Lines</span>
@@ -176,7 +214,7 @@ export default function PriceAlertForm({
               ))}
             </select>
           </label>
-          {indicator?.paused && <p className="amber">{indicator.paused}</p>}
+          {indicator?.paused && linesAsSaved && <p className="amber">{indicator.paused}</p>}
         </>
       ) : draft.target ? (
         <div className="flex items-center gap-2">

@@ -311,6 +311,43 @@ describe("alerts on an Indicator (#171)", () => {
     expect(store.list(ANN)).toEqual([]);
   });
 
+  it("edits the lines an alert watches, and their parameters, checked as a new alert's are (#180)", async () => {
+    const made = await call("POST", "/api/alerts", ann, { alert: cross });
+    const id = made.body.alert.id as string;
+    const put = (target: unknown, change: Record<string, unknown> = {}) => call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, ...change, target } });
+    // A line against a level now: an RSI with its length changed, through 70.
+    const rsi = { indicator: "rsi", params: { length: 9 }, output: "rsi" };
+    const onLevel = await put({ kind: "indicator", of: rsi, against: "level" }, { price: 70 });
+    expect(onLevel.status).toBe(200);
+    expect(onLevel.body.alert).toMatchObject({ price: 70, target: { kind: "indicator", of: rsi, against: "level" }, indicator: { of: "RSI 9", against: null } });
+    // The price against a line, its parameters kept resolved; the level goes.
+    const onPrice = await put({ kind: "indicator", of: "price", against: { indicator: "ema", params: {}, output: "ema" } }, { price: 70 });
+    expect(onPrice.body.alert).toMatchObject({ price: 0, target: { against: { indicator: "ema", params: { length: 20 }, output: "ema" } }, indicator: { of: null, against: "EMA 20" } });
+    // Refused as a new alert is, keeping the alert as it was.
+    const refused = async (target: unknown) => {
+      const res = await put(target);
+      expect(res.status).toBe(400);
+      return res.body.error as string;
+    };
+    expect(await refused({ kind: "indicator", of: { indicator: "nope", params: {}, output: "x" }, against: "level" })).toMatch(/no Indicator "nope"/);
+    expect(await refused({ kind: "indicator", of: "price", against: { indicator: "sma", params: {}, output: "ema" } })).toMatch(/no output "ema"/);
+    expect(await refused({ kind: "indicator", of: "price", against: sma(0) })).toMatch(/Length must be/);
+    const macd = (fast: number, slow: number) => ({ indicator: "macd", params: { fast, slow }, output: "macd" });
+    expect(await refused({ kind: "indicator", of: macd(26, 26), against: "level" })).toBe("MACD: Fast length must be less than Slow length.");
+    expect(await refused({ kind: "indicator", of: "price", against: "level" })).toMatch(/at least one of its lines/);
+    expect(store.get(ANN, id)!.target).toEqual({ kind: "indicator", of: "price", against: { indicator: "ema", params: { length: 20 }, output: "ema" } });
+  });
+
+  it("starts an alert's watch afresh when its lines are edited (#180)", async () => {
+    const made = await call("POST", "/api/alerts", ann, { alert: { ...cross, firing: "once-per-bar" } });
+    const [checked] = store.active();
+    store.recordWatch(checked, { lastPrice: 199, lastFiredBar: "2026-12-29" });
+    await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...cross, firing: "once-per-bar", target: { kind: "indicator", of: sma(5), against: sma(20) } } });
+    const [after] = store.active();
+    expect(after.state).toEqual({ lastPrice: null, lastFiredBar: null });
+    expect(after.revision).toBe(checked.revision + 1);
+  });
+
   it("says an alert on a Plugin's Indicator is paused while the Plugin is switched off, keeps it, and lets it be edited", async () => {
     const momentum = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
     const made = await call("POST", "/api/alerts", ann, { alert: { ...alert, price: 0, target: { kind: "indicator", of: momentum, against: "level" } } });

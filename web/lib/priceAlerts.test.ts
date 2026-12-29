@@ -15,8 +15,12 @@ import {
   lineLevelAt,
   newLineAlertInput,
   newIndicatorAlertInput,
+  indicatorLineOptions,
+  indicatorParamsProblem,
+  lineOptionKey,
   type PriceAlert,
 } from "./priceAlerts";
+import type { IndicatorInfo } from "./indicatorsApi";
 import { newDrawing } from "./drawings";
 
 // Price Alerts (#165) on the web app's side: how one reads, starts and is checked before it's sent.
@@ -189,5 +193,48 @@ describe("an alert on an Indicator (#171)", () => {
     expect(alertDraftProblem({ ...inputOf(cross), target: { kind: "indicator", of: "price", against: "level" } }, false)).toBe("Pick an Indicator's line for the alert.");
     expect(alertDraftProblem({ ...inputOf(cross), price: Number.NaN, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBe("Enter a level.");
     expect(alertDraftProblem({ ...inputOf(cross), price: -1.5, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBeNull();
+  });
+});
+
+describe("an edited alert's lines (#180)", () => {
+  const sma: IndicatorInfo = {
+    key: "sma",
+    name: "Simple Moving Average",
+    shortName: "SMA",
+    placement: "price",
+    parameters: [{ key: "length", label: "Length", type: "integer", default: 20, min: 1 }],
+    outputs: [{ key: "sma", label: "SMA", kind: "line", color: "#ffd966" }],
+  };
+  const macd: IndicatorInfo = {
+    key: "macd",
+    name: "MACD",
+    shortName: "MACD",
+    placement: "pane",
+    parameters: [
+      { key: "fast", label: "Fast length", type: "integer", default: 12, lessThan: "slow" },
+      { key: "slow", label: "Slow length", type: "integer", default: 26 },
+    ],
+    outputs: [
+      { key: "macd", label: "MACD", kind: "line", color: "#ff9900" },
+      { key: "signal", label: "Signal", kind: "line", color: "#4fc3f7" },
+    ],
+  };
+
+  it("are picked from every registered Indicator's outputs, named as the legend names them", () => {
+    expect(indicatorLineOptions([sma, macd]).map((o) => [o.key, o.label])).toEqual([
+      ["sma|sma", "SMA"],
+      ["macd|macd", "MACD MACD"],
+      ["macd|signal", "MACD Signal"],
+    ]);
+    expect(lineOptionKey({ indicator: "example:momentum", params: {}, output: "value" })).toBe("example:momentum|value");
+  });
+
+  it("can't be saved with parameters their Indicator refuses, said as the server says it", () => {
+    const of = { indicator: "sma", params: { length: 0 }, output: "sma" };
+    expect(indicatorParamsProblem({ kind: "indicator", of, against: "level" }, [sma, macd])).toBe("Simple Moving Average: Length must be 1 or more.");
+    const against = { indicator: "macd", params: { fast: 30, slow: 26 }, output: "signal" };
+    expect(indicatorParamsProblem({ kind: "indicator", of: "price", against }, [sma, macd])).toBe("MACD: Fast length must be less than Slow length.");
+    // One on an Indicator that isn't listed now is the server's to check.
+    expect(indicatorParamsProblem({ kind: "indicator", of: { indicator: "example:momentum", params: { length: -1 }, output: "value" }, against: "level" }, [sma])).toBeNull();
   });
 });
