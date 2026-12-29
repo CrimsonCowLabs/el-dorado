@@ -213,7 +213,7 @@ A near-black, slightly blue steel palette with exactly two signal hues, amber an
 - **Text** (#ebe8e0) and **Text Muted** (#a4a9b0): body copy, and intro lines, labels, column heads and non-open board rows.
 
 ### Link Groups
-A symbol-aware Workspace widget's Link Group (#167) is shown by colour: the ⛓ in its title bar and the swatches of its menu. **Amber** is the active symbol's group, in Lamp Amber (#ffb020); the four others are **Link Blue** (#4fc3f7), **Link Green** (#81c784), **Link Violet** (#ba68c8) and **Link Pink** (#f06292). They name a group and say nothing else, so they are the one exception to the Two Lamps Rule, and appear only on a Link Group's ⛓ and swatch. The UI reads them as the CSS tokens `--link-amber`, `--link-blue`, `--link-green`, `--link-violet` and `--link-pink`, declared on `:root` in `web/app/globals.css` (the Workspace's stylesheet, where the title bars are), through `LINK_GROUP_COLOR` in `web/lib/linkGroups.ts`.
+A symbol-aware Workspace widget's Link Group (#167) is shown by colour: the ⛓ in its title bar and the swatches of its menu. **Amber** is the active symbol's group, in Lamp Amber (#ffb020); the four others are **Link Blue** (#4fc3f7), **Link Green** (#81c784), **Link Violet** (#ba68c8) and **Link Pink** (#f06292). They name a group and say nothing else, so they are an exception to the Two Lamps Rule, and appear only on a Link Group's ⛓ and swatch. The UI reads them as the CSS tokens `--link-amber`, `--link-blue`, `--link-green`, `--link-violet` and `--link-pink`, declared on `:root` in `web/app/globals.css` (the Workspace's stylesheet, where the title bars are), through `LINK_GROUP_COLOR` in `web/lib/linkGroups.ts`.
 
 ### Named Rules
 **The Two Lamps Rule.** Amber means now or act; red means closed or refused. No other hue appears (bar the Link Group colours, which only name a group), and neither appears as decoration. On the Settings board a lit amber lamp means **set, and no check has failed**: a row that is set but not checked yet stays lit, its value cell reading "not checked yet". Unlit (Amber Glass) means not set or off; red means a failed check, a refused key or an expired sign-in. The board's other lamps are `checking` (a check runs) and `saving` (its panel saves), Amber Glass that breathes; `locked`, steel, set by environment; and `unknown`, Amber Glass held dim, for a row whose data couldn't load, which claims nothing. A Plugin's setup steps in its panel lead with the same lamps: lit for a done step, unlit for one to do, red for a failed one (a step done when connected, while the connection's last check failed); an informational step has none.
@@ -254,7 +254,7 @@ Single column by default, a two-column grid only where the sign-in page has its 
 
 Flat. Depth comes from material, not from shadow: a steel frame (5px on the panel, 6px on the wordmark and board) around a matte face, the steel itself a vertical gradient with a fine horizontal grain, edged by a 1px Steel Edge line, with a 1px black line inside the panel frame. There is no drop shadow on any surface.
 
-**Floating over the chart.** The chart widget's menus and panels (the top bar's menus, a Chart Overlay marker's tip, the selected Drawing's menu and the text and Fib Levels panels under it; `web/components/widgets/chartWidget.css`) cast no shadow either: each is Panel Face edged by a 1px Steel Low (#6b7179) line, which stands it off the chart's darker Well (#176).
+**Floating over the chart.** The chart widget's menus and panels (the top bar's menus, a Chart Overlay marker's tip, the selected Drawing's menu and the text and Fib Levels panels under it; `web/components/widgets/chartWidget.css`) cast no shadow either: each is Panel Face edged by a 1px Steel Low (#6b7179) line, which stands it off the chart's darker Well (#0c0d0f). Since #176.
 
 **Shadow Vocabulary** (lamps only):
 - **Lamp, unlit** (`inset 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 2px 2px rgb(255 255 255 / 0.12)`): the glass bezel on CLOSED and NEXT lamps.
@@ -321,7 +321,7 @@ An item's steel `so-panel`, titled with its name (#85). Its body holds its field
 ## Do's and Don'ts
 
 ### Do:
-- **Do** declare every token of this world on the `.board-world` root in `board.css`, and opt a page in with that one class; keep rules only the signed-out pages need under `.signed-out` in `signedOut.css`. The Workspace and the TopBar keep `globals.css` until the Workspace restyle adopts this world on purpose.
+- **Do** declare every token of this world on the `.board-world` root in `board.css`, and opt a page in with that one class; keep rules only the signed-out pages need under `.signed-out` in `signedOut.css`. The Workspace and the TopBar keep `globals.css` until the Workspace restyle adopts this world on purpose; the one token of this document declared there is the Link Group colours (`--link-*` on `:root`), since the title bars that show them are the Workspace's.
 - **Do** keep amber (#ffb020) for now and for the one primary action, and red (#f0706a, lamp #b0453e) for closed and refused.
 - **Do** show errors in place in the panel as `so-error` with its red lamp dot and `role="alert"`, never as toasts.
 - **Do** set the board's voice (titles, labels, buttons, board text) in Barlow Condensed caps and prose and inputs in Public Sans with tabular figures.

@@ -5,7 +5,7 @@
  * Sans with tabular figures for the numbers; amber marks what is picked, as a lit lamp. The
  * faces come from board.css's @font-face rules. Every rule is under .chart-widget, so the rest
  * of the Workspace keeps globals.css's look. A menu or panel floating over the chart casts no
- * shadow (DESIGN.md, Elevation & Depth): Panel Face edged in Steel Low stands it off the well (#176).
+ * shadow (DESIGN.md, Elevation & Depth, #176): Panel Face edged in Steel Low stands it off the well.
  */
 
 .chart-widget {
