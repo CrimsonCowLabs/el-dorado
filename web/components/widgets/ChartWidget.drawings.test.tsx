@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { useDrawingsStore } from "../../lib/drawingsStore";
 import { DEFAULT_FIB_LEVELS, LINE_TOOLS, OTHER_TOOLS, TOOLS, type Drawing, type DrawingTool } from "../../lib/drawings";
-import type { DrawingsLayer } from "./chartDrawingsLayer";
+import { DrawingsLayer } from "./chartDrawingsLayer";
 import ChartWidget from "./ChartWidget";
 
 // #160: Drawings on the chart widget, driven with pointer events and keys in happy-dom. The chart
@@ -63,6 +63,7 @@ let server: Map<string, Drawing>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   if (url.startsWith("/api/search")) return new Response("[]");
+  if (url === "/api/chart-overlays") return new Response(JSON.stringify({ overlays: [] }));
   if (url.startsWith("/api/drawings")) {
     const u = new URL(url, "http://x");
     if (method === "GET") {
@@ -105,7 +106,7 @@ async function show(count = 1) {
       <Harness count={count} />
     </QueryClientProvider>
   );
-  await waitFor(() => expect(fake.primitives.length).toBeGreaterThanOrEqual(count));
+  await waitFor(() => expect(fake.primitives.filter((p) => p instanceof DrawingsLayer).length).toBeGreaterThanOrEqual(count));
   await waitFor(() => expect(useDrawingsStore.getState().bySymbol.AAPL?.loaded).toBe(true));
   return view;
 }
@@ -378,7 +379,9 @@ const SHAPES: Record<(typeof OTHER_TOOLS)[number], { points: At[]; body: At }> =
   text: { points: [at(10, 100)], body: { x: xOf(10) + 15, y: yOf(100) + 10 } },
   measure: { points: [at(10, 100), at(20, 120)], body: at(13, 104) },
 };
-const layerOf = (n = 0) => fake.primitives[n] as DrawingsLayer;
+// Each chart's Drawings layer, in the order the charts were made; its Chart Overlays' layer
+// (#164) rides on the price series too.
+const layerOf = (n = 0) => fake.primitives.filter((p): p is DrawingsLayer => p instanceof DrawingsLayer)[n];
 
 describe("#161's tools", () => {
   it("are in the toolbar after the line tools", async () => {

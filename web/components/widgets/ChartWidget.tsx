@@ -3,7 +3,7 @@
 import "../board/board.css";
 import "./chartWidget.css";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createChart,
@@ -20,6 +20,8 @@ import {
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
+import { MARKER_TOLERANCE, markerAt, MAX_SHOWN_EVENTS, placeOverlayEvents, type MarkerSpot, type OverlayEvents } from "../../lib/chartOverlays";
+import { fetchChartOverlays, fetchOverlayEvents, type ChartOverlayEvent } from "../../lib/chartOverlaysApi";
 import {
   barsFingerprint,
   calculationBars,
@@ -61,6 +63,7 @@ import {
   readChartState,
   removeIndicator,
   requestedInterval,
+  toggleOverlay,
   updateIndicator,
   type ChartState,
   type ChartType,
@@ -78,6 +81,8 @@ import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
 import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
+import { OverlayLayer } from "./chartOverlayLayer";
+import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 
@@ -523,6 +528,48 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setLegend(drawn.length > 0 ? drawn[drawn.length - 1] : null);
   }, [drawn]);
 
+  // ---- Chart Overlays (#164): events marked at their bars, the core's and each switched-on Plugin's ----
+  const { data: overlayInfos, error: overlaysError } = useQuery({
+    queryKey: ["chart-overlays"],
+    queryFn: fetchChartOverlays,
+    // A Plugin switched on or off shows in the menu, and its markers come or go, within the minute.
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  // The ones turned on that are registered now, in the order they were turned on: their rows.
+  const shownOverlays = useMemo(
+    () => state.overlays.flatMap((key) => overlayInfos?.find((i) => i.key === key) ?? []),
+    [state.overlays, overlayInfos]
+  );
+  const overlayResults = useQueries({
+    combine: combineOverlayResults,
+    queries: shownOverlays.map((info) => ({
+      queryKey: ["chart-overlay-events", info.key, symbol],
+      queryFn: () => fetchOverlayEvents(info.key, symbol),
+      // Filings and earnings dates change a few times a day at most.
+      staleTime: 10 * 60_000,
+      refetchInterval: 30 * 60_000,
+    })),
+  });
+  const overlayGroups = useMemo(() => {
+    const shown: OverlayEvents[] = shownOverlays.flatMap((info, i) => {
+      const events = overlayResults[i]?.data;
+      return events ? [{ info, events }] : [];
+    });
+    return placeOverlayEvents(shown, drawn.map((c) => c.time), Date.now() / 1000);
+  }, [shownOverlays, overlayResults, drawn]);
+  const overlayErrors = useMemo(() => {
+    const out = new Map<string, string>();
+    shownOverlays.forEach((info, i) => {
+      const err = overlayResults[i]?.error;
+      if (err) out.set(info.key, err.message);
+    });
+    return out;
+  }, [shownOverlays, overlayResults]);
+  const overlayLayerRef = useRef<OverlayLayer | null>(null);
+  // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
+  const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -549,11 +596,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     });
     chartRef.current = chart;
     const unmountDrawings = mountDrawings(chart);
+    overlayLayerRef.current = new OverlayLayer(chart);
 
     const onRange = (r: ChartLogicalRange | null) => {
       if (!r || !userDrivingRef.current) return;
       userMovedRef.current = true;
       pendingViewRef.current = null;
+      // A marker's details stay with the marker, which the User just moved.
+      setOverlayTip(null);
       saveViewSoon();
       if (nearFirstBar(r)) loadOlderRef.current();
     };
@@ -612,6 +662,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       el.removeEventListener("touchmove", drive);
       el.removeEventListener("pointerup", savePanes);
       unmountDrawings();
+      overlayLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -661,6 +712,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     chart.applyOptions({ timeScale: time.timeScale, localization: time.localization });
     set.setBars(drawn, showExtended);
     showDrawings(set.price, drawn);
+    overlayLayerRef.current?.attachTo(set.price);
     // Reset the live-tick baseline to the fresh authoritative last candle —
     // this is what reconciles any in-progress live ticks with the server data.
     lastMergedCandleRef.current = drawn[drawn.length - 1] ?? null;
@@ -695,6 +747,54 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   useEffect(() => {
     seriesRef.current?.setIndicators(drawn, indicatorValues);
   }, [drawn, indicatorValues, structureKey, hasBars]);
+
+  // The Chart Overlays' markers, set after the series above are (re)built.
+  useEffect(() => {
+    const layer = overlayLayerRef.current;
+    layer?.setGroups(overlayGroups);
+    // A marker whose details show keeps them over new bars or events, where it is now.
+    setOverlayTip((prev) => {
+      const spot = prev && layer?.spots().find((s) => s.group.id === prev.spot.group.id);
+      return prev && spot ? { spot, pinned: prev.pinned } : null;
+    });
+  }, [overlayGroups, structureKey, hasBars]);
+  useEffect(() => {
+    overlayLayerRef.current?.setHovered(overlayTip?.spot.group.id ?? null);
+  }, [overlayTip]);
+
+  // A marker's events show while the pointer is over it, and from a tap or click until the next
+  // one elsewhere.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !hasBars) return;
+    const hit = (e: PointerEvent | MouseEvent, touch: boolean) => {
+      const box = el.getBoundingClientRect();
+      const spots = overlayLayerRef.current?.spots() ?? [];
+      return markerAt(spots, { x: e.clientX - box.left, y: e.clientY - box.top }, touch ? MARKER_TOLERANCE.touch : MARKER_TOLERANCE.mouse);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.buttons) return;
+      const spot = hit(e, false);
+      setOverlayTip((prev) => {
+        if (prev?.pinned) return prev;
+        if (!spot) return null;
+        return prev?.spot.group.id === spot.group.id ? prev : { spot, pinned: false };
+      });
+    };
+    const onLeave = () => setOverlayTip((prev) => (prev?.pinned ? prev : null));
+    const onClick = (e: MouseEvent) => {
+      const spot = hit(e, (e as PointerEvent).pointerType === "touch");
+      setOverlayTip(spot ? { spot, pinned: true } : null);
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+    el.addEventListener("click", onClick);
+    return () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      el.removeEventListener("click", onClick);
+    };
+  }, [hasBars]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
@@ -811,6 +911,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
         />
+        <ChartOverlaysMenu
+          on={state.overlays}
+          infos={overlayInfos}
+          listError={overlaysError ? (overlaysError as Error).message : null}
+          errors={overlayErrors}
+          onToggle={(key) => save(toggleOverlay(state, key))}
+        />
         {EXT_RANGES.has(range) && (
           <button
             type="button"
@@ -883,6 +990,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             </div>
           )}
           <div ref={containerRef} className="w-full h-full chart-canvas" />
+          {overlayTip && <OverlayTip spot={overlayTip.spot} />}
         </div>
       </div>
       <div className="chart-bar chart-presets" role="group" aria-label="Chart Window">
@@ -899,6 +1007,50 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** One Chart Overlay's events query, as the chart reads it: kept the same between renders while
+ * none of the queries changes, so the markers are placed again only when their events change. */
+function combineOverlayResults(results: Array<{ data?: ChartOverlayEvent[]; error: Error | null }>) {
+  return results.map((r) => ({ data: r.data, error: r.error }));
+}
+
+/** When an event happened, as its marker's details say it: its day, or its moment in local time. */
+function eventWhen(event: ChartOverlayEvent): string {
+  if (event.date !== undefined) return event.date;
+  return event.time === undefined ? "" : new Date(event.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** A marker's events (#164), over the marker: the overlay's name, then each event's title, when
+ * and details, the first few of a crowded bar's and how many more. */
+function OverlayTip({ spot }: { spot: MarkerSpot }) {
+  const { group } = spot;
+  const shown = group.events.slice(0, MAX_SHOWN_EVENTS);
+  const more = group.events.length - shown.length;
+  return (
+    <div
+      className="chart-overlay-tip"
+      role="tooltip"
+      aria-label={`${group.overlay.name} on this bar`}
+      style={{ left: spot.x, top: spot.y - spot.r - 6 }}
+    >
+      <div className="chart-overlay-tip-name" style={{ color: group.overlay.color }}>
+        {group.overlay.name}
+        {group.ahead ? " (upcoming)" : ""}
+      </div>
+      {shown.map((event, i) => (
+        <div key={i} className="chart-overlay-tip-event">
+          <div>
+            <b>{event.title}</b> <span className="chart-overlay-tip-when">{eventWhen(event)}</span>
+          </div>
+          {event.details.map((line, j) => (
+            <div key={j}>{line}</div>
+          ))}
+        </div>
+      ))}
+      {more > 0 && <div className="chart-overlay-tip-when">and {more} more</div>}
     </div>
   );
 }

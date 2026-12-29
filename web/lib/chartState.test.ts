@@ -5,12 +5,14 @@ import {
   CHART_WINDOWS,
   COPY_COLORS,
   MAX_CHART_INDICATORS,
+  MAX_CHART_OVERLAYS,
   DEFAULT_CHART_STATE,
   pickInterval,
   pickPreset,
   readChartState,
   removeIndicator,
   requestedInterval,
+  toggleOverlay,
   updateIndicator,
   WINDOW_INTERVAL,
   type ChartState,
@@ -42,6 +44,7 @@ describe("readChartState", () => {
       ],
       ext: true,
       paneSizes: { price: 3, "rsi-1": 1 },
+      overlays: ["insider", "example:proverbs"],
     };
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -194,5 +197,29 @@ describe("a chart's Indicator copies", () => {
   it("removes a copy with its pane's saved size", () => {
     const state = { ...addIndicator(empty, macd), paneSizes: { price: 2, "macd-1": 0.5 } };
     expect(removeIndicator(state, "macd-1")).toMatchObject({ indicators: [], paneSizes: { price: 2 } });
+  });
+});
+
+// #164: which Chart Overlays a chart has on, saved with it.
+describe("a chart's Chart Overlays", () => {
+  it("has earnings on by default, for a chart saved before #164 too", () => {
+    expect(DEFAULT_CHART_STATE.overlays).toEqual(["earnings"]);
+    expect(readChartState({ window: "1Y" }).overlays).toEqual(["earnings"]);
+  });
+
+  it("keeps none when all were turned off", () => {
+    expect(readChartState({ overlays: [] }).overlays).toEqual([]);
+  });
+
+  it("reads back each key once, dropping what isn't one, up to the most a chart keeps", () => {
+    expect(readChartState({ overlays: ["congress", 3, "congress", "a b", "example:proverbs"] }).overlays).toEqual(["congress", "example:proverbs"]);
+    const many = Array.from({ length: MAX_CHART_OVERLAYS + 5 }, (_, i) => `p:o${i}`);
+    expect(readChartState({ overlays: many }).overlays).toHaveLength(MAX_CHART_OVERLAYS);
+  });
+
+  it("turns one on after those already on, and off again", () => {
+    const on = toggleOverlay(DEFAULT_CHART_STATE, "congress");
+    expect(on.overlays).toEqual(["earnings", "congress"]);
+    expect(toggleOverlay(on, "earnings").overlays).toEqual(["congress"]);
   });
 });

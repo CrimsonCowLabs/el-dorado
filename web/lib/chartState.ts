@@ -93,6 +93,12 @@ export type ChartState = {
   ext: boolean;
   /** Each pane's share of the chart's height, by pane (`price`, or an Indicator copy's id). */
   paneSizes: Record<string, number>;
+  /**
+   * The Chart Overlays turned on (#164), by key ("earnings", "example:proverbs"), in the order
+   * they were turned on, which is their markers' rows from the bottom up. One that isn't
+   * registered now (its Plugin is switched off) is kept, and marked again once it is.
+   */
+  overlays: string[];
 };
 
 export const DEFAULT_CHART_STATE: ChartState = {
@@ -103,7 +109,11 @@ export const DEFAULT_CHART_STATE: ChartState = {
   indicators: [{ id: "SMA20", indicator: "sma", params: { length: 20 }, styles: {} }],
   ext: false,
   paneSizes: {},
+  overlays: ["earnings"],
 };
+
+/** The most Chart Overlays one chart keeps turned on. */
+export const MAX_CHART_OVERLAYS = 20;
 
 /**
  * The eight fixed Indicators before #162, as the copies of registered Indicators they became,
@@ -180,6 +190,17 @@ function readIndicators(raw: unknown): ChartIndicator[] {
   return out;
 }
 
+/** The saved Chart Overlays: each a key once, at most MAX_CHART_OVERLAYS; the default when there
+ * is no list (a chart saved before #164). */
+function readOverlays(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return DEFAULT_CHART_STATE.overlays;
+  const out: string[] = [];
+  for (const key of raw) {
+    if (typeof key === "string" && ID.test(key) && !out.includes(key) && out.length < MAX_CHART_OVERLAYS) out.push(key);
+  }
+  return out;
+}
+
 /** A widget's saved chart state, every field checked and defaulted. */
 export function readChartState(raw: unknown): ChartState {
   if (!isObject(raw)) return DEFAULT_CHART_STATE;
@@ -203,7 +224,15 @@ export function readChartState(raw: unknown): ChartState {
     indicators,
     ext: typeof raw.ext === "boolean" ? raw.ext : d.ext,
     paneSizes,
+    overlays: readOverlays(raw.overlays),
   };
+}
+
+/** A Chart Overlay turned on (after those already on) or off. */
+export function toggleOverlay(state: ChartState, key: string): ChartState {
+  if (state.overlays.includes(key)) return { ...state, overlays: state.overlays.filter((k) => k !== key) };
+  if (state.overlays.length >= MAX_CHART_OVERLAYS) return state;
+  return { ...state, overlays: [...state.overlays, key] };
 }
 
 /** A Chart Window picked as a zoom preset: its Bar Interval and its span. */

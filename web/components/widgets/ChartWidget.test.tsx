@@ -52,8 +52,12 @@ vi.mock("@tanstack/react-query", () => ({
     if (options.queryKey[0] === "indicators") return { data: [SMA_INFO], error: null };
     if (options.queryKey[0] === "indicator-lookback") return { data: lookback.bars, isError: false };
     if (options.queryKey[0] === "indicator-values") return valuesQueryMock(options) ?? { data: undefined };
+    // Chart Overlays (#164): none listed here; ChartWidget.interaction.test.tsx marks them.
+    if (options.queryKey[0] === "chart-overlays") return { data: [], error: null };
     return historyQueryMock(options);
   },
+  useQueries: (options: { queries: unknown[]; combine: (results: unknown[]) => unknown }) =>
+    options.combine(options.queries.map(() => ({ data: undefined, error: null }))),
 }));
 
 const widget = (): WidgetInstance => ({

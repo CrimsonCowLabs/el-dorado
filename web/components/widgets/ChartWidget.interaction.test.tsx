@@ -17,7 +17,7 @@ const fake = vi.hoisted(() => {
     onRange: null as ((r: Range) => void) | null,
     setRanges: [] as NonNullable<Range>[],
     options: [] as unknown[],
-    panes: [] as Array<{ factor: number; setStretchFactor(f: number): void; getStretchFactor(): number }>,
+    panes: [] as Array<{ factor: number; setStretchFactor(f: number): void; getStretchFactor(): number; getHeight(): number }>,
   };
   const series = () => ({
     setData: vi.fn(),
@@ -38,6 +38,7 @@ const fake = vi.hoisted(() => {
           getStretchFactor() {
             return this.factor;
           },
+          getHeight: () => 400,
         });
       }
       return series();
@@ -52,6 +53,9 @@ const fake = vi.hoisted(() => {
       subscribeVisibleLogicalRangeChange: (h: (r: Range) => void) => {
         state.onRange = h;
       },
+      // Bar n of what is drawn is at x = 10 + 20n (the Chart Overlays' markers, #164).
+      logicalToCoordinate: (l: number) => 10 + l * 20,
+      width: () => 2000,
     }),
     subscribeCrosshairMove: vi.fn(),
     applyOptions: vi.fn((o: unknown) => state.options.push(o)),
@@ -137,6 +141,21 @@ const indicatorServer = { pluginOn: false, cloudOn: false, lookback: 200 };
 type Calculation = { bars: number[][]; anchor: number; indicators: Array<{ indicator: string; params: Record<string, number> }> };
 const calculations: Calculation[] = [];
 
+// The server's Chart Overlays (#164): the core's, the example plugin's while `pluginOn`, and each
+// one's events for the symbol.
+const OVERLAY_INFOS = [
+  { key: "earnings", name: "Earnings", label: "E", color: "#ffb020" },
+  { key: "insider", name: "Insider trades", label: "I", color: "#4fc3f7" },
+  { key: "congress", name: "Congress trades", label: "C", color: "#ba68c8" },
+];
+const PROVERBS_INFO = { key: "example:proverbs", pluginId: "example", name: "Proverbs (example)", label: "P", color: "#ffd966" };
+const dayOf = (i: number) => new Date((START + i * DAY) * 1000).toISOString().slice(0, 10);
+const overlayServer = {
+  pluginOn: false,
+  events: {} as Record<string, unknown[]>,
+  failing: new Set<string>(),
+};
+
 let olderAnswer: (before: number, bars: number) => ReturnType<typeof bar>[];
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
@@ -147,6 +166,15 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
         indicators: [...CORE_INFOS, ...(indicatorServer.pluginOn ? [MOMENTUM_INFO] : []), ...(indicatorServer.cloudOn ? CLOUD_INFOS : [])],
       })
     );
+  }
+  if (url === "/api/chart-overlays") {
+    return new Response(JSON.stringify({ overlays: [...OVERLAY_INFOS, ...(overlayServer.pluginOn ? [PROVERBS_INFO] : [])] }));
+  }
+  if (url.startsWith("/api/chart-overlays/")) {
+    const key = decodeURIComponent(url.split("/")[3]);
+    if (key === PROVERBS_INFO.key && !overlayServer.pluginOn) return new Response(JSON.stringify({ error: "switched off" }), { status: 404 });
+    if (overlayServer.failing.has(key)) return new Response(JSON.stringify({ error: "SEC EDGAR is down" }), { status: 502 });
+    return new Response(JSON.stringify({ events: overlayServer.events[key] ?? [] }));
   }
   if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: indicatorServer.lookback }));
   if (url === "/api/indicators/calculate") {
@@ -207,6 +235,9 @@ beforeEach(() => {
   fake.state.panes = [];
   indicatorServer.pluginOn = false;
   indicatorServer.cloudOn = false;
+  overlayServer.pluginOn = false;
+  overlayServer.events = {};
+  overlayServer.failing = new Set();
   indicatorServer.lookback = 200;
   calculations.length = 0;
   live.price = undefined;
@@ -660,5 +691,134 @@ describe("ChartWidget Indicators", () => {
     await waitFor(() => expect(calculations.length).toBeGreaterThan(before));
     // The last bar posted is the one the live quote moved.
     await waitFor(() => expect(calculations.at(-1)?.bars.at(-1)?.[4]).toBe(12.5));
+  });
+});
+
+describe("ChartWidget Chart Overlays (#164)", () => {
+  // The window's drawn bars are served[200] on: bar n of them is at x = 10 + 20n, and a marker's
+  // row is up from the price pane's 400px bottom (chartOverlays.ts).
+  const xOf = (servedIndex: number) => 10 + (servedIndex - 200) * 20;
+  const ROW = [0, 1, 2].map((row) => 400 - 4 - 7 - row * 17);
+  const pointAt = (container: HTMLElement, servedIndex: number, row = 0) => {
+    fireEvent.pointerMove(canvas(container), { clientX: xOf(servedIndex), clientY: ROW[row], pointerType: "mouse", buttons: 0 });
+  };
+  const tip = () => screen.queryByRole("tooltip");
+  const openMenu = () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Overlays/ }));
+    return screen.getByRole("menu", { name: "Chart Overlays" });
+  };
+
+  it("marks earnings by default at their bar, and shows the details on hover", async () => {
+    overlayServer.events.earnings = [{ date: dayOf(210), title: "Earnings for the quarter ending Sep 2026", details: ["EPS 1.52 vs 1.50 forecast"] }];
+    const { container } = show();
+    await loaded();
+    await waitFor(() => {
+      pointAt(container, 210);
+      expect(tip()).toBeTruthy();
+    });
+    expect(tip()?.textContent).toContain("Earnings for the quarter ending Sep 2026");
+    expect(tip()?.textContent).toContain("EPS 1.52 vs 1.50 forecast");
+    expect(tip()?.textContent).toContain(dayOf(210));
+
+    // Off the marker, its details go.
+    pointAt(container, 215);
+    expect(tip()).toBeNull();
+  });
+
+  it("shows a marker's details on a tap until the next tap elsewhere", async () => {
+    overlayServer.events.earnings = [{ date: dayOf(230), title: "Earnings", details: [] }];
+    const { container } = show();
+    await loaded();
+    const tapAt = (servedIndex: number) => fireEvent.click(canvas(container), { clientX: xOf(servedIndex), clientY: ROW[0] });
+    await waitFor(() => {
+      tapAt(230);
+      expect(tip()).toBeTruthy();
+    });
+    // A pointer passing elsewhere leaves a tapped marker's details up.
+    pointAt(container, 240);
+    expect(tip()).toBeTruthy();
+    tapAt(240);
+    expect(tip()).toBeNull();
+  });
+
+  it("turns insider and Congress trades on from the Overlays menu, saved with the widget, each on its own row", async () => {
+    overlayServer.events.insider = [{ date: dayOf(220), title: "Jane Doe (CFO)", details: ["Open market sale"], color: "#ff3d3d" }];
+    overlayServer.events.congress = [{ date: dayOf(220), title: "Sen. A. Member (Senate)", details: ["Bought $1,001 - $15,000"] }];
+    const { container } = show();
+    await loaded();
+    const menu = openMenu();
+    expect(within(menu).getAllByRole("menuitemcheckbox").map((i) => [i.textContent, i.getAttribute("aria-checked")])).toEqual([
+      ["EEarnings", "true"],
+      ["IInsider trades", "false"],
+      ["CCongress trades", "false"],
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: /Insider trades/ }));
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: /Congress trades/ }));
+    expect(saved()).toMatchObject({ overlays: ["earnings", "insider", "congress"] });
+
+    // A row each, in the order they were turned on, up from earnings', empty here.
+    await waitFor(() => {
+      pointAt(container, 220, 2);
+      expect(tip()?.textContent).toContain("Sen. A. Member (Senate)");
+    });
+    pointAt(container, 220, 1);
+    expect(tip()?.textContent).toContain("Jane Doe (CFO)");
+    pointAt(container, 220, 0);
+    expect(tip()).toBeNull();
+
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: /Insider trades/ }));
+    expect(saved()).toMatchObject({ overlays: ["earnings", "congress"] });
+  });
+
+  it("comes back after a reload with the saved Chart Overlays", async () => {
+    show({ overlays: ["congress"] });
+    await loaded();
+    const menu = openMenu();
+    await waitFor(() => expect(within(menu).getByRole("menuitemcheckbox", { name: /Congress trades/ }).getAttribute("aria-checked")).toBe("true"));
+    expect(within(menu).getByRole("menuitemcheckbox", { name: /Earnings/ }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("button", { name: /^Overlays 1/ })).toBeTruthy();
+  });
+
+  it("lists and marks the example plugin's Chart Overlay while the plugin is on, and neither once it is switched off", async () => {
+    overlayServer.pluginOn = true;
+    overlayServer.events["example:proverbs"] = [{ date: dayOf(225), title: "A crowd proverb", details: ["Buy the rumour, sell the news."] }];
+    const { container } = show();
+    await loaded();
+    let menu = openMenu();
+    fireEvent.click(await within(menu).findByRole("menuitemcheckbox", { name: /Proverbs \(example\)/ }));
+    expect(saved()).toMatchObject({ overlays: ["earnings", "example:proverbs"] });
+    // The proverbs are on the second row, over earnings', empty here.
+    await waitFor(() => {
+      pointAt(container, 225, 1);
+      expect(tip()?.textContent).toContain("Buy the rumour, sell the news.");
+    });
+
+    overlayServer.pluginOn = false;
+    await act(() => client.invalidateQueries({ queryKey: ["chart-overlays"] }));
+    menu = screen.getByRole("menu", { name: "Chart Overlays" });
+    await waitFor(() => expect(within(menu).queryByRole("menuitemcheckbox", { name: /Proverbs/ })).toBeNull());
+    pointAt(container, 225, 1);
+    pointAt(container, 225, 0);
+    expect(tip()).toBeNull();
+    // It stays turned on for this chart, so it comes back with the plugin.
+    expect(saved()).toMatchObject({ overlays: ["earnings", "example:proverbs"] });
+  });
+
+  it("marks nothing and says nothing is wrong for a symbol with no events", async () => {
+    const { container } = show({ overlays: ["earnings", "insider", "congress"] });
+    await loaded();
+    const menu = openMenu();
+    await waitFor(() => expect(within(menu).getAllByRole("menuitemcheckbox")).toHaveLength(3));
+    for (const i of [200, 210, 249]) for (const row of [0, 1, 2]) pointAt(container, i, row);
+    expect(tip()).toBeNull();
+    expect(within(menu).queryByText("unavailable")).toBeNull();
+  });
+
+  it("says so beside an overlay whose events couldn't be had", async () => {
+    overlayServer.failing.add("insider");
+    show({ overlays: ["insider"] });
+    await loaded();
+    const menu = openMenu();
+    await waitFor(() => expect(within(menu).getByText("unavailable").getAttribute("title")).toBe("SEC EDGAR is down"));
   });
 });

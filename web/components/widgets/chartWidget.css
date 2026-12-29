@@ -1,6 +1,6 @@
 /*
  * The chart widget's TradingView-style frame (#158) in DESIGN.md's palette and type: a top
- * bar (symbol, Bar Interval, chart type, Indicators, EXT, maximize), the OHLC legend top left
+ * bar (symbol, Bar Interval, chart type, Indicators, Overlays, EXT, maximize), the OHLC legend top left
  * and the zoom presets along the bottom. Barlow Condensed in caps for the bars' voice, Public
  * Sans with tabular figures for the numbers; amber marks what is picked, as a lit lamp. The
  * faces come from board.css's @font-face rules. Every rule is under .chart-widget, so the rest
@@ -469,6 +469,74 @@
 .chart-widget .chart-drawings-empty {
   padding: 6px 10px;
   color: var(--cw-muted);
+}
+
+/* The Overlays menu (#164): each Chart Overlay, with its marker, turned on or off. */
+.chart-widget .chart-overlays {
+  width: 16em;
+  padding: 4px 0;
+}
+.chart-widget .chart-overlays-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chart-widget .chart-overlays-marker {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--cw-well);
+}
+.chart-widget .chart-overlays-item:not(.active) .chart-overlays-marker {
+  opacity: 0.35;
+}
+.chart-widget .chart-overlays-name {
+  flex: 1;
+}
+.chart-widget .chart-overlays-error {
+  font-size: 11px;
+}
+
+/* A Chart Overlay marker's events (#164), over the marker. */
+.chart-widget .chart-overlay-tip {
+  position: absolute;
+  z-index: 20;
+  transform: translate(-50%, -100%);
+  max-width: min(22em, 90%);
+  padding: 4px 8px;
+  pointer-events: none;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-feature-settings: "tnum" 1;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cw-muted);
+  background: var(--cw-face);
+  border: 1px solid var(--cw-rule);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+}
+.chart-widget .chart-overlay-tip-name {
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.chart-widget .chart-overlay-tip-event + .chart-overlay-tip-event {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--cw-row-rule);
+}
+.chart-widget .chart-overlay-tip-event b {
+  font-weight: 500;
+  color: var(--cw-text);
+}
+.chart-widget .chart-overlay-tip-when {
+  color: var(--cw-steel-lo);
 }
 
 .chart-widget .chart-swatch {
