@@ -253,3 +253,176 @@
   /* Pan and pinch belong to the chart on a tablet, not to the page. */
   touch-action: none;
 }
+
+/* The left Drawings toolbar (#160): a narrow face strip of tool buttons; the picked tool is lit
+   amber, as the top bar's picked buttons are. */
+.chart-widget .chart-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  width: 30px;
+  padding: 3px 0;
+  background: var(--cw-face);
+  border-right: 1px solid var(--cw-rule);
+}
+
+.chart-widget .chart-tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--cw-muted);
+  background: transparent;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+}
+.chart-widget .chart-tool:hover {
+  color: var(--cw-text);
+  background: var(--cw-flap-top);
+}
+.chart-widget .chart-tool.active {
+  color: var(--cw-amber);
+  border-left-color: var(--cw-amber);
+}
+.chart-widget .chart-tool:focus-visible {
+  outline: 1px solid var(--cw-amber);
+  outline-offset: -1px;
+}
+
+.chart-widget .chart-tools-sep {
+  width: 18px;
+  height: 1px;
+  margin: 3px 0;
+  background: var(--cw-rule);
+}
+
+/* The Drawings list opens to the right of the toolbar. */
+.chart-widget .chart-drawings-list {
+  top: 0;
+  left: calc(100% + 4px);
+  min-width: 20em;
+  max-height: 18em;
+  overflow-y: auto;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 12px;
+  color: var(--cw-text);
+}
+.chart-widget .chart-drawings-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chart-widget .chart-drawings-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.chart-widget .chart-drawings-list li[data-selected="true"] {
+  background: var(--cw-flap-top);
+}
+.chart-widget .chart-drawings-list li.hidden-drawing .chart-drawings-name {
+  color: var(--cw-steel-lo);
+}
+.chart-widget .chart-drawings-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 4px;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 12px;
+  font-feature-settings: "tnum" 1;
+  text-align: left;
+  color: var(--cw-text);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chart-widget .chart-drawings-empty {
+  padding: 6px 10px;
+  color: var(--cw-muted);
+}
+
+.chart-widget .chart-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1px solid rgb(0 0 0 / 0.4);
+}
+
+/* The selected Drawing's menu floats over the top right of the chart, left of the price scale and
+   clear of the legend top left. */
+.chart-widget .chart-drawing-menu {
+  position: absolute;
+  top: 4px;
+  right: 64px;
+  max-width: calc(100% - 72px);
+  overflow-x: auto;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  background: var(--cw-face);
+  border: 1px solid var(--cw-rule);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.5);
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--cw-muted);
+  white-space: nowrap;
+}
+.chart-widget .chart-drawing-menu-name {
+  padding: 0 6px;
+  color: var(--cw-flap-text);
+}
+.chart-widget .chart-swatch-btn {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.chart-widget .chart-swatch-btn.active {
+  border-bottom-color: var(--cw-amber);
+}
+.chart-widget .chart-swatch-btn:focus-visible {
+  outline: 1px solid var(--cw-amber);
+  outline-offset: -1px;
+}
+/* A finger needs bigger targets than a mouse. */
+@media (pointer: coarse) {
+  .chart-widget .chart-tools {
+    width: 38px;
+  }
+  .chart-widget .chart-tool {
+    width: 34px;
+    height: 34px;
+  }
+  .chart-widget .chart-swatch-btn {
+    width: 28px;
+    height: 30px;
+  }
+}

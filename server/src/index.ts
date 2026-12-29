@@ -13,6 +13,7 @@ import { mountUserRoutes } from "./routes/users.js";
 import { mountApiTokenRoutes } from "./routes/apiTokens.js";
 import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
+import { mountDrawingRoutes } from "./routes/drawings.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { eachUsersDeviceCodeSignIn, mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountAuthRoutes } from "./routes/auth.js";
@@ -21,6 +22,7 @@ import { mountInviteRoutes } from "./routes/invites.js";
 import { openInviteStore } from "./invites.js";
 import { mountWorkspaceRoutes } from "./routes/workspace.js";
 import { openWorkspaceStore } from "./workspace.js";
+import { openDrawingStore } from "./drawings.js";
 import { openUserStore } from "./userStore.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
@@ -234,6 +236,9 @@ mountApiTokenRoutes(app, apiTokenStore);
 // Markers (ADR-0010, eodgooch/OpenTerminal#174): setup.completedAt, which decides whether the Setup Wizard
 // shows. Kept on the server, one set per User (#63), so a new browser doesn't start onboarding again.
 mountMarkerRoutes(app);
+// Drawings (#160): each User's trend lines, horizontal lines and the rest, per symbol, kept here
+// beside their Workspace so every chart of the symbol, on any device, shows the same ones.
+mountDrawingRoutes(app, openDrawingStore(db));
 // Provider Sign-in (ADR-0014, eodgooch/OpenTerminal#237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server, each User's their own (#69); see routes/providerSignIn.ts.
 mountProviderSignInRoutes(app, deviceCodeSignIns.flowFor);

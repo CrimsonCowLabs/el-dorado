@@ -19,7 +19,14 @@ const fake = vi.hoisted(() => {
     options: [] as unknown[],
     panes: [] as Array<{ factor: number; setStretchFactor(f: number): void; getStretchFactor(): number }>,
   };
-  const series = () => ({ setData: vi.fn(), update: vi.fn(), priceScale: () => ({ applyOptions: vi.fn() }) });
+  const series = () => ({
+    setData: vi.fn(),
+    update: vi.fn(),
+    priceScale: () => ({ applyOptions: vi.fn() }),
+    // The Drawings layer (#160) rides on the price series.
+    attachPrimitive: vi.fn(),
+    detachPrimitive: vi.fn(),
+  });
   const chart = {
     addSeries: vi.fn((_type: unknown, _options: unknown, pane = 0) => {
       while (state.panes.length <= pane) {
@@ -73,6 +80,7 @@ const windowStart = served[200].time;
 let olderAnswer: (before: number, bars: number) => ReturnType<typeof bar>[];
 const fetchMock = vi.fn(async (url: string) => {
   if (url.startsWith("/api/search")) return new Response("[]");
+  if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
   const q = new URL(url, "http://x").searchParams;
   if (q.has("before")) {
     const before = Number(q.get("before"));

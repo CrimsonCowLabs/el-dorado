@@ -4,7 +4,7 @@
 // a fresh install (db.ts), so the Accounts page and the AI have somewhere to record a trade.
 //
 // Deleting a User deletes every row of their personal data, in every table that has a `user_id`
-// (db.ts's OWNED_TABLES, the Workspace) and their own Settings in `user_settings` (Markers, Trade
+// (db.ts's OWNED_TABLES, the Workspace, their Drawings) and their own Settings in `user_settings` (Markers, Trade
 // Grants, the Trading Switch, per-user Plugin Settings such as Broker credentials), in the
 // transaction that deletes the User (UserStore.remove). Their Stored Images, files on disk, go
 // once that has committed, and every Plugin is told (onUserRemoved, Plugin API 2.7.0) so it can
@@ -34,7 +34,7 @@ const tableExists = (db: Database.Database, name: string) =>
  */
 export function deleteUsersRows(db: Database.Database, userId: number): void {
   db.pragma("defer_foreign_keys = ON");
-  for (const table of [...OWNED_TABLES, "workspace", "user_settings"]) {
+  for (const table of [...OWNED_TABLES, "workspace", "drawings", "user_settings"]) {
     if (!tableExists(db, table)) continue;
     if (table === "audit_log") deleteAuditLog(db, userId);
     else db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);

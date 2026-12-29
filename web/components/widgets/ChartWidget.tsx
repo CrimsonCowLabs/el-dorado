@@ -58,8 +58,11 @@ import type { Point } from "../../lib/indicators";
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
+import ChartDrawingMenu from "./ChartDrawingMenu";
+import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
 import ChartIndicatorsMenu from "./ChartIndicatorsMenu";
 import ChartSymbolSearch from "./ChartSymbolSearch";
+import { useChartDrawings } from "./useChartDrawings";
 
 const ts = (t: number) => t as UTCTimestamp;
 const toMap = (pts: Point[]) => new Map(pts.map((p) => [p.time, p.value]));
@@ -231,6 +234,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Baseline for merging live ticks: the last authoritative candle, extended
   // in place as ticks come in, until the next history refetch replaces it.
   const lastMergedCandleRef = useRef<Candle | null>(null);
+  // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
+  const drawings = useChartDrawings(symbol, containerRef);
+  const { mount: mountDrawings, show: showDrawings } = drawings;
 
   const { data: history, error } = useQuery({
     queryKey: interval ? ["history", symbol, range, sessions, interval] : ["history", symbol, range, sessions],
@@ -479,6 +485,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: true },
     });
     chartRef.current = chart;
+    const unmountDrawings = mountDrawings(chart);
 
     const onRange = (r: ChartLogicalRange | null) => {
       if (!r || !userDrivingRef.current) return;
@@ -541,12 +548,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       el.removeEventListener("touchstart", drive);
       el.removeEventListener("touchmove", drive);
       el.removeEventListener("pointerup", savePanes);
+      unmountDrawings();
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
       drawnTimesRef.current = [];
     };
-  }, [hasBars, save, saveViewSoon]);
+  }, [hasBars, save, saveViewSoon, mountDrawings]);
 
   // A maximized chart has no page to scroll, so the wheel scrolls and zooms it.
   useEffect(() => {
@@ -577,6 +585,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const time = chartTimeOptions(drawn);
     chart.applyOptions({ timeScale: time.timeScale, localization: time.localization });
     set.setData(drawn, indicatorData, showExtended);
+    showDrawings(set.price, drawn);
     // Reset the live-tick baseline to the fresh authoritative last candle —
     // this is what reconciles any in-progress live ticks with the server data.
     lastMergedCandleRef.current = drawn[drawn.length - 1] ?? null;
@@ -604,7 +613,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       userDrivingRef.current = false;
       timeScale.setVisibleLogicalRange(target);
     }
-  }, [drawn, indicatorData, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon]);
+  }, [drawn, indicatorData, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
@@ -659,6 +668,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Typing a symbol while the chart is focused opens the symbol search with that key.
   const onChartKey = (e: React.KeyboardEvent) => {
+    if (search.open) return;
+    // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
+    if (drawings.onKey(e)) return;
     if (search.open || e.ctrlKey || e.metaKey || e.altKey) return;
     if ((e.target as HTMLElement).closest("input, select, textarea")) return;
     if (!/^[a-z0-9^]$/i.test(e.key)) return;
@@ -749,30 +761,34 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       {/* An empty window is expected, not an error: YTD before the year's
           first trading bar (eodgooch/OpenTerminal#230). Nothing is drawn, warmup bars included. */}
       {!error && range === "YTD" && candles?.length === 0 && <div className="p-2 dim">No trading yet this year</div>}
-      <div className="relative flex-1 min-h-0">
-        {legend && (
-          <div className="chart-legend">
-            <div className="chart-legend-row">
-              <span className="chart-legend-symbol">{symbol}</span>
-              <span className="chart-legend-interval">{servedLabel ?? state.interval}</span>
-              <span>O <b>{fmt(legend.open)}</b></span>
-              <span>H <b className="up">{fmt(legend.high)}</b></span>
-              <span>L <b className="down">{fmt(legend.low)}</b></span>
-              <span>C <b className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</b></span>
-              <span>Vol <b>{fmtBig(legend.volume)}</b></span>
-            </div>
-            {indicatorRows.length > 0 && (
+      <div className="chart-body flex flex-1 min-h-0">
+        <ChartDrawingsToolbar drawings={drawings} />
+        <div className="relative flex-1 min-h-0 min-w-0">
+          <ChartDrawingMenu drawings={drawings} />
+          {legend && (
+            <div className="chart-legend">
               <div className="chart-legend-row">
-                {indicatorRows.map((r) => (
-                  <span key={r.label}>
-                    {r.label} <b style={{ color: r.color }}>{r.value}</b>
-                  </span>
-                ))}
+                <span className="chart-legend-symbol">{symbol}</span>
+                <span className="chart-legend-interval">{servedLabel ?? state.interval}</span>
+                <span>O <b>{fmt(legend.open)}</b></span>
+                <span>H <b className="up">{fmt(legend.high)}</b></span>
+                <span>L <b className="down">{fmt(legend.low)}</b></span>
+                <span>C <b className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</b></span>
+                <span>Vol <b>{fmtBig(legend.volume)}</b></span>
               </div>
-            )}
-          </div>
-        )}
-        <div ref={containerRef} className="w-full h-full chart-canvas" />
+              {indicatorRows.length > 0 && (
+                <div className="chart-legend-row">
+                  {indicatorRows.map((r) => (
+                    <span key={r.label}>
+                      {r.label} <b style={{ color: r.color }}>{r.value}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <div ref={containerRef} className="w-full h-full chart-canvas" />
+        </div>
       </div>
       <div className="chart-bar chart-presets" role="group" aria-label="Chart Window">
         {CHART_WINDOWS.map((w) => (
