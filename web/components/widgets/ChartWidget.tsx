@@ -1317,8 +1317,17 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setOverlayTip(null);
     dispatchReplay({ type: "exit" });
   };
-  // Picking: a click on the chart (not the end of a drag) replays from the bar under it.
+  // Picking: a click on the chart (not the end of a drag) replays from the bar under it. The
+  // Drawing tool picked is put aside first, so the click doesn't place a Drawing as well (#178).
+  const pickReplayStart = () => {
+    drawings.pickTool(null);
+    dispatchReplay({ type: "pick" });
+  };
   const picking = replay.mode === "picking";
+  // A Drawing tool picked meanwhile takes the clicks again: the picking is given up for it.
+  useEffect(() => {
+    if (picking && drawings.tool) dispatchReplay({ type: "exit" });
+  }, [picking, drawings.tool, dispatchReplay]);
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !hasBars || !picking) return;
@@ -1408,6 +1417,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     }
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
+    // Escape then leaves a replay, or the picking of its start bar, as Exit replay does (#178). An
+    // open menu took the key before it got here; restoring a maximized chart waits for the next one.
+    if (e.key === "Escape" && replay.mode !== "off" && !e.defaultPrevented && !(e.target as HTMLElement).closest("input, textarea")) {
+      e.preventDefault();
+      exitReplay();
+      return;
+    }
     // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
     // price, else at the last close.
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
@@ -1557,7 +1573,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           className={`chart-btn ${replay.mode !== "off" ? "active" : ""}`}
           aria-pressed={replay.mode !== "off"}
           title={replay.mode === "off" ? "Bar replay: pick a bar, then step or play on from it" : "Leave the replay for the live chart"}
-          onClick={() => (replay.mode === "off" ? dispatchReplay({ type: "pick" }) : exitReplay())}
+          onClick={() => (replay.mode === "off" ? pickReplayStart() : exitReplay())}
         >
           Replay
         </button>
@@ -1751,7 +1767,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
                 </option>
               ))}
             </select>
-            <button type="button" className="chart-btn" title="Leave the replay for the live chart" onClick={exitReplay}>
+            <button type="button" className="chart-btn" title="Leave the replay for the live chart (Escape)" onClick={exitReplay}>
               Exit replay
             </button>
           </div>

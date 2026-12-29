@@ -7,6 +7,7 @@ import type { Candle } from "../../lib/api";
 import type { OverlayGroup } from "../../lib/chartOverlays";
 import type { PriceAlert } from "../../lib/priceAlerts";
 import { CALCULATION_INTERVAL_MS } from "../../lib/chartIndicators";
+import { useDrawingsStore } from "../../lib/drawingsStore";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { OverlayLayer } from "./chartOverlayLayer";
 import ChartWidget from "./ChartWidget";
@@ -254,9 +255,11 @@ beforeEach(() => {
   server.calculating = Promise.resolve();
   server.bars = null;
   live.price = undefined;
+  useDrawingsStore.setState({ bySymbol: {}, pending: {}, saveError: null, alertError: null, alertsVersion: 0 });
 });
 afterEach(() => {
   cleanup();
+  useDrawingsStore.setState({ pending: {} });
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -416,6 +419,99 @@ describe("bar replay", () => {
     live.price = 501;
     rerender(view);
     await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: aapl[49].time, close: 501 }));
+  });
+
+  it("is left with Escape, as with Exit replay, the live ticks coming again", async () => {
+    const view = show({ window: "1D", interval: "5m" });
+    await loaded();
+    await replayFrom(35);
+    live.price = 500;
+    rerender(view);
+    // A maximized chart is restored by the Workspace's Escape, but only once the replay is left.
+    let restoring = false;
+    const onKey = (e: KeyboardEvent) => (restoring = !e.defaultPrevented);
+    window.addEventListener("keydown", onKey);
+    try {
+      fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+      await loaded();
+      expect(screen.queryByText("● REPLAY")).toBeNull();
+      expect(restoring).toBe(false);
+      await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: aapl[49].time, close: 500 }));
+      fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+      expect(restoring).toBe(true);
+    } finally {
+      window.removeEventListener("keydown", onKey);
+    }
+  });
+
+  it("is left with Escape while its start bar is being picked", async () => {
+    show({});
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+    expect(screen.queryByText("Click a bar to replay from")).toBeNull();
+    expect(screen.getByRole("button", { name: "Replay", pressed: false })).toBeTruthy();
+  });
+
+  it("closes an open menu with Escape before leaving", async () => {
+    show({});
+    await loaded();
+    await replayFrom(30);
+    fireEvent.click(screen.getByRole("button", { name: "Overlays" }));
+    expect(screen.getByRole("menu", { name: "Chart Overlays" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Chart Overlays" })).toBeNull();
+    expect(screen.getByText("● REPLAY")).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("AAPL chart"), { key: "Escape" });
+    await loaded();
+    expect(screen.queryByText("● REPLAY")).toBeNull();
+  });
+
+  it("cancels a half-placed Drawing with Escape before leaving", async () => {
+    show({});
+    await loaded();
+    await replayFrom(30);
+    const canvas = document.querySelector(".chart-canvas")!;
+    fireEvent.click(screen.getByRole("button", { name: "Trend line" }));
+    fireEvent.pointerDown(canvas, { clientX: 10 + 5 * 20, clientY: 50, button: 0, buttons: 1, pointerType: "mouse" });
+    fireEvent.pointerUp(window, { clientX: 10 + 5 * 20, clientY: 50, button: 0, pointerType: "mouse" });
+    const chart = screen.getByLabelText("AAPL chart");
+    // The half-placed Drawing, then the tool, then the replay.
+    fireEvent.keyDown(chart, { key: "Escape" });
+    expect(screen.getByText("● REPLAY")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Trend line", pressed: true })).toBeTruthy();
+    fireEvent.keyDown(chart, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Trend line", pressed: false })).toBeTruthy();
+    expect(screen.getByText("● REPLAY")).toBeTruthy();
+    fireEvent.keyDown(chart, { key: "Escape" });
+    await loaded();
+    expect(screen.queryByText("● REPLAY")).toBeNull();
+    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toEqual([]);
+  });
+
+  it("puts the Drawing tool aside while its start bar is picked, so the click places no Drawing", async () => {
+    show({});
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Horizontal line" }));
+    expect(screen.getByRole("button", { name: "Horizontal line", pressed: true })).toBeTruthy();
+    await replayFrom(30);
+    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toEqual([]);
+    expect(screen.getByRole("button", { name: "Horizontal line", pressed: false })).toBeTruthy();
+  });
+
+  it("stops picking its start bar when a Drawing tool is picked, so the click places the Drawing", async () => {
+    show({});
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Horizontal line" }));
+    expect(screen.queryByText("Click a bar to replay from")).toBeNull();
+    const canvas = document.querySelector(".chart-canvas")!;
+    fireEvent.pointerDown(canvas, { clientX: 10 + 30 * 20, clientY: 50, button: 0, buttons: 1, pointerType: "mouse" });
+    fireEvent.pointerUp(window, { clientX: 10 + 30 * 20, clientY: 50, button: 0, pointerType: "mouse" });
+    fireEvent.click(canvas, { clientX: 10 + 30 * 20, clientY: 50 });
+    expect(useDrawingsStore.getState().bySymbol.AAPL?.drawings ?? []).toHaveLength(1);
+    expect(screen.queryByText("● REPLAY")).toBeNull();
+    expect(shownBars()).toBe(aapl.length);
   });
 
   it("sets a Price Alert at the real last price, not the replayed one", async () => {
