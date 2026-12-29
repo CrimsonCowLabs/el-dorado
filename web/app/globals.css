@@ -13,6 +13,12 @@
   --needs-setup: #4fc3f7;
   --text: #d9d9d9;
   --text-dim: #808080;
+  /* The Link Group colours (#167), DESIGN.md's tokens (#176): amber is its Lamp Amber, the others link-<group>. */
+  --link-amber: #ffb020;
+  --link-blue: #4fc3f7;
+  --link-green: #81c784;
+  --link-violet: #ba68c8;
+  --link-pink: #f06292;
 }
 
 html,

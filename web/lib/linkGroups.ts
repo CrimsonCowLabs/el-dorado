@@ -18,12 +18,14 @@ export type LinkGroup = (typeof LINK_GROUPS)[number];
 /** The active symbol's group: where a widget linked before #167 is, and a new widget starts. */
 export const ACTIVE_GROUP: LinkGroup = "amber";
 
+/** Each group's colour, as its CSS token (DESIGN.md's Link Group colours, declared on :root in
+ * globals.css): amber is the palette's Lamp Amber, the others link-blue, link-green and so on. */
 export const LINK_GROUP_COLOR: Record<LinkGroup, string> = {
-  amber: "#ffb020",
-  blue: "#4fc3f7",
-  green: "#81c784",
-  violet: "#ba68c8",
-  pink: "#f06292",
+  amber: "var(--link-amber)",
+  blue: "var(--link-blue)",
+  green: "var(--link-green)",
+  violet: "var(--link-violet)",
+  pink: "var(--link-pink)",
 };
 
 export const LINK_GROUP_NAME: Record<LinkGroup, string> = {

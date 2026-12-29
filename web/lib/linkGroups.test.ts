@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   barForTime,
   chartLinkBus,
   DEFAULT_LINK_SYNC,
+  LINK_GROUP_COLOR,
+  LINK_GROUPS,
   linkSync,
   pluginWidgetInstance,
   readLinkGroups,
@@ -122,5 +126,26 @@ describe("pluginWidgetInstance", () => {
     expect(pluginWidgetInstance({ id: "w", type: "x", link: "amber" }, "AAPL")).toEqual({ id: "w", type: "x", linked: true });
     expect(pluginWidgetInstance({ id: "w", type: "x", link: "blue", symbol: "MSFT" }, "NVDA")).toEqual({ id: "w", type: "x", symbol: "NVDA", linked: false });
     expect(pluginWidgetInstance({ id: "w", type: "x", linked: false, symbol: "MSFT" }, "MSFT")).toEqual({ id: "w", type: "x", symbol: "MSFT", linked: false });
+  });
+});
+
+describe("LINK_GROUP_COLOR (#176)", () => {
+  const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+  // DESIGN.md's colour tokens, from its front matter: `  name: "#hex"`.
+  const frontMatter = read("../DESIGN.md").split(/^---$/m)[1];
+  const designToken = (name: string) => new RegExp(`^  ${name}: "(#[0-9a-f]{6})"$`, "im").exec(frontMatter)?.[1];
+  const root = /:root\s*\{([^}]*)\}/.exec(read("../app/globals.css"))?.[1] ?? "";
+  const cssToken = (name: string) => new RegExp(`${name}:\\s*(#[0-9a-f]{6});`, "i").exec(root)?.[1];
+
+  it("is each group's CSS token, so the menu and the title bar read DESIGN.md's palette", () => {
+    for (const g of LINK_GROUPS) expect(LINK_GROUP_COLOR[g]).toBe(`var(--link-${g})`);
+  });
+
+  it("declares each token on :root as DESIGN.md lists it: amber is the palette's amber, the rest link-<group>", () => {
+    for (const g of LINK_GROUPS) {
+      const hex = designToken(g === "amber" ? "amber" : `link-${g}`);
+      expect(hex, g).toBeDefined();
+      expect(cssToken(`--link-${g}`)?.toLowerCase(), g).toBe(hex!.toLowerCase());
+    }
   });
 });
