@@ -38,6 +38,9 @@ export interface Workspace {
   widgets: Record<string, unknown>[];
   layout: Record<string, unknown>[];
   watchlist: string[];
+  /** Each link group's symbol and what its charts share (#167), the web app's business like a
+   * widget's own state; absent while the User has set none. */
+  linkGroups?: Record<string, unknown>;
 }
 
 /** A User's stored Workspace, or `workspace: null` at version 0 before they saved one. Its
@@ -75,13 +78,14 @@ export function workspaceProblem(value: unknown): string | null {
   if (!Array.isArray(watchlist) || !watchlist.every((s) => typeof s === "string")) {
     return "A Workspace's watchlist is an array of symbols.";
   }
+  if (value.linkGroups !== undefined && !isObject(value.linkGroups)) return "A Workspace's linkGroups is an object.";
   return null;
 }
 
 /** Only the Workspace's own fields, so nothing else sent along is stored. */
 function workspaceOf(value: Workspace): Workspace {
-  const { activeSymbol, widgets, layout, watchlist } = value;
-  return { activeSymbol, widgets, layout, watchlist };
+  const { activeSymbol, widgets, layout, watchlist, linkGroups } = value;
+  return { activeSymbol, widgets, layout, watchlist, ...(linkGroups !== undefined && { linkGroups }) };
 }
 
 /**

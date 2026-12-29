@@ -77,3 +77,36 @@ describe("what the local copy of the Workspace keeps (ADR-0017, #43)", () => {
     expect(Object.keys(saved).sort()).toEqual(["activeSymbol", "layout", "watchlist", "widgets"]);
   });
 });
+
+describe("link groups and tiling presets over a reload (#167)", () => {
+  it("reads a widget linked before #167 as in the amber group, and an unlinked one as in none", async () => {
+    const { useTerminal } = await import("../store/terminal");
+    const { widgetLink } = await import("../lib/linkGroups");
+    await useTerminal.persist.rehydrate();
+    const [first, second] = useTerminal.getState().widgets;
+    expect([widgetLink(first), widgetLink(second)]).toEqual(["amber", null]);
+  });
+
+  it("brings back the groups and a preset's tiles as they were saved", async () => {
+    const { useTerminal } = await import("../store/terminal");
+    await useTerminal.persist.rehydrate();
+    const st = useTerminal.getState();
+    st.tileCharts(4, 24);
+    const chart = useTerminal.getState().widgets.find((w) => w.type === "chart")!;
+    st.setWidgetLink(chart.id, "blue");
+    st.setLinkSync("blue", { time: true });
+    const { layout, linkGroups, widgets } = useTerminal.getState();
+
+    // A reload: the page starts from the defaults, then reads its local copy.
+    const copy = memory.get("eldorado-workspace")!;
+    expect(Object.keys(JSON.parse(copy).state)).toContain("linkGroups");
+    useTerminal.getState().resetWorkspace();
+    memory.set("eldorado-workspace", copy);
+    await useTerminal.persist.rehydrate();
+    expect(useTerminal.getState().layout).toEqual(layout);
+    expect(useTerminal.getState().widgets).toEqual(JSON.parse(JSON.stringify(widgets)));
+    expect(useTerminal.getState().linkGroups).toEqual(linkGroups);
+    // The chart had its own symbol, MSFT, which the group took.
+    expect(linkGroups.blue).toMatchObject({ symbol: "MSFT", sync: { time: true } });
+  });
+});

@@ -2,6 +2,18 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { BarInterval } from "../lib/chartState";
+import { tileCharts as tiled, type TilePreset } from "../lib/chartTiling";
+import {
+  ACTIVE_GROUP,
+  DEFAULT_LINK_SYNC,
+  readLinkGroups,
+  shownSymbol,
+  widgetLink,
+  type LinkGroup,
+  type LinkGroups,
+  type LinkSync,
+} from "../lib/linkGroups";
 import { renamedLocalStorage } from "../lib/renamedStorage";
 import { normalizeSymbol } from "../lib/symbol";
 import { getWidget } from "../lib/widgetRegistry";
@@ -16,8 +28,13 @@ export type WidgetType = string;
 export type WidgetInstance = {
   id: string;
   type: WidgetType;
+  /** Its own symbol, shown when it is in no link group. */
   symbol?: string;
-  linked: boolean; // follows the globally active symbol
+  /** Its link group (#167, lib/linkGroups.ts): amber follows the active symbol, another colour
+   * its group's symbol; null for none. Read through widgetLink(), never directly. */
+  link?: LinkGroup | null;
+  /** Before #167: true for the amber group, false for none. Read when `link` is missing, never written. */
+  linked?: boolean;
   /** The widget's own saved state, kept with the Workspace (#158): the chart's Bar Interval,
    * view, chart type, Indicators, EXT and pane sizes (lib/chartState.ts). Plain JSON; each
    * widget type reads its own and defaults what it doesn't find. */
@@ -31,6 +48,8 @@ type TerminalState = {
   widgets: WidgetInstance[];
   layout: LayoutItem[];
   watchlist: string[];
+  /** Each link group's own symbol and what its charts share (#167). */
+  linkGroups: LinkGroups;
   commandOpen: boolean;
   /** The Tour (ADR-0010, eodgooch/OpenTerminal#175) is running. Not persisted, so a reload never restarts it. */
   tourOpen: boolean;
@@ -43,8 +62,20 @@ type TerminalState = {
   setTourOpen: (open: boolean) => void;
   addWidget: (type: WidgetType, symbol?: string) => void;
   removeWidget: (id: string) => void;
+  /** Sets a widget's own symbol, taking it out of its link group (the title bar's ticker). */
   setWidgetSymbol: (id: string, symbol: string) => void;
-  toggleLinked: (id: string) => void;
+  /** A symbol picked in a widget (the chart's symbol search): for its whole link group, or its own. */
+  pickWidgetSymbol: (id: string, symbol: string) => void;
+  /** Puts a widget in a link group, or none, without its symbol jumping: one joining a group
+   * with no symbol yet gives it its own, and one leaving keeps the symbol it showed. */
+  setWidgetLink: (id: string, group: LinkGroup | null) => void;
+  /** Turns what a group's charts share on or off; turning on the Bar Interval's takes `interval`
+   * (the chart it was turned on from) as the group's. */
+  setLinkSync: (group: LinkGroup, change: Partial<LinkSync>, interval?: BarInterval) => void;
+  /** The Bar Interval a group's charts share, while they share one. */
+  setLinkInterval: (group: LinkGroup, interval: BarInterval) => void;
+  /** Tiles `preset` chart widgets over the top `rows` grid rows (lib/chartTiling.ts). */
+  tileCharts: (preset: TilePreset, rows: number) => void;
   setWidgetState: (id: string, state: Record<string, unknown>) => void;
   setLayout: (layout: LayoutItem[]) => void;
   addToWatchlist: (s: string) => void;
@@ -53,11 +84,11 @@ type TerminalState = {
 };
 
 const DEFAULT_WIDGETS: WidgetInstance[] = [
-  { id: "w-chart", type: "chart", linked: true },
-  { id: "w-quote", type: "quote", linked: true },
-  { id: "w-watchlist", type: "watchlist", linked: false },
-  { id: "w-news", type: "news", linked: true },
-  { id: "w-macro", type: "macro", linked: false },
+  { id: "w-chart", type: "chart", link: ACTIVE_GROUP },
+  { id: "w-quote", type: "quote", link: ACTIVE_GROUP },
+  { id: "w-watchlist", type: "watchlist", link: null },
+  { id: "w-news", type: "news", link: ACTIVE_GROUP },
+  { id: "w-macro", type: "macro", link: null },
 ];
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
@@ -84,6 +115,7 @@ export const useTerminal = create<TerminalState>()(
   persist(
     (set) => ({
       ...DEFAULT_WORKSPACE,
+      linkGroups: {},
       commandOpen: false,
       tourOpen: false,
       maximizedWidget: null,
@@ -100,7 +132,7 @@ export const useTerminal = create<TerminalState>()(
           const size = getWidget(type)?.defaultSize ?? FALLBACK_SIZE;
           const maxY = st.layout.reduce((m, l) => Math.max(m, l.y + l.h), 0);
           return {
-            widgets: [...st.widgets, { id, type, symbol, linked: !symbol }],
+            widgets: [...st.widgets, { id, type, symbol, link: symbol ? null : ACTIVE_GROUP }],
             layout: [...st.layout, { i: id, x: 0, y: maxY, ...size }],
           };
         }),
@@ -114,13 +146,54 @@ export const useTerminal = create<TerminalState>()(
         const sym = normalizeSymbol(symbol);
         if (!sym) return;
         set((st) => ({
-          widgets: st.widgets.map((w) => (w.id === id ? { ...w, symbol: sym, linked: false } : w)),
+          widgets: st.widgets.map((w) => (w.id === id ? withLink({ ...w, symbol: sym }, null) : w)),
         }));
       },
-      toggleLinked: (id) =>
-        set((st) => ({
-          widgets: st.widgets.map((w) => (w.id === id ? { ...w, linked: !w.linked } : w)),
-        })),
+      pickWidgetSymbol: (id, symbol) => {
+        const sym = normalizeSymbol(symbol);
+        const widget = useTerminal.getState().widgets.find((w) => w.id === id);
+        if (!sym || !widget) return;
+        const group = widgetLink(widget);
+        if (group === ACTIVE_GROUP) return set({ activeSymbol: sym });
+        if (group === null) {
+          return set((st) => ({ widgets: st.widgets.map((w) => (w.id === id ? { ...w, symbol: sym } : w)) }));
+        }
+        set((st) => ({ linkGroups: { ...st.linkGroups, [group]: { ...groupState(st.linkGroups, group), symbol: sym } } }));
+      },
+      setWidgetLink: (id, group) =>
+        set((st) => {
+          const widget = st.widgets.find((w) => w.id === id);
+          if (!widget || widgetLink(widget) === group) return {};
+          const shown = shownSymbol(widget, st.activeSymbol, st.linkGroups);
+          let linkGroups = st.linkGroups;
+          if (group !== null && group !== ACTIVE_GROUP && !st.linkGroups[group]?.symbol) {
+            linkGroups = { ...linkGroups, [group]: { ...groupState(linkGroups, group), symbol: shown } };
+          }
+          const next = group === null ? { ...widget, symbol: shown } : widget;
+          return { linkGroups, widgets: st.widgets.map((w) => (w.id === id ? withLink(next, group) : w)) };
+        }),
+      setLinkSync: (group, change, interval) =>
+        set((st) => {
+          const prev = groupState(st.linkGroups, group);
+          const next = { ...prev, sync: { ...prev.sync, ...change } };
+          if (change.interval === true && interval) next.interval = interval;
+          return { linkGroups: { ...st.linkGroups, [group]: next } };
+        }),
+      setLinkInterval: (group, interval) =>
+        set((st) => ({ linkGroups: { ...st.linkGroups, [group]: { ...groupState(st.linkGroups, group), interval } } })),
+      tileCharts: (preset, rows) =>
+        set((st) => {
+          // New charts join the first chart's group, showing what it shows.
+          const first = st.widgets.find((w) => w.type === "chart");
+          const group = first ? widgetLink(first) : ACTIVE_GROUP;
+          const stamp = Date.now();
+          return tiled(st, preset, rows, (n) => ({
+            id: `w-chart-${stamp}-${n}`,
+            type: "chart",
+            link: group,
+            ...(group === null && first && { symbol: shownSymbol(first, st.activeSymbol, st.linkGroups) }),
+          }));
+        }),
       setWidgetState: (id, state) =>
         set((st) => ({
           widgets: st.widgets.map((w) => (w.id === id ? { ...w, state } : w)),
@@ -134,7 +207,7 @@ export const useTerminal = create<TerminalState>()(
         }));
       },
       removeFromWatchlist: (s) => set((st) => ({ watchlist: st.watchlist.filter((x) => x !== s) })),
-      resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT }),
+      resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT, linkGroups: {} }),
     }),
     // The local copy of the Workspace (ADR-0017, #43): a cache of the server's, shown at once on
     // load and kept in step with it by lib/workspaceSync.ts. Only the Workspace is kept, never
@@ -152,14 +225,28 @@ export const useTerminal = create<TerminalState>()(
           widgets: saved.widgets ?? current.widgets,
           layout: saved.layout ?? current.layout,
           watchlist: saved.watchlist ?? current.watchlist,
+          linkGroups: readLinkGroups(saved.linkGroups),
         };
       },
     }
   )
 );
 
-/** Symbol a widget should display: its own, or the active one when linked. */
+/** A group's state, or a new one with the default sync. */
+function groupState(groups: LinkGroups, group: LinkGroup) {
+  return groups[group] ?? { sync: DEFAULT_LINK_SYNC };
+}
+
+/** The widget in `group`, its pre-#167 `linked` flag dropped. */
+function withLink(widget: WidgetInstance, group: LinkGroup | null): WidgetInstance {
+  const { linked: _linked, ...rest } = widget;
+  return { ...rest, link: group };
+}
+
+/** Symbol a widget should display: the active one in the amber group, its group's in another,
+ * else its own (lib/linkGroups.ts). */
 export function useWidgetSymbol(widget: WidgetInstance): string {
   const active = useTerminal((s) => s.activeSymbol);
-  return widget.linked ? active : widget.symbol ?? active;
+  const groups = useTerminal((s) => s.linkGroups);
+  return shownSymbol(widget, active, groups);
 }

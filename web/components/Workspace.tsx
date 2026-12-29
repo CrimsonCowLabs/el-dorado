@@ -4,12 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import GridLayout, { WidthProvider } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
+import { GRID_COLS, GRID_MARGIN, GRID_ROW_HEIGHT } from "../lib/chartTiling";
+import { shownSymbol } from "../lib/linkGroups";
 import { normalizeSymbol } from "../lib/symbol";
 import { useTerminal, type WidgetInstance } from "../store/terminal";
 import "./allWidgets";
 import { getWidget } from "../lib/widgetRegistry";
 import { useDisabledPlugins } from "../lib/pluginAvailability";
 import { widgetTarget } from "../lib/tour";
+import LinkGroupMenu from "./LinkGroupMenu";
 import WidgetBody, { widgetTitle } from "./WidgetBody";
 import WidgetErrorBoundary from "./WidgetErrorBoundary";
 
@@ -17,10 +20,11 @@ const Grid = WidthProvider(GridLayout);
 
 function SymbolTag({ widget, activeSymbol }: { widget: WidgetInstance; activeSymbol: string }) {
   const setWidgetSymbol = useTerminal((s) => s.setWidgetSymbol);
+  const linkGroups = useTerminal((s) => s.linkGroups);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const shown = widget.linked ? activeSymbol : widget.symbol ?? activeSymbol;
+  const shown = shownSymbol(widget, activeSymbol, linkGroups);
 
   useEffect(() => {
     if (!editing) return;
@@ -52,7 +56,7 @@ function SymbolTag({ widget, activeSymbol }: { widget: WidgetInstance; activeSym
   return (
     <span
       className="ml-2 text-[var(--text)] cursor-pointer hover:text-[var(--amber)]"
-      title="Click to set this widget's ticker"
+      title="Click to set this widget's own ticker (it leaves its link group)"
       onMouseDown={(e) => e.stopPropagation()}
       onClick={() => setEditing(true)}
     >
@@ -61,10 +65,9 @@ function SymbolTag({ widget, activeSymbol }: { widget: WidgetInstance; activeSym
   );
 }
 
-/** One widget's panel: its title bar (title, ticker, link and remove) over its body. */
+/** One widget's panel: its title bar (title, ticker, link group and remove) over its body. */
 function WidgetPanel({ widget: w, activeSymbol }: { widget: WidgetInstance; activeSymbol: string }) {
   const removeWidget = useTerminal((s) => s.removeWidget);
-  const toggleLinked = useTerminal((s) => s.toggleLinked);
   const disabledPlugins = useDisabledPlugins((s) => s.disabled);
   // Unregistered types (see WidgetBody) are treated as not symbol-aware, so only
   // the remove button shows on their placeholder panel.
@@ -78,16 +81,7 @@ function WidgetPanel({ widget: w, activeSymbol }: { widget: WidgetInstance; acti
           {symbolAware && <SymbolTag widget={w} activeSymbol={activeSymbol} />}
         </span>
         <span className="flex gap-2 items-center">
-          {symbolAware && (
-            <button
-              title={w.linked ? "Linked to active symbol (click to unlink)" : "Unlinked (click to link)"}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => toggleLinked(w.id)}
-              className={w.linked ? "text-[var(--amber)]" : "dim"}
-            >
-              ⛓
-            </button>
-          )}
+          {symbolAware && <LinkGroupMenu widget={w} />}
           <button
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => removeWidget(w.id)}
@@ -140,9 +134,9 @@ export default function Workspace() {
     <Grid
       className="layout"
       layout={layout}
-      cols={12}
-      rowHeight={30}
-      margin={[4, 4]}
+      cols={GRID_COLS}
+      rowHeight={GRID_ROW_HEIGHT}
+      margin={[GRID_MARGIN, GRID_MARGIN]}
       draggableHandle=".panel-title"
       onLayoutChange={(l) => setLayout(l.map(({ i, x, y, w, h }) => ({ i, x, y, w, h })))}
     >

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { DEFAULT_WORKSPACE, useTerminal } from "../store/terminal";
 import { ApiError } from "./api";
+import { readLinkGroups } from "./linkGroups";
 import {
   startWorkspaceSync,
   WORKSPACE_PATH,
@@ -85,7 +86,8 @@ export function useWorkspaceSync(): void {
     const sync = startWorkspaceSync({
       defaults: DEFAULT_WORKSPACE,
       readLocal: () => useTerminal.getState(),
-      applyServerCopy: (workspace) => useTerminal.setState(workspace),
+      // A copy with no link groups (#167) has none: those of the copy it replaces go too.
+      applyServerCopy: (workspace) => useTerminal.setState({ ...workspace, linkGroups: readLinkGroups(workspace.linkGroups) }),
       subscribe: (onChange) => useTerminal.subscribe(onChange),
       fetchWorkspace,
       saveWorkspace,

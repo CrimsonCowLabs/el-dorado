@@ -65,6 +65,7 @@ import {
   requestedInterval,
   toggleOverlay,
   updateIndicator,
+  WINDOW_INTERVAL,
   type ChartState,
   type ChartType,
   type ChartView,
@@ -74,6 +75,7 @@ import { useDrawingsStore } from "../../lib/drawingsStore";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
 import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/indicatorsApi";
+import { barForTime, barSpacing, chartLinkBus, linkSync, widgetLink } from "../../lib/linkGroups";
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
@@ -256,10 +258,20 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
 export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
   const setWidgetState = useTerminal((s) => s.setWidgetState);
-  const setActiveSymbol = useTerminal((s) => s.setActiveSymbol);
-  const setWidgetSymbol = useTerminal((s) => s.setWidgetSymbol);
+  const pickWidgetSymbol = useTerminal((s) => s.pickWidgetSymbol);
+  const setLinkInterval = useTerminal((s) => s.setLinkInterval);
   const maximized = useTerminal((s) => s.maximizedWidget === widget.id);
   const setMaximizedWidget = useTerminal((s) => s.setMaximizedWidget);
+
+  // Its link group (#167): the charts in it share the symbol, and as the group says its Bar
+  // Interval, crosshair and time scroll. The latter two go by the page's chartLinkBus.
+  const group = widgetLink(widget);
+  const sync = useTerminal((s) => linkSync(s.linkGroups, group));
+  const groupInterval = useTerminal((s) => (group && s.linkGroups[group]?.sync.interval ? s.linkGroups[group]?.interval : undefined));
+  const linkRef = useRef({ group, sync });
+  linkRef.current = { group, sync };
+  // A crosshair is being put where another chart's is, so this chart's own move isn't told back.
+  const applyingLinkRef = useRef(false);
 
   // Everything the User chooses is saved in the widget's Workspace entry (#158).
   const state = useMemo(() => readChartState(widget.state), [widget.state]);
@@ -416,6 +428,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The visible span is changing because of the User (a drag, pinch or wheel), not the code.
   const userDrivingRef = useRef(false);
   const drawnTimesRef = useRef<number[]>([]);
+  // The drawn bars' usual spacing, what a linked chart's crosshair is told this chart's bar spans.
+  const spacingRef = useRef(60);
   const saveViewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [presetNonce, setPresetNonce] = useState(0);
 
@@ -625,15 +639,29 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       setOverlayTip(null);
       saveViewSoon();
       if (nearFirstBar(r)) loadOlderRef.current();
+      // The span the User moved to, for the group's charts sharing the time scroll (#167): as bar
+      // times, to the end of its last bar, so a finer chart shows that bar's own bars too.
+      const link = linkRef.current;
+      const span = link.group && link.sync?.time ? spanOf(r, drawnTimesRef.current) : null;
+      if (link.group && span && "range" in span) {
+        const view = { range: { from: span.range.from, to: span.range.to + spacingRef.current - 1 } };
+        chartLinkBus.publish(link.group, widget.id, { kind: "range", view });
+      }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
         setLegend(lastMergedCandleRef.current);
-        return;
+      } else {
+        const hit = byTimeRef.current.get(param.time as number);
+        if (hit) setLegend(hit);
       }
-      const hit = byTimeRef.current.get(param.time as number);
-      if (hit) setLegend(hit);
+      // Where the crosshair is, for the group's charts sharing it (#167), unless it was put here
+      // from another chart.
+      const link = linkRef.current;
+      if (applyingLinkRef.current || !link.group || !link.sync?.crosshair) return;
+      const time = param.time === undefined ? null : (param.time as number);
+      chartLinkBus.publish(link.group, widget.id, { kind: "crosshair", time, span: spacingRef.current });
     });
 
     // What the User does to the chart, so its range changes are saved as their view.
@@ -688,7 +716,62 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       setPriceSeries(null);
       drawnTimesRef.current = [];
     };
-  }, [hasBars, save, saveViewSoon, mountDrawings]);
+  }, [hasBars, save, saveViewSoon, mountDrawings, widget.id]);
+
+  // ---- link groups (#167): the crosshair and the time scroll of the group's other charts ----
+  const olderExhaustedRef = useRef(older.exhausted);
+  olderExhaustedRef.current = older.exhausted;
+  const crosshairSync = group !== null && !!sync?.crosshair;
+  useEffect(() => {
+    if (!group || !crosshairSync || !hasBars) return;
+    return chartLinkBus.subscribe(group, widget.id, (event) => {
+      if (event.kind !== "crosshair") return;
+      const chart = chartRef.current;
+      const series = seriesRef.current?.price;
+      if (!chart || !series) return;
+      // The bar at the same time, whatever this chart's Bar Interval.
+      const time = event.time === null ? null : barForTime(drawnTimesRef.current, event.time, event.span);
+      const bar = time === null ? undefined : byTimeRef.current.get(time);
+      applyingLinkRef.current = true;
+      try {
+        if (bar) {
+          chart.setCrosshairPosition(bar.close, ts(bar.time), series);
+          setLegend(bar);
+        } else {
+          chart.clearCrosshairPosition();
+          setLegend(lastMergedCandleRef.current);
+        }
+      } finally {
+        applyingLinkRef.current = false;
+      }
+    });
+  }, [group, crosshairSync, hasBars, widget.id]);
+
+  const timeSync = group !== null && !!sync?.time;
+  useEffect(() => {
+    if (!group || !timeSync || !hasBars) return;
+    return chartLinkBus.subscribe(group, widget.id, (event) => {
+      if (event.kind !== "range") return;
+      const chart = chartRef.current;
+      const times = drawnTimesRef.current;
+      // The same span of time, over this chart's own bars: the code moves it, not the User, so
+      // it isn't told back.
+      const target = rangeOf(event.view, times);
+      if (!chart || !target) return;
+      userMovedRef.current = true;
+      userDrivingRef.current = false;
+      setOverlayTip(null);
+      chart.timeScale().setVisibleLogicalRange(target);
+      if (needsOlderFor(event.view, times) && !olderExhaustedRef.current) {
+        // Shown in full once the older bars it reaches back to are loaded.
+        pendingViewRef.current = event.view;
+        loadOlderRef.current();
+      } else {
+        pendingViewRef.current = null;
+        saveViewSoon();
+      }
+    });
+  }, [group, timeSync, hasBars, widget.id, saveViewSoon]);
 
   // A maximized chart has no page to scroll, so the wheel scrolls and zooms it.
   useEffect(() => {
@@ -740,6 +823,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
     const times = drawn.map((c) => c.time);
     drawnTimesRef.current = times;
+    spacingRef.current = barSpacing(times);
     let target: LogicalRange | null = null;
     const pending = pendingViewRef.current;
     if (!userMovedRef.current && stateRef.current.view === null) {
@@ -877,24 +961,34 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     userMovedRef.current = false;
     pendingViewRef.current = null;
     setPresetNonce((n) => n + 1);
+    // A preset's Bar Interval is the group's too, while its charts share one (#167).
+    if (group && sync?.interval) setLinkInterval(group, WINDOW_INTERVAL[w]);
     save(pickPreset(state, w));
   };
-  const chooseInterval = (interval: (typeof BAR_INTERVALS)[number]) => {
-    if (interval === state.interval) return;
+  /** A Bar Interval picked here, or (`fromGroup`) by another chart of the group sharing it. */
+  const chooseInterval = (interval: (typeof BAR_INTERVALS)[number], fromGroup = false) => {
+    const current = stateRef.current;
+    if (interval === current.interval) return;
+    if (!fromGroup && group && sync?.interval) setLinkInterval(group, interval);
     // Keep what is in view: as a span of times, since the new interval's bars are others.
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
     const times = drawnTimesRef.current;
     const view: ChartView | null = r ? spanOf(r, times) : null;
-    const next = pickInterval(state, interval, view);
+    const next = pickInterval(current, interval, view);
     pendingViewRef.current = next.view;
     userMovedRef.current = next.view !== null;
     if (next.view === null) setPresetNonce((n) => n + 1);
     save(next);
   };
-  const pickSymbol = (s: string) => {
-    if (widget.linked) setActiveSymbol(s);
-    else setWidgetSymbol(widget.id, s);
-  };
+  // The group's Bar Interval, picked on another of its charts (or this one joining it), is
+  // picked here too, keeping this chart's own span in view.
+  const chooseIntervalRef = useRef(chooseInterval);
+  chooseIntervalRef.current = chooseInterval;
+  useEffect(() => {
+    if (groupInterval && groupInterval !== state.interval) chooseIntervalRef.current(groupInterval, true);
+  }, [groupInterval, state.interval]);
+  // For the whole link group (#167), or this chart's own symbol in none.
+  const pickSymbol = (s: string) => pickWidgetSymbol(widget.id, s);
 
   /** The price at a point on the price pane, or null off it (an Indicator's pane, the scales). */
   const priceAt = (at: { x: number; y: number } | null): number | null => {

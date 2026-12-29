@@ -37,6 +37,7 @@
 //   save names the User whose copy it is, and the server refuses it for another, as when another
 //   User signed in from another tab while it waited.
 
+import type { LinkGroups } from "./linkGroups";
 import type { LayoutItem, WidgetInstance } from "../store/terminal";
 
 /** A User's Workspace: what the server keeps and every browser they sign in to shows. */
@@ -45,6 +46,9 @@ export type Workspace = {
   widgets: WidgetInstance[];
   layout: LayoutItem[];
   watchlist: string[];
+  /** Each link group's symbol and what its charts share (#167); absent while none is set, as in
+   * a Workspace saved before #167. */
+  linkGroups?: LinkGroups;
 };
 
 /** GET and PUT /api/workspace's answer: no Workspace at version 0 until one is saved. `identity`
@@ -226,9 +230,10 @@ export function sameWorkspace(a: Workspace, b: Workspace): boolean {
   return workspaceKey(a) === workspaceKey(b);
 }
 
-function workspaceKey({ activeSymbol, widgets, layout, watchlist }: Workspace): string {
+function workspaceKey(workspace: Workspace): string {
+  const { activeSymbol, widgets, layout, watchlist, linkGroups } = workspaceOf(workspace);
   const sortedLayout = [...layout].sort((x, y) => (x.i < y.i ? -1 : x.i > y.i ? 1 : 0));
-  return stableJson({ activeSymbol, widgets, layout: sortedLayout, watchlist });
+  return stableJson({ activeSymbol, widgets, layout: sortedLayout, watchlist, linkGroups });
 }
 
 /** JSON with every object's keys sorted, and undefined values dropped as JSON drops them. */
@@ -240,9 +245,11 @@ function stableJson(value: unknown): string {
   );
 }
 
-/** Only the Workspace's own fields of the page's state. */
-export function workspaceOf({ activeSymbol, widgets, layout, watchlist }: Workspace): Workspace {
-  return { activeSymbol, widgets, layout, watchlist };
+/** Only the Workspace's own fields of the page's state. Link groups are left out while there are
+ * none, so a Workspace with none is the same as one saved before #167. */
+export function workspaceOf({ activeSymbol, widgets, layout, watchlist, linkGroups }: Workspace): Workspace {
+  const groups = linkGroups && Object.keys(linkGroups).length > 0 ? { linkGroups } : {};
+  return { activeSymbol, widgets, layout, watchlist, ...groups };
 }
 
 export function startWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSync {

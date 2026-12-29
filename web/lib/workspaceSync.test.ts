@@ -6,7 +6,9 @@ import {
   SAVE_DELAY_MS,
   OLD_SYNCED_VERSION_KEY,
   OWNER_KEY,
+  sameWorkspace,
   startWorkspaceSync,
+  workspaceOf,
   SYNCED_KEY,
   type SaveAnswer,
   type ServerWorkspace,
@@ -456,6 +458,19 @@ describe("a browser that synced before Workspaces had an identity", () => {
     start(store, server);
     await server.answer();
     expect(JSON.parse(memory.get(BEFORE_SYNC_KEY)!)).toEqual(MINE);
+  });
+});
+
+describe("link groups in the Workspace (#167)", () => {
+  const blue = { blue: { symbol: "TSLA", sync: { interval: false, crosshair: true, time: true } } };
+  it("are left out while there are none, so the Workspace is the same as one saved before #167", () => {
+    expect(workspaceOf({ ...MINE, linkGroups: {} })).toEqual(MINE);
+    expect(sameWorkspace({ ...MINE, linkGroups: {} }, MINE)).toBe(true);
+  });
+
+  it("are part of the Workspace once set: a change to them is a change to it", () => {
+    expect(workspaceOf({ ...MINE, linkGroups: blue })).toEqual({ ...MINE, linkGroups: blue });
+    expect(sameWorkspace({ ...MINE, linkGroups: blue }, MINE)).toBe(false);
   });
 });
 

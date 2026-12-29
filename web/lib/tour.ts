@@ -55,7 +55,7 @@ const BEFORE_EXTRA: TourStep[] = [
     target: widgetTarget("chart"),
     title: "Chart",
     body:
-      "Price history for the active symbol. Linked widgets (⛓ lit) follow the active symbol, so picking a symbol in the Command Palette or the Watchlist updates them all. Click ⛓ to pin a widget to its own symbol.",
+      "Price history for the active symbol. Widgets in the amber link group (⛓ amber) follow the active symbol, so picking a symbol in the Command Palette or the Watchlist updates them all. Click ⛓ to put a widget in another colour's group, whose widgets share a symbol of their own, or in none.",
     widget: "chart",
   },
   {

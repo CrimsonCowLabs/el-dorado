@@ -95,7 +95,9 @@ export function registerWebPlugins(plugins: readonly GeneratedWebPlugin[], deps:
         pluginId: plugin.id,
         routePath: (path) => `${PLUGIN_ROUTE_PREFIX}/${plugin.id}${path.startsWith("/") ? path : `/${path}`}`,
         registerWidget: (def: PluginWidgetDefinition) => {
-          staged.push({ ...def, pluginId: plugin.id });
+          // WidgetBody renders a Plugin's component with the Plugin API's PluginWidgetInstance
+          // (pluginWidgetInstance, #167), not the core's WidgetInstance.
+          staged.push({ ...def, component: def.component as unknown as WidgetDefinition["component"], pluginId: plugin.id });
         },
         registerTourStep: (step: PluginTourStep) => {
           const checked = checkedTourStep(step);

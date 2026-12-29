@@ -1,8 +1,9 @@
 "use client";
 
+import { pluginWidgetInstance } from "../lib/linkGroups";
 import { pluginWidgetState, type DisabledPlugins } from "../lib/pluginAvailability";
 import { getWidget } from "../lib/widgetRegistry";
-import type { WidgetInstance } from "../store/terminal";
+import { useWidgetSymbol, type WidgetInstance } from "../store/terminal";
 
 const UNKNOWN_TITLE = "Unknown widget";
 
@@ -23,6 +24,7 @@ export function widgetTitle(type: string): string {
  */
 export default function WidgetBody({ widget, disabledPlugins }: { widget: WidgetInstance; disabledPlugins: DisabledPlugins }) {
   const def = getWidget(widget.type);
+  const symbol = useWidgetSymbol(widget);
   if (!def) {
     return (
       <div className="p-2 dim">
@@ -40,5 +42,6 @@ export default function WidgetBody({ widget, disabledPlugins }: { widget: Widget
     );
   }
   const Component = def.component;
-  return <Component widget={widget} />;
+  // A Plugin's widget is given the Plugin API's instance, which knows no link groups (#167).
+  return <Component widget={def.pluginId ? (pluginWidgetInstance(widget, symbol) as WidgetInstance) : widget} />;
 }

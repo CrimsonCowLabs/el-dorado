@@ -16,9 +16,10 @@ vi.mock("../../store/terminal", () => ({
   useTerminal: (select: (s: unknown) => unknown) =>
     select({
       maximizedWidget: null,
+      linkGroups: {},
       setWidgetState: vi.fn(),
-      setActiveSymbol: vi.fn(),
-      setWidgetSymbol: vi.fn(),
+      pickWidgetSymbol: vi.fn(),
+      setLinkInterval: vi.fn(),
       setMaximizedWidget: vi.fn(),
     }),
 }));

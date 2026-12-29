@@ -158,6 +158,16 @@ describe("PUT /api/workspace", () => {
     expect((await call("GET", "/api/workspace")).body).toMatchObject({ workspace: next, version: 2 });
   });
 
+  it("keeps the link groups (#167) as they are sent, and stores none for a Workspace without", async () => {
+    const linkGroups = { blue: { symbol: "NVDA", interval: "1h", sync: { interval: true, crosshair: true, time: false } } };
+    const res = await call("PUT", "/api/workspace", { workspace: { ...workspace, linkGroups } });
+    expect(res.status).toBe(200);
+    expect((await call("GET", "/api/workspace")).body.workspace).toEqual({ ...workspace, linkGroups });
+
+    await call("PUT", "/api/workspace", { workspace });
+    expect((await call("GET", "/api/workspace")).body.workspace).toEqual(workspace);
+  });
+
   it.each([
     ["no workspace at all", {}],
     ["a workspace that isn't an object", { workspace: [] }],
@@ -165,6 +175,7 @@ describe("PUT /api/workspace", () => {
     ["widgets that aren't an array", { workspace: { ...workspace, widgets: {} } }],
     ["a layout item that isn't an object", { workspace: { ...workspace, layout: [1] } }],
     ["a watchlist entry that isn't a symbol", { workspace: { ...workspace, watchlist: [{}] } }],
+    ["link groups that aren't an object (#167)", { workspace: { ...workspace, linkGroups: [] } }],
   ])("refuses %s with 400, and keeps the stored Workspace", async (_, body) => {
     await call("PUT", "/api/workspace", { workspace });
     const res = await call("PUT", "/api/workspace", body);
