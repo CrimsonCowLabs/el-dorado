@@ -14,6 +14,8 @@ import { mountApiTokenRoutes } from "./routes/apiTokens.js";
 import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountDrawingRoutes } from "./routes/drawings.js";
+import { mountIndicatorRoutes } from "./routes/indicators.js";
+import { indicatorRegistry } from "./indicators/indicators.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { eachUsersDeviceCodeSignIn, mountProviderSignInRoutes } from "./routes/providerSignIn.js";
 import { mountAuthRoutes } from "./routes/auth.js";
@@ -155,6 +157,9 @@ mountWorkspaceRoutes(app, workspaceStore);
 // Mounted ahead of the blanket express.json() below, whose 100 KB cap a file of many accounts
 // could pass, with a 2 MB cap of its own.
 app.use("/api/portfolios/positions-import", requireApiKey, express.json({ limit: "2mb" }), positionsImportRouter);
+// Indicators (#162, ADR-0028): every one the chart draws, the core's and each Plugin's, calculated
+// here from the bars it posts, with a cap of its own for a long chart's bars.
+mountIndicatorRoutes(app, indicatorRegistry);
 
 app.use(express.json());
 

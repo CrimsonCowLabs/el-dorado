@@ -37,6 +37,10 @@
 //     under `api.dataDir()`: every start of its server entry adds one, and keeps when it first
 //     started. GET /api/plugins/example/starts reads it back, and the Proverbs page shows it, so
 //     it can be seen to outlast a restart and switching the plugin off and on.
+//   - an Indicator (Plugin API 2.12.0, #162), Momentum: each bar's close less the close Length
+//     bars before, in a pane of its own. The chart's Indicators dialog lists it as
+//     "Momentum (example)" while the plugin is on, and the server calculates it, as it does the
+//     core's own Indicators.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
@@ -115,6 +119,25 @@ export function recordStart(dir, now = new Date()) {
   writeFileSync(join(dir, STARTS_FILE), JSON.stringify(starts));
   return starts;
 }
+
+/**
+ * The example Indicator (Plugin API 2.12.0, #162): Momentum, each bar's close less the close
+ * `length` bars before it, null until there is one.
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").IndicatorDefinition}
+ */
+export const MOMENTUM_INDICATOR = {
+  id: "momentum",
+  name: "Momentum (example)",
+  shortName: "MOM",
+  description: "The close less the close Length bars before. Registered by the example plugin.",
+  placement: "pane",
+  parameters: [{ key: "length", label: "Length", type: "integer", default: 10, min: 1, max: 500 }],
+  outputs: [{ key: "momentum", label: "Momentum", color: "#4fc3f7" }],
+  lookback: (params) => params.length,
+  calculate: ({ bars, params }) => ({
+    momentum: bars.map((bar, i) => (i >= params.length ? bar.close - bars[i - params.length].close : null)),
+  }),
+};
 
 /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
@@ -201,4 +224,7 @@ export default function registerExamplePlugin(api) {
   // Plugin API 1.2.0 (ADR-0011, eodgooch/OpenTerminal#193, eodgooch/OpenTerminal#194): asked for quotes, Price Bars and option chains
   // before the built-in sources.
   api.registerMarketDataSource(demoMarketDataSource);
+
+  // Plugin API 2.12.0 (#162): listed in the chart's Indicators dialog while the plugin is on.
+  api.registerIndicator(MOMENTUM_INDICATOR);
 }

@@ -51,11 +51,16 @@
 //
 // Plugin API 2.12.0 (#150) adds dataDir: a plugin's own Plugin data directory,
 // DATA_DIR/plugins/<id>, made on its first call (see dataDir.ts).
+//
+// Plugin API 2.12.0 (#162) also adds registerIndicator: a plugin's Indicators, each checked as it
+// is registered (indicators/registry.ts), go into the Indicator registry as `<id>:<indicator id>`,
+// listed and calculated only while the plugin is on.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
   type Broker,
   type HostedApiClientOptions,
+  type IndicatorDefinition,
   type MarketDataSource,
   type PluginAiTool,
   type PluginConnectionCheck,
@@ -80,6 +85,7 @@ import { forgetUsersConnections, recordConnectionReport } from "./connectionChec
 import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, resolveDeclaredPluginSetting, saveManagedPluginSetting, type PluginSetting } from "./settings.js";
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 import { ensurePluginDataDir } from "./dataDir.js";
+import { createIndicatorRegistry, defineIndicator, pluginIndicatorKey, type IndicatorRegistry } from "../indicators/registry.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -93,6 +99,9 @@ export interface LoadServerPluginsOptions {
   marketDataSources: MarketDataSourceRegistry;
   /** Receives each loaded plugin's Broker (Plugin API 1.2.0, ADR-0011), in load order. */
   brokers: BrokerRegistry;
+  /** Receives each loaded plugin's Indicators (Plugin API 2.12.0, #162), in load order. Left out
+   * (a test with no use for them), they go into a registry of their own. */
+  indicators?: IndicatorRegistry;
   /** DATA_DIR: each plugin's Plugin data directory is `<dataDir>/plugins/<id>` (Plugin API 2.12.0, #150). */
   dataDir: string;
   /** Receives one line per skipped plugin. */
@@ -153,6 +162,7 @@ interface Staged {
   connectionCheck?: PluginConnectionCheck;
   setupSteps?: SetupStep[];
   userRemoved: Array<(userId: number) => void>;
+  indicators: IndicatorDefinition[];
 }
 
 /** What every loaded plugin asked to be told when a User is deleted (Plugin API 2.7.0, #67). */
@@ -197,7 +207,7 @@ async function runEntry(
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
-  const staged: Staged = { tools: [], router: null, settings: [], trades: false, userRemoved: [] };
+  const staged: Staged = { tools: [], router: null, settings: [], trades: false, userRemoved: [], indicators: [] };
   let loading = true;
   const logged = new Set<string>();
   const logOnce = (why: string): void => {
@@ -315,6 +325,13 @@ async function runEntry(
       if (typeof listener !== "function") throw new Error("onUserRemoved needs a function (userId) => void");
       staged.userRemoved.push(listener);
     },
+    // Plugin API 2.12.0 (#162): declared while the entry runs, each checked as it is registered.
+    registerIndicator(definition: IndicatorDefinition) {
+      if (!loading) throw new Error("registerIndicator must be called while the plugin loads, before its entry returns");
+      const indicator = defineIndicator(definition);
+      if (staged.indicators.some((i) => i.id === indicator.id)) throw new Error(`the Indicator "${indicator.id}" is registered twice`);
+      staged.indicators.push(indicator);
+    },
   };
   try {
     await entry(api);
@@ -383,6 +400,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
   for (const { message } of plan.skipped) opts.log(message);
 
   const parent = Router();
+  const indicators = opts.indicators ?? createIndicatorRegistry();
   let mounted = false;
   const loaded: LoadedPlugin[] = [];
   // Every accepted plugin's on/off env var, and each loaded plugin's Settings' env vars, by owner.
@@ -426,6 +444,14 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       }
       if (staged.broker) {
         opts.brokers.register({ pluginId: plugin.id, enabled: () => isPluginEnabled(plugin), broker: staged.broker });
+      }
+      for (const definition of staged.indicators) {
+        indicators.register({
+          key: pluginIndicatorKey(plugin.id, definition.id),
+          pluginId: plugin.id,
+          enabled: () => isPluginEnabled(plugin),
+          definition,
+        });
       }
       if (staged.router) {
         parent.use(`/${plugin.id}`, onlyWhileEnabled(plugin), asRequestingUser, staged.router as RequestHandler);

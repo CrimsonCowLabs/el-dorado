@@ -27,6 +27,16 @@ describe("fakeServerPluginApi (#152)", () => {
     const check = async () => ({ ok: /** @type {const} */ (true) });
     const steps = [{ text: "Do it." }];
     const listener = () => {};
+    /** @type {import("./index.js").IndicatorDefinition} */
+    const indicator = {
+      id: "i",
+      name: "I",
+      placement: "pane",
+      parameters: [],
+      outputs: [{ key: "v", label: "V", color: "#ffffff" }],
+      lookback: () => 0,
+      calculate: ({ bars }) => ({ v: bars.map((b) => b.close) }),
+    };
     api.registerRouter(router);
     api.registerAiTool(/** @type {any} */ (tool));
     api.registerSetting({ key: "a", label: "A", type: "text" });
@@ -35,6 +45,7 @@ describe("fakeServerPluginApi (#152)", () => {
     api.registerConnectionCheck(check);
     api.registerSetupSteps(steps);
     api.onUserRemoved(listener);
+    api.registerIndicator(indicator);
     expect(fake.routers).toEqual([router]);
     expect(fake.aiTools).toEqual([tool]);
     expect(fake.settingDefinitions).toEqual([{ key: "a", label: "A", type: "text" }]);
@@ -43,6 +54,7 @@ describe("fakeServerPluginApi (#152)", () => {
     expect(fake.connectionChecks).toEqual([check]);
     expect(fake.setupSteps).toEqual([steps]);
     expect(fake.userRemovedListeners).toEqual([listener]);
+    expect(fake.indicators).toEqual([indicator]);
   });
 
   describe("Settings", () => {

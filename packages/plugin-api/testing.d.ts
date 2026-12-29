@@ -5,6 +5,7 @@ import type {
   HostedApiClientOptions,
   HostedApiResult,
   HostedApiWriteMethod,
+  IndicatorDefinition,
   MarketDataSource,
   PluginAiTool,
   PluginConnectionCheck,
@@ -83,6 +84,8 @@ export interface FakeServerPluginApi {
   /** Each `registerSetupSteps` call's steps. */
   readonly setupSteps: (readonly PluginSetupStep[])[];
   readonly userRemovedListeners: ((userId: number) => void)[];
+  /** What `registerIndicator` registered (Plugin API 2.12.0, #162). */
+  readonly indicators: IndicatorDefinition[];
   /** Each `hostedApiClient` call. */
   readonly hostedApiClients: { baseUrl: string; options: HostedApiClientOptions | undefined }[];
   readonly hostedApiCalls: FakeHostedApiCall[];

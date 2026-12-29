@@ -74,3 +74,21 @@ export const BROKER_TIME_IN_FORCE = Object.freeze(/** @type {const} */ (["day", 
 export const ACCOUNT_TYPES = Object.freeze(
   /** @type {const} */ (["taxable", "traditional_ira", "roth_ira", "401k", "roth_401k", "hsa", "529", "other"])
 );
+
+/**
+ * Where an Indicator is drawn (Plugin API 2.12.0, #162): over the price, or in a pane of its own.
+ * @satisfies {readonly import("./index.js").IndicatorPlacement[]}
+ */
+export const INDICATOR_PLACEMENTS = Object.freeze(/** @type {const} */ (["price", "pane"]));
+
+/**
+ * The kinds of value an Indicator's parameter can take (Plugin API 2.12.0, #162).
+ * @satisfies {readonly import("./index.js").IndicatorParameterType[]}
+ */
+export const INDICATOR_PARAMETER_TYPES = Object.freeze(/** @type {const} */ (["integer", "number"]));
+
+/**
+ * How an Indicator's output is drawn (Plugin API 2.12.0, #162): a line, or a histogram from zero.
+ * @satisfies {readonly import("./index.js").IndicatorOutputKind[]}
+ */
+export const INDICATOR_OUTPUT_KINDS = Object.freeze(/** @type {const} */ (["line", "histogram"]));

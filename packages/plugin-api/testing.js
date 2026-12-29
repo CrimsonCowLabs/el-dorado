@@ -148,6 +148,7 @@ export function fakeServerPluginApi(options = {}) {
     reportConnectionStatus: (status, reportOptions) => void fake.connectionReports.push({ status, userId: whose(reportOptions) }),
     registerSetupSteps: (steps) => void fake.setupSteps.push(steps),
     onUserRemoved: (listener) => void fake.userRemovedListeners.push(listener),
+    registerIndicator: (definition) => void fake.indicators.push(definition),
     dataDir: () => {
       if (dataDir) return dataDir;
       if (options.dataDir) {
@@ -178,6 +179,7 @@ export function fakeServerPluginApi(options = {}) {
     connectionReports: [],
     setupSteps: [],
     userRemovedListeners: [],
+    indicators: [],
     hostedApiClients: [],
     hostedApiCalls: [],
     tradingApis: [],

@@ -10,6 +10,7 @@ import { dataDir } from "../db.js";
 import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
 import { brokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
+import { indicatorRegistry } from "../indicators/indicators.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -38,6 +39,8 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     marketDataSources: marketDataSourceRegistry,
     // The registry the Linked Portfolio routes reach Brokers through (eodgooch/OpenTerminal#196).
     brokers: brokerRegistry,
+    // The Indicators the chart lists and the server calculates (#162), after the core's own.
+    indicators: indicatorRegistry,
     // Each plugin's Plugin data directory is DATA_DIR/plugins/<id> (#150).
     dataDir,
     log: (line) => console.warn(line),

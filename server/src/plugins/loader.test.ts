@@ -13,6 +13,8 @@ import { createMarketDataSourceRegistry } from "./marketDataSources.js";
 import { createBrokerRegistry } from "./brokers.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
 import { tempDataDir } from "./dataDir.testSupport.js";
+import { createIndicatorRegistry } from "../indicators/registry.js";
+import { registerCoreIndicators } from "../indicators/builtins.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -1300,5 +1302,119 @@ describe("onUserRemoved", () => {
     });
     await load(["late"]);
     expect(later).toThrow(/while the plugin loads/);
+  });
+});
+
+// Plugin API 2.12.0 (#162): a plugin's Indicators join the core's in the Indicator registry.
+describe("registerIndicator", () => {
+  const momentum = {
+    id: "momentum",
+    name: "Momentum",
+    placement: "pane" as const,
+    parameters: [{ key: "length", label: "Length", type: "integer" as const, default: 10, min: 1 }],
+    outputs: [{ key: "value", label: "Momentum", color: "#4fc3f7" }],
+    lookback: (p: Readonly<Record<string, number>>) => p.length,
+    calculate: ({ bars }: { bars: readonly { close: number }[] }) => ({ value: bars.map((b) => b.close) }),
+  };
+  const withIndicators =
+    (...definitions: unknown[]): ServerPluginEntry =>
+    (api) => {
+      api.registerAiTool(tool(`${api.pluginId}_tool`));
+      for (const d of definitions) api.registerIndicator(d as never);
+    };
+
+  afterEach(() => setSettingsStore(null));
+
+  it("adds each one as <plugin id>:<id>, after the core's, listed only while the plugin is on", async () => {
+    setSettingsStore(memorySettingsStore(new Map()));
+    const indicators = createIndicatorRegistry();
+    registerCoreIndicators(indicators);
+    const log = vi.fn<(line: string) => void>();
+    await loadServerPlugins({
+      plugins: [{ name: "ex", enabled: true }],
+      readPackageJson: () => manifest("ex"),
+      importServerEntry: async () => ({ default: withIndicators(momentum) }),
+      toolRegistry: createAiToolRegistry(),
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      indicators,
+      dataDir: tempDataDir(),
+      log,
+    });
+    expect(log).not.toHaveBeenCalled();
+    expect(indicators.list().map((i) => i.key)).toEqual(["sma", "ema", "vwap", "rsi", "bb", "macd", "ex:momentum"]);
+    expect(indicators.get("ex:momentum")).toMatchObject({ pluginId: "ex", definition: { name: "Momentum", placement: "pane" } });
+
+    setPluginEnabled("ex", false);
+    expect(indicators.list().map((i) => i.key)).not.toContain("ex:momentum");
+    expect(indicators.get("ex:momentum")).toBeUndefined();
+    setPluginEnabled("ex", true);
+    expect(indicators.get("ex:momentum")).toBeDefined();
+  });
+
+  it.each([
+    [{ ...momentum, id: "Bad Id" }, /an Indicator's id must be lower-case letters, digits and dashes/],
+    [{ ...momentum, placement: "overlay" }, /the Indicator "momentum"'s placement must be one of price, pane/],
+    [{ ...momentum, outputs: [] }, /the Indicator "momentum" needs at least one output/],
+    [{ ...momentum, outputs: [{ key: "v", label: "V", color: "blue" }] }, /the output "v"'s color must be #rrggbb/],
+    [{ ...momentum, parameters: [{ key: "length", label: "Length", type: "integer", default: 2.5 }] }, /"length"'s default must be a whole number/],
+    [{ ...momentum, parameters: [{ key: "n", label: "N", type: "integer", default: 0, min: 1 }] }, /"n"'s default must be within its min and max/],
+    [{ ...momentum, calculate: "close - close[10]" }, /calculate must be a function/],
+    [{ ...momentum, lookback: () => -1 }, /lookback must answer a whole number of 0 or more/],
+  ])("fails only the plugin whose Indicator is %o, with one log line saying why", async (definition, message) => {
+    const indicators = createIndicatorRegistry();
+    const log = vi.fn<(line: string) => void>();
+    const toolRegistry = createAiToolRegistry();
+    const { loaded } = await loadServerPlugins({
+      plugins: [
+        { name: "bad", enabled: true },
+        { name: "good", enabled: true },
+      ],
+      readPackageJson: (name) => manifest(name),
+      importServerEntry: async (name) => ({ default: name === "bad" ? withIndicators(momentum, definition) : withIndicators(momentum) }),
+      toolRegistry,
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      indicators,
+      dataDir: tempDataDir(),
+      log,
+    });
+    expect(loaded.map((p) => p.name)).toEqual(["good"]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/^\[plugins\] Skipping plugin "bad": its server entry failed: /);
+    expect(log.mock.calls[0][0]).toMatch(message);
+    // None of the bad plugin's registrations land, the good one's Indicator included.
+    expect(toolRegistry.get("bad_tool")).toBeUndefined();
+    expect(indicators.list().map((i) => i.key)).toEqual(["good:momentum"]);
+  });
+
+  it("fails a plugin that registers one id twice", async () => {
+    const indicators = createIndicatorRegistry();
+    const log = vi.fn<(line: string) => void>();
+    await loadServerPlugins({
+      plugins: [{ name: "twice", enabled: true }],
+      readPackageJson: (name) => manifest(name),
+      importServerEntry: async () => ({ default: withIndicators(momentum, momentum) }),
+      toolRegistry: createAiToolRegistry(),
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      indicators,
+      dataDir: tempDataDir(),
+      log,
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/the Indicator "momentum" is registered twice/);
+    expect(indicators.list()).toEqual([]);
+  });
+
+  it("refuses a registration after the entry has returned", async () => {
+    let later: (() => void) | undefined;
+    const entry: ServerPluginEntry = (api) => {
+      later = () => api.registerIndicator(momentum);
+    };
+    const { log, load } = setup({ late: { pkg: manifest("late"), entry: async () => ({ default: entry }) } });
+    await load(["late"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(later).toThrow(/registerIndicator must be called while the plugin loads/);
   });
 });

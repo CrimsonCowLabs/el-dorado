@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
-import registerExamplePlugin, { STARTS_FILE, readStarts, recordStart } from "./server.js";
+import registerExamplePlugin, { MOMENTUM_INDICATOR, STARTS_FILE, readStarts, recordStart } from "./server.js";
 import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
@@ -284,6 +284,22 @@ describe("its start-up count", () => {
     await registerExamplePlugin(api);
     writeFileSync(join(dir, STARTS_FILE), "{}");
     expect(await get(routers[0], "/starts")).toEqual({ status: 200, body: { count: 0, firstStartedAt: null } });
+  });
+});
+
+describe("its Indicator (Plugin API 2.12.0, #162)", () => {
+  it("registers Momentum, in a pane of its own", async () => {
+    const { api, indicators } = fakeApi();
+    await registerExamplePlugin(api);
+    expect(indicators).toEqual([MOMENTUM_INDICATOR]);
+    expect(MOMENTUM_INDICATOR).toMatchObject({ id: "momentum", placement: "pane", parameters: [{ key: "length", default: 10 }] });
+  });
+
+  it("is each close less the close Length bars before, null until there is one", () => {
+    const bars = [10, 11, 13, 12, 15].map((close, i) => ({ time: i, open: close, high: close, low: close, close, volume: 0 }));
+    const { momentum } = /** @type {{ momentum: (number | null)[] }} */ (MOMENTUM_INDICATOR.calculate({ bars, params: { length: 2 }, anchor: 0 }));
+    expect(momentum).toEqual([null, null, 3, 1, 2]);
+    expect(MOMENTUM_INDICATOR.lookback({ length: 2 })).toBe(2);
   });
 });
 

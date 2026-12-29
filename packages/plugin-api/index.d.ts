@@ -129,6 +129,11 @@
 // 2.12.0 also asks a Market Data Source for 1m Price Bars (#159): `"1m"` joins
 // MarketDataBarInterval, for the chart's 1m Bar Interval, kept 30 days. A source that can't serve
 // them answers an empty array, as for any interval it doesn't serve, and the next source is asked.
+// 2.12.0 also adds `registerIndicator` to the server entry (#162, ADR-0028): an Indicator, its
+// parameters, outputs and placement (over the price or in its own pane) and its calculation over
+// Price Bars, which the core runs on the server for the chart and for itself alike. The core's own
+// Indicators are registered the same way. It is a required member: the Plugin API has no users
+// yet, so a plugin calls it as `api.registerIndicator(...)`.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -166,6 +171,12 @@ export declare const BROKER_ORDER_TYPES: readonly BrokerOrderType[];
 export declare const BROKER_TIME_IN_FORCE: readonly BrokerTimeInForce[];
 /** Every Account Type (Plugin API 2.5.0, ADR-0019), in the order the app lists them. */
 export declare const ACCOUNT_TYPES: readonly AccountType[];
+/** Where an Indicator is drawn (Plugin API 2.12.0, #162): over the price, or in a pane of its own. */
+export declare const INDICATOR_PLACEMENTS: readonly IndicatorPlacement[];
+/** The kinds of value an Indicator's parameter can take (Plugin API 2.12.0, #162). */
+export declare const INDICATOR_PARAMETER_TYPES: readonly IndicatorParameterType[];
+/** How an Indicator's output is drawn (Plugin API 2.12.0, #162). */
+export declare const INDICATOR_OUTPUT_KINDS: readonly IndicatorOutputKind[];
 
 // ---------------------------------------------------------------------------------------
 // Server entry
@@ -570,6 +581,119 @@ export interface MarketDataSource {
    * the credit-spread universe scan, never do.
    */
   optionChains?: (request: MarketDataOptionChainRequest) => Promise<MarketDataOptionChain | null>;
+}
+
+// ---------------------------------------------------------------------------------------
+// Indicators (Plugin API 2.12.0, #162, ADR-0028)
+// ---------------------------------------------------------------------------------------
+
+/** Where an Indicator is drawn: `price` over the price, on its scale (SMA, Bollinger Bands);
+ * `pane` in a pane of its own under the price, which the User can resize (RSI, MACD). */
+export type IndicatorPlacement = "price" | "pane";
+
+/** The kind of value a parameter takes: `integer` (a length in bars) or any `number`. */
+export type IndicatorParameterType = "integer" | "number";
+
+/** How an output is drawn: a `line`, or a `histogram` of bars up from zero. */
+export type IndicatorOutputKind = "line" | "histogram";
+
+/**
+ * One parameter the User can edit in the chart's Indicators dialog, such as a length. Its
+ * `default` is what a new copy of the Indicator starts with. `key` is lower-case letters, digits
+ * and underscores, starting with a letter, and unique among the Indicator's parameters. `min` and
+ * `max` bound what the dialog takes and what the core calculates with; an `integer` parameter's
+ * default and bounds must be whole numbers.
+ */
+export interface IndicatorParameter {
+  key: string;
+  label: string;
+  type: IndicatorParameterType;
+  default: number;
+  min?: number;
+  max?: number;
+  /** How far the dialog's arrows move it; left out, 1 for an `integer` and 0.1 for a `number`. */
+  step?: number;
+}
+
+/**
+ * One series an Indicator gives a value of at each bar, such as Bollinger Bands' upper band. `key`
+ * is as a parameter's, unique among the Indicator's outputs, and names its values in what
+ * `calculate` returns. `color` (`#rrggbb`) is how a new copy draws it; the User can change it. A
+ * `histogram` draws its bars below zero in `negativeColor`, when given.
+ */
+export interface IndicatorOutput {
+  key: string;
+  label: string;
+  /** Left out, a `line`. */
+  kind?: IndicatorOutputKind;
+  color: string;
+  negativeColor?: string;
+}
+
+/** One Price Bar an Indicator is calculated over: its start in UTC epoch seconds and finite prices. */
+export interface IndicatorBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** 0 when the source gave none. */
+  volume: number;
+}
+
+/** What `calculate` is given. */
+export interface IndicatorCalculationInput {
+  /** The bars, oldest first, all at one Bar Interval: the ones the chart draws and the warmup
+   * bars it loaded before them. */
+  bars: readonly IndicatorBar[];
+  /** Every parameter's value, by key: the User's, within its bounds, or its default. */
+  params: Readonly<Record<string, number>>;
+  /**
+   * The index in `bars` of the first bar of the Chart Window the chart shows; 0 when there is
+   * none, as for the server's own calculations. An anchored Indicator, such as VWAP, starts there
+   * and gives null before it. Every other Indicator ignores it.
+   */
+  anchor: number;
+}
+
+/**
+ * What `calculate` returns: for each output's key, one value per bar, in the bars' order, or null
+ * where it has none (before it is warmed up). A value must be a finite number or null.
+ */
+export type IndicatorValues = Readonly<Record<string, readonly (number | null)[]>>;
+
+/**
+ * An Indicator (Plugin API 2.12.0, #162): a series calculated from a symbol's Price Bars and drawn
+ * on a chart. The chart's Indicators dialog lists it while its Plugin is switched on, and the User
+ * can add any number of copies with their own parameters and colours. The core calculates it on
+ * the server, both for the chart and for its own use (a Price Alert, say), so both see the same
+ * values, the still-forming bar's included.
+ *
+ * `id` is lower-case letters, digits and dashes, unique among the Plugin's Indicators; the core
+ * knows it as `<plugin id>:<id>`. `calculate` may be async, say to ask the Plugin's hosted API,
+ * and is called again whenever the bars change: each live tick of a chart that ticks live, too.
+ */
+export interface IndicatorDefinition {
+  id: string;
+  /** Its full name, as the dialog lists it: "Simple Moving Average". */
+  name: string;
+  /** What the chart's legend calls a copy, before its parameters: "SMA" for "SMA 20". Left out, `name`. */
+  shortName?: string;
+  /** One plain-text line for the dialog. */
+  description?: string;
+  placement: IndicatorPlacement;
+  /** In the order the dialog shows them; may be empty. */
+  parameters: readonly IndicatorParameter[];
+  /** At least one. */
+  outputs: readonly IndicatorOutput[];
+  /**
+   * How many bars before a bar its value depends on, for the given parameters, so its first
+   * drawn value is warmed up: a 20-bar SMA's is 20. The chart loads as many bars before the ones
+   * it draws as the longest lookback among its Indicators needs, up to 200. Must answer a whole
+   * number of 0 or more.
+   */
+  lookback(params: Readonly<Record<string, number>>): number;
+  calculate(input: IndicatorCalculationInput): IndicatorValues | Promise<IndicatorValues>;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1159,6 +1283,14 @@ export interface ServerPluginApi {
    * on, and removing it from the `plugins` config. Backing up DATA_DIR backs it up.
    */
   dataDir(): string;
+  /**
+   * Registers one of this plugin's Indicators (Plugin API 2.12.0, #162, ADR-0028; see
+   * `IndicatorDefinition`). Call it while the entry runs, once for each. The core's own Indicators
+   * are registered the same way. A definition that isn't the shape, or an `id` the plugin already
+   * registered, fails the plugin, with one log line saying why. While the plugin is switched off
+   * the dialog doesn't list its Indicators and the core doesn't calculate them.
+   */
+  registerIndicator(definition: IndicatorDefinition): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */
