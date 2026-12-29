@@ -364,6 +364,8 @@ describe("bar replay", () => {
     await loaded();
     expect(screen.queryByText("● REPLAY")).toBeNull();
     expect(fake.state.range).toEqual({ from: 30, to: 49.5 });
+    // The quote it holds now is merged at once, though it hasn't moved since the replay began.
+    await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: aapl[49].time, close: 500 }));
     live.price = 501;
     rerender(view);
     await waitFor(() => expect(priceSeries().updates.at(-1)).toMatchObject({ time: aapl[49].time, close: 501 }));

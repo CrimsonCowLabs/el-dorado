@@ -1,10 +1,12 @@
 // Bar replay (#170, ADR-0028): a chart widget shown as it was at a moment in the past, then moved
-// on a bar at a time. Pure: the chart widget keeps the state, cuts its bars with `replayed`, and
+// on a bar at a time. Pure: the chart widget keeps the state, cuts its bars with `replayedCount`, and
 // runs `playReplay`'s clock while it plays.
 
 import type { LogicalRange } from "./chartSeries";
+import { barSpacing } from "./linkGroups";
 
-/** The replay a chart widget is in: none, choosing its start bar, or replaying. */
+/** The replay a chart widget is in: none, choosing its start bar, or replaying, `until` its replay
+ * point (UTC epoch seconds, the end of its last bar). */
 export type Replay = { mode: "off" } | { mode: "picking" } | { mode: "replaying"; until: number; playing: boolean; speed: ReplaySpeed };
 
 /** How many bars a second playing shows: 1×, 3× or 10×. */
@@ -22,32 +24,30 @@ export type ReplayAction =
   | { type: "speed"; speed: ReplaySpeed }
   | { type: "exit" };
 
-/** Default spacing when a series has a single bar, as linkGroups' barSpacing has. */
-const ONE_BAR = 60;
-
-function spacing(times: readonly number[]): number {
-  if (times.length < 2) return ONE_BAR;
-  const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
-  return gaps[gaps.length >> 1] || ONE_BAR;
-}
-
 /**
- * When bar `i` of `times` (ascending) ends: its usual spacing on, or the next bar's start if that
- * is sooner (a month's bar, the Friday before a weekend). So a bar of any Bar Interval has ended
- * by the moment a replay is at only once all of it has happened.
+ * When bar `i` of `times` (ascending) ends: `spacing` (the bars' usual one) on, or the next bar's
+ * start if that is sooner (a month's bar, the Friday before a weekend). So a bar of any Bar
+ * Interval has ended by a replay point only once all of it has happened.
  */
-export function barEnd(times: readonly number[], i: number): number {
-  const own = times[i] + spacing(times);
+export function barEnd(times: readonly number[], i: number, spacing = barSpacing(times)): number {
+  const own = times[i] + spacing;
   return i + 1 < times.length ? Math.min(own, times[i + 1]) : own;
 }
 
 /** How many of the bars (`times`, ascending) a chart in `replay` shows: every one out of replay,
- * else those that ended by its moment. */
-export function replayed(times: readonly number[], replay: Replay): number {
+ * else those that ended by its replay point. */
+export function replayedCount(times: readonly number[], replay: Replay): number {
   if (replay.mode !== "replaying") return times.length;
-  let n = 0;
-  while (n < times.length && barEnd(times, n) <= replay.until) n++;
-  return n;
+  const spacing = barSpacing(times);
+  // Bars end in order, so the first one not yet ended is found by halving.
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (barEnd(times, mid, spacing) <= replay.until) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /** The last index whose time is at or below `time`; -1 when none is. */
@@ -77,14 +77,14 @@ export function replayReducer(replay: Replay, action: ReplayAction, times: reado
     }
     case "step": {
       if (replay.mode !== "replaying") return replay;
-      const n = replayed(times, replay);
+      const n = replayedCount(times, replay);
       // Nothing more to show: a replay playing stops at the last bar.
       if (n >= times.length) return replay.playing ? { ...replay, playing: false } : replay;
       const next = { ...replay, until: barEnd(times, n) };
       return n + 1 >= times.length ? { ...next, playing: false } : next;
     }
     case "play":
-      return replay.mode === "replaying" && !replay.playing && replayed(times, replay) < times.length ? { ...replay, playing: true } : replay;
+      return replay.mode === "replaying" && !replay.playing && replayedCount(times, replay) < times.length ? { ...replay, playing: true } : replay;
     case "pause":
       return replay.mode === "replaying" && replay.playing ? { ...replay, playing: false } : replay;
     case "speed":
@@ -107,8 +107,8 @@ export function playReplay(speed: ReplaySpeed, step: () => void): () => void {
 
 /**
  * The Chart Overlay events a chart in `replay` marks: every one out of replay, else those that had
- * happened by its moment. A moment's must be before it; a day's (an earnings date, a filing's day)
- * must have ended, as a UTC day, since an event dated a day may come at any time in it.
+ * happened by its replay point. One at a moment must be before it; a day's (an earnings date, a
+ * filing's day) must have ended, as a UTC day, since an event dated a day may come at any time in it.
  */
 export function replayedEvents<E extends { date?: string; time?: number }>(events: readonly E[], replay: Replay): readonly E[] {
   if (replay.mode !== "replaying") return events;

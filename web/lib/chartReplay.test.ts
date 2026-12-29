@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { playReplay, REPLAY_OFF, replayed, replayedEvents, replayRange, replayReducer, type Replay } from "./chartReplay";
+import { playReplay, REPLAY_OFF, replayedCount, replayedEvents, replayRange, replayReducer, type Replay } from "./chartReplay";
 
 const H = 3_600;
 // Five hourly bars, 10:00 to 14:00 (seconds from a midnight).
@@ -9,10 +9,10 @@ describe("starting a replay", () => {
   it("picks a start bar, hiding every later bar", () => {
     const picking = replayReducer(REPLAY_OFF, { type: "pick" }, hourly);
     expect(picking).toEqual({ mode: "picking" });
-    expect(replayed(hourly, picking)).toBe(5);
+    expect(replayedCount(hourly, picking)).toBe(5);
     const on = replayReducer(picking, { type: "start", time: 12 * H }, hourly);
     expect(on).toMatchObject({ mode: "replaying", playing: false, speed: 1 });
-    expect(replayed(hourly, on)).toBe(3);
+    expect(replayedCount(hourly, on)).toBe(3);
   });
 });
 
@@ -21,10 +21,10 @@ describe("stepping", () => {
 
   it("shows the next bar each step, until the last, where it stays", () => {
     let r = on();
-    expect(replayed(hourly, r)).toBe(2);
+    expect(replayedCount(hourly, r)).toBe(2);
     for (const n of [3, 4, 5, 5]) {
       r = replayReducer(r, { type: "step" }, hourly);
-      expect(replayed(hourly, r)).toBe(n);
+      expect(replayedCount(hourly, r)).toBe(n);
     }
   });
 });
@@ -39,7 +39,7 @@ describe("playing", () => {
     expect(r).toMatchObject({ playing: true, speed: 3 });
     expect(replayReducer(r, { type: "pause" }, hourly)).toMatchObject({ playing: false, speed: 3 });
     for (let i = 0; i < 4; i++) r = replayReducer(r, { type: "step" }, hourly);
-    expect(replayed(hourly, r)).toBe(5);
+    expect(replayedCount(hourly, r)).toBe(5);
     expect(r).toMatchObject({ playing: false });
     // At the last bar there is nothing to play.
     expect(replayReducer(r, { type: "play" }, hourly)).toMatchObject({ playing: false });
@@ -74,11 +74,11 @@ describe("the moment a replay is at", () => {
     // Replaying Tuesday's 5m bars at 10:05 (its eighth bar)...
     const at = replayReducer({ mode: "picking" }, { type: "start", time: fives[7] }, fives);
     // ...shows only Monday's daily bar: Tuesday's hadn't ended.
-    expect(replayed(daily, at)).toBe(1);
+    expect(replayedCount(daily, at)).toBe(1);
     // Replaying the daily bars at Tuesday shows every one of Tuesday's 5m bars.
     const tuesday = replayReducer({ mode: "picking" }, { type: "start", time: daily[1] }, daily);
-    expect(replayed(fives, tuesday)).toBe(78);
-    expect(replayed(daily, tuesday)).toBe(2);
+    expect(replayedCount(fives, tuesday)).toBe(78);
+    expect(replayedCount(daily, tuesday)).toBe(2);
   });
 
   it("ends a Friday's daily bar at the end of its day, not at Monday's bar", () => {
@@ -106,7 +106,7 @@ describe("exiting", () => {
     const on = replayReducer({ mode: "picking" }, { type: "start", time: 11 * H }, hourly);
     expect(replayReducer({ ...on, playing: true } as Replay, { type: "exit" }, hourly)).toEqual(REPLAY_OFF);
     expect(replayReducer({ mode: "picking" }, { type: "exit" }, hourly)).toEqual(REPLAY_OFF);
-    expect(replayed(hourly, REPLAY_OFF)).toBe(5);
+    expect(replayedCount(hourly, REPLAY_OFF)).toBe(5);
   });
 });
 

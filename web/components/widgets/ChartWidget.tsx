@@ -83,7 +83,7 @@ import {
   playReplay,
   REPLAY_OFF,
   REPLAY_SPEEDS,
-  replayed,
+  replayedCount,
   replayedEvents,
   replayRange,
   replayReducer,
@@ -471,11 +471,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const liveTimes = useMemo(() => liveDrawn.map((c) => c.time), [liveDrawn]);
   const liveTimesRef = useRef(liveTimes);
   liveTimesRef.current = liveTimes;
-  const shownCount = replayed(liveTimes, replay);
+  const shownCount = useMemo(() => replayedCount(liveTimes, replay), [liveTimes, replay]);
   // What the chart draws, in replay only the bars that had ended by its moment: everything below
-  // (the Indicators' calculation, the markers, the comparison, the volume profile) goes by these.
+  // (the Indicators' calculation, the Chart Overlays' events, the comparison, the volume profile) goes by these.
   const drawn = useMemo(() => (shownCount === liveDrawn.length ? liveDrawn : liveDrawn.slice(0, shownCount)), [liveDrawn, shownCount]);
-  const replayTo = useCallback((action: ReplayAction) => setReplay((r) => replayReducer(r, action, liveTimesRef.current)), []);
+  const dispatchReplay = useCallback((action: ReplayAction) => setReplay((r) => replayReducer(r, action, liveTimesRef.current)), []);
   const loadingOlderRef = useRef<{ key: string; until: number } | null>(null);
 
   const loadOlder = useCallback(() => {
@@ -619,6 +619,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // The last bar as the live quote has moved it, for the Indicators to tick with the price. It
   // belongs to the bars it was merged onto: a refetch's own last bar replaces it.
+  // Bumped on leaving a replay, so the live quote is merged again over the live bars.
+  const [liveTickNonce, setLiveTickNonce] = useState(0);
   const [liveBar, setLiveBar] = useState<{ drawn: Candle[]; bar: Candle } | null>(null);
   // Every value drawn is the server's (#162): it is posted the loaded bars, hidden warmup bars
   // included, and calculates each copy; only the drawn bars' values are drawn. VWAP is anchored
@@ -830,8 +832,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const onRange = (r: ChartLogicalRange | null) => {
       // A replay's view set last has been applied, or the User moved it (the library's own moves
       // as bars are set, before it applies it, aren't either).
-      const set = replaySetRef.current;
-      if (set && (userDrivingRef.current || (r && Math.abs(r.from - set.from) < 1e-6 && Math.abs(r.to - set.to) < 1e-6))) replaySetRef.current = null;
+      const carried = replaySetRef.current;
+      if (carried && (userDrivingRef.current || (r && Math.abs(r.from - carried.from) < 1e-6 && Math.abs(r.to - carried.to) < 1e-6))) {
+        replaySetRef.current = null;
+      }
       // A comparison, a baseline's base and the volume profile are of the bars in view, however
       // the view moved.
       rebaseRef.current(false);
@@ -1212,7 +1216,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // the last candle (default view, or crosshair resting on it) — don't
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
-  }, [livePrice, range, interval]);
+  }, [livePrice, range, interval, liveTickNonce]);
 
   // ---- bar replay (#170): picking its start bar, playing it, leaving it ----
   /** Replays from the drawn bar at `time`: it and every bar before it are shown. */
@@ -1221,19 +1225,21 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setLiveBar(null);
     tickedBarsRef.current = null;
     setOverlayTip(null);
-    replayTo({ type: "start", time });
+    dispatchReplay({ type: "start", time });
   };
   const startReplayRef = useRef(startReplay);
   startReplayRef.current = startReplay;
   /** Back to the live chart, its saved view shown again as on a reload. */
   const exitReplay = () => {
     if (replayRef.current.mode === "replaying") {
+      // The quote held now is merged at once, though it may not move again for a while.
+      setLiveTickNonce((n) => n + 1);
       pendingViewRef.current = stateRef.current.view;
       userMovedRef.current = stateRef.current.view !== null;
       setPresetNonce((n) => n + 1);
     }
     setOverlayTip(null);
-    replayTo({ type: "exit" });
+    dispatchReplay({ type: "exit" });
   };
   // Picking: a click on the chart (not the end of a drag) replays from the bar under it.
   const picking = replay.mode === "picking";
@@ -1263,7 +1269,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Playing: a bar on at the chosen speed, until the last bar or a pause.
   const playing = replay.mode === "replaying" && replay.playing;
   const speed: ReplaySpeed = replay.mode === "replaying" ? replay.speed : 1;
-  useEffect(() => (playing ? playReplay(speed, () => replayTo({ type: "step" })) : undefined), [playing, speed, replayTo]);
+  useEffect(() => (playing ? playReplay(speed, () => dispatchReplay({ type: "step" })) : undefined), [playing, speed, dispatchReplay]);
 
   // ---- the User's choices ----
   const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
@@ -1318,7 +1324,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // Shift+Right steps a replay on a bar, as TradingView's does.
     if (replaying && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "ArrowRight" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
-      replayTo({ type: "step" });
+      dispatchReplay({ type: "step" });
       return;
     }
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
@@ -1469,7 +1475,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           className={`chart-btn ${replay.mode !== "off" ? "active" : ""}`}
           aria-pressed={replay.mode !== "off"}
           title={replay.mode === "off" ? "Bar replay: pick a bar, then step or play on from it" : "Leave the replay for the live chart"}
-          onClick={() => (replay.mode === "off" ? replayTo({ type: "pick" }) : exitReplay())}
+          onClick={() => (replay.mode === "off" ? dispatchReplay({ type: "pick" }) : exitReplay())}
         >
           Replay
         </button>
@@ -1502,7 +1508,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           )}
           {picking && <span className="amber">Click a bar to replay from</span>}
           {replaying ? (
-            <span className="amber" title="Bar replay: no bar after the replay point is shown">
+            <span title="Bar replay: no bar after the replay point is shown">
               ● REPLAY
             </span>
           ) : (
@@ -1643,11 +1649,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               className={`chart-btn ${playing ? "active" : ""}`}
               aria-pressed={playing}
               title={playing ? "Pause the replay" : "Play the replay on"}
-              onClick={() => replayTo({ type: playing ? "pause" : "play" })}
+              onClick={() => dispatchReplay({ type: playing ? "pause" : "play" })}
             >
               {playing ? "Pause" : "Play"}
             </button>
-            <button type="button" className="chart-btn" title="Step forward one bar (Shift+Right)" onClick={() => replayTo({ type: "step" })}>
+            <button type="button" className="chart-btn" title="Step forward one bar (Shift+Right)" onClick={() => dispatchReplay({ type: "step" })}>
               Step
             </button>
             <select
@@ -1655,7 +1661,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               aria-label="Replay speed"
               title="Bars a second while playing"
               value={speed}
-              onChange={(e) => replayTo({ type: "speed", speed: Number(e.target.value) as ReplaySpeed })}
+              onChange={(e) => dispatchReplay({ type: "speed", speed: Number(e.target.value) as ReplaySpeed })}
             >
               {REPLAY_SPEEDS.map((s) => (
                 <option key={s} value={s}>
