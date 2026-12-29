@@ -55,10 +55,15 @@
 // Plugin API 2.12.0 (#162) also adds registerIndicator: a plugin's Indicators, each checked as it
 // is registered (indicators/registry.ts), go into the Indicator registry as `<id>:<indicator id>`,
 // listed and calculated only while the plugin is on.
+//
+// Plugin API 2.12.0 (#164) also adds registerChartOverlay: a plugin's Chart Overlays, each checked
+// as it is registered (chartOverlays/registry.ts), go into the Chart Overlay registry as
+// `<id>:<overlay id>`, listed and asked only while the plugin is on.
 import { Router, type RequestHandler } from "express";
 import {
   PLUGIN_ROUTE_PREFIX,
   type Broker,
+  type ChartOverlayDefinition,
   type HostedApiClientOptions,
   type IndicatorDefinition,
   type MarketDataSource,
@@ -86,6 +91,7 @@ import { checkPluginSettingConditions, definePluginSetting, hasPerUserSettings, 
 import { checkSetupSteps, defineSetupSteps, type SetupStep } from "./setupSteps.js";
 import { ensurePluginDataDir } from "./dataDir.js";
 import { createIndicatorRegistry, defineIndicator, pluginIndicatorKey, type IndicatorRegistry } from "../indicators/registry.js";
+import { createChartOverlayRegistry, defineChartOverlay, pluginChartOverlayKey, type ChartOverlayRegistry } from "../chartOverlays/registry.js";
 
 export interface LoadServerPluginsOptions {
   /** The plugins config's entries, in load order. */
@@ -102,6 +108,9 @@ export interface LoadServerPluginsOptions {
   /** Receives each loaded plugin's Indicators (Plugin API 2.12.0, #162), in load order. Left out
    * (a test with no use for them), they go into a registry of their own. */
   indicators?: IndicatorRegistry;
+  /** Receives each loaded plugin's Chart Overlays (Plugin API 2.12.0, #164), in load order. Left
+   * out (a test with no use for them), they go into a registry of their own. */
+  chartOverlays?: ChartOverlayRegistry;
   /** DATA_DIR: each plugin's Plugin data directory is `<dataDir>/plugins/<id>` (Plugin API 2.12.0, #150). */
   dataDir: string;
   /** Receives one line per skipped plugin. */
@@ -163,6 +172,7 @@ interface Staged {
   setupSteps?: SetupStep[];
   userRemoved: Array<(userId: number) => void>;
   indicators: IndicatorDefinition[];
+  chartOverlays: ChartOverlayDefinition[];
 }
 
 /** What every loaded plugin asked to be told when a User is deleted (Plugin API 2.7.0, #67). */
@@ -207,7 +217,7 @@ async function runEntry(
   if (typeof entry !== "function") {
     throw new Error("its server entry's default export must be a function (api) => void");
   }
-  const staged: Staged = { tools: [], router: null, settings: [], trades: false, userRemoved: [], indicators: [] };
+  const staged: Staged = { tools: [], router: null, settings: [], trades: false, userRemoved: [], indicators: [], chartOverlays: [] };
   let loading = true;
   const logged = new Set<string>();
   const logOnce = (why: string): void => {
@@ -332,6 +342,13 @@ async function runEntry(
       if (staged.indicators.some((i) => i.id === indicator.id)) throw new Error(`the Indicator "${indicator.id}" is registered twice`);
       staged.indicators.push(indicator);
     },
+    // Plugin API 2.12.0 (#164): declared while the entry runs, each checked as it is registered.
+    registerChartOverlay(definition: ChartOverlayDefinition) {
+      if (!loading) throw new Error("registerChartOverlay must be called while the plugin loads, before its entry returns");
+      const overlay = defineChartOverlay(definition);
+      if (staged.chartOverlays.some((o) => o.id === overlay.id)) throw new Error(`the Chart Overlay "${overlay.id}" is registered twice`);
+      staged.chartOverlays.push(overlay);
+    },
   };
   try {
     await entry(api);
@@ -401,6 +418,7 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
 
   const parent = Router();
   const indicators = opts.indicators ?? createIndicatorRegistry();
+  const chartOverlays = opts.chartOverlays ?? createChartOverlayRegistry();
   let mounted = false;
   const loaded: LoadedPlugin[] = [];
   // Every accepted plugin's on/off env var, and each loaded plugin's Settings' env vars, by owner.
@@ -448,6 +466,14 @@ export async function loadServerPlugins(opts: LoadServerPluginsOptions): Promise
       for (const definition of staged.indicators) {
         indicators.register({
           key: pluginIndicatorKey(plugin.id, definition.id),
+          pluginId: plugin.id,
+          enabled: () => isPluginEnabled(plugin),
+          definition,
+        });
+      }
+      for (const definition of staged.chartOverlays) {
+        chartOverlays.register({
+          key: pluginChartOverlayKey(plugin.id, definition.id),
           pluginId: plugin.id,
           enabled: () => isPluginEnabled(plugin),
           definition,

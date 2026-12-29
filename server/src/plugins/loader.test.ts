@@ -15,6 +15,8 @@ import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } fr
 import { tempDataDir } from "./dataDir.testSupport.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
 import { CORE_INDICATORS, registerCoreIndicators } from "../indicators/builtins.js";
+import { createChartOverlayRegistry, type ChartOverlayRegistry } from "../chartOverlays/registry.js";
+import { registerCoreChartOverlays } from "../chartOverlays/builtins.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -1416,5 +1418,88 @@ describe("registerIndicator", () => {
     await load(["late"]);
     expect(log).not.toHaveBeenCalled();
     expect(later).toThrow(/registerIndicator must be called while the plugin loads/);
+  });
+});
+
+// Plugin API 2.12.0 (#164): a plugin's Chart Overlays join the core's in the Chart Overlay registry.
+describe("registerChartOverlay", () => {
+  const splits = { id: "splits", name: "Splits", label: "S", color: "#4fc3f7", events: () => [{ date: "2026-01-02", title: "Split" }] };
+  const withOverlays =
+    (...definitions: unknown[]): ServerPluginEntry =>
+    (api) => {
+      api.registerAiTool(tool(`${api.pluginId}_tool`));
+      for (const d of definitions) api.registerChartOverlay(d as never);
+    };
+  const load = (chartOverlays: ChartOverlayRegistry, entries: Record<string, ServerPluginEntry>, log = vi.fn<(line: string) => void>()) => {
+    const toolRegistry = createAiToolRegistry();
+    const result = loadServerPlugins({
+      plugins: Object.keys(entries).map((name) => ({ name, enabled: true })),
+      readPackageJson: (name) => manifest(name),
+      importServerEntry: async (name) => ({ default: entries[name] }),
+      toolRegistry,
+      marketDataSources: createMarketDataSourceRegistry(),
+      brokers: createBrokerRegistry(),
+      chartOverlays,
+      dataDir: tempDataDir(),
+      log,
+    });
+    return { result, log, toolRegistry };
+  };
+
+  afterEach(() => setSettingsStore(null));
+
+  it("adds each one as <plugin id>:<id>, after the core's, listed only while the plugin is on", async () => {
+    setSettingsStore(memorySettingsStore(new Map()));
+    const chartOverlays = createChartOverlayRegistry();
+    registerCoreChartOverlays(chartOverlays, { earningsReports: async () => [], nextEarnings: async () => null, insiderTrades: async () => [], congressTrades: async () => [] });
+    const { result, log } = load(chartOverlays, { ex: withOverlays(splits) });
+    await result;
+    expect(log).not.toHaveBeenCalled();
+    expect(chartOverlays.list().map((o) => o.key)).toEqual(["earnings", "insider", "congress", "ex:splits"]);
+    expect(chartOverlays.get("ex:splits")).toMatchObject({ pluginId: "ex", definition: { name: "Splits", label: "S" } });
+
+    setPluginEnabled("ex", false);
+    expect(chartOverlays.list().map((o) => o.key)).not.toContain("ex:splits");
+    expect(chartOverlays.get("ex:splits")).toBeUndefined();
+    setPluginEnabled("ex", true);
+    expect(chartOverlays.get("ex:splits")).toBeDefined();
+  });
+
+  it.each([
+    [{ ...splits, id: "Bad Id" }, /a Chart Overlay's id must be lower-case letters, digits and dashes/],
+    [{ ...splits, label: "LONG" }, /the Chart Overlay "splits"'s label must be one or two characters/],
+    [{ ...splits, color: "blue" }, /the Chart Overlay "splits"'s color must be #rrggbb/],
+    [{ ...splits, events: "none" }, /events must be a function/],
+  ])("fails only the plugin whose Chart Overlay is %o, with one log line saying why", async (definition, message) => {
+    const chartOverlays = createChartOverlayRegistry();
+    const { result, log, toolRegistry } = load(chartOverlays, { bad: withOverlays(splits, definition), good: withOverlays(splits) });
+    const { loaded } = await result;
+    expect(loaded.map((p) => p.name)).toEqual(["good"]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/^\[plugins\] Skipping plugin "bad": its server entry failed: /);
+    expect(log.mock.calls[0][0]).toMatch(message);
+    // None of the bad plugin's registrations land, its good Chart Overlay included.
+    expect(toolRegistry.get("bad_tool")).toBeUndefined();
+    expect(chartOverlays.list().map((o) => o.key)).toEqual(["good:splits"]);
+  });
+
+  it("fails a plugin that registers one id twice", async () => {
+    const chartOverlays = createChartOverlayRegistry();
+    const { result, log } = load(chartOverlays, { twice: withOverlays(splits, splits) });
+    await result;
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toMatch(/the Chart Overlay "splits" is registered twice/);
+    expect(chartOverlays.list()).toEqual([]);
+  });
+
+  it("refuses a registration after the entry has returned", async () => {
+    let later: (() => void) | undefined;
+    const entry: ServerPluginEntry = (api) => {
+      later = () => api.registerChartOverlay(splits);
+    };
+    const { log, load: loadLate } = setup({ late: { pkg: manifest("late"), entry: async () => ({ default: entry }) } });
+    await loadLate(["late"]);
+    expect(log).not.toHaveBeenCalled();
+    expect(later).toThrow(/registerChartOverlay must be called while the plugin loads/);
   });
 });

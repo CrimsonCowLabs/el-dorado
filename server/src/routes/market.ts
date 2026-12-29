@@ -1352,7 +1352,7 @@ export function buildCongressTradesQuery(filter: CongressTradesFilter): { sql: s
   return { sql, params };
 }
 
-type CongressTradeRow = {
+export type CongressTradeRow = {
   id: number;
   chamber: "house" | "senate";
   member_name: string;
@@ -1369,7 +1369,7 @@ type CongressTradeRow = {
   parseable: number;
 };
 
-function toCongressTradeDto(row: CongressTradeRow) {
+export function toCongressTradeDto(row: CongressTradeRow) {
   return {
     id: row.id,
     chamber: row.chamber,

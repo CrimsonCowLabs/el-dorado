@@ -2,6 +2,7 @@
 
 import type {
   Broker,
+  ChartOverlayDefinition,
   HostedApiClientOptions,
   HostedApiResult,
   HostedApiWriteMethod,
@@ -86,6 +87,8 @@ export interface FakeServerPluginApi {
   readonly userRemovedListeners: ((userId: number) => void)[];
   /** What `registerIndicator` registered (Plugin API 2.12.0, #162). */
   readonly indicators: IndicatorDefinition[];
+  /** What `registerChartOverlay` registered (Plugin API 2.12.0, #164). */
+  readonly chartOverlays: ChartOverlayDefinition[];
   /** Each `hostedApiClient` call. */
   readonly hostedApiClients: { baseUrl: string; options: HostedApiClientOptions | undefined }[];
   readonly hostedApiCalls: FakeHostedApiCall[];

@@ -149,6 +149,7 @@ export function fakeServerPluginApi(options = {}) {
     registerSetupSteps: (steps) => void fake.setupSteps.push(steps),
     onUserRemoved: (listener) => void fake.userRemovedListeners.push(listener),
     registerIndicator: (definition) => void fake.indicators.push(definition),
+    registerChartOverlay: (definition) => void fake.chartOverlays.push(definition),
     dataDir: () => {
       if (dataDir) return dataDir;
       if (options.dataDir) {
@@ -180,6 +181,7 @@ export function fakeServerPluginApi(options = {}) {
     setupSteps: [],
     userRemovedListeners: [],
     indicators: [],
+    chartOverlays: [],
     hostedApiClients: [],
     hostedApiCalls: [],
     tradingApis: [],

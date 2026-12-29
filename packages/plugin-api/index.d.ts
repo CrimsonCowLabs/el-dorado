@@ -138,6 +138,10 @@
 // core's built-in set: an output of `dots` (Parabolic SAR), `fills` that shade the area between
 // two outputs (Ichimoku's cloud, a channel's band), and `ahead`, the bars past the last bar its
 // values reach (Ichimoku's cloud, drawn ahead of the price).
+// 2.12.0 also adds `registerChartOverlay` to the server entry (#164, ADR-0028): a Chart Overlay,
+// events from a source other than Price Bars (earnings dates, insider or Congress trades) that
+// the chart marks at their time, with details on hover or tap. The core's own (earnings, insider
+// and Congress trades) are registered the same way. A required member, like `registerIndicator`.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -728,6 +732,67 @@ export interface IndicatorDefinition {
    */
   ahead?(params: Readonly<Record<string, number>>): number;
   calculate(input: IndicatorCalculationInput): IndicatorValues | Promise<IndicatorValues>;
+}
+
+// ---------------------------------------------------------------------------------------
+// Chart Overlays (Plugin API 2.12.0, #164, ADR-0028)
+// ---------------------------------------------------------------------------------------
+
+/** What a Chart Overlay's `events` is asked for: one symbol's events. */
+export interface ChartOverlayRequest {
+  /** Upper-case, as the chart shows it: "AAPL". */
+  symbol: string;
+}
+
+/**
+ * One event a Chart Overlay marks on a chart. It has exactly one of `date` and `time`:
+ *
+ * - `date`, a trading day as `YYYY-MM-DD` (an earnings date, a trade's date): marked at that day's
+ *   bar, at an intraday Bar Interval its first bar (in New York's time), at 1W or 1M the bar
+ *   holding the day. A day with no bar of its own (a weekend) is marked at the bar before it.
+ * - `time`, a moment in UTC epoch seconds: marked at the bar it falls in.
+ *
+ * An event before the chart's first loaded bar isn't marked; one still to come is marked past the
+ * last bar, at the bars' usual spacing. The chart shows `title` and `details`, as plain text, when
+ * the User hovers over or taps its marker; events of one Overlay at the same bar share a marker.
+ */
+export interface ChartOverlayEvent {
+  date?: string;
+  time?: number;
+  /** One line: "Q3 2026 earnings". At most 200 characters. */
+  title: string;
+  /** Lines under the title: "EPS 1.52 vs 1.50 forecast". At most 10, of 200 characters each. */
+  details?: readonly string[];
+  /** One or two characters in its marker in place of the Overlay's own `label`: "B", "S". */
+  label?: string;
+  /** Its marker's colour (`#rrggbb`) in place of the Overlay's own `color`: green for a buy, say. */
+  color?: string;
+}
+
+/**
+ * A Chart Overlay (Plugin API 2.12.0, #164, ADR-0028): events from a source other than Price Bars,
+ * marked on a chart at their time, such as Congress trades, insider buys and sells, or earnings
+ * dates. It differs from an Indicator, which is calculated from Price Bars. The chart lists it, to
+ * be turned on and off per chart widget, while its Plugin is switched on, and asks the server for
+ * a symbol's events when it is on.
+ *
+ * `id` is lower-case letters, digits and dashes, unique among the Plugin's Chart Overlays; the
+ * core knows it as `<plugin id>:<id>`. `events` may be async, say to ask the Plugin's hosted API;
+ * it runs for the User whose chart asked (`actingUserId()`), and answers at most 1000 events, in
+ * any order. One that throws, or answers anything but a list of events, is an error the chart
+ * shows beside the Overlay's name, never a failed chart.
+ */
+export interface ChartOverlayDefinition {
+  id: string;
+  /** As the chart's Overlays menu lists it: "Earnings". */
+  name: string;
+  /** One plain-text line for the menu. */
+  description?: string;
+  /** One or two characters drawn in its markers: "E". */
+  label: string;
+  /** Its markers' colour, `#rrggbb`. */
+  color: string;
+  events(request: ChartOverlayRequest): readonly ChartOverlayEvent[] | Promise<readonly ChartOverlayEvent[]>;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1325,6 +1390,14 @@ export interface ServerPluginApi {
    * the dialog doesn't list its Indicators and the core doesn't calculate them.
    */
   registerIndicator(definition: IndicatorDefinition): void;
+  /**
+   * Registers one of this plugin's Chart Overlays (Plugin API 2.12.0, #164, ADR-0028; see
+   * `ChartOverlayDefinition`). Call it while the entry runs, once for each. The core's own (earnings,
+   * insider and Congress trades) are registered the same way. A definition that isn't the shape, or
+   * an `id` the plugin already registered, fails the plugin, with one log line saying why. While
+   * the plugin is switched off the chart doesn't list its Overlays or mark their events.
+   */
+  registerChartOverlay(definition: ChartOverlayDefinition): void;
 }
 
 /** The default export of a plugin's "./server" entry. Called once at API server start-up. */

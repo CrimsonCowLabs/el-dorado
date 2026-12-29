@@ -1,6 +1,6 @@
 # @crimsoncowlabs/el-dorado-plugin-api
 
-The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a self-hosted market terminal. A plugin is an npm package that adds widgets, a page, AI tools, server routes, Market Data Sources, Brokers and chart Indicators to the app. This package is what a plugin builds against:
+The Plugin API of [El Dorado](https://github.com/CrimsonCowLabs/el-dorado), a self-hosted market terminal. A plugin is an npm package that adds widgets, a page, AI tools, server routes, Market Data Sources, Brokers, chart Indicators and Chart Overlays to the app. This package is what a plugin builds against:
 
 - **`@crimsoncowlabs/el-dorado-plugin-api`**: the types of everything a plugin is given and may register, the version constants `PLUGIN_API_VERSION` and `PLUGIN_API_MAJOR`, and the lists of values the contracts allow, such as `BROKER_ORDER_TYPES`.
 - **`@crimsoncowlabs/el-dorado-plugin-api/loader`**: the helpers the API server and the web app share to read the `plugins` config and check a plugin's manifest. Plugins don't need it.
@@ -113,6 +113,21 @@ ahead: (params) => params.displacement - 1, // up to 500
 
 `anchor`, the third field `calculate` is given, is the index of the Chart Window's first bar, for an Indicator anchored there, as VWAP is. `INDICATOR_PLACEMENTS`, `INDICATOR_PARAMETER_TYPES` and `INDICATOR_OUTPUT_KINDS` list the values each field allows.
 
+A server entry can also mark events on the chart with `registerChartOverlay` (2.12.0): a Chart Overlay, such as the core's earnings dates and insider and Congress trades. Its `events({ symbol })` answers the symbol's events, each with a `date` (a trading day, `YYYY-MM-DD`) or a `time` (UTC epoch seconds), a `title` and optional `details` lines, and optionally its own one- or two-character `label` and `color`; it may be async, and runs for the User whose chart asked. The chart's Overlays menu lists it while the plugin is switched on, as `<plugin id>:<id>`, and the User turns it on and off per chart widget. Each event is a marker at its bar, at every Bar Interval, showing its title and details on hover or tap. A definition that isn't the shape fails the plugin, with one log line; an answer that isn't a list of events is an error beside the Overlay's name in the menu:
+
+```js
+const register = (api) => {
+  api.registerChartOverlay({
+    id: "splits",
+    name: "Splits",
+    label: "S",
+    color: "#4fc3f7",
+    events: async ({ symbol }) => [{ date: "2024-06-10", title: `${symbol} split 10 for 1`, details: ["Ex-date 10 June 2024"] }],
+  });
+};
+export default register;
+```
+
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
 ## Test a server entry
@@ -134,7 +149,7 @@ test("its AI tool greets each User by their own name", async () => {
 });
 ```
 
-- **Registrations** are kept, in order, in `routers`, `aiTools`, `settingDefinitions`, `marketDataSources`, `brokers`, `connectionChecks`, `setupSteps`, `userRemovedListeners`, `indicators`, `hostedApiClients` and `tradingApis`, and each `reportConnectionStatus` in `connectionReports`, with whose it is. The fake doesn't check them as the core's loader does.
+- **Registrations** are kept, in order, in `routers`, `aiTools`, `settingDefinitions`, `marketDataSources`, `brokers`, `connectionChecks`, `setupSteps`, `userRemovedListeners`, `indicators`, `chartOverlays`, `hostedApiClients` and `tradingApis`, and each `reportConnectionStatus` in `connectionReports`, with whose it is. The fake doesn't check them as the core's loader does.
 - **Settings** come from `settings` (by key), and a `perUser` Setting's from `userSettings` (by User id, then key), else the default, as in the core: a read for no User has the default too. Both are read live, so a test can change them between calls; `setSetting` writes to them, and refuses what the core refuses. `{ server: true }` is the first Admin, `firstAdminId` (1 by default).
 - **The acting User** is `actingUserId` (none by default) until `actAs(userId)` changes it, and `userId` inside `runAs(userId, run)` and the work `run` starts, as with the core. `removeUser(userId)` deletes a User's `userSettings` and tells every `onUserRemoved` listener.
 - **`dataDir()`** makes a temporary directory of its own the first time, never the real `DATA_DIR`. `cleanup()` removes it, and `cleanupFakeServerPluginApis()` removes every fake's; any left are removed when the process exits. Give `dataDir` to start a plugin again over a directory you keep.
@@ -167,7 +182,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server, drawn as lines, histograms or dots, with fills between two of its outputs and values past the last bar. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server, drawn as lines, histograms or dots, with fills between two of its outputs and values past the last bar. `registerChartOverlay`: a server entry marks events on the chart at their time, with details on hover or tap. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

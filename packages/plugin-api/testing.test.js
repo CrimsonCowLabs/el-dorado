@@ -37,6 +37,8 @@ describe("fakeServerPluginApi (#152)", () => {
       lookback: () => 0,
       calculate: ({ bars }) => ({ v: bars.map((b) => b.close) }),
     };
+    /** @type {import("./index.js").ChartOverlayDefinition} */
+    const overlay = { id: "o", name: "O", label: "O", color: "#ffffff", events: () => [{ date: "2026-01-02", title: "T" }] };
     api.registerRouter(router);
     api.registerAiTool(/** @type {any} */ (tool));
     api.registerSetting({ key: "a", label: "A", type: "text" });
@@ -46,6 +48,7 @@ describe("fakeServerPluginApi (#152)", () => {
     api.registerSetupSteps(steps);
     api.onUserRemoved(listener);
     api.registerIndicator(indicator);
+    api.registerChartOverlay(overlay);
     expect(fake.routers).toEqual([router]);
     expect(fake.aiTools).toEqual([tool]);
     expect(fake.settingDefinitions).toEqual([{ key: "a", label: "A", type: "text" }]);
@@ -55,6 +58,7 @@ describe("fakeServerPluginApi (#152)", () => {
     expect(fake.setupSteps).toEqual([steps]);
     expect(fake.userRemovedListeners).toEqual([listener]);
     expect(fake.indicators).toEqual([indicator]);
+    expect(fake.chartOverlays).toEqual([overlay]);
   });
 
   describe("Settings", () => {

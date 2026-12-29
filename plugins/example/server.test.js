@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { cleanupFakeServerPluginApis, fakeServerPluginApi } from "@crimsoncowlabs/el-dorado-plugin-api/testing";
 import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
-import registerExamplePlugin, { MOMENTUM_INDICATOR, STARTS_FILE, readStarts, recordStart } from "./server.js";
+import registerExamplePlugin, { MOMENTUM_INDICATOR, PROVERB_MONTHS, PROVERBS_OVERLAY, proverbEvents, STARTS_FILE, readStarts, recordStart } from "./server.js";
 import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
 
@@ -300,6 +300,27 @@ describe("its Indicator (Plugin API 2.12.0, #162)", () => {
     const { momentum } = /** @type {{ momentum: (number | null)[] }} */ (MOMENTUM_INDICATOR.calculate({ bars, params: { length: 2 }, anchor: 0 }));
     expect(momentum).toEqual([null, null, 3, 1, 2]);
     expect(MOMENTUM_INDICATOR.lookback({ length: 2 })).toBe(2);
+  });
+});
+
+describe("its Chart Overlay (Plugin API 2.12.0, #164)", () => {
+  it("registers Proverbs", async () => {
+    const { api, chartOverlays } = fakeApi();
+    await registerExamplePlugin(api);
+    expect(chartOverlays).toEqual([PROVERBS_OVERLAY]);
+    expect(PROVERBS_OVERLAY).toMatchObject({ id: "proverbs", label: "P" });
+  });
+
+  it("marks a proverb on the first day of each of the last twelve months", () => {
+    const events = proverbEvents(new Date("2026-03-15T12:00:00Z"));
+    expect(events).toHaveLength(PROVERB_MONTHS);
+    expect(events[0]).toEqual({
+      date: "2025-04-01",
+      title: "A crowd proverb",
+      details: ["Be fearful when others are greedy, and greedy when others are fearful."],
+    });
+    expect(events.at(-1)?.date).toBe("2026-03-01");
+    expect(events.map((e) => e.date)).toEqual([...events.map((e) => e.date)].sort());
   });
 });
 

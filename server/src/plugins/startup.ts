@@ -11,6 +11,7 @@ import { loadServerPlugins, type LoadServerPluginsResult } from "./loader.js";
 import { brokerRegistry } from "./brokers.js";
 import { marketDataSourceRegistry } from "./marketDataSources.js";
 import { indicatorRegistry } from "../indicators/indicators.js";
+import { chartOverlayRegistry } from "../chartOverlays/overlays.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -41,6 +42,8 @@ export async function loadConfiguredServerPlugins(): Promise<LoadServerPluginsRe
     brokers: brokerRegistry,
     // The Indicators the chart lists and the server calculates (#162), after the core's own.
     indicators: indicatorRegistry,
+    // The Chart Overlays the chart lists and marks (#164), after the core's own.
+    chartOverlays: chartOverlayRegistry,
     // Each plugin's Plugin data directory is DATA_DIR/plugins/<id> (#150).
     dataDir,
     log: (line) => console.warn(line),

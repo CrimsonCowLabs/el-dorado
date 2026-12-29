@@ -41,6 +41,9 @@
 //     bars before, in a pane of its own. The chart's Indicators dialog lists it as
 //     "Momentum (example)" while the plugin is on, and the server calculates it, as it does the
 //     core's own Indicators.
+//   - a Chart Overlay (Plugin API 2.12.0, #164), Proverbs: a proverb marked on the first day of each
+//     of the last twelve months. The chart's Overlays menu lists it as "Proverbs (example)" while
+//     the plugin is on, and hovering over or tapping a marker shows its proverb.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
@@ -139,6 +142,38 @@ export const MOMENTUM_INDICATOR = {
   }),
 };
 
+/** How many months back the example Chart Overlay marks. */
+export const PROVERB_MONTHS = 12;
+
+/**
+ * The example Chart Overlay's events (Plugin API 2.12.0, #164): a proverb on the first day of
+ * each of the last PROVERB_MONTHS months, this one's included, oldest first, the same for every
+ * symbol, each month's topic in turn.
+ *
+ * @param {Date} [now]
+ * @returns {import("@crimsoncowlabs/el-dorado-plugin-api").ChartOverlayEvent[]}
+ */
+export function proverbEvents(now = new Date()) {
+  return Array.from({ length: PROVERB_MONTHS }, (_, i) => {
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (PROVERB_MONTHS - 1 - i), 1));
+    const { topic, proverb } = pickProverb(TOPICS[month.getUTCMonth() % TOPICS.length], () => 0);
+    return { date: month.toISOString().slice(0, 10), title: `A ${topic} proverb`, details: [proverb] };
+  });
+}
+
+/**
+ * The example Chart Overlay (Plugin API 2.12.0, #164).
+ * @type {import("@crimsoncowlabs/el-dorado-plugin-api").ChartOverlayDefinition}
+ */
+export const PROVERBS_OVERLAY = {
+  id: "proverbs",
+  name: "Proverbs (example)",
+  description: "A market proverb on the first day of each month. Registered by the example plugin.",
+  label: "P",
+  color: "#ffd966",
+  events: () => proverbEvents(),
+};
+
 /** @type {import("@crimsoncowlabs/el-dorado-plugin-api").ServerPluginEntry} */
 export default function registerExamplePlugin(api) {
   // Plugin API 2.12.0 (#150): its own directory, DATA_DIR/plugins/example, kept between starts.
@@ -227,4 +262,7 @@ export default function registerExamplePlugin(api) {
 
   // Plugin API 2.12.0 (#162): listed in the chart's Indicators dialog while the plugin is on.
   api.registerIndicator(MOMENTUM_INDICATOR);
+
+  // Plugin API 2.12.0 (#164): listed in the chart's Overlays menu while the plugin is on.
+  api.registerChartOverlay(PROVERBS_OVERLAY);
 }

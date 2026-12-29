@@ -14,6 +14,8 @@ import { mountApiTokenRoutes } from "./routes/apiTokens.js";
 import { openApiTokenStore } from "./apiTokens.js";
 import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.js";
 import { mountDrawingRoutes } from "./routes/drawings.js";
+import { mountChartOverlayRoutes } from "./routes/chartOverlays.js";
+import { chartOverlayRegistry } from "./chartOverlays/overlays.js";
 import { mountIndicatorRoutes } from "./routes/indicators.js";
 import { indicatorRegistry } from "./indicators/indicators.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
@@ -244,6 +246,9 @@ mountMarkerRoutes(app);
 // Drawings (#160): each User's trend lines, horizontal lines and the rest, per symbol, kept here
 // beside their Workspace so every chart of the symbol, on any device, shows the same ones.
 mountDrawingRoutes(app, openDrawingStore(db));
+// Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
+// marked on the chart at their time.
+mountChartOverlayRoutes(app, chartOverlayRegistry);
 // Provider Sign-in (ADR-0014, eodgooch/OpenTerminal#237): sign in to openai-codex with a ChatGPT device code. The
 // tokens stay on the server, each User's their own (#69); see routes/providerSignIn.ts.
 mountProviderSignInRoutes(app, deviceCodeSignIns.flowFor);
