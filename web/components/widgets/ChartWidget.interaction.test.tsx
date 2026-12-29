@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import { OLDER_PAGE_BARS, rangeOf } from "../../lib/chartSeries";
 import ChartWidget from "./ChartWidget";
@@ -66,8 +66,15 @@ vi.mock("lightweight-charts", async (importOriginal) => ({
   createChart: () => fake.chart,
 }));
 
+// A live quote, when a test gives one (#162: the Indicators tick with it).
+const live = vi.hoisted(() => ({ price: undefined as number | undefined }));
 vi.mock("../../lib/useLivePrice", () => ({
-  useLivePrice: () => ({ data: undefined, error: null, dataUpdatedAt: 0 }),
+  useLivePrice: () => ({ data: live.price === undefined ? undefined : { price: live.price }, error: null, dataUpdatedAt: 0 }),
+}));
+// The live tick applies whatever the time of day, so a test can drive it.
+vi.mock("../../lib/liveTick", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/liveTick")>()),
+  shouldApplyLiveTick: (p: { price: number | null | undefined; lastCandle: unknown }) => live.price !== undefined && !!p.lastCandle && !!p.price,
 }));
 
 const DAY = 86_400;
@@ -77,10 +84,57 @@ const bar = (i: number) => ({ time: START + i * DAY, open: 10, high: 12, low: 9,
 const served = Array.from({ length: 250 }, (_, i) => bar(i));
 const windowStart = served[200].time;
 
+// The server's Indicators (#162): the core's, and the example plugin's while `pluginOn`.
+const line = (key: string, color: string) => ({ key, label: key.toUpperCase(), kind: "line", color });
+const length = (def: number) => ({ key: "length", label: "Length", type: "integer", default: def, min: 1, max: 1000 });
+const CORE_INFOS = [
+  { key: "sma", name: "Simple Moving Average", shortName: "SMA", placement: "price", parameters: [length(20)], outputs: [line("sma", "#ffd966")] },
+  { key: "rsi", name: "Relative Strength Index", shortName: "RSI", placement: "pane", parameters: [length(14)], outputs: [line("rsi", "#ff9900")] },
+  {
+    key: "macd",
+    name: "MACD",
+    shortName: "MACD",
+    placement: "pane",
+    parameters: [
+      { key: "fast", label: "Fast length", type: "integer", default: 12 },
+      { key: "slow", label: "Slow length", type: "integer", default: 26 },
+      { key: "signal", label: "Signal length", type: "integer", default: 9 },
+    ],
+    outputs: [{ key: "histogram", label: "Histogram", kind: "histogram", color: "#057d38", negativeColor: "#9e2a2a" }, line("macd", "#ff9900"), line("signal", "#ffffff")],
+  },
+];
+const MOMENTUM_INFO = {
+  key: "example:momentum",
+  pluginId: "example",
+  name: "Momentum (example)",
+  shortName: "MOM",
+  placement: "pane",
+  parameters: [length(10)],
+  outputs: [line("momentum", "#4fc3f7")],
+};
+const indicatorServer = { pluginOn: false, lookback: 200 };
+type Calculation = { bars: number[][]; anchor: number; indicators: Array<{ indicator: string; params: Record<string, number> }> };
+const calculations: Calculation[] = [];
+
 let olderAnswer: (before: number, bars: number) => ReturnType<typeof bar>[];
-const fetchMock = vi.fn(async (url: string) => {
+const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
+  if (url === "/api/indicators") {
+    return new Response(JSON.stringify({ indicators: [...CORE_INFOS, ...(indicatorServer.pluginOn ? [MOMENTUM_INFO] : [])] }));
+  }
+  if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: indicatorServer.lookback }));
+  if (url === "/api/indicators/calculate") {
+    const body = JSON.parse(String(init?.body)) as Calculation;
+    calculations.push(body);
+    // Each output's value at a bar is its close, plus the copy's first parameter, so copies differ.
+    const results = body.indicators.map(({ indicator, params }) => {
+      const info = [...CORE_INFOS, MOMENTUM_INFO].find((i) => i.key === indicator)!;
+      const offset = Object.values(params)[0] ?? 0;
+      return { values: Object.fromEntries(info.outputs.map((o) => [o.key, body.bars.map((row) => row[4] + offset)])) };
+    });
+    return new Response(JSON.stringify({ results }));
+  }
   const q = new URL(url, "http://x").searchParams;
   if (q.has("before")) {
     const before = Number(q.get("before"));
@@ -96,10 +150,11 @@ function Harness() {
   return <ChartWidget widget={widget} />;
 }
 
+let client: QueryClient;
 function show(state?: Record<string, unknown>, linked = true) {
   const widget: WidgetInstance = { id: "w-chart", type: "chart", linked, symbol: linked ? undefined : "MSFT", ...(state && { state }) };
   useTerminal.setState({ widgets: [widget], activeSymbol: "AAPL", maximizedWidget: null });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <Harness />
@@ -119,6 +174,10 @@ beforeEach(() => {
   fake.state.setRanges = [];
   fake.state.options = [];
   fake.state.panes = [];
+  indicatorServer.pluginOn = false;
+  indicatorServer.lookback = 200;
+  calculations.length = 0;
+  live.price = undefined;
 });
 afterEach(() => {
   cleanup();
@@ -147,9 +206,10 @@ describe("ChartWidget top bar and zoom presets", () => {
     expect((screen.getByLabelText("Chart type") as HTMLSelectElement).value).toBe("line");
     expect(screen.getByRole("button", { name: "EXT", pressed: true })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
-    expect(screen.getByRole("menuitemcheckbox", { name: "RSI" }).getAttribute("aria-checked")).toBe("true");
+    const onChart = await screen.findByRole("list", { name: "On this chart" });
+    expect(within(onChart).getAllByRole("listitem").map((li) => li.querySelector(".chart-indicators-label")?.textContent)).toEqual(["RSI 14"]);
     // RSI has its own pane.
-    expect(fake.state.panes).toHaveLength(2);
+    await waitFor(() => expect(fake.state.panes).toHaveLength(2));
   });
 
   it("comes back after a reload with the saved view", async () => {
@@ -195,9 +255,15 @@ describe("ChartWidget top bar and zoom presets", () => {
 
     fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "area" } });
     fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "MACD" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add MACD" }));
 
-    expect(saved()).toMatchObject({ chartType: "area", indicators: ["SMA20", "MACD"] });
+    expect(saved()).toMatchObject({
+      chartType: "area",
+      indicators: [
+        { id: "SMA20", indicator: "sma", params: { length: 20 } },
+        { id: "macd-1", indicator: "macd", params: {}, styles: {} },
+      ],
+    });
   });
 
   it("saves a pan as the view, so it comes back", async () => {
@@ -393,5 +459,135 @@ describe("ChartWidget maximize and symbol search", () => {
     fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "nvda" } });
     fireEvent.keyDown(screen.getByLabelText("Symbol"), { key: "Enter" });
     expect(useTerminal.getState().widgets[0]).toMatchObject({ symbol: "NVDA", linked: false });
+  });
+});
+
+// #162: Indicators registered on the server, any number of them, with their own parameters,
+// colours and panes, all saved in the widget's state.
+describe("ChartWidget Indicators", () => {
+  const lineColors = () =>
+    fake.chart.addSeries.mock.calls
+      .map(([, options]) => (options as { color?: string; lineWidth?: number }) ?? {})
+      .filter((o) => o.lineWidth !== undefined && o.color !== "#ff9900");
+  const openDialog = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Indicators/ }));
+    return screen.findByRole("dialog", { name: "Indicators" });
+  };
+
+  it("shows SMA 20, 50 and 200 together, each in its own colour, with parameters that can be edited", async () => {
+    show({ window: "6M" });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Simple Moving Average" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Simple Moving Average" }));
+
+    // Three copies at SMA 20: the second's length edited to 50, then the third's to 200.
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Edit SMA 20" })[1]);
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Length" }), { target: { value: "50" } });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Edit SMA 20" })[1]);
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Length" }), { target: { value: "200" } });
+
+    const copies = (saved() as { indicators: Array<{ params: Record<string, number>; styles: Record<string, { color?: string }> }> }).indicators;
+    expect(copies.map((c) => c.params.length ?? 20)).toEqual([20, 50, 200]);
+    expect(copies.map((c) => c.styles.sma?.color ?? "#ffd966")).toEqual(["#ffd966", "#4fc3f7", "#ba68c8"]);
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.querySelector(".chart-indicators-label")?.textContent).filter(Boolean)).toEqual([
+      "SMA 20",
+      "SMA 50",
+      "SMA 200",
+    ]);
+
+    // Each is calculated by the server with its own length, and drawn in its own colour.
+    await waitFor(() =>
+      expect(calculations.at(-1)?.indicators).toEqual([
+        { indicator: "sma", params: { length: 20 } },
+        { indicator: "sma", params: { length: 50 } },
+        { indicator: "sma", params: { length: 200 } },
+      ])
+    );
+    await waitFor(() => expect(lineColors().slice(-3).map((o) => o.color)).toEqual(["#ffd966", "#4fc3f7", "#ba68c8"]));
+  });
+
+  it("restyles a copy's line from the dialog", async () => {
+    show({ window: "6M" });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit SMA 20" }));
+    fireEvent.input(within(dialog).getByLabelText("SMA colour"), { target: { value: "#00ff00" } });
+    fireEvent.change(within(dialog).getByLabelText("SMA width"), { target: { value: "3" } });
+
+    expect(saved()).toMatchObject({ indicators: [{ id: "SMA20", styles: { sma: { color: "#00ff00", width: 3 } } }] });
+    await waitFor(() => expect(lineColors().at(-1)).toMatchObject({ color: "#00ff00", lineWidth: 3 }));
+  });
+
+  it("removes a copy, with its pane", async () => {
+    show({ window: "6M", indicators: ["SMA20", "RSI"], paneSizes: { RSI: 0.5 } });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove RSI 14" }));
+    expect(saved()).toMatchObject({ indicators: [{ id: "SMA20" }], paneSizes: {} });
+  });
+
+  it("gives RSI and MACD each a pane, whose sizes are saved and come back", async () => {
+    show({ window: "6M", indicators: ["RSI", "MACD"], paneSizes: { price: 2, RSI: 0.75 } });
+    await loaded();
+    await waitFor(() => expect(fake.state.panes).toHaveLength(3));
+    // The saved sizes are applied: the price pane's, RSI's, and MACD's own default.
+    expect(fake.state.panes.map((p) => p.factor)).toEqual([2, 0.75, 1]);
+
+    // A separator dragged: the panes' new shares are saved by pane.
+    fake.state.panes[2].factor = 0.4;
+    fireEvent.pointerUp(canvas(document.body));
+    expect(saved()).toMatchObject({ paneSizes: { price: 2, RSI: 0.75, MACD: 0.4 } });
+  });
+
+  it("asks /history for as many warmup bars as its Indicators look back", async () => {
+    indicatorServer.lookback = 50;
+    show({ window: "6M", indicators: [{ id: "s", indicator: "sma", params: { length: 50 }, styles: {} }] });
+    await loaded();
+    expect(historyCalls()[0]).toBe("/api/history/AAPL?range=6M&warmup=50");
+    const lookbackCall = fetchMock.mock.calls.find(([url]) => url === "/api/indicators/lookback");
+    expect(JSON.parse(String((lookbackCall![1] as RequestInit).body))).toEqual({ indicators: [{ indicator: "sma", params: { length: 50 } }] });
+  });
+
+  it("lists the example plugin's Indicator while the plugin is on, and not once it is switched off", async () => {
+    indicatorServer.pluginOn = true;
+    show({ window: "6M" });
+    await loaded();
+    let dialog = await openDialog();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Momentum (example)" }));
+    expect(saved()).toMatchObject({ indicators: [{ id: "SMA20" }, { id: "example-momentum-1", indicator: "example:momentum" }] });
+    // In a pane of its own, in the legend.
+    await waitFor(() => expect(fake.state.panes).toHaveLength(2));
+    const legend = () => document.querySelector(".chart-legend")?.textContent ?? "";
+    await waitFor(() => expect(legend()).toContain("MOM 10"));
+
+    indicatorServer.pluginOn = false;
+    await act(() => client.invalidateQueries({ queryKey: ["indicators"] }));
+    dialog = screen.getByRole("dialog", { name: "Indicators" });
+    await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Add Momentum (example)" })).toBeNull());
+    // Its copy is kept, but not drawn: the legend has only SMA 20.
+    expect(within(dialog).getByText(/example:momentum \(not available\)/)).toBeTruthy();
+    expect(legend()).not.toContain("MOM 10");
+    expect(legend()).toContain("SMA 20");
+  });
+
+  it("draws the server's values in the legend, and has them calculated again as the price ticks", async () => {
+    const view = show({ window: "1D" });
+    await loaded();
+    await waitFor(() => expect(screen.getByText("SMA 20")).toBeTruthy());
+    // The fake server's SMA 20 is each close plus 20: the last bar's close is 11.
+    await waitFor(() => expect(screen.getByText("SMA 20").parentElement?.textContent).toContain("31.00"));
+    const before = calculations.length;
+
+    // The next quote moves the last bar; the chart renders again with it.
+    live.price = 12.5;
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(calculations.length).toBeGreaterThan(before));
+    // The last bar posted is the one the live quote moved.
+    await waitFor(() => expect(calculations.at(-1)?.bars.at(-1)?.[4]).toBe(12.5));
   });
 });

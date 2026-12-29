@@ -1,86 +1,122 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./api";
-import { INDICATORS, windowIndicators } from "./chartIndicators";
-import { bollinger, ema, macd, rsi, sma, vwap } from "./indicators";
+import {
+  barsFingerprint,
+  calculationBars,
+  indicatorLabel,
+  indicatorSpecs,
+  lookbackSpecs,
+  outputStyle,
+  paramsOf,
+  shownIndicators,
+  valuesByCopy,
+} from "./chartIndicators";
+import type { ChartIndicator } from "./chartState";
+import type { IndicatorInfo } from "./indicatorsApi";
 
-// eodgooch/OpenTerminal#224: the chart computes its indicators over the warmup bars and the window
-// together, then draws only the window.
+// #162: the chart's saved Indicator copies, matched with the registered Indicators the server
+// lists, and the values it calculates for them.
 
-const DAY = 86_400;
-const bars = (n: number, start = 1_700_000_000): Candle[] =>
-  Array.from({ length: n }, (_, i) => {
-    const close = 100 + Math.sin(i / 5) * 10 + i * 0.05;
-    return { time: start + i * DAY, open: close - 1, high: close + 2, low: close - 2, close, volume: 1000 + i };
+const sma: IndicatorInfo = {
+  key: "sma",
+  name: "Simple Moving Average",
+  shortName: "SMA",
+  placement: "price",
+  parameters: [{ key: "length", label: "Length", type: "integer", default: 20, min: 1 }],
+  outputs: [{ key: "sma", label: "SMA", kind: "line", color: "#ffd966" }],
+};
+const macd: IndicatorInfo = {
+  key: "macd",
+  name: "MACD",
+  shortName: "MACD",
+  placement: "pane",
+  parameters: [
+    { key: "fast", label: "Fast", type: "integer", default: 12 },
+    { key: "slow", label: "Slow", type: "integer", default: 26 },
+    { key: "signal", label: "Signal", type: "integer", default: 9 },
+  ],
+  outputs: [
+    { key: "histogram", label: "Histogram", kind: "histogram", color: "#057d38", negativeColor: "#9e2a2a" },
+    { key: "macd", label: "MACD", kind: "line", color: "#ff9900" },
+  ],
+};
+const copy = (id: string, indicator: string, params: Record<string, number> = {}, styles = {}): ChartIndicator => ({ id, indicator, params, styles });
+const copies = [copy("a", "sma", { length: 50 }), copy("b", "example:momentum"), copy("c", "macd", { fast: 5 })];
+
+describe("shownIndicators", () => {
+  it("keeps the copies whose Indicator is listed, in order, until the list has come", () => {
+    expect(shownIndicators(copies, undefined)).toEqual([]);
+    expect(shownIndicators(copies, [sma, macd]).map((s) => s.copy.id)).toEqual(["a", "c"]);
   });
-const all = new Set(INDICATORS);
+});
 
-describe("windowIndicators", () => {
-  const served = bars(330);
-  const warmup = served.slice(0, 200);
-  const window = served.slice(200);
-  const first = window[0].time;
-  const inWindow = <T extends { time: number }>(pts: T[]) => pts.filter((p) => p.time >= first);
+describe("a shown copy", () => {
+  const [a, c] = shownIndicators(copies, [sma, macd]);
 
-  it("draws SMA20, SMA50 and SMA200 from the window's first bar", () => {
-    const data = windowIndicators(warmup, window, all)!;
-
-    for (const line of [data.SMA20!, data.SMA50!, data.SMA200!]) {
-      expect(line[0].time).toBe(first);
-      expect(line).toHaveLength(window.length);
-    }
-    // The window's first SMA200 averages the last 199 warmup bars and the window's first bar.
-    const expected = served.slice(1, 201).reduce((s, c) => s + c.close, 0) / 200;
-    expect(data.SMA200![0].value).toBeCloseTo(expected, 10);
-  });
-
-  it("warms up EMA20, BOLL, RSI and MACD over the warmup bars, then draws only the window", () => {
-    const data = windowIndicators(warmup, window, all)!;
-
-    expect(data.EMA20).toEqual(inWindow(ema(served, 20)));
-    expect(data.RSI).toEqual(inWindow(rsi(served)));
-    const b = bollinger(served);
-    expect(data.BOLL).toEqual({ upper: inWindow(b.upper), middle: inWindow(b.middle), lower: inWindow(b.lower) });
-    const m = macd(served);
-    expect(data.MACD).toEqual({ macd: inWindow(m.macd), signal: inWindow(m.signal), histogram: inWindow(m.histogram) });
-    for (const line of [data.EMA20!, data.RSI!, data.BOLL!.middle, data.MACD!.signal]) expect(line[0].time).toBe(first);
-  });
-
-  it("keeps VWAP anchored to the window", () => {
-    expect(windowIndicators(warmup, window, all)!.VWAP).toEqual(vwap(window));
-  });
-
-  // #158: with older bars drawn before the window, VWAP stays anchored to the Chart Window.
-  it("anchors VWAP to the bars it is given when older bars are drawn", () => {
-    const anchor = window.slice(-5);
-    expect(windowIndicators(warmup, window, all, anchor)!.VWAP).toEqual(vwap(anchor));
-  });
-
-  it("computes only the active indicators", () => {
-    const data = windowIndicators(warmup, window, new Set(["SMA50"] as const))!;
-
-    expect(data.SMA50).not.toBeNull();
-    expect(data.SMA20).toBeNull();
-    expect(data.MACD).toBeNull();
+  it("has its own parameters over the Indicator's defaults", () => {
+    expect(paramsOf(c)).toEqual({ fast: 5, slow: 26, signal: 9 });
+    expect(indicatorSpecs([a, c])).toEqual([
+      { indicator: "sma", params: { length: 50 } },
+      { indicator: "macd", params: { fast: 5, slow: 26, signal: 9 } },
+    ]);
   });
 
-  it("computes over the window alone when no warmup bars were served", () => {
-    const data = windowIndicators([], window, all)!;
-
-    expect(data.SMA20).toEqual(sma(window, 20));
-    expect(data.SMA200).toEqual([]);
+  it("is labelled by its short name and parameters", () => {
+    expect(indicatorLabel(a)).toBe("SMA 50");
+    expect(indicatorLabel(c)).toBe("MACD 5 26 9");
   });
 
-  it("starts the indicators where a short history allows", () => {
-    const short = bars(260);
-    const longWindow = short.slice(60);
-    const data = windowIndicators(short.slice(0, 60), longWindow, all)!;
+  it("draws an output in the User's style over the Indicator's own", () => {
+    expect(outputStyle(a.copy, sma.outputs[0])).toEqual({ color: "#ffd966", negativeColor: "#ffd966", width: 1 });
+    expect(outputStyle(copy("x", "sma", {}, { sma: { color: "#123456", width: 3 } }), sma.outputs[0])).toEqual({
+      color: "#123456",
+      negativeColor: "#123456",
+      width: 3,
+    });
+    expect(outputStyle(c.copy, macd.outputs[0])).toMatchObject({ color: "#057d38", negativeColor: "#9e2a2a" });
+  });
+});
 
-    // 60 warmup bars: SMA50 is drawn from the window's first bar, SMA200 from its 140th.
-    expect(data.SMA50![0].time).toBe(longWindow[0].time);
-    expect(data.SMA200![0].time).toBe(longWindow[139].time);
+describe("lookbackSpecs", () => {
+  it("asks for every saved copy, listed or not, with its own parameters", () => {
+    expect(lookbackSpecs(copies)).toEqual([
+      { indicator: "sma", params: { length: 50 } },
+      { indicator: "example:momentum", params: {} },
+      { indicator: "macd", params: { fast: 5 } },
+    ]);
+  });
+});
+
+describe("valuesByCopy", () => {
+  it("keys each output's values by its bar's time, leaving out bars with none, and keeps an error", () => {
+    const shown = shownIndicators([copy("a", "sma"), copy("c", "macd")], [sma, macd]);
+    const values = valuesByCopy(shown, [10, 20, 30], [{ values: { sma: [null, 1.5, 2.5] } }, { error: "no data" }]);
+    expect(values.get("a")).toEqual({ outputs: { sma: new Map([[20, 1.5], [30, 2.5]]) } });
+    expect(values.get("c")).toEqual({ error: "no data" });
+  });
+});
+
+describe("calculationBars", () => {
+  const bar = (time: number, close = 10): Candle => ({ time, open: 10, high: 12, low: 9, close, volume: 1 });
+  const hidden = [bar(1), bar(2)];
+  const drawn = [bar(3), bar(4)];
+
+  it("is the hidden warmup bars, then the drawn ones", () => {
+    expect(calculationBars(hidden, drawn, null)).toEqual([...hidden, ...drawn]);
   });
 
-  it("is null with no window bars", () => {
-    expect(windowIndicators(warmup, [], all)).toBeNull();
+  it("takes the live bar in place of the last drawn one when it is that bar, so the Indicators tick", () => {
+    const live = bar(4, 11.5);
+    expect(calculationBars(hidden, drawn, live)).toEqual([...hidden, bar(3), live]);
+    expect(calculationBars(hidden, drawn, bar(5, 11.5))).toEqual([...hidden, ...drawn]);
+  });
+});
+
+describe("barsFingerprint", () => {
+  it("changes when any bar does, and not otherwise", () => {
+    const bars: Candle[] = [1, 2, 3].map((time) => ({ time, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }));
+    expect(barsFingerprint(bars)).toBe(barsFingerprint(bars.map((b) => ({ ...b }))));
+    expect(barsFingerprint(bars)).not.toBe(barsFingerprint([bars[0], { ...bars[1], close: 1.6 }, bars[2]]));
+    expect(barsFingerprint(bars)).not.toBe(barsFingerprint(bars.slice(1)));
   });
 });

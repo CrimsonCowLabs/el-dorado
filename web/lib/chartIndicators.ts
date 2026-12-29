@@ -1,60 +1,120 @@
 import type { Candle } from "./api";
-import { bollinger, ema, macd, rsi, sma, vwap, type Point } from "./indicators";
-
-export const INDICATORS = ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP", "BOLL", "RSI", "MACD"] as const;
-export type Indicator = (typeof INDICATORS)[number];
+import type { ChartIndicator, IndicatorWidth } from "./chartState";
+import type { IndicatorInfo, IndicatorOutputInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
 
 /**
- * How many warmup bars (eodgooch/OpenTerminal#224) the chart asks `/history` for, on every Chart
- * Window: the longest lookback among its indicators (SMA200). The server
- * serves up to that many Price Bars from before the window's start, so the
- * indicators are warmed up from the window's first bar. Which windows can
- * serve them is the server's call alone (eodgooch/OpenTerminal#232): MAX, already all the history
- * there is, is served with none.
+ * The chart's Indicators (#162): the copies saved in its state, matched with what the server
+ * has registered, and the values the server calculated for them. Pure, so ChartWidget's
+ * lightweight-charts code only draws what these work out.
  */
-export const INDICATOR_WARMUP_BARS = 200;
-
-export type IndicatorData = {
-  SMA20: Point[] | null;
-  SMA50: Point[] | null;
-  SMA200: Point[] | null;
-  EMA20: Point[] | null;
-  VWAP: Point[] | null;
-  RSI: Point[] | null;
-  BOLL: { upper: Point[]; middle: Point[]; lower: Point[] } | null;
-  MACD: { macd: Point[]; signal: Point[]; histogram: Point[] } | null;
-};
 
 /**
- * The active indicators for a Chart Window, computed over the warmup bars
- * and the window's bars together and then cut to the window, so each line
- * starts at the window's first bar once it has enough bars behind it (eodgooch/OpenTerminal#224).
- * VWAP is anchored to the window, so it is computed over the window alone (`vwapAnchor`).
- * Null when the window holds no bars.
+ * The most warmup bars (eodgooch/OpenTerminal#224) a chart loads before its first drawn bar, as the
+ * server serves at most: the warmup when the server can't say how many its Indicators need.
  */
-export function windowIndicators(
-  warmup: Candle[],
-  window: Candle[],
-  active: ReadonlySet<Indicator>,
-  /** The bars VWAP is anchored to: the Chart Window's own, when older bars are drawn before
-   * them (#158). Defaults to `window`. */
-  vwapAnchor: Candle[] = window
-): IndicatorData | null {
-  if (window.length === 0) return null;
-  const served = warmup.length > 0 ? [...warmup, ...window] : window;
-  const first = window[0].time;
-  const clip = (points: Point[]) => (warmup.length > 0 ? points.filter((p) => p.time >= first) : points);
-  const on = (ind: Indicator) => active.has(ind);
-  const boll = on("BOLL") ? bollinger(served) : null;
-  const m = on("MACD") ? macd(served) : null;
-  return {
-    SMA20: on("SMA20") ? clip(sma(served, 20)) : null,
-    SMA50: on("SMA50") ? clip(sma(served, 50)) : null,
-    SMA200: on("SMA200") ? clip(sma(served, 200)) : null,
-    EMA20: on("EMA20") ? clip(ema(served, 20)) : null,
-    VWAP: on("VWAP") ? vwap(vwapAnchor) : null,
-    RSI: on("RSI") ? clip(rsi(served)) : null,
-    BOLL: boll && { upper: clip(boll.upper), middle: clip(boll.middle), lower: clip(boll.lower) },
-    MACD: m && { macd: clip(m.macd), signal: clip(m.signal), histogram: clip(m.histogram) },
+export const MAX_WARMUP_BARS = 200;
+
+/** A saved copy whose Indicator is registered and usable now, with what it is. */
+export type ShownIndicator = { copy: ChartIndicator; info: IndicatorInfo };
+
+/** The copies the chart can draw now, in their order; one whose Indicator isn't listed (its Plugin
+ * is switched off) is left out until it is. */
+export function shownIndicators(copies: readonly ChartIndicator[], infos: readonly IndicatorInfo[] | undefined): ShownIndicator[] {
+  if (!infos) return [];
+  const byKey = new Map(infos.map((i) => [i.key, i]));
+  return copies.flatMap((copy) => {
+    const info = byKey.get(copy.indicator);
+    return info ? [{ copy, info }] : [];
+  });
+}
+
+/** A copy's parameters: its own, else the Indicator's defaults (for every parameter it declares). */
+export function paramsOf({ copy, info }: ShownIndicator): Record<string, number> {
+  return Object.fromEntries(info.parameters.map((p) => [p.key, copy.params[p.key] ?? p.default]));
+}
+
+/** What to ask the server for, one per shown copy, in order. */
+export function indicatorSpecs(shown: readonly ShownIndicator[]): IndicatorSpec[] {
+  return shown.map((s) => ({ indicator: s.info.key, params: paramsOf(s) }));
+}
+
+/** What to ask the server's lookback for: every saved copy, registered or not (the server skips
+ * one it can't use), so the warmup needn't wait for the list of Indicators. */
+export function lookbackSpecs(copies: readonly ChartIndicator[]): IndicatorSpec[] {
+  return copies.map((c) => ({ indicator: c.indicator, params: c.params }));
+}
+
+/** A copy's name in the legend and the dialog: its short name, then its parameters, "SMA 20". */
+export function indicatorLabel(shown: ShownIndicator): string {
+  const params = paramsOf(shown);
+  const values = shown.info.parameters.map((p) => String(params[p.key]));
+  return [shown.info.shortName, ...values].join(" ");
+}
+
+/** How one output of a copy is drawn: the User's style over the Indicator's own. */
+export function outputStyle(copy: ChartIndicator, output: IndicatorOutputInfo): { color: string; negativeColor: string; width: IndicatorWidth } {
+  const style = copy.styles[output.key] ?? {};
+  const color = style.color ?? output.color;
+  return { color, negativeColor: style.negativeColor ?? output.negativeColor ?? color, width: style.width ?? 1 };
+}
+
+/** One copy's values by output, each a value by bar time; or why the server has none. */
+export type CopyValues = { outputs: Record<string, Map<number, number>> } | { error: string };
+
+/** What the server answered for the copies, by copy id, each value keyed by its bar's time. */
+export function valuesByCopy(
+  shown: readonly ShownIndicator[],
+  times: readonly number[],
+  results: readonly IndicatorResult[]
+): Map<string, CopyValues> {
+  const out = new Map<string, CopyValues>();
+  shown.forEach(({ copy }, i) => {
+    const result = results[i];
+    if (!result) return;
+    if ("error" in result) {
+      out.set(copy.id, { error: result.error });
+      return;
+    }
+    const outputs: Record<string, Map<number, number>> = {};
+    for (const [key, values] of Object.entries(result.values)) {
+      const byTime = new Map<number, number>();
+      values.forEach((v, j) => {
+        if (v !== null && j < times.length) byTime.set(times[j], v);
+      });
+      outputs[key] = byTime;
+    }
+    out.set(copy.id, { outputs });
+  });
+  return out;
+}
+
+/**
+ * The bars to calculate over: the hidden warmup bars and the drawn ones, with the drawn last bar
+ * replaced by `live` when it is that bar as the live quote has moved it, so the Indicators tick
+ * with the price.
+ */
+export function calculationBars(hidden: readonly Candle[], drawn: readonly Candle[], live: Candle | null): Candle[] {
+  const all = hidden.length > 0 ? [...hidden, ...drawn] : [...drawn];
+  const last = all[all.length - 1];
+  if (live && last && live.time === last.time && live !== last) all[all.length - 1] = live;
+  return all;
+}
+
+/** A short fingerprint of bars, so the same bars aren't calculated twice and changed ones always are. */
+export function barsFingerprint(bars: readonly Candle[]): string {
+  let hash = 2166136261;
+  const mix = (n: number) => {
+    // FNV-1a over each number's text: cheap, and stable across the bars' round trips.
+    const s = String(n);
+    for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
   };
+  for (const b of bars) {
+    mix(b.time);
+    mix(b.open);
+    mix(b.high);
+    mix(b.low);
+    mix(b.close);
+    mix(b.volume);
+  }
+  return `${bars.length}:${(hash >>> 0).toString(36)}`;
 }

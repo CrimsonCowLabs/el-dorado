@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   activePreset,
+  addIndicator,
   CHART_WINDOWS,
+  COPY_COLORS,
+  MAX_CHART_INDICATORS,
   DEFAULT_CHART_STATE,
   pickInterval,
   pickPreset,
   readChartState,
+  removeIndicator,
   requestedInterval,
-  toggleIndicator,
+  updateIndicator,
   WINDOW_INTERVAL,
   type ChartState,
 } from "./chartState";
@@ -16,7 +20,14 @@ import {
 describe("readChartState", () => {
   it("defaults a widget saved before #158 to 6M daily candles with SMA20, as the chart opened before", () => {
     expect(readChartState(undefined)).toEqual(DEFAULT_CHART_STATE);
-    expect(DEFAULT_CHART_STATE).toMatchObject({ window: "6M", interval: "1D", chartType: "candles", indicators: ["SMA20"], ext: false, view: null });
+    expect(DEFAULT_CHART_STATE).toMatchObject({
+      window: "6M",
+      interval: "1D",
+      chartType: "candles",
+      indicators: [{ indicator: "sma", params: { length: 20 } }],
+      ext: false,
+      view: null,
+    });
   });
 
   it("reads back everything it saves", () => {
@@ -25,9 +36,12 @@ describe("readChartState", () => {
       window: "1D",
       view: { range: { from: 100, to: 200 } },
       chartType: "line",
-      indicators: ["RSI", "MACD"],
+      indicators: [
+        { id: "rsi-1", indicator: "rsi", params: { length: 9 }, styles: { rsi: { color: "#123456", width: 2 } } },
+        { id: "example:momentum-1", indicator: "example:momentum", params: {}, styles: {} },
+      ],
       ext: true,
-      paneSizes: { price: 3, RSI: 1 },
+      paneSizes: { price: 3, "rsi-1": 1 },
     };
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -40,12 +54,45 @@ describe("readChartState", () => {
       window: "2W",
       view: { range: { from: 5, to: 1 } },
       chartType: "renko",
-      indicators: ["SMA20", "PINE", "SMA20"],
+      indicators: ["SMA20", "PINE", "SMA20", { id: "x" }, { id: "a b", indicator: "sma" }],
       ext: "yes",
       paneSizes: { price: 2, RSI: -1, MACD: "big" },
     });
 
-    expect(state).toEqual({ ...DEFAULT_CHART_STATE, indicators: ["SMA20"], paneSizes: { price: 2 } });
+    expect(state).toEqual({ ...DEFAULT_CHART_STATE, paneSizes: { price: 2 } });
+  });
+
+  it("drops a copy's parameters and styles it can't use, keeping the rest", () => {
+    const [copy] = readChartState({
+      indicators: [
+        { id: "sma-1", indicator: "sma", params: { length: 50, mult: "2" }, styles: { sma: { color: "red", width: 9 }, x: { width: 3 } } },
+      ],
+    }).indicators;
+    expect(copy).toEqual({ id: "sma-1", indicator: "sma", params: { length: 50 }, styles: { x: { width: 3 } } });
+  });
+
+  // #162: today's eight fixed toggles, saved by name before, come back as copies of the registered
+  // Indicators, in their old colours, each keeping its old name as its id (and its pane's size).
+  it("reads the eight Indicators saved before #162 as copies of the registered ones", () => {
+    const state = readChartState({
+      indicators: ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP", "BOLL", "RSI", "MACD"],
+      paneSizes: { RSI: 0.5, MACD: 0.7 },
+    });
+    expect(state.indicators).toEqual([
+      { id: "SMA20", indicator: "sma", params: { length: 20 }, styles: {} },
+      { id: "SMA50", indicator: "sma", params: { length: 50 }, styles: { sma: { color: "#4fc3f7" } } },
+      { id: "SMA200", indicator: "sma", params: { length: 200 }, styles: { sma: { color: "#ba68c8" } } },
+      { id: "EMA20", indicator: "ema", params: { length: 20 }, styles: {} },
+      { id: "VWAP", indicator: "vwap", params: {}, styles: {} },
+      { id: "BOLL", indicator: "bb", params: { length: 20, mult: 2 }, styles: {} },
+      { id: "RSI", indicator: "rsi", params: { length: 14 }, styles: {} },
+      { id: "MACD", indicator: "macd", params: { fast: 12, slow: 26, signal: 9 }, styles: {} },
+    ]);
+    expect(state.paneSizes).toEqual({ RSI: 0.5, MACD: 0.7 });
+  });
+
+  it("keeps an empty list of Indicators empty", () => {
+    expect(readChartState({ indicators: [] }).indicators).toEqual([]);
   });
 
   it("keeps a window at its own Bar Interval", () => {
@@ -104,9 +151,48 @@ describe("zoom presets and the Bar Interval picker", () => {
     expect(pickInterval(DEFAULT_CHART_STATE, "1D", { latest: { bars: 5 } })).toBe(DEFAULT_CHART_STATE);
   });
 
-  it("toggles an Indicator on and off", () => {
-    const on = toggleIndicator(DEFAULT_CHART_STATE, "RSI");
-    expect(on.indicators).toEqual(["SMA20", "RSI"]);
-    expect(toggleIndicator(on, "SMA20").indicators).toEqual(["RSI"]);
+});
+
+// #162: any number of copies of a registered Indicator, each with its own parameters and colours.
+describe("a chart's Indicator copies", () => {
+  const sma = { key: "sma", outputs: [{ key: "sma", kind: "line", color: "#ffd966" }] };
+  const macd = { key: "macd", outputs: [{ key: "histogram", kind: "histogram", color: "#057d38" }, { key: "macd", kind: "line", color: "#ff9900" }] };
+  const empty: ChartState = { ...DEFAULT_CHART_STATE, indicators: [] };
+
+  it("adds copies of one Indicator, each with its own id, a later one's line in the next colour", () => {
+    const three = addIndicator(addIndicator(addIndicator(empty, sma), sma), sma);
+    expect(three.indicators).toEqual([
+      { id: "sma-1", indicator: "sma", params: {}, styles: {} },
+      { id: "sma-2", indicator: "sma", params: {}, styles: { sma: { color: COPY_COLORS[1] } } },
+      { id: "sma-3", indicator: "sma", params: {}, styles: { sma: { color: COPY_COLORS[2] } } },
+    ]);
+    // A histogram keeps its colours; the first line takes the next one.
+    const two = addIndicator(addIndicator(empty, macd), macd);
+    expect(two.indicators[1].styles).toEqual({ macd: { color: COPY_COLORS[1] } });
+  });
+
+  it("gives a new copy an id no other copy has, after one is removed", () => {
+    const state = removeIndicator(addIndicator(addIndicator(empty, sma), sma), "sma-1");
+    expect(addIndicator(state, sma).indicators.map((c) => c.id)).toEqual(["sma-2", "sma-1"]);
+  });
+
+  it("adds no more than MAX_CHART_INDICATORS", () => {
+    let state = empty;
+    for (let i = 0; i < MAX_CHART_INDICATORS + 3; i++) state = addIndicator(state, sma);
+    expect(state.indicators).toHaveLength(MAX_CHART_INDICATORS);
+  });
+
+  it("edits one copy's parameters and styles, leaving the others", () => {
+    const state = addIndicator(addIndicator(empty, sma), sma);
+    const edited = updateIndicator(updateIndicator(state, "sma-2", { params: { length: 50 } }), "sma-2", { styles: { sma: { width: 3 } } });
+    expect(edited.indicators).toEqual([
+      { id: "sma-1", indicator: "sma", params: {}, styles: {} },
+      { id: "sma-2", indicator: "sma", params: { length: 50 }, styles: { sma: { color: COPY_COLORS[1], width: 3 } } },
+    ]);
+  });
+
+  it("removes a copy with its pane's saved size", () => {
+    const state = { ...addIndicator(empty, macd), paneSizes: { price: 2, "macd-1": 0.5 } };
+    expect(removeIndicator(state, "macd-1")).toMatchObject({ indicators: [], paneSizes: { price: 2 } });
   });
 });

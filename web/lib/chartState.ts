@@ -1,5 +1,3 @@
-import { INDICATORS, type Indicator } from "./chartIndicators";
-
 /**
  * A chart widget's saved state (#158): kept in its Workspace entry (`WidgetInstance.state`),
  * so it comes back after a reload and on another device. Everything here is plain JSON and
@@ -59,15 +57,41 @@ export const INTERVAL_WINDOW: Record<BarInterval, ChartWindow> = {
  */
 export type ChartView = { range: { from: number; to: number } } | { latest: { bars: number } };
 
+/** The line widths an Indicator's line can be drawn at. */
+export const INDICATOR_WIDTHS = [1, 2, 3, 4] as const;
+export type IndicatorWidth = (typeof INDICATOR_WIDTHS)[number];
+
+/** How one of a copy's outputs is drawn, where the User changed it from the Indicator's own. */
+export type IndicatorStyle = { color?: string; negativeColor?: string; width?: IndicatorWidth };
+
+/**
+ * One copy of a registered Indicator on the chart (#162): a chart can show any number, of the
+ * same Indicator too, each with its own parameters and colours. `indicator` is the registered
+ * Indicator's key ("sma", "example:momentum"); `id` is this copy's own, and names its pane in
+ * `paneSizes` when it has one. A copy of an Indicator that isn't registered now (its Plugin is
+ * switched off) is kept, and drawn again once it is.
+ */
+export type ChartIndicator = {
+  id: string;
+  indicator: string;
+  /** Its parameters, by key; any left out are the Indicator's defaults. */
+  params: Record<string, number>;
+  /** Each output's style, by output key, where it isn't the Indicator's own. */
+  styles: Record<string, IndicatorStyle>;
+};
+
+/** The most Indicators one chart shows. */
+export const MAX_CHART_INDICATORS = 50;
+
 export type ChartState = {
   interval: BarInterval;
   window: ChartWindow;
   view: ChartView | null;
   chartType: ChartType;
-  indicators: Indicator[];
+  indicators: ChartIndicator[];
   /** Extended-hours bars, dimmed, on the windows that offer them (eodgooch/OpenTerminal#216). */
   ext: boolean;
-  /** Each pane's share of the chart's height, by pane (`price`, or an Indicator's own pane). */
+  /** Each pane's share of the chart's height, by pane (`price`, or an Indicator copy's id). */
   paneSizes: Record<string, number>;
 };
 
@@ -76,9 +100,25 @@ export const DEFAULT_CHART_STATE: ChartState = {
   window: "6M",
   view: null,
   chartType: "candles",
-  indicators: ["SMA20"],
+  indicators: [{ id: "SMA20", indicator: "sma", params: { length: 20 }, styles: {} }],
   ext: false,
   paneSizes: {},
+};
+
+/**
+ * Today's eight fixed Indicators before #162, as the copies of registered Indicators they became,
+ * in their old colours. A copy keeps the old name as its id, so a saved RSI or MACD pane keeps its
+ * size.
+ */
+const LEGACY_INDICATORS: Record<string, Omit<ChartIndicator, "id">> = {
+  SMA20: { indicator: "sma", params: { length: 20 }, styles: {} },
+  SMA50: { indicator: "sma", params: { length: 50 }, styles: { sma: { color: "#4fc3f7" } } },
+  SMA200: { indicator: "sma", params: { length: 200 }, styles: { sma: { color: "#ba68c8" } } },
+  EMA20: { indicator: "ema", params: { length: 20 }, styles: {} },
+  VWAP: { indicator: "vwap", params: {}, styles: {} },
+  BOLL: { indicator: "bb", params: { length: 20, mult: 2 }, styles: {} },
+  RSI: { indicator: "rsi", params: { length: 14 }, styles: {} },
+  MACD: { indicator: "macd", params: { fast: 12, slow: 26, signal: 9 }, styles: {} },
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -94,14 +134,58 @@ function readView(raw: unknown): ChartView | null {
   return null;
 }
 
+const COLOR = /^#[0-9a-f]{6}$/i;
+const ID = /^[A-Za-z0-9:_-]{1,64}$/;
+
+function readStyle(raw: unknown): IndicatorStyle | null {
+  if (!isObject(raw)) return null;
+  const style: IndicatorStyle = {};
+  if (typeof raw.color === "string" && COLOR.test(raw.color)) style.color = raw.color.toLowerCase();
+  if (typeof raw.negativeColor === "string" && COLOR.test(raw.negativeColor)) style.negativeColor = raw.negativeColor.toLowerCase();
+  if ((INDICATOR_WIDTHS as readonly unknown[]).includes(raw.width)) style.width = raw.width as IndicatorWidth;
+  return Object.keys(style).length > 0 ? style : null;
+}
+
+/** One saved copy, or one of the eight names saved before #162; null for anything else. */
+function readIndicator(raw: unknown): ChartIndicator | null {
+  if (typeof raw === "string") {
+    const legacy = Object.hasOwn(LEGACY_INDICATORS, raw) ? LEGACY_INDICATORS[raw] : undefined;
+    return legacy ? { id: raw, ...structuredClone(legacy) } : null;
+  }
+  if (!isObject(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || typeof raw.indicator !== "string" || !ID.test(raw.indicator)) {
+    return null;
+  }
+  const params: Record<string, number> = {};
+  if (isObject(raw.params)) for (const [key, value] of Object.entries(raw.params)) if (finite(value)) params[key] = value;
+  const styles: Record<string, IndicatorStyle> = {};
+  if (isObject(raw.styles)) {
+    for (const [key, value] of Object.entries(raw.styles)) {
+      const style = readStyle(value);
+      if (style) styles[key] = style;
+    }
+  }
+  return { id: raw.id, indicator: raw.indicator, params, styles };
+}
+
+function readIndicators(raw: unknown): ChartIndicator[] {
+  if (!Array.isArray(raw)) return DEFAULT_CHART_STATE.indicators;
+  const seen = new Set<string>();
+  const out: ChartIndicator[] = [];
+  for (const item of raw) {
+    const copy = readIndicator(item);
+    if (!copy || seen.has(copy.id) || out.length >= MAX_CHART_INDICATORS) continue;
+    seen.add(copy.id);
+    out.push(copy);
+  }
+  return out;
+}
+
 /** A widget's saved chart state, every field checked and defaulted. */
 export function readChartState(raw: unknown): ChartState {
   if (!isObject(raw)) return DEFAULT_CHART_STATE;
   const d = DEFAULT_CHART_STATE;
   const window = oneOf(CHART_WINDOWS, raw.window) ? raw.window : d.window;
-  const indicators = Array.isArray(raw.indicators)
-    ? [...new Set(raw.indicators.filter((i): i is Indicator => oneOf(INDICATORS, i)))]
-    : d.indicators;
+  const indicators = readIndicators(raw.indicators);
   const paneSizes: Record<string, number> = {};
   if (isObject(raw.paneSizes)) {
     for (const [pane, size] of Object.entries(raw.paneSizes)) if (finite(size) && size > 0) paneSizes[pane] = size;
@@ -144,7 +228,59 @@ export function activePreset(state: ChartState): ChartWindow | null {
   return state.view === null ? state.window : null;
 }
 
-export function toggleIndicator(state: ChartState, indicator: Indicator): ChartState {
-  const on = state.indicators.includes(indicator);
-  return { ...state, indicators: on ? state.indicators.filter((i) => i !== indicator) : [...state.indicators, indicator] };
+/** The colours a new copy's first line takes when the chart already shows that Indicator, in turn,
+ * so SMA 20, SMA 50 and SMA 200 start out apart. */
+export const COPY_COLORS = ["#ffd966", "#4fc3f7", "#ba68c8", "#ff8a65", "#80cbc4", "#f06292", "#aed581"] as const;
+
+/** A new copy's id: unique on its chart, and stable once saved. */
+export function newIndicatorId(indicator: string, taken: readonly ChartIndicator[]): string {
+  const base = indicator.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 40);
+  for (let n = 1; ; n++) {
+    const id = `${base}-${n}`;
+    if (!taken.some((c) => c.id === id)) return id;
+  }
+}
+
+/**
+ * Adds a copy of an Indicator at its default parameters. A second copy of one the chart shows
+ * already starts its first line in the next of COPY_COLORS. Nothing changes at MAX_CHART_INDICATORS.
+ */
+export function addIndicator(
+  state: ChartState,
+  info: { key: string; outputs: readonly { key: string; kind: string; color: string }[] }
+): ChartState {
+  if (state.indicators.length >= MAX_CHART_INDICATORS) return state;
+  const copies = state.indicators.filter((c) => c.indicator === info.key).length;
+  const firstLine = info.outputs.find((o) => o.kind === "line");
+  const styles: Record<string, IndicatorStyle> = {};
+  if (copies > 0 && firstLine) {
+    const own = COPY_COLORS.indexOf(firstLine.color.toLowerCase() as (typeof COPY_COLORS)[number]);
+    styles[firstLine.key] = { color: COPY_COLORS[(Math.max(0, own) + copies) % COPY_COLORS.length] };
+  }
+  const copy: ChartIndicator = { id: newIndicatorId(info.key, state.indicators), indicator: info.key, params: {}, styles };
+  return { ...state, indicators: [...state.indicators, copy] };
+}
+
+/** One copy's parameters or styles changed: `params` replace its own, `styles` merge by output. */
+export function updateIndicator(
+  state: ChartState,
+  id: string,
+  change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }
+): ChartState {
+  return {
+    ...state,
+    indicators: state.indicators.map((c) => {
+      if (c.id !== id) return c;
+      const styles = { ...c.styles };
+      for (const [key, style] of Object.entries(change.styles ?? {})) styles[key] = { ...styles[key], ...style };
+      return { ...c, params: change.params ? { ...c.params, ...change.params } : c.params, styles };
+    }),
+  };
+}
+
+/** A copy removed, with its pane's saved size. */
+export function removeIndicator(state: ChartState, id: string): ChartState {
+  const paneSizes = { ...state.paneSizes };
+  delete paneSizes[id];
+  return { ...state, indicators: state.indicators.filter((c) => c.id !== id), paneSizes };
 }

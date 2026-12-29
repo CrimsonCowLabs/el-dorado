@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import ChartWidget from "./ChartWidget";
-import * as indicators from "../../lib/indicators";
 import { asOfLabel, type HistoryResponse } from "../../lib/history";
 import type { WidgetInstance } from "../../store/terminal";
 
@@ -10,7 +9,7 @@ import type { WidgetInstance } from "../../store/terminal";
 // freshness indicator, and hides it once a fresh response arrives. Rendered
 // with renderToStaticMarkup like CongressTradesWidget.test.tsx (no DOM here):
 // effects don't run, so lightweight-charts is never drawn, but everything the
-// render itself computes (the label, the indicator series) is observable.
+// render itself computes (the label, the Indicators' request) is observable.
 
 vi.mock("../../store/terminal", () => ({
   useWidgetSymbol: () => "AAPL",
@@ -30,25 +29,38 @@ vi.mock("../../lib/useLivePrice", () => ({
 
 // No DOM here to click the zoom presets or EXT, so these tests start the widget on a chosen
 // Chart Window and EXT state through its saved state (#158), as a reload does.
-const initial = vi.hoisted(() => ({ range: "6M", ext: false }));
+const initial = vi.hoisted(() => ({ range: "6M", ext: false, indicators: undefined as unknown[] | undefined }));
 
 const historyQueryMock = vi.fn();
+/** The Indicators' values query (#162), as the widget last asked for it. */
+const valuesQueryMock = vi.fn();
+/** What the server answers for how many warmup bars the chart's Indicators need (#162). */
+const lookback = vi.hoisted(() => ({ bars: 200 }));
+const SMA_INFO = {
+  key: "sma",
+  name: "Simple Moving Average",
+  shortName: "SMA",
+  placement: "price",
+  parameters: [{ key: "length", label: "Length", type: "integer", default: 20 }],
+  outputs: [{ key: "sma", label: "SMA", kind: "line", color: "#ffd966" }],
+};
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: (options: { queryKey: unknown[] }) =>
+  keepPreviousData: (previous: unknown) => previous,
+  useQuery: (options: { queryKey: unknown[] }) => {
     // The symbol search's lookup, closed here, has no answer.
-    options.queryKey[0] === "search" ? { data: undefined } : historyQueryMock(options),
+    if (options.queryKey[0] === "search") return { data: undefined };
+    if (options.queryKey[0] === "indicators") return { data: [SMA_INFO], error: null };
+    if (options.queryKey[0] === "indicator-lookback") return { data: lookback.bars, isError: false };
+    if (options.queryKey[0] === "indicator-values") return valuesQueryMock(options) ?? { data: undefined };
+    return historyQueryMock(options);
+  },
 }));
-
-vi.mock("../../lib/indicators", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/indicators")>();
-  return { ...actual, sma: vi.fn(actual.sma) };
-});
 
 const widget = (): WidgetInstance => ({
   id: "w-chart",
   type: "chart",
   linked: true,
-  state: { window: initial.range, ext: initial.ext },
+  state: { window: initial.range, ext: initial.ext, ...(initial.indicators && { indicators: initial.indicators }) },
 });
 
 const DAY = 86_400;
@@ -68,7 +80,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
   initial.range = "6M";
   initial.ext = false;
+  initial.indicators = undefined;
+  lookback.bars = 200;
 });
+
+/** The Indicators' values query the widget made, and what its request posts (#162). */
+function valuesRequest() {
+  const options = valuesQueryMock.mock.calls.at(-1)?.[0] as { enabled: boolean; queryFn: () => Promise<unknown> } | undefined;
+  return options;
+}
+async function postedCalculation() {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ results: [{ values: { sma: [] } }] })));
+  vi.stubGlobal("fetch", fetchMock);
+  await valuesRequest()!.queryFn();
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  return { url, body: JSON.parse(String(init.body)) as { bars: number[][]; anchor: number; indicators: unknown[] } };
+}
 
 describe("ChartWidget as-of label", () => {
   const label = asOfLabel({ asOf: AS_OF, stale: true })!;
@@ -95,22 +122,24 @@ describe("ChartWidget as-of label", () => {
     );
   });
 
-  it("computes the active indicator on the stored bars", () => {
+  it("has the server calculate the active Indicator on the stored bars", async () => {
     render({ candles: storedBars, asOf: AS_OF, stale: true });
 
-    expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
-    const values = vi.mocked(indicators.sma).mock.results[0].value as indicators.Point[];
-    expect(values.length).toBe(storedBars.length - 19);
-    expect(values.every((p) => Number.isFinite(p.value))).toBe(true);
+    expect(valuesRequest()?.enabled).toBe(true);
+    const { url, body } = await postedCalculation();
+    expect(url).toBe("/api/indicators/calculate");
+    expect(body.bars.map((row) => row[0])).toEqual(storedBars.map((b) => b.time));
+    expect(body.indicators).toEqual([{ indicator: "sma", params: { length: 20 } }]);
   });
 });
 
 // eodgooch/OpenTerminal#224: the chart asks for warmup bars on every Chart Window, and the server
 // alone decides which windows serve them (eodgooch/OpenTerminal#232); indicators use them, drawing doesn't.
+// #162: as many as the longest lookback among its Indicators, which the server answers.
 describe("ChartWidget warmup bars", () => {
   const queryFn = () => (historyQueryMock.mock.calls[0][0] as { queryFn: () => Promise<HistoryResponse> }).queryFn;
 
-  it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"])("on %s asks /history for 200 warmup bars", async (range) => {
+  it.each(["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"])("on %s asks /history for the 200 warmup bars SMA 200 needs", async (range) => {
     initial.range = range;
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
     vi.stubGlobal("fetch", fetchMock);
@@ -119,6 +148,23 @@ describe("ChartWidget warmup bars", () => {
     await queryFn()();
 
     expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}&warmup=200`);
+  });
+
+  it("asks for as many warmup bars as the chart's Indicators look back, and none without Indicators", async () => {
+    lookback.bars = 20;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(storedBars)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(undefined);
+    await queryFn()();
+    expect(fetchMock).toHaveBeenCalledWith("/api/history/AAPL?range=6M&warmup=20");
+    expect((historyQueryMock.mock.calls[0][0] as { queryKey: unknown[] }).queryKey.at(-1)).toBe(20);
+
+    historyQueryMock.mockClear();
+    fetchMock.mockClear();
+    initial.indicators = [];
+    render(undefined);
+    await queryFn()();
+    expect(fetchMock).toHaveBeenCalledWith("/api/history/AAPL?range=6M");
   });
 
   // The server answers MAX with no warmup bars, its first bar marked as the
@@ -147,12 +193,12 @@ describe("ChartWidget warmup bars", () => {
     expect(fetchMock).toHaveBeenCalledWith(`/api/history/AAPL?range=${range}&sessions=all&warmup=200`);
   });
 
-  // What is drawn from them is covered by chartIndicators.test.ts (no DOM here to draw).
+  // What is drawn from them is covered by ChartWidget.interaction.test.tsx.
   // MAX is served no warmup bars, so its window's bars alone (eodgooch/OpenTerminal#232).
   it.each([
     ["1Y", 20],
     ["MAX", 0],
-  ])("on %s computes SMA20 over the warmup bars (%i) and the window together", (range, served) => {
+  ])("on %s has SMA20 calculated over the warmup bars (%i) and the window together", async (range, served) => {
     initial.range = range;
     const html = render({
       candles: storedBars.slice(served),
@@ -161,7 +207,10 @@ describe("ChartWidget warmup bars", () => {
       stale: false,
     });
 
-    expect(indicators.sma).toHaveBeenCalledWith(storedBars, 20);
+    const { body } = await postedCalculation();
+    expect(body.bars.map((row) => row[0])).toEqual(storedBars.map((b) => b.time));
+    // VWAP's anchor: the Chart Window's own first bar.
+    expect(body.anchor).toBe(storedBars[served].time);
     expect(html).not.toContain("Error:");
   });
 });
@@ -177,7 +226,7 @@ describe("ChartWidget empty window", () => {
     expect(html).not.toContain("Error:");
     // No legend: nothing to describe.
     expect(html).not.toMatch(/>O </);
-    expect(indicators.sma).not.toHaveBeenCalled();
+    expect(valuesRequest()?.enabled).toBe(false);
   });
 
   it("parses an empty /history answer with warmup asked for as an empty window", async () => {
@@ -218,7 +267,7 @@ describe("ChartWidget EXT toggle", () => {
 
     expect(html).toMatch(extButton);
     expect(html.match(extButton)![0]).toContain('aria-pressed="false"');
-    expect(queryKey()).toEqual(["history", "AAPL", range, "core"]);
+    expect(queryKey()).toEqual(["history", "AAPL", range, "core", 200]);
   });
 
   it.each(["6M", "YTD", "1Y"])("is not offered on %s", (range) => {
@@ -232,7 +281,7 @@ describe("ChartWidget EXT toggle", () => {
     const html = render({ candles: storedBars, asOf: AS_OF, stale: false });
 
     expect(html.match(extButton)![0]).toContain('aria-pressed="true"');
-    expect(queryKey()).toEqual(["history", "AAPL", "1D", "all"]);
+    expect(queryKey()).toEqual(["history", "AAPL", "1D", "all", 200]);
   });
 
   it("copes with a source that served no extended-hours bars", () => {

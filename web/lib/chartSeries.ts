@@ -1,6 +1,6 @@
 import type { Candle } from "./api";
 import type { ChartView } from "./chartState";
-import { INDICATOR_WARMUP_BARS } from "./chartIndicators";
+import { MAX_WARMUP_BARS } from "./chartIndicators";
 
 /**
  * The chart's Price Bars once it can scroll left past its Chart Window (#158), and how its
@@ -9,8 +9,8 @@ import { INDICATOR_WARMUP_BARS } from "./chartIndicators";
  *
  * A chart loads its window's bars with warmup bars ahead of them (eodgooch/OpenTerminal#224), then,
  * each time it is scrolled near its first drawn bar, a page of older bars at the same Bar
- * Interval. Indicators are computed over every loaded bar, but the oldest
- * INDICATOR_WARMUP_BARS stay hidden as their warmup, so a line drawn from the first drawn
+ * Interval. Indicators are computed over every loaded bar, but the oldest warmup bars (as many
+ * as the chart's Indicators look back, #162) stay hidden, so a line drawn from the first drawn
  * bar is warmed up there. Once the symbol's history runs out, nothing more is hidden.
  */
 
@@ -40,13 +40,13 @@ export type ChartBars = {
 /**
  * The bars to draw and to keep hidden. With no older page loaded this is exactly the
  * window and its warmup bars, as before #158. Older pages are merged under them by time
- * (the window's own bar wins), and the oldest INDICATOR_WARMUP_BARS of what lies before the
+ * (the window's own bar wins), and the oldest `warmupBars` of what lies before the
  * window are hidden, unless history has run out, when every loaded bar is drawn.
  */
 export function chartBars(
   window: { candles: Candle[]; warmup?: Candle[] },
   older: OlderBars,
-  warmupBars = INDICATOR_WARMUP_BARS
+  warmupBars = MAX_WARMUP_BARS
 ): ChartBars {
   const warmup = window.warmup ?? [];
   if (older.bars.length === 0 && !older.exhausted) return { drawn: window.candles, hidden: warmup };

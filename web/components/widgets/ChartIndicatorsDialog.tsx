@@ -1,0 +1,240 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { indicatorLabel, outputStyle, paramsOf, type ShownIndicator } from "../../lib/chartIndicators";
+import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorStyle, type IndicatorWidth } from "../../lib/chartState";
+import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
+
+/**
+ * The chart's Indicators dialog (#162), under the Indicators button in the top bar: search the
+ * registered Indicators (the core's, and each switched-on Plugin's) and add one, as many copies
+ * as wanted; then edit each copy's parameters and colours, or remove it. A click elsewhere or
+ * Escape closes it; Escape then goes no further, so it doesn't also restore a maximized chart.
+ */
+export default function ChartIndicatorsDialog({
+  copies,
+  infos,
+  listError,
+  onAdd,
+  onChange,
+  onRemove,
+}: {
+  copies: readonly ChartIndicator[];
+  /** Every Indicator usable now; undefined until the server has listed them. */
+  infos: readonly IndicatorInfo[] | undefined;
+  /** Why the server couldn't list them, if it couldn't. */
+  listError: string | null;
+  onAdd: (info: IndicatorInfo) => void;
+  onChange: (id: string, change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    // Capture, so this runs before the Workspace's own Escape (restore) listener.
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  const byKey = useMemo(() => new Map((infos ?? []).map((i) => [i.key, i])), [infos]);
+  const found = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const all = infos ?? [];
+    if (!q) return all;
+    return all.filter((i) => `${i.name} ${i.shortName} ${i.description ?? ""}`.toLowerCase().includes(q));
+  }, [infos, query]);
+  const full = copies.length >= MAX_CHART_INDICATORS;
+
+  return (
+    <div className="chart-menu-root" ref={rootRef}>
+      <button
+        type="button"
+        className={`chart-btn ${open ? "active" : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Indicators{copies.length > 0 ? ` ${copies.length}` : ""}
+      </button>
+      {open && (
+        <div className="chart-menu chart-indicators" role="dialog" aria-label="Indicators">
+          <input
+            className="chart-indicators-search"
+            type="search"
+            placeholder="Search Indicators"
+            aria-label="Search Indicators"
+            value={query}
+            autoFocus
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <ul className="chart-indicators-list" aria-label="Add an Indicator">
+            {listError && <li className="chart-indicators-note down">Indicators unavailable: {listError}</li>}
+            {!listError && !infos && <li className="chart-indicators-note">Loading…</li>}
+            {infos && found.length === 0 && <li className="chart-indicators-note">No Indicator matches.</li>}
+            {found.map((info) => (
+              <li key={info.key}>
+                <button
+                  type="button"
+                  className="chart-menu-item chart-indicators-add"
+                  disabled={full}
+                  title={info.description ?? info.name}
+                  aria-label={`Add ${info.name}`}
+                  onClick={() => onAdd(info)}
+                >
+                  <span>{info.name}</span>
+                  <span className="chart-indicators-tag">{info.placement === "pane" ? "pane" : "on price"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {copies.length > 0 && (
+            <>
+              <div className="chart-indicators-heading">On this chart</div>
+              <ul className="chart-indicators-list" aria-label="On this chart">
+                {copies.map((copy) => {
+                  const info = byKey.get(copy.indicator);
+                  const shown = info ? { copy, info } : null;
+                  const label = shown ? indicatorLabel(shown) : copy.indicator;
+                  return (
+                    <li key={copy.id} className="chart-indicators-copy">
+                      <div className="chart-indicators-row">
+                        {shown && (
+                          <span className="chart-swatch" style={{ background: outputStyle(copy, shown.info.outputs[0]).color }} />
+                        )}
+                        <span className={`chart-indicators-label ${shown ? "" : "dim"}`}>
+                          {label}
+                          {!shown && infos && " (not available)"}
+                        </span>
+                        {shown && (
+                          <button
+                            type="button"
+                            className="chart-btn"
+                            aria-expanded={editing === copy.id}
+                            aria-label={`Edit ${label}`}
+                            onClick={() => setEditing((e) => (e === copy.id ? null : copy.id))}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        <button type="button" className="chart-btn" aria-label={`Remove ${label}`} onClick={() => onRemove(copy.id)}>
+                          Remove
+                        </button>
+                      </div>
+                      {shown && editing === copy.id && <CopyEditor shown={shown} label={label} onChange={(c) => onChange(copy.id, c)} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One copy's parameters and each output's colour and width. */
+function CopyEditor({
+  shown,
+  label,
+  onChange,
+}: {
+  shown: ShownIndicator;
+  label: string;
+  onChange: (change: { params?: Record<string, number>; styles?: Record<string, IndicatorStyle> }) => void;
+}) {
+  const params = paramsOf(shown);
+  return (
+    <div className="chart-indicators-editor" role="group" aria-label={`${label} settings`}>
+      {shown.info.parameters.map((p) => (
+        <ParamInput key={p.key} param={p} value={params[p.key]} onCommit={(v) => onChange({ params: { [p.key]: v } })} />
+      ))}
+      {shown.info.outputs.map((o) => {
+        const style = outputStyle(shown.copy, o);
+        return (
+          <div key={o.key} className="chart-indicators-field">
+            <span>{o.label}</span>
+            <input
+              type="color"
+              aria-label={`${o.label} colour`}
+              value={style.color}
+              onChange={(e) => onChange({ styles: { [o.key]: { color: e.target.value } } })}
+            />
+            {o.kind === "histogram" ? (
+              <input
+                type="color"
+                aria-label={`${o.label} colour below zero`}
+                value={style.negativeColor}
+                onChange={(e) => onChange({ styles: { [o.key]: { negativeColor: e.target.value } } })}
+              />
+            ) : (
+              <select
+                className="chart-select"
+                aria-label={`${o.label} width`}
+                value={style.width}
+                onChange={(e) => onChange({ styles: { [o.key]: { width: Number(e.target.value) as IndicatorWidth } } })}
+              >
+                {INDICATOR_WIDTHS.map((w) => (
+                  <option key={w} value={w}>
+                    {w}px
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Whether `value` is one a parameter can take. */
+function validParam(p: IndicatorParameterInfo, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (p.type === "integer" && !Number.isInteger(value)) return false;
+  return (p.min === undefined || value >= p.min) && (p.max === undefined || value <= p.max);
+}
+
+/** A parameter's field: what is typed is kept as typed, and saved once it is a value it can take. */
+function ParamInput({ param, value, onCommit }: { param: IndicatorParameterInfo; value: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const parsed = Number(draft);
+  const valid = draft.trim() !== "" && validParam(param, parsed);
+  return (
+    <label className="chart-indicators-field">
+      <span>{param.label}</span>
+      <input
+        type="number"
+        className={`chart-indicators-number ${valid ? "" : "invalid"}`}
+        aria-invalid={!valid}
+        min={param.min}
+        max={param.max}
+        step={param.step ?? (param.type === "integer" ? 1 : 0.1)}
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const v = Number(e.target.value);
+          if (e.target.value.trim() !== "" && validParam(param, v) && v !== value) onCommit(v);
+        }}
+      />
+    </label>
+  );
+}

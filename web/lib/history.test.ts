@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE, readFreshness } from "./history";
-import { bollinger, macd, rsi, sma } from "./indicators";
 
 const DAY = 86_400;
 const storedBars = Array.from({ length: 80 }, (_, i) => {
@@ -97,20 +96,6 @@ describe("fetchHistory", () => {
     stubFetch(502, { error: "All data providers are temporarily unavailable. Try again shortly." });
 
     await expect(fetchHistory("NONE", "6M")).rejects.toThrow("All data providers are temporarily unavailable");
-  });
-
-  // Indicators run on whatever candles the response carries, stored or fresh.
-  it("feeds stored bars to the BOLL/RSI/MACD/SMA indicators", async () => {
-    stubFetch(200, storedBars, { "X-Data-As-Of": "2026-12-03T14:50:00.000Z", "X-Data-Stale": "true" });
-    const { candles } = await fetchHistory("AAPL", "1Y");
-
-    const boll = bollinger(candles);
-    const finite = (pts: { value: number }[]) => pts.length > 0 && pts.every((p) => Number.isFinite(p.value));
-    expect(finite(sma(candles, 20))).toBe(true);
-    expect(finite(rsi(candles))).toBe(true);
-    expect(finite(boll.upper) && finite(boll.middle) && finite(boll.lower)).toBe(true);
-    const m = macd(candles);
-    expect(finite(m.macd) && finite(m.signal) && finite(m.histogram)).toBe(true);
   });
 });
 

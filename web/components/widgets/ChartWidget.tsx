@@ -3,7 +3,7 @@
 import "../board/board.css";
 import "./chartWidget.css";
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createChart,
@@ -20,7 +20,19 @@ import {
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
-import { INDICATOR_WARMUP_BARS, windowIndicators, type IndicatorData } from "../../lib/chartIndicators";
+import {
+  barsFingerprint,
+  calculationBars,
+  indicatorLabel,
+  indicatorSpecs,
+  lookbackSpecs,
+  MAX_WARMUP_BARS,
+  outputStyle,
+  shownIndicators,
+  valuesByCopy,
+  type CopyValues,
+  type ShownIndicator,
+} from "../../lib/chartIndicators";
 import {
   carriedRange,
   chartBars,
@@ -39,14 +51,16 @@ import {
 } from "../../lib/chartSeries";
 import {
   activePreset,
+  addIndicator,
   BAR_INTERVALS,
   CHART_TYPES,
   CHART_WINDOWS,
   pickInterval,
   pickPreset,
   readChartState,
+  removeIndicator,
   requestedInterval,
-  toggleIndicator,
+  updateIndicator,
   type ChartState,
   type ChartType,
   type ChartView,
@@ -55,23 +69,17 @@ import { chartTimeOptions } from "../../lib/chartTime";
 import { useDrawingsStore } from "../../lib/drawingsStore";
 import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
-import type { Point } from "../../lib/indicators";
+import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/indicatorsApi";
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
-import ChartIndicatorsMenu from "./ChartIndicatorsMenu";
+import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 
 const ts = (t: number) => t as UTCTimestamp;
-const toMap = (pts: Point[]) => new Map(pts.map((p) => [p.time, p.value]));
-
-const INDICATOR_COLOR: Record<string, string> = {
-  SMA20: "#ffd966", SMA50: "#4fc3f7", SMA200: "#ba68c8", EMA20: "#ff8a65",
-  VWAP: "#80cbc4", RSI: "#ff9900", BOLL: "#ff9900", MACD: "#4fc3f7",
-};
 
 const CHART_TYPE_LABEL: Record<ChartType, string> = { candles: "Candles", bars: "Bars", line: "Line", area: "Area" };
 
@@ -97,13 +105,15 @@ const OLDER_RETRY_MS = 10_000;
 type SeriesSet = {
   key: string;
   price: ISeriesApi<SeriesType>;
-  setData: (drawn: Candle[], indicators: IndicatorData | null, dimExtended: boolean) => void;
-  /** The pane ids, in pane order: `price`, then each pane Indicator's. */
+  setBars: (drawn: Candle[], dimExtended: boolean) => void;
+  /** Each copy's values, by its bars' times, drawn at the drawn bars that have one. */
+  setIndicators: (drawn: Candle[], values: ReadonlyMap<string, CopyValues> | null) => void;
+  /** The pane ids, in pane order: `price`, then each pane Indicator copy's id. */
   panes: string[];
   remove: () => void;
 };
 
-function buildSeries(chart: IChartApi, chartType: ChartType, indicators: IndicatorData | null, key: string): SeriesSet {
+function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly ShownIndicator[], key: string): SeriesSet {
   const created: ISeriesApi<SeriesType>[] = [];
   const add = <T extends SeriesType>(s: ISeriesApi<T>) => {
     created.push(s as unknown as ISeriesApi<SeriesType>);
@@ -137,53 +147,69 @@ function buildSeries(chart: IChartApi, chartType: ChartType, indicators: Indicat
   const vol = add(chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" } }));
   vol.priceScale().applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
 
-  const setters: Array<(d: IndicatorData) => void> = [];
-  const points = (pts: Point[]) => pts.map((p) => ({ time: ts(p.time), value: p.value }));
-  const overlay = (color: string, pick: (d: IndicatorData) => Point[] | undefined) => {
-    const s = add(chart.addSeries(LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false }));
-    setters.push((d) => s.setData(points(pick(d) ?? [])));
-  };
-  if (indicators?.SMA20) overlay(INDICATOR_COLOR.SMA20, (d) => d.SMA20 ?? undefined);
-  if (indicators?.SMA50) overlay(INDICATOR_COLOR.SMA50, (d) => d.SMA50 ?? undefined);
-  if (indicators?.SMA200) overlay(INDICATOR_COLOR.SMA200, (d) => d.SMA200 ?? undefined);
-  if (indicators?.EMA20) overlay(INDICATOR_COLOR.EMA20, (d) => d.EMA20 ?? undefined);
-  if (indicators?.VWAP) overlay(INDICATOR_COLOR.VWAP, (d) => d.VWAP ?? undefined);
-  if (indicators?.BOLL) {
-    overlay("rgba(255,153,0,0.5)", (d) => d.BOLL?.upper);
-    overlay("rgba(255,153,0,0.8)", (d) => d.BOLL?.middle);
-    overlay("rgba(255,153,0,0.5)", (d) => d.BOLL?.lower);
-  }
-
+  // Each copy's outputs (#162): over the price in the price pane, or in a pane of the copy's own.
   const panes = ["price"];
-  if (indicators?.RSI) {
-    const s = add(chart.addSeries(LineSeries, { color: INDICATOR_COLOR.RSI, lineWidth: 1 }, panes.length));
-    panes.push("RSI");
-    setters.push((d) => s.setData(points(d.RSI ?? [])));
-  }
-  if (indicators?.MACD) {
-    const pane = panes.length;
-    panes.push("MACD");
-    const h = add(chart.addSeries(HistogramSeries, { color: "#4fc3f7" }, pane));
-    const m = add(chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 }, pane));
-    const sig = add(chart.addSeries(LineSeries, { color: "#ffffff", lineWidth: 1 }, pane));
-    setters.push((d) => {
-      if (!d.MACD) return;
-      h.setData(d.MACD.histogram.map((p) => ({ time: ts(p.time), value: p.value, color: p.value >= 0 ? "rgba(0,200,83,0.6)" : "rgba(255,61,61,0.6)" })));
-      m.setData(points(d.MACD.macd));
-      sig.setData(points(d.MACD.signal));
-    });
+  const setters: Array<(drawn: Candle[], values: ReadonlyMap<string, CopyValues>) => void> = [];
+  for (const { copy, info } of shown) {
+    let pane = 0;
+    if (info.placement === "pane") {
+      pane = panes.length;
+      panes.push(copy.id);
+    }
+    for (const output of info.outputs) {
+      const style = outputStyle(copy, output);
+      const valuesOf = (values: ReadonlyMap<string, CopyValues>) => {
+        const v = values.get(copy.id);
+        return v && "outputs" in v ? v.outputs[output.key] : undefined;
+      };
+      if (output.kind === "histogram") {
+        const h = add(chart.addSeries(HistogramSeries, { color: style.color, priceLineVisible: false, lastValueVisible: false }, pane));
+        setters.push((drawn, values) => {
+          const byTime = valuesOf(values);
+          h.setData(
+            byTime
+              ? drawn.flatMap((c) => {
+                  const value = byTime.get(c.time);
+                  return value === undefined ? [] : [{ time: ts(c.time), value, color: value >= 0 ? style.color : style.negativeColor }];
+                })
+              : []
+          );
+        });
+      } else {
+        const line = add(
+          chart.addSeries(
+            LineSeries,
+            { color: style.color, lineWidth: style.width, priceLineVisible: false, lastValueVisible: pane !== 0 },
+            pane
+          )
+        );
+        setters.push((drawn, values) => {
+          const byTime = valuesOf(values);
+          line.setData(
+            byTime
+              ? drawn.flatMap((c) => {
+                  const value = byTime.get(c.time);
+                  return value === undefined ? [] : [{ time: ts(c.time), value }];
+                })
+              : []
+          );
+        });
+      }
+    }
   }
 
   return {
     key,
     price,
     panes,
-    setData(drawn, data, dim) {
+    setBars(drawn, dim) {
       setPrice(drawn, dim);
       vol.setData(
         drawn.map((c) => ({ time: ts(c.time), value: c.volume, color: c.close >= c.open ? "rgba(0,200,83,0.4)" : "rgba(255,61,61,0.4)" }))
       );
-      if (data) for (const set of setters) set(data);
+    },
+    setIndicators(drawn, values) {
+      if (values) for (const set of setters) set(drawn, values);
     },
     remove() {
       for (const s of created) chart.removeSeries(s);
@@ -226,7 +252,6 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const sessions = historySessions(range, state.ext);
   // EXT is in effect only on the windows that offer it.
   const showExtended = sessions === "all";
-  const active = useMemo(() => new Set(state.indicators), [state.indicators]);
   const [legend, setLegend] = useState<Candle | null>(null);
   const [search, setSearch] = useState<{ open: boolean; with: string }>({ open: false, with: "" });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -240,14 +265,42 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const { mount: mountDrawings, show: showDrawings } = drawings;
   const drawingsSaveError = useDrawingsStore((s) => s.saveError);
 
+  // ---- Indicators (#162): registered on the server, the core's and each switched-on Plugin's ----
+  const { data: indicatorInfos, error: indicatorsError } = useQuery({
+    queryKey: ["indicators"],
+    queryFn: fetchIndicators,
+    // A Plugin switched on or off shows in the dialog within the minute, and on focus.
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const copies = useMemo(() => shownIndicators(state.indicators, indicatorInfos), [state.indicators, indicatorInfos]);
+  // How many warmup bars to load before the first drawn bar: the longest lookback among the
+  // chart's Indicators, asked of the server for every saved copy, so it needn't wait for the list.
+  const lookbackFor = useMemo(() => lookbackSpecs(state.indicators), [state.indicators]);
+  const lookbackKey = JSON.stringify(lookbackFor);
+  const { data: lookback, isError: lookbackFailed } = useQuery({
+    queryKey: ["indicator-lookback", lookbackKey],
+    queryFn: () => fetchLookback(lookbackFor),
+    enabled: lookbackFor.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  // No Indicators need none; a server that can't say gets the most it serves.
+  const warmup = lookbackFor.length === 0 ? 0 : lookbackFailed ? MAX_WARMUP_BARS : lookback;
+
+  const historyKey = interval ? ["history", symbol, range, sessions, interval] : ["history", symbol, range, sessions];
   const { data: history, error } = useQuery({
-    queryKey: interval ? ["history", symbol, range, sessions, interval] : ["history", symbol, range, sessions],
-    // Every window asks for warmup bars too (eodgooch/OpenTerminal#224, eodgooch/OpenTerminal#232), and the server
-    // decides which windows serve them (MAX doesn't): the indicators are
-    // computed over them and the window, while only the window is drawn
-    // (and the live tick merges into its last bar).
-    queryFn: () => fetchHistory(symbol, range, sessions, INDICATOR_WARMUP_BARS, interval),
+    queryKey: [...historyKey, warmup],
+    // Every window asks for warmup bars too (eodgooch/OpenTerminal#224, eodgooch/OpenTerminal#232), as many as its
+    // Indicators look back (#162), and the server decides which windows serve them (MAX
+    // doesn't): the indicators are computed over them and the window, while only the window is
+    // drawn (and the live tick merges into its last bar).
+    queryFn: () => fetchHistory(symbol, range, sessions, warmup ?? 0, interval),
+    enabled: warmup !== undefined,
     refetchInterval: live ? 8_000 : 60_000,
+    // An Indicator that looks back further loads more warmup bars, with the same bars drawn
+    // meanwhile; another symbol or window starts empty, as before.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && JSON.stringify(previousQuery.queryKey.slice(0, -1)) === JSON.stringify(historyKey) ? previous : undefined,
   });
   // The window's bars.
   const candles = history?.candles;
@@ -267,8 +320,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   });
   const older: OlderBars = olderState.key === loadKey && olderState.anchor === baseOldest ? olderState : NO_OLDER_BARS;
   const bars = useMemo(
-    () => (history ? chartBars(history, older) : { drawn: [] as Candle[], hidden: [] as Candle[] }),
-    [history, older]
+    () => (history ? chartBars(history, older, warmup ?? 0) : { drawn: [] as Candle[], hidden: [] as Candle[] }),
+    [history, older, warmup]
   );
   const drawn = bars.drawn;
   const loadingOlderRef = useRef<{ key: string; until: number } | null>(null);
@@ -396,67 +449,47 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [drawn]);
   const byTimeRef = useRef(byTime);
   byTimeRef.current = byTime;
+  const drawnRef = useRef(drawn);
+  drawnRef.current = drawn;
 
-  // Computed once per bars/active change, shared by both the chart overlays
-  // below and the hover legend — avoids recomputing the same series twice.
-  // Computed over the hidden warmup bars too, but cut to what is drawn (eodgooch/OpenTerminal#224);
-  // VWAP stays anchored to the Chart Window's own bars.
-  const indicatorData = useMemo(
-    () => (candles && drawn.length > 0 ? windowIndicators(bars.hidden, drawn, active, candles) : null),
-    [candles, drawn, bars.hidden, active]
+  // The last bar as the live quote has moved it, for the Indicators to tick with the price. It
+  // belongs to the bars it was merged onto: a refetch's own last bar replaces it.
+  const [liveBar, setLiveBar] = useState<{ drawn: Candle[]; bar: Candle } | null>(null);
+  // Every value drawn is the server's (#162): it is posted the loaded bars, hidden warmup bars
+  // included, and calculates each copy; only the drawn bars' values are drawn. VWAP is anchored
+  // to the Chart Window's own first bar.
+  const specs = useMemo(() => indicatorSpecs(copies), [copies]);
+  const calcBars = useMemo(
+    () => calculationBars(bars.hidden, drawn, liveBar && liveBar.drawn === drawn ? liveBar.bar : null),
+    [bars.hidden, drawn, liveBar]
   );
-
-  const indicatorMaps = useMemo(() => {
-    const maps: Record<string, Map<number, number>> = {};
-    if (!indicatorData) return maps;
-    if (indicatorData.SMA20) maps.SMA20 = toMap(indicatorData.SMA20);
-    if (indicatorData.SMA50) maps.SMA50 = toMap(indicatorData.SMA50);
-    if (indicatorData.SMA200) maps.SMA200 = toMap(indicatorData.SMA200);
-    if (indicatorData.EMA20) maps.EMA20 = toMap(indicatorData.EMA20);
-    if (indicatorData.VWAP) maps.VWAP = toMap(indicatorData.VWAP);
-    if (indicatorData.RSI) maps.RSI = toMap(indicatorData.RSI);
-    if (indicatorData.BOLL) {
-      maps.BOLL_U = toMap(indicatorData.BOLL.upper);
-      maps.BOLL_M = toMap(indicatorData.BOLL.middle);
-      maps.BOLL_L = toMap(indicatorData.BOLL.lower);
-    }
-    if (indicatorData.MACD) {
-      maps.MACD_M = toMap(indicatorData.MACD.macd);
-      maps.MACD_S = toMap(indicatorData.MACD.signal);
-      maps.MACD_H = toMap(indicatorData.MACD.histogram);
-    }
-    return maps;
-  }, [indicatorData]);
+  const anchor = candles?.[0]?.time;
+  const { data: calculated } = useQuery({
+    queryKey: ["indicator-values", symbol, JSON.stringify(specs), anchor, barsFingerprint(calcBars)],
+    queryFn: async () => {
+      const results = await calculateIndicators(calcBars, anchor, specs);
+      return valuesByCopy(copies, calcBars.map((b) => b.time), results);
+    },
+    enabled: specs.length > 0 && drawn.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    // The lines stay up while the next values are calculated (each live tick, say): values are
+    // keyed by bar time, so last answer's are drawn at the right bars.
+    placeholderData: keepPreviousData,
+  });
+  const indicatorValues = specs.length > 0 ? (calculated ?? null) : null;
 
   const indicatorRows = useMemo(() => {
     if (!legend) return [];
     const t = legend.time;
-    const get = (key: string) => indicatorMaps[key]?.get(t);
-    const rows: Array<{ label: string; value: string; color: string }> = [];
-    for (const key of ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP"] as const) {
-      const v = get(key);
-      if (v !== undefined) rows.push({ label: key, value: fmt(v), color: INDICATOR_COLOR[key] });
-    }
-    const rsiV = get("RSI");
-    if (rsiV !== undefined) rows.push({ label: "RSI", value: fmt(rsiV, 1), color: INDICATOR_COLOR.RSI });
-    const bollM = get("BOLL_M");
-    if (bollM !== undefined) {
-      rows.push({
-        label: "BOLL",
-        value: `${fmt(get("BOLL_U"))} / ${fmt(bollM)} / ${fmt(get("BOLL_L"))}`,
-        color: INDICATOR_COLOR.BOLL,
-      });
-    }
-    const macdM = get("MACD_M");
-    if (macdM !== undefined) {
-      rows.push({
-        label: "MACD",
-        value: `${fmt(macdM, 2)} / ${fmt(get("MACD_S"), 2)} / ${fmt(get("MACD_H"), 2)}`,
-        color: INDICATOR_COLOR.MACD,
-      });
-    }
-    return rows;
-  }, [legend, indicatorMaps]);
+    return copies.map((s) => {
+      const label = indicatorLabel(s);
+      const values = indicatorValues?.get(s.copy.id);
+      const color = outputStyle(s.copy, s.info.outputs[0]).color;
+      if (values && "error" in values) return { id: s.copy.id, label, value: "—", color, title: values.error };
+      const parts = s.info.outputs.map((o) => fmt(values?.outputs[o.key]?.get(t)));
+      return { id: s.copy.id, label, value: parts.join(" / "), color, title: undefined };
+    });
+  }, [legend, copies, indicatorValues]);
 
   useEffect(() => {
     setLegend(drawn.length > 0 ? drawn[drawn.length - 1] : null);
@@ -566,7 +599,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     });
   }, [maximized, hasBars]);
 
-  const structureKey = `${state.chartType}|${indicatorData ? Object.keys(indicatorData).filter((k) => indicatorData[k as keyof IndicatorData]).join(",") : ""}`;
+  // The series are rebuilt when the chart type or the copies drawn change (which, where, in what
+  // colours); new parameters or bars only set their data.
+  const structureKey = `${state.chartType}|${JSON.stringify(
+    copies.map(({ copy, info }) => [copy.id, info.key, info.placement, info.outputs.map((o) => [o.key, o.kind, outputStyle(copy, o)])])
+  )}`;
+  const copiesRef = useRef(copies);
+  copiesRef.current = copies;
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || drawn.length === 0) return;
@@ -577,7 +616,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     let set = seriesRef.current;
     if (!set || set.key !== structureKey) {
       set?.remove();
-      set = buildSeries(chart, state.chartType, indicatorData, structureKey);
+      set = buildSeries(chart, state.chartType, copiesRef.current, structureKey);
       seriesRef.current = set;
       const panes = chart.panes();
       set.panes.forEach((id, i) => panes[i]?.setStretchFactor(stateRef.current.paneSizes[id] ?? 1));
@@ -586,7 +625,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // bars), never for daily UTC-midnight bars such as VIX's (issue eodgooch/OpenTerminal#167).
     const time = chartTimeOptions(drawn);
     chart.applyOptions({ timeScale: time.timeScale, localization: time.localization });
-    set.setData(drawn, indicatorData, showExtended);
+    set.setBars(drawn, showExtended);
     showDrawings(set.price, drawn);
     // Reset the live-tick baseline to the fresh authoritative last candle —
     // this is what reconciles any in-progress live ticks with the server data.
@@ -615,7 +654,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       userDrivingRef.current = false;
       timeScale.setVisibleLogicalRange(target);
     }
-  }, [drawn, indicatorData, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
+  }, [drawn, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
+
+  // The Indicators' values, set after the series above are (re)built: on new bars, new
+  // parameters and each live tick's calculation.
+  useEffect(() => {
+    seriesRef.current?.setIndicators(drawn, indicatorValues);
+  }, [drawn, indicatorValues, structureKey, hasBars]);
 
   // Lightweight live-tick: merges the fast-polled quote price into the last
   // candle in place via series.update(), without rebuilding the whole chart.
@@ -629,6 +674,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
     const merged = applyLiveTick(baseline as Candle, livePrice as number);
     lastMergedCandleRef.current = merged;
+    // The Indicators are calculated again over it, so they tick with the price (#162).
+    setLiveBar({ drawn: drawnRef.current, bar: merged });
 
     if (series) {
       if (state.chartType === "candles" || state.chartType === "bars") {
@@ -722,7 +769,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             </option>
           ))}
         </select>
-        <ChartIndicatorsMenu active={state.indicators} onToggle={(ind) => save(toggleIndicator(state, ind))} />
+        <ChartIndicatorsDialog
+          copies={state.indicators}
+          infos={indicatorInfos}
+          listError={indicatorsError ? (indicatorsError as Error).message : null}
+          onAdd={(info) => save(addIndicator(state, info))}
+          onChange={(id, change) => save(updateIndicator(state, id, change))}
+          onRemove={(id) => save(removeIndicator(state, id))}
+        />
         {EXT_RANGES.has(range) && (
           <button
             type="button"
@@ -786,7 +840,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               {indicatorRows.length > 0 && (
                 <div className="chart-legend-row">
                   {indicatorRows.map((r) => (
-                    <span key={r.label}>
+                    <span key={r.id} title={r.title}>
                       {r.label} <b style={{ color: r.color }}>{r.value}</b>
                     </span>
                   ))}
