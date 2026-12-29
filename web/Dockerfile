@@ -1,9 +1,10 @@
 # The plugin set (eodgooch/OpenTerminal#181, ADR-0010): which plugins this image has installed. PLUGIN_SET=batteries
-# (the default) installs every first-party plugin in plugins/, switched off, from
-# eldorado.batteries.json; PLUGIN_SET=none (the stock image) installs none. Either
-# stage leaves an overlay in /out that the stages below copy onto /: the config at
-# /eldorado.config.json and each plugin under /app/node_modules. Only the chosen stage
-# is built, so the stock build doesn't read plugins/ at all.
+# (the default) installs every first-party plugin in plugins/ but the example (the reference
+# for plugin authors, #151), switched off, from eldorado.batteries.json; PLUGIN_SET=none
+# (the stock image) installs none. Either stage leaves an overlay in /out that the stages
+# below copy onto /: the config at /eldorado.config.json and each plugin under
+# /app/node_modules. Only the chosen stage is built, so the stock build doesn't read plugins/
+# at all.
 # Either set can have extra plugins from npm (#144), listed in eldorado.extra.json.
 #
 # Everything down to "Which commit" is the same in server/Dockerfile and web/Dockerfile, so

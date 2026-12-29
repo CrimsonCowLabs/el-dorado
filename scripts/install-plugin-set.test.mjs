@@ -112,15 +112,21 @@ test("a plugin may depend on the market calendar, which both images already inst
  * issue takes its name off this list: the test fails while a plugin is both here and listed. */
 const NOT_SHIPPED_YET = new Map([]);
 
-test("eldorado.batteries.json lists every first-party plugin, switched off, but the ones not shipped yet", () => {
+/** The example plugin is the reference for Plugin authors, not something a user is offered, so
+ * it is never in the image (#151). It is tried from source by listing it in eldorado.config.json. */
+const EXAMPLE = "@crimsoncowlabs/el-dorado-plugin-example";
+
+test("eldorado.batteries.json lists every first-party plugin, switched off, but the example and the ones not shipped yet", () => {
   const firstParty = [...firstPartyPlugins(join(repoRoot, "plugins")).keys()].sort();
   const batteries = JSON.parse(readFileSync(join(repoRoot, "eldorado.batteries.json"), "utf8"));
+  const listed = batteries.plugins.map((p) => p.name);
 
-  assert.ok(firstParty.includes("@crimsoncowlabs/el-dorado-plugin-example"));
+  assert.ok(firstParty.includes(EXAMPLE));
+  assert.ok(!listed.includes(EXAMPLE), "the example plugin is the reference for Plugin authors and is left out of the image");
   for (const name of NOT_SHIPPED_YET.keys()) assert.ok(firstParty.includes(name), `${name} isn't a plugin in plugins/`);
   assert.deepEqual(
-    batteries.plugins.map((p) => p.name).sort(),
-    firstParty.filter((name) => !NOT_SHIPPED_YET.has(name))
+    [...listed].sort(),
+    firstParty.filter((name) => name !== EXAMPLE && !NOT_SHIPPED_YET.has(name))
   );
   for (const entry of batteries.plugins) assert.equal(entry.enabled, false, `${entry.name} starts switched off`);
 });
