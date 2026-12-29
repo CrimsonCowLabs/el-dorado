@@ -395,6 +395,31 @@ describe("ChartWidget room ahead of the last bar", () => {
     await waitFor(() => expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } }));
   });
 
+  it("restores a saved view following the last bar with the room again after a reload (#183)", async () => {
+    show({ window: "6M", indicators: [ichimoku] });
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    await waitFor(() => expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } }));
+
+    // A reload: the chart opens again from the Workspace saved.
+    const state = saved();
+    cleanup();
+    fake.state.range = null;
+    fake.state.setRanges = [];
+    show(state);
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));
+    // Still saved as the bars it shows, without the room.
+    await act(() => new Promise((r) => setTimeout(r, 600)));
+    expect(saved()).toMatchObject({ view: { latest: { bars: 50 } } });
+  });
+
+  it("restores a saved view following the last bar as it was when no Indicator draws ahead (#183)", async () => {
+    show({ window: "6M", view: { latest: { bars: 30 } }, indicators: [{ id: "sar", indicator: "psar", params: {}, styles: {} }] });
+    await waitFor(() => expect(calculations.length).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(fake.state.setRanges.at(-1)).toEqual({ from: 19.5, to: 49.5 });
+  });
+
   it("saves a User's move from that view without the room, as the bars it shows", async () => {
     show({ window: "6M", indicators: [ichimoku] });
     await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(WITH_CLOUD));

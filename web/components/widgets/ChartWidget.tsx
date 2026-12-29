@@ -522,11 +522,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // moves the chart.
   const pendingViewRef = useRef<ChartView | null>(state.view);
   // The pending view is a Bar Interval's pick that reached the last bar, so it leaves room past
-  // it for the values an Indicator draws ahead (#177), as the span picked from did.
+  // it for the values an Indicator draws ahead (#177), as the span picked from did. A saved one
+  // following the newest bar leaves it too, whatever saved it (#183).
   const pendingRoomRef = useRef(false);
   // The view in place is the code's, ending at the last bar and leaving room past it for the
   // values ahead (#177): its left edge, kept as they arrive or change. Null once the User, a
-  // Link Group or a replay moves it, or for a saved view.
+  // Link Group or a replay moves it, or for a saved view stopping short of the newest bar.
   const roomViewRef = useRef<{ from: number } | null>(null);
   // The most bars the Indicators' values drawn reach past the last bar (aheadBars, below).
   const aheadRef = useRef(0);
@@ -1111,7 +1112,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       leavesRoom = true;
     } else if (pending) {
       target = rangeOf(pending, times);
-      leavesRoom = pendingRoomRef.current;
+      // A saved view following the newest bar is shown with the room, as when it was saved (#183).
+      leavesRoom = pendingRoomRef.current || "latest" in pending;
       if (needsOlderFor(pending, times) && !older.exhausted) {
         loadOlderRef.current();
       } else {
