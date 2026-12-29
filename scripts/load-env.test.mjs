@@ -1,13 +1,13 @@
 // Run with `npm run test:scripts` (node's built-in test runner; no dependencies).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyEnvFile } from "./load-env.mjs";
+import { tempDir } from "./tempDir.testSupport.mjs";
 
 function envFile(contents) {
-  const file = join(mkdtempSync(join(tmpdir(), "load-env-")), ".env");
+  const file = join(tempDir("load-env-"), ".env");
   writeFileSync(file, contents);
   return file;
 }
@@ -41,6 +41,6 @@ test("a variable set empty in the environment counts as unset, so the .env file 
 
 test("a missing .env file changes nothing and doesn't throw", () => {
   const env = { A: "1" };
-  applyEnvFile(join(mkdtempSync(join(tmpdir(), "load-env-")), ".env"), env);
+  applyEnvFile(join(tempDir("load-env-"), ".env"), env);
   assert.deepEqual(env, { A: "1" });
 });

@@ -1,11 +1,11 @@
 // Run with `npm run test:scripts` (node's built-in test runner; no dependencies).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firstPartyPlugins, installPluginSet } from "./install-plugin-set.mjs";
+import { tempDir } from "./tempDir.testSupport.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -16,7 +16,7 @@ function writeJson(file, value) {
 
 /** A scratch repo: plugins/<dir>/package.json for each given package name. */
 function scratch(pluginNames, config) {
-  const dir = mkdtempSync(join(tmpdir(), "plugin-set-"));
+  const dir = tempDir("plugin-set-");
   const pluginsDir = join(dir, "plugins");
   pluginNames.forEach((name, i) => {
     writeJson(join(pluginsDir, `p${i}`, "package.json"), { name, eldorado: { id: `p${i}`, pluginApi: 2 } });

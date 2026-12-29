@@ -4,11 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installNpmPlugins } from "./install-npm-plugins.mjs";
+import { tempDir } from "./tempDir.testSupport.mjs";
 
 process.env.npm_config_offline = "true";
 
@@ -24,7 +24,7 @@ function writeJson(file, value) {
 
 /** Packs a package with this package.json, and returns its tarball as a `file:` version. */
 function pack(packageJson) {
-  const dir = mkdtempSync(join(tmpdir(), "npm-plugin-"));
+  const dir = tempDir("npm-plugin-");
   writeJson(join(dir, "package.json"), { version: "1.0.0", ...packageJson });
   writeFileSync(join(dir, "server.js"), "export default () => {};\n");
   const [{ filename }] = JSON.parse(execFileSync("npm", ["pack", "--json"], { cwd: dir, encoding: "utf8" }));
@@ -33,7 +33,7 @@ function pack(packageJson) {
 
 /** An image overlay: the extra list, and the config the chosen plugin set left (none if stock). */
 function overlay(extra, config) {
-  const dir = mkdtempSync(join(tmpdir(), "npm-plugins-"));
+  const dir = tempDir("npm-plugins-");
   const extraPath = join(dir, "eldorado.extra.json");
   const configPath = join(dir, "out", "eldorado.config.json");
   writeJson(extraPath, extra);

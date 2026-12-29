@@ -1,14 +1,14 @@
 // Run with `npm run test:scripts` (node's built-in test runner; no dependencies).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findBin } from "./find-bin.mjs";
+import { tempDir } from "./tempDir.testSupport.mjs";
 
 /** A project dir with node_modules/<name>/package.json holding `pkg`. */
 function projectWith(name, pkg) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "find-bin-")));
+  const root = realpathSync(tempDir("find-bin-"));
   const dir = join(root, "node_modules", name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", ...pkg }));
@@ -41,7 +41,7 @@ test("fails clearly when the package has no bin of its name", () => {
 });
 
 test("fails clearly when the package isn't installed", () => {
-  const root = mkdtempSync(join(tmpdir(), "find-bin-"));
+  const root = tempDir("find-bin-");
   assert.throws(() => findBin("tool", root), /Cannot find package "tool".*npm install/s);
 });
 

@@ -1,11 +1,23 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import registerExamplePlugin, { STARTS_FILE, readStarts, recordStart } from "./server.js";
 import { DEMO_SYMBOL, demoBars, demoOptionChain, demoQuote } from "./demoQuotes.js";
 import { pickProverb } from "./proverbs.js";
+
+/** @type {string[]} */
+const tempDirs = [];
+/** A new, empty directory for the plugin's dataDir, removed once this file's tests are done. */
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "el-dorado-example-"));
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /**
  * Fakes the ServerPluginApi the loader hands a plugin's entry, same as before, plus a fake
@@ -40,7 +52,7 @@ function fakeApi(opts = {}) {
   const checks = [];
   /** @type {(readonly import("@crimsoncowlabs/el-dorado-plugin-api").PluginSetupStep[])[]} */
   const setupSteps = [];
-  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "el-dorado-example-"));
+  const dataDir = opts.dataDir ?? tempDir();
   const hostedGet = opts.hostedGet ?? (() => ({ ok: true, data: { proverb: "stub", servedAt: "2024-01-01T00:00:00.000Z" }, deprecated: false }));
   return {
     tools,
@@ -334,7 +346,7 @@ describe("its start-up count", () => {
   });
 
   it("starts over from a file it didn't write, and serves no count before its first start", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "el-dorado-example-"));
+    const dir = tempDir();
     expect(readStarts(dir)).toBeNull();
     writeFileSync(join(dir, STARTS_FILE), "not json");
     expect(readStarts(dir)).toBeNull();
