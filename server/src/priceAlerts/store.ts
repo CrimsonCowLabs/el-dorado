@@ -260,13 +260,14 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       let deleted = 0;
       let kept = 0;
       for (const alert of onDrawing(userId, drawing.id)) {
-        if (price === null) {
+        if (!keep) {
           del.run(userId, alert.id);
           deleted++;
           continue;
         }
         const { target: _target, ...onPrice } = alert;
-        update(userId, alert.id, { ...onPrice, price });
+        // Where the line is now, or (a line with no price above 0) the price it was saved at.
+        update(userId, alert.id, { ...onPrice, price: price ?? alert.price });
         kept++;
       }
       return { deleted, kept };

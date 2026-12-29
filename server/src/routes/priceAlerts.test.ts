@@ -236,9 +236,11 @@ describe("alerts on a line Drawing (#166)", () => {
     expect(store.list(ANN)).toEqual([]);
   });
 
-  it("answers a null line for an alert whose Drawing is gone", async () => {
+  it("answers a null line for an alert whose Drawing is gone, or on another symbol now", async () => {
     drawings.put(ANN, trend);
     await call("POST", "/api/alerts", ann, { alert: onTrend });
+    drawings.put(ANN, { ...trend, symbol: "MSFT" });
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
     drawings.remove(ANN, "d-trend");
     expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
   });

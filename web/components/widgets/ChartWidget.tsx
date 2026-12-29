@@ -918,6 +918,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
       const selected = drawings.selected;
+      if (drawings.deleting) return;
       if (selected && canCarryAlert(selected)) {
         setAlertRequest({ drawing: selected, nonce: Date.now() });
         return;

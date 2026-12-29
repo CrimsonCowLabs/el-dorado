@@ -27,12 +27,19 @@ export const canCarryAlert = (tool: string): tool is AlertLineTool => (ALERT_LIN
 /** The tool's name in an alert's message: "trend line". */
 export const lineName = (tool: AlertLineTool): string => NAMES[tool];
 
+/** The Drawing an alert on `symbol` is on, when it is a line on that symbol, else null: what
+ * the checks read, and what an alert may be made on. */
+export function alertLineOf(drawing: Drawing | null, symbol: string): (Drawing & { tool: AlertLineTool }) | null {
+  if (!drawing || drawing.symbol !== symbol || !canCarryAlert(drawing.tool)) return null;
+  return drawing as Drawing & { tool: AlertLineTool };
+}
+
 /**
- * The line's price at `at` (epoch ms), or null where it has none: before a ray or horizontal ray
+ * The line's price at `atMs` (epoch ms), or null where it has none: before a ray or horizontal ray
  * starts, on a sloped line whose two points share a time, or on a tool that carries no alert.
  */
-export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, at: number): number | null {
-  const t = at / 1000;
+export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, atMs: number): number | null {
+  const t = atMs / 1000;
   const [a, b] = drawing.points;
   if (!a) return null;
   switch (drawing.tool) {
@@ -69,8 +76,8 @@ function rounded(price: number): number {
  * rounded as the chart rounds a price, or where the line has none there (a ray not yet started)
  * or none above 0, its highest point's. Null when even that isn't above 0.
  */
-export function lineAlertPrice(drawing: Pick<Drawing, "tool" | "points">, at: number): number | null {
-  const level = lineLevelAt(drawing, at);
+export function lineAlertPrice(drawing: Pick<Drawing, "tool" | "points">, atMs: number): number | null {
+  const level = lineLevelAt(drawing, atMs);
   const price = level !== null && level > 0 ? level : Math.max(...drawing.points.map((p) => p.price));
   if (!Number.isFinite(price) || price <= 0) return null;
   const kept = rounded(price);

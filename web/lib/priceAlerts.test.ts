@@ -133,7 +133,7 @@ describe("an alert on a line Drawing (#166)", () => {
 
   it("reads as its line and where the line is now, or that its Drawing is gone", () => {
     expect(describeAlert(onLine)).toBe("Crossing Trend line, now 120.50 · once · core");
-    expect(describeAlert({ ...onLine, line: null })).toBe("Crossing a deleted Drawing · once · core");
+    expect(describeAlert({ ...onLine, line: null })).toBe("Crossing a Drawing that's gone · once · core");
   });
 
   it("isn't a price line on the chart: its Drawing is marked instead", () => {

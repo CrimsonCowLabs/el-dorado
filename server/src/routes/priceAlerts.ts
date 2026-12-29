@@ -29,7 +29,7 @@ import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
 import { alertInputProblem, type PriceAlertInput } from "../priceAlerts/alerts.js";
-import { canCarryAlert, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
+import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
 import {
   ALERT_CHANNELS,
   isNtfyTopicUrl,
@@ -103,8 +103,8 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, fetch: fetchFn
   const view = (userId: number) => (alert: PriceAlert) => {
     const shown = { ...alert, allHours: allHours(alert.symbol) };
     if (!alert.target) return shown;
-    const drawing = drawingOf(userId, alert.target.drawingId);
-    const line = drawing && canCarryAlert(drawing.tool) ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null;
+    const drawing = alertLineOf(drawingOf(userId, alert.target.drawingId), alert.symbol);
+    const line = drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null;
     return { ...shown, line };
   };
   const inputOf = (body: unknown, userId: number): { input: PriceAlertInput } | { error: string } => {
@@ -114,8 +114,8 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, fetch: fetchFn
     const input = alert as PriceAlertInput;
     if (!input.target) return { input };
     // On a line: one of the User's on this symbol, and the alert's price is its level now.
-    const drawing = drawingOf(userId, input.target.drawingId);
-    if (!drawing || drawing.symbol !== input.symbol || !canCarryAlert(drawing.tool)) {
+    const drawing = alertLineOf(drawingOf(userId, input.target.drawingId), input.symbol);
+    if (!drawing) {
       return { error: `There's no such line Drawing on ${input.symbol}: an alert goes on a trend line, ray, extended line, horizontal line or horizontal ray.` };
     }
     const price = lineAlertPrice(drawing, now());

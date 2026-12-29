@@ -71,6 +71,9 @@ export interface Drawing {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Whether a value is a Drawing's id, as an alert on one names it (#166). */
+export const isDrawingId = (v: unknown): v is string => typeof v === "string" && ID_RE.test(v);
 // The web app's symbols (web/lib/symbol.ts): AAPL, BRK-B, ^GSPC, EURUSD=X, M&M.NS.
 const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 const COLOR_RE = /^#[0-9a-f]{6}$/i;

@@ -101,25 +101,26 @@ export const ALERT_LINE_TOOLS: readonly DrawingTool[] = ["trend", "ray", "extend
 export const canCarryAlert = (drawing: Pick<Drawing, "tool">): boolean => ALERT_LINE_TOOLS.includes(drawing.tool);
 
 /**
- * A line's price at `at` (Unix seconds), as the server's checks read it (server/src/priceAlerts/
+ * A line's price at `atSeconds` (Unix seconds, as a Drawing's points are; the server's takes epoch
+ * ms), as the server's checks read it (server/src/priceAlerts/
  * lines.ts): a trend line and an extended line carried on both ways, a ray only from its first
  * point through its second, a horizontal line at every time and a horizontal ray from its point.
  * Null where it has none.
  */
-export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, at: number): number | null {
+export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, atSeconds: number): number | null {
   const [a, b] = drawing.points;
   if (!a) return null;
   if (drawing.tool === "hline") return a.price;
-  if (drawing.tool === "hray") return at >= a.time ? a.price : null;
+  if (drawing.tool === "hray") return atSeconds >= a.time ? a.price : null;
   if (drawing.tool !== "trend" && drawing.tool !== "extended" && drawing.tool !== "ray") return null;
   if (!b || b.time === a.time) return null;
-  if (drawing.tool === "ray" && (at - a.time) * (b.time - a.time) < 0) return null;
-  return a.price + ((b.price - a.price) * (at - a.time)) / (b.time - a.time);
+  if (drawing.tool === "ray" && (atSeconds - a.time) * (b.time - a.time) < 0) return null;
+  return a.price + ((b.price - a.price) * (atSeconds - a.time)) / (b.time - a.time);
 }
 
 /** A new alert on a line: crossing it, once, in `core`. Its price is the server's to set. */
-export function newLineAlertInput(drawing: Drawing, interval: BarInterval, now: number = Date.now() / 1000): PriceAlertInput {
-  const level = lineLevelAt(drawing, now) ?? drawing.points[0].price;
+export function newLineAlertInput(drawing: Drawing, interval: BarInterval, nowSeconds: number = Date.now() / 1000): PriceAlertInput {
+  const level = lineLevelAt(drawing, nowSeconds) ?? drawing.points[0].price;
   return { ...newAlertInput(drawing.symbol, level, interval), target: { kind: "drawing", drawingId: drawing.id } };
 }
 
@@ -142,7 +143,7 @@ export function formatAlertPrice(price: number): string {
 
 /** What an alert on a line is on, as it reads: "Trend line, now 110.50", or that it's gone. */
 export function describeLine(line: PriceAlert["line"]): string {
-  if (!line) return "a deleted Drawing";
+  if (!line) return "a Drawing that's gone";
   const name = TOOLS[line.tool]?.label ?? "Line";
   return line.level === null ? name : `${name}, now ${formatAlertPrice(line.level)}`;
 }

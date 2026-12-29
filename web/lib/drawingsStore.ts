@@ -62,6 +62,9 @@ type DrawingsState = {
   redo: (symbol: string, alertsOn?: AlertsOn) => boolean;
   /** Sends every unsaved edit. */
   flush: () => Promise<void>;
+  /** Resolves once the Drawing has no edit waiting to be saved (or after `timeoutMs`), so an
+   * alert on a Drawing just placed is made only once the server has it. */
+  whenSaved: (id: string, timeoutMs?: number) => Promise<void>;
 };
 
 /** A refusal that sending again won't change: the server can't take this edit. */
@@ -206,10 +209,30 @@ export const useDrawingsStore = create<DrawingsState>()((set, get) => {
       const edit = { ...redone.edit };
       // Redoing a delete takes the alerts on the Drawing now, which an undo makes again (unless the
       // delete kept them on the price).
-      if (!edit.after && edit.before && alertsOn && !edit.keepAlerts) edit.alerts = alertsOn(edit.before.id);
+      // The alerts an undo is still making again (or the page hasn't heard of yet) are the
+      // ones it recorded, so a quick undo and redo loses none.
+      if (!edit.after && edit.before && alertsOn && !edit.keepAlerts) {
+        const now = alertsOn(edit.before.id);
+        edit.alerts = now.length ? now : edit.alerts;
+      }
       redone.history.past[redone.history.past.length - 1] = edit;
       change(symbol, edit, () => redone.history, afterSave(edit, true));
       return true;
+    },
+
+    whenSaved(id, timeoutMs = 10_000) {
+      if (!get().pending[id]) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          unsubscribe();
+          resolve();
+        };
+        const timer = setTimeout(done, timeoutMs);
+        const unsubscribe = useDrawingsStore.subscribe((s) => {
+          if (!s.pending[id]) done();
+        });
+      });
     },
 
     async flush() {

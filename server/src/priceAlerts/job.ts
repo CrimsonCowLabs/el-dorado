@@ -13,7 +13,7 @@
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
 import { alertMessage, checkAlert, quoteTimeMs, type AlertLine, type AlertQuote } from "./alerts.js";
-import { canCarryAlert, lineKey, lineLevelAt, lineName } from "./lines.js";
+import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
 
@@ -60,8 +60,8 @@ function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
 function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert): AlertLine | null | undefined {
   const { target, symbol } = checked.alert;
   if (!target) return undefined;
-  const drawing = deps.drawing(checked.userId, target.drawingId);
-  if (!drawing || drawing.symbol !== symbol || !canCarryAlert(drawing.tool)) return null;
+  const drawing = alertLineOf(deps.drawing(checked.userId, target.drawingId), symbol);
+  if (!drawing) return null;
   return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
 }
 

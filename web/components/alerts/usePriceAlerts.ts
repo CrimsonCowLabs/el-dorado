@@ -15,6 +15,7 @@ import {
   type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
+import { useDrawingsStore } from "../../lib/drawingsStore";
 
 /** The User's alerts on one symbol, and whether it is watched at all hours (crypto). */
 export function useSymbolAlerts(symbol: string) {
@@ -44,7 +45,11 @@ export function useAlertActions() {
   const queryClient = useQueryClient();
   const refresh = () => void queryClient.invalidateQueries({ queryKey: PRICE_ALERTS_QUERY_KEY });
   const save = useMutation({
-    mutationFn: ({ id, input }: { id: string | null; input: PriceAlertInput }) => (id ? updateAlert(id, input) : createAlert(input)),
+    mutationFn: async ({ id, input }: { id: string | null; input: PriceAlertInput }) => {
+      // On a Drawing just placed (#166): the server takes the alert once it has the Drawing.
+      if (input.target) await useDrawingsStore.getState().whenSaved(input.target.drawingId);
+      return id ? updateAlert(id, input) : createAlert(input);
+    },
     onSuccess: refresh,
   });
   const remove = useMutation({ mutationFn: (id: string) => deleteAlert(id), onSuccess: refresh });

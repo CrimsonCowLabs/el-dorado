@@ -222,6 +222,33 @@ describe("a Drawing's Price Alerts through delete, undo and redo (#166)", () => 
     await vi.waitFor(() => expect(onLine()).toHaveLength(1));
   });
 
+  it("loses none to a quick undo and redo, before the page has heard the alerts were made again", async () => {
+    const d = await withAlert();
+    store().edit("AAPL", { before: d, after: null, alerts: alertsOn(d.id) });
+    await settled();
+    const stale = () => [];
+    store().undo("AAPL", stale);
+    store().redo("AAPL", stale);
+    await settled();
+    expect(server.has(d.id)).toBe(false);
+    store().undo("AAPL", stale);
+    await vi.waitFor(() => expect(onLine()).toEqual([expect.objectContaining({ note: "Breakout" })]));
+  });
+
+  it("waits for a Drawing just placed to be saved before an alert goes on it", async () => {
+    failing = true;
+    const d = trend();
+    store().edit("AAPL", { before: null, after: d });
+    let ready = false;
+    const waiting = store().whenSaved(d.id).then(() => (ready = true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ready).toBe(false);
+    failing = false;
+    await store().flush();
+    await waiting;
+    expect(server.has(d.id)).toBe(true);
+  });
+
   it("keeps them on the price when the delete says so, and an undo leaves them there", async () => {
     const d = await withAlert();
     store().edit("AAPL", { before: d, after: null, keepAlerts: true });

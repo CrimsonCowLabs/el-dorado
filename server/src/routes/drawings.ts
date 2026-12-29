@@ -43,8 +43,10 @@ function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, 
     if (keep !== undefined && keep !== "keep") return res.status(400).json({ error: "?alerts=keep keeps its Price Alerts on the price; leave it out to delete them." });
     const userId = currentUser(req).id;
     const drawing = store.get(userId, req.params.id);
-    if (!drawing || !store.remove(userId, drawing.id)) return res.status(404).json({ error: "There's no such Drawing." });
+    if (!drawing) return res.status(404).json({ error: "There's no such Drawing." });
+    // Its alerts first: should that fail, the Drawing stays, and none is left on a Drawing that's gone.
     alerts?.drawingDeleted(userId, drawing, keep === "keep", now());
+    store.remove(userId, drawing.id);
     res.status(204).end();
   });
 

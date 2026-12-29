@@ -89,6 +89,8 @@ export function useChartDrawings(
   /** What an undo or redo that takes a Drawing away records of its alerts. */
   const alertInputsOn = useCallback<AlertsOn>((id) => alertsRef.current(id).map(inputOf), []);
 
+  const alertedRef = useRef(alerted);
+  alertedRef.current = alerted;
   const layerRef = useRef<DrawingsLayer | null>(null);
   const barsRef = useRef<readonly Candle[]>([]);
   const draftRef = useRef<Draft | null>(null);
@@ -134,8 +136,6 @@ export function useChartDrawings(
     const selectedNow = draft?.kind === "move" ? draft.current.id : live.current.selectedId;
     layerRef.current?.setScene({ drawings: shown, selected: selectedNow, alerted: alertedRef.current });
   }, []);
-  const alertedRef = useRef(alerted);
-  alertedRef.current = alerted;
   useEffect(pushScene, [drawings, selectedId, alerted, pushScene]);
 
   const mount = useCallback(

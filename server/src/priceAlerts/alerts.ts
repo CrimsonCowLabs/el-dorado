@@ -9,6 +9,7 @@
 // modes and delivery: only what the price is compared with changes. An alert's `target` says
 // what that is: none for the alert's own price level, or a Drawing, whose level at each check
 // is the line's where it is then (lines.ts).
+import { isDrawingId } from "../drawings.js";
 import { marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 /** What the price is compared with the alert's level by. */
@@ -34,9 +35,6 @@ export type AlertStatus = (typeof ALERT_STATUSES)[number];
 
 /** The longest note a User can add to an alert's message. */
 export const ALERT_NOTE_MAX_LENGTH = 200;
-
-/** The longest id a Drawing has (drawings.ts). */
-const DRAWING_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** What an alert's price is compared with, besides its own price level: a line Drawing of the
  * User's on the alert's symbol (#166), read where it is at each check. */
@@ -128,7 +126,7 @@ export function alertInputProblem(value: unknown): string | null {
   if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
   if (target !== undefined) {
     if (!isObject(target) || target.kind !== "drawing") return "A Price Alert's target is a Drawing, or none.";
-    if (typeof target.drawingId !== "string" || !DRAWING_ID_RE.test(target.drawingId)) return "A Price Alert's Drawing is named by its id.";
+    if (!isDrawingId(target.drawingId)) return "A Price Alert's Drawing is named by its id.";
   } else if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
     return "A Price Alert's price is a number above 0.";
   }
