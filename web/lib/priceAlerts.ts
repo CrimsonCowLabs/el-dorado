@@ -6,6 +6,11 @@
 // An alert can be on a line Drawing (#166) rather than a price: a trend line, ray, extended line,
 // horizontal line or horizontal ray. The server reads the Drawing where it is at every check, so
 // moving it moves the alert, and deleting it deletes the alert or keeps it on the price.
+//
+// Or on an Indicator (#171): the price crossing an Indicator's line, two lines crossing (SMA 20
+// through SMA 50), or a line crossing a level (RSI through 70), calculated by the server on the
+// bars of the alert's Bar Interval as the chart calculates them. One on a Plugin's Indicator
+// waits while the Plugin is switched off, and the server says so (`indicator.paused`).
 
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
 import type { BarInterval } from "./chartState";
@@ -41,8 +46,16 @@ export type AlertStatus = "active" | "paused" | "triggered";
 
 export const ALERT_NOTE_MAX_LENGTH = 200;
 
-/** What an alert is on, when not its own price: a line Drawing (#166). */
-export type AlertTarget = { kind: "drawing"; drawingId: string };
+/** One line of an Indicator (#171): the registered Indicator, its parameters and which output. */
+export type IndicatorLineRef = { indicator: string; params: Record<string, number>; output: string };
+
+/** What an alert is on, when not its own price: a line Drawing (#166), or an Indicator (#171):
+ * what crosses (`of`, the price or a line) and what it crosses (`against`, a line or the alert's
+ * `price` as a level). */
+export type AlertTarget =
+  | { kind: "drawing"; drawingId: string }
+  | { kind: "indicator"; of: IndicatorLineRef | "price"; against: IndicatorLineRef | "level" };
+export type IndicatorTarget = Extract<AlertTarget, { kind: "indicator" }>;
 
 /** What the User sets on an alert, as POST and PUT /api/alerts take it. */
 export type PriceAlertInput = {
@@ -68,7 +81,13 @@ export type PriceAlert = PriceAlertInput & {
   allHours: boolean;
   /** On a line: its tool and its level now, or null when the Drawing is gone. */
   line?: { tool: DrawingTool; level: number | null } | null;
+  /** On an Indicator (#171): its lines' names (`of` null for the price, `against` null for the
+   * level) and, while it waits on a switched-off Plugin, why ("paused: the example Plugin is
+   * switched off"), else null. */
+  indicator?: IndicatorAlertInfo;
 };
+
+export type IndicatorAlertInfo = { of: string | null; against: string | null; paused: string | null };
 
 /** A fired alert, as the app shows it. */
 export type AlertNotice = {
@@ -126,7 +145,41 @@ export function newLineAlertInput(drawing: Drawing, interval: BarInterval, nowSe
 
 /** The alerts on one Drawing. */
 export function alertsOnDrawing(alerts: readonly PriceAlert[] | undefined, drawingId: string): PriceAlert[] {
-  return (alerts ?? []).filter((a) => a.target?.drawingId === drawingId);
+  return (alerts ?? []).filter((a) => a.target?.kind === "drawing" && a.target.drawingId === drawingId);
+}
+
+/** One line of the chart's Indicators an alert can be on (#171): a copy's output, by `key`
+ * (`<copy id>:<output>`), as the legend names it ("SMA 20", "MACD 12 26 9 Signal"), with its
+ * last value, where a level starts. */
+export type IndicatorLineChoice = { key: string; copyId: string; ref: IndicatorLineRef; label: string; last: number | null };
+
+/** A new alert on one of the chart's Indicator lines: an Indicator drawn over the price is
+ * crossed by the price; one in its own pane crosses a level, at its last value. Once, in `core`,
+ * on the chart's Bar Interval. */
+export function newIndicatorAlertInput(symbol: string, line: IndicatorLineChoice, onPrice: boolean, interval: BarInterval): PriceAlertInput {
+  const target: IndicatorTarget = onPrice ? { kind: "indicator", of: "price", against: line.ref } : { kind: "indicator", of: line.ref, against: "level" };
+  const level = onPrice || line.last === null ? 0 : roundAlertPrice(line.last);
+  return { ...newAlertInput(symbol, 0, interval), price: level, target };
+}
+
+/** Whether two refs name the same line: the same Indicator, output and parameters. */
+export const sameLine = (a: IndicatorLineRef, b: IndicatorLineRef) =>
+  a.indicator === b.indicator && a.output === b.output && JSON.stringify(Object.entries(a.params).sort()) === JSON.stringify(Object.entries(b.params).sort());
+
+/** Why an Indicator alert's lines can't be saved, or null. */
+export function indicatorTargetProblem(target: IndicatorTarget): string | null {
+  if (target.of === "price" && target.against === "level") return "Pick an Indicator's line for the alert.";
+  if (target.of !== "price" && target.against !== "level" && sameLine(target.of, target.against)) return "Pick two different lines.";
+  return null;
+}
+
+/** What an alert on an Indicator is on, as it reads: "SMA 20 crossing up SMA 50 (1D bars)". */
+export function describeIndicatorAlert(alert: Pick<PriceAlert, "condition" | "price" | "interval" | "target" | "indicator">): string {
+  const info = alert.indicator;
+  const of = info?.of ?? (alert.target?.kind === "indicator" && alert.target.of !== "price" ? alert.target.of.indicator : "Price");
+  const againstLine = alert.target?.kind === "indicator" && alert.target.against !== "level" ? alert.target.against.indicator : null;
+  const against = info ? (info.against ?? formatAlertPrice(alert.price)) : (againstLine ?? formatAlertPrice(alert.price));
+  return `${of} ${ALERT_CONDITION_LABELS[alert.condition].toLowerCase()} ${against} (${alert.interval} bars)`;
 }
 
 /** A price picked on the chart, cut to the cents from a dollar up and to four significant figures below. */
@@ -151,7 +204,7 @@ export function describeLine(line: PriceAlert["line"]): string {
 /** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core", or on a line
  * "Crossing up Trend line, now 110.50 · once · core". */
 export function describeAlert(
-  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line">
+  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line" | "indicator">
 ): string {
   const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
   const sessions = alert.allHours
@@ -159,6 +212,10 @@ export function describeAlert(
     : alert.sessions.length === ALERT_SESSIONS.length
       ? "all sessions"
       : alert.sessions.join(", ");
+  if (alert.target?.kind === "indicator") {
+    const once = alert.firing === "once" ? "once" : "once per bar";
+    return `${describeIndicatorAlert(alert)} · ${once} · ${sessions}`;
+  }
   const level = alert.target ? describeLine(alert.line) : formatAlertPrice(alert.price);
   return `${ALERT_CONDITION_LABELS[alert.condition]} ${level} · ${firing} · ${sessions}`;
 }
@@ -171,7 +228,11 @@ export function inputOf(alert: PriceAlert): PriceAlertInput {
 
 /** Why an alert being edited can't be saved yet, or null. */
 export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean): string | null {
-  if (!draft.target && (!Number.isFinite(draft.price) || draft.price <= 0)) return "Enter a price above 0.";
+  if (draft.target?.kind === "indicator") {
+    const problem = indicatorTargetProblem(draft.target);
+    if (problem) return problem;
+    if (draft.target.against === "level" && !Number.isFinite(draft.price)) return "Enter a level.";
+  } else if (!draft.target && (!Number.isFinite(draft.price) || draft.price <= 0)) return "Enter a price above 0.";
   if (!allHours && draft.sessions.length === 0) return "Pick at least one Market Session.";
   if (draft.note.length > ALERT_NOTE_MAX_LENGTH) return `Keep the note to ${ALERT_NOTE_MAX_LENGTH} characters.`;
   return null;
@@ -191,7 +252,7 @@ export function chartAlertLines(alerts: readonly PriceAlert[] | undefined): Pric
 
 /** The Drawings with an active alert on them, which the chart marks. */
 export function activeLineAlerts(alerts: readonly PriceAlert[] | undefined): Set<string> {
-  return new Set((alerts ?? []).flatMap((a) => (a.status === "active" && a.target ? [a.target.drawingId] : [])));
+  return new Set((alerts ?? []).flatMap((a) => (a.status === "active" && a.target?.kind === "drawing" ? [a.target.drawingId] : [])));
 }
 
 const CHANNEL_NAMES: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram" };

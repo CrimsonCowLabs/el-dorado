@@ -150,7 +150,7 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
 }
 
 /** The history the server's own calculations read: /history's, warmup bars included. */
-const liveHistory: ReadHistory = (symbol, window, sessions, warmup) =>
+export const liveHistory: ReadHistory = (symbol, window, sessions, warmup) =>
   priceHistory.getHistoryWithFreshness(symbol, window, sessions, warmup);
 
 /** Mounts the Indicators API at /api/indicators behind the X-Api-Key check, ahead of the blanket

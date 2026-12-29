@@ -1,6 +1,7 @@
 import type { Candle } from "./api";
 import type { ChartIndicator, IndicatorWidth } from "./chartState";
 import type { IndicatorFillInfo, IndicatorInfo, IndicatorOutputInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
+import type { IndicatorLineChoice } from "./priceAlerts";
 
 /**
  * The chart's Indicators (#162): the copies saved in its state, matched with what the server
@@ -158,4 +159,31 @@ export function barsFingerprint(bars: readonly Candle[]): string {
     mix(b.volume);
   }
   return `${bars.length}:${(hash >>> 0).toString(36)}`;
+}
+
+/**
+ * The lines of the chart's Indicators a Price Alert can be on (#171): each shown copy's outputs,
+ * in order, named as the legend names the copy (with the output's label when it has more than
+ * one), with its value at the bar `lastTime` (the last bar), or null where it has none there.
+ */
+export function indicatorLineChoices(
+  shown: readonly ShownIndicator[],
+  values: ReadonlyMap<string, CopyValues> | null,
+  lastTime: number | null
+): IndicatorLineChoice[] {
+  return shown.flatMap((s) => {
+    const label = indicatorLabel(s);
+    const params = paramsOf(s);
+    const copyValues = values?.get(s.copy.id);
+    return s.info.outputs.map((o) => {
+      const last = copyValues && "outputs" in copyValues && lastTime !== null ? (copyValues.outputs[o.key]?.get(lastTime) ?? null) : null;
+      return {
+        key: `${s.copy.id}:${o.key}`,
+        copyId: s.copy.id,
+        ref: { indicator: s.info.key, params, output: o.key },
+        label: s.info.outputs.length > 1 ? `${label} ${o.label}` : label,
+        last,
+      };
+    });
+  });
 }

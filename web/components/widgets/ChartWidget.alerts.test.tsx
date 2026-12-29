@@ -61,6 +61,16 @@ const START = 1_765_375_200;
 /** 50 hourly bars, each closing at 105. */
 const bars = Array.from({ length: 50 }, (_, i) => ({ time: START + i * HOUR, open: 100, high: 110, low: 90, close: 105, volume: 1 }));
 
+const SMA_INFO = {
+  key: "sma",
+  name: "Simple Moving Average",
+  shortName: "SMA",
+  placement: "price",
+  parameters: [{ key: "length", label: "Length", type: "integer", default: 20, min: 1, max: 1000 }],
+  outputs: [{ key: "sma", label: "SMA", kind: "line", color: "#ffd966" }],
+};
+const RSI_INFO = { ...SMA_INFO, key: "rsi", name: "Relative Strength Index", shortName: "RSI", placement: "pane", outputs: [{ key: "rsi", label: "RSI", kind: "line", color: "#ff9900" }] };
+
 let alerts: PriceAlert[];
 let sent: Array<{ method: string; url: string; body: unknown }>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -68,6 +78,16 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url === "/api/chart-overlays") return new Response(JSON.stringify({ overlays: [] }));
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
+  // #171: SMA and RSI; each SMA's value is its length at every bar, RSI's 55.
+  if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO, RSI_INFO] }));
+  if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: 0 }));
+  if (url === "/api/indicators/calculate") {
+    const body = JSON.parse(String(init?.body)) as { bars: number[][]; indicators: Array<{ indicator: string; params: { length: number } }> };
+    const results = body.indicators.map((i) =>
+      i.indicator === "rsi" ? { values: { rsi: body.bars.map(() => 55.25) } } : { values: { sma: body.bars.map(() => i.params.length) } }
+    );
+    return new Response(JSON.stringify({ results }));
+  }
   if (url.startsWith("/api/alerts")) {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ method, url, body });
@@ -112,8 +132,8 @@ function Harness() {
   return <ChartWidget widget={widget} />;
 }
 
-async function show() {
-  const widget: WidgetInstance = { id: "w-1", type: "chart", linked: true, state: { window: "5D", interval: "1h" } };
+async function show(state: Record<string, unknown> = {}) {
+  const widget: WidgetInstance = { id: "w-1", type: "chart", linked: true, state: { window: "5D", interval: "1h", ...state } };
   useTerminal.setState({ widgets: [widget], activeSymbol: "AAPL", maximizedWidget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
@@ -214,5 +234,87 @@ describe("ChartWidget Price Alerts (#165)", () => {
     expect(sent.find((s) => s.method === "PUT")?.body).toEqual({ alert: expect.objectContaining({ status: "paused", price: 120 }) });
     fireEvent.click(await screen.findByRole("button", { name: /^Delete AAPL/ }));
     await waitFor(() => expect(sent.some((s) => s.method === "DELETE" && s.url === "/api/alerts/a-120")).toBe(true));
+  });
+});
+
+describe("ChartWidget Price Alerts on Indicators (#171)", () => {
+  const copy = (id: string, indicator: string, length: number) => ({ id, indicator, params: { length }, styles: {} });
+  const withIndicators = { indicators: [copy("c1", "sma", 20), copy("c2", "sma", 50), copy("c3", "rsi", 14)] };
+
+  async function alertOn(label: string) {
+    fireEvent.click(await screen.findByRole("button", { name: "Indicators 3" }));
+    fireEvent.click(await screen.findByRole("button", { name: `Alert on ${label}` }));
+    return screen.findByRole("form", { name: "Create alert for AAPL" });
+  }
+
+  it("makes an SMA 20 / SMA 50 cross alert from the Indicator's menu", async () => {
+    await show(withIndicators);
+    const form = await alertOn("SMA 20");
+    // An Indicator over the price starts as the price crossing it.
+    expect((within(form).getByLabelText("Line") as HTMLSelectElement).value).toBe("price");
+    expect((within(form).getByLabelText("Against") as HTMLSelectElement).value).toBe("c1:sma");
+    fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "c1:sma" } });
+    fireEvent.change(within(form).getByLabelText("Against"), { target: { value: "c2:sma" } });
+    fireEvent.change(within(form).getByLabelText("Condition"), { target: { value: "crossing-up" } });
+    fireEvent.change(within(form).getByLabelText("Bar Interval"), { target: { value: "1D" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+    await waitFor(() =>
+      expect(posts()).toEqual([
+        {
+          symbol: "AAPL",
+          condition: "crossing-up",
+          price: 0,
+          target: { kind: "indicator", of: { indicator: "sma", params: { length: 20 }, output: "sma" }, against: { indicator: "sma", params: { length: 50 }, output: "sma" } },
+          firing: "once",
+          interval: "1D",
+          sessions: ["core"],
+          note: "",
+          status: "active",
+        },
+      ])
+    );
+    // No price line is drawn for it.
+    expect(shownLines()).toEqual([]);
+  });
+
+  it("starts a pane Indicator's alert as its line crossing a level, at its last value", async () => {
+    await show(withIndicators);
+    const form = await alertOn("RSI 14");
+    await waitFor(() => expect((within(form).getByLabelText("Level") as HTMLInputElement).value).toBe("55.25"));
+    expect((within(form).getByLabelText("Line") as HTMLSelectElement).value).toBe("c3:rsi");
+    fireEvent.change(within(form).getByLabelText("Level"), { target: { value: "70" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+    await waitFor(() =>
+      expect(posts()).toEqual([
+        expect.objectContaining({ price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" } }),
+      ])
+    );
+  });
+
+  it("won't make one of a line against itself, or of the price against a level", async () => {
+    await show(withIndicators);
+    const form = await alertOn("SMA 20");
+    fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "c1:sma" } });
+    expect(within(form).getByRole("alert").textContent).toBe("Pick two different lines.");
+    fireEvent.change(within(form).getByLabelText("Line"), { target: { value: "price" } });
+    fireEvent.change(within(form).getByLabelText("Against"), { target: { value: "level" } });
+    expect(within(form).getByRole("alert").textContent).toBe("Pick an Indicator's line for the alert.");
+    expect((within(form).getByRole("button", { name: "Create alert" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("lists an alert waiting on a switched-off Plugin as paused, saying why", async () => {
+    const momentum = { indicator: "example:momentum", params: { length: 10 }, output: "value" };
+    alerts = [
+      alertAt(0, {
+        target: { kind: "indicator", of: momentum, against: "level" },
+        indicator: { of: "Momentum 10", against: null, paused: "paused: the example Plugin is switched off" },
+      }),
+    ];
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: /^Alert/ }));
+    const list = await screen.findByRole("dialog", { name: "AAPL Price Alerts" });
+    await waitFor(() => expect(within(list).getByText("Paused")).toBeTruthy());
+    expect(within(list).getByText(/Momentum 10 crossing 0 \(1h bars\)/)).toBeTruthy();
+    expect(within(list).getByText(/paused: the example Plugin is switched off/)).toBeTruthy();
   });
 });

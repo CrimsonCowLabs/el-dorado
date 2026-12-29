@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
+import { createIndicatorRegistry } from "../indicators/registry.js";
 import type { PriceAlertInput } from "./alerts.js";
 import type { ChannelConfigs } from "./delivery.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
@@ -45,6 +46,7 @@ const deps = (): PriceAlertJobDeps => ({
     deliveries.push({ configs, message: delivery.message });
     return { ...(configs.ntfy ? { ntfy: { ok: true as const } } : {}), ...(configs.telegram ? { telegram: { ok: false as const, error: "chat not found" } } : {}) };
   },
+  indicators: { registry: createIndicatorRegistry(), readHistory: () => Promise.reject(new Error("no bars in these tests")) },
   now: () => now,
   log: () => {},
 });

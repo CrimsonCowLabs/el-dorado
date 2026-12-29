@@ -9,7 +9,8 @@ const STATUS_CLASS: Record<PriceAlert["status"], string> = { active: "up", pause
 /**
  * A list of Price Alerts (#165), each with what it watches, whether it is active, paused or
  * triggered, and its buttons: Edit, Pause or Resume (a triggered one is resumed to watch again),
- * and Delete. `showSymbol` names each alert's symbol, for a list of every symbol's.
+ * and Delete. `showSymbol` names each alert's symbol, for a list of every symbol's. An active
+ * alert on a switched-off Plugin's Indicator (#171) shows as Paused, with why.
  */
 export default function PriceAlertList({
   alerts,
@@ -36,12 +37,17 @@ export default function PriceAlertList({
         {alerts.map((alert) => {
           const what = describeAlert(alert);
           const name = `${alert.symbol} ${what}`;
+          // Waiting on a Plugin switched off: paused, though the User didn't pause it.
+          const waiting = alert.status === "active" ? (alert.indicator?.paused ?? null) : null;
           return (
             <li key={alert.id} className="flex items-center gap-2 px-2 py-1 border-b border-[var(--border)]">
-              <span className={`w-16 shrink-0 ${STATUS_CLASS[alert.status]}`}>{STATUS_TEXT[alert.status]}</span>
+              <span className={`w-16 shrink-0 ${waiting ? "dim" : STATUS_CLASS[alert.status]}`} title={waiting ?? undefined}>
+                {waiting ? "Paused" : STATUS_TEXT[alert.status]}
+              </span>
               <span className="flex-1 min-w-0 truncate" title={alert.note ? `${what} · ${alert.note}` : what}>
                 {showSymbol && <b className="mr-1">{alert.symbol}</b>}
                 <span className="tabular-nums">{what}</span>
+                {waiting && <span className="amber"> · {waiting}</span>}
                 {alert.note && <span className="dim"> · {alert.note}</span>}
               </span>
               <button type="button" className="term-btn" aria-label={`Edit ${name}`} onClick={() => onEdit(alert)}>

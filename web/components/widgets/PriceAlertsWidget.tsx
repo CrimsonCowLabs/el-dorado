@@ -65,6 +65,7 @@ export default function PriceAlertsWidget() {
             key={editing.key}
             initial={inputOf(editing.alert)}
             line={editing.alert.line}
+            indicator={editing.alert.indicator}
             allHours={editing.alert.allHours}
             saving={save.isPending}
             error={save.error ? (save.error as Error).message : null}

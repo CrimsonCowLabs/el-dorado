@@ -10,9 +10,21 @@
 // moving it moves what is checked. One whose Drawing is gone, or isn't a line on its symbol any
 // more, is skipped: deleting a Drawing deletes its alerts or turns them into price alerts
 // (routes/drawings.ts), so that is only ever a passing race.
+//
+// An alert on an Indicator (#171) is checked on the Price Bars of its Bar Interval, calculated as
+// the chart calculates them (indicatorAlerts.ts), each history and Indicator once a round however
+// many alerts read it. One on a switched-off Plugin's Indicator waits, and is checked again once
+// the Plugin is back on.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
-import { alertMessage, checkAlert, quoteTimeMs, type AlertLine, type AlertQuote } from "./alerts.js";
+import { alertMessage, checkAlert, isIndicatorTarget, quoteTimeMs, type AlertCheck, type AlertLine, type AlertQuote } from "./alerts.js";
+import {
+  checkIndicatorAlert,
+  indicatorAlertCalculator,
+  indicatorAlertPause,
+  indicatorLineName,
+  type IndicatorAlertDeps,
+} from "./indicatorAlerts.js";
 import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
@@ -39,6 +51,8 @@ export interface PriceAlertJobDeps {
   /** The channels a User has set up. */
   channels: (userId: number) => ChannelConfigs;
   deliver: (configs: ChannelConfigs, delivery: { title: string; message: string }) => ReturnType<typeof deliverFn>;
+  /** The Indicator registry and the bars its calculations read, for alerts on an Indicator (#171). */
+  indicators: IndicatorAlertDeps;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -59,7 +73,7 @@ function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
  * null when its Drawing is gone or isn't a line on the alert's symbol. */
 function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert): AlertLine | null | undefined {
   const { target, symbol } = checked.alert;
-  if (!target) return undefined;
+  if (target?.kind !== "drawing") return undefined;
   const drawing = alertLineOf(deps.drawing(checked.userId, target.drawingId), symbol);
   if (!drawing) return null;
   return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
@@ -84,6 +98,15 @@ async function deliverNotice(deps: PriceAlertJobDeps, userId: number, notice: Al
   }
 }
 
+// The alerts whose Indicator couldn't be calculated, with why, so a lasting failure (a Plugin's
+// calculation that throws, bars no source serves) is logged once, not every round.
+const loggedFailures = new Map<string, string>();
+function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
+  if (loggedFailures.get(alertId) === line) return;
+  loggedFailures.set(alertId, line);
+  (deps.log ?? console.error)(line);
+}
+
 /** Checks every active alert once. Resolves once every fire is recorded and sent. */
 export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNotice[]> {
   const now = (deps.now ?? Date.now)();
@@ -93,11 +116,32 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
   const fired: Array<{ userId: number; notice: AlertNotice }> = [];
   // The time is read again after the quotes, which can take a while to come.
   const checkedAt = (deps.now ?? Date.now)();
+  const seriesOf = indicatorAlertCalculator(deps.indicators);
   for (const checked of due) {
     const { alert } = checked;
-    const line = lineOf(deps, checked);
-    if (line === null) continue;
-    const result = checkAlert(alert, alertQuoteOf(quotes.get(alert.symbol)), checked.state, checkedAt, deps.allHours(alert.symbol), line);
+    const quote = alertQuoteOf(quotes.get(alert.symbol));
+    const allHours = deps.allHours(alert.symbol);
+    let result: AlertCheck;
+    if (isIndicatorTarget(alert.target)) {
+      const { target } = alert;
+      if (indicatorAlertPause(deps.indicators.registry, target) !== null) continue;
+      try {
+        const series = await seriesOf({ ...alert, target }, quote, checkedAt, allHours);
+        const { registry } = deps.indicators;
+        const names = {
+          ...(target.of !== "price" && { subject: indicatorLineName(registry, target.of) }),
+          ...(target.against !== "level" && { line: indicatorLineName(registry, target.against) }),
+        };
+        result = checkIndicatorAlert(alert, series, quote, checked.state, checkedAt, allHours, names);
+      } catch (err) {
+        logOnce(deps, alert.id, `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+    } else {
+      const line = lineOf(deps, checked);
+      if (line === null) continue;
+      result = checkAlert(alert, quote, checked.state, checkedAt, allHours, line);
+    }
     if (result.kind === "watch") deps.store.recordWatch(checked, result.state);
     if (result.kind !== "fire") continue;
     const notice = deps.store.recordFire(checked, result.state, result.fire, alertMessage(alert, result.fire));

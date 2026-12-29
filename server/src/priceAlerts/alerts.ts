@@ -36,9 +36,28 @@ export type AlertStatus = (typeof ALERT_STATUSES)[number];
 /** The longest note a User can add to an alert's message. */
 export const ALERT_NOTE_MAX_LENGTH = 200;
 
+/** One line of an Indicator (#171): the registered Indicator's key ("sma", "example:momentum"),
+ * its parameters (every one, as the server resolved them when the alert was saved) and which of
+ * its outputs ("value", "signal"). */
+export interface IndicatorLineRef {
+  indicator: string;
+  params: Record<string, number>;
+  output: string;
+}
+
 /** What an alert's price is compared with, besides its own price level: a line Drawing of the
- * User's on the alert's symbol (#166), read where it is at each check. */
-export type AlertTarget = { kind: "drawing"; drawingId: string };
+ * User's on the alert's symbol (#166), read where it is at each check; or, on an Indicator
+ * (#171), what crosses (`of`: the price or an Indicator's line) and what it crosses (`against`:
+ * an Indicator's line, or the alert's own `price` as a level), both calculated over the Price
+ * Bars of the alert's Bar Interval as the chart calculates them. The price against a level is a
+ * plain price alert, so an Indicator alert names at least one Indicator's line. */
+export type AlertTarget =
+  | { kind: "drawing"; drawingId: string }
+  | { kind: "indicator"; of: IndicatorLineRef | "price"; against: IndicatorLineRef | "level" };
+
+/** An alert on an Indicator (#171). */
+export type IndicatorTarget = Extract<AlertTarget, { kind: "indicator" }>;
+export const isIndicatorTarget = (target: AlertTarget | undefined): target is IndicatorTarget => target?.kind === "indicator";
 
 /** What the User sets on an alert. */
 export interface PriceAlertInput {
@@ -89,9 +108,15 @@ export interface AlertFire {
   delayed: boolean;
   /** When it fired, epoch milliseconds. */
   at: number;
-  /** On a line: its level then, and its name ("trend line"). */
+  /** On a line: its level then, and its name ("trend line", or an Indicator's "SMA 50"). */
   level?: number;
   line?: string;
+  /** On an Indicator whose line crosses (#171): that line's name ("SMA 20") and its value on the
+   * bar it fired on, as the chart calculates it. */
+  subject?: string;
+  value?: number;
+  /** On an Indicator: the start of the bar it fired on (Unix seconds), as the chart's bars are timed. */
+  barTime?: number;
 }
 
 /** A line an alert is on, as one check reads it: its level at an instant (epoch ms), or null
@@ -125,8 +150,13 @@ export function alertInputProblem(value: unknown): string | null {
   if (!isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
   if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
   if (target !== undefined) {
-    if (!isObject(target) || target.kind !== "drawing") return "A Price Alert's target is a Drawing, or none.";
-    if (!isDrawingId(target.drawingId)) return "A Price Alert's Drawing is named by its id.";
+    if (!isObject(target) || (target.kind !== "drawing" && target.kind !== "indicator")) return "A Price Alert's target is a Drawing, an Indicator, or none.";
+    if (target.kind === "drawing" && !isDrawingId(target.drawingId)) return "A Price Alert's Drawing is named by its id.";
+    if (target.kind === "indicator") {
+      const problem = indicatorTargetShapeProblem(target);
+      if (problem) return problem;
+      if (target.against === "level" && (typeof price !== "number" || !Number.isFinite(price))) return "A Price Alert's level is a number.";
+    }
   } else if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
     return "A Price Alert's price is a number above 0.";
   }
@@ -141,6 +171,45 @@ export function alertInputProblem(value: unknown): string | null {
   return null;
 }
 
+const INDICATOR_KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+const OUTPUT_KEY_RE = /^[a-z][a-z0-9_]*$/;
+/** The most parameters one Indicator line names. */
+const MAX_LINE_PARAMS = 50;
+
+function indicatorLineProblem(line: unknown, which: string): string | null {
+  if (!isObject(line)) return `A Price Alert's ${which} is an Indicator's line: { indicator, params, output }.`;
+  const { indicator, params, output } = line;
+  if (typeof indicator !== "string" || indicator.length > 100 || !INDICATOR_KEY_RE.test(indicator)) return `A Price Alert's ${which} names a registered Indicator's key.`;
+  if (typeof output !== "string" || output.length > 50 || !OUTPUT_KEY_RE.test(output)) return `A Price Alert's ${which} names one of its Indicator's outputs.`;
+  if (params !== undefined) {
+    if (!isObject(params) || Object.keys(params).length > MAX_LINE_PARAMS) return `A Price Alert's ${which}'s parameters are an object of numbers.`;
+    if (!Object.values(params).every((v) => typeof v === "number" && Number.isFinite(v))) return `A Price Alert's ${which}'s parameters are numbers.`;
+  }
+  return null;
+}
+
+/** Why an Indicator target (#171) isn't one by its shape alone, or null: whether its Indicators
+ * are registered is the route's to check (indicatorAlerts.ts). */
+function indicatorTargetShapeProblem(target: Record<string, unknown>): string | null {
+  const { of, against } = target;
+  if (of === "price" && against === "level") return "A Price Alert on an Indicator names at least one of its lines: the price against a level is a plain Price Alert.";
+  if (of !== "price") {
+    const problem = indicatorLineProblem(of, "line");
+    if (problem) return problem;
+  }
+  if (against !== "level") {
+    const problem = indicatorLineProblem(against, "other line");
+    if (problem) return problem;
+  }
+  return null;
+}
+
+const lineRefOf = (line: IndicatorLineRef): IndicatorLineRef => ({
+  indicator: line.indicator,
+  params: Object.fromEntries(Object.entries(line.params ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+  output: line.output,
+});
+
 /** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
 export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
   const { symbol, condition, price, firing, interval, sessions, note, status, target } = value;
@@ -154,7 +223,14 @@ export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
     note: note.trim(),
     status,
   };
-  if (target) kept.target = { kind: "drawing", drawingId: target.drawingId };
+  if (target?.kind === "drawing") kept.target = { kind: "drawing", drawingId: target.drawingId };
+  if (target?.kind === "indicator") {
+    kept.target = {
+      kind: "indicator",
+      of: target.of === "price" ? "price" : lineRefOf(target.of),
+      against: target.against === "level" ? "level" : lineRefOf(target.against),
+    };
+  }
   return kept;
 }
 
@@ -233,12 +309,40 @@ export function barKey(interval: AlertBarInterval, at: number, allHours: boolean
     return `${interval}:${start}`;
   }
   const day = (!allHours && tradingDayOf(new Date(at))) || new Date(at).toISOString().slice(0, 10);
+  return dayBarKey(interval, day);
+}
+
+/** The key of a day's bar at 1D, 1W or 1M, the day an ISO date ("2026-12-29"). */
+function dayBarKey(interval: AlertBarInterval, day: string): string {
   if (interval === "1D") return `1D:${day}`;
   if (interval === "1M") return `1M:${day.slice(0, 7)}`;
   const date = new Date(`${day}T00:00:00Z`);
   const sinceMonday = (date.getUTCDay() + 6) % 7;
   date.setUTCDate(date.getUTCDate() - sinceMonday);
   return `1W:${date.toISOString().slice(0, 10)}`;
+}
+
+/**
+ * The key (barKey's) of a Price Bar starting at `time` (Unix seconds), as the chart's bars are
+ * timed: an intraday bar at its start, a daily, weekly or monthly one at UTC midnight of its day
+ * (priceHistory.ts keys them so), whose day is its trading day.
+ */
+export function barKeyOfBar(interval: AlertBarInterval, time: number, allHours: boolean): string {
+  if (MINUTE_STEPS[interval] !== undefined) return barKey(interval, time * 1000, allHours);
+  return dayBarKey(interval, new Date(time * 1000).toISOString().slice(0, 10));
+}
+
+/** Whether a stock alert watches the Market Session at `at` (epoch ms). */
+function watchesSessionAt(sessions: readonly AlertSession[], at: number): boolean {
+  const { equity } = marketSession(new Date(at));
+  return equity !== "closed" && (sessions as readonly string[]).includes(equity);
+}
+
+/** Whether a quote at `now` is one a stock alert watches: both the session now and the one the
+ * price was made in, when it says, must be among its sessions. A regular-hours close still quoted
+ * after hours is no price for a `core` alert to fire on then, nor for an after-hours one. */
+export function quoteWatched(sessions: readonly AlertSession[], quote: AlertQuote, now: number): boolean {
+  return watchesSessionAt(sessions, now) && (quote.time === null || watchesSessionAt(sessions, quote.time));
 }
 
 /** Whether the price `previous` then `current` meets the condition against `level`. A crossing
@@ -288,15 +392,7 @@ export function checkAlert(
   line?: AlertLine
 ): AlertCheck {
   if (!quote || !Number.isFinite(quote.price)) return { kind: "skip" };
-  if (!allHours) {
-    // Both the session now and the one the price was made in: a regular-hours close still quoted
-    // after hours is no price for a `core` alert to fire on then, nor for an after-hours one.
-    const watched = (at: number) => {
-      const { equity } = marketSession(new Date(at));
-      return equity !== "closed" && (alert.sessions as string[]).includes(equity);
-    };
-    if (!watched(now) || (quote.time !== null && !watched(quote.time))) return { kind: "skip" };
-  }
+  if (!allHours && !quoteWatched(alert.sessions, quote, now)) return { kind: "skip" };
   const level = line ? line.levelAt(quote.time ?? now) : alert.price;
   if (level === null || !Number.isFinite(level)) return { kind: "skip" };
   const moved = line !== undefined && state.lineKey !== line.key;
@@ -330,9 +426,33 @@ export function formatAlertPrice(price: number): string {
 /** What an alert says when it fires: the symbol, what happened (on a line, which line and its
  * level then), the price and the Market Data Source it came from, whether that price was
  * real-time or delayed, then the User's note. */
-export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition" | "price" | "note">, fire: AlertFire): string {
-  const against = fire.line ? `its ${fire.line} at ${formatAlertPrice(fire.level ?? alert.price)}` : formatAlertPrice(alert.price);
-  const what = `${alert.symbol} ${CONDITION_WORDS[alert.condition]} ${against}`;
+export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition" | "price" | "note" | "interval">, fire: AlertFire): string {
+  const level = fire.level ?? alert.price;
+  const against = fire.line ? `its ${fire.line} at ${formatAlertPrice(level)}` : formatAlertPrice(level);
   const from = `${formatAlertPrice(fire.price)} from ${sourceLabel(fire.source)}, ${fire.delayed ? "delayed" : "real-time"}`;
-  return `${what}: ${from}.${alert.note ? ` ${alert.note}` : ""}`;
+  const note = alert.note ? ` ${alert.note}` : "";
+  // On an Indicator (#171): the bar it fired on, and the crossing line's value there.
+  const bar = fire.barTime === undefined ? "" : ` on the ${alert.interval} bar of ${barTimeLabel(fire.barTime, alert.interval)}`;
+  if (fire.subject !== undefined) {
+    const value = fire.value === undefined ? "" : `${fire.subject} ${formatAlertPrice(fire.value)}${bar}, `;
+    return `${alert.symbol}'s ${fire.subject} ${CONDITION_WORDS[alert.condition]} ${against}: ${value}price ${from}.${note}`;
+  }
+  return `${alert.symbol} ${CONDITION_WORDS[alert.condition]} ${against}${bar}: ${from}.${note}`;
+}
+
+/** A bar's start as a message names it: its day, and at an intraday interval its time in New York. */
+function barTimeLabel(time: number, interval: AlertBarInterval): string {
+  const at = new Date(time * 1000);
+  if (MINUTE_STEPS[interval] === undefined) return at.toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")} ET`;
 }

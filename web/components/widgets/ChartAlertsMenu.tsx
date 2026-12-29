@@ -3,23 +3,43 @@
 import { useEffect, useRef, useState } from "react";
 import type { BarInterval } from "../../lib/chartState";
 import type { Drawing } from "../../lib/drawings";
-import { formatAlertPrice, inputOf, lineLevelAt, newAlertInput, newLineAlertInput, type PriceAlert, type PriceAlertInput } from "../../lib/priceAlerts";
+import {
+  formatAlertPrice,
+  inputOf,
+  lineLevelAt,
+  newAlertInput,
+  newIndicatorAlertInput,
+  newLineAlertInput,
+  type IndicatorLineChoice,
+  type PriceAlert,
+  type PriceAlertInput,
+} from "../../lib/priceAlerts";
 import PriceAlertForm from "../alerts/PriceAlertForm";
 import PriceAlertList from "../alerts/PriceAlertList";
 import { useAlertActions } from "../alerts/usePriceAlerts";
 
-/** A request to make an alert at a price, from Alt+A or a right-click on the chart, or on a line
- * Drawing (#166), from its menu or Alt+A while it is selected. */
-export type AlertRequest = ({ price: number } | { drawing: Drawing }) & { nonce: number };
+/** A request to make an alert at a price, from Alt+A or a right-click on the chart, on a line
+ * Drawing (#166), from its menu or Alt+A while it is selected, or on one of the chart's Indicators
+ * (#171), from its Alert button in the Indicators dialog: `onPrice` when it is drawn over the price. */
+export type AlertRequest = ({ price: number } | { drawing: Drawing } | { indicator: { copyId: string; onPrice: boolean } }) & { nonce: number };
 
-type Editing = { id: string | null; input: PriceAlertInput; key: number; line?: PriceAlert["line"] };
+type Editing = {
+  id: string | null;
+  input: PriceAlertInput;
+  key: number;
+  line?: PriceAlert["line"];
+  indicator?: PriceAlert["indicator"];
+  /** A new alert on an Indicator: the lines to pick from. */
+  lineChoices?: readonly IndicatorLineChoice[];
+};
 
 /**
  * The chart's alerts menu (#165), under the Alert button in the top bar: the symbol's Price
  * Alerts, active, paused and triggered, to edit, pause or delete, and a form for a new one at
  * the last price. Alt+A and a right-click on a price open it with a new alert at that price
  * (`request`); a line Drawing's Alert button, or Alt+A while one is selected, with a new alert on
- * that line. A click elsewhere or Escape closes it; Escape goes no further, so it doesn't also
+ * that line; an Indicator's Alert button, with a new alert on that Indicator's line, crossed by
+ * the price, by a level or by another of the chart's lines. A click elsewhere or Escape closes it; Escape goes no further, so it doesn't also
  * restore a maximized chart.
  */
 export default function ChartAlertsMenu({
@@ -29,6 +49,7 @@ export default function ChartAlertsMenu({
   alerts,
   allHours,
   request,
+  indicatorLines,
 }: {
   symbol: string;
   interval: BarInterval;
@@ -37,16 +58,22 @@ export default function ChartAlertsMenu({
   alerts: readonly PriceAlert[] | undefined;
   allHours: boolean;
   request: AlertRequest | null;
+  /** The lines of the chart's Indicators, which an alert on an Indicator may be on (#171). */
+  indicatorLines: readonly IndicatorLineChoice[];
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const { save } = useAlertActions();
 
-  const startNew = (on: number | Drawing) => {
+  const startNew = (on: number | Drawing | { copyId: string; onPrice: boolean }) => {
     save.reset();
     if (typeof on === "number") setEditing({ id: null, input: newAlertInput(symbol, on, interval), key: Date.now() });
-    else {
+    else if ("copyId" in on) {
+      const line = indicatorLines.find((l) => l.copyId === on.copyId);
+      if (!line) return;
+      setEditing({ id: null, input: newIndicatorAlertInput(symbol, line, on.onPrice, interval), key: Date.now(), lineChoices: indicatorLines });
+    } else {
       const line = { tool: on.tool, level: lineLevelAt(on, Date.now() / 1000) };
       setEditing({ id: null, input: newLineAlertInput(on, interval), key: Date.now(), line });
     }
@@ -55,7 +82,7 @@ export default function ChartAlertsMenu({
   const startNewRef = useRef(startNew);
   startNewRef.current = startNew;
   useEffect(() => {
-    if (request) startNewRef.current("drawing" in request ? request.drawing : request.price);
+    if (request) startNewRef.current("drawing" in request ? request.drawing : "indicator" in request ? request.indicator : request.price);
   }, [request]);
   // Another symbol: an alert half made for the last one goes.
   useEffect(() => setEditing(null), [symbol]);
@@ -100,6 +127,8 @@ export default function ChartAlertsMenu({
               key={editing.key}
               initial={editing.input}
               line={editing.line}
+              indicator={editing.indicator}
+              lineChoices={editing.lineChoices}
               allHours={allHours}
               saving={save.isPending}
               error={save.error ? (save.error as Error).message : null}
@@ -114,7 +143,7 @@ export default function ChartAlertsMenu({
                 empty={alerts ? `No Price Alerts on ${symbol} yet.` : "Loading…"}
                 onEdit={(alert) => {
                   save.reset();
-                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now(), line: alert.line });
+                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now(), line: alert.line, indicator: alert.indicator });
                 }}
               />
               <div className="p-2">

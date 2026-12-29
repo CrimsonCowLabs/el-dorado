@@ -12,6 +12,7 @@ import {
   valuesByCopy,
   aheadTimes,
   fillStyle,
+  indicatorLineChoices,
 } from "./chartIndicators";
 import type { ChartIndicator } from "./chartState";
 import type { IndicatorInfo } from "./indicatorsApi";
@@ -167,5 +168,20 @@ describe("barsFingerprint", () => {
     expect(barsFingerprint(bars)).toBe(barsFingerprint(bars.map((b) => ({ ...b }))));
     expect(barsFingerprint(bars)).not.toBe(barsFingerprint([bars[0], { ...bars[1], close: 1.6 }, bars[2]]));
     expect(barsFingerprint(bars)).not.toBe(barsFingerprint(bars.slice(1)));
+  });
+});
+
+describe("indicatorLineChoices (#171)", () => {
+  it("names each shown copy's lines as the legend does, with its value at the last bar", () => {
+    const shown = shownIndicators([copy("a", "sma", { length: 50 }), copy("c", "macd", { fast: 5 })], [sma, macd]);
+    const values = new Map([
+      ["a", { outputs: { sma: new Map([[100, 12.5]]) }, ahead: [] }],
+      ["c", { error: "failed" }],
+    ]);
+    expect(indicatorLineChoices(shown, values, 100)).toEqual([
+      { key: "a:sma", copyId: "a", ref: { indicator: "sma", params: { length: 50 }, output: "sma" }, label: "SMA 50", last: 12.5 },
+      { key: "c:histogram", copyId: "c", ref: { indicator: "macd", params: { fast: 5, slow: 26, signal: 9 }, output: "histogram" }, label: "MACD 5 26 9 Histogram", last: null },
+      { key: "c:macd", copyId: "c", ref: { indicator: "macd", params: { fast: 5, slow: 26, signal: 9 }, output: "macd" }, label: "MACD 5 26 9 MACD", last: null },
+    ]);
   });
 });

@@ -39,7 +39,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   }
   if (!server.delete(id)) return new Response(JSON.stringify({ error: "no such Drawing" }), { status: 404 });
   for (const [alertId, a] of alerts) {
-    if (a.target?.drawingId !== id) continue;
+    if (a.target?.kind !== "drawing" || a.target.drawingId !== id) continue;
     if (u.searchParams.get("alerts") === "keep") alerts.set(alertId, { ...a, target: undefined });
     else alerts.delete(alertId);
   }
@@ -192,7 +192,7 @@ describe("a refresh overtaken by an edit", () => {
 describe("a Drawing's Price Alerts through delete, undo and redo (#166)", () => {
   const trend = () => newDrawing("AAPL", "trend", [{ time: 1_765_375_200, price: 100 }, { time: 1_765_461_600, price: 110 }]);
   const onLine = () => [...alerts.values()].filter((a) => a.target);
-  const alertsOn = (id: string) => [...alerts.values()].filter((a) => a.target?.drawingId === id);
+  const alertsOn = (id: string) => [...alerts.values()].filter((a) => a.target?.kind === "drawing" && a.target.drawingId === id);
   /** Places the Drawing and puts an alert on it. */
   async function withAlert() {
     const d = trend();

@@ -47,7 +47,7 @@ export function useAlertActions() {
   const save = useMutation({
     mutationFn: async ({ id, input }: { id: string | null; input: PriceAlertInput }) => {
       // On a Drawing just placed (#166): the server takes the alert once it has the Drawing.
-      if (input.target) await useDrawingsStore.getState().whenSaved(input.target.drawingId);
+      if (input.target?.kind === "drawing") await useDrawingsStore.getState().whenSaved(input.target.drawingId);
       return id ? updateAlert(id, input) : createAlert(input);
     },
     onSuccess: refresh,

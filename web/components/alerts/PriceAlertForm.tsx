@@ -12,9 +12,14 @@ import {
   ALERT_SESSIONS,
   alertDraftProblem,
   describeLine,
+  sameLine,
   sentInput,
   type AlertCondition,
   type AlertFiring,
+  type IndicatorAlertInfo,
+  type IndicatorLineChoice,
+  type IndicatorLineRef,
+  type IndicatorTarget,
   type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
@@ -25,10 +30,17 @@ import {
  * (crypto is watched at all hours) and a note for its message. The chart's alerts menu and the
  * Price Alerts widget both show it. An alert on a line Drawing (#166) has no price to enter: it
  * names its line, and where the line is now (`line`).
+ *
+ * An alert on an Indicator (#171) names what crosses (the price or a line) and what it crosses (a
+ * line or a level), on the bars of its Bar Interval. Made from the chart, both are picked from
+ * the chart's Indicator lines (`lineChoices`); edited, they are as they were saved, named by the
+ * server (`indicator`), which also says why one on a switched-off Plugin's Indicator waits.
  */
 export default function PriceAlertForm({
   initial,
   line,
+  indicator,
+  lineChoices,
   allHours,
   saving,
   error,
@@ -39,6 +51,10 @@ export default function PriceAlertForm({
   initial: PriceAlertInput;
   /** On a line: its tool and level now, or null when the Drawing is gone. */
   line?: PriceAlert["line"];
+  /** On an Indicator: its lines' names and whether it waits, as the server answered them. */
+  indicator?: IndicatorAlertInfo;
+  /** On an Indicator, made from the chart: the chart's Indicator lines to pick from. */
+  lineChoices?: readonly IndicatorLineChoice[];
   allHours: boolean;
   saving: boolean;
   /** Why the last save failed, if it did. */
@@ -50,7 +66,25 @@ export default function PriceAlertForm({
   const [draft, setDraft] = useState(initial);
   const [priceText, setPriceText] = useState(String(initial.price));
   const set = (change: Partial<PriceAlertInput>) => setDraft((d) => ({ ...d, ...change }));
-  const withPrice = draft.target ? draft : { ...draft, price: priceText.trim() === "" ? Number.NaN : Number(priceText) };
+  const onIndicator: IndicatorTarget | null = draft.target?.kind === "indicator" ? draft.target : null;
+  // A price to enter: the alert's own, or the level an Indicator's line crosses.
+  const entersPrice = !draft.target || onIndicator?.against === "level";
+  const withPrice = entersPrice ? { ...draft, price: priceText.trim() === "" ? Number.NaN : Number(priceText) } : draft;
+  const choiceKey = (ref: IndicatorLineRef | "price" | "level") =>
+    typeof ref === "string" ? ref : (lineChoices?.find((c) => sameLine(c.ref, ref))?.key ?? "");
+  const setLine = (side: "of" | "against", key: string) => {
+    if (!onIndicator) return;
+    const choice = lineChoices?.find((c) => c.key === key);
+    const ref = choice ? choice.ref : side === "of" ? "price" : "level";
+    const next = { ...onIndicator, [side]: ref } as IndicatorTarget;
+    // A level starts at the crossing line's last value.
+    const { of } = next;
+    if (next.against === "level" && of !== "price") {
+      const last = lineChoices?.find((c) => sameLine(c.ref, of))?.last;
+      if (last !== null && last !== undefined) setPriceText(String(Number(last.toPrecision(6))));
+    }
+    set({ target: next });
+  };
   const problem = alertDraftProblem(withPrice, allHours);
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
     set({ sessions: ALERT_SESSIONS.filter((x) => (x === s ? on : draft.sessions.includes(x))) });
@@ -84,7 +118,67 @@ export default function PriceAlertForm({
           ))}
         </select>
       </label>
-      {draft.target ? (
+      {onIndicator ? (
+        <>
+          {lineChoices ? (
+            <>
+              <label className="flex items-center gap-2">
+                <span className="w-20 dim">Line</span>
+                <select value={choiceKey(onIndicator.of)} onChange={(e) => setLine("of", e.target.value)}>
+                  <option value="price">Price</option>
+                  {lineChoices.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <span className="w-20 dim">Against</span>
+                <select value={choiceKey(onIndicator.against)} onChange={(e) => setLine("against", e.target.value)}>
+                  <option value="level">A level</option>
+                  {lineChoices.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="w-20 dim">Lines</span>
+              <span aria-label="Lines">
+                {indicator?.of ?? "Price"} against {onIndicator.against === "level" ? "a level" : (indicator?.against ?? "a line")}
+              </span>
+            </div>
+          )}
+          {onIndicator.against === "level" && (
+            <label className="flex items-center gap-2">
+              <span className="w-20 dim">Level</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                className="w-28 tabular-nums"
+                value={priceText}
+                onChange={(e) => setPriceText(e.target.value)}
+              />
+            </label>
+          )}
+          <label className="flex items-center gap-2">
+            <span className="w-20 dim">Bars</span>
+            <select aria-label="Bar Interval" value={draft.interval} onChange={(e) => set({ interval: e.target.value as BarInterval })}>
+              {BAR_INTERVALS.map((i) => (
+                <option key={i} value={i}>
+                  {i}
+                </option>
+              ))}
+            </select>
+          </label>
+          {indicator?.paused && <p className="amber">{indicator.paused}</p>}
+        </>
+      ) : draft.target ? (
         <div className="flex items-center gap-2">
           <span className="w-20 dim">Line</span>
           <span className="tabular-nums" aria-label="Line">
@@ -117,7 +211,7 @@ export default function PriceAlertForm({
             ))}
           </select>
         </label>
-        {draft.firing === "once-per-bar" && (
+        {draft.firing === "once-per-bar" && !onIndicator && (
           <select aria-label="Bar Interval" value={draft.interval} onChange={(e) => set({ interval: e.target.value as BarInterval })}>
             {BAR_INTERVALS.map((i) => (
               <option key={i} value={i}>
@@ -150,7 +244,7 @@ export default function PriceAlertForm({
           onChange={(e) => set({ note: e.target.value })}
         />
       </label>
-      {(error || (problem && priceText !== "")) && (
+      {(error || (problem && (priceText !== "" || onIndicator))) && (
         <p className="down" role="alert">
           {error ?? problem}
         </p>

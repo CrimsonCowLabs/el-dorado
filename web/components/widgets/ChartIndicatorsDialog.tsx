@@ -8,7 +8,8 @@ import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicators
 /**
  * The chart's Indicators dialog (#162), under the Indicators button in the top bar: search the
  * registered Indicators (the core's, and each switched-on Plugin's) and add one, as many copies
- * as wanted; then edit each copy's parameters and colours, or remove it. A click elsewhere or
+ * as wanted; then edit each copy's parameters and colours, or remove it, or put a Price Alert on
+ * it (#171), which opens the chart's alerts menu with a new alert on its line. A click elsewhere or
  * Escape closes it; Escape then goes no further, so it doesn't also restore a maximized chart.
  */
 export default function ChartIndicatorsDialog({
@@ -18,6 +19,7 @@ export default function ChartIndicatorsDialog({
   onAdd,
   onChange,
   onRemove,
+  onAlert,
 }: {
   copies: readonly ChartIndicator[];
   /** Every Indicator usable now; undefined until the server has listed them. */
@@ -27,6 +29,8 @@ export default function ChartIndicatorsDialog({
   onAdd: (info: IndicatorInfo) => void;
   onChange: (id: string, change: IndicatorChange) => void;
   onRemove: (id: string) => void;
+  /** Starts a new Price Alert on a copy, drawn over the price (`onPrice`) or in its pane. */
+  onAlert: (id: string, onPrice: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -131,6 +135,20 @@ export default function ChartIndicatorsDialog({
                             onClick={() => setEditing((e) => (e === copy.id ? null : copy.id))}
                           >
                             Edit
+                          </button>
+                        )}
+                        {shown && (
+                          <button
+                            type="button"
+                            className="chart-btn"
+                            aria-label={`Alert on ${label}`}
+                            title={`A Price Alert on ${label}, checked by the server`}
+                            onClick={() => {
+                              setOpen(false);
+                              onAlert(copy.id, shown.info.placement === "price");
+                            }}
+                          >
+                            Alert
                           </button>
                         )}
                         <button type="button" className="chart-btn" aria-label={`Remove ${label}`} onClick={() => onRemove(copy.id)}>

@@ -14,6 +14,7 @@ import {
   inputOf,
   lineLevelAt,
   newLineAlertInput,
+  newIndicatorAlertInput,
   type PriceAlert,
 } from "./priceAlerts";
 import { newDrawing } from "./drawings";
@@ -147,5 +148,43 @@ describe("an alert on a line Drawing (#166)", () => {
     expect(alertDraftProblem({ ...inputOf(onLine), price: Number.NaN }, false)).toBeNull();
     expect(inputOf(onLine).target).toEqual({ kind: "drawing", drawingId: trend.id });
     expect("target" in inputOf(alert)).toBe(false);
+  });
+});
+
+describe("an alert on an Indicator (#171)", () => {
+  const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
+  const line = { key: "c1:sma", copyId: "c1", ref: sma(20), label: "SMA 20", last: 101.237 };
+  const cross: PriceAlert = {
+    ...alert,
+    condition: "crossing-up",
+    price: 0,
+    interval: "1D",
+    target: { kind: "indicator", of: sma(20), against: sma(50) },
+    indicator: { of: "SMA 20", against: "SMA 50", paused: null },
+  };
+
+  it("starts as the price crossing a line over the price, or a pane line crossing a level at its last value", () => {
+    expect(newIndicatorAlertInput("AAPL", line, true, "1h")).toMatchObject({ price: 0, interval: "1h", target: { kind: "indicator", of: "price", against: sma(20) } });
+    expect(newIndicatorAlertInput("AAPL", line, false, "1h")).toMatchObject({ price: 101.24, target: { kind: "indicator", of: sma(20), against: "level" } });
+  });
+
+  it("reads as its lines, its Bar Interval, firing and sessions", () => {
+    expect(describeAlert(cross)).toBe("SMA 20 crossing up SMA 50 (1D bars) · once · core");
+    const onLevel = { ...cross, price: 70, target: { kind: "indicator" as const, of: sma(14), against: "level" as const }, indicator: { of: "RSI 14", against: null, paused: null } };
+    expect(describeAlert({ ...onLevel, firing: "once-per-bar" })).toBe("RSI 14 crossing up 70.00 (1D bars) · once per bar · core");
+  });
+
+  it("isn't on a Drawing, nor a price line on the chart", () => {
+    expect(alertsOnDrawing([cross], "c1")).toEqual([]);
+    expect(activeLineAlerts([cross])).toEqual(new Set());
+    expect(chartAlertLines([cross])).toEqual([]);
+  });
+
+  it("needs a line, two different ones, and a level that is a number", () => {
+    expect(alertDraftProblem(inputOf(cross), false)).toBeNull();
+    expect(alertDraftProblem({ ...inputOf(cross), target: { kind: "indicator", of: sma(20), against: sma(20) } }, false)).toBe("Pick two different lines.");
+    expect(alertDraftProblem({ ...inputOf(cross), target: { kind: "indicator", of: "price", against: "level" } }, false)).toBe("Pick an Indicator's line for the alert.");
+    expect(alertDraftProblem({ ...inputOf(cross), price: Number.NaN, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBe("Enter a level.");
+    expect(alertDraftProblem({ ...inputOf(cross), price: -1.5, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBeNull();
   });
 });

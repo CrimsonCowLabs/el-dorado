@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  alertInputOf,
   alertInputProblem,
   alertMessage,
   barKey,
+  barKeyOfBar,
   checkAlert,
   isDelayed,
   NO_ALERT_STATE,
@@ -269,6 +271,53 @@ describe("checkAlert on a line Drawing (#166)", () => {
     const { price: _price, ...noPrice } = onLine;
     expect(alertInputProblem(noPrice)).toBeNull();
     expect(alertInputProblem({ ...onLine, target: { kind: "drawing", drawingId: "" } })).toMatch(/Drawing/);
-    expect(alertInputProblem({ ...onLine, target: { kind: "indicator" } })).toMatch(/target/);
+    expect(alertInputProblem({ ...onLine, target: { kind: "chart" } })).toMatch(/target/);
+    // An alert on an Indicator (#171) names its lines.
+    expect(alertInputProblem({ ...onLine, target: { kind: "indicator" } })).toMatch(/Indicator's line/);
+  });
+});
+
+describe("alerts on an Indicator (#171)", () => {
+  const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
+  const onIndicator = { ...alert, price: 0, target: { kind: "indicator", of: sma(20), against: sma(50) } };
+
+  it("takes the price or a line against a line or a level, and refuses the price against a level", () => {
+    expect(alertInputProblem(onIndicator)).toBeNull();
+    expect(alertInputProblem({ ...onIndicator, target: { kind: "indicator", of: "price", against: sma(20) } })).toBeNull();
+    expect(alertInputProblem({ ...onIndicator, price: -0.5, target: { kind: "indicator", of: sma(20), against: "level" } })).toBeNull();
+    expect(alertInputProblem({ ...onIndicator, price: "70", target: { kind: "indicator", of: sma(20), against: "level" } })).toMatch(/level/);
+    expect(alertInputProblem({ ...onIndicator, target: { kind: "indicator", of: "price", against: "level" } })).toMatch(/plain Price Alert/);
+    expect(alertInputProblem({ ...onIndicator, target: { kind: "indicator", of: { ...sma(20), indicator: "SMA" }, against: "level" } })).toMatch(/key/);
+    expect(alertInputProblem({ ...onIndicator, target: { kind: "indicator", of: { ...sma(20), output: "" }, against: "level" } })).toMatch(/outputs/);
+    expect(alertInputProblem({ ...onIndicator, target: { kind: "indicator", of: { ...sma(20), params: { length: "20" } }, against: "level" } })).toMatch(/numbers/);
+  });
+
+  it("keeps only the target's own fields, each line's parameters in key order", () => {
+    const kept = alertInputOf({
+      ...alert,
+      target: { kind: "indicator", of: { indicator: "macd", params: { slow: 26, fast: 12 }, output: "macd", extra: 1 } as never, against: "level" },
+    });
+    expect(kept.target).toEqual({ kind: "indicator", of: { indicator: "macd", params: { fast: 12, slow: 26 }, output: "macd" }, against: "level" });
+    expect(Object.keys((kept.target as { of: { params: object } }).of.params)).toEqual(["fast", "slow"]);
+  });
+
+  it("names the bar it fired on and the crossing line's value there", () => {
+    const fire = { price: 101.5, source: "nasdaq", delayed: false, at: CORE, level: 100.25, line: "SMA 50", subject: "SMA 20", value: 100.3, barTime: Date.parse("2026-12-29T00:00:00Z") / 1000 };
+    expect(alertMessage({ ...alert, condition: "crossing-up" }, fire)).toBe(
+      "AAPL's SMA 20 crossed up through its SMA 50 at 100.25: SMA 20 100.30 on the 1D bar of 2026-12-29, price 101.50 from Nasdaq, real-time."
+    );
+    const onPrice = { price: 101.5, source: "nasdaq", delayed: true, at: CORE, level: 100.25, line: "SMA 20", value: 101.5, barTime: Date.parse("2026-12-29T15:05:00Z") / 1000 };
+    expect(alertMessage({ ...alert, interval: "5m", note: "Go" }, onPrice)).toBe(
+      "AAPL crossed its SMA 20 at 100.25 on the 5m bar of 2026-12-29 10:05 ET: 101.50 from Nasdaq, delayed. Go"
+    );
+  });
+
+  it("keys a daily, weekly or monthly bar by its day, an intraday one by its start", () => {
+    const day = Date.parse("2026-12-29T00:00:00Z") / 1000;
+    expect(barKeyOfBar("1D", day, false)).toBe(barKey("1D", Date.parse("2026-12-29T15:00:00Z"), false));
+    expect(barKeyOfBar("1W", Date.parse("2026-12-28T00:00:00Z") / 1000, false)).toBe(barKey("1W", Date.parse("2026-12-31T15:00:00Z"), false));
+    expect(barKeyOfBar("1M", Date.parse("2026-12-01T00:00:00Z") / 1000, false)).toBe(barKey("1M", Date.parse("2026-12-31T15:00:00Z"), false));
+    const fiveMinutes = Date.parse("2026-12-29T15:05:00Z") / 1000;
+    expect(barKeyOfBar("5m", fiveMinutes, false)).toBe(barKey("5m", (fiveMinutes + 200) * 1000, false));
   });
 });

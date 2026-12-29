@@ -16,7 +16,7 @@ import { afterUserDeleted, deleteUsersRows, startUsersData } from "./usersData.j
 import { mountDrawingRoutes } from "./routes/drawings.js";
 import { mountChartOverlayRoutes } from "./routes/chartOverlays.js";
 import { chartOverlayRegistry } from "./chartOverlays/overlays.js";
-import { mountIndicatorRoutes } from "./routes/indicators.js";
+import { liveHistory, mountIndicatorRoutes } from "./routes/indicators.js";
 import { indicatorRegistry } from "./indicators/indicators.js";
 import { mountMarkerRoutes } from "./routes/markers.js";
 import { eachUsersDeviceCodeSignIn, mountProviderSignInRoutes } from "./routes/providerSignIn.js";
@@ -258,7 +258,7 @@ const drawingStore = openDrawingStore(db);
 const priceAlertStore = openPriceAlertStore(db);
 mountDrawingRoutes(app, drawingStore, priceAlertStore);
 const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
-mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours, drawing: drawingStore.get });
+mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours, drawing: drawingStore.get, indicators: indicatorRegistry });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
@@ -345,6 +345,8 @@ startPriceAlertChecks({
   allHours: watchedAllHours,
   channels: userChannels,
   deliver: (configs, delivery) => deliver(configs, delivery),
+  // #171: alerts on an Indicator read the chart's bars and the same calculation.
+  indicators: { registry: indicatorRegistry, readHistory: liveHistory },
 });
 
 // ADR-0020, #56: each trading day at 16:30 ET (30 minutes after an early close), brings daily Price

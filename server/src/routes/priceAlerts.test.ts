@@ -9,6 +9,8 @@ import { memorySettingsStore, setSettingsStore, setStoredSetting } from "../conf
 import type { Fetch } from "../priceAlerts/delivery.js";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
+import { registerCoreIndicators } from "../indicators/builtins.js";
+import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 
 // The Price Alerts HTTP API (#165), over real HTTP behind the real requireApiKey. Ann and Bea are
 // two Users of one server: each sees and changes only their own alerts and notices. ntfy and
@@ -33,6 +35,24 @@ const ann = as("ann-session");
 const bea = as("bea-session");
 
 const NOW = Date.parse("2026-12-29T16:00:00Z");
+// The core's Indicators and one of a Plugin's, switched on and off by `exampleOn`.
+let exampleOn = true;
+const indicators = createIndicatorRegistry();
+registerCoreIndicators(indicators);
+indicators.register({
+  key: "example:momentum",
+  pluginId: "example",
+  enabled: () => exampleOn,
+  definition: defineIndicator({
+    id: "momentum",
+    name: "Momentum",
+    placement: "pane",
+    parameters: [{ key: "length", label: "Length", type: "integer", default: 10, min: 1 }],
+    outputs: [{ key: "value", label: "Momentum", color: "#ffffff" }],
+    lookback: (p) => p.length,
+    calculate: ({ bars }) => ({ value: bars.map(() => 0) }),
+  }),
+});
 const alert = {
   symbol: "AAPL",
   condition: "crossing-up",
@@ -66,6 +86,7 @@ beforeEach(() => {
   drawings = openDrawingStore(sqlite);
   setSettingsStore(memorySettingsStore());
   sent = [];
+  exampleOn = true;
   answer = () => new Response("{}", { status: 200 });
   const fakeFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     sent.push({ url: String(url), init: init ?? {} });
@@ -77,6 +98,7 @@ beforeEach(() => {
     store,
     allHours: (s) => s === "BTC",
     drawing: drawings.get,
+    indicators,
     fetch: fakeFetch as unknown as Fetch,
     now: () => NOW,
   });
@@ -243,5 +265,60 @@ describe("alerts on a line Drawing (#166)", () => {
     expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
     drawings.remove(ANN, "d-trend");
     expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
+  });
+});
+
+describe("alerts on an Indicator (#171)", () => {
+  const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
+  const cross = { ...alert, condition: "crossing", target: { kind: "indicator", of: sma(20), against: sma(50) } };
+
+  it("makes one on two Indicators' lines, keeping their parameters resolved, and names the lines", async () => {
+    const made = await call("POST", "/api/alerts", ann, {
+      alert: { ...cross, target: { kind: "indicator", of: { indicator: "sma", params: {}, output: "sma" }, against: sma(50) } },
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.alert).toMatchObject({
+      price: 0,
+      target: { kind: "indicator", of: sma(20), against: sma(50) },
+      indicator: { of: "SMA 20", against: "SMA 50", paused: null },
+    });
+    expect(store.list(ANN)[0].target).toEqual({ kind: "indicator", of: sma(20), against: sma(50) });
+  });
+
+  it("makes one on the price crossing a line, and one on a line crossing a level", async () => {
+    const onPrice = await call("POST", "/api/alerts", ann, { alert: { ...alert, target: { kind: "indicator", of: "price", against: sma(20) } } });
+    expect(onPrice.body.alert).toMatchObject({ price: 0, indicator: { of: null, against: "SMA 20", paused: null } });
+    const rsi = { indicator: "rsi", params: { length: 14 }, output: "rsi" };
+    const onLevel = await call("POST", "/api/alerts", ann, { alert: { ...alert, price: 70, target: { kind: "indicator", of: rsi, against: "level" } } });
+    expect(onLevel.body.alert).toMatchObject({ price: 70, indicator: { of: "RSI 14", against: null, paused: null } });
+  });
+
+  it("refuses one on an Indicator there isn't, an output it hasn't, parameters it can't take, or the price against a level", async () => {
+    const refused = async (target: unknown) => {
+      const res = await call("POST", "/api/alerts", ann, { alert: { ...alert, target } });
+      expect(res.status).toBe(400);
+      return res.body.error as string;
+    };
+    expect(await refused({ kind: "indicator", of: { indicator: "nope", params: {}, output: "x" }, against: "level" })).toMatch(/no Indicator "nope"/);
+    expect(await refused({ kind: "indicator", of: "price", against: { indicator: "sma", params: {}, output: "ema" } })).toMatch(/no output "ema"/);
+    expect(await refused({ kind: "indicator", of: "price", against: sma(0) })).toMatch(/Length must be/);
+    expect(await refused({ kind: "indicator", of: "price", against: "level" })).toMatch(/at least one of its lines/);
+    expect(await refused({ kind: "indicator", of: "price" })).toMatch(/other line/);
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("says an alert on a Plugin's Indicator is paused while the Plugin is switched off, keeps it, and lets it be edited", async () => {
+    const momentum = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
+    const made = await call("POST", "/api/alerts", ann, { alert: { ...alert, price: 0, target: { kind: "indicator", of: momentum, against: "level" } } });
+    expect(made.body.alert.indicator).toEqual({ of: "Momentum 5", against: null, paused: null });
+    exampleOn = false;
+    const listed = await call("GET", "/api/alerts?symbol=AAPL", ann);
+    expect(listed.body.alerts).toEqual([
+      expect.objectContaining({ status: "active", indicator: { of: "Momentum 5", against: null, paused: "paused: the example Plugin is switched off" } }),
+    ]);
+    const edited = await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...alert, price: 0, status: "paused", target: { kind: "indicator", of: momentum, against: "level" } } });
+    expect(edited.status).toBe(200);
+    exampleOn = true;
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].indicator.paused).toBeNull();
   });
 });

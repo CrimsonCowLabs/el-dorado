@@ -32,6 +32,7 @@ import {
   calculationBars,
   fillStyle,
   indicatorLabel,
+  indicatorLineChoices,
   indicatorSpecs,
   lookbackSpecs,
   MAX_WARMUP_BARS,
@@ -651,6 +652,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     specs.length > 0 && calculated && (!replaying || (calculated.last !== null && lastShown !== null && calculated.last <= lastShown))
       ? calculated.values
       : null;
+
+  // The lines an alert on an Indicator can be on (#171), each with its value at the last bar.
+  const indicatorLines = useMemo(() => indicatorLineChoices(copies, indicatorValues, lastShown), [copies, indicatorValues, lastShown]);
 
   const indicatorRows = useMemo(() => {
     if (!legend) return [];
@@ -1454,6 +1458,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onAdd={(info) => save(addIndicator(state, info))}
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
+          onAlert={(copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
         />
         <ChartAlertsMenu
           symbol={symbol}
@@ -1462,6 +1467,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           alerts={symbolAlerts?.alerts}
           allHours={symbolAlerts?.allHours ?? false}
           request={alertRequest}
+          indicatorLines={indicatorLines}
         />
         <ChartOverlaysMenu
           on={state.overlays}

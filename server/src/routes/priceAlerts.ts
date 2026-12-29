@@ -18,6 +18,12 @@
 // now. Each such alert is answered with `line`: the Drawing's tool and its level now, or null
 // when the Drawing is gone.
 //
+// An alert on an Indicator (#171) names its lines in `target` ({ kind: "indicator", of, against }):
+// each a registered Indicator's key, parameters and output (400 otherwise), its parameters kept
+// resolved, every one; `price` is the level for one `against` a level, else 0. Each such alert is
+// answered with `indicator`: its lines' names (`of` null for the price, `against` null for the
+// level) and, while it waits on a switched-off Plugin, why (`paused`), else null.
+//
 // An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
 // ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
 // the values in the body, as Test connection does: a string is an unsaved value, null none, and a
@@ -28,7 +34,9 @@ import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
-import { alertInputProblem, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import { alertInputProblem, isIndicatorTarget, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import { indicatorAlertPause, indicatorLineName, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
+import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
 import {
   ALERT_CHANNELS,
@@ -48,6 +56,8 @@ export interface PriceAlertRoutesDeps {
   allHours: (symbol: string) => boolean;
   /** One of a User's Drawings as kept now, or null: what an alert on a line is on. */
   drawing: (userId: number, id: string) => Drawing | null;
+  /** The Indicators an alert on one (#171) may name. */
+  indicators: IndicatorRegistry;
   /** For a channel's test message; tests pass a fake. */
   fetch?: Fetch;
   now?: () => number;
@@ -98,11 +108,20 @@ async function testChannel(channel: AlertChannel, values: Partial<Record<Setting
   return result.ok ? { ok: true, message: "Sent a test message to your Telegram chat." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
 }
 
-function priceAlertsRouter({ store, allHours, drawing: drawingOf, fetch: fetchFn = fetch, now = Date.now }: PriceAlertRoutesDeps) {
+function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
   const view = (userId: number) => (alert: PriceAlert) => {
     const shown = { ...alert, allHours: allHours(alert.symbol) };
     if (!alert.target) return shown;
+    if (isIndicatorTarget(alert.target)) {
+      const { of, against } = alert.target;
+      const indicator = {
+        of: of === "price" ? null : indicatorLineName(indicators, of),
+        against: against === "level" ? null : indicatorLineName(indicators, against),
+        paused: indicatorAlertPause(indicators, alert.target),
+      };
+      return { ...shown, indicator };
+    }
     const drawing = alertLineOf(drawingOf(userId, alert.target.drawingId), alert.symbol);
     const line = drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null;
     return { ...shown, line };
@@ -113,6 +132,11 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, fetch: fetchFn
     if (problem) return { error: problem };
     const input = alert as PriceAlertInput;
     if (!input.target) return { input };
+    if (isIndicatorTarget(input.target)) {
+      const resolved = resolveIndicatorTarget(indicators, input.target);
+      if ("error" in resolved) return { error: resolved.error };
+      return { input: { ...input, target: resolved.target, price: resolved.target.against === "level" ? input.price : 0 } };
+    }
     // On a line: one of the User's on this symbol, and the alert's price is its level now.
     const drawing = alertLineOf(drawingOf(userId, input.target.drawingId), input.symbol);
     if (!drawing) {

@@ -190,6 +190,9 @@ export interface IndicatorRegistry {
   list(): RegisteredIndicator[];
   /** One by key, while it can be used. */
   get(key: string): RegisteredIndicator | undefined;
+  /** One by key, whether or not it can be used now: a Price Alert on a Plugin's Indicator (#171)
+   * says its Plugin is switched off, rather than that there is no such Indicator. */
+  find(key: string): RegisteredIndicator | undefined;
 }
 
 export function createIndicatorRegistry(): IndicatorRegistry {
@@ -204,6 +207,7 @@ export function createIndicatorRegistry(): IndicatorRegistry {
       const entry = entries.get(key);
       return entry?.enabled() ? entry : undefined;
     },
+    find: (key) => entries.get(key),
   };
 }
 
