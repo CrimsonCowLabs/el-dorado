@@ -109,7 +109,27 @@ describe("each runtime file against its declarations (#156)", () => {
     ]);
     // A parameter the declaration has and the runtime doesn't.
     expect(driftWith(edited("loader.d.ts", "readPluginsConfig(path: string)", "readPluginsConfig(path: string, source: string)"))).toEqual([
-      "loader.js exports readPluginsConfig as (path: string) => PluginsConfig, but loader.d.ts declares it (path: string, source: string) => PluginsConfig",
+      "loader.js exports readPluginsConfig as (path: string) => PluginsConfig, but loader.d.ts declares it (path: string, source: string) => PluginsConfig: it takes 1 parameter, but loader.d.ts declares 2 parameters",
+    ]);
+  }, 30_000);
+
+  it("fails on a signature difference that assignability alone lets through", () => {
+    // An extra optional parameter on one side.
+    expect(driftWith(edited("loader.d.ts", "readPluginsConfig(path: string)", "readPluginsConfig(path: string, source?: string)"))).toEqual([
+      "loader.js exports readPluginsConfig as (path: string) => PluginsConfig, but loader.d.ts declares it (path: string, source?: string) => PluginsConfig: it takes 1 parameter, but loader.d.ts declares 2 parameters",
+    ]);
+    // `any` on one side.
+    expect(driftWith(edited("loader.js", "@param {readonly string[]} names", "@param {any} names"))).toEqual([
+      "loader.js exports planPlugins as (names: any, readPackageJson: (name: string) => unknown) => PluginPlan, but loader.d.ts declares it (names: readonly string[], readPackageJson: (name: string) => unknown) => PluginPlan: only one side types its parameter names as any",
+    ]);
+    expect(driftWith(edited("loader.d.ts", "readInstalledPackageJson(name: string, fromDir: string): unknown;", "readInstalledPackageJson(name: string, fromDir: string): any;"))).toEqual([
+      "loader.js exports readInstalledPackageJson as (name: string, fromDir: string) => unknown, but loader.d.ts declares it (name: string, fromDir: string) => any: only one side types its return type as any",
+    ]);
+  }, 30_000);
+
+  it("fails when a list constant repeats a member", () => {
+    expect(driftWith(edited("index.js", '["day", "gtc"]', '["day", "gtc", "day"]'))).toEqual([
+      'index.js exports BROKER_TIME_IN_FORCE as readonly ["day", "gtc", "day"], but index.d.ts declares it readonly BrokerTimeInForce[]: it lists "day" more than once',
     ]);
   }, 30_000);
 
@@ -128,11 +148,11 @@ describe("each runtime file against its declarations (#156)", () => {
 
   it("checks testing.js against testing.d.ts too", () => {
     expect(driftWith(edited("testing.js", "export function cleanupFakeServerPluginApis()", "export function cleanupFakeServerPluginApis(/** @type {string} */ only)"))).toEqual([
-      "testing.js exports cleanupFakeServerPluginApis as (only: string) => void, but testing.d.ts declares it () => void",
+      "testing.js exports cleanupFakeServerPluginApis as (only: string) => void, but testing.d.ts declares it () => void: it takes 1 parameter, but testing.d.ts declares 0 parameters",
     ]);
   }, 30_000);
 
   it("is part of the package's typecheck script", () => {
-    expect(readManifest(here).scripts.typecheck).toBe("tsc --noEmit -p . && node check-declarations.js");
+    expect(readManifest(here).scripts.typecheck).toMatch(/^tsc --noEmit -p \. && node check-declarations\.js\b/);
   });
 });

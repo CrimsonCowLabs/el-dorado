@@ -35,7 +35,7 @@ export function typecheckProgram(packageDir, replacements = {}) {
   const readFile = host.readFile;
   host.readFile = (fileName) => {
     const name = relative(packageDir, fileName);
-    return name in replacements ? replacements[name] : readFile(fileName);
+    return Object.hasOwn(replacements, name) ? replacements[name] : readFile(fileName);
   };
   return ts.createProgram({ rootNames: config.fileNames, options: config.options, host });
 }
@@ -70,7 +70,7 @@ export function declarationDrift(program, packageDir) {
         const disagreement = disagree(checker, runtimeType, declaredType, declaredName);
         if (disagreement !== undefined) {
           const shown = `${runtimeName} exports ${name} as ${typeText(checker, runtimeType, runtime.file)}, but ${declaredName} declares it ${typeText(checker, declaredType, declared.file)}`;
-          drift.push(disagreement === "" ? shown : `${shown}: ${disagreement}`);
+          drift.push(disagreement.length > 0 ? `${shown}: ${disagreement.join("; ")}` : shown);
         }
       }
     }
@@ -100,33 +100,71 @@ function valueExports(program, checker, path) {
 }
 
 /**
- * Undefined when a runtime export's type and its declared type agree; otherwise why they don't,
- * or "" when showing both types says it. Most must each be assignable to the other, so a function
- * must take and return what is declared, no more and no less. A list must be assignable to its
- * declared type and hold every member of the declared element type, so `readonly ["a", "b"]`
- * agrees with `readonly ("a" | "b")[]` but not with `readonly ("a" | "b" | "c")[]`.
+ * Undefined when a runtime export's type and its declared type agree; otherwise the reasons they
+ * don't, which may be none beyond the two types themselves. Most must each be assignable to the
+ * other, and a function must also take as many parameters as declared, with `any` for a parameter
+ * or its return type on both sides or neither (`any` is assignable both ways, so it would hide a
+ * difference). A list must be assignable to its declared type, hold every member of the declared
+ * element type, and hold each only once, so `readonly ["a", "b"]` agrees with
+ * `readonly ("a" | "b")[]` but not with `readonly ("a" | "b" | "c")[]`.
  *
  * @param {ts.TypeChecker} checker
  * @param {ts.Type} runtime
  * @param {ts.Type} declared
  * @param {string} declaredName
- * @returns {string | undefined}
+ * @returns {string[] | undefined}
  */
 function disagree(checker, runtime, declared, declaredName) {
   const runtimeElements = listElements(checker, runtime);
   const declaredElements = listElements(checker, declared);
   if (!runtimeElements || !declaredElements) {
-    return checker.isTypeAssignableTo(runtime, declared) && checker.isTypeAssignableTo(declared, runtime) ? undefined : "";
+    const reasons = signatureDifferences(checker, runtime, declared, declaredName);
+    const assignable = checker.isTypeAssignableTo(runtime, declared) && checker.isTypeAssignableTo(declared, runtime);
+    return assignable && reasons.length === 0 ? undefined : reasons;
   }
-  const members = (/** @type {readonly ts.Type[]} */ types) => types.flatMap((type) => (type.isUnion() ? type.types : [type]));
-  const lacks = members(declaredElements).filter((member) => !runtimeElements.some((element) => checker.isTypeAssignableTo(member, element)));
-  const extra = members(runtimeElements).filter((member) => !declaredElements.some((element) => checker.isTypeAssignableTo(member, element)));
+  const unionMembers = (/** @type {readonly ts.Type[]} */ types) => types.flatMap((type) => (type.isUnion() ? type.types : [type]));
+  const lacks = unionMembers(declaredElements).filter((member) => !runtimeElements.some((element) => checker.isTypeAssignableTo(member, element)));
+  const extra = unionMembers(runtimeElements).filter((member) => !declaredElements.some((element) => checker.isTypeAssignableTo(member, element)));
+  const shown = runtimeElements.map((element) => checker.typeToString(element));
+  const repeated = [...new Set(shown.filter((text, i) => shown.indexOf(text) !== i))];
   const reasons = [
     ...(lacks.length > 0 ? [`it lacks ${lacks.map((type) => checker.typeToString(type)).join(", ")}`] : []),
     ...(extra.length > 0 ? [`it has ${extra.map((type) => checker.typeToString(type)).join(", ")}, which ${declaredName} doesn't`] : []),
+    ...(repeated.length > 0 ? [`it lists ${repeated.join(", ")} more than once`] : []),
   ];
-  if (reasons.length > 0) return reasons.join("; ");
-  return checker.isTypeAssignableTo(runtime, declared) ? undefined : "";
+  return reasons.length === 0 && checker.isTypeAssignableTo(runtime, declared) ? undefined : reasons;
+}
+
+/**
+ * How the call signatures of a runtime function and its declaration differ in what assignability
+ * lets through: the number of parameters, and `any` in a parameter or the return type.
+ *
+ * @param {ts.TypeChecker} checker
+ * @param {ts.Type} runtime
+ * @param {ts.Type} declared
+ * @param {string} declaredName
+ * @returns {string[]}
+ */
+function signatureDifferences(checker, runtime, declared, declaredName) {
+  const runtimeSignatures = checker.getSignaturesOfType(runtime, ts.SignatureKind.Call);
+  const declaredSignatures = checker.getSignaturesOfType(declared, ts.SignatureKind.Call);
+  if (runtimeSignatures.length !== declaredSignatures.length) return [];
+  const isAny = (/** @type {ts.Type} */ type) => (type.flags & ts.TypeFlags.Any) !== 0;
+  return runtimeSignatures.flatMap((signature, i) => {
+    const declaredSignature = declaredSignatures[i];
+    const parameters = signature.getParameters();
+    const declaredParameters = declaredSignature.getParameters();
+    if (parameters.length !== declaredParameters.length) {
+      const count = (/** @type {number} */ n) => `${n} parameter${n === 1 ? "" : "s"}`;
+      return [`it takes ${count(parameters.length)}, but ${declaredName} declares ${count(declaredParameters.length)}`];
+    }
+    const anyParameters = parameters
+      .filter((parameter, j) => isAny(checker.getTypeOfSymbol(parameter)) !== isAny(checker.getTypeOfSymbol(declaredParameters[j])))
+      .map((parameter) => `parameter ${parameter.name}`);
+    const anyReturn = isAny(checker.getReturnTypeOfSignature(signature)) !== isAny(checker.getReturnTypeOfSignature(declaredSignature));
+    const anys = [...anyParameters, ...(anyReturn ? ["return type"] : [])];
+    return anys.length > 0 ? [`only one side types its ${anys.join(", ")} as any`] : [];
+  });
 }
 
 /**
