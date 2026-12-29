@@ -13,6 +13,11 @@
 //   POST   /api/alerts/notices/seen  { upTo? } -> 204, marking them seen up to that id, or all
 //   POST   /api/alerts/channels/:channel/test  { <its Settings>? } -> { ok, message }
 //
+// An alert on a line Drawing (#166) names it in `target`; the Drawing must be one of the User's
+// lines on the alert's symbol (400 otherwise), and the alert's `price` is set to the line's level
+// now. Each such alert is answered with `line`: the Drawing's tool and its level now, or null
+// when the Drawing is gone.
+//
 // An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
 // ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
 // the values in the body, as Test connection does: a string is an unsaved value, null none, and a
@@ -22,7 +27,9 @@
 import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
+import type { Drawing } from "../drawings.js";
 import { alertInputProblem, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import { canCarryAlert, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
 import {
   ALERT_CHANNELS,
   isNtfyTopicUrl,
@@ -39,8 +46,11 @@ export interface PriceAlertRoutesDeps {
   store: PriceAlertStore;
   /** Whether a symbol is watched at all hours (crypto). */
   allHours: (symbol: string) => boolean;
+  /** One of a User's Drawings as kept now, or null: what an alert on a line is on. */
+  drawing: (userId: number, id: string) => Drawing | null;
   /** For a channel's test message; tests pass a fake. */
   fetch?: Fetch;
+  now?: () => number;
 }
 
 const CHANNEL_SETTINGS: Record<AlertChannel, readonly SettingName[]> = {
@@ -88,28 +98,46 @@ async function testChannel(channel: AlertChannel, values: Partial<Record<Setting
   return result.ok ? { ok: true, message: "Sent a test message to your Telegram chat." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
 }
 
-function priceAlertsRouter({ store, allHours, fetch: fetchFn = fetch }: PriceAlertRoutesDeps) {
+function priceAlertsRouter({ store, allHours, drawing: drawingOf, fetch: fetchFn = fetch, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
-  const view = (alert: PriceAlert) => ({ ...alert, allHours: allHours(alert.symbol) });
-  const inputOf = (body: unknown): { input: PriceAlertInput } | { error: string } => {
+  const view = (userId: number) => (alert: PriceAlert) => {
+    const shown = { ...alert, allHours: allHours(alert.symbol) };
+    if (!alert.target) return shown;
+    const drawing = drawingOf(userId, alert.target.drawingId);
+    const line = drawing && canCarryAlert(drawing.tool) ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null;
+    return { ...shown, line };
+  };
+  const inputOf = (body: unknown, userId: number): { input: PriceAlertInput } | { error: string } => {
     const alert: unknown = (body as { alert?: unknown } | undefined)?.alert;
     const problem = alertInputProblem(alert);
-    return problem ? { error: problem } : { input: alert as PriceAlertInput };
+    if (problem) return { error: problem };
+    const input = alert as PriceAlertInput;
+    if (!input.target) return { input };
+    // On a line: one of the User's on this symbol, and the alert's price is its level now.
+    const drawing = drawingOf(userId, input.target.drawingId);
+    if (!drawing || drawing.symbol !== input.symbol || !canCarryAlert(drawing.tool)) {
+      return { error: `There's no such line Drawing on ${input.symbol}: an alert goes on a trend line, ray, extended line, horizontal line or horizontal ray.` };
+    }
+    const price = lineAlertPrice(drawing, now());
+    if (price === null) return { error: "That line has no price above 0 for an alert." };
+    return { input: { ...input, price } };
   };
 
   router.get("/", (req, res) => {
     const { symbol } = req.query;
     if (symbol !== undefined && typeof symbol !== "string") return res.status(400).json({ error: "Name one symbol." });
-    const alerts = store.list(currentUser(req).id, symbol).map(view);
+    const userId = currentUser(req).id;
+    const alerts = store.list(userId, symbol).map(view(userId));
     res.json(symbol === undefined ? { alerts } : { alerts, allHours: allHours(symbol) });
   });
 
   router.post("/", (req, res) => {
-    const parsed = inputOf(req.body);
+    const userId = currentUser(req).id;
+    const parsed = inputOf(req.body, userId);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-    const alert = store.create(currentUser(req).id, parsed.input);
+    const alert = store.create(userId, parsed.input);
     if (!alert) return res.status(409).json({ error: `A User keeps at most ${ALERTS_PER_USER} Price Alerts.` });
-    res.status(201).json({ alert: view(alert) });
+    res.status(201).json({ alert: view(userId)(alert) });
   });
 
   router.get("/notices", (req, res) => {
@@ -139,11 +167,12 @@ function priceAlertsRouter({ store, allHours, fetch: fetchFn = fetch }: PriceAle
   });
 
   router.put("/:id", (req, res) => {
-    const parsed = inputOf(req.body);
+    const userId = currentUser(req).id;
+    const parsed = inputOf(req.body, userId);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-    const alert = store.update(currentUser(req).id, req.params.id, parsed.input);
+    const alert = store.update(userId, req.params.id, parsed.input);
     if (!alert) return res.status(404).json({ error: "There's no such Price Alert." });
-    res.json({ alert: view(alert) });
+    res.json({ alert: view(userId)(alert) });
   });
 
   router.delete("/:id", (req, res) => {

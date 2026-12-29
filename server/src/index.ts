@@ -251,12 +251,14 @@ mountApiTokenRoutes(app, apiTokenStore);
 mountMarkerRoutes(app);
 // Drawings (#160): each User's trend lines, horizontal lines and the rest, per symbol, kept here
 // beside their Workspace so every chart of the symbol, on any device, shows the same ones.
-mountDrawingRoutes(app, openDrawingStore(db));
-// Price Alerts (#165, ADR-0028): each User's alerts on a price, kept here and checked by the job
-// started below, and the notices of those that fired.
+// Price Alerts (#165, ADR-0028): each User's alerts on a price or on a line Drawing (#166), kept
+// here and checked by the job started below, and the notices of those that fired. A deleted
+// Drawing's alerts go with it, or are kept on the price.
+const drawingStore = openDrawingStore(db);
 const priceAlertStore = openPriceAlertStore(db);
+mountDrawingRoutes(app, drawingStore, priceAlertStore);
 const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
-mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours });
+mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours, drawing: drawingStore.get });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
@@ -338,6 +340,7 @@ startFillImports(brokerRegistry);
 // for the app and sent by the User's ntfy and Telegram. See priceAlerts/job.ts.
 startPriceAlertChecks({
   store: priceAlertStore,
+  drawing: drawingStore.get,
   quotes: (symbols) => getQuotesBySymbol(symbols, { lastKnown: false }),
   allHours: watchedAllHours,
   channels: userChannels,

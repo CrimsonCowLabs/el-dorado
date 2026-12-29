@@ -5,8 +5,15 @@
 //
 // Only the symbols with an alert that could fire now are asked for: a stock's only while one of
 // its alerts watches the Market Session now, crypto's at all hours.
+//
+// An alert on a line Drawing (#166) reads the Drawing as it is kept now, at every check, so
+// moving it moves what is checked. One whose Drawing is gone, or isn't a line on its symbol any
+// more, is skipped: deleting a Drawing deletes its alerts or turns them into price alerts
+// (routes/drawings.ts), so that is only ever a passing race.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
-import { alertMessage, checkAlert, quoteTimeMs, type AlertQuote } from "./alerts.js";
+import type { Drawing } from "../drawings.js";
+import { alertMessage, checkAlert, quoteTimeMs, type AlertLine, type AlertQuote } from "./alerts.js";
+import { canCarryAlert, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
 
@@ -23,6 +30,8 @@ export interface JobQuote {
 
 export interface PriceAlertJobDeps {
   store: PriceAlertStore;
+  /** One of a User's Drawings as kept now, or null. */
+  drawing: (userId: number, id: string) => Drawing | null;
   /** Live quotes by symbol, through the Market Data Source order, with no last-known ones. */
   quotes: (symbols: string[]) => Promise<Map<string, JobQuote>>;
   /** Whether a symbol is watched at all hours (crypto). */
@@ -44,6 +53,16 @@ function mayFireNow(checked: CheckedAlert, now: number, allHours: boolean): bool
 function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
   if (!quote || typeof quote.price !== "number" || !Number.isFinite(quote.price)) return null;
   return { price: quote.price, source: quote.source, time: quoteTimeMs(quote.time) };
+}
+
+/** The line an alert is on, as this check reads it: undefined for an alert on its own price,
+ * null when its Drawing is gone or isn't a line on the alert's symbol. */
+function lineOf(deps: PriceAlertJobDeps, checked: CheckedAlert): AlertLine | null | undefined {
+  const { target, symbol } = checked.alert;
+  if (!target) return undefined;
+  const drawing = deps.drawing(checked.userId, target.drawingId);
+  if (!drawing || drawing.symbol !== symbol || !canCarryAlert(drawing.tool)) return null;
+  return { levelAt: (at) => lineLevelAt(drawing, at), key: lineKey(drawing), name: lineName(drawing.tool) };
 }
 
 /** Sends a notice to its User's channels and keeps how each took it. Never throws. */
@@ -76,7 +95,9 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
   const checkedAt = (deps.now ?? Date.now)();
   for (const checked of due) {
     const { alert } = checked;
-    const result = checkAlert(alert, alertQuoteOf(quotes.get(alert.symbol)), checked.state, checkedAt, deps.allHours(alert.symbol));
+    const line = lineOf(deps, checked);
+    if (line === null) continue;
+    const result = checkAlert(alert, alertQuoteOf(quotes.get(alert.symbol)), checked.state, checkedAt, deps.allHours(alert.symbol), line);
     if (result.kind === "watch") deps.store.recordWatch(checked, result.state);
     if (result.kind !== "fire") continue;
     const notice = deps.store.recordFire(checked, result.state, result.fire, alertMessage(alert, result.fire));

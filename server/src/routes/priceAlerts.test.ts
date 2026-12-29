@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { memorySettingsStore, setSettingsStore, setStoredSetting } from "../config.js";
 import type { Fetch } from "../priceAlerts/delivery.js";
+import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
 
 // The Price Alerts HTTP API (#165), over real HTTP behind the real requireApiKey. Ann and Bea are
@@ -22,6 +23,7 @@ let tmpDir: string;
 let mountPriceAlertRoutes: (typeof import("./priceAlerts.js"))["mountPriceAlertRoutes"];
 let sqlite: Database.Database;
 let store: PriceAlertStore;
+let drawings: DrawingStore;
 let app: express.Express;
 let sent: Array<{ url: string; init: RequestInit }>;
 let answer: () => Response;
@@ -30,6 +32,7 @@ const as = (session: string) => ({ "x-api-key": API_KEY, "x-session-id": session
 const ann = as("ann-session");
 const bea = as("bea-session");
 
+const NOW = Date.parse("2026-12-29T16:00:00Z");
 const alert = {
   symbol: "AAPL",
   condition: "crossing-up",
@@ -60,6 +63,7 @@ afterAll(() => {
 beforeEach(() => {
   sqlite = new Database(":memory:");
   store = openPriceAlertStore(sqlite);
+  drawings = openDrawingStore(sqlite);
   setSettingsStore(memorySettingsStore());
   sent = [];
   answer = () => new Response("{}", { status: 200 });
@@ -69,7 +73,13 @@ beforeEach(() => {
   });
   app = express();
   app.use(express.json());
-  mountPriceAlertRoutes(app, { store, allHours: (s) => s === "BTC", fetch: fakeFetch as unknown as Fetch });
+  mountPriceAlertRoutes(app, {
+    store,
+    allHours: (s) => s === "BTC",
+    drawing: drawings.get,
+    fetch: fakeFetch as unknown as Fetch,
+    now: () => NOW,
+  });
 });
 
 afterEach(() => {
@@ -183,5 +193,53 @@ describe("a delivery channel's test", () => {
   it("refuses a channel there isn't and a Setting that isn't the channel's", async () => {
     expect((await call("POST", "/api/alerts/channels/sms/test", ann, {})).status).toBe(404);
     expect((await call("POST", "/api/alerts/channels/ntfy/test", ann, { TELEGRAM_CHAT_ID: "42" })).status).toBe(400);
+  });
+});
+
+describe("alerts on a line Drawing (#166)", () => {
+  const T = NOW / 1000;
+  const trend: Drawing = {
+    id: "d-trend",
+    symbol: "AAPL",
+    tool: "trend",
+    // 100 an hour ago, 110 now.
+    points: [
+      { time: T - 3600, price: 100 },
+      { time: T - 1800, price: 105 },
+    ],
+    style: { color: "#4fc3f7", width: 2, dash: "solid" },
+    locked: false,
+    hidden: false,
+  };
+  const { price: _price, ...noPrice } = alert;
+  const onTrend = { ...noPrice, target: { kind: "drawing", drawingId: "d-trend" } };
+
+  it("makes one on the User's line, priced where the line is now, and answers the line's level", async () => {
+    drawings.put(ANN, trend);
+    const made = await call("POST", "/api/alerts", ann, { alert: onTrend });
+    expect(made.status).toBe(201);
+    expect(made.body.alert).toMatchObject({ target: { kind: "drawing", drawingId: "d-trend" }, price: 110, line: { tool: "trend", level: 110 } });
+    // Moved: the list answers where it is now.
+    drawings.put(ANN, { ...trend, points: [{ time: T - 3600, price: 120 }, trend.points[1]] });
+    expect((await call("GET", "/api/alerts?symbol=AAPL", ann)).body.alerts[0].line).toEqual({ tool: "trend", level: 90 });
+  });
+
+  it("refuses one on a Drawing that isn't the User's line on the symbol", async () => {
+    drawings.put(BEA, trend);
+    expect((await call("POST", "/api/alerts", ann, { alert: onTrend })).status).toBe(400);
+    drawings.put(ANN, { ...trend, symbol: "MSFT" });
+    expect((await call("POST", "/api/alerts", ann, { alert: onTrend })).status).toBe(400);
+    drawings.put(ANN, { ...trend, tool: "rect" });
+    const res = await call("POST", "/api/alerts", ann, { alert: onTrend });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/line Drawing/);
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("answers a null line for an alert whose Drawing is gone", async () => {
+    drawings.put(ANN, trend);
+    await call("POST", "/api/alerts", ann, { alert: onTrend });
+    drawings.remove(ANN, "d-trend");
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
   });
 });

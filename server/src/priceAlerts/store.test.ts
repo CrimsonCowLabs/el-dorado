@@ -126,3 +126,41 @@ describe("the Price Alert store", () => {
     db.close();
   });
 });
+
+describe("alerts on a line Drawing (#166)", () => {
+  const T0 = Date.parse("2026-12-29T14:00:00Z") / 1000;
+  const trend = { id: "d-line", tool: "trend", points: [{ time: T0, price: 100 }, { time: T0 + 3600, price: 110 }] };
+  const onLine: PriceAlertInput = { ...input, price: 105, target: { kind: "drawing", drawingId: "d-line" } };
+
+  it("names the Drawing, and lists a User's alerts on it", () => {
+    const db = new Database(":memory:");
+    const store = openPriceAlertStore(db);
+    const a = store.create(ANN, onLine)!;
+    store.create(ANN, input);
+    store.create(BEA, onLine);
+    expect(a.target).toEqual({ kind: "drawing", drawingId: "d-line" });
+    expect(store.onDrawing(ANN, "d-line").map((x) => x.id)).toEqual([a.id]);
+    expect(store.get(ANN, store.list(ANN)[1].id)!.target).toBeUndefined();
+    db.close();
+  });
+
+  it("deletes a deleted Drawing's alerts, or keeps them on the price where the line is then", () => {
+    const db = new Database(":memory:");
+    const store = openPriceAlertStore(db);
+    store.create(ANN, onLine);
+    store.create(BEA, onLine);
+    expect(store.drawingDeleted(ANN, trend, false, T0 * 1000)).toEqual({ deleted: 1, kept: 0 });
+    expect(store.list(ANN)).toEqual([]);
+    expect(store.list(BEA)).toHaveLength(1);
+
+    const kept = store.create(ANN, onLine)!;
+    store.recordWatch(store.active().find((c) => c.alert.id === kept.id)!, { lastPrice: 104, lastFiredBar: null });
+    // Two hours on, the line is at 120.
+    expect(store.drawingDeleted(ANN, trend, true, (T0 + 7200) * 1000)).toEqual({ deleted: 0, kept: 1 });
+    const after = store.get(ANN, kept.id)!;
+    expect(after).toMatchObject({ price: 120, condition: "crossing", status: "active" });
+    expect(after.target).toBeUndefined();
+    expect(store.active().find((c) => c.alert.id === kept.id)!.state).toEqual({ lastPrice: null, lastFiredBar: null });
+    db.close();
+  });
+});

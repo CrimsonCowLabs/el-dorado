@@ -7,8 +7,8 @@
 // The web app makes a Drawing's id, so undoing a delete puts the same Drawing back. The server
 // checks the shape every tool shares (web/lib/drawings.ts, which checks it too), the number of
 // points each tool takes and the options of the tools that have them (a Fib retracement's levels,
-// a text's words and size): Price Alerts on line Drawings (#166) will read them here, with no
-// browser open.
+// a text's words and size): Price Alerts on line Drawings (#166) read them here at every check,
+// with no browser open.
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
@@ -146,6 +146,8 @@ function drawingOf(value: Drawing): Drawing {
 export interface DrawingStore {
   /** The User's Drawings on a symbol, oldest first, the order they are drawn in. */
   list(userId: number, symbol: string): Drawing[];
+  /** One of the User's Drawings, or null when they have none by that id. */
+  get(userId: number, id: string): Drawing | null;
   /** Places or replaces one of the User's Drawings. False when the symbol already has
    * DRAWINGS_PER_SYMBOL of them and this one isn't among them. */
   put(userId: number, drawing: Drawing): boolean;
@@ -170,6 +172,7 @@ export function openDrawingStore(db: Database.Database, now: () => number = Date
   db.exec(DRAWINGS_TABLE_SQL);
   // Upserting keeps a row's rowid, so a moved or restyled Drawing keeps its place in the order.
   const select = db.prepare("SELECT data FROM drawings WHERE user_id = ? AND symbol = ? ORDER BY rowid");
+  const getOne = db.prepare("SELECT data FROM drawings WHERE user_id = ? AND id = ?");
   const storedSymbol = db.prepare("SELECT symbol FROM drawings WHERE user_id = ? AND id = ?");
   const count = db.prepare("SELECT COUNT(*) AS n FROM drawings WHERE user_id = ? AND symbol = ?");
   const upsert = db.prepare(
@@ -181,6 +184,10 @@ export function openDrawingStore(db: Database.Database, now: () => number = Date
   return {
     list(userId, symbol) {
       return (select.all(userId, symbol) as { data: string }[]).map((row) => JSON.parse(row.data) as Drawing);
+    },
+    get(userId, id) {
+      const row = getOne.get(userId, id) as { data: string } | undefined;
+      return row ? (JSON.parse(row.data) as Drawing) : null;
     },
     put: db.transaction((userId: number, drawing: Drawing) => {
       const kept = drawingOf(drawing);

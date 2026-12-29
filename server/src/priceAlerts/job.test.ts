@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import type { PriceAlertInput } from "./alerts.js";
 import type { ChannelConfigs } from "./delivery.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
@@ -24,6 +25,7 @@ const input: PriceAlertInput = {
 
 let db: Database.Database;
 let store: PriceAlertStore;
+let drawings: DrawingStore;
 let prices: Record<string, JobQuote>;
 let now: number;
 let deliveries: Array<{ configs: ChannelConfigs; message: string }>;
@@ -32,6 +34,7 @@ let asked: string[][];
 
 const deps = (): PriceAlertJobDeps => ({
   store,
+  drawing: (userId, id) => drawings.get(userId, id),
   quotes: async (symbols) => {
     asked.push(symbols);
     return new Map(symbols.filter((s) => prices[s]).map((s) => [s, prices[s]]));
@@ -54,6 +57,7 @@ const tick = async (price: number, at = now + 15_000, symbol = "AAPL", source = 
 beforeEach(() => {
   db = new Database(":memory:");
   store = openPriceAlertStore(db);
+  drawings = openDrawingStore(db);
   prices = {};
   now = CORE;
   deliveries = [];
@@ -137,5 +141,52 @@ describe("checkPriceAlerts", () => {
     const quotes = vi.fn(deps().quotes);
     await checkPriceAlerts({ ...deps(), quotes });
     expect(quotes).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkPriceAlerts on line Drawings (#166)", () => {
+  const HOUR = 3600;
+  const line = (tool: string, points: Array<[number, number]>, symbol = "AAPL"): Drawing => ({
+    id: "d-line",
+    symbol,
+    tool,
+    points: points.map(([time, price]) => ({ time, price })),
+    style: { color: "#4fc3f7", width: 2, dash: "solid" },
+    locked: false,
+    hidden: false,
+  });
+  const onLine: PriceAlertInput = { ...input, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-line" } };
+
+  it("fires when the price crosses a rising trend line where it is now, with no browser open", async () => {
+    // From 100 an hour before CORE, rising 10 an hour: 110 at CORE, 110.5 three minutes on.
+    const t = CORE / 1000;
+    drawings.put(ANN, line("trend", [[t - HOUR, 100], [t, 110]]));
+    store.create(ANN, onLine);
+    expect(await tick(105, CORE)).toEqual([]);
+    // Up through 100, where the line started: not where it is now.
+    expect(await tick(108, CORE + 60_000)).toEqual([]);
+    const [notice] = await tick(111, CORE + 180_000);
+    expect(notice.message).toBe("AAPL crossed up through its trend line at 110.50: 111.00 from Nasdaq, real-time.");
+  });
+
+  it("checks the Drawing where it is now: moving it changes what is checked", async () => {
+    drawings.put(ANN, line("hline", [[CORE / 1000, 200]]));
+    store.create(ANN, onLine);
+    await tick(190);
+    // Moved up to 210: a rise through 200, where it was, doesn't fire; one through 210 does.
+    drawings.put(ANN, line("hline", [[CORE / 1000, 210]]));
+    expect(await tick(201)).toEqual([]);
+    expect(await tick(205)).toEqual([]);
+    expect(await tick(211)).toHaveLength(1);
+  });
+
+  it("never fires an alert whose Drawing is gone, is another User's or is on another symbol", async () => {
+    store.create(ANN, onLine);
+    drawings.put(BEA, line("hline", [[CORE / 1000, 200]]));
+    await tick(190);
+    expect(await tick(210)).toEqual([]);
+    drawings.put(ANN, line("hline", [[CORE / 1000, 200]], "MSFT"));
+    await tick(190);
+    expect(await tick(210)).toEqual([]);
   });
 });

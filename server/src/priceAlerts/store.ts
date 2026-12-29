@@ -6,10 +6,16 @@
 // A User's edit bumps the alert's revision and forgets that state; the job's check is recorded
 // only against the revision it checked, so a check that was running while the User edited (or
 // paused, or deleted) the alert never undoes the edit or fires the old condition.
+//
+// An alert on a line Drawing (#166) names the Drawing, never a copy of its points. When the
+// Drawing is deleted its alerts go with it, or are kept as alerts on the price where the line is
+// then (drawingDeleted), so none is left on a Drawing no one can see.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "../users.js";
+import type { Drawing } from "../drawings.js";
 import { alertInputOf, NO_ALERT_STATE, type AlertFire, type AlertState, type PriceAlertInput } from "./alerts.js";
+import { lineAlertPrice } from "./lines.js";
 
 /** The most alerts a User keeps, active or not. */
 export const ALERTS_PER_USER = 500;
@@ -58,6 +64,11 @@ export interface PriceAlertStore {
   /** Replaces one of the User's alerts, forgetting what its checks saw; null when they have none by that id. */
   update(userId: number, id: string, input: PriceAlertInput): PriceAlert | null;
   remove(userId: number, id: string): boolean;
+  /** The User's alerts on one of their Drawings, oldest first. */
+  onDrawing(userId: number, drawingId: string): PriceAlert[];
+  /** The Drawing has been deleted: its alerts go too, or with `keep` become alerts on the price
+   * where the line is at `at` (epoch ms), starting their watch afresh. Answers how many of each. */
+  drawingDeleted(userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number): { deleted: number; kept: number };
   /** Every User's active alerts. */
   active(): CheckedAlert[];
   /** Keeps what a check of `revision` saw. Nothing changes when the alert has since been edited
@@ -182,6 +193,9 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
      WHERE user_id = ? AND id = ?`
   );
   const del = db.prepare("DELETE FROM price_alerts WHERE user_id = ? AND id = ?");
+  const listDrawing = db.prepare(
+    `SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? AND json_extract(data, '$.target.drawingId') = ? ORDER BY rowid`
+  );
   const activeAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE status = 'active' ORDER BY user_id, rowid`);
   const watch = db.prepare(
     "UPDATE price_alerts SET state = ? WHERE user_id = ? AND id = ? AND revision = ? AND status = 'active'"
@@ -215,6 +229,13 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
     return JSON.stringify(rest);
   };
 
+  const update = (userId: number, id: string, input: PriceAlertInput) => {
+    const kept = alertInputOf(input);
+    const changed = replace.run(kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
+    return changed > 0 ? get(userId, id) : null;
+  };
+  const onDrawing = (userId: number, drawingId: string) => (listDrawing.all(userId, drawingId) as AlertRow[]).map(alertOf);
+
   return {
     list(userId, symbol) {
       const rows = (symbol === undefined ? listAll.all(userId) : listSymbol.all(userId, symbol)) as AlertRow[];
@@ -229,14 +250,27 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       insert.run(userId, id, kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), when, when);
       return get(userId, id);
     }),
-    update(userId, id, input) {
-      const kept = alertInputOf(input);
-      const changed = replace.run(kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
-      return changed > 0 ? get(userId, id) : null;
-    },
+    update,
     remove(userId, id) {
       return del.run(userId, id).changes > 0;
     },
+    onDrawing,
+    drawingDeleted: db.transaction((userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number) => {
+      const price = keep ? lineAlertPrice(drawing, at) : null;
+      let deleted = 0;
+      let kept = 0;
+      for (const alert of onDrawing(userId, drawing.id)) {
+        if (price === null) {
+          del.run(userId, alert.id);
+          deleted++;
+          continue;
+        }
+        const { target: _target, ...onPrice } = alert;
+        update(userId, alert.id, { ...onPrice, price });
+        kept++;
+      }
+      return { deleted, kept };
+    }),
     active() {
       return (activeAll.all() as AlertRow[]).map((row) => ({
         userId: row.user_id,

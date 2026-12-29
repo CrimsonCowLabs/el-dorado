@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DRAWINGS_PER_SYMBOL, openDrawingStore, type DrawingStore } from "../drawings.js";
+import type { PriceAlertInput } from "../priceAlerts/alerts.js";
+import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
 
 // The Drawings HTTP API (#160), over real HTTP behind the real requireApiKey. Ann and Bea are two
 // Users of the same server, told apart by the Web Session the web proxy forwards: each sees only
@@ -20,6 +22,7 @@ let tmpDir: string;
 let mountDrawingRoutes: (typeof import("./drawings.js"))["mountDrawingRoutes"];
 let sqlite: Database.Database;
 let store: DrawingStore;
+let alerts: PriceAlertStore;
 let app: express.Express;
 
 const as = (session: string) => ({ "x-api-key": API_KEY, "x-session-id": session });
@@ -67,9 +70,11 @@ afterAll(() => {
 beforeEach(() => {
   sqlite = new Database(":memory:");
   store = openDrawingStore(sqlite);
+  alerts = openPriceAlertStore(sqlite);
   app = express();
   app.use(express.json());
-  mountDrawingRoutes(app, store);
+  // Two hours after the trend line's first point, where it has risen to 190.5 + 2 × 5.75/24.
+  mountDrawingRoutes(app, store, alerts, () => (trend.points[0].time + 7200) * 1000);
 });
 
 afterEach(() => sqlite.close());
@@ -211,5 +216,39 @@ describe("each User's Drawings are their own (ADR-0021)", () => {
 
     expect((await call("GET", "/api/drawings?symbol=AAPL", ann)).body.drawings).toEqual([trend]);
     expect((await call("GET", "/api/drawings?symbol=AAPL", bea)).body.drawings).toEqual([beas]);
+  });
+});
+
+describe("a deleted Drawing's Price Alerts (#166)", () => {
+  const onTrend: PriceAlertInput = {
+    symbol: "AAPL",
+    condition: "crossing",
+    price: 195,
+    firing: "once",
+    interval: "1D",
+    sessions: ["core"],
+    note: "",
+    status: "active",
+    target: { kind: "drawing", drawingId: trend.id },
+  };
+
+  it("go with it, so none is left on a Drawing no one can see", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    alerts.create(ANN, { ...onTrend, condition: "crossing" });
+    alerts.create(ANN, { ...onTrend, target: undefined });
+    alerts.create(BEA, onTrend);
+    expect((await call("DELETE", `/api/drawings/${trend.id}`, ann)).status).toBe(204);
+    expect(alerts.list(ANN).map((a) => a.target)).toEqual([undefined]);
+    expect(alerts.list(BEA)).toHaveLength(1);
+  });
+
+  it("are kept on the price where the line is now when the delete says ?alerts=keep", async () => {
+    await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: trend });
+    const a = alerts.create(ANN, onTrend)!;
+    expect((await call("DELETE", `/api/drawings/${trend.id}?alerts=keep`, ann)).status).toBe(204);
+    const kept = alerts.get(ANN, a.id)!;
+    expect(kept.target).toBeUndefined();
+    expect(kept.price).toBe(Math.round((190.5 + (2 * 5.75) / 24) * 100) / 100);
+    expect((await call("DELETE", `/api/drawings/${trend.id}?alerts=maybe`, ann)).status).toBe(400);
   });
 });

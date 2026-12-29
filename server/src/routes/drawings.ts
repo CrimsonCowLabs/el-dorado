@@ -4,15 +4,21 @@
 //
 //   GET    /api/drawings?symbol=AAPL  -> { drawings: [...] }, oldest first
 //   PUT    /api/drawings/:id          { drawing } -> { drawing }, after placing or replacing it
-//   DELETE /api/drawings/:id          -> 204, or 404 when the User has none by that id
+//   DELETE /api/drawings/:id          -> 204, or 404 when the User has none by that id. Its Price
+//                                        Alerts (#166) go with it, or with ?alerts=keep become
+//                                        alerts on the price where the line is now
 //
 // A PUT whose drawing isn't the shape (drawings.ts) or whose id isn't the path's answers 400,
 // and one more than DRAWINGS_PER_SYMBOL on a symbol 409; neither changes what is stored.
 import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { drawingProblem, DRAWINGS_PER_SYMBOL, isDrawingSymbol, type Drawing, type DrawingStore } from "../drawings.js";
+import type { PriceAlertStore } from "../priceAlerts/store.js";
 
-function drawingsRouter(store: DrawingStore) {
+/** What a deleted Drawing's Price Alerts need: to go with it, or to be kept on the price. */
+export type DrawingAlerts = Pick<PriceAlertStore, "drawingDeleted">;
+
+function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, now: () => number) {
   const router = Router();
 
   router.get("/", (req, res) => {
@@ -33,7 +39,12 @@ function drawingsRouter(store: DrawingStore) {
   });
 
   router.delete("/:id", (req, res) => {
-    if (!store.remove(currentUser(req).id, req.params.id)) return res.status(404).json({ error: "There's no such Drawing." });
+    const keep = req.query.alerts;
+    if (keep !== undefined && keep !== "keep") return res.status(400).json({ error: "?alerts=keep keeps its Price Alerts on the price; leave it out to delete them." });
+    const userId = currentUser(req).id;
+    const drawing = store.get(userId, req.params.id);
+    if (!drawing || !store.remove(userId, drawing.id)) return res.status(404).json({ error: "There's no such Drawing." });
+    alerts?.drawingDeleted(userId, drawing, keep === "keep", now());
     res.status(204).end();
   });
 
@@ -42,6 +53,6 @@ function drawingsRouter(store: DrawingStore) {
 
 /** Mounts the Drawings API at /api/drawings behind the X-Api-Key check. It reads the API's
  * blanket express.json() body, so it is mounted after it; a Drawing is well under its 100 KB. */
-export function mountDrawingRoutes(app: Express, store: DrawingStore): void {
-  app.use("/api/drawings", requireApiKey, drawingsRouter(store));
+export function mountDrawingRoutes(app: Express, store: DrawingStore, alerts?: DrawingAlerts, now: () => number = Date.now): void {
+  app.use("/api/drawings", requireApiKey, drawingsRouter(store, alerts, now));
 }

@@ -202,3 +202,73 @@ describe("alertInputProblem", () => {
     expect(alertInputProblem({ ...alert, note: "x".repeat(201) })).toMatch(/note/);
   });
 });
+
+describe("checkAlert on a line Drawing (#166)", () => {
+  // A rising trend line: 100 at the open of 29 December, 10 higher each hour after.
+  const OPEN = at("2026-12-29T14:30:00Z");
+  const HOUR = 3_600_000;
+  const rising = { levelAt: (t: number) => 100 + (10 * (t - OPEN)) / HOUR, key: "trend:a", name: "trend line" };
+  const onLine: PriceAlertInput = { ...alert, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-1" } };
+
+  /** Checks prices at the given instants against `line`, and returns which fired. */
+  function runLine(prices: Array<[number, number]>, line = rising, a = onLine) {
+    let state: AlertState = NO_ALERT_STATE;
+    return prices.map(([time, price]) => {
+      const check = checkAlert(a, quote(price), state, time, false, line);
+      if (check.kind !== "skip") state = check.state;
+      return check.kind === "fire";
+    });
+  }
+
+  it("fires when the price crosses the line where it is now, not where it started", () => {
+    // Two hours on, the line is at 120. A rise from 102 to 106 crosses where it started (100)
+    // and doesn't fire; a rise from 118 to 121 crosses where it is now and does.
+    const later = OPEN + 2 * HOUR;
+    expect(runLine([[later, 102], [later + 10_000, 106]])).toEqual([false, false]);
+    expect(runLine([[later, 118], [later + 10_000, 121]])).toEqual([false, true]);
+  });
+
+  it("fires when the line rises through a price that stays put", () => {
+    // 110.5 is above the line at the first hour (110) and below it 6 minutes later (111).
+    const crossingDown = { ...onLine, condition: "crossing-down" as const };
+    expect(runLine([[OPEN + HOUR, 110.5], [OPEN + HOUR + 6 * 60_000, 110.5]], rising, crossingDown)).toEqual([false, true]);
+  });
+
+  it("reads the line at the time the price was made", () => {
+    const madeAt = OPEN + HOUR;
+    const check = checkAlert({ ...onLine, condition: "greater-than" }, quote(115, madeAt), NO_ALERT_STATE, madeAt + 60_000, false, rising);
+    expect(check.kind).toBe("fire");
+    if (check.kind === "fire") expect(check.fire).toMatchObject({ price: 115, level: 110, line: "trend line" });
+  });
+
+  it("starts watching afresh when the line is moved, so a move never fires it", () => {
+    const at1 = OPEN + HOUR;
+    let check = checkAlert(onLine, quote(115), NO_ALERT_STATE, at1, false, rising);
+    expect(check.kind).toBe("watch");
+    if (check.kind === "skip") return;
+    // Moved above the price, then the price rises through where it was: no crossing is measured
+    // across the move.
+    const moved = { levelAt: () => 130, key: "trend:b", name: "trend line" };
+    check = checkAlert(onLine, quote(116), check.state, at1 + 10_000, false, moved);
+    expect(check.kind).toBe("watch");
+    if (check.kind === "skip") return;
+    expect(checkAlert(onLine, quote(131), check.state, at1 + 20_000, false, moved).kind).toBe("fire");
+  });
+
+  it("skips where the line has no level, as before a ray starts", () => {
+    const ray = { levelAt: () => null, key: "ray:a", name: "ray" };
+    expect(checkAlert(onLine, quote(150), NO_ALERT_STATE, CORE, false, ray)).toEqual({ kind: "skip" });
+  });
+
+  it("names the line and its level in the message", () => {
+    const fire = { price: 121.5, source: "nasdaq", delayed: false, at: CORE, level: 120.04, line: "trend line" };
+    expect(alertMessage(onLine, fire)).toBe("AAPL crossed up through its trend line at 120.04: 121.50 from Nasdaq, real-time.");
+  });
+
+  it("takes an alert on a Drawing with no price of its own", () => {
+    const { price: _price, ...noPrice } = onLine;
+    expect(alertInputProblem(noPrice)).toBeNull();
+    expect(alertInputProblem({ ...onLine, target: { kind: "drawing", drawingId: "" } })).toMatch(/Drawing/);
+    expect(alertInputProblem({ ...onLine, target: { kind: "indicator" } })).toMatch(/target/);
+  });
+});
