@@ -103,8 +103,15 @@ export function carriedRange(prev: LogicalRange, prevTimes: readonly number[], n
 export function viewOf(range: LogicalRange, times: readonly number[]): ChartView | null {
   if (times.length === 0 || !(range.to > range.from)) return null;
   if (atLatest(range, times.length)) return { latest: { bars: Math.round((range.to - range.from) * 100) / 100 } };
+  return spanOf(range, times);
+}
+
+/** A visible span as the bar times it covers, always: what a Bar Interval change keeps,
+ * since the new interval's bars are others. */
+export function spanOf(range: LogicalRange, times: readonly number[]): ChartView | null {
+  if (times.length === 0) return null;
   const at = (i: number) => times[Math.min(times.length - 1, Math.max(0, Math.round(i)))];
-  const from = range.from < 0 ? times[0] : at(range.from);
+  const from = at(range.from);
   const to = at(range.to);
   return from < to ? { range: { from, to } } : null;
 }
@@ -141,4 +148,29 @@ export function needsOlderFor(view: ChartView, times: readonly number[]): boolea
 /** Whether a visible span is near enough the first drawn bar to load older ones. */
 export function nearFirstBar(range: LogicalRange): boolean {
   return range.from < LOAD_OLDER_MARGIN;
+}
+
+const SERVED_INTERVALS: Array<[number, string]> = [
+  [300, "5m"],
+  [900, "15m"],
+  [3_600, "1h"],
+  [14_400, "4h"],
+  [86_400, "1D"],
+  [7 * 86_400, "1W"],
+];
+
+/**
+ * The Bar Interval the drawn bars are actually at, by their median spacing, for the legend:
+ * mostly the chart's own, but VIX is daily closes on every window and crypto's 6M is 4h
+ * bars. Null for fewer than two bars or a spacing that is none of these.
+ */
+export function servedIntervalLabel(times: readonly number[]): string | null {
+  if (times.length < 2) return null;
+  const gaps = times
+    .slice(1)
+    .map((t, i) => t - times[i])
+    .sort((a, b) => a - b);
+  const gap = gaps[Math.floor(gaps.length / 2)];
+  if (gap >= 28 * 86_400 && gap <= 31 * 86_400) return "1M";
+  return SERVED_INTERVALS.find(([seconds]) => seconds === gap)?.[1] ?? null;
 }

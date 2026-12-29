@@ -318,7 +318,7 @@ export const HISTORY_STALE_HEADER = "X-Data-Stale";
 export const HISTORY_WINDOW_START_HEADER = "X-Window-Start";
 
 /** How many older Price Bars GET /history?before= serves when `bars` isn't given (#158). */
-export const DEFAULT_BARS_BEFORE = 300;
+export const DEFAULT_BARS_BEFORE = 500;
 
 marketRouter.get("/history/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();

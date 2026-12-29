@@ -1928,6 +1928,8 @@ export function createPriceHistoryService(
     const spec = INTRADAY_STORE_WINDOWS[window];
     const keepFrom = intradayRetentionStart(spec.interval, now());
     const covered = store.coveredFrom(symbol, spec.interval);
+    // Once fetched from there, the series is recorded complete from there, even when the
+    // sources had nothing that old, so this asks them only once.
     if (covered === null || covered > keepFrom) {
       try {
         await fetchIntradaySeries(symbol, store, spec.interval, keepFrom);

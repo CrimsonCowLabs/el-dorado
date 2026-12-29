@@ -94,7 +94,6 @@ export function readChartState(raw: unknown): ChartState {
   if (!isObject(raw)) return DEFAULT_CHART_STATE;
   const d = DEFAULT_CHART_STATE;
   const window = oneOf(CHART_WINDOWS, raw.window) ? raw.window : d.window;
-  const interval = oneOf(BAR_INTERVALS, raw.interval) ? raw.interval : WINDOW_INTERVAL[window];
   const indicators = Array.isArray(raw.indicators)
     ? [...new Set(raw.indicators.filter((i): i is Indicator => oneOf(INDICATORS, i)))]
     : d.indicators;
@@ -103,8 +102,9 @@ export function readChartState(raw: unknown): ChartState {
     for (const [pane, size] of Object.entries(raw.paneSizes)) if (finite(size) && size > 0) paneSizes[pane] = size;
   }
   return {
-    // A window is always loaded at its own Bar Interval: one saved otherwise is put right.
-    interval: WINDOW_INTERVAL[window] === interval ? interval : WINDOW_INTERVAL[window],
+    // A window is always loaded at its own Bar Interval, so a saved one that isn't is put
+    // right. It is saved anyway, for the Bar Intervals built from others (30m, 4h) to come.
+    interval: WINDOW_INTERVAL[window],
     window,
     view: readView(raw.view),
     chartType: oneOf(CHART_TYPES, raw.chartType) ? raw.chartType : d.chartType,

@@ -3242,3 +3242,30 @@ describe("price-history service: the bars before a time (#158)", () => {
     expect(s.nasdaq).toHaveBeenCalledWith("OLDNOSTORE", { dailyFrom: before - (Math.ceil((50 * 7) / 5) + 14) * DAY });
   });
 });
+
+describe("price-history service: the bars before a time, a source that can't reach back (#158)", () => {
+  // The series is recorded complete from where it was asked, so a young listing isn't asked again.
+  it("asks the sources to reach back once, not on every page", async () => {
+    const store = openPriceBarStore(":memory:");
+    const MONDAY = new Date("2026-11-30T15:00:00Z");
+    // Only the last 3 days exist upstream, so the series is never complete back to where the store keeps it.
+    const yahoo = vi.fn(async (_s: string, req: CandleRequest) => {
+      if (!isIntradayRange(req)) throw new Error("expected an intraday range");
+      const out: Candle[] = [];
+      for (let t = MONDAY.getTime() / 1000 - 3 * DAY; t < MONDAY.getTime() / 1000; t += 300) {
+        if (t >= req.from && t < (req.to ?? Infinity)) out.push({ time: t, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+      }
+      return out;
+    });
+    const { sources: s } = sources({ yahoo });
+    const svc = createPriceHistoryService(s, { store, now: () => MONDAY });
+    await svc.getHistoryWithFreshness("YOUNG", "1D", "all", 200);
+    const before = yahoo.mock.calls.length;
+
+    await svc.getBarsBefore("YOUNG", "1D", MONDAY.getTime() / 1000 - DAY, 10, "all");
+    await svc.getBarsBefore("YOUNG", "1D", MONDAY.getTime() / 1000 - 2 * DAY, 10, "all");
+
+    expect(yahoo.mock.calls.length - before).toBeLessThanOrEqual(1);
+    store.close();
+  });
+});

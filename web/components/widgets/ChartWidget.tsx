@@ -31,6 +31,8 @@ import {
   oldestLoaded,
   presetRange,
   rangeOf,
+  servedIntervalLabel,
+  spanOf,
   viewOf,
   type LogicalRange,
   type OlderBars,
@@ -80,6 +82,9 @@ const CANVAS = {
 
 /** How long after the last pan or zoom the view is saved to the Workspace. */
 const SAVE_VIEW_MS = 500;
+/** How long after the User's last drag, pinch or wheel their driving of the view lapses
+ * (kinetic scrolling after a touch flick included). */
+const DRIVE_LAPSE_MS = 1_500;
 /** How long a failed scroll-back waits before it is tried again. */
 const OLDER_RETRY_MS = 10_000;
 
@@ -193,8 +198,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const state = useMemo(() => readChartState(widget.state), [widget.state]);
   const stateRef = useRef(state);
   stateRef.current = state;
+  // The last state this chart saved itself: a widget state that isn't it came from elsewhere
+  // (the server's copy from another device), and its view is shown as on a reload.
+  const ownStateRef = useRef<Record<string, unknown> | undefined>(widget.state);
   const save = useCallback(
-    (next: ChartState) => setWidgetState(widget.id, next as unknown as Record<string, unknown>),
+    (next: ChartState) => {
+      const raw = next as unknown as Record<string, unknown>;
+      ownStateRef.current = raw;
+      setWidgetState(widget.id, raw);
+    },
     [setWidgetState, widget.id]
   );
 
@@ -286,26 +298,33 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const saveViewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [presetNonce, setPresetNonce] = useState(0);
 
-  const saveViewSoon = useCallback(() => {
+  const saveViewNow = useCallback(() => {
     if (saveViewTimer.current) clearTimeout(saveViewTimer.current);
-    saveViewTimer.current = setTimeout(() => {
-      saveViewTimer.current = null;
-      const r = chartRef.current?.timeScale().getVisibleLogicalRange();
-      const view = r ? viewOf(r, drawnTimesRef.current) : null;
-      if (view) save({ ...stateRef.current, view });
-    }, SAVE_VIEW_MS);
-  }, [save]);
-  // A view not saved yet when the widget goes (maximized, restored, removed) is saved now.
-  const flushViewRef = useRef<() => void>(() => {});
-  flushViewRef.current = () => {
-    if (!saveViewTimer.current) return;
-    clearTimeout(saveViewTimer.current);
     saveViewTimer.current = null;
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
     const view = r ? viewOf(r, drawnTimesRef.current) : null;
     if (view) save({ ...stateRef.current, view });
+  }, [save]);
+  const saveViewSoon = useCallback(() => {
+    if (saveViewTimer.current) clearTimeout(saveViewTimer.current);
+    saveViewTimer.current = setTimeout(saveViewNow, SAVE_VIEW_MS);
+  }, [saveViewNow]);
+  // A view not saved yet when the widget goes (maximized, restored, removed) is saved now.
+  const flushViewRef = useRef(() => {});
+  flushViewRef.current = () => {
+    if (saveViewTimer.current) saveViewNow();
   };
   useEffect(() => () => flushViewRef.current(), []);
+
+  // The server's copy of the Workspace, saved on another device, can arrive after the chart
+  // has opened: its view is shown as on a reload, its preset zoomed to.
+  useEffect(() => {
+    if (widget.state === ownStateRef.current) return;
+    ownStateRef.current = widget.state;
+    pendingViewRef.current = stateRef.current.view;
+    userMovedRef.current = stateRef.current.view !== null;
+    setPresetNonce((n) => n + 1);
+  }, [widget.state]);
 
   // Another symbol, window or sessions loads other bars: the saved view (if the User moved
   // the chart) is shown again over them, as on a reload.
@@ -475,8 +494,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     });
 
     // What the User does to the chart, so its range changes are saved as their view.
+    // It lapses a moment after the last of it, so a range change the code causes later (a
+    // resize, bars added) isn't taken for the User's.
+    let lapse: ReturnType<typeof setTimeout> | undefined;
     const drive = () => {
       userDrivingRef.current = true;
+      if (lapse) clearTimeout(lapse);
+      lapse = setTimeout(() => {
+        userDrivingRef.current = false;
+      }, DRIVE_LAPSE_MS);
     };
     const driveIfPressed = (e: PointerEvent) => {
       if (e.buttons) drive();
@@ -501,12 +527,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     el.addEventListener("pointermove", driveIfPressed);
     el.addEventListener("wheel", drive, { passive: true });
     el.addEventListener("touchstart", drive, { passive: true });
+    el.addEventListener("touchmove", drive, { passive: true });
     el.addEventListener("pointerup", savePanes);
     return () => {
+      if (lapse) clearTimeout(lapse);
       el.removeEventListener("pointerdown", drive);
       el.removeEventListener("pointermove", driveIfPressed);
       el.removeEventListener("wheel", drive);
       el.removeEventListener("touchstart", drive);
+      el.removeEventListener("touchmove", drive);
       el.removeEventListener("pointerup", savePanes);
       chart.remove();
       chartRef.current = null;
@@ -612,13 +641,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // Keep what is in view: as a span of times, since the new interval's bars are others.
     const r = chartRef.current?.timeScale().getVisibleLogicalRange();
     const times = drawnTimesRef.current;
-    let view: ChartView | null = null;
-    if (r && times.length > 0) {
-      const at = (i: number) => times[Math.min(times.length - 1, Math.max(0, Math.round(i)))];
-      const from = at(r.from);
-      const to = at(r.to);
-      if (from < to) view = { range: { from, to } };
-    }
+    const view: ChartView | null = r ? spanOf(r, times) : null;
     const next = pickInterval(state, interval, view);
     pendingViewRef.current = next.view;
     userMovedRef.current = next.view !== null;
@@ -640,6 +663,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   };
 
   const preset = activePreset(state);
+  // What the bars really are, which isn't always the picked interval (VIX, crypto's 6M).
+  const servedLabel = useMemo(() => servedIntervalLabel(drawn.map((c) => c.time)), [drawn]);
   return (
     <div className="chart-widget flex flex-col h-full" tabIndex={0} onKeyDown={onChartKey} aria-label={`${symbol} chart`}>
       <div className="chart-bar">
@@ -718,7 +743,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           <div className="chart-legend">
             <div className="chart-legend-row">
               <span className="chart-legend-symbol">{symbol}</span>
-              <span className="chart-legend-interval">{state.interval}</span>
+              <span className="chart-legend-interval">{servedLabel ?? state.interval}</span>
               <span>O <b>{fmt(legend.open)}</b></span>
               <span>H <b className="up">{fmt(legend.high)}</b></span>
               <span>L <b className="down">{fmt(legend.low)}</b></span>

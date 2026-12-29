@@ -68,12 +68,12 @@ export async function fetchHistory(
  */
 export async function fetchBarsBefore(
   symbol: string,
-  range: string,
+  window: string,
   sessions: HistorySessions,
   before: number,
   bars: number
 ): Promise<Candle[]> {
-  const query = `range=${range}${sessions === "all" ? "&sessions=all" : ""}&before=${before}&bars=${bars}`;
+  const query = `range=${window}${sessions === "all" ? "&sessions=all" : ""}&before=${before}&bars=${bars}`;
   const res = await fetch(`/api/history/${encodeURIComponent(symbol)}?${query}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

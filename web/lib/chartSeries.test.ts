@@ -8,6 +8,7 @@ import {
   oldestLoaded,
   presetRange,
   rangeOf,
+  servedIntervalLabel,
   viewOf,
 } from "./chartSeries";
 
@@ -111,5 +112,21 @@ describe("saved views", () => {
     const all = bars(800, 250);
     expect(presetRange(all.slice(200), times(all))).toEqual({ from: 199.5, to: 249.5 });
     expect(presetRange([], times(all))).toBeNull();
+  });
+});
+
+describe("servedIntervalLabel", () => {
+  const spaced = (step: number, n = 10) => Array.from({ length: n }, (_, i) => 1_700_000_000 + i * step);
+
+  it("names the bars' own spacing, whatever the chart asked for", () => {
+    expect(servedIntervalLabel(spaced(300))).toBe("5m");
+    expect(servedIntervalLabel(spaced(14_400))).toBe("4h");
+    expect(servedIntervalLabel(spaced(86_400))).toBe("1D");
+    expect(servedIntervalLabel(spaced(30 * 86_400))).toBe("1M");
+  });
+
+  it("knows nothing from one bar or an unknown spacing", () => {
+    expect(servedIntervalLabel([1])).toBeNull();
+    expect(servedIntervalLabel(spaced(1234))).toBeNull();
   });
 });

@@ -213,6 +213,39 @@ describe("ChartWidget top bar and zoom presets", () => {
   });
 });
 
+describe("ChartWidget saved state from elsewhere", () => {
+  it("shows the view of a Workspace copy saved on another device, arriving after the chart opened", async () => {
+    show();
+    await loaded();
+    const view = { range: { from: served[210].time, to: served[230].time } };
+
+    act(() => {
+      const [w] = useTerminal.getState().widgets;
+      useTerminal.setState({ widgets: [{ ...w, state: { window: "6M", interval: "1D", view } }] });
+    });
+
+    await waitFor(() => expect(fake.state.setRanges.at(-1)).toEqual(rangeOf(view, served.slice(200).map((b) => b.time))));
+  });
+
+  it("doesn't take a range change the code causes after the User stopped for theirs", async () => {
+    show();
+    await loaded();
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(canvas(document.body));
+      act(() => vi.advanceTimersByTime(2_000));
+      act(() => fake.state.onRange?.({ from: 5, to: 30 }));
+      act(() => vi.advanceTimersByTime(1_000));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(saved()).not.toHaveProperty("view");
+    expect(olderCalls()).toEqual([]);
+  });
+});
+
 describe("ChartWidget older Price Bars on scroll", () => {
   it("loads older bars at the same Bar Interval when scrolled left, without a jump", async () => {
     show();

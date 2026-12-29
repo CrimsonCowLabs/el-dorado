@@ -670,12 +670,12 @@ describe("GET /history/:symbol before (#158)", () => {
     expect(res.json).toHaveBeenCalledWith([at(1), at(2)]);
   });
 
-  it("asks for 300 bars in core when neither is given, and serves an empty answer as one", async () => {
+  it("asks for 500 bars in core when neither is given, and serves an empty answer as one", async () => {
     vi.spyOn(priceHistory, "getBarsBefore").mockResolvedValue([]);
 
     const res = await ask({ range: "MAX", before: "100" });
 
-    expect(priceHistory.getBarsBefore).toHaveBeenCalledWith("OLD", "MAX", 100, 300, "core");
+    expect(priceHistory.getBarsBefore).toHaveBeenCalledWith("OLD", "MAX", 100, 500, "core");
     expect(res.status).not.toHaveBeenCalled();
     expect(res.json).toHaveBeenCalledWith([]);
   });
