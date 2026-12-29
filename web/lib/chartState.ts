@@ -12,6 +12,7 @@
  */
 
 import { MAX_COMPARED } from "./chartCompare";
+import { CHART_TYPES, type ChartType } from "./chartTypes";
 import { normalizeSymbol } from "./symbol";
 
 /** The Bar Intervals the picker offers: the ones the Price Bar store holds or builds (1m, 30m
@@ -23,8 +24,7 @@ export type BarInterval = (typeof BAR_INTERVALS)[number];
 export const CHART_WINDOWS = ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"] as const;
 export type ChartWindow = (typeof CHART_WINDOWS)[number];
 
-export const CHART_TYPES = ["candles", "bars", "line", "area"] as const;
-export type ChartType = (typeof CHART_TYPES)[number];
+export { CHART_TYPES, type ChartType };
 
 /** The Bar Interval each Chart Window is served at, so a preset answers with the bars it always has. */
 export const WINDOW_INTERVAL: Record<ChartWindow, BarInterval> = {
@@ -108,7 +108,21 @@ export type ChartState = {
    * (picked after it was compared), is kept but not drawn.
    */
   compare: string[];
+  /** The visible-range volume profile (#169): shown or not, and how many price rows it has. */
+  profile: ChartProfile;
 };
+
+export type ChartProfile = { on: boolean; rows: number };
+
+/** The fewest and most rows a volume profile has, and how many it starts with (TradingView's 24). */
+export const MIN_PROFILE_ROWS = 4;
+export const MAX_PROFILE_ROWS = 200;
+export const DEFAULT_PROFILE_ROWS = 24;
+
+/** A row count as a profile keeps it: whole, from MIN_PROFILE_ROWS to MAX_PROFILE_ROWS. */
+export function profileRows(rows: number): number {
+  return Math.min(MAX_PROFILE_ROWS, Math.max(MIN_PROFILE_ROWS, Math.round(rows)));
+}
 
 export const DEFAULT_CHART_STATE: ChartState = {
   interval: "1D",
@@ -120,6 +134,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   paneSizes: {},
   overlays: ["earnings"],
   compare: [],
+  profile: { on: false, rows: DEFAULT_PROFILE_ROWS },
 };
 
 /** The most Chart Overlays one chart keeps turned on. */
@@ -222,6 +237,15 @@ function readCompare(raw: unknown): string[] {
   return out;
 }
 
+/** The saved volume profile: off at the default row count when there is none (a chart saved before #169). */
+function readProfile(raw: unknown): ChartProfile {
+  if (!isObject(raw)) return DEFAULT_CHART_STATE.profile;
+  return {
+    on: typeof raw.on === "boolean" ? raw.on : DEFAULT_CHART_STATE.profile.on,
+    rows: finite(raw.rows) ? profileRows(raw.rows) : DEFAULT_CHART_STATE.profile.rows,
+  };
+}
+
 /** A widget's saved chart state, every field checked and defaulted. */
 export function readChartState(raw: unknown): ChartState {
   if (!isObject(raw)) return DEFAULT_CHART_STATE;
@@ -247,6 +271,7 @@ export function readChartState(raw: unknown): ChartState {
     paneSizes,
     overlays: readOverlays(raw.overlays),
     compare: readCompare(raw.compare),
+    profile: readProfile(raw.profile),
   };
 }
 

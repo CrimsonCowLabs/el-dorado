@@ -46,8 +46,8 @@ export function shownSessions(params: { ext: boolean; candles: readonly Candle[]
 }
 
 // The chart's up/down colours at reduced opacity, for bars outside `core`.
-const DIM_UP = "rgba(0,200,83,0.35)";
-const DIM_DOWN = "rgba(255,61,61,0.35)";
+export const DIM_UP = "rgba(0,200,83,0.35)";
+export const DIM_DOWN = "rgba(255,61,61,0.35)";
 
 export type PriceBarDatum = {
   time: UTCTimestamp;

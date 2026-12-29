@@ -12,7 +12,10 @@ import {
   HistogramSeries,
   AreaSeries,
   BarSeries,
+  BaselineSeries,
+  LineType,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type LogicalRange as ChartLogicalRange,
   type SeriesType,
@@ -58,6 +61,9 @@ import {
   addCompare,
   addIndicator,
   BAR_INTERVALS,
+  MAX_PROFILE_ROWS,
+  MIN_PROFILE_ROWS,
+  profileRows,
   CHART_TYPES,
   CHART_WINDOWS,
   pickInterval,
@@ -74,30 +80,32 @@ import {
   type ChartView,
 } from "../../lib/chartState";
 import { chartTimeOptions } from "../../lib/chartTime";
+import { CHART_TYPE_LABEL, DOWN, heikinAshi, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
-import { EXT_RANGES, historySessions, priceBarData, shownSessions } from "../../lib/extendedHours";
+import { EXT_RANGES, historySessions, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
 import { calculateIndicators, fetchIndicators, fetchLookback } from "../../lib/indicatorsApi";
 import { barForTime, barSpacing, chartLinkBus, linkSync, widgetLink } from "../../lib/linkGroups";
 import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTick";
 import { useLivePrice } from "../../lib/useLivePrice";
+import { visibleBars, volumeProfile } from "../../lib/volumeProfile";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import { activeLineAlerts, alertsOnDrawing, canCarryAlert, chartAlertLines, PRICE_ALERTS_QUERY_KEY, roundAlertPrice } from "../../lib/priceAlerts";
 import { useSymbolAlerts } from "../alerts/usePriceAlerts";
 import ChartAlertsMenu, { ChartPriceMenu, type AlertRequest } from "./ChartAlertsMenu";
 import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
+import { ColumnsSeries, HighLowSeries } from "./chartCustomSeries";
 import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import { OverlayLayer } from "./chartOverlayLayer";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
+import { ProfileLayer } from "./chartProfileLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
 
 const ts = (t: number) => t as UTCTimestamp;
-
-const CHART_TYPE_LABEL: Record<ChartType, string> = { candles: "Candles", bars: "Bars", line: "Line", area: "Area" };
 
 // DESIGN.md's palette for the chart's own canvas: the well behind it, row rules for the grid,
 // rules for its borders, muted text for its scales, Public Sans with tabular figures.
@@ -126,11 +134,49 @@ type SeriesSet = {
   key: string;
   price: ISeriesApi<SeriesType>;
   setBars: (drawn: Candle[], dimExtended: boolean) => void;
+  /** The drawn bars with the last one as the live quote has moved it: only that bar is drawn again. */
+  tick: (drawn: Candle[]) => void;
+  /** The view moved: a baseline chart's base is the close of the first bar in view. */
+  setView: (range: LogicalRange | null) => void;
   /** Each copy's values, by its bars' times, drawn at the drawn bars that have one. */
   setIndicators: (drawn: Candle[], values: ReadonlyMap<string, CopyValues> | null) => void;
   /** The pane ids, in pane order: `price`, then each pane Indicator copy's id. */
   panes: string[];
   remove: () => void;
+};
+
+const CANDLE_OPTIONS = { upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN };
+const LINE_COLOR = "#ff9900";
+
+/** The types whose series' own last value is hidden for a price line at the real last close. */
+const OWN_LAST_CLOSE: ReadonlySet<ChartType> = new Set(["heikinAshi", "hollow"]);
+
+/** The series each chart type draws the price with (#169). */
+const PRICE_SERIES: Record<ChartType, (chart: IChartApi) => ISeriesApi<SeriesType>> = {
+  candles: (chart) => chart.addSeries(CandlestickSeries, CANDLE_OPTIONS),
+  // Each hollow candle's colours are its own (chartTypes.ts).
+  hollow: (chart) => chart.addSeries(CandlestickSeries, { ...CANDLE_OPTIONS, lastValueVisible: false, priceLineVisible: false }),
+  heikinAshi: (chart) => chart.addSeries(CandlestickSeries, { ...CANDLE_OPTIONS, lastValueVisible: false, priceLineVisible: false }),
+  // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
+  bars: (chart) => chart.addSeries(BarSeries, { upColor: UP, downColor: DOWN }),
+  line: (chart) => chart.addSeries(LineSeries, { color: LINE_COLOR, lineWidth: 1 }),
+  step: (chart) => chart.addSeries(LineSeries, { color: LINE_COLOR, lineWidth: 1, lineType: LineType.WithSteps }),
+  area: (chart) =>
+    chart.addSeries(AreaSeries, { lineColor: LINE_COLOR, topColor: "rgba(255,153,0,0.25)", bottomColor: "rgba(255,153,0,0)" }),
+  // Green above the close of the first bar in view and red below it (setView moves the base).
+  baseline: (chart) =>
+    chart.addSeries(BaselineSeries, {
+      baseValue: { type: "price", price: 0 },
+      lineWidth: 1,
+      topLineColor: UP,
+      topFillColor1: "rgba(0,200,83,0.25)",
+      topFillColor2: "rgba(0,200,83,0.04)",
+      bottomLineColor: DOWN,
+      bottomFillColor1: "rgba(255,61,61,0.04)",
+      bottomFillColor2: "rgba(255,61,61,0.25)",
+    }),
+  highLow: (chart) => chart.addCustomSeries(new HighLowSeries(), { color: "#4fc3f7" }),
+  columns: (chart) => chart.addCustomSeries(new ColumnsSeries(), { color: LINE_COLOR }),
 };
 
 function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly ShownIndicator[], key: string): SeriesSet {
@@ -139,29 +185,21 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
     created.push(s as unknown as ISeriesApi<SeriesType>);
     return s;
   };
-  const upColor = "#00c853";
-  const downColor = "#ff3d3d";
-
-  // With EXT on, bars outside `core` carry dimmed per-bar colours (eodgooch/OpenTerminal#216).
-  let price: ISeriesApi<SeriesType>;
-  let setPrice: (drawn: Candle[], dim: boolean) => void;
-  if (chartType === "candles" || chartType === "bars") {
-    price =
-      chartType === "candles"
-        ? add(chart.addSeries(CandlestickSeries, {
-            upColor, downColor, borderUpColor: upColor, borderDownColor: downColor,
-            wickUpColor: upColor, wickDownColor: downColor,
-          }))
-        : // An OHLC bar has a single colour; it takes `color` and ignores the candle-only fields.
-          add(chart.addSeries(BarSeries, { upColor, downColor }));
-    setPrice = (drawn, dim) => price.setData(priceBarData(drawn, dim));
-  } else {
-    price =
-      chartType === "line"
-        ? add(chart.addSeries(LineSeries, { color: "#ff9900", lineWidth: 1 }))
-        : add(chart.addSeries(AreaSeries, { lineColor: "#ff9900", topColor: "rgba(255,153,0,0.25)", bottomColor: "rgba(255,153,0,0)" }));
-    setPrice = (drawn) => price.setData(drawn.map((c) => ({ time: ts(c.time), value: c.close })));
-  }
+  // The price series, as its chart type draws the bars (#169); chartTypes.ts works out its data.
+  const price = add(PRICE_SERIES[chartType](chart));
+  // Heikin Ashi's own last close isn't a price, and a hollow candle's empty body would colour the
+  // label clear: the scale's label and line are the real last close, coloured by it against the one before.
+  let lastClose: IPriceLine | null = null;
+  const showLastClose = (drawn: Candle[]) => {
+    const bar = drawn[drawn.length - 1];
+    if (!OWN_LAST_CLOSE.has(chartType) || !bar) return;
+    const up = bar.close >= (drawn[drawn.length - 2]?.close ?? bar.open);
+    const options = { price: bar.close, color: up ? UP : DOWN, lineWidth: 1 as const, lineStyle: 1, axisLabelVisible: true, title: "" };
+    if (lastClose) lastClose.applyOptions(options);
+    else lastClose = price.createPriceLine(options);
+  };
+  let shownBars: Candle[] = [];
+  let dim = false;
 
   // volume histogram on its own scale at the bottom of the main pane
   const vol = add(chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" } }));
@@ -248,11 +286,24 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
     key,
     price,
     panes,
-    setBars(drawn, dim) {
-      setPrice(drawn, dim);
+    setBars(drawn, dimExtended) {
+      shownBars = drawn;
+      dim = dimExtended;
+      price.setData(priceSeriesData(chartType, drawn, dimExtended) as never);
+      showLastClose(drawn);
       vol.setData(
         drawn.map((c) => ({ time: ts(c.time), value: c.volume, color: c.close >= c.open ? "rgba(0,200,83,0.4)" : "rgba(255,61,61,0.4)" }))
       );
+    },
+    tick(drawn) {
+      const last = priceSeriesData(chartType, drawn, dim).at(-1);
+      if (last) price.update(last as never);
+      showLastClose(drawn);
+    },
+    setView(range) {
+      if (chartType !== "baseline" || shownBars.length === 0) return;
+      const base = shownBars[baseIndex(range, shownBars.length) ?? 0];
+      price.applyOptions({ baseValue: { type: "price", price: base.close } });
     },
     setIndicators(drawn, values) {
       if (values) for (const set of setters) set(drawn, values);
@@ -659,6 +710,26 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     }
   };
 
+  // ---- the visible-range volume profile (#169): volume by price over the bars in view ----
+  const profileLayerRef = useRef<ProfileLayer | null>(null);
+  // Worked out again whenever the bars in view change: the view moved, new bars, a rebuilt price
+  // series, other settings. It is of the real bars, on a Heikin Ashi chart too.
+  const drawProfileRef = useRef<() => void>(() => {});
+  drawProfileRef.current = () => {
+    const layer = profileLayerRef.current;
+    const chart = chartRef.current;
+    const price = seriesRef.current?.price;
+    if (!layer || !chart || !price) return;
+    const { on, rows } = stateRef.current.profile;
+    if (!on) {
+      layer.setProfile(null);
+      layer.detach();
+      return;
+    }
+    layer.attachTo(price);
+    layer.setProfile(volumeProfile(visibleBars(drawnRef.current, chart.timeScale().getVisibleLogicalRange()), rows));
+  };
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -686,6 +757,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     chartRef.current = chart;
     const unmountDrawings = mountDrawings(chart);
     overlayLayerRef.current = new OverlayLayer(chart);
+    profileLayerRef.current = new ProfileLayer();
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
     let pointerOver = false;
@@ -705,8 +777,11 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     el.addEventListener("pointerleave", onLeave);
 
     const onRange = (r: ChartLogicalRange | null) => {
-      // A comparison is from the first bar in view, however the view moved.
+      // A comparison, a baseline's base and the volume profile are of the bars in view, however
+      // the view moved.
       rebaseRef.current(false);
+      seriesRef.current?.setView(r);
+      drawProfileRef.current();
       if (!r || !userDrivingRef.current) return;
       userMovedRef.current = true;
       pendingViewRef.current = null;
@@ -789,6 +864,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       onLeave();
       unmountDrawings();
       overlayLayerRef.current = null;
+      profileLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -925,6 +1001,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       userDrivingRef.current = false;
       timeScale.setVisibleLogicalRange(target);
     }
+    set.setView(timeScale.getVisibleLogicalRange());
   }, [drawn, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
 
   // The compared symbols' lines, added and removed with the list, and drawn again over new bars or
@@ -990,6 +1067,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     seriesRef.current?.setIndicators(drawn, indicatorValues);
   }, [drawn, indicatorValues, structureKey, hasBars]);
 
+  // The volume profile, drawn again after the series above are (re)built, over new bars and with new settings.
+  useEffect(() => drawProfileRef.current(), [state.profile.on, state.profile.rows, priceSeries, drawn, hasBars]);
+
   // The Chart Overlays' markers, set after the series above are (re)built.
   useEffect(() => {
     const layer = overlayLayerRef.current;
@@ -1053,19 +1133,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     // The Indicators are calculated again over it, so they tick with the price (#162).
     setLiveBar({ drawn: drawnRef.current, bar: merged });
 
-    if (series) {
-      if (state.chartType === "candles" || state.chartType === "bars") {
-        series.update({ time: ts(merged.time), open: merged.open, high: merged.high, low: merged.low, close: merged.close });
-      } else {
-        series.update({ time: ts(merged.time), value: merged.close });
-      }
-    }
+    // Only the last bar is drawn again, as the chart type draws it (a Heikin Ashi bar from the one before).
+    if (series) seriesRef.current?.tick([...drawnRef.current.filter((c) => c.time < merged.time), merged]);
 
     // Keep the legend's OHLCV readout live too, but only while it's showing
     // the last candle (default view, or crosshair resting on it) — don't
     // clobber the legend while the user is hovering an earlier candle.
     setLegend((prev) => (prev && prev.time === merged.time ? merged : prev));
-  }, [livePrice, range, interval, state.chartType]);
+  }, [livePrice, range, interval]);
 
   // ---- the User's choices ----
   const choosePreset = (w: (typeof CHART_WINDOWS)[number]) => {
@@ -1158,6 +1233,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     return { own, rows };
   }, [legend, compareSymbols, drawn, compareBase, aligned, compared, allCompared]);
 
+  // The legend's OHLC is the bar drawn under the crosshair: on a Heikin Ashi chart, its Heikin Ashi
+  // bar (the live one worked out from the bar before); its volume, and everything else, the real bar's.
+  const haBars = useMemo(() => (state.chartType === "heikinAshi" ? heikinAshi(drawn) : null), [state.chartType, drawn]);
+  const legendBar = useMemo(() => {
+    if (!legend || !haBars) return legend;
+    const at = drawn.findIndex((c) => c.time === legend.time);
+    return at < 0 ? legend : nextHeikinAshi(at > 0 ? haBars[at - 1] : undefined, legend);
+  }, [legend, haBars, drawn]);
+
   const preset = activePreset(state);
   // What the bars really are, which isn't always the picked interval (VIX, crypto's 6M).
   const servedLabel = useMemo(() => servedIntervalLabel(drawn.map((c) => c.time)), [drawn]);
@@ -1214,6 +1298,19 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className={`chart-btn ${state.profile.on ? "active" : ""}`}
+          aria-pressed={state.profile.on}
+          aria-label="Volume profile"
+          title="Visible-range volume profile: volume by price over the bars in view"
+          onClick={() => save({ ...state, profile: { ...state.profile, on: !state.profile.on } })}
+        >
+          VP
+        </button>
+        {state.profile.on && (
+          <ProfileRowsInput rows={state.profile.rows} onChange={(rows) => save({ ...stateRef.current, profile: { ...stateRef.current.profile, rows } })} />
+        )}
         <ChartIndicatorsDialog
           copies={state.indicators}
           infos={indicatorInfos}
@@ -1325,15 +1422,20 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
               onClose={() => setAlertMenu(null)}
             />
           )}
-          {legend && (
+          {legend && legendBar && (
             <div className="chart-legend">
               <div className="chart-legend-row">
                 <span className="chart-legend-symbol">{symbol}</span>
                 <span className="chart-legend-interval">{servedLabel ?? state.interval}</span>
-                <span>O <b>{fmt(legend.open)}</b></span>
-                <span>H <b className="up">{fmt(legend.high)}</b></span>
-                <span>L <b className="down">{fmt(legend.low)}</b></span>
-                <span>C <b className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</b></span>
+                {haBars && (
+                  <span className="chart-legend-interval" title="Heikin Ashi values">
+                    HA
+                  </span>
+                )}
+                <span>O <b>{fmt(legendBar.open)}</b></span>
+                <span>H <b className="up">{fmt(legendBar.high)}</b></span>
+                <span>L <b className="down">{fmt(legendBar.low)}</b></span>
+                <span>C <b className={legendBar.close >= legendBar.open ? "up" : "down"}>{fmt(legendBar.close)}</b></span>
                 <span>Vol <b>{fmtBig(legend.volume)}</b></span>
                 {comparePercents && <b className="chart-legend-percent">{comparePercents.own}</b>}
               </div>
@@ -1385,6 +1487,32 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         ))}
       </div>
     </div>
+  );
+}
+
+/** The volume profile's row count: kept as typed, and saved once it is a whole number of rows in
+ * bounds; put back to the saved count when the field is left. */
+function ProfileRowsInput({ rows, onChange }: { rows: number; onChange: (rows: number) => void }) {
+  const [draft, setDraft] = useState(String(rows));
+  useEffect(() => setDraft(String(rows)), [rows]);
+  return (
+    <input
+      className="chart-select chart-profile-rows"
+      type="number"
+      inputMode="numeric"
+      min={MIN_PROFILE_ROWS}
+      max={MAX_PROFILE_ROWS}
+      step={1}
+      aria-label="Profile rows"
+      title={`Volume profile rows (${MIN_PROFILE_ROWS} to ${MAX_PROFILE_ROWS})`}
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value !== "" && Number.isInteger(n) && n === profileRows(n) && n !== rows) onChange(n);
+      }}
+      onBlur={() => setDraft(String(rows))}
+    />
   );
 }
 

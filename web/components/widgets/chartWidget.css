@@ -115,6 +115,14 @@
   color: var(--cw-text);
 }
 
+/* The volume profile's row count (#169), beside its VP button. */
+.chart-widget .chart-profile-rows {
+  width: 4.5em;
+  cursor: text;
+  font-variant-numeric: tabular-nums;
+  border-bottom-color: var(--cw-rule);
+}
+
 .chart-widget .chart-status {
   margin-left: auto;
   display: flex;

@@ -8,6 +8,8 @@ import {
   MAX_CHART_INDICATORS,
   MAX_CHART_OVERLAYS,
   DEFAULT_CHART_STATE,
+  MAX_PROFILE_ROWS,
+  MIN_PROFILE_ROWS,
   pickInterval,
   pickPreset,
   readChartState,
@@ -49,6 +51,7 @@ describe("readChartState", () => {
       paneSizes: { price: 3, "rsi-1": 1 },
       overlays: ["insider", "example:proverbs"],
       compare: ["SPY", "BTC-USD"],
+      profile: { on: true, rows: 40 },
     };
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -251,5 +254,27 @@ describe("a chart's compared symbols (#168)", () => {
     let full = DEFAULT_CHART_STATE;
     for (let i = 0; i < MAX_COMPARED; i++) full = addCompare(full, `S${i}`);
     expect(addCompare(full, "LAST")).toBe(full);
+  });
+});
+
+describe("a chart's chart type and volume profile (#169)", () => {
+  it("reads back every chart type, and keeps one it doesn't know as candles", () => {
+    for (const chartType of ["candles", "hollow", "heikinAshi", "bars", "line", "step", "area", "baseline", "highLow", "columns"]) {
+      expect(readChartState({ chartType }).chartType).toBe(chartType);
+    }
+    expect(readChartState({ chartType: "kagi" }).chartType).toBe("candles");
+  });
+
+  it("shows no volume profile by default, or on a chart saved before #169, at 24 rows", () => {
+    expect(DEFAULT_CHART_STATE.profile).toEqual({ on: false, rows: 24 });
+    expect(readChartState({ window: "1Y" }).profile).toEqual({ on: false, rows: 24 });
+  });
+
+  it("keeps a whole row count from MIN_PROFILE_ROWS to MAX_PROFILE_ROWS, put within them", () => {
+    expect(readChartState({ profile: { on: true, rows: 50 } }).profile).toEqual({ on: true, rows: 50 });
+    expect(readChartState({ profile: { on: true, rows: 1 } }).profile.rows).toBe(MIN_PROFILE_ROWS);
+    expect(readChartState({ profile: { on: true, rows: 5000 } }).profile.rows).toBe(MAX_PROFILE_ROWS);
+    expect(readChartState({ profile: { on: true, rows: 30.6 } }).profile.rows).toBe(31);
+    expect(readChartState({ profile: { on: "yes", rows: "many" } }).profile).toEqual({ on: false, rows: 24 });
   });
 });
