@@ -80,10 +80,11 @@ function dayStart(day: string): number {
  * holiday has its 09:30 too; nothing opens then, but it orders the day among the bars.
  */
 export function newYorkOpen(day: string): number {
-  const midnight = dayStart(day);
-  const edt = midnight + 13.5 * 3_600;
+  const coreOpen = EQUITY_SESSION_MINUTES.coreOpen;
+  // New York is 4 hours behind UTC under EDT, else 5 under EST.
+  const edt = dayStart(day) + coreOpen * 60 + 4 * 3_600;
   const clock = etClock(new Date(edt * 1000));
-  return clock.date === day && clock.minutes === EQUITY_SESSION_MINUTES.coreOpen ? edt : edt + 3_600;
+  return clock.date === day && clock.minutes === coreOpen ? edt : edt + 3_600;
 }
 
 /** The last index whose value is at or below `v` in an ascending list; -1 when none is. */
