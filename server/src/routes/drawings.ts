@@ -5,8 +5,9 @@
 //   GET    /api/drawings?symbol=AAPL  -> { drawings: [...] }, oldest first
 //   PUT    /api/drawings/:id          { drawing } -> { drawing }, after placing or replacing it;
 //                                        409 for a move to another symbol (#181), or to a tool
-//                                        that isn't a line (#182), while it has Price Alerts,
-//                                        which are on its symbol's price and need a line's level
+//                                        that isn't a line an alert can watch (#182), while it
+//                                        has Price Alerts, which are on its symbol's price and
+//                                        need a line's level
 //   DELETE /api/drawings/:id          -> 204, or 404 when the User has none by that id. Its Price
 //                                        Alerts (#166) go with it, or with ?alerts=keep become
 //                                        alerts on the price where the line is now
@@ -40,16 +41,16 @@ function drawingsRouter(store: DrawingStore, alerts: DrawingAlerts | undefined, 
     const userId = currentUser(req).id;
     // An alert is on its symbol's price, so a Drawing it names stays on that symbol (#181):
     // carried to another, the alert would watch a price its User never asked about. And it is
-    // checked against the line's level, so the Drawing stays a line (#182): made into a rectangle
+    // checked against the line's level, so the Drawing stays a line with a level (#182): made into a rectangle
     // the alert would sit idle on a Drawing that has none. Another line tool has a level, which
     // the alert follows as it follows a moved line.
     const was = store.get(userId, req.params.id);
     const moved = was && was.symbol !== drawing.symbol;
-    const unlined = was && !canCarryAlert(drawing.tool);
-    if ((moved || unlined) && alerts && alerts.onDrawing(userId, was.id).length > 0) {
+    const losesLevel = was && !canCarryAlert(drawing.tool);
+    if ((moved || losesLevel) && alerts && alerts.onDrawing(userId, was.id).length > 0) {
       const error = moved
         ? `The Drawing has Price Alerts on ${was.symbol}: delete them, or the Drawing, before moving it to another symbol.`
-        : `The Drawing has Price Alerts on its line: delete them before making it anything but a line (${ALERT_LINE_TOOLS.map(lineName).join(", ")}).`;
+        : `The Drawing has Price Alerts on its line: delete them before making it anything but a line they can watch (${ALERT_LINE_TOOLS.map(lineName).join(", ")}).`;
       return res.status(409).json({ error });
     }
     if (!store.put(userId, drawing)) {
