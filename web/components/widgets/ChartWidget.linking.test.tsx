@@ -155,7 +155,11 @@ async function show({ a = daily1D, b = hourly1h, c = hourly1h, groups }: { a?: o
 const chartOf = (id: string) => fake.charts.filter((c) => c.widget === id).at(-1);
 const savedState = (id: string) => useTerminal.getState().widgets.find((w) => w.id === id)?.state ?? {};
 /** The User moves the pointer over a chart, to a bar's time (undefined: off the chart). */
-const hover = (id: string, time: number | undefined) => act(() => chartOf(id)!.onCrosshair!({ time, sourceEvent: {} }));
+const canvasOf = (id: string) => screen.getByTestId(id).querySelector(".chart-canvas") as HTMLElement;
+const hover = (id: string, time: number | undefined) => {
+  fireEvent.pointerEnter(canvasOf(id));
+  act(() => chartOf(id)!.onCrosshair!({ time, sourceEvent: {} }));
+};
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
@@ -209,6 +213,30 @@ describe("a link group's crosshair", () => {
     hover("w-a", undefined);
     expect(b.cleared).toBe(2);
     expect(c.cleared).toBe(0);
+  });
+
+  it("never tells back a crosshair put on a chart from another, even as its bars update", async () => {
+    await show();
+    hover("w-a", day(30));
+    fireEvent.pointerLeave(canvasOf("w-a"));
+    const a = chartOf("w-a")!;
+    const cleared = a.cleared;
+    // B's library reports the crosshair placed from A again, as a live tick would make it.
+    act(() => chartOf("w-b")!.onCrosshair!({ time: day(30) + 14.5 * HOUR }));
+    expect(a.crosshairs).toEqual([]);
+    expect(a.cleared).toBe(cleared);
+  });
+
+  it("clears the group's crosshairs when the pointer leaves the chart, or the chart goes", async () => {
+    await show();
+    const b = chartOf("w-b")!;
+    hover("w-a", day(30));
+    fireEvent.pointerLeave(canvasOf("w-a"));
+    expect(b.cleared).toBe(1);
+
+    hover("w-a", day(31));
+    act(() => useTerminal.getState().removeWidget("w-a"));
+    expect(b.cleared).toBe(2);
   });
 
   it("shows the bar's values in the legend of the chart it is put on", async () => {

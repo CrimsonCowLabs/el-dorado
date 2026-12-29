@@ -428,7 +428,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The visible span is changing because of the User (a drag, pinch or wheel), not the code.
   const userDrivingRef = useRef(false);
   const drawnTimesRef = useRef<number[]>([]);
-  // The drawn bars' usual spacing, what a linked chart's crosshair is told this chart's bar spans.
+  // The drawn bars' usual spacing: how long a bar of this chart is, as its link group's other charts are told.
   const spacingRef = useRef(60);
   const saveViewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [presetNonce, setPresetNonce] = useState(0);
@@ -631,6 +631,23 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const unmountDrawings = mountDrawings(chart);
     overlayLayerRef.current = new OverlayLayer(chart);
 
+    // The pointer is over this chart: its crosshair is the User's, for the group to follow.
+    let pointerOver = false;
+    const publishCrosshair = (time: number | null) => {
+      const link = linkRef.current;
+      if (link.group && link.sync?.crosshair) chartLinkBus.publish(link.group, widget.id, { kind: "crosshair", time, span: spacingRef.current });
+    };
+    const onEnter = () => {
+      pointerOver = true;
+    };
+    // Leaving, the group's other crosshairs go too.
+    const onLeave = () => {
+      if (pointerOver) publishCrosshair(null);
+      pointerOver = false;
+    };
+    el.addEventListener("pointerenter", onEnter);
+    el.addEventListener("pointerleave", onLeave);
+
     const onRange = (r: ChartLogicalRange | null) => {
       if (!r || !userDrivingRef.current) return;
       userMovedRef.current = true;
@@ -656,12 +673,12 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         const hit = byTimeRef.current.get(param.time as number);
         if (hit) setLegend(hit);
       }
-      // Where the crosshair is, for the group's charts sharing it (#167), unless it was put here
-      // from another chart.
-      const link = linkRef.current;
-      if (applyingLinkRef.current || !link.group || !link.sync?.crosshair) return;
+      // Where the User's crosshair is, for the group's charts sharing it (#167): only while the
+      // pointer is over this chart, so a crosshair put here from another chart (which the library
+      // reports again as bars update) is never told back.
+      if (applyingLinkRef.current || !pointerOver) return;
       const time = param.time === undefined ? null : (param.time as number);
-      chartLinkBus.publish(link.group, widget.id, { kind: "crosshair", time, span: spacingRef.current });
+      publishCrosshair(time);
     });
 
     // What the User does to the chart, so its range changes are saved as their view.
@@ -708,6 +725,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       el.removeEventListener("touchstart", drive);
       el.removeEventListener("touchmove", drive);
       el.removeEventListener("pointerup", savePanes);
+      el.removeEventListener("pointerenter", onEnter);
+      el.removeEventListener("pointerleave", onLeave);
+      // A chart going (maximized away, removed) takes the crosshair it was showing the group with it.
+      onLeave();
       unmountDrawings();
       overlayLayerRef.current = null;
       chart.remove();

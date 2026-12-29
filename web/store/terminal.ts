@@ -11,6 +11,7 @@ import {
   shownSymbol,
   widgetLink,
   type LinkGroup,
+  type LinkGroupState,
   type LinkGroups,
   type LinkSync,
 } from "../lib/linkGroups";
@@ -158,7 +159,7 @@ export const useTerminal = create<TerminalState>()(
         if (group === null) {
           return set((st) => ({ widgets: st.widgets.map((w) => (w.id === id ? { ...w, symbol: sym } : w)) }));
         }
-        set((st) => ({ linkGroups: { ...st.linkGroups, [group]: { ...groupState(st.linkGroups, group), symbol: sym } } }));
+        set((st) => ({ linkGroups: withGroup(st.linkGroups, group, { symbol: sym }) }));
       },
       setWidgetLink: (id, group) =>
         set((st) => {
@@ -167,20 +168,18 @@ export const useTerminal = create<TerminalState>()(
           const shown = shownSymbol(widget, st.activeSymbol, st.linkGroups);
           let linkGroups = st.linkGroups;
           if (group !== null && group !== ACTIVE_GROUP && !st.linkGroups[group]?.symbol) {
-            linkGroups = { ...linkGroups, [group]: { ...groupState(linkGroups, group), symbol: shown } };
+            linkGroups = withGroup(linkGroups, group, { symbol: shown });
           }
           const next = group === null ? { ...widget, symbol: shown } : widget;
           return { linkGroups, widgets: st.widgets.map((w) => (w.id === id ? withLink(next, group) : w)) };
         }),
       setLinkSync: (group, change, interval) =>
         set((st) => {
-          const prev = groupState(st.linkGroups, group);
-          const next = { ...prev, sync: { ...prev.sync, ...change } };
-          if (change.interval === true && interval) next.interval = interval;
-          return { linkGroups: { ...st.linkGroups, [group]: next } };
+          const sync = { ...groupState(st.linkGroups, group).sync, ...change };
+          return { linkGroups: withGroup(st.linkGroups, group, { sync, ...(change.interval === true && interval && { interval }) }) };
         }),
       setLinkInterval: (group, interval) =>
-        set((st) => ({ linkGroups: { ...st.linkGroups, [group]: { ...groupState(st.linkGroups, group), interval } } })),
+        set((st) => ({ linkGroups: withGroup(st.linkGroups, group, { interval }) })),
       tileCharts: (preset, rows) =>
         set((st) => {
           // New charts join the first chart's group, showing what it shows.
@@ -235,6 +234,11 @@ export const useTerminal = create<TerminalState>()(
 /** A group's state, or a new one with the default sync. */
 function groupState(groups: LinkGroups, group: LinkGroup) {
   return groups[group] ?? { sync: DEFAULT_LINK_SYNC };
+}
+
+/** The groups with one group's state changed by `patch`. */
+function withGroup(groups: LinkGroups, group: LinkGroup, patch: Partial<LinkGroupState>): LinkGroups {
+  return { ...groups, [group]: { ...groupState(groups, group), ...patch } };
 }
 
 /** The widget in `group`, its pre-#167 `linked` flag dropped. */
