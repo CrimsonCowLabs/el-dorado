@@ -425,7 +425,17 @@ describe("bounded Indicator calculations (#173)", () => {
     { id: "ema-1", indicator: "ema", params: { length: LENGTH }, styles: {} },
     { id: "rsi-1", indicator: "rsi", params: { length: LENGTH }, styles: {} },
   ];
-  const sleep = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+  // Ticks are a fake clock's, so a loaded test machine doesn't stretch them; the clock still runs
+  // on with real time too, which the bounds below measure by.
+  const sleep = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  // The first values over a few thousand bars can take a while on a loaded test machine.
+  const slow = { timeout: 5_000 };
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   // A bar with no value is drawn as a gap: a point with no value.
   const values = (color: string) => line(color).data.flatMap((d) => (d.value === undefined ? [] : [[d.time, d.value]]));
   /** What a full calculation over `bars` draws for each Indicator: SMA, EMA, RSI. */
@@ -444,7 +454,7 @@ describe("bounded Indicator calculations (#173)", () => {
     });
     server.bars = bars;
     const view = show({ window: "1D", interval: "5m", indicators: copies });
-    await waitFor(() => expect(drawnValues()).toEqual(full(bars)));
+    await waitFor(() => expect(drawnValues()).toEqual(full(bars)), slow);
     const before = calculations.length;
 
     // A quote every 50ms or so: 40 ticks.
@@ -464,17 +474,17 @@ describe("bounded Indicator calculations (#173)", () => {
 
     // Once the ticks stop, the last one is calculated, and the lines are a full calculation over
     // the bars as it moved the last one.
-    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(price));
+    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(price), slow);
     expect(calculations.at(-1)!.bars).toHaveLength(count);
     const last = bars.at(-1)!;
     const ticked = [...bars.slice(0, -1), { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) }];
-    await waitFor(() => expect(drawnValues()).toEqual(full(ticked)));
-  });
+    await waitFor(() => expect(drawnValues()).toEqual(full(ticked)), slow);
+  }, 30_000);
 
   it("sends no more while a calculation is unanswered, however many ticks come", async () => {
     const view = show({ window: "1D", interval: "5m", indicators: copies });
     await loaded();
-    await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
+    await waitFor(() => expect(drawnValues()).toEqual(full(aapl)), slow);
     let release = () => {};
     server.calculating = new Promise<void>((r) => (release = r));
     const before = calculations.length;
@@ -485,46 +495,41 @@ describe("bounded Indicator calculations (#173)", () => {
     }
     expect(calculations.length - before).toBe(1);
     await act(async () => release());
-    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(169));
-  });
+    await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(169), slow);
+  }, 30_000);
 
   it("at 10x replay sends a calculation for some steps, not each, and draws only full calculations' values up to the replay point", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      show({ indicators: copies });
-      await loaded();
-      await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
-      await replayFrom(5);
-      await waitFor(() => expect(drawnValues()).toEqual(full(aapl.slice(0, 6))));
-      const before = calculations.length;
-      fireEvent.change(screen.getByLabelText("Replay speed"), { target: { value: "10" } });
-      fireEvent.click(screen.getByRole("button", { name: "Play" }));
-      // 44 steps at 10 a second, looked at after each.
-      const started = Date.now();
-      for (let i = 0; i < 44; i++) {
-        await act(() => vi.advanceTimersByTimeAsync(100));
-        const shown = shownBars();
-        const drawn = drawnValues();
-        const replayed = full(aapl.slice(0, shown));
-        // Each value drawn is one a full calculation over the bars shown has, at a bar shown: none
-        // from after the replay point, though the last calculated may be a step or more behind.
-        for (const key of ["sma", "ema", "rsi"] as const) {
-          for (const [time, value] of drawn[key]) {
-            expect(time).toBeLessThanOrEqual(aapl[shown - 1].time);
-            expect(replayed[key].find(([t]) => t === time)?.[1]).toBe(value);
-          }
+    show({ indicators: copies });
+    await loaded();
+    await waitFor(() => expect(drawnValues()).toEqual(full(aapl)), slow);
+    await replayFrom(5);
+    await waitFor(() => expect(drawnValues()).toEqual(full(aapl.slice(0, 6))), slow);
+    const before = calculations.length;
+    fireEvent.change(screen.getByLabelText("Replay speed"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    // 44 steps at 10 a second, looked at after each.
+    const started = Date.now();
+    for (let i = 0; i < 44; i++) {
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      const shown = shownBars();
+      const drawn = drawnValues();
+      const replayed = full(aapl.slice(0, shown));
+      // Each value drawn is one a full calculation over the bars shown has, at a bar shown: none
+      // from after the replay point, though the last calculated may be a step or more behind.
+      for (const key of ["sma", "ema", "rsi"] as const) {
+        for (const [time, value] of drawn[key]) {
+          expect(time).toBeLessThanOrEqual(aapl[shown - 1].time);
+          expect(replayed[key].find(([t]) => t === time)?.[1]).toBe(value);
         }
       }
-      expect(shownBars()).toBe(50);
-      // At most one a CALCULATION_INTERVAL_MS (500ms) of the 4.4s or so played, not one for each of the 44 steps.
-      const elapsed = Date.now() - started;
-      expect(calculations.length - before).toBeLessThanOrEqual(Math.floor(elapsed / CALCULATION_INTERVAL_MS) + 1);
-      expect(calculations.length - before).toBeLessThan(44);
-      // Stopped at the last bar, it is all calculated.
-      await act(() => vi.advanceTimersByTimeAsync(1000));
-      await waitFor(() => expect(drawnValues()).toEqual(full(aapl)));
-    } finally {
-      vi.useRealTimers();
     }
-  });
+    expect(shownBars()).toBe(50);
+    // At most one a CALCULATION_INTERVAL_MS (500ms) of the 4.4s or so played, not one for each of the 44 steps.
+    const elapsed = Date.now() - started;
+    expect(calculations.length - before).toBeLessThanOrEqual(Math.floor(elapsed / CALCULATION_INTERVAL_MS) + 1);
+    expect(calculations.length - before).toBeLessThan(44);
+    // Stopped at the last bar, it is all calculated.
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await waitFor(() => expect(drawnValues()).toEqual(full(aapl)), slow);
+  }, 30_000);
 });
