@@ -40,6 +40,12 @@ export function useComparedBars(
   // A page belongs to one load of one symbol, from its window's oldest bar.
   const keys = symbols.map((s, i) => `${s}|${loadKey}|${windows[i]?.data?.candles[0]?.time ?? ""}`);
 
+  // Each symbol's load now, for a page that arrives after it changed.
+  const keyRef = useRef(new Map<string, string>());
+  keyRef.current = new Map(symbols.map((s, i) => [s, keys[i]]));
+
+  // Runs after every render, as the chart's bars and the windows arrive; busyRef keeps it to one
+  // request per page.
   useEffect(() => {
     if (oldest === null) return;
     symbols.forEach((symbol, i) => {
@@ -58,8 +64,13 @@ export function useComparedBars(
           busyRef.current.delete(busy);
           const fresh = page.filter((c) => c.time < before);
           setOlder((prev) => {
-            const kept = prev[symbol]?.key === key ? prev[symbol].bars : [];
-            return { ...prev, [symbol]: { key, bars: [...fresh, ...kept], exhausted: page.length < OLDER_PAGE_BARS } };
+            const current = prev[symbol];
+            // A page for a load that has since changed (another window, interval or day) is dropped.
+            if (keyRef.current.get(symbol) !== key) return prev;
+            const kept = current?.key === key ? current.bars : [];
+            // Symbols no longer compared keep no pages.
+            const next = Object.fromEntries(Object.entries(prev).filter(([s]) => keyRef.current.has(s)));
+            return { ...next, [symbol]: { key, bars: [...fresh, ...kept], exhausted: page.length < OLDER_PAGE_BARS } };
           });
         },
         () => {
@@ -71,10 +82,10 @@ export function useComparedBars(
   });
 
   // Symbols and keys hold no commas (normalizeSymbol), so a joined list stands for each.
-  const keysKey = keys.join(",");
+  const pageKeysJoined = keys.join(",");
   return useMemo(() => {
     const out = new Map<string, ComparedBars>();
-    const pageKeys = keysKey.split(",");
+    const pageKeys = pageKeysJoined.split(",");
     windows.forEach((w, i) => {
       const symbol = pageKeys[i].split("|")[0];
       const window = w.data?.candles;
@@ -82,7 +93,7 @@ export function useComparedBars(
       out.set(symbol, { bars: window ? mergeBars(pages, window) : null, error: w.error });
     });
     return out;
-  }, [windows, keysKey, older]);
+  }, [windows, pageKeysJoined, older]);
 }
 
 /** The window queries as the hook reads them: kept the same between renders while none changes. */

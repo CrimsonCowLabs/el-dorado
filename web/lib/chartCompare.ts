@@ -1,5 +1,5 @@
 /**
- * Symbol comparison (#168): other symbols drawn on a chart as percent-change lines from the first
+ * Symbol Comparison (#168): other symbols drawn on a chart as percent-change lines from the first
  * bar in view, which moves as the view scrolls.
  *
  * The chart doesn't use lightweight-charts' `PriceScaleMode.Percentage` for it. That mode takes
@@ -18,7 +18,9 @@ export const MAX_COMPARED = 6;
 /** Each compared symbol's line colour, by its place in the chart's list. */
 export const COMPARE_COLORS = ["#4fc3f7", "#ba68c8", "#81c784", "#f06292", "#ff8a65", "#80cbc4"] as const;
 
-export const compareColor = (i: number) => COMPARE_COLORS[i % COMPARE_COLORS.length];
+/** A compared symbol's line colour, by its place in the chart's saved list. */
+export const compareColor = (compared: readonly string[], symbol: string) =>
+  COMPARE_COLORS[Math.max(0, compared.indexOf(symbol)) % COMPARE_COLORS.length];
 
 /**
  * The compared symbol's close at each of the chart's bar times (oldest first, as both are): its

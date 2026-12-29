@@ -611,7 +611,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
   const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
 
-  // ---- symbol comparison (#168): other symbols as percent-change lines from the first bar in view ----
+  // ---- Symbol Comparison (#168): other symbols as percent-change lines from the first bar in view ----
   // The chart's own symbol, compared before it was picked, isn't drawn twice.
   const compareKey = state.compare.filter((s) => s !== symbol).join(",");
   const compareSymbols = useMemo(() => (compareKey ? compareKey.split(",") : []), [compareKey]);
@@ -630,6 +630,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [compareOpen, setCompareOpen] = useState(false);
   // The lines, by symbol, on the chart there is now.
   const compareLinesRef = useRef(new Map<string, ISeriesApi<"Line">>());
+  // The price series the lines were added over.
+  const compareOverRef = useRef<ISeriesApi<SeriesType> | null>(null);
   // The drawn bar the comparison is from: the first in view, null while nothing is compared.
   const [compareBase, setCompareBase] = useState<number | null>(null);
   const compareBaseRef = useRef<number | null>(null);
@@ -932,14 +934,19 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const chart = chartRef.current;
     if (!chart || !priceSeries) return;
     const lines = compareLinesRef.current;
+    // A rebuilt price series (another chart type, other Indicators) is added after the lines; they
+    // are added again over it, so they stay drawn over the candles. Each carries the percent format
+    // too, since the scale labels by its first-added series.
+    const rebuilt = compareOverRef.current !== priceSeries;
+    compareOverRef.current = priceSeries;
     for (const [s, line] of lines) {
-      if (compareSymbols.includes(s)) continue;
+      if (!rebuilt && compareSymbols.includes(s)) continue;
       chart.removeSeries(line);
       lines.delete(s);
     }
     for (const s of compareSymbols) {
       const line = lines.get(s) ?? chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: true });
-      line.applyOptions({ color: compareColor(Math.max(0, allCompared.indexOf(s))), title: s });
+      line.applyOptions({ color: compareColor(allCompared, s), title: s });
       lines.set(s, line);
     }
     if (lines.size > 0) {
@@ -1143,7 +1150,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       const error = compared.get(s)?.error;
       return {
         symbol: s,
-        color: compareColor(Math.max(0, allCompared.indexOf(s))),
+        color: compareColor(allCompared, s),
         value: formatPercent(error || at < 0 ? null : percentFrom(closes[at], baseClose(closes, base))),
         title: error ? error.message : undefined,
       };

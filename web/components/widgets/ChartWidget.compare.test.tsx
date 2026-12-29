@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { CandlestickSeries, LineSeries } from "lightweight-charts";
+import { BarSeries, CandlestickSeries, LineSeries } from "lightweight-charts";
 import { OLDER_PAGE_BARS } from "../../lib/chartSeries";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
 import ChartWidget from "./ChartWidget";
@@ -198,6 +198,21 @@ describe("a compared symbol", () => {
     expect(priceSeries().options.priceFormat).toEqual({ type: "price", precision: 2, minMove: 0.01 });
     expect(scaleLabel(110)).toBe("110");
     expect(screen.queryByText(/%$/, { selector: ".chart-legend *" })).toBeNull();
+  });
+
+  it("stays in percent, drawn over the price, when the chart type changes", async () => {
+    show({ compare: ["SPY"] });
+    await waitFor(() => expect(valueAt(lineOf("SPY"), day(49))).toBeDefined());
+    scrollTo(10, 40, true);
+
+    fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "bars" } });
+    await waitFor(() => expect(priceSeries()).toBeUndefined());
+    const bars = live().find((s) => s.type === BarSeries)!;
+    const format = bars.options.priceFormat as { type: string; formatter: (p: number) => string };
+    expect(format.formatter(121)).toBe("+10.00%");
+    // The line is added again after the new price series, with its values.
+    expect(live().indexOf(lineOf("SPY")!)).toBeGreaterThan(live().indexOf(bars));
+    expect(valueAt(lineOf("SPY"), day(10))).toBeCloseTo(110);
   });
 
   it("doesn't compare the chart's own symbol with itself", async () => {
