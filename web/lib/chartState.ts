@@ -109,10 +109,10 @@ export type ChartState = {
    */
   compare: string[];
   /** The visible-range volume profile (#169): shown or not, and how many price rows it has. */
-  profile: ChartProfile;
+  volumeProfile: VolumeProfileSettings;
 };
 
-export type ChartProfile = { on: boolean; rows: number };
+export type VolumeProfileSettings = { on: boolean; rows: number };
 
 /** The fewest and most rows a volume profile has, and how many it starts with (TradingView's 24). */
 export const MIN_PROFILE_ROWS = 4;
@@ -120,7 +120,7 @@ export const MAX_PROFILE_ROWS = 200;
 export const DEFAULT_PROFILE_ROWS = 24;
 
 /** A row count as a profile keeps it: whole, from MIN_PROFILE_ROWS to MAX_PROFILE_ROWS. */
-export function profileRows(rows: number): number {
+export function volumeProfileRows(rows: number): number {
   return Math.min(MAX_PROFILE_ROWS, Math.max(MIN_PROFILE_ROWS, Math.round(rows)));
 }
 
@@ -134,7 +134,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   paneSizes: {},
   overlays: ["earnings"],
   compare: [],
-  profile: { on: false, rows: DEFAULT_PROFILE_ROWS },
+  volumeProfile: { on: false, rows: DEFAULT_PROFILE_ROWS },
 };
 
 /** The most Chart Overlays one chart keeps turned on. */
@@ -237,12 +237,12 @@ function readCompare(raw: unknown): string[] {
   return out;
 }
 
-/** The saved volume profile: off at the default row count when there is none (a chart saved before #169). */
-function readProfile(raw: unknown): ChartProfile {
-  if (!isObject(raw)) return DEFAULT_CHART_STATE.profile;
+/** The saved volume volumeProfile: off at the default row count when there is none (a chart saved before #169). */
+function readVolumeProfile(raw: unknown): VolumeProfileSettings {
+  if (!isObject(raw)) return DEFAULT_CHART_STATE.volumeProfile;
   return {
-    on: typeof raw.on === "boolean" ? raw.on : DEFAULT_CHART_STATE.profile.on,
-    rows: finite(raw.rows) ? profileRows(raw.rows) : DEFAULT_CHART_STATE.profile.rows,
+    on: typeof raw.on === "boolean" ? raw.on : DEFAULT_CHART_STATE.volumeProfile.on,
+    rows: finite(raw.rows) ? volumeProfileRows(raw.rows) : DEFAULT_CHART_STATE.volumeProfile.rows,
   };
 }
 
@@ -271,7 +271,7 @@ export function readChartState(raw: unknown): ChartState {
     paneSizes,
     overlays: readOverlays(raw.overlays),
     compare: readCompare(raw.compare),
-    profile: readProfile(raw.profile),
+    volumeProfile: readVolumeProfile(raw.volumeProfile),
   };
 }
 

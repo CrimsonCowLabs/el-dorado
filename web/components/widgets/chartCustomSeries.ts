@@ -1,6 +1,7 @@
 // The chart types lightweight-charts has no series for (#169): high-low bars and columns, as custom
 // series (its v5 plugin API), so they scale, scroll, take the crosshair and carry primitives (the
 // Drawings, Chart Overlays, volume profile) like its own series do. chartTypes.ts works out their data.
+import { HIGH_LOW } from "../../lib/chartTypes";
 import {
   customSeriesDefaultOptions,
   type CustomData,
@@ -19,7 +20,7 @@ export type BarShapeData = CustomData<Time> & { high?: number; low?: number; clo
 type BarShapeOptions = CustomSeriesOptions;
 type Target = Parameters<ICustomSeriesPaneRenderer["draw"]>[0];
 
-/** How much of a bar's spacing its shape takes, and the narrowest it is drawn (in device pixels). */
+/** How much of a bar's spacing its shape takes; it is never narrower than a device pixel. */
 const BODY_SHARE = 0.7;
 
 abstract class BarShapeView implements ICustomSeriesPaneView<Time, BarShapeData, BarShapeOptions>, ICustomSeriesPaneRenderer {
@@ -40,7 +41,7 @@ abstract class BarShapeView implements ICustomSeriesPaneView<Time, BarShapeData,
   }
 
   defaultOptions(): BarShapeOptions {
-    return { ...customSeriesDefaultOptions, color: "#ff9900" };
+    return { ...customSeriesDefaultOptions, color: HIGH_LOW };
   }
 
   abstract priceValueBuilder(row: BarShapeData): number[];

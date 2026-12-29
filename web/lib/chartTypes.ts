@@ -37,14 +37,10 @@ export const CHART_TYPE_LABEL: Record<ChartType, string> = {
 export const UP = "#00c853";
 export const DOWN = "#ff3d3d";
 export const HOLLOW = "rgba(0,0,0,0)";
-
-/** The types drawn as one value a bar, its close. */
-const CLOSE_TYPES: ReadonlySet<ChartType> = new Set(["line", "step", "area", "baseline"]);
-
-/** Whether a chart type draws one value a bar (its close) rather than a bar's shape. */
-export function drawsCloses(type: ChartType): boolean {
-  return CLOSE_TYPES.has(type);
-}
+/** The line types' colour, and high-low bars', in full and dimmed outside `core`. */
+export const LINE_COLOR = "#ff9900";
+export const HIGH_LOW = "#4fc3f7";
+const DIM_HIGH_LOW = "rgba(79,195,247,0.35)";
 
 /** The bar after `prev` (the last Heikin Ashi bar, none for the first) as Heikin Ashi, with `bar`'s time and volume. */
 export function nextHeikinAshi(prev: Candle | undefined, bar: Candle): Candle {
@@ -88,9 +84,13 @@ const ohlc = (c: Candle): PriceSeriesDatum => ({ time: ts(c.time), open: c.open,
  * above its own open.
  */
 export function priceSeriesData(type: ChartType, drawn: readonly Candle[], dimExtended: boolean): PriceSeriesDatum[] {
-  if (CLOSE_TYPES.has(type)) return drawn.map((c) => ({ time: ts(c.time), value: c.close }));
   const upOnTheBar = (c: Candle, i: number) => c.close >= (i > 0 ? drawn[i - 1].close : c.open);
   switch (type) {
+    case "line":
+    case "step":
+    case "area":
+    case "baseline":
+      return drawn.map((c) => ({ time: ts(c.time), value: c.close }));
     case "candles":
     case "bars":
       return priceBarData(drawn, dimExtended);
@@ -108,7 +108,7 @@ export function priceSeriesData(type: ChartType, drawn: readonly Candle[], dimEx
         high: c.high,
         low: c.low,
         close: c.close,
-        ...(isExtended(dimExtended, c) && { color: c.close >= c.open ? DIM_UP : DIM_DOWN }),
+        ...(isExtended(dimExtended, c) && { color: DIM_HIGH_LOW }),
       }));
     case "columns":
       return drawn.map((c, i) => {
@@ -116,8 +116,6 @@ export function priceSeriesData(type: ChartType, drawn: readonly Candle[], dimEx
         const ext = isExtended(dimExtended, c);
         return { time: ts(c.time), close: c.close, color: up ? (ext ? DIM_UP : UP) : ext ? DIM_DOWN : DOWN };
       });
-    default:
-      return [];
   }
 }
 

@@ -51,7 +51,7 @@ describe("readChartState", () => {
       paneSizes: { price: 3, "rsi-1": 1 },
       overlays: ["insider", "example:proverbs"],
       compare: ["SPY", "BTC-USD"],
-      profile: { on: true, rows: 40 },
+      volumeProfile: { on: true, rows: 40 },
     };
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -266,15 +266,15 @@ describe("a chart's chart type and volume profile (#169)", () => {
   });
 
   it("shows no volume profile by default, or on a chart saved before #169, at 24 rows", () => {
-    expect(DEFAULT_CHART_STATE.profile).toEqual({ on: false, rows: 24 });
-    expect(readChartState({ window: "1Y" }).profile).toEqual({ on: false, rows: 24 });
+    expect(DEFAULT_CHART_STATE.volumeProfile).toEqual({ on: false, rows: 24 });
+    expect(readChartState({ window: "1Y" }).volumeProfile).toEqual({ on: false, rows: 24 });
   });
 
   it("keeps a whole row count from MIN_PROFILE_ROWS to MAX_PROFILE_ROWS, put within them", () => {
-    expect(readChartState({ profile: { on: true, rows: 50 } }).profile).toEqual({ on: true, rows: 50 });
-    expect(readChartState({ profile: { on: true, rows: 1 } }).profile.rows).toBe(MIN_PROFILE_ROWS);
-    expect(readChartState({ profile: { on: true, rows: 5000 } }).profile.rows).toBe(MAX_PROFILE_ROWS);
-    expect(readChartState({ profile: { on: true, rows: 30.6 } }).profile.rows).toBe(31);
-    expect(readChartState({ profile: { on: "yes", rows: "many" } }).profile).toEqual({ on: false, rows: 24 });
+    expect(readChartState({ volumeProfile: { on: true, rows: 50 } }).volumeProfile).toEqual({ on: true, rows: 50 });
+    expect(readChartState({ volumeProfile: { on: true, rows: 1 } }).volumeProfile.rows).toBe(MIN_PROFILE_ROWS);
+    expect(readChartState({ volumeProfile: { on: true, rows: 5000 } }).volumeProfile.rows).toBe(MAX_PROFILE_ROWS);
+    expect(readChartState({ volumeProfile: { on: true, rows: 30.6 } }).volumeProfile.rows).toBe(31);
+    expect(readChartState({ volumeProfile: { on: "yes", rows: "many" } }).volumeProfile).toEqual({ on: false, rows: 24 });
   });
 });

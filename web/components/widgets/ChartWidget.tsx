@@ -13,6 +13,7 @@ import {
   AreaSeries,
   BarSeries,
   BaselineSeries,
+  LineStyle,
   LineType,
   type IChartApi,
   type IPriceLine,
@@ -63,8 +64,7 @@ import {
   BAR_INTERVALS,
   MAX_PROFILE_ROWS,
   MIN_PROFILE_ROWS,
-  profileRows,
-  CHART_TYPES,
+  volumeProfileRows,
   CHART_WINDOWS,
   pickInterval,
   pickPreset,
@@ -80,7 +80,7 @@ import {
   type ChartView,
 } from "../../lib/chartState";
 import { chartTimeOptions } from "../../lib/chartTime";
-import { CHART_TYPE_LABEL, DOWN, heikinAshi, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
+import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
 import { useDrawingsStore } from "../../lib/drawingsStore";
 import { EXT_RANGES, historySessions, shownSessions } from "../../lib/extendedHours";
 import { asOfLabel, fetchBarsBefore, fetchHistory, HistoryError, NO_INTERVAL_BARS_CODE } from "../../lib/history";
@@ -146,7 +146,6 @@ type SeriesSet = {
 };
 
 const CANDLE_OPTIONS = { upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN };
-const LINE_COLOR = "#ff9900";
 
 /** The types whose series' own last value is hidden for a price line at the real last close. */
 const OWN_LAST_CLOSE: ReadonlySet<ChartType> = new Set(["heikinAshi", "hollow"]);
@@ -175,7 +174,7 @@ const PRICE_SERIES: Record<ChartType, (chart: IChartApi) => ISeriesApi<SeriesTyp
       bottomFillColor1: "rgba(255,61,61,0.04)",
       bottomFillColor2: "rgba(255,61,61,0.25)",
     }),
-  highLow: (chart) => chart.addCustomSeries(new HighLowSeries(), { color: "#4fc3f7" }),
+  highLow: (chart) => chart.addCustomSeries(new HighLowSeries(), { color: HIGH_LOW }),
   columns: (chart) => chart.addCustomSeries(new ColumnsSeries(), { color: LINE_COLOR }),
 };
 
@@ -194,7 +193,7 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
     const bar = drawn[drawn.length - 1];
     if (!OWN_LAST_CLOSE.has(chartType) || !bar) return;
     const up = bar.close >= (drawn[drawn.length - 2]?.close ?? bar.open);
-    const options = { price: bar.close, color: up ? UP : DOWN, lineWidth: 1 as const, lineStyle: 1, axisLabelVisible: true, title: "" };
+    const options = { price: bar.close, color: up ? UP : DOWN, lineWidth: 1 as const, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "" };
     if (lastClose) lastClose.applyOptions(options);
     else lastClose = price.createPriceLine(options);
   };
@@ -715,19 +714,23 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Worked out again whenever the bars in view change: the view moved, new bars, a rebuilt price
   // series, other settings. It is of the real bars, on a Heikin Ashi chart too.
   const drawProfileRef = useRef<() => void>(() => {});
+  // The drawn bars with the live quote's last bar, until new bars replace them.
+  const tickedBarsRef = useRef<{ drawn: Candle[]; bars: Candle[] } | null>(null);
   drawProfileRef.current = () => {
     const layer = profileLayerRef.current;
     const chart = chartRef.current;
     const price = seriesRef.current?.price;
     if (!layer || !chart || !price) return;
-    const { on, rows } = stateRef.current.profile;
+    const { on, rows } = stateRef.current.volumeProfile;
     if (!on) {
       layer.setProfile(null);
       layer.detach();
       return;
     }
     layer.attachTo(price);
-    layer.setProfile(volumeProfile(visibleBars(drawnRef.current, chart.timeScale().getVisibleLogicalRange()), rows));
+    const ticked = tickedBarsRef.current;
+    const bars = ticked && ticked.drawn === drawnRef.current ? ticked.bars : drawnRef.current;
+    layer.setProfile(volumeProfile(visibleBars(bars, chart.timeScale().getVisibleLogicalRange()), rows));
   };
 
   // ---- the chart itself: made once, its series and data updated in place ----
@@ -1068,7 +1071,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [drawn, indicatorValues, structureKey, hasBars]);
 
   // The volume profile, drawn again after the series above are (re)built, over new bars and with new settings.
-  useEffect(() => drawProfileRef.current(), [state.profile.on, state.profile.rows, priceSeries, drawn, hasBars]);
+  useEffect(() => drawProfileRef.current(), [state.volumeProfile.on, state.volumeProfile.rows, priceSeries, drawn, hasBars]);
 
   // The Chart Overlays' markers, set after the series above are (re)built.
   useEffect(() => {
@@ -1134,7 +1137,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setLiveBar({ drawn: drawnRef.current, bar: merged });
 
     // Only the last bar is drawn again, as the chart type draws it (a Heikin Ashi bar from the one before).
-    if (series) seriesRef.current?.tick([...drawnRef.current.filter((c) => c.time < merged.time), merged]);
+    if (series) {
+      const ticked = [...drawnRef.current.filter((c) => c.time < merged.time), merged];
+      seriesRef.current?.tick(ticked);
+      // The volume profile takes in the live bar's new high or low too.
+      tickedBarsRef.current = { drawn: drawnRef.current, bars: ticked };
+      drawProfileRef.current();
+    }
 
     // Keep the legend's OHLCV readout live too, but only while it's showing
     // the last candle (default view, or crosshair resting on it) — don't
@@ -1300,16 +1309,16 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         </select>
         <button
           type="button"
-          className={`chart-btn ${state.profile.on ? "active" : ""}`}
-          aria-pressed={state.profile.on}
+          className={`chart-btn ${state.volumeProfile.on ? "active" : ""}`}
+          aria-pressed={state.volumeProfile.on}
           aria-label="Volume profile"
-          title="Visible-range volume profile: volume by price over the bars in view"
-          onClick={() => save({ ...state, profile: { ...state.profile, on: !state.profile.on } })}
+          title="Visible-range volume volumeProfile: volume by price over the bars in view"
+          onClick={() => save({ ...state, volumeProfile: { ...state.volumeProfile, on: !state.volumeProfile.on } })}
         >
           VP
         </button>
-        {state.profile.on && (
-          <ProfileRowsInput rows={state.profile.rows} onChange={(rows) => save({ ...stateRef.current, profile: { ...stateRef.current.profile, rows } })} />
+        {state.volumeProfile.on && (
+          <ProfileRowsInput rows={state.volumeProfile.rows} onChange={(rows) => save({ ...stateRef.current, volumeProfile: { ...stateRef.current.volumeProfile, rows } })} />
         )}
         <ChartIndicatorsDialog
           copies={state.indicators}
@@ -1503,13 +1512,13 @@ function ProfileRowsInput({ rows, onChange }: { rows: number; onChange: (rows: n
       min={MIN_PROFILE_ROWS}
       max={MAX_PROFILE_ROWS}
       step={1}
-      aria-label="Profile rows"
+      aria-label="Volume profile rows"
       title={`Volume profile rows (${MIN_PROFILE_ROWS} to ${MAX_PROFILE_ROWS})`}
       value={draft}
       onChange={(e) => {
         setDraft(e.target.value);
         const n = Number(e.target.value);
-        if (e.target.value !== "" && Number.isInteger(n) && n === profileRows(n) && n !== rows) onChange(n);
+        if (e.target.value !== "" && Number.isInteger(n) && n === volumeProfileRows(n) && n !== rows) onChange(n);
       }}
       onBlur={() => setDraft(String(rows))}
     />

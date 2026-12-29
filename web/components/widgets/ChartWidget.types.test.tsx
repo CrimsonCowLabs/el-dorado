@@ -280,7 +280,7 @@ describe("the chart types", () => {
         allHours: false,
       } as PriceAlert,
     ];
-    show({ compare: ["SPY"], profile: { on: true, rows: 12 } });
+    show({ compare: ["SPY"], volumeProfile: { on: true, rows: 12 } });
     await loaded();
     await waitFor(() => expect(priceSeries().lines.some((l) => !l.removed && l.options.price === 120)).toBe(true));
     scrollTo(10, 40);
@@ -349,7 +349,7 @@ describe("the visible-range volume profile", () => {
     expect(profileLayer()).toBeUndefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Volume profile" }));
-    expect(savedState().profile).toEqual({ on: true, rows: 24 });
+    expect(savedState().volumeProfile).toEqual({ on: true, rows: 24 });
     await waitFor(() => expect(profileLayer()).toBeDefined());
 
     scrollTo(10, 30);
@@ -364,32 +364,46 @@ describe("the visible-range volume profile", () => {
     expect(next.rows[next.poc].low).toBeGreaterThan(first.rows[first.poc].high);
 
     fireEvent.click(screen.getByRole("button", { name: "Volume profile" }));
-    expect(savedState().profile).toEqual({ on: false, rows: 24 });
+    expect(savedState().volumeProfile).toEqual({ on: false, rows: 24 });
     await waitFor(() => expect(profileLayer()).toBeUndefined());
   });
 
   it("takes the row count typed, once it is a whole number in bounds, and keeps it per widget", async () => {
-    const view = show({ profile: { on: true, rows: 24 } });
+    const view = show({ volumeProfile: { on: true, rows: 24 } });
     await loaded();
     scrollTo(0, 49);
-    const rows = screen.getByLabelText("Profile rows") as HTMLInputElement;
+    const rows = screen.getByLabelText("Volume profile rows") as HTMLInputElement;
     fireEvent.change(rows, { target: { value: "1" } });
-    expect(savedState().profile).toEqual({ on: true, rows: 24 });
+    expect(savedState().volumeProfile).toEqual({ on: true, rows: 24 });
     fireEvent.change(rows, { target: { value: "12" } });
-    expect(savedState().profile).toEqual({ on: true, rows: 12 });
+    expect(savedState().volumeProfile).toEqual({ on: true, rows: 12 });
     await waitFor(() => expect(profileLayer()?.profile()?.rows).toHaveLength(12));
     expect(profileLayer()!.profile()).toEqual(volumeProfile(aapl, 12));
 
     view.unmount();
     fake.state.series.length = 0;
-    show({ profile: savedState().profile });
+    show({ volumeProfile: savedState().volumeProfile });
     await loaded();
-    expect((screen.getByLabelText("Profile rows") as HTMLInputElement).value).toBe("12");
+    expect((screen.getByLabelText("Volume profile rows") as HTMLInputElement).value).toBe("12");
     await waitFor(() => expect(profileLayer()?.profile()?.rows).toHaveLength(12));
   });
 
+  it("takes in the live bar as the quote moves it", async () => {
+    const view = show({ window: "1D", interval: "5m", volumeProfile: { on: true, rows: 8 } });
+    await loaded();
+    scrollTo(40, 49);
+    live.price = 200;
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>
+    );
+    const merged = { ...aapl[49], close: 200, high: 200 };
+    await waitFor(() => expect(profileLayer()?.profile()).toEqual(volumeProfile([...aapl.slice(40, 49), merged], 8)));
+  });
+
   it("profiles the real bars on a Heikin Ashi chart", async () => {
-    show({ chartType: "heikinAshi", profile: { on: true, rows: 10 } });
+    show({ chartType: "heikinAshi", volumeProfile: { on: true, rows: 10 } });
     await loaded();
     scrollTo(5, 25);
     await waitFor(() => expect(profileLayer()?.profile()).toEqual(volumeProfile(aapl.slice(5, 26), 10)));
