@@ -11,6 +11,9 @@
  * (which keeps the visible span).
  */
 
+import { MAX_COMPARED } from "./chartCompare";
+import { normalizeSymbol } from "./symbol";
+
 /** The Bar Intervals the picker offers: the ones the Price Bar store holds or builds (1m, 30m
  * and 4h from #159). */
 export const BAR_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const;
@@ -99,6 +102,12 @@ export type ChartState = {
    * registered now (its Plugin is switched off) is kept, and marked again once it is.
    */
   overlays: string[];
+  /**
+   * The symbols compared with the chart's own (#168), each drawn as its percent change from the
+   * first bar in view, in the order they were added. The chart's own symbol, should it be one
+   * (picked after it was compared), is kept but not drawn.
+   */
+  compare: string[];
 };
 
 export const DEFAULT_CHART_STATE: ChartState = {
@@ -110,6 +119,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   ext: false,
   paneSizes: {},
   overlays: ["earnings"],
+  compare: [],
 };
 
 /** The most Chart Overlays one chart keeps turned on. */
@@ -201,6 +211,17 @@ function readOverlays(raw: unknown): string[] {
   return out;
 }
 
+/** The saved compared symbols: each a plausible symbol once, at most MAX_COMPARED. */
+function readCompare(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const symbol = typeof item === "string" ? normalizeSymbol(item) : null;
+    if (symbol && !out.includes(symbol) && out.length < MAX_COMPARED) out.push(symbol);
+  }
+  return out;
+}
+
 /** A widget's saved chart state, every field checked and defaulted. */
 export function readChartState(raw: unknown): ChartState {
   if (!isObject(raw)) return DEFAULT_CHART_STATE;
@@ -225,7 +246,19 @@ export function readChartState(raw: unknown): ChartState {
     ext: typeof raw.ext === "boolean" ? raw.ext : d.ext,
     paneSizes,
     overlays: readOverlays(raw.overlays),
+    compare: readCompare(raw.compare),
   };
+}
+
+/** A symbol compared, after those already; nothing changes for one compared already or at MAX_COMPARED. */
+export function addCompare(state: ChartState, symbol: string): ChartState {
+  if (state.compare.includes(symbol) || state.compare.length >= MAX_COMPARED) return state;
+  return { ...state, compare: [...state.compare, symbol] };
+}
+
+/** A compared symbol removed. */
+export function removeCompare(state: ChartState, symbol: string): ChartState {
+  return { ...state, compare: state.compare.filter((s) => s !== symbol) };
 }
 
 /** A Chart Overlay turned on (after those already on) or off. */

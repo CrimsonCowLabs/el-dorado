@@ -8,7 +8,8 @@ import { useSymbolSearch } from "../../lib/symbolSearch";
  * The chart's symbol search (#158), on the Workspace's symbol lookup: the symbol shown in
  * the top bar opens it, as does typing while the chart is focused (`openWith` carries the
  * first key). Enter picks the highlighted match, or the typed symbol itself when nothing
- * matches yet; Escape closes it without letting the key restore a maximized chart.
+ * matches yet; Escape closes it without letting the key restore a maximized chart. The same search
+ * adds a compared symbol (#168), opened from its own button (`label`).
  */
 export default function ChartSymbolSearch({
   symbol,
@@ -17,6 +18,10 @@ export default function ChartSymbolSearch({
   onOpen,
   onClose,
   onPick,
+  label,
+  title = "Change symbol (or type it on the chart)",
+  inputLabel = "Symbol",
+  disabled = false,
 }: {
   symbol: string;
   open: boolean;
@@ -25,6 +30,13 @@ export default function ChartSymbolSearch({
   onOpen: () => void;
   onClose: () => void;
   onPick: (symbol: string) => void;
+  /** The closed search's button text, when it isn't `symbol`. */
+  label?: string;
+  /** The closed search's button title. */
+  title?: string;
+  /** The search input's accessible name and placeholder. */
+  inputLabel?: string;
+  disabled?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -47,8 +59,8 @@ export default function ChartSymbolSearch({
 
   if (!open) {
     return (
-      <button type="button" className="chart-symbol" title="Change symbol (or type it on the chart)" onClick={onOpen}>
-        {symbol}
+      <button type="button" className="chart-symbol" title={title} disabled={disabled} onClick={onOpen}>
+        {label ?? symbol}
       </button>
     );
   }
@@ -59,8 +71,8 @@ export default function ChartSymbolSearch({
       <input
         ref={inputRef}
         value={query}
-        aria-label="Symbol"
-        placeholder="Symbol"
+        aria-label={inputLabel}
+        placeholder={inputLabel}
         onChange={(e) => setQuery(e.target.value.toUpperCase())}
         onBlur={onClose}
         onKeyDown={(e) => {

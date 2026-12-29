@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activePreset,
+  addCompare,
   addIndicator,
   CHART_WINDOWS,
   COPY_COLORS,
@@ -10,6 +11,7 @@ import {
   pickInterval,
   pickPreset,
   readChartState,
+  removeCompare,
   removeIndicator,
   requestedInterval,
   toggleOverlay,
@@ -17,6 +19,7 @@ import {
   WINDOW_INTERVAL,
   type ChartState,
 } from "./chartState";
+import { MAX_COMPARED } from "./chartCompare";
 
 // #158: a chart widget's state is saved in its Workspace entry and read back here.
 describe("readChartState", () => {
@@ -45,6 +48,7 @@ describe("readChartState", () => {
       ext: true,
       paneSizes: { price: 3, "rsi-1": 1 },
       overlays: ["insider", "example:proverbs"],
+      compare: ["SPY", "BTC-USD"],
     };
 
     expect(readChartState(JSON.parse(JSON.stringify(state)))).toEqual(state);
@@ -221,5 +225,31 @@ describe("a chart's Chart Overlays", () => {
     const on = toggleOverlay(DEFAULT_CHART_STATE, "congress");
     expect(on.overlays).toEqual(["earnings", "congress"]);
     expect(toggleOverlay(on, "earnings").overlays).toEqual(["congress"]);
+  });
+});
+
+describe("a chart's compared symbols (#168)", () => {
+  it("compares none by default, and on a chart saved before #168", () => {
+    expect(DEFAULT_CHART_STATE.compare).toEqual([]);
+    expect(readChartState({ window: "1Y" }).compare).toEqual([]);
+  });
+
+  it("keeps each plausible symbol once, uppercased, at most MAX_COMPARED", () => {
+    expect(readChartState({ compare: ["spy", "SPY", 3, "a b", "", "^GSPC", "btc-usd"] }).compare).toEqual(["SPY", "^GSPC", "BTC-USD"]);
+    const many = Array.from({ length: MAX_COMPARED + 3 }, (_, i) => `S${i}`);
+    expect(readChartState({ compare: many }).compare).toHaveLength(MAX_COMPARED);
+    expect(readChartState({ compare: "SPY" }).compare).toEqual([]);
+  });
+
+  it("adds a symbol after those compared already, once, up to MAX_COMPARED, and removes one", () => {
+    const one = addCompare(DEFAULT_CHART_STATE, "SPY");
+    expect(one.compare).toEqual(["SPY"]);
+    expect(addCompare(one, "SPY")).toBe(one);
+    const two = addCompare(one, "QQQ");
+    expect(two.compare).toEqual(["SPY", "QQQ"]);
+    expect(removeCompare(two, "SPY").compare).toEqual(["QQQ"]);
+    let full = DEFAULT_CHART_STATE;
+    for (let i = 0; i < MAX_COMPARED; i++) full = addCompare(full, `S${i}`);
+    expect(addCompare(full, "LAST")).toBe(full);
   });
 });

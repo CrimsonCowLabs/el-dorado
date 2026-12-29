@@ -348,6 +348,35 @@
   color: var(--cw-flap-text);
 }
 
+/* A compared symbol's row (#168): its line's colour, its change from the first bar in view, and a
+   remove button, the one part of the legend that takes the pointer. */
+.chart-widget .chart-legend-compare {
+  align-items: center;
+}
+.chart-widget .chart-legend-swatch {
+  width: 10px;
+  height: 2px;
+}
+.chart-widget .chart-legend-remove {
+  pointer-events: auto;
+  font: inherit;
+  line-height: 1;
+  color: var(--cw-muted);
+  background: transparent;
+  border: 0;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.chart-widget .chart-legend-remove:hover,
+.chart-widget .chart-legend-remove:focus-visible {
+  color: var(--cw-flap-text);
+  background: var(--cw-flap-top);
+}
+.chart-widget .chart-symbol:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .chart-widget .chart-canvas {
   /* Pan and pinch belong to the chart on a tablet, not to the page. */
   touch-action: none;

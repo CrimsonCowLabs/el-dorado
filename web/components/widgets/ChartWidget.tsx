@@ -19,6 +19,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fmt, fmtBig, type Candle } from "../../lib/api";
+import { alignCloses, baseClose, baseIndex, compareColor, comparisonLine, formatPercent, MAX_COMPARED, percentFrom } from "../../lib/chartCompare";
 import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshness";
 import { MARKER_TOLERANCE, markerAt, MAX_SHOWN_EVENTS, placeOverlayEvents, type MarkerSpot, type OverlayEvents } from "../../lib/chartOverlays";
 import { fetchChartOverlays, fetchOverlayEvents, type ChartOverlayEvent } from "../../lib/chartOverlaysApi";
@@ -54,6 +55,7 @@ import {
 } from "../../lib/chartSeries";
 import {
   activePreset,
+  addCompare,
   addIndicator,
   BAR_INTERVALS,
   CHART_TYPES,
@@ -61,6 +63,7 @@ import {
   pickInterval,
   pickPreset,
   readChartState,
+  removeCompare,
   removeIndicator,
   requestedInterval,
   toggleOverlay,
@@ -90,6 +93,7 @@ import { OverlayLayer } from "./chartOverlayLayer";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
+import { useComparedBars } from "./useComparedBars";
 
 const ts = (t: number) => t as UTCTimestamp;
 
@@ -104,6 +108,10 @@ const CANVAS = {
   text: "#a4a9b0",
   font: '"Public Sans", system-ui, sans-serif',
 };
+
+/** The price series' own price format (lightweight-charts' default), put back when the last
+ * compared symbol goes (#168). */
+const PRICE_FORMAT = { type: "price", precision: 2, minMove: 0.01 } as const;
 
 /** How long after the last pan or zoom the view is saved to the Workspace. */
 const SAVE_VIEW_MS = 500;
@@ -603,6 +611,52 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The marker the pointer is over, or that was tapped (`pinned`), whose events are shown.
   const [overlayTip, setOverlayTip] = useState<{ spot: MarkerSpot; pinned: boolean } | null>(null);
 
+  // ---- symbol comparison (#168): other symbols as percent-change lines from the first bar in view ----
+  // The chart's own symbol, compared before it was picked, isn't drawn twice.
+  const compareKey = state.compare.filter((s) => s !== symbol).join(",");
+  const compareSymbols = useMemo(() => (compareKey ? compareKey.split(",") : []), [compareKey]);
+  // Each line's colour goes by its place in the saved list.
+  const allCompared = state.compare;
+  const compared = useComparedBars(compareSymbols, { range, sessions, interval, live }, drawn[0]?.time ?? null);
+  // Each compared symbol's close at each drawn bar.
+  const aligned = useMemo(() => {
+    const times = drawn.map((c) => c.time);
+    const out = new Map<string, (number | null)[]>();
+    for (const s of compareSymbols) out.set(s, alignCloses(times, compared.get(s)?.bars ?? []));
+    return out;
+  }, [drawn, compareSymbols, compared]);
+  const alignedRef = useRef(aligned);
+  alignedRef.current = aligned;
+  const [compareOpen, setCompareOpen] = useState(false);
+  // The lines, by symbol, on the chart there is now.
+  const compareLinesRef = useRef(new Map<string, ISeriesApi<"Line">>());
+  // The drawn bar the comparison is from: the first in view, null while nothing is compared.
+  const [compareBase, setCompareBase] = useState<number | null>(null);
+  const compareBaseRef = useRef<number | null>(null);
+  // The comparison drawn again from the first bar in view, when that bar is another (or `force`):
+  // each line rescaled so it meets the price there, and the price scale labelled as the change
+  // from that bar's close (chartCompare.ts says why not the library's percentage mode).
+  const rebaseRef = useRef<(force: boolean) => void>(() => {});
+  rebaseRef.current = (force) => {
+    const chart = chartRef.current;
+    const price = seriesRef.current?.price;
+    const lines = compareLinesRef.current;
+    const bars = drawnRef.current;
+    if (!chart || !price || lines.size === 0) return;
+    const base = baseIndex(chart.timeScale().getVisibleLogicalRange(), bars.length);
+    if (base === null || (!force && base === compareBaseRef.current)) return;
+    compareBaseRef.current = base;
+    setCompareBase(base);
+    const basePrice = bars[base].close;
+    const priceFormat = { type: "custom" as const, minMove: 0.01, formatter: (p: number) => formatPercent(percentFrom(p, basePrice)) };
+    price.applyOptions({ priceFormat });
+    const times = bars.map((c) => c.time);
+    for (const [s, line] of lines) {
+      line.applyOptions({ priceFormat });
+      line.setData(comparisonLine(times, alignedRef.current.get(s) ?? [], base, basePrice).map((p) => ({ ...p, time: ts(p.time) })));
+    }
+  };
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -649,6 +703,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     el.addEventListener("pointerleave", onLeave);
 
     const onRange = (r: ChartLogicalRange | null) => {
+      // A comparison is from the first bar in view, however the view moved.
+      rebaseRef.current(false);
       if (!r || !userDrivingRef.current) return;
       userMovedRef.current = true;
       pendingViewRef.current = null;
@@ -734,6 +790,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      compareLinesRef.current = new Map();
       setPriceSeries(null);
       drawnTimesRef.current = [];
     };
@@ -867,6 +924,32 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       timeScale.setVisibleLogicalRange(target);
     }
   }, [drawn, structureKey, showExtended, state.chartType, candles, older.exhausted, presetNonce, saveViewSoon, showDrawings]);
+
+  // The compared symbols' lines, added and removed with the list, and drawn again over new bars or
+  // a rebuilt price series (whose own price format the comparison sets again). With none left the
+  // price scale is the price's again.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !priceSeries) return;
+    const lines = compareLinesRef.current;
+    for (const [s, line] of lines) {
+      if (compareSymbols.includes(s)) continue;
+      chart.removeSeries(line);
+      lines.delete(s);
+    }
+    for (const s of compareSymbols) {
+      const line = lines.get(s) ?? chart.addSeries(LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: true });
+      line.applyOptions({ color: compareColor(Math.max(0, allCompared.indexOf(s))), title: s });
+      lines.set(s, line);
+    }
+    if (lines.size > 0) {
+      rebaseRef.current(true);
+    } else if (compareBaseRef.current !== null) {
+      priceSeries.applyOptions({ priceFormat: PRICE_FORMAT });
+      compareBaseRef.current = null;
+      setCompareBase(null);
+    }
+  }, [compareSymbols, allCompared, aligned, priceSeries, drawn]);
 
   // Each active Price Alert (#165) is a dashed amber line at its price, drawn again when the
   // series are rebuilt (which takes the old lines with them) or the alerts change.
@@ -1025,7 +1108,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // Typing a symbol while the chart is focused opens the symbol search with that key.
   const onChartKey = (e: React.KeyboardEvent) => {
-    if (search.open) return;
+    if (search.open || compareOpen) return;
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
     if (drawings.onKey(e)) return;
     // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
@@ -1049,6 +1132,25 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     setSearch({ open: true, with: e.key.toUpperCase() });
   };
 
+  // The legend's comparison (#168): each symbol's change from the base bar to the legend's bar.
+  const comparePercents = useMemo(() => {
+    if (!legend || compareSymbols.length === 0) return null;
+    const at = drawn.findIndex((c) => c.time === legend.time);
+    const base = compareBase !== null && compareBase < drawn.length ? compareBase : 0;
+    const own = formatPercent(percentFrom(legend.close, drawn[base]?.close));
+    const rows = compareSymbols.map((s) => {
+      const closes = aligned.get(s) ?? [];
+      const error = compared.get(s)?.error;
+      return {
+        symbol: s,
+        color: compareColor(Math.max(0, allCompared.indexOf(s))),
+        value: formatPercent(error || at < 0 ? null : percentFrom(closes[at], baseClose(closes, base))),
+        title: error ? error.message : undefined,
+      };
+    });
+    return { own, rows };
+  }, [legend, compareSymbols, drawn, compareBase, aligned, compared, allCompared]);
+
   const preset = activePreset(state);
   // What the bars really are, which isn't always the picked interval (VIX, crypto's 6M).
   const servedLabel = useMemo(() => servedIntervalLabel(drawn.map((c) => c.time)), [drawn]);
@@ -1062,6 +1164,20 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onOpen={() => setSearch({ open: true, with: "" })}
           onClose={() => setSearch({ open: false, with: "" })}
           onPick={pickSymbol}
+        />
+        <ChartSymbolSearch
+          symbol={symbol}
+          label="+ Compare"
+          title={state.compare.length >= MAX_COMPARED ? `At most ${MAX_COMPARED} symbols are compared` : "Compare another symbol, as percent change"}
+          inputLabel="Compare symbol"
+          disabled={state.compare.length >= MAX_COMPARED}
+          open={compareOpen}
+          openWith=""
+          onOpen={() => setCompareOpen(true)}
+          onClose={() => setCompareOpen(false)}
+          onPick={(s) => {
+            if (s !== symbol) save(addCompare(stateRef.current, s));
+          }}
         />
         <span className="chart-sep" />
         <div className="chart-group" role="group" aria-label="Bar Interval">
@@ -1212,7 +1328,26 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
                 <span>L <b className="down">{fmt(legend.low)}</b></span>
                 <span>C <b className={legend.close >= legend.open ? "up" : "down"}>{fmt(legend.close)}</b></span>
                 <span>Vol <b>{fmtBig(legend.volume)}</b></span>
+                {comparePercents && <b className="chart-legend-percent">{comparePercents.own}</b>}
               </div>
+              {comparePercents?.rows.map((r) => (
+                <div key={r.symbol} className="chart-legend-row chart-legend-compare">
+                  <span className="chart-legend-swatch" style={{ background: r.color }} />
+                  <span className="chart-legend-symbol">{r.symbol}</span>
+                  <b style={{ color: r.color }} title={r.title}>
+                    {r.value}
+                  </b>
+                  <button
+                    type="button"
+                    className="chart-legend-remove"
+                    aria-label={`Stop comparing ${r.symbol}`}
+                    title={`Stop comparing ${r.symbol}`}
+                    onClick={() => save(removeCompare(stateRef.current, r.symbol))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
               {indicatorRows.length > 0 && (
                 <div className="chart-legend-row">
                   {indicatorRows.map((r) => (
