@@ -27,6 +27,12 @@ import { openInviteStore } from "./invites.js";
 import { mountWorkspaceRoutes } from "./routes/workspace.js";
 import { openWorkspaceStore } from "./workspace.js";
 import { openDrawingStore } from "./drawings.js";
+import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
+import { openPriceAlertStore } from "./priceAlerts/store.js";
+import { startPriceAlertChecks } from "./priceAlerts/job.js";
+import { deliver, userChannels } from "./priceAlerts/delivery.js";
+import { CRYPTO_SYMBOLS } from "./providers/binance.js";
+import { getQuotesBySymbol } from "./routes/market.js";
 import { openUserStore } from "./userStore.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
 import { createSignInThrottle } from "./signInThrottle.js";
@@ -246,6 +252,11 @@ mountMarkerRoutes(app);
 // Drawings (#160): each User's trend lines, horizontal lines and the rest, per symbol, kept here
 // beside their Workspace so every chart of the symbol, on any device, shows the same ones.
 mountDrawingRoutes(app, openDrawingStore(db));
+// Price Alerts (#165, ADR-0028): each User's alerts on a price, kept here and checked by the job
+// started below, and the notices of those that fired.
+const priceAlertStore = openPriceAlertStore(db);
+const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
+mountPriceAlertRoutes(app, { store: priceAlertStore, allHours: watchedAllHours });
 // Chart Overlays (#164, ADR-0028): earnings, insider and Congress trades and each Plugin's events,
 // marked on the chart at their time.
 mountChartOverlayRoutes(app, chartOverlayRegistry);
@@ -321,6 +332,17 @@ startCongressTradesSync();
 // live fills from a Broker's update stream, or polls a Broker that has none. See
 // linkedPortfolioFills.ts.
 startFillImports(brokerRegistry);
+
+// #165: checks every User's active Price Alerts against live quotes every few seconds, through the
+// Market Data Source order, so they fire with no browser open; each that fires is kept as a notice
+// for the app and sent by the User's ntfy and Telegram. See priceAlerts/job.ts.
+startPriceAlertChecks({
+  store: priceAlertStore,
+  quotes: (symbols) => getQuotesBySymbol(symbols, { lastKnown: false }),
+  allHours: watchedAllHours,
+  channels: userChannels,
+  deliver: (configs, delivery) => deliver(configs, delivery),
+});
 
 // ADR-0020, #56: each trading day at 16:30 ET (30 minutes after an early close), brings daily Price
 // Bars up to date for every held and watched symbol and stores a Daily Valuation of every

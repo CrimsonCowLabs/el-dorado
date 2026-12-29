@@ -1,0 +1,161 @@
+// The Price Alerts HTTP API (#165): the current User's alerts, the notices of those that fired,
+// and a test message to each delivery channel. Behind the X-Api-Key check like every route of a
+// User's own data (ADR-0021): no answer holds another User's, and an id names an alert only
+// among the current User's.
+//
+//   GET    /api/alerts?symbol=AAPL  -> { alerts, allHours }: on one symbol (allHours says whether
+//                                      it is watched at all hours, as crypto is), or all of them
+//   POST   /api/alerts               { alert } -> 201 { alert }
+//   PUT    /api/alerts/:id           { alert } -> { alert }, after replacing it (pausing, resuming
+//                                      and editing are all this); it starts watching afresh
+//   DELETE /api/alerts/:id           -> 204, or 404 when the User has none by that id
+//   GET    /api/alerts/notices       -> { notices, unseen }: the latest that fired, newest first
+//   POST   /api/alerts/notices/seen  { upTo? } -> 204, marking them seen up to that id, or all
+//   POST   /api/alerts/channels/:channel/test  { <its Settings>? } -> { ok, message }
+//
+// An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
+// ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
+// the values in the body, as Test connection does: a string is an unsaved value, null none, and a
+// Setting left out is the saved one, so the browser can test a token it can never read. A Setting
+// set by environment always uses the env value. It always answers 200 once the body is valid:
+// a failed send is an answer, not an error.
+import { Router, type Express } from "express";
+import { currentUser, requireApiKey } from "../auth.js";
+import { resolveSetting, type SettingName } from "../config.js";
+import { alertInputProblem, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import {
+  ALERT_CHANNELS,
+  isNtfyTopicUrl,
+  isTelegramBotToken,
+  isTelegramChatId,
+  sendNtfy,
+  sendTelegram,
+  type AlertChannel,
+  type Fetch,
+} from "../priceAlerts/delivery.js";
+import { ALERTS_PER_USER, type PriceAlert, type PriceAlertStore } from "../priceAlerts/store.js";
+
+export interface PriceAlertRoutesDeps {
+  store: PriceAlertStore;
+  /** Whether a symbol is watched at all hours (crypto). */
+  allHours: (symbol: string) => boolean;
+  /** For a channel's test message; tests pass a fake. */
+  fetch?: Fetch;
+}
+
+const CHANNEL_SETTINGS: Record<AlertChannel, readonly SettingName[]> = {
+  ntfy: ["NTFY_TOPIC_URL", "NTFY_ACCESS_TOKEN"],
+  telegram: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"],
+};
+
+const TEST_MESSAGE = { title: "El Dorado: test alert", message: "This is a test. Your Price Alerts will arrive here." };
+
+/** The values a channel's test uses: the body's, else the saved ones; env always wins. */
+function testValues(
+  channel: AlertChannel,
+  body: unknown,
+  userId: number
+): { values: Partial<Record<SettingName, string>> } | { error: string } {
+  const sent = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const names = CHANNEL_SETTINGS[channel];
+  const values: Partial<Record<SettingName, string>> = {};
+  for (const [name, raw] of Object.entries(sent)) {
+    if (!(names as readonly string[]).includes(name)) return { error: `${name} isn't used to test ${channel}.` };
+    if (raw !== null && typeof raw !== "string") return { error: `${name} must be a string, or null.` };
+  }
+  for (const name of names) {
+    const resolved = resolveSetting(name, userId);
+    const value = resolved.source === "env" || !(name in sent) ? resolved.value : ((sent[name] as string | null)?.trim() ?? "");
+    if (value) values[name] = value;
+  }
+  return { values };
+}
+
+async function testChannel(channel: AlertChannel, values: Partial<Record<SettingName, string>>, fetchFn: Fetch) {
+  if (channel === "ntfy") {
+    const url = values.NTFY_TOPIC_URL;
+    if (!url) return { ok: false, message: "Set the ntfy topic URL first." };
+    if (!isNtfyTopicUrl(url)) return { ok: false, message: "The ntfy topic URL isn't an http(s) topic URL." };
+    const result = await sendNtfy({ url, token: values.NTFY_ACCESS_TOKEN }, TEST_MESSAGE, fetchFn);
+    return result.ok ? { ok: true, message: "Sent a test message to your ntfy topic." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
+  }
+  const botToken = values.TELEGRAM_BOT_TOKEN;
+  const chatId = values.TELEGRAM_CHAT_ID;
+  if (!botToken || !chatId) return { ok: false, message: "Set both the Telegram bot token and the chat ID first." };
+  if (!isTelegramBotToken(botToken)) return { ok: false, message: "The Telegram bot token isn't one @BotFather gives." };
+  if (!isTelegramChatId(chatId)) return { ok: false, message: "The Telegram chat ID isn't a chat's number or a channel's @name." };
+  const result = await sendTelegram({ botToken, chatId }, TEST_MESSAGE, fetchFn);
+  return result.ok ? { ok: true, message: "Sent a test message to your Telegram chat." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
+}
+
+function priceAlertsRouter({ store, allHours, fetch: fetchFn = fetch }: PriceAlertRoutesDeps) {
+  const router = Router();
+  const view = (alert: PriceAlert) => ({ ...alert, allHours: allHours(alert.symbol) });
+  const inputOf = (body: unknown): { input: PriceAlertInput } | { error: string } => {
+    const alert: unknown = (body as { alert?: unknown } | undefined)?.alert;
+    const problem = alertInputProblem(alert);
+    return problem ? { error: problem } : { input: alert as PriceAlertInput };
+  };
+
+  router.get("/", (req, res) => {
+    const { symbol } = req.query;
+    if (symbol !== undefined && typeof symbol !== "string") return res.status(400).json({ error: "Name one symbol." });
+    const alerts = store.list(currentUser(req).id, symbol).map(view);
+    res.json(symbol === undefined ? { alerts } : { alerts, allHours: allHours(symbol) });
+  });
+
+  router.post("/", (req, res) => {
+    const parsed = inputOf(req.body);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    const alert = store.create(currentUser(req).id, parsed.input);
+    if (!alert) return res.status(409).json({ error: `A User keeps at most ${ALERTS_PER_USER} Price Alerts.` });
+    res.status(201).json({ alert: view(alert) });
+  });
+
+  router.get("/notices", (req, res) => {
+    const limit = Number(req.query.limit);
+    res.json(store.notices(currentUser(req).id, Number.isInteger(limit) && limit > 0 ? limit : undefined));
+  });
+
+  router.post("/notices/seen", (req, res) => {
+    const upTo: unknown = req.body?.upTo;
+    if (upTo !== undefined && !Number.isInteger(upTo)) return res.status(400).json({ error: "upTo is a notice's id." });
+    store.markSeen(currentUser(req).id, upTo as number | undefined);
+    res.status(204).end();
+  });
+
+  router.post("/channels/:channel/test", async (req, res, next) => {
+    const channel = req.params.channel;
+    if (!(ALERT_CHANNELS as readonly string[]).includes(channel)) {
+      return res.status(404).json({ error: `There's no ${channel} channel: there are ${ALERT_CHANNELS.join(" and ")}.` });
+    }
+    const parsed = testValues(channel as AlertChannel, req.body, currentUser(req).id);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    try {
+      res.json(await testChannel(channel as AlertChannel, parsed.values, fetchFn));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put("/:id", (req, res) => {
+    const parsed = inputOf(req.body);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    const alert = store.update(currentUser(req).id, req.params.id, parsed.input);
+    if (!alert) return res.status(404).json({ error: "There's no such Price Alert." });
+    res.json({ alert: view(alert) });
+  });
+
+  router.delete("/:id", (req, res) => {
+    if (!store.remove(currentUser(req).id, req.params.id)) return res.status(404).json({ error: "There's no such Price Alert." });
+    res.status(204).end();
+  });
+
+  return router;
+}
+
+/** Mounts the Price Alerts API at /api/alerts behind the X-Api-Key check. It reads the API's
+ * blanket express.json() body, so it is mounted after it. */
+export function mountPriceAlertRoutes(app: Express, deps: PriceAlertRoutesDeps): void {
+  app.use("/api/alerts", requireApiKey, priceAlertsRouter(deps));
+}

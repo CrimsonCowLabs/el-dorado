@@ -66,6 +66,12 @@ export const SETTINGS = {
   // and "false" blocks every order on their Portfolios, from every source. Read on every order
   // through tradingEnabled() in orders.ts. The env var, when set, is every User's.
   TRADING_ENABLED: { tier: "advanced", default: "true", perUser: true },
+  // A Price Alert's delivery channels (#165, ADR-0028): each User's own ntfy topic and Telegram
+  // bot, which their alerts are sent to besides the app. Their env vars are the first Admin's.
+  NTFY_TOPIC_URL: { tier: "advanced", perUser: true, firstAdminEnv: true },
+  NTFY_ACCESS_TOKEN: { tier: "advanced", secret: true, perUser: true, firstAdminEnv: true },
+  TELEGRAM_BOT_TOKEN: { tier: "advanced", secret: true, perUser: true, firstAdminEnv: true },
+  TELEGRAM_CHAT_ID: { tier: "advanced", perUser: true, firstAdminEnv: true },
   // Sign-up mode (ADR-0021, #67): who can get an account. "closed", where an Admin adds every User
   // from Settings › Users, "invite" (#70), where an Admin's invite links let people sign up too, or
   // "open" (#71), where anyone at the sign-in page can. Read through signUpMode().

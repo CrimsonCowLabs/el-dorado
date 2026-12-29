@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { firstAdminHeaders, firstAdminSession } from "../auth.testSupport.js";
 import { FIRST_ADMIN_ID } from "../users.js";
-import { getSetting, openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
+import { getSetting, isPerUser, openSettingsStore, SETTINGS, SETTINGS_TABLE_SQL, setSettingsStore } from "../config.js";
 import { activeProvider } from "../llm/index.js";
 import { saveProviderSignIn } from "../llm/providerSignIn.js";
 
@@ -125,8 +125,31 @@ describe("GET /api/settings", () => {
         "TRADING_ENABLED",
         "SIGN_UP_MODE",
         "SHARED_AI",
+        "NTFY_TOPIC_URL",
+        "NTFY_ACCESS_TOKEN",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
       ].sort()
     );
+  });
+
+  it("reports a Price Alert's delivery channels (#165) as the User's own, with the tokens write-only, and checks their values", async () => {
+    const settings = byName((await call("GET")).body);
+    expect(settings.NTFY_TOPIC_URL).toMatchObject({ tier: "advanced", secret: false, value: null });
+    expect(settings.NTFY_ACCESS_TOKEN).toMatchObject({ secret: true, set: false });
+    expect(settings.TELEGRAM_BOT_TOKEN).toMatchObject({ secret: true, set: false });
+    expect((await call("PUT", { NTFY_TOPIC_URL: "not a url" })).status).toBe(400);
+    expect((await call("PUT", { TELEGRAM_BOT_TOKEN: "nope" })).status).toBe(400);
+    expect((await call("PUT", { TELEGRAM_CHAT_ID: "my chat" })).status).toBe(400);
+    const saved = await call("PUT", {
+      NTFY_TOPIC_URL: "https://ntfy.sh/my-alerts",
+      TELEGRAM_BOT_TOKEN: "123456:ABCdefGHIjklMNOpqrSTUvwxYZ_0123456",
+      TELEGRAM_CHAT_ID: "-1001234567890",
+    });
+    expect(saved.status).toBe(200);
+    expect(byName(saved.body).TELEGRAM_BOT_TOKEN).toMatchObject({ set: true, last4: "3456" });
+    expect(JSON.stringify(saved.body)).not.toContain("ABCdefGHI");
+    expect(isPerUser("NTFY_TOPIC_URL") && isPerUser("TELEGRAM_BOT_TOKEN")).toBe(true);
   });
 
   it("reports the Trading Switch as an Advanced Setting that is on by default, and takes only true or false", async () => {

@@ -85,7 +85,8 @@ async function call(method: string, path: string, headers: Record<string, string
 
 const hostOf = () => config.resolvePluginSetting("broker", "host", (raw) => raw, undefined).value;
 const names = (body: { settings: Array<{ name: string }> }) => body.settings.map((s) => s.name);
-/** The Settings a User who isn't an Admin sees: their own, their LLM Provider's and Trading Switch. */
+/** The Settings a User who isn't an Admin sees: their own, their LLM Provider's, Trading Switch and
+ * Price Alert delivery channels (#165). */
 const OWN_SETTINGS = [
   "LLM_PROVIDER",
   "LLM_MODEL",
@@ -99,6 +100,10 @@ const OWN_SETTINGS = [
   "GROQ_VISION_MODEL",
   "FALLBACK_LLM_PROVIDER",
   "TRADING_ENABLED",
+  "NTFY_TOPIC_URL",
+  "NTFY_ACCESS_TOKEN",
+  "TELEGRAM_BOT_TOKEN",
+  "TELEGRAM_CHAT_ID",
 ];
 
 describe("the server's Settings", () => {

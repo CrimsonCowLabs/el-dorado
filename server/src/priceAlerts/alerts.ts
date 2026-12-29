@@ -1,0 +1,285 @@
+// Price Alerts (#165, ADR-0028): a condition on a symbol's price that the User's own server
+// checks, so it fires with no browser open. This module is the pure part: what an alert is, the
+// shape the API takes, and the checker, which takes an alert, a quote, the time and what the
+// last check saw, and says whether the alert fires. The store (store.ts) keeps alerts in
+// terminal.db, the job (job.ts) feeds the checker live quotes through the Market Data Source
+// order, and delivery.ts sends what fires to the User's ntfy and Telegram.
+//
+// Alerts on line Drawings (#166) and on Indicators (#171) build on the same conditions, firing
+// modes and delivery: only what the price is compared with changes.
+import { marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
+
+/** What the price is compared with the alert's level by. */
+export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
+export type AlertCondition = (typeof ALERT_CONDITIONS)[number];
+
+/** `once` fires and is done (the alert is then triggered); `once-per-bar` fires at most once in
+ * each bar of its Bar Interval and stays active. */
+export const ALERT_FIRINGS = ["once", "once-per-bar"] as const;
+export type AlertFiring = (typeof ALERT_FIRINGS)[number];
+
+/** The chart's Bar Intervals, as its top bar names them (web/lib/chartState.ts). */
+export const ALERT_BAR_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"] as const;
+export type AlertBarInterval = (typeof ALERT_BAR_INTERVALS)[number];
+
+/** The equity Market Sessions a stock alert may watch (ADR-0012): every one but `closed`. */
+export const ALERT_SESSIONS = ["overnight", "early", "core", "late"] as const;
+export type AlertSession = (typeof ALERT_SESSIONS)[number];
+
+/** An active alert is checked; a paused one waits; a triggered one fired `once` and is done. */
+export const ALERT_STATUSES = ["active", "paused", "triggered"] as const;
+export type AlertStatus = (typeof ALERT_STATUSES)[number];
+
+/** The longest note a User can add to an alert's message. */
+export const ALERT_NOTE_MAX_LENGTH = 200;
+
+/** What the User sets on an alert. */
+export interface PriceAlertInput {
+  symbol: string;
+  condition: AlertCondition;
+  /** The price level the condition compares with. */
+  price: number;
+  firing: AlertFiring;
+  /** The Bar Interval a once-per-bar alert counts its bars in. */
+  interval: AlertBarInterval;
+  /** The Market Sessions a stock alert watches. Crypto is watched at all hours, whatever this says. */
+  sessions: AlertSession[];
+  /** Words added to the alert's message, or "". */
+  note: string;
+  status: AlertStatus;
+}
+
+/** What the checker remembers between checks. */
+export interface AlertState {
+  /** The price the last check saw, which a crossing is measured from. */
+  lastPrice: number | null;
+  /** The bar a once-per-bar alert last fired in (barKey), so it fires again only in another. */
+  lastFiredBar: string | null;
+}
+
+export const NO_ALERT_STATE: AlertState = { lastPrice: null, lastFiredBar: null };
+
+/** One quote the checker reads: its price, its Market Data Source and when the price was made. */
+export interface AlertQuote {
+  price: number;
+  /** The quote's `source`: a built-in provider's name or `plugin:<id>`. */
+  source: string;
+  /** When the price was made, in epoch milliseconds, or null when the source doesn't say. */
+  time: number | null;
+}
+
+/** What fired: the price, where it came from and whether it was real-time. */
+export interface AlertFire {
+  price: number;
+  source: string;
+  delayed: boolean;
+  /** When it fired, epoch milliseconds. */
+  at: number;
+}
+
+export type AlertCheck =
+  /** Nothing was checked (a session the alert doesn't watch, or no price): nothing changes. */
+  | { kind: "skip" }
+  /** Checked, and it didn't fire: the state to keep. */
+  | { kind: "watch"; state: AlertState }
+  /** It fires: the state to keep and what fired. A `once` alert is then triggered. */
+  | { kind: "fire"; state: AlertState; fire: AlertFire };
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const oneOf = <T extends string>(choices: readonly T[], v: unknown): v is T => typeof v === "string" && (choices as readonly string[]).includes(v);
+// The web app's symbols (web/lib/symbol.ts), as a Drawing's: AAPL, BRK-B, ^GSPC, EURUSD=X, M&M.NS.
+const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
+
+/** Whether a value is a symbol an alert can watch. */
+export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" && SYMBOL_RE.test(v);
+
+/** Why a value isn't an alert's input, or null when it is one. */
+export function alertInputProblem(value: unknown): string | null {
+  if (!isObject(value)) return "A Price Alert is an object.";
+  const { symbol, condition, price, firing, interval, sessions, note, status } = value;
+  if (!isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
+  if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return "A Price Alert's price is a number above 0.";
+  if (!oneOf(ALERT_FIRINGS, firing)) return `A Price Alert fires ${ALERT_FIRINGS.join(" or ")}.`;
+  if (!oneOf(ALERT_BAR_INTERVALS, interval)) return `A Price Alert's Bar Interval is one of ${ALERT_BAR_INTERVALS.join(", ")}.`;
+  if (!Array.isArray(sessions) || !sessions.every((s) => oneOf(ALERT_SESSIONS, s))) {
+    return `A Price Alert's Market Sessions are among ${ALERT_SESSIONS.join(", ")}.`;
+  }
+  if (sessions.length === 0) return "A Price Alert watches at least one Market Session.";
+  if (typeof note !== "string" || note.length > ALERT_NOTE_MAX_LENGTH) return `A Price Alert's note is up to ${ALERT_NOTE_MAX_LENGTH} characters.`;
+  if (!oneOf(ALERT_STATUSES, status)) return `A Price Alert's status is one of ${ALERT_STATUSES.join(", ")}.`;
+  return null;
+}
+
+/** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
+export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
+  const { symbol, condition, price, firing, interval, sessions, note, status } = value;
+  return { symbol, condition, price, firing, interval, sessions: ALERT_SESSIONS.filter((s) => sessions.includes(s)), note: note.trim(), status };
+}
+
+// ---- the checker ----
+
+/** A source whose quotes are delayed whatever their time says: Stooq's are end-of-day or delayed,
+ * and FRED's VIX is the last daily close. */
+const DELAYED_SOURCES = new Set(["stooq", "fred"]);
+
+/** How much older than the check a price may be and still count as real-time. A delayed feed's
+ * prices are 15 minutes old or more. */
+export const REAL_TIME_WITHIN_MS = 5 * 60_000;
+
+/** A quote's time in epoch milliseconds: the built-in providers give seconds, a Plugin's source
+ * milliseconds (Plugin API 1.2.0). */
+export function quoteTimeMs(time: number | null | undefined): number | null {
+  if (typeof time !== "number" || !Number.isFinite(time) || time <= 0) return null;
+  return time < 1e11 ? time * 1000 : time;
+}
+
+/** Whether a price is delayed rather than real-time: from a source that delays, or made more than
+ * REAL_TIME_WITHIN_MS before the check. A price whose source doesn't say when it was made, from
+ * a source that doesn't delay, is real-time. */
+export function isDelayed(quote: AlertQuote, now: number): boolean {
+  if (DELAYED_SOURCES.has(quote.source)) return true;
+  return quote.time !== null && now - quote.time > REAL_TIME_WITHIN_MS;
+}
+
+const BUILT_IN_SOURCE_NAMES: Record<string, string> = {
+  nasdaq: "Nasdaq",
+  yahoo: "Yahoo",
+  "yahoo-chart": "Yahoo",
+  stooq: "Stooq",
+  finnhub: "Finnhub",
+  binance: "Binance",
+  kraken: "Kraken",
+  coingecko: "CoinGecko",
+  fred: "FRED",
+};
+
+/** A Market Data Source's name in an alert's message: a built-in provider's, or a Plugin's id. */
+export function sourceLabel(source: string): string {
+  if (source.startsWith("plugin:")) return source.slice("plugin:".length);
+  return BUILT_IN_SOURCE_NAMES[source] ?? source;
+}
+
+/** Where the bar of a session-aware interval starts: whole steps of `minutes` from the open of
+ * the Market Session the time is in, as the chart's 4h bars do (priceHistory.ts), so no bar
+ * spans two sessions. A time in no session falls on the clock's grid. */
+function sessionStepStart(seconds: number, minutes: number): number {
+  const at = new Date(seconds * 1000);
+  const { equity } = marketSession(at);
+  const day = tradingDayOf(at);
+  const session = day === null ? undefined : tradingDaySessions(day)?.find((s) => s.equity === equity);
+  const step = minutes * 60;
+  if (!session) return Math.floor(seconds / step) * step;
+  const sinceOpen = (etMinutesSinceMidnight(at) - session.open + 1440) % 1440;
+  return Math.floor(seconds / 60) * 60 - (sinceOpen % minutes) * 60;
+}
+
+const MINUTE_STEPS: Partial<Record<AlertBarInterval, number>> = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240 };
+
+/**
+ * Which bar of `interval` the instant `at` (epoch ms) falls in, as a key: two instants share a bar
+ * exactly when their keys are equal. Up to 30m, bars start on the clock's grid; 1h and 4h bars
+ * start from a stock's Market Session open, and on the clock's grid for crypto (`allHours`). A
+ * stock's 1D bar is its trading day (an overnight session's evening is the next day's), crypto's
+ * the UTC day; 1W starts on the Monday of that day's week and 1M on the 1st of its month.
+ */
+export function barKey(interval: AlertBarInterval, at: number, allHours: boolean): string {
+  const seconds = Math.floor(at / 1000);
+  const steps = MINUTE_STEPS[interval];
+  if (steps !== undefined) {
+    const step = steps * 60;
+    const start = steps >= 60 && !allHours ? sessionStepStart(seconds, steps) : Math.floor(seconds / step) * step;
+    return `${interval}:${start}`;
+  }
+  const day = (!allHours && tradingDayOf(new Date(at))) || new Date(at).toISOString().slice(0, 10);
+  if (interval === "1D") return `1D:${day}`;
+  if (interval === "1M") return `1M:${day.slice(0, 7)}`;
+  const date = new Date(`${day}T00:00:00Z`);
+  const sinceMonday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - sinceMonday);
+  return `1W:${date.toISOString().slice(0, 10)}`;
+}
+
+/** Whether the price `previous` then `current` meets the condition against `level`. A crossing
+ * needs a price from the last check: the first check only remembers it. */
+export function conditionMet(condition: AlertCondition, level: number, previous: number | null, current: number): boolean {
+  switch (condition) {
+    case "greater-than":
+      return current > level;
+    case "less-than":
+      return current < level;
+    case "crossing-up":
+      return previous !== null && previous < level && current >= level;
+    case "crossing-down":
+      return previous !== null && previous > level && current <= level;
+    case "crossing":
+      return previous !== null && ((previous < level && current >= level) || (previous > level && current <= level));
+  }
+}
+
+/**
+ * Checks one alert against one quote at `now` (epoch ms), given what the last check saw. A stock
+ * alert (not `allHours`) is checked only on a price made in a Market Session it watches: the
+ * session at the quote's time, or at `now` when the quote doesn't say. A price outside them is
+ * skipped and not remembered, so a crossing is measured from the last price the alert watched.
+ * A once-per-bar alert fires at most once in each bar of its Bar Interval.
+ */
+export function checkAlert(
+  alert: Pick<PriceAlertInput, "condition" | "price" | "firing" | "interval" | "sessions">,
+  quote: AlertQuote | null,
+  state: AlertState,
+  now: number,
+  allHours: boolean
+): AlertCheck {
+  if (!quote || !Number.isFinite(quote.price)) return { kind: "skip" };
+  const madeAt = quote.time ?? now;
+  if (!allHours) {
+    const { equity } = marketSession(new Date(madeAt));
+    if (equity === "closed" || !(alert.sessions as string[]).includes(equity)) return { kind: "skip" };
+  }
+  const met = conditionMet(alert.condition, alert.price, state.lastPrice, quote.price);
+  const bar = alert.firing === "once-per-bar" ? barKey(alert.interval, now, allHours) : null;
+  const watched: AlertState = { lastPrice: quote.price, lastFiredBar: state.lastFiredBar };
+  if (!met || (bar !== null && bar === state.lastFiredBar)) return { kind: "watch", state: watched };
+  return {
+    kind: "fire",
+    state: { lastPrice: quote.price, lastFiredBar: bar },
+    fire: { price: quote.price, source: quote.source, delayed: isDelayed(quote, now), at: now },
+  };
+}
+
+// ---- the message ----
+
+const CONDITION_WORDS: Record<AlertCondition, string> = {
+  crossing: "crossed",
+  "crossing-up": "crossed up through",
+  "crossing-down": "crossed down through",
+  "greater-than": "is above",
+  "less-than": "is below",
+};
+
+/** A price as an alert's message shows it: cents from a dollar up, four significant figures below. */
+export function formatAlertPrice(price: number): string {
+  if (Math.abs(price) >= 1) return price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return String(Number(price.toPrecision(4)));
+}
+
+/** How the condition reads: "crossing up 200.00". */
+export function describeCondition(alert: Pick<PriceAlertInput, "condition" | "price">): string {
+  const words: Record<AlertCondition, string> = {
+    crossing: "crossing",
+    "crossing-up": "crossing up",
+    "crossing-down": "crossing down",
+    "greater-than": "greater than",
+    "less-than": "less than",
+  };
+  return `${words[alert.condition]} ${formatAlertPrice(alert.price)}`;
+}
+
+/** What an alert says when it fires: the symbol, what happened, the price and the Market Data
+ * Source it came from, whether that price was real-time or delayed, then the User's note. */
+export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition" | "price" | "note">, fire: AlertFire): string {
+  const what = `${alert.symbol} ${CONDITION_WORDS[alert.condition]} ${formatAlertPrice(alert.price)}`;
+  const from = `${formatAlertPrice(fire.price)} from ${sourceLabel(fire.source)}, ${fire.delayed ? "delayed" : "real-time"}`;
+  return `${what}: ${from}.${alert.note ? ` ${alert.note}` : ""}`;
+}

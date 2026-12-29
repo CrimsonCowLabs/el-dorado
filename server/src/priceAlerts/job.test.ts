@@ -1,0 +1,141 @@
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PriceAlertInput } from "./alerts.js";
+import type { ChannelConfigs } from "./delivery.js";
+import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
+import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
+
+// The Price Alert checks (#165), with a fake quote feed and fake channels: nothing here calls a
+// provider, ntfy or Telegram, and no browser is open.
+const ANN = 1;
+const BEA = 2;
+const CORE = Date.parse("2026-12-29T15:00:00Z"); // 10:00 ET
+const LATE = Date.parse("2026-12-29T22:00:00Z"); // 17:00 ET
+const input: PriceAlertInput = {
+  symbol: "AAPL",
+  condition: "crossing",
+  price: 200,
+  firing: "once",
+  interval: "1D",
+  sessions: ["core"],
+  note: "",
+  status: "active",
+};
+
+let db: Database.Database;
+let store: PriceAlertStore;
+let prices: Record<string, JobQuote>;
+let now: number;
+let deliveries: Array<{ configs: ChannelConfigs; message: string }>;
+let channels: Record<number, ChannelConfigs>;
+let asked: string[][];
+
+const deps = (): PriceAlertJobDeps => ({
+  store,
+  quotes: async (symbols) => {
+    asked.push(symbols);
+    return new Map(symbols.filter((s) => prices[s]).map((s) => [s, prices[s]]));
+  },
+  allHours: (symbol) => symbol === "BTC",
+  channels: (userId) => channels[userId] ?? {},
+  deliver: async (configs, delivery) => {
+    deliveries.push({ configs, message: delivery.message });
+    return { ...(configs.ntfy ? { ntfy: { ok: true as const } } : {}), ...(configs.telegram ? { telegram: { ok: false as const, error: "chat not found" } } : {}) };
+  },
+  now: () => now,
+  log: () => {},
+});
+const tick = async (price: number, at = now + 15_000, symbol = "AAPL", source = "nasdaq") => {
+  now = at;
+  prices[symbol] = { price, source, time: null };
+  return checkPriceAlerts(deps());
+};
+
+beforeEach(() => {
+  db = new Database(":memory:");
+  store = openPriceAlertStore(db);
+  prices = {};
+  now = CORE;
+  deliveries = [];
+  channels = {};
+  asked = [];
+});
+afterEach(() => db.close());
+
+describe("checkPriceAlerts", () => {
+  it("fires a crossing alert once when the price crosses, kept for the app's next visit", async () => {
+    const alert = store.create(ANN, input)!;
+    expect(await tick(199)).toEqual([]);
+    const fired = await tick(201);
+    expect(fired).toHaveLength(1);
+    expect(await tick(199)).toEqual([]);
+    expect(await tick(201)).toEqual([]);
+    expect(store.get(ANN, alert.id)!.status).toBe("triggered");
+    expect(store.notices(ANN)).toEqual({
+      unseen: 1,
+      notices: [expect.objectContaining({ symbol: "AAPL", message: "AAPL crossed 200.00: 201.00 from Nasdaq, real-time.", seen: false })],
+    });
+  });
+
+  it("names the source and says a delayed price is delayed", async () => {
+    store.create(ANN, { ...input, condition: "greater-than" });
+    now = CORE;
+    prices.AAPL = { price: 201, source: "plugin:tastytrade", time: (CORE - 15 * 60_000) / 1000 };
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice.message).toBe("AAPL is above 200.00: 201.00 from tastytrade, delayed.");
+    expect(notice).toMatchObject({ source: "plugin:tastytrade", delayed: true, price: 201 });
+  });
+
+  it("fires a once-per-bar alert at most once per bar", async () => {
+    store.create(ANN, { ...input, condition: "greater-than", firing: "once-per-bar", interval: "1m" });
+    const times = [0, 20, 40, 60, 80, 100, 120].map((s) => CORE + s * 1000);
+    const fired = [];
+    for (const at of times) fired.push((await tick(201, at)).length);
+    // Bars start at 15:00:00, 15:01:00 and 15:02:00 UTC.
+    expect(fired).toEqual([1, 0, 0, 1, 0, 0, 1]);
+  });
+
+  it("doesn't ask for or fire a core stock alert out of core hours, and watches crypto then", async () => {
+    store.create(ANN, { ...input, condition: "greater-than" });
+    store.create(ANN, { ...input, symbol: "BTC", condition: "greater-than" });
+    const fired = await tick(250, LATE);
+    expect(asked).toEqual([["BTC"]]);
+    expect(fired).toEqual([]);
+    prices.BTC = { price: 250, source: "binance", time: null };
+    expect((await checkPriceAlerts(deps())).map((n) => n.symbol)).toEqual(["BTC"]);
+  });
+
+  it("checks every alert on a symbol against one quote", async () => {
+    store.create(ANN, input);
+    store.create(BEA, input);
+    await tick(199);
+    await tick(201);
+    expect(asked).toEqual([["AAPL"], ["AAPL"]]);
+    expect(store.notices(ANN).notices).toHaveLength(1);
+    expect(store.notices(BEA).notices).toHaveLength(1);
+  });
+
+  it("sends a fire to its own User's channels and keeps how each took it", async () => {
+    channels[ANN] = { ntfy: { url: "https://ntfy.example/ann" }, telegram: { botToken: "1:x", chatId: "42" } };
+    store.create(ANN, { ...input, condition: "greater-than" });
+    store.create(BEA, { ...input, condition: "greater-than" });
+    await tick(201);
+    expect(deliveries).toEqual([{ configs: channels[ANN], message: "AAPL is above 200.00: 201.00 from Nasdaq, real-time." }]);
+    expect(store.notices(ANN).notices[0].deliveries).toEqual({ ntfy: { ok: true }, telegram: { ok: false, error: "chat not found" } });
+    expect(store.notices(BEA).notices[0].deliveries).toEqual({});
+  });
+
+  it("leaves an alert alone when the quote doesn't come", async () => {
+    const alert = store.create(ANN, { ...input, condition: "greater-than" })!;
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(store.get(ANN, alert.id)!.status).toBe("active");
+  });
+
+  it("never checks a paused alert", async () => {
+    const alert = store.create(ANN, { ...input, condition: "greater-than" })!;
+    store.update(ANN, alert.id, { ...input, condition: "greater-than", status: "paused" });
+    const quotes = vi.fn(deps().quotes);
+    await checkPriceAlerts({ ...deps(), quotes });
+    expect(quotes).not.toHaveBeenCalled();
+  });
+});

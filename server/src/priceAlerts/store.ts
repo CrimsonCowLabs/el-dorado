@@ -1,0 +1,275 @@
+// Where Price Alerts (#165) are kept: each User's alerts and the notices of the ones that fired,
+// in terminal.db beside their Drawings, so they survive a restart and no other User sees them
+// (ADR-0021: every row has its User's id).
+//
+// An alert's checker state (the last price seen, the bar it last fired in) is kept beside it.
+// A User's edit bumps the alert's revision and forgets that state; the job's check is recorded
+// only against the revision it checked, so a check that was running while the User edited (or
+// paused, or deleted) the alert never undoes the edit or fires the old condition.
+import { randomUUID } from "node:crypto";
+import type Database from "better-sqlite3";
+import { USER_ID_COLUMN_DDL } from "../users.js";
+import { alertInputOf, NO_ALERT_STATE, type AlertFire, type AlertState, type PriceAlertInput } from "./alerts.js";
+
+/** The most alerts a User keeps, active or not. */
+export const ALERTS_PER_USER = 500;
+/** The most notices a User's list holds; older ones go as new ones come. */
+export const NOTICES_KEPT = 200;
+
+export interface PriceAlert extends PriceAlertInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  /** When a `once` alert fired and was done, else null. */
+  triggeredAt: string | null;
+  /** When it last fired, once or once per bar, else null. */
+  lastFiredAt: string | null;
+}
+
+/** A fired alert, as the app shows it and the channels were sent it. */
+export interface AlertNotice {
+  id: number;
+  alertId: string;
+  symbol: string;
+  message: string;
+  price: number;
+  source: string;
+  delayed: boolean;
+  firedAt: string;
+  seen: boolean;
+  /** How each delivery channel the User has set up took it; empty until delivery is done. */
+  deliveries: Record<string, { ok: boolean; error?: string }>;
+}
+
+/** An active alert, with its User and what the checker needs. */
+export interface CheckedAlert {
+  userId: number;
+  alert: PriceAlert;
+  state: AlertState;
+  revision: number;
+}
+
+export interface PriceAlertStore {
+  /** The User's alerts, oldest first, on one symbol or all. */
+  list(userId: number, symbol?: string): PriceAlert[];
+  get(userId: number, id: string): PriceAlert | null;
+  /** Makes an alert; null when the User already has ALERTS_PER_USER. */
+  create(userId: number, input: PriceAlertInput): PriceAlert | null;
+  /** Replaces one of the User's alerts, forgetting what its checks saw; null when they have none by that id. */
+  update(userId: number, id: string, input: PriceAlertInput): PriceAlert | null;
+  remove(userId: number, id: string): boolean;
+  /** Every User's active alerts. */
+  active(): CheckedAlert[];
+  /** Keeps what a check of `revision` saw. Nothing changes when the alert has since been edited
+   * or deleted, or isn't active. */
+  recordWatch(checked: CheckedAlert, state: AlertState): void;
+  /** Records a fire of `revision`: keeps its state, makes a `once` alert triggered and adds a
+   * notice. Null, with nothing changed, when the alert has since been edited, deleted or paused. */
+  recordFire(checked: CheckedAlert, state: AlertState, fire: AlertFire, message: string): AlertNotice | null;
+  /** Keeps how the channels took a notice. */
+  recordDeliveries(userId: number, noticeId: number, deliveries: AlertNotice["deliveries"]): void;
+  /** The User's latest notices, newest first, and how many they haven't seen. */
+  notices(userId: number, limit?: number): { notices: AlertNotice[]; unseen: number };
+  /** Marks the User's notices seen, up to and including `upTo`, or all of them. */
+  markSeen(userId: number, upTo?: number): void;
+}
+
+const PRICE_ALERTS_SQL = `
+CREATE TABLE IF NOT EXISTS price_alerts (
+  ${USER_ID_COLUMN_DDL},
+  id TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  status TEXT NOT NULL,
+  data TEXT NOT NULL,
+  state TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  triggered_at TEXT,
+  last_fired_at TEXT,
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS price_alerts_active ON price_alerts (status);
+CREATE TABLE IF NOT EXISTS price_alert_notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ${USER_ID_COLUMN_DDL},
+  alert_id TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  message TEXT NOT NULL,
+  price REAL NOT NULL,
+  source TEXT NOT NULL,
+  delayed INTEGER NOT NULL,
+  fired_at TEXT NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0,
+  deliveries TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS price_alert_notices_by_user ON price_alert_notices (user_id, id);
+`;
+
+/** The tables a deleted User's rows go from (usersData.ts). */
+export const PRICE_ALERT_TABLES = ["price_alerts", "price_alert_notices"] as const;
+
+type AlertRow = {
+  user_id: number;
+  id: string;
+  data: string;
+  state: string;
+  revision: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  triggered_at: string | null;
+  last_fired_at: string | null;
+};
+
+type NoticeRow = {
+  id: number;
+  alert_id: string;
+  symbol: string;
+  message: string;
+  price: number;
+  source: string;
+  delayed: number;
+  fired_at: string;
+  seen: number;
+  deliveries: string;
+};
+
+function alertOf(row: AlertRow): PriceAlert {
+  const input = JSON.parse(row.data) as PriceAlertInput;
+  return {
+    id: row.id,
+    ...input,
+    status: row.status as PriceAlert["status"],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    triggeredAt: row.triggered_at,
+    lastFiredAt: row.last_fired_at,
+  };
+}
+
+function noticeOf(row: NoticeRow): AlertNotice {
+  return {
+    id: row.id,
+    alertId: row.alert_id,
+    symbol: row.symbol,
+    message: row.message,
+    price: row.price,
+    source: row.source,
+    delayed: row.delayed === 1,
+    firedAt: row.fired_at,
+    seen: row.seen === 1,
+    deliveries: JSON.parse(row.deliveries) as AlertNotice["deliveries"],
+  };
+}
+
+/** Opens the Price Alerts kept in `db`, making their tables on first use. */
+export function openPriceAlertStore(db: Database.Database, now: () => number = Date.now): PriceAlertStore {
+  db.exec(PRICE_ALERTS_SQL);
+  const iso = () => new Date(now()).toISOString();
+  const COLUMNS = "user_id, id, data, state, revision, status, created_at, updated_at, triggered_at, last_fired_at";
+  const listAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? ORDER BY rowid`);
+  const listSymbol = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? AND symbol = ? ORDER BY rowid`);
+  const getOne = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE user_id = ? AND id = ?`);
+  const count = db.prepare("SELECT COUNT(*) AS n FROM price_alerts WHERE user_id = ?");
+  const insert = db.prepare(
+    `INSERT INTO price_alerts (user_id, id, symbol, status, data, state, revision, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  );
+  const replace = db.prepare(
+    `UPDATE price_alerts SET symbol = ?, status = ?, data = ?, state = ?, revision = revision + 1, updated_at = ?,
+       triggered_at = CASE WHEN ? = 'triggered' THEN triggered_at ELSE NULL END
+     WHERE user_id = ? AND id = ?`
+  );
+  const del = db.prepare("DELETE FROM price_alerts WHERE user_id = ? AND id = ?");
+  const activeAll = db.prepare(`SELECT ${COLUMNS} FROM price_alerts WHERE status = 'active' ORDER BY user_id, rowid`);
+  const watch = db.prepare(
+    "UPDATE price_alerts SET state = ? WHERE user_id = ? AND id = ? AND revision = ? AND status = 'active'"
+  );
+  const fireStmt = db.prepare(
+    `UPDATE price_alerts SET state = ?, status = ?, last_fired_at = ?, triggered_at = CASE WHEN ? = 'triggered' THEN ? ELSE triggered_at END
+     WHERE user_id = ? AND id = ? AND revision = ? AND status = 'active'`
+  );
+  const insertNotice = db.prepare(
+    `INSERT INTO price_alert_notices (user_id, alert_id, symbol, message, price, source, delayed, fired_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const NOTICE_COLUMNS = "id, alert_id, symbol, message, price, source, delayed, fired_at, seen, deliveries";
+  const getNotice = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM price_alert_notices WHERE id = ?`);
+  const trimNotices = db.prepare(
+    `DELETE FROM price_alert_notices WHERE user_id = ? AND id NOT IN
+       (SELECT id FROM price_alert_notices WHERE user_id = ? ORDER BY id DESC LIMIT ${NOTICES_KEPT})`
+  );
+  const setDeliveries = db.prepare("UPDATE price_alert_notices SET deliveries = ? WHERE user_id = ? AND id = ?");
+  const latestNotices = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM price_alert_notices WHERE user_id = ? ORDER BY id DESC LIMIT ?`);
+  const unseenCount = db.prepare("SELECT COUNT(*) AS n FROM price_alert_notices WHERE user_id = ? AND seen = 0");
+  const seenUpTo = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND id <= ? AND seen = 0");
+  const seenAll = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND seen = 0");
+
+  const get = (userId: number, id: string) => {
+    const row = getOne.get(userId, id) as AlertRow | undefined;
+    return row ? alertOf(row) : null;
+  };
+  const dataOf = (input: PriceAlertInput) => {
+    const { status: _status, ...rest } = alertInputOf(input);
+    return JSON.stringify(rest);
+  };
+
+  return {
+    list(userId, symbol) {
+      const rows = (symbol === undefined ? listAll.all(userId) : listSymbol.all(userId, symbol)) as AlertRow[];
+      return rows.map(alertOf);
+    },
+    get,
+    create: db.transaction((userId: number, input: PriceAlertInput) => {
+      if ((count.get(userId) as { n: number }).n >= ALERTS_PER_USER) return null;
+      const id = randomUUID();
+      const kept = alertInputOf(input);
+      const when = iso();
+      insert.run(userId, id, kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), when, when);
+      return get(userId, id);
+    }),
+    update(userId, id, input) {
+      const kept = alertInputOf(input);
+      const changed = replace.run(kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
+      return changed > 0 ? get(userId, id) : null;
+    },
+    remove(userId, id) {
+      return del.run(userId, id).changes > 0;
+    },
+    active() {
+      return (activeAll.all() as AlertRow[]).map((row) => ({
+        userId: row.user_id,
+        alert: alertOf(row),
+        state: JSON.parse(row.state) as AlertState,
+        revision: row.revision,
+      }));
+    },
+    recordWatch({ userId, alert, revision }, state) {
+      watch.run(JSON.stringify(state), userId, alert.id, revision);
+    },
+    recordFire: db.transaction((checked: CheckedAlert, state: AlertState, fire: AlertFire, message: string) => {
+      const { userId, alert, revision } = checked;
+      const status = alert.firing === "once" ? "triggered" : "active";
+      const when = new Date(fire.at).toISOString();
+      const changed = fireStmt.run(JSON.stringify(state), status, when, status, when, userId, alert.id, revision).changes;
+      if (changed === 0) return null;
+      const id = Number(
+        insertNotice.run(userId, alert.id, alert.symbol, message, fire.price, fire.source, fire.delayed ? 1 : 0, when).lastInsertRowid
+      );
+      trimNotices.run(userId, userId);
+      return noticeOf(getNotice.get(id) as NoticeRow);
+    }),
+    recordDeliveries(userId, noticeId, deliveries) {
+      setDeliveries.run(JSON.stringify(deliveries), userId, noticeId);
+    },
+    notices(userId, limit = 50) {
+      const rows = latestNotices.all(userId, Math.max(1, Math.min(limit, NOTICES_KEPT))) as NoticeRow[];
+      return { notices: rows.map(noticeOf), unseen: (unseenCount.get(userId) as { n: number }).n };
+    },
+    markSeen(userId, upTo) {
+      if (upTo === undefined) seenAll.run(userId);
+      else seenUpTo.run(userId, upTo);
+    },
+  };
+}

@@ -20,7 +20,8 @@
 // A Setting whose source is env can't be written, because a stored value would never apply.
 // The Trading Switch (TRADING_ENABLED) is each User's own (ADR-0021, #63): it is read and written
 // as the current User's, and its env var, when set, is every User's. So is the LLM Provider (#69),
-// whose env vars are the first Admin's alone: Test connection tests the User's own.
+// whose env vars are the first Admin's alone: Test connection tests the User's own. So are a
+// Price Alert's delivery channels (#165), ntfy and Telegram, tested at /api/alerts/channels.
 //
 // Every other Setting is the server's, so only an Admin reads or writes it (ADR-0021, #64): a
 // User who isn't an Admin is served only their own (per-User) Settings, and a PUT from them naming
@@ -59,6 +60,7 @@ import {
   type ConnectionTestValues,
 } from "../llm/connectionTest.js";
 import { forgetLlmOnLoadChecks, llmOnLoadChecks } from "../llm/onLoadCheck.js";
+import { isNtfyTopicUrl, isTelegramBotToken, isTelegramChatId } from "../priceAlerts/delivery.js";
 
 /** The tiers this API reads and writes. */
 const SERVED_TIERS: readonly SettingTier[] = ["setup", "advanced", "plugins"];
@@ -92,6 +94,10 @@ const VALIDATORS: Partial<Record<SettingName, (value: string) => string | null>>
   SIGN_UP_MODE: oneOf("SIGN_UP_MODE", SIGN_UP_MODES),
   SHARED_AI: oneOf("SHARED_AI", ["true", "false"]),
   MAX_USERS: (value) => (isMaxUsersValue(value) ? null : "MAX_USERS must be a whole number above 0, or empty for no maximum."),
+  // A Price Alert's delivery channels (#165).
+  NTFY_TOPIC_URL: (value) => (isNtfyTopicUrl(value) ? null : "NTFY_TOPIC_URL must be a topic's http(s) URL, such as https://ntfy.sh/my-alerts."),
+  TELEGRAM_BOT_TOKEN: (value) => (isTelegramBotToken(value) ? null : "TELEGRAM_BOT_TOKEN must be a bot token from @BotFather, such as 123456:ABC-…"),
+  TELEGRAM_CHAT_ID: (value) => (isTelegramChatId(value) ? null : "TELEGRAM_CHAT_ID must be a chat's number or a channel's @name."),
 };
 
 /** What a read shows of a secret (ADR-0010): whether it is set and, for one long enough, its

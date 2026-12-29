@@ -137,8 +137,13 @@ export async function getQuotes(symbols: string[]): Promise<yahoo.Quote[]> {
 }
 
 /** Same as getQuotes, keyed by the symbol each quote was requested as
- * (a provider may report a different symbol string, e.g. VIX -> ^VIX). */
-export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, yahoo.Quote>> {
+ * (a provider may report a different symbol string, e.g. VIX -> ^VIX). With `lastKnown: false`,
+ * a symbol every source fails is left out rather than given its last-known quote, as the Price
+ * Alert checks (#165) want: an alert never fires on a price that isn't live. */
+export async function getQuotesBySymbol(
+  symbols: string[],
+  { lastKnown = true }: { lastKnown?: boolean } = {}
+): Promise<Map<string, yahoo.Quote>> {
   // A quote a plugin's Market Data Source served is never served from the cache once that
   // plugin is switched off (ADR-0011): it counts as a miss, fresh or last-known.
   const cachedQuote = (get: typeof cacheGet, sym: string) => {
@@ -179,7 +184,7 @@ export async function getQuotesBySymbol(symbols: string[]): Promise<Map<string, 
 
   const out = new Map<string, yahoo.Quote>();
   for (const sym of symbols) {
-    const q = fresh.get(sym) ?? fetched.get(sym) ?? cachedQuote(staleGet, sym);
+    const q = fresh.get(sym) ?? fetched.get(sym) ?? (lastKnown ? cachedQuote(staleGet, sym) : undefined);
     if (q) out.set(sym, q);
   }
   return out;
