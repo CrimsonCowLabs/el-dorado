@@ -163,8 +163,10 @@ export const CALCULATION_INTERVAL_MS = 500;
 const sameBar = (a: Candle, b: Candle) =>
   a === b || (a.time === b.time && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume);
 
-/** Whether `next` is `prev` carried on: the same bars, but for its last one moved (a live tick)
- * and any after it (a new bar, a replay step). */
+/**
+ * Whether `next` is `prev` carried on: the same bars, but for its last one moved (a live tick)
+ * and any after it (a new bar, a replay step).
+ */
 function carriesOn(prev: readonly Candle[], next: readonly Candle[]): boolean {
   if (prev.length === 0 || next.length < prev.length) return false;
   for (let i = 0; i < prev.length - 1; i++) if (!sameBar(prev[i], next[i])) return false;

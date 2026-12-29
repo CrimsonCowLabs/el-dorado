@@ -644,7 +644,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const calc = sent?.calc ?? wanted;
   const calcBars = calc.bars;
   const { data: calculated, isFetching: calculating } = useQuery({
-    queryKey: ["indicator-values", symbol, JSON.stringify(calc.specs), calc.anchor, barsFingerprint(calcBars)],
+    // The symbol, Indicators and anchor are the calculation's own (`key`), not the chart's now,
+    // which a calculation still waiting to be sent may not be over yet.
+    queryKey: ["indicator-values", calc.key, barsFingerprint(calcBars)],
     queryFn: async () => {
       const results = await calculateIndicators(calcBars, calc.anchor, calc.specs);
       return { values: valuesByCopy(calc.copies, calcBars.map((b) => b.time), results), last: calcBars.at(-1)?.time ?? null };
