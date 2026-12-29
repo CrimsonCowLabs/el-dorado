@@ -552,10 +552,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     })),
   });
   const overlayGroups = useMemo(() => {
-    const shown: OverlayEvents[] = shownOverlays.flatMap((info, i) => {
-      const events = overlayResults[i]?.data;
-      return events ? [{ info, events }] : [];
-    });
+    // One still loading, or failing, keeps its row, so the others' markers don't move.
+    const shown: OverlayEvents[] = shownOverlays.map((info, i) => ({ info, events: overlayResults[i]?.data ?? [] }));
     return placeOverlayEvents(shown, drawn.map((c) => c.time), Date.now() / 1000);
   }, [shownOverlays, overlayResults, drawn]);
   const overlayErrors = useMemo(() => {

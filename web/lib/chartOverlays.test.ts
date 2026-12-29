@@ -98,6 +98,13 @@ describe("placeOverlayEvents at every Bar Interval", () => {
     expect(placed(daily(), [{ ...event, time: at("2026-06-04T01:00:00Z") }])).toEqual([at("2026-06-03T00:00:00Z")]);
   });
 
+  it("marks a holiday Monday at its week's bar at 1W, though the week's bar starts on the Tuesday", () => {
+    // 25 May 2026 is Memorial Day: that week's bar is stamped Tuesday 26 May.
+    expect(placed(weekly(), [{ date: "2026-05-25", title: "A trade", details: [] }])).toEqual([at("2026-05-26T00:00:00Z")]);
+    // A month's bar stamped on its first trading day still holds the 1st.
+    expect(placed(monthly(), [{ date: "2026-03-01", title: "A trade", details: [] }])).toEqual([at("2026-03-02T00:00:00Z")]);
+  });
+
   it("marks a past day after the last loaded bar on the last bar", () => {
     // Saturday's bar-less day, seen on Monday, before Monday's bars are loaded.
     expect(placed(daily(), [{ date: "2026-06-06", title: "A trade", details: [] }], at("2026-06-08T12:00:00Z"))).toEqual([at("2026-06-05T00:00:00Z")]);

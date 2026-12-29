@@ -49,6 +49,24 @@ function utcDay(seconds: number): string {
   return new Date(seconds * 1000).toISOString().slice(0, 10);
 }
 
+/**
+ * What a day is matched by among daily and longer bars, from their median spacing: the day itself
+ * at 1D, its week's Monday at 1W, its month at 1M.
+ */
+function periodFor(times: readonly number[]): (day: string) => string {
+  const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+  const gap = gaps[gaps.length >> 1] ?? 0;
+  if (gap >= 28 * 86_400) return (day) => `${day.slice(0, 7)}-01`;
+  if (gap >= 7 * 86_400) {
+    return (day) => {
+      const t = dayStart(day);
+      const weekday = (new Date(t * 1000).getUTCDay() + 6) % 7; // Monday 0
+      return utcDay(t - weekday * 86_400);
+    };
+  }
+  return (day) => day;
+}
+
 /** A day's UTC midnight in epoch seconds. */
 function dayStart(day: string): number {
   return Date.parse(`${day}T00:00:00Z`) / 1000;
@@ -84,7 +102,10 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
   const n = times.length;
   if (n === 0) return [];
   const intraday = hasIntradayBars(times.map((time) => ({ time })));
-  const days = times.map(intraday ? newYorkDay : utcDay);
+  // Daily and longer bars hold a day, a week or a month: a day is matched to the bar of its
+  // period, so a week whose bar starts on a Tuesday after a holiday still holds its Monday.
+  const periodOf = intraday ? (day: string) => day : periodFor(times);
+  const days = times.map(intraday ? newYorkDay : (t) => periodOf(utcDay(t)));
   const index = timeIndex(times);
   const today = newYorkDay(now);
   const last = n - 1;
@@ -95,11 +116,12 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
     return { logical, ahead: logical > last };
   };
 
-  const placeDay = (day: string): Placement | null => {
+  const placeDay = (eventDay: string): Placement | null => {
+    const day = periodOf(eventDay);
     if (day < days[0]) return null;
     const j = lastAtOrBelow(days, day);
     if (j === last && day > days[last]) {
-      return day > today ? aheadAt(dayStart(day) + (intraday ? OPEN_OFFSET : 0)) : { logical: last, ahead: false };
+      return eventDay > today ? aheadAt(dayStart(eventDay) + (intraday ? OPEN_OFFSET : 0)) : { logical: last, ahead: false };
     }
     if (!intraday || days[j] !== day) return { logical: j, ahead: false };
     // The first intraday bar of the day.

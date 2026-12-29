@@ -32,7 +32,11 @@ function isDay(v: unknown): v is string {
   return d.toISOString().slice(0, 10) === v;
 }
 
-const cut = (s: string) => (s.length > MAX_OVERLAY_TEXT ? s.slice(0, MAX_OVERLAY_TEXT) : s);
+/** At most MAX_OVERLAY_TEXT characters, counted as code points, so an emoji is never split. */
+const cut = (s: string) => {
+  const chars = [...s];
+  return chars.length > MAX_OVERLAY_TEXT ? chars.slice(0, MAX_OVERLAY_TEXT).join("") : s;
+};
 
 /**
  * A Chart Overlay definition checked and copied, or a throw saying what is wrong with it: what
