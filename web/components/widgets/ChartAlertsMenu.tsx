@@ -21,7 +21,10 @@ import { useAlertActions } from "../alerts/usePriceAlerts";
 /** A request to make an alert at a price, from Alt+A or a right-click on the chart, on a line
  * Drawing (#166), from its menu or Alt+A while it is selected, or on one of the chart's Indicators
  * (#171), from its Alert button in the Indicators dialog: `onPrice` when it is drawn over the price. */
-export type AlertRequest = ({ price: number } | { drawing: Drawing } | { indicator: { copyId: string; onPrice: boolean } }) & { nonce: number };
+export type AlertRequest = ({ price: number } | { drawing: Drawing } | { indicator: IndicatorAlertRequest }) & { nonce: number };
+
+/** An alert asked for on one of the chart's Indicator copies (#171): `onPrice` when it is drawn over the price. */
+export type IndicatorAlertRequest = { copyId: string; onPrice: boolean };
 
 type Editing = {
   id: string | null;
@@ -50,6 +53,7 @@ export default function ChartAlertsMenu({
   allHours,
   request,
   indicatorLines,
+  ext,
 }: {
   symbol: string;
   interval: BarInterval;
@@ -60,19 +64,22 @@ export default function ChartAlertsMenu({
   request: AlertRequest | null;
   /** The lines of the chart's Indicators, which an alert on an Indicator may be on (#171). */
   indicatorLines: readonly IndicatorLineChoice[];
+  /** Whether the chart shows extended-hours bars (EXT), which an alert on an Indicator then watches too. */
+  ext: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const { save } = useAlertActions();
 
-  const startNew = (on: number | Drawing | { copyId: string; onPrice: boolean }) => {
+  const startNew = (on: number | Drawing | IndicatorAlertRequest) => {
     save.reset();
     if (typeof on === "number") setEditing({ id: null, input: newAlertInput(symbol, on, interval), key: Date.now() });
     else if ("copyId" in on) {
       const line = indicatorLines.find((l) => l.copyId === on.copyId);
       if (!line) return;
-      setEditing({ id: null, input: newIndicatorAlertInput(symbol, line, on.onPrice, interval), key: Date.now(), lineChoices: indicatorLines });
+      const input = newIndicatorAlertInput(symbol, line, on.onPrice, interval, ext);
+      setEditing({ id: null, input, key: Date.now(), lineChoices: indicatorLines });
     } else {
       const line = { tool: on.tool, level: lineLevelAt(on, Date.now() / 1000) };
       setEditing({ id: null, input: newLineAlertInput(on, interval), key: Date.now(), line });

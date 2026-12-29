@@ -21,8 +21,8 @@ import { alertMessage, checkAlert, isIndicatorTarget, quoteTimeMs, type AlertChe
 import {
   checkIndicatorAlert,
   indicatorAlertCalculator,
+  indicatorAlertNames,
   indicatorAlertPause,
-  indicatorLineName,
   type IndicatorAlertDeps,
 } from "./indicatorAlerts.js";
 import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
@@ -99,7 +99,8 @@ async function deliverNotice(deps: PriceAlertJobDeps, userId: number, notice: Al
 }
 
 // The alerts whose Indicator couldn't be calculated, with why, so a lasting failure (a Plugin's
-// calculation that throws, bars no source serves) is logged once, not every round.
+// calculation that throws, bars no source serves) is logged once, not every round, and again
+// should it fail after a round that worked.
 const loggedFailures = new Map<string, string>();
 function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
   if (loggedFailures.get(alertId) === line) return;
@@ -127,12 +128,9 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
       if (indicatorAlertPause(deps.indicators.registry, target) !== null) continue;
       try {
         const series = await seriesOf({ ...alert, target }, quote, checkedAt, allHours);
-        const { registry } = deps.indicators;
-        const names = {
-          ...(target.of !== "price" && { subject: indicatorLineName(registry, target.of) }),
-          ...(target.against !== "level" && { line: indicatorLineName(registry, target.against) }),
-        };
+        const names = indicatorAlertNames(deps.indicators.registry, target);
         result = checkIndicatorAlert(alert, series, quote, checked.state, checkedAt, allHours, names);
+        loggedFailures.delete(alert.id);
       } catch (err) {
         logOnce(deps, alert.id, `[alerts] Couldn't check User ${checked.userId}'s ${alert.symbol} alert on an Indicator: ${err instanceof Error ? err.message : String(err)}`);
         continue;

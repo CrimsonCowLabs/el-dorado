@@ -187,7 +187,7 @@ type SeriesAlert = Pick<PriceAlertInput, "symbol" | "interval" | "sessions"> & {
 export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
   const bars = new Map<string, Promise<{ bars: IndicatorBar[]; anchor: number }>>();
   const values = new Map<string, Promise<Record<string, (number | null)[]>>>();
-  const once = <T>(cache: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> => {
+  const memoized = <T>(cache: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> => {
     let found = cache.get(key);
     if (!found) {
       found = make();
@@ -205,8 +205,9 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
     const warmup = Math.max(0, ...lines.map((l) => lookbackOf(l.entry.definition, l.params)));
     const window = INDICATOR_ALERT_WINDOWS[alert.interval];
     const sessions = alertHistorySessions(alert);
-    const barsKey = `${alert.symbol}|${window}|${sessions}|${warmup}`;
-    const read = await once(bars, barsKey, async () => {
+    // The interval too: the live tick it is moved by goes by it.
+    const barsKey = `${alert.symbol}|${alert.interval}|${window}|${sessions}|${warmup}`;
+    const read = await memoized(bars, barsKey, async () => {
       const history = await deps.readHistory(alert.symbol, window, sessions, warmup);
       const read: IndicatorBar[] = history.candles.map((c) => ({ ...c, volume: c.volume ?? 0 }));
       const ticked = withLiveTick(read, quote, alert.interval, now, allHours);
@@ -214,7 +215,7 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
     });
     const valuesOf = async ({ line, entry, params }: (typeof lines)[number]) => {
       const key = `${barsKey}|${line.indicator}|${JSON.stringify(params)}`;
-      const calculated = await once(values, key, () => calculateIndicator(entry.definition, read.bars, params, read.anchor));
+      const calculated = await memoized(values, key, () => calculateIndicator(entry.definition, read.bars, params, read.anchor));
       const series = calculated[line.output];
       if (!series) throw new Error(`${entry.definition.name} has no output "${line.output}"`);
       return series.slice(0, read.bars.length);
@@ -230,6 +231,14 @@ export function indicatorAlertCalculator(deps: IndicatorAlertDeps) {
 export interface IndicatorAlertNames {
   subject?: string;
   line?: string;
+}
+
+/** The names of an alert's two sides, as its message and the API name them. */
+export function indicatorAlertNames(registry: IndicatorRegistry, target: IndicatorTarget): IndicatorAlertNames {
+  return {
+    ...(target.of !== "price" && { subject: indicatorLineName(registry, target.of) }),
+    ...(target.against !== "level" && { line: indicatorLineName(registry, target.against) }),
+  };
 }
 
 /**

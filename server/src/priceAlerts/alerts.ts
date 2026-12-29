@@ -204,7 +204,8 @@ function indicatorTargetShapeProblem(target: Record<string, unknown>): string | 
   return null;
 }
 
-const lineRefOf = (line: IndicatorLineRef): IndicatorLineRef => ({
+/** A line's own fields, its parameters in key order. */
+const sortedLineRef = (line: IndicatorLineRef): IndicatorLineRef => ({
   indicator: line.indicator,
   params: Object.fromEntries(Object.entries(line.params ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   output: line.output,
@@ -227,8 +228,8 @@ export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
   if (target?.kind === "indicator") {
     kept.target = {
       kind: "indicator",
-      of: target.of === "price" ? "price" : lineRefOf(target.of),
-      against: target.against === "level" ? "level" : lineRefOf(target.against),
+      of: target.of === "price" ? "price" : sortedLineRef(target.of),
+      against: target.against === "level" ? "level" : sortedLineRef(target.against),
     };
   }
   return kept;
@@ -434,7 +435,7 @@ export function alertMessage(alert: Pick<PriceAlertInput, "symbol" | "condition"
   // On an Indicator (#171): the bar it fired on, and the crossing line's value there.
   const bar = fire.barTime === undefined ? "" : ` on the ${alert.interval} bar of ${barTimeLabel(fire.barTime, alert.interval)}`;
   if (fire.subject !== undefined) {
-    const value = fire.value === undefined ? "" : `${fire.subject} ${formatAlertPrice(fire.value)}${bar}, `;
+    const value = fire.value === undefined ? (bar ? `${bar.trim()}, ` : "") : `${fire.subject} ${formatAlertPrice(fire.value)}${bar}, `;
     return `${alert.symbol}'s ${fire.subject} ${CONDITION_WORDS[alert.condition]} ${against}: ${value}price ${from}.${note}`;
   }
   return `${alert.symbol} ${CONDITION_WORDS[alert.condition]} ${against}${bar}: ${from}.${note}`;

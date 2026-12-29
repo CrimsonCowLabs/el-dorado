@@ -1468,6 +1468,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           allHours={symbolAlerts?.allHours ?? false}
           request={alertRequest}
           indicatorLines={indicatorLines}
+          ext={showExtended}
         />
         <ChartOverlaysMenu
           on={state.overlays}

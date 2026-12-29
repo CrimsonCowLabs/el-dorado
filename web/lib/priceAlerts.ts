@@ -154,12 +154,13 @@ export function alertsOnDrawing(alerts: readonly PriceAlert[] | undefined, drawi
 export type IndicatorLineChoice = { key: string; copyId: string; ref: IndicatorLineRef; label: string; last: number | null };
 
 /** A new alert on one of the chart's Indicator lines: an Indicator drawn over the price is
- * crossed by the price; one in its own pane crosses a level, at its last value. Once, in `core`,
- * on the chart's Bar Interval. */
-export function newIndicatorAlertInput(symbol: string, line: IndicatorLineChoice, onPrice: boolean, interval: BarInterval): PriceAlertInput {
+ * crossed by the price; one in its own pane crosses a level, at its last value. Once, on the
+ * chart's Bar Interval, in `core`, or with the chart's EXT on in every session, so the server
+ * calculates it over the bars that chart shows. */
+export function newIndicatorAlertInput(symbol: string, line: IndicatorLineChoice, onPrice: boolean, interval: BarInterval, ext = false): PriceAlertInput {
   const target: IndicatorTarget = onPrice ? { kind: "indicator", of: "price", against: line.ref } : { kind: "indicator", of: line.ref, against: "level" };
   const level = onPrice || line.last === null ? 0 : roundAlertPrice(line.last);
-  return { ...newAlertInput(symbol, 0, interval), price: level, target };
+  return { ...newAlertInput(symbol, 0, interval), price: level, target, ...(ext && { sessions: [...ALERT_SESSIONS] }) };
 }
 
 /** Whether two refs name the same line: the same Indicator, output and parameters. */

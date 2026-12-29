@@ -35,7 +35,7 @@ import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
 import { alertInputProblem, isIndicatorTarget, type PriceAlertInput } from "../priceAlerts/alerts.js";
-import { indicatorAlertPause, indicatorLineName, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
+import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
 import {
@@ -114,12 +114,8 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fe
     const shown = { ...alert, allHours: allHours(alert.symbol) };
     if (!alert.target) return shown;
     if (isIndicatorTarget(alert.target)) {
-      const { of, against } = alert.target;
-      const indicator = {
-        of: of === "price" ? null : indicatorLineName(indicators, of),
-        against: against === "level" ? null : indicatorLineName(indicators, against),
-        paused: indicatorAlertPause(indicators, alert.target),
-      };
+      const names = indicatorAlertNames(indicators, alert.target);
+      const indicator = { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(indicators, alert.target) };
       return { ...shown, indicator };
     }
     const drawing = alertLineOf(drawingOf(userId, alert.target.drawingId), alert.symbol);

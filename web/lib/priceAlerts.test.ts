@@ -166,6 +166,9 @@ describe("an alert on an Indicator (#171)", () => {
   it("starts as the price crossing a line over the price, or a pane line crossing a level at its last value", () => {
     expect(newIndicatorAlertInput("AAPL", line, true, "1h")).toMatchObject({ price: 0, interval: "1h", target: { kind: "indicator", of: "price", against: sma(20) } });
     expect(newIndicatorAlertInput("AAPL", line, false, "1h")).toMatchObject({ price: 101.24, target: { kind: "indicator", of: sma(20), against: "level" } });
+    // With the chart's EXT on, in every session, so it is calculated on the bars that chart shows.
+    expect(newIndicatorAlertInput("AAPL", line, true, "5m", true).sessions).toEqual(["overnight", "early", "core", "late"]);
+    expect(newIndicatorAlertInput("AAPL", line, true, "5m").sessions).toEqual(["core"]);
   });
 
   it("reads as its lines, its Bar Interval, firing and sessions", () => {
