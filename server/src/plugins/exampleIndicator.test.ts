@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { memorySettingsStore, setPluginEnabled, setSettingsStore } from "../config.js";
 import { createAiToolRegistry } from "../llm/toolRegistry.js";
-import { registerCoreIndicators } from "../indicators/builtins.js";
+import { CORE_INDICATORS, registerCoreIndicators } from "../indicators/builtins.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
 import { indicatorsRouter } from "../routes/indicators.js";
 import { loadServerPlugins } from "./loader.js";
@@ -58,11 +58,11 @@ describe("the example plugin's Indicator", () => {
     const listed = async () => ((await call("/")).indicators as Array<{ key: string }>).map((i) => i.key);
     const momentum = async () => (await call("/calculate", { bars: rows, indicators: [{ indicator: "example:momentum", params: { length: 2 } }] })).results[0];
 
-    expect(await listed()).toEqual(["sma", "ema", "vwap", "rsi", "bb", "macd", "example:momentum"]);
+    expect(await listed()).toEqual([...CORE_INDICATORS.map((d) => d.id), "example:momentum"]);
     expect(await momentum()).toEqual({ values: { momentum: [null, null, 3, 1, 2] } });
 
     setPluginEnabled("example", false);
-    expect(await listed()).toEqual(["sma", "ema", "vwap", "rsi", "bb", "macd"]);
+    expect(await listed()).toEqual(CORE_INDICATORS.map((d) => d.id));
     expect((await momentum()).error).toMatch(/switched off/);
 
     setPluginEnabled("example", true);

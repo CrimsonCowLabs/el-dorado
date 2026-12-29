@@ -8,7 +8,7 @@
 //   POST /api/indicators/calculate  { bars: [[time, open, high, low, close, volume], ...],
 //        anchor?: time, indicators: [{ indicator, params }] }
 //        -> { results: [{ values: { <output>: [value | null, ...] } } | { error }] }, in order,
-//        one value per bar. `anchor` is the time of the Chart Window's first bar (VWAP's start).
+//        one value per bar, and as many past the last as an Indicator's `ahead` asks (#163). `anchor` is the time of the Chart Window's first bar (VWAP's start).
 //        One Indicator that can't be calculated is an `error` in its place, never a failed request.
 //   GET  /api/indicators/:key/values?symbol=AAPL&range=6M[&interval=][&sessions=][&params={}]
 //        -> { bars: [...], values: {...} } over the Chart Window's own bars, read on the server
@@ -43,6 +43,7 @@ export function describeIndicator({ key, pluginId, definition }: RegisteredIndic
     placement: definition.placement,
     parameters: definition.parameters,
     outputs: definition.outputs,
+    ...(definition.fills !== undefined && { fills: definition.fills }),
   };
 }
 

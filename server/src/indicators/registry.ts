@@ -12,6 +12,7 @@ import {
   INDICATOR_PLACEMENTS,
   type IndicatorBar,
   type IndicatorDefinition,
+  type IndicatorFill,
   type IndicatorOutput,
   type IndicatorParameter,
   type IndicatorValues,
@@ -20,6 +21,9 @@ import {
 /** The most warmup bars the chart is served before its first drawn bar (priceHistory.ts's
  * MAX_WARMUP_BARS): a longer lookback is served this many. */
 export const MAX_LOOKBACK_BARS = 200;
+
+/** The most bars past the last bar an Indicator's values may reach (`ahead`, #163). */
+export const MAX_AHEAD_BARS = 500;
 
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const KEY = /^[a-z][a-z0-9_]*$/;
@@ -84,6 +88,31 @@ function checkOutput(raw: unknown, seen: Set<string>): IndicatorOutput {
   };
 }
 
+function checkFill(raw: unknown, seen: Set<string>, outputs: ReadonlySet<string>): IndicatorFill {
+  if (!isObject(raw)) throw new Error("each fill must be an object");
+  const { key, label, from, to, color, negativeColor } = raw;
+  if (typeof key !== "string" || !KEY.test(key)) throw new Error(`a fill's key must be lower-case letters, digits and underscores, starting with a letter (got ${JSON.stringify(key)})`);
+  if (seen.has(key)) throw new Error(`the fill "${key}" is declared twice`);
+  seen.add(key);
+  if (!text(label)) throw new Error(`the fill "${key}" needs a label`);
+  for (const [name, value] of [["from", from], ["to", to]] as const) {
+    if (typeof value !== "string" || !outputs.has(value)) throw new Error(`the fill "${key}"'s ${name} must be one of its outputs' keys`);
+  }
+  if (from === to) throw new Error(`the fill "${key}" must be between two different outputs`);
+  if (typeof color !== "string" || !COLOR.test(color)) throw new Error(`the fill "${key}"'s color must be #rrggbb`);
+  if (negativeColor !== undefined && (typeof negativeColor !== "string" || !COLOR.test(negativeColor))) {
+    throw new Error(`the fill "${key}"'s negativeColor must be #rrggbb`);
+  }
+  return {
+    key,
+    label: label as string,
+    from: from as string,
+    to: to as string,
+    color: color.toLowerCase(),
+    ...(typeof negativeColor === "string" && { negativeColor: negativeColor.toLowerCase() }),
+  };
+}
+
 /**
  * An Indicator definition checked and copied, or a throw saying what is wrong with it: what
  * `registerIndicator` does before anything lands, so a bad one fails only its Plugin.
@@ -92,7 +121,7 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
   // Typed for its callers; checked as whatever a Plugin really passed.
   const raw: unknown = given;
   if (!isObject(raw)) throw new Error("an Indicator must be an object");
-  const { id, name, shortName, description, placement, parameters, outputs, lookback, calculate } = raw;
+  const { id, name, shortName, description, placement, parameters, outputs, fills, lookback, ahead, calculate } = raw;
   if (typeof id !== "string" || !ID.test(id)) throw new Error(`an Indicator's id must be lower-case letters, digits and dashes (got ${JSON.stringify(id)})`);
   const where = `the Indicator "${id}"`;
   if (!text(name)) throw new Error(`${where} needs a name`);
@@ -103,15 +132,21 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
   }
   if (!Array.isArray(parameters)) throw new Error(`${where}'s parameters must be an array`);
   if (!Array.isArray(outputs) || outputs.length === 0) throw new Error(`${where} needs at least one output`);
+  if (fills !== undefined && !Array.isArray(fills)) throw new Error(`${where}'s fills must be an array`);
   if (typeof lookback !== "function") throw new Error(`${where}'s lookback must be a function (params) => number`);
+  if (ahead !== undefined && typeof ahead !== "function") throw new Error(`${where}'s ahead must be a function (params) => number`);
   if (typeof calculate !== "function") throw new Error(`${where}'s calculate must be a function ({ bars, params, anchor }) => values`);
   let checkedParameters: IndicatorParameter[];
   let checkedOutputs: IndicatorOutput[];
+  let checkedFills: IndicatorFill[];
   try {
     const keys = new Set<string>();
     checkedParameters = parameters.map((p) => checkParameter(p, keys));
     const outputKeys = new Set<string>();
     checkedOutputs = outputs.map((o) => checkOutput(o, outputKeys));
+    // A fill's key shares the outputs' namespace: the chart keeps the User's colours by key.
+    const styleKeys = new Set(outputKeys);
+    checkedFills = ((fills as unknown[] | undefined) ?? []).map((f) => checkFill(f, styleKeys, outputKeys));
   } catch (err) {
     throw new Error(`${where}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -123,12 +158,16 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
     placement: placement as IndicatorDefinition["placement"],
     parameters: checkedParameters,
     outputs: checkedOutputs,
+    ...(checkedFills.length > 0 && { fills: checkedFills }),
     // Bound, so a class instance's methods keep their `this`, as a Market Data Source's do.
     lookback: (lookback as IndicatorDefinition["lookback"]).bind(raw),
+    ...(typeof ahead === "function" && { ahead: (ahead as NonNullable<IndicatorDefinition["ahead"]>).bind(raw) }),
     calculate: (calculate as IndicatorDefinition["calculate"]).bind(raw),
   };
-  // Its lookback must answer for its defaults, so a chart can always load its warmup bars.
+  // Its lookback and ahead must answer for its defaults, so a chart can always load its warmup
+  // bars and knows how far its values reach.
   lookbackOf(definition, defaultParams(definition), where);
+  aheadOf(definition, defaultParams(definition), where);
   return definition;
 }
 
@@ -219,10 +258,26 @@ export function lookbackOf(definition: IndicatorDefinition, params: Record<strin
   return Math.min(MAX_LOOKBACK_BARS, bars);
 }
 
+/** How many bars past the last bar a definition's values reach for `params` (#163), from 0 to
+ * MAX_AHEAD_BARS; 0 for one without `ahead`. One that throws or answers anything else throws. */
+export function aheadOf(definition: IndicatorDefinition, params: Record<string, number>, where = `the Indicator "${definition.id}"`): number {
+  if (!definition.ahead) return 0;
+  let bars: unknown;
+  try {
+    bars = definition.ahead(params);
+  } catch (err) {
+    throw new Error(`${where}'s ahead failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!finite(bars) || !Number.isInteger(bars) || bars < 0 || bars > MAX_AHEAD_BARS) {
+    throw new Error(`${where}'s ahead must answer a whole number from 0 to ${MAX_AHEAD_BARS}`);
+  }
+  return bars;
+}
+
 /**
  * One Indicator calculated over `bars` (oldest first) with checked `params`, its answer checked:
- * every output's values, one per bar, each finite or null. Anything else (a throw, a missing
- * output, a wrong length, NaN) throws, saying what was wrong.
+ * every output's values, one per bar and as many more as its `ahead` asks, each finite or null.
+ * Anything else (a throw, a missing output, a wrong length, NaN) throws, saying what was wrong.
  */
 export async function calculateIndicator(
   definition: IndicatorDefinition,
@@ -237,11 +292,13 @@ export async function calculateIndicator(
     throw new Error(`its calculation failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (!isObject(answer)) throw new Error("its calculation must answer an object of values by output");
+  const ahead = aheadOf(definition, params);
   const values: Record<string, (number | null)[]> = {};
   for (const { key } of definition.outputs) {
     const series = (answer as Record<string, unknown>)[key];
-    if (!Array.isArray(series) || series.length !== bars.length) {
-      throw new Error(`its calculation must answer one value per bar for the output "${key}"`);
+    if (!Array.isArray(series) || series.length !== bars.length + ahead) {
+      const past = ahead > 0 ? `, and ${ahead} past the last,` : "";
+      throw new Error(`its calculation must answer one value per bar${past} for the output "${key}"`);
     }
     values[key] = series.map((v) => {
       if (v === null) return null;

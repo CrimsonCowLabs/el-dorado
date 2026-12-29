@@ -88,7 +88,8 @@ export const INDICATOR_PLACEMENTS = Object.freeze(/** @type {const} */ (["price"
 export const INDICATOR_PARAMETER_TYPES = Object.freeze(/** @type {const} */ (["integer", "number"]));
 
 /**
- * How an Indicator's output is drawn (Plugin API 2.12.0, #162): a line, or a histogram from zero.
+ * How an Indicator's output is drawn (Plugin API 2.12.0, #162, #163): a line, a histogram from
+ * zero, or dots.
  * @satisfies {readonly import("./index.js").IndicatorOutputKind[]}
  */
-export const INDICATOR_OUTPUT_KINDS = Object.freeze(/** @type {const} */ (["line", "histogram"]));
+export const INDICATOR_OUTPUT_KINDS = Object.freeze(/** @type {const} */ (["line", "histogram", "dots"]));

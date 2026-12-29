@@ -23,6 +23,7 @@ import { chartFreshnessState, type FreshnessState } from "../../lib/chartFreshne
 import {
   barsFingerprint,
   calculationBars,
+  fillStyle,
   indicatorLabel,
   indicatorSpecs,
   lookbackSpecs,
@@ -75,6 +76,7 @@ import { useLivePrice } from "../../lib/useLivePrice";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
+import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
@@ -156,16 +158,19 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
       pane = panes.length;
       panes.push(copy.id);
     }
+    const lines = new Map<string, ISeriesApi<SeriesType>>();
+    // The times a copy draws at: the drawn bars', then any past the last bar (#163).
+    const timesOf = (drawn: Candle[], v: { ahead: number[] }) => [...drawn.map((c) => c.time), ...v.ahead];
     for (const output of info.outputs) {
       const style = outputStyle(copy, output);
       const valuesOf = (values: ReadonlyMap<string, CopyValues>) => {
         const v = values.get(copy.id);
-        return v && "outputs" in v ? v.outputs[output.key] : undefined;
+        return v && "outputs" in v ? { byTime: v.outputs[output.key], ahead: v.ahead } : undefined;
       };
       if (output.kind === "histogram") {
         const h = add(chart.addSeries(HistogramSeries, { color: style.color, priceLineVisible: false, lastValueVisible: false }, pane));
         setters.push((drawn, values) => {
-          const byTime = valuesOf(values);
+          const byTime = valuesOf(values)?.byTime;
           h.setData(
             byTime
               ? drawn.flatMap((c) => {
@@ -176,25 +181,48 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
           );
         });
       } else {
+        const dots = output.kind === "dots";
         const line = add(
           chart.addSeries(
             LineSeries,
-            { color: style.color, lineWidth: style.width, priceLineVisible: false, lastValueVisible: pane !== 0 },
+            {
+              color: style.color,
+              lineWidth: style.width,
+              priceLineVisible: false,
+              lastValueVisible: pane !== 0,
+              // Dots (#163): a marker at each value and no line between them.
+              ...(dots && { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: style.width + 1 }),
+            },
             pane
           )
         );
+        lines.set(output.key, line as unknown as ISeriesApi<SeriesType>);
         setters.push((drawn, values) => {
-          const byTime = valuesOf(values);
+          const v = valuesOf(values);
+          // A time with no value is whitespace, so a line breaks there (Supertrend's two trends),
+          // and the times past the last bar are drawn too (Ichimoku's leading spans).
           line.setData(
-            byTime
-              ? drawn.flatMap((c) => {
-                  const value = byTime.get(c.time);
-                  return value === undefined ? [] : [{ time: ts(c.time), value }];
+            v?.byTime
+              ? timesOf(drawn, v).map((t) => {
+                  const value = v.byTime.get(t);
+                  return value === undefined ? { time: ts(t) } : { time: ts(t), value };
                 })
               : []
           );
         });
       }
+    }
+    // Fills (#163): shaded between two of the copy's lines, on the first one's price scale.
+    for (const fill of info.fills ?? []) {
+      const on = lines.get(fill.from);
+      if (!on || !lines.has(fill.to)) continue;
+      const layer = new FillLayer(chart, fillStyle(copy, fill));
+      on.attachPrimitive(layer);
+      setters.push((drawn, values) => {
+        const v = values.get(copy.id);
+        if (!v || !("outputs" in v)) return layer.setData({ times: [], from: new Map(), to: new Map() });
+        layer.setData({ times: timesOf(drawn, v), from: v.outputs[fill.from] ?? new Map(), to: v.outputs[fill.to] ?? new Map() });
+      });
     }
   }
 
@@ -602,7 +630,13 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // The series are rebuilt when the chart type or the copies drawn change (which, where, in what
   // colours); new parameters or bars only set their data.
   const structureKey = `${state.chartType}|${JSON.stringify(
-    copies.map(({ copy, info }) => [copy.id, info.key, info.placement, info.outputs.map((o) => [o.key, o.kind, outputStyle(copy, o)])])
+    copies.map(({ copy, info }) => [
+      copy.id,
+      info.key,
+      info.placement,
+      info.outputs.map((o) => [o.key, o.kind, outputStyle(copy, o)]),
+      (info.fills ?? []).map((f) => [f.key, f.from, f.to, fillStyle(copy, f)]),
+    ])
   )}`;
   const copiesRef = useRef(copies);
   copiesRef.current = copies;

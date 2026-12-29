@@ -14,7 +14,7 @@ import { createBrokerRegistry } from "./brokers.js";
 import { pluginConnectionStatus, resetPluginConnections, runConnectionCheck } from "./connectionChecks.js";
 import { tempDataDir } from "./dataDir.testSupport.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
-import { registerCoreIndicators } from "../indicators/builtins.js";
+import { CORE_INDICATORS, registerCoreIndicators } from "../indicators/builtins.js";
 
 const BUILTIN: ToolDef = { name: "get_quote", description: "built-in", parameters: { type: "object", properties: {} } };
 const builtinRun = async () => ({ builtin: true });
@@ -1342,7 +1342,7 @@ describe("registerIndicator", () => {
       log,
     });
     expect(log).not.toHaveBeenCalled();
-    expect(indicators.list().map((i) => i.key)).toEqual(["sma", "ema", "vwap", "rsi", "bb", "macd", "ex:momentum"]);
+    expect(indicators.list().map((i) => i.key)).toEqual([...CORE_INDICATORS.map((d) => d.id), "ex:momentum"]);
     expect(indicators.get("ex:momentum")).toMatchObject({ pluginId: "ex", definition: { name: "Momentum", placement: "pane" } });
 
     setPluginEnabled("ex", false);

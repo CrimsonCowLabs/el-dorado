@@ -112,7 +112,28 @@ const MOMENTUM_INFO = {
   parameters: [length(10)],
   outputs: [line("momentum", "#4fc3f7")],
 };
-const indicatorServer = { pluginOn: false, lookback: 200 };
+// #163: a cloud drawn ahead of the last bar between two lines, and dots, listed while `cloudOn`.
+const CLOUD_AHEAD = 3;
+const CLOUD_INFOS = [
+  {
+    key: "ichimoku",
+    name: "Ichimoku Cloud",
+    shortName: "Ichimoku",
+    placement: "price",
+    parameters: [{ key: "displacement", label: "Displacement", type: "integer", default: 4, min: 1, max: 250 }],
+    outputs: [line("span_a", "#a5d6a7"), line("span_b", "#ef9a9a")],
+    fills: [{ key: "cloud", label: "Cloud", from: "span_a", to: "span_b", color: "#43a047", negativeColor: "#f44336" }],
+  },
+  {
+    key: "psar",
+    name: "Parabolic SAR",
+    shortName: "SAR",
+    placement: "price",
+    parameters: [],
+    outputs: [{ key: "sar", label: "SAR", kind: "dots", color: "#2962ff" }],
+  },
+];
+const indicatorServer = { pluginOn: false, cloudOn: false, lookback: 200 };
 type Calculation = { bars: number[][]; anchor: number; indicators: Array<{ indicator: string; params: Record<string, number> }> };
 const calculations: Calculation[] = [];
 
@@ -121,7 +142,11 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
   if (url === "/api/indicators") {
-    return new Response(JSON.stringify({ indicators: [...CORE_INFOS, ...(indicatorServer.pluginOn ? [MOMENTUM_INFO] : [])] }));
+    return new Response(
+      JSON.stringify({
+        indicators: [...CORE_INFOS, ...(indicatorServer.pluginOn ? [MOMENTUM_INFO] : []), ...(indicatorServer.cloudOn ? CLOUD_INFOS : [])],
+      })
+    );
   }
   if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: indicatorServer.lookback }));
   if (url === "/api/indicators/calculate") {
@@ -129,9 +154,15 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     calculations.push(body);
     // Each output's value at a bar is its close, plus the copy's first parameter, so copies differ.
     const results = body.indicators.map(({ indicator, params }) => {
-      const info = [...CORE_INFOS, MOMENTUM_INFO].find((i) => i.key === indicator)!;
+      const info = [...CORE_INFOS, MOMENTUM_INFO, ...CLOUD_INFOS].find((i) => i.key === indicator)!;
       const offset = Object.values(params)[0] ?? 0;
-      return { values: Object.fromEntries(info.outputs.map((o) => [o.key, body.bars.map((row) => row[4] + offset)])) };
+      // Ichimoku's spans reach CLOUD_AHEAD bars past the last; span_b is under span_a at first, then over it.
+      const ahead = indicator === "ichimoku" ? CLOUD_AHEAD : 0;
+      const values = (key: string) => [
+        ...body.bars.map((row) => row[4] + offset + (key === "span_b" ? -1 : 0)),
+        ...Array.from({ length: ahead }, (_, i) => 20 + i + (key === "span_b" ? 5 : 0)),
+      ];
+      return { values: Object.fromEntries(info.outputs.map((o) => [o.key, values(o.key)])) };
     });
     return new Response(JSON.stringify({ results }));
   }
@@ -175,6 +206,7 @@ beforeEach(() => {
   fake.state.options = [];
   fake.state.panes = [];
   indicatorServer.pluginOn = false;
+  indicatorServer.cloudOn = false;
   indicatorServer.lookback = 200;
   calculations.length = 0;
   live.price = undefined;
@@ -547,6 +579,45 @@ describe("ChartWidget Indicators", () => {
     expect(historyCalls()[0]).toBe("/api/history/AAPL?range=6M&warmup=50");
     const lookbackCall = fetchMock.mock.calls.find(([url]) => url === "/api/indicators/lookback");
     expect(JSON.parse(String((lookbackCall![1] as RequestInit).body))).toEqual({ indicators: [{ indicator: "sma", params: { length: 50 } }] });
+  });
+
+  it("draws Ichimoku's spans and cloud ahead of the last bar, and SAR as dots (#163)", async () => {
+    indicatorServer.cloudOn = true;
+    show({
+      window: "6M",
+      indicators: [
+        { id: "ich", indicator: "ichimoku", params: {}, styles: {} },
+        { id: "sar", indicator: "psar", params: {}, styles: {} },
+      ],
+    });
+    await loaded();
+    const seriesWith = (color: string) => {
+      const i = fake.chart.addSeries.mock.calls.findLastIndex(([, options]) => (options as { color?: string })?.color === color);
+      return fake.chart.addSeries.mock.results[i].value as { setData: ReturnType<typeof vi.fn>; attachPrimitive: ReturnType<typeof vi.fn> };
+    };
+    const lastBar = served[served.length - 1].time;
+    await waitFor(() => expect(seriesWith("#a5d6a7").setData.mock.calls.at(-1)?.[0]?.length).toBeGreaterThan(0));
+    const spanA = seriesWith("#a5d6a7").setData.mock.calls.at(-1)![0] as Array<{ time: number; value?: number }>;
+    // The window's 50 bars, then CLOUD_AHEAD more a day apart, past the last bar.
+    expect(spanA).toHaveLength(50 + CLOUD_AHEAD);
+    expect(spanA.slice(-CLOUD_AHEAD)).toEqual([1, 2, 3].map((d, i) => ({ time: lastBar + d * DAY, value: 20 + i })));
+
+    // The cloud is shaded between the two spans, on span A's line, ahead of the last bar too.
+    const layer = seriesWith("#a5d6a7").attachPrimitive.mock.calls[0][0] as {
+      data: { times: number[]; from: Map<number, number>; to: Map<number, number> };
+    };
+    await waitFor(() => expect(layer.data.times).toHaveLength(50 + CLOUD_AHEAD));
+    expect(layer.data.to.get(lastBar + 3 * DAY)).toBe(27);
+
+    // SAR: a marker at each value, no line.
+    const sarOptions = fake.chart.addSeries.mock.calls.findLast(([, o]) => (o as { color?: string })?.color === "#2962ff")![1];
+    expect(sarOptions).toMatchObject({ lineVisible: false, pointMarkersVisible: true });
+
+    // The cloud's colours can be changed in the dialog, and are saved.
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit Ichimoku 4" }));
+    fireEvent.input(within(dialog).getByLabelText("Cloud colour where it is below"), { target: { value: "#000000" } });
+    expect(saved()).toMatchObject({ indicators: [{ id: "ich", styles: { cloud: { negativeColor: "#000000" } } }, { id: "sar" }] });
   });
 
   it("lists the example plugin's Indicator while the plugin is on, and not once it is switched off", async () => {

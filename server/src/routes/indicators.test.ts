@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IndicatorDefinition } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { registerCoreIndicators } from "../indicators/builtins.js";
+import { CORE_INDICATORS, registerCoreIndicators } from "../indicators/builtins.js";
 import { sma } from "../indicators/maths.js";
 import { alignPoints, createIndicatorRegistry, defineIndicator, type IndicatorRegistry } from "../indicators/registry.js";
 import type { ReadHistory } from "../indicators/forSymbol.js";
@@ -85,7 +85,7 @@ describe("GET /api/indicators", () => {
     const { call, close } = await serve(registry);
     try {
       const { body } = await call("/");
-      expect(body.indicators.map((i: { key: string }) => i.key)).toEqual(["sma", "ema", "vwap", "rsi", "bb", "macd", "example:momentum"]);
+      expect(body.indicators.map((i: { key: string }) => i.key)).toEqual([...CORE_INDICATORS.map((d) => d.id), "example:momentum"]);
       expect(body.indicators[0]).toEqual({
         key: "sma",
         name: "Simple Moving Average",
@@ -95,7 +95,13 @@ describe("GET /api/indicators", () => {
         parameters: [{ key: "length", label: "Length", type: "integer", default: 20, min: 1, max: 1000 }],
         outputs: [{ key: "sma", label: "SMA", kind: "line", color: "#ffd966" }],
       });
-      expect(body.indicators[6]).toMatchObject({ key: "example:momentum", pluginId: "example", shortName: "Momentum" });
+      expect(body.indicators[CORE_INDICATORS.length]).toMatchObject({ key: "example:momentum", pluginId: "example", shortName: "Momentum" });
+
+      // #163: a fill and its colours are listed too, for the chart to shade.
+      expect(body.indicators.find((i: { key: string }) => i.key === "ichimoku")).toMatchObject({
+        fills: [{ key: "cloud", label: "Cloud", from: "span_a", to: "span_b", color: "#43a047", negativeColor: "#f44336" }],
+      });
+      expect(body.indicators[0]).not.toHaveProperty("fills");
 
       on.value = false;
       expect((await call("/")).body.indicators.map((i: { key: string }) => i.key)).not.toContain("example:momentum");
@@ -139,6 +145,23 @@ describe("POST /api/indicators/calculate", () => {
       const t = bars[10];
       expect(v.values.vwap[10]).toBeCloseTo((t.high + t.low + t.close) / 3, 10);
       expect(Object.keys(m.values).sort()).toEqual(["histogram", "macd", "signal"]);
+    } finally {
+      close();
+    }
+  });
+
+  it("answers an Indicator's values past the last bar as well, as many as its ahead asks (#163)", async () => {
+    const { call, close } = await serve(coreRegistry());
+    try {
+      const { body } = await call("/calculate", {
+        bars: rows,
+        indicators: [{ indicator: "ichimoku", params: { conversion: 3, base: 5, span_b: 8, displacement: 4 } }],
+      });
+      const { values } = body.results[0];
+      for (const key of ["conversion", "base", "lagging", "span_a", "span_b"]) expect(values[key]).toHaveLength(bars.length + 3);
+      // The cloud is drawn ahead of the last bar; the lines drawn at the bars end there.
+      expect(values.span_a.slice(bars.length).every((v: number | null) => typeof v === "number")).toBe(true);
+      expect(values.conversion.slice(bars.length)).toEqual([null, null, null]);
     } finally {
       close();
     }

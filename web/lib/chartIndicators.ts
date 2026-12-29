@@ -1,6 +1,6 @@
 import type { Candle } from "./api";
 import type { ChartIndicator, IndicatorWidth } from "./chartState";
-import type { IndicatorInfo, IndicatorOutputInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
+import type { IndicatorFillInfo, IndicatorInfo, IndicatorOutputInfo, IndicatorResult, IndicatorSpec } from "./indicatorsApi";
 
 /**
  * The chart's Indicators (#162): the copies saved in its state, matched with what the server
@@ -58,10 +58,49 @@ export function outputStyle(copy: ChartIndicator, output: IndicatorOutputInfo): 
   return { color, negativeColor: style.negativeColor ?? output.negativeColor ?? color, width: style.width ?? 1 };
 }
 
-/** One copy's values by output, each a value by bar time; or why the server has none. */
-export type CopyValues = { outputs: Record<string, Map<number, number>> } | { error: string };
+/** How one fill of a copy is shaded (#163): the User's colours over the Indicator's own, one
+ * colour on both sides of a crossing when it has no `negativeColor`. */
+export function fillStyle(copy: ChartIndicator, fill: IndicatorFillInfo): { color: string; negativeColor: string } {
+  const style = copy.styles[fill.key] ?? {};
+  const color = style.color ?? fill.color;
+  return { color, negativeColor: style.negativeColor ?? fill.negativeColor ?? color };
+}
 
-/** What the server answered for the copies, by copy id, each value keyed by its bar's time. */
+const DAY = 86_400;
+
+/**
+ * The times of `count` bars after the last of `times` (#163), for values an Indicator draws past
+ * the last bar: a Bar Interval apart, the smallest step between the last bars, so a night's or a
+ * weekend's gap doesn't widen it. Daily bars skip Saturdays and Sundays, as the bars do.
+ */
+export function aheadTimes(times: readonly number[], count: number): number[] {
+  if (times.length < 2 || count <= 0) return [];
+  let step = Infinity;
+  for (let i = Math.max(1, times.length - 10); i < times.length; i++) {
+    const gap = times[i] - times[i - 1];
+    if (gap > 0) step = Math.min(step, gap);
+  }
+  if (!Number.isFinite(step)) return [];
+  const daily = step >= DAY && step < 7 * DAY;
+  const out: number[] = [];
+  let t = times[times.length - 1];
+  while (out.length < count) {
+    t += step;
+    if (daily) {
+      const weekday = new Date(t * 1000).getUTCDay();
+      if (weekday === 0 || weekday === 6) continue;
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+/** One copy's values by output, each a value by bar time, and the times past the last bar it
+ * has values at (#163); or why the server has none. */
+export type CopyValues = { outputs: Record<string, Map<number, number>>; ahead: number[] } | { error: string };
+
+/** What the server answered for the copies, by copy id, each value keyed by its bar's time, and
+ * any past the last bar by the times ahead of it. */
 export function valuesByCopy(
   shown: readonly ShownIndicator[],
   times: readonly number[],
@@ -75,15 +114,18 @@ export function valuesByCopy(
       out.set(copy.id, { error: result.error });
       return;
     }
+    const past = Math.max(0, ...Object.values(result.values).map((v) => v.length - times.length));
+    const ahead = aheadTimes(times, past);
+    const all = [...times, ...ahead];
     const outputs: Record<string, Map<number, number>> = {};
     for (const [key, values] of Object.entries(result.values)) {
       const byTime = new Map<number, number>();
       values.forEach((v, j) => {
-        if (v !== null && j < times.length) byTime.set(times[j], v);
+        if (v !== null && j < all.length) byTime.set(all[j], v);
       });
       outputs[key] = byTime;
     }
-    out.set(copy.id, { outputs });
+    out.set(copy.id, { outputs, ahead });
   });
   return out;
 }

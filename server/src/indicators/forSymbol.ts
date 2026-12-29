@@ -27,7 +27,7 @@ export interface SymbolIndicatorRequest {
 export interface SymbolIndicatorValues {
   /** The Chart Window's own bars, oldest first. */
   bars: IndicatorBar[];
-  /** Each output's values, one per bar of `bars`. */
+  /** Each output's values, one per bar of `bars`, then as many past the last as its `ahead` asks (#163). */
   values: Record<string, (number | null)[]>;
 }
 

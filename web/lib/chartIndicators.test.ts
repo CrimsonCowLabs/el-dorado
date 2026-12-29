@@ -10,6 +10,8 @@ import {
   paramsOf,
   shownIndicators,
   valuesByCopy,
+  aheadTimes,
+  fillStyle,
 } from "./chartIndicators";
 import type { ChartIndicator } from "./chartState";
 import type { IndicatorInfo } from "./indicatorsApi";
@@ -91,8 +93,50 @@ describe("valuesByCopy", () => {
   it("keys each output's values by its bar's time, leaving out bars with none, and keeps an error", () => {
     const shown = shownIndicators([copy("a", "sma"), copy("c", "macd")], [sma, macd]);
     const values = valuesByCopy(shown, [10, 20, 30], [{ values: { sma: [null, 1.5, 2.5] } }, { error: "no data" }]);
-    expect(values.get("a")).toEqual({ outputs: { sma: new Map([[20, 1.5], [30, 2.5]]) } });
+    expect(values.get("a")).toEqual({ outputs: { sma: new Map([[20, 1.5], [30, 2.5]]) }, ahead: [] });
     expect(values.get("c")).toEqual({ error: "no data" });
+  });
+
+  it("keys values past the last bar by the times ahead of it, a Bar Interval apart (#163)", () => {
+    const shown = shownIndicators([copy("a", "sma")], [sma]);
+    const values = valuesByCopy(shown, [60, 120, 180], [{ values: { sma: [1, 2, 3, 4, null, 6] } }]);
+    expect(values.get("a")).toEqual({ outputs: { sma: new Map([[60, 1], [120, 2], [180, 3], [240, 4], [360, 6]]) }, ahead: [240, 300, 360] });
+  });
+});
+
+describe("aheadTimes (#163)", () => {
+  const DAY = 86_400;
+  // 2026-12-21 is a Monday.
+  const monday = Date.UTC(2026, 11, 21) / 1000;
+
+  it("steps on from the last bar by the bars' interval", () => {
+    expect(aheadTimes([0, 300, 600, 900], 3)).toEqual([1200, 1500, 1800]);
+    // A gap (the night, say) doesn't widen the step.
+    expect(aheadTimes([0, 300, 10_000, 10_300], 2)).toEqual([10_600, 10_900]);
+    expect(aheadTimes([0, 300], 0)).toEqual([]);
+  });
+
+  it("skips weekends for daily bars, as the bars do", () => {
+    const week = [0, 1, 2, 3, 4].map((d) => monday + d * DAY);
+    expect(aheadTimes(week, 3)).toEqual([monday + 7 * DAY, monday + 8 * DAY, monday + 9 * DAY]);
+  });
+
+  it("has no times to step from with fewer than two bars", () => {
+    expect(aheadTimes([100], 2)).toEqual([]);
+  });
+});
+
+describe("fillStyle (#163)", () => {
+  const cloud = { key: "cloud", label: "Cloud", from: "a", to: "b", color: "#43a047", negativeColor: "#f44336" };
+
+  it("is the Indicator's colours, or the User's over them, and one colour for both sides with no negativeColor", () => {
+    expect(fillStyle(copy("a", "ichimoku"), cloud)).toEqual({ color: "#43a047", negativeColor: "#f44336" });
+    const edited = { ...copy("a", "ichimoku"), styles: { cloud: { color: "#000000" } } };
+    expect(fillStyle(edited, cloud)).toEqual({ color: "#000000", negativeColor: "#f44336" });
+    expect(fillStyle(copy("a", "kc"), { key: "bg", label: "Background", from: "a", to: "b", color: "#2962ff" })).toEqual({
+      color: "#2962ff",
+      negativeColor: "#2962ff",
+    });
   });
 });
 

@@ -75,8 +75,8 @@ describe.each(legacy.cases)("the core's Indicators on $name", ({ first, warmup, 
 });
 
 describe("the core's Indicators", () => {
-  it("are the six of today's eight, registered through the same check as a Plugin's", () => {
-    expect(registry.list().map((e) => [e.key, e.pluginId, e.definition.placement])).toEqual([
+  it("start with the six of today's eight, registered through the same check as a Plugin's", () => {
+    expect(registry.list().slice(0, 6).map((e) => [e.key, e.pluginId, e.definition.placement])).toEqual([
       ["sma", undefined, "price"],
       ["ema", undefined, "price"],
       ["vwap", undefined, "price"],
@@ -84,7 +84,9 @@ describe("the core's Indicators", () => {
       ["bb", undefined, "price"],
       ["macd", undefined, "pane"],
     ]);
-    expect(CORE_INDICATORS).toHaveLength(6);
+    // #163 adds the rest of the built-in set after them (reference.test.ts).
+    expect(CORE_INDICATORS).toHaveLength(21);
+    expect(registry.list().every((e) => e.pluginId === undefined)).toBe(true);
   });
 
   it("calculate with edited parameters", async () => {

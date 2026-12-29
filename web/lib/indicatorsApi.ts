@@ -20,10 +20,22 @@ export type IndicatorParameterInfo = {
 export type IndicatorOutputInfo = {
   key: string;
   label: string;
-  kind: "line" | "histogram";
+  /** A line breaks where it has no value; dots are drawn at each value with no line (#163). */
+  kind: "line" | "histogram" | "dots";
   /** `#rrggbb`: a new copy's colour. */
   color: string;
   /** A histogram's colour below zero. */
+  negativeColor?: string;
+};
+
+/** An area shaded between two of an Indicator's outputs (#163): in `color` where `from` is at or
+ * above `to`, else in `negativeColor` when given. */
+export type IndicatorFillInfo = {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+  color: string;
   negativeColor?: string;
 };
 
@@ -38,12 +50,15 @@ export type IndicatorInfo = {
   placement: "price" | "pane";
   parameters: IndicatorParameterInfo[];
   outputs: IndicatorOutputInfo[];
+  /** Left out when it has none. */
+  fills?: IndicatorFillInfo[];
 };
 
 /** One Indicator a request names, with its parameters. */
 export type IndicatorSpec = { indicator: string; params: Record<string, number> };
 
-/** One Indicator's answer: each output's values, one per bar posted, or why it has none. */
+/** One Indicator's answer: each output's values, one per bar posted and any past the last bar
+ * (Ichimoku's cloud, #163), or why it has none. */
 export type IndicatorResult = { values: Record<string, (number | null)[]> } | { error: string };
 
 async function json(res: Response): Promise<unknown> {

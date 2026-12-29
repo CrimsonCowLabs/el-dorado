@@ -104,7 +104,14 @@ const register = (api) => {
 export default register;
 ```
 
-A histogram output (`kind: "histogram"`) may also give a `negativeColor` for its bars below zero. `anchor`, the third field `calculate` is given, is the index of the Chart Window's first bar, for an Indicator anchored there, as VWAP is. `INDICATOR_PLACEMENTS`, `INDICATOR_PARAMETER_TYPES` and `INDICATOR_OUTPUT_KINDS` list the values each field allows.
+A histogram output (`kind: "histogram"`) may also give a `negativeColor` for its bars below zero; a `dots` output is drawn as a dot at each value with no line, as Parabolic SAR is; and a line breaks where it has no value. `fills` shade the area between two outputs, in `negativeColor` (when given) where `from` is below `to`, and `ahead(params)` says how many bars past the last bar the values reach, so `calculate` answers that many more for each output, drawn a Bar Interval apart after the last bar (#163). Ichimoku's cloud uses both:
+
+```js
+fills: [{ key: "cloud", label: "Cloud", from: "span_a", to: "span_b", color: "#43a047", negativeColor: "#f44336" }],
+ahead: (params) => params.displacement - 1, // up to 500
+```
+
+ `anchor`, the third field `calculate` is given, is the index of the Chart Window's first bar, for an Indicator anchored there, as VWAP is. `INDICATOR_PLACEMENTS`, `INDICATOR_PARAMETER_TYPES` and `INDICATOR_OUTPUT_KINDS` list the values each field allows.
 
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
@@ -160,7 +167,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server, drawn as lines, histograms or dots, with fills between two of its outputs and values past the last bar. |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

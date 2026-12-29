@@ -134,6 +134,10 @@
 // Price Bars, which the core runs on the server for the chart and for itself alike. The core's own
 // Indicators are registered the same way. It is a required member: the Plugin API has no users
 // yet, so a plugin calls it as `api.registerIndicator(...)`.
+// 2.12.0 also lets an Indicator draw more than lines and histograms (#163), for the rest of the
+// core's built-in set: an output of `dots` (Parabolic SAR), `fills` that shade the area between
+// two outputs (Ichimoku's cloud, a channel's band), and `ahead`, the bars past the last bar its
+// values reach (Ichimoku's cloud, drawn ahead of the price).
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -594,8 +598,9 @@ export type IndicatorPlacement = "price" | "pane";
 /** The kind of value a parameter takes: `integer` (a length in bars) or any `number`. */
 export type IndicatorParameterType = "integer" | "number";
 
-/** How an output is drawn: a `line`, or a `histogram` of bars up from zero. */
-export type IndicatorOutputKind = "line" | "histogram";
+/** How an output is drawn: a `line`, a `histogram` of bars up from zero, or `dots`, one at each
+ * value with no line between them (Parabolic SAR). A line breaks where it has no value. */
+export type IndicatorOutputKind = "line" | "histogram" | "dots";
 
 /**
  * One parameter the User can edit in the chart's Indicators dialog, such as a length. Its
@@ -630,6 +635,24 @@ export interface IndicatorOutput {
   negativeColor?: string;
 }
 
+/**
+ * An area shaded between two of an Indicator's outputs (Plugin API 2.12.0, #163), such as
+ * Ichimoku's cloud between its two leading spans: in `color` where `from` is at or above `to`,
+ * and in `negativeColor`, when given, where it is below, so the shade changes where the two
+ * cross. It is drawn faintly, under the lines, wherever both have a value. `key` is as an
+ * output's, unique among the Indicator's outputs and fills, and `label` names it in the dialog,
+ * where the User can change its colours.
+ */
+export interface IndicatorFill {
+  key: string;
+  label: string;
+  /** Two of the Indicator's own outputs' keys, not the same one. */
+  from: string;
+  to: string;
+  color: string;
+  negativeColor?: string;
+}
+
 /** One Price Bar an Indicator is calculated over: its start in UTC epoch seconds and finite prices. */
 export interface IndicatorBar {
   time: number;
@@ -658,7 +681,9 @@ export interface IndicatorCalculationInput {
 
 /**
  * What `calculate` returns: for each output's key, one value per bar, in the bars' order, or null
- * where it has none (before it is warmed up). A value must be a finite number or null.
+ * where it has none (before it is warmed up). A value must be a finite number or null. An
+ * Indicator with an `ahead` answers that many more for each output, after the last bar's: the
+ * values it draws past the last bar, one Bar Interval apart.
  */
 export type IndicatorValues = Readonly<Record<string, readonly (number | null)[]>>;
 
@@ -686,6 +711,8 @@ export interface IndicatorDefinition {
   parameters: readonly IndicatorParameter[];
   /** At least one. */
   outputs: readonly IndicatorOutput[];
+  /** Areas shaded between two of its outputs; left out, none. */
+  fills?: readonly IndicatorFill[];
   /**
    * How many bars before a bar its value depends on, for the given parameters, so its first
    * drawn value is warmed up: a 20-bar SMA's is 20. The chart loads as many bars before the ones
@@ -693,6 +720,13 @@ export interface IndicatorDefinition {
    * number of 0 or more.
    */
   lookback(params: Readonly<Record<string, number>>): number;
+  /**
+   * How many bars past the last bar its values reach, for the given parameters: Ichimoku's
+   * leading spans, drawn 25 bars ahead at its defaults. `calculate` then answers that many more
+   * values for each output, after the last bar's. Must answer a whole number from 0 to 500. Left
+   * out, 0: its values end at the last bar.
+   */
+  ahead?(params: Readonly<Record<string, number>>): number;
   calculate(input: IndicatorCalculationInput): IndicatorValues | Promise<IndicatorValues>;
 }
 

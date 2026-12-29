@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { indicatorLabel, outputStyle, paramsOf, type ShownIndicator } from "../../lib/chartIndicators";
+import { fillStyle, indicatorLabel, outputStyle, paramsOf, type ShownIndicator } from "../../lib/chartIndicators";
 import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
 
@@ -150,7 +150,7 @@ export default function ChartIndicatorsDialog({
   );
 }
 
-/** One copy's parameters and each output's colour and width. */
+/** One copy's parameters, each output's colour and width, and each fill's colours (#163). */
 function CopyEditor({
   shown,
   label,
@@ -197,6 +197,28 @@ function CopyEditor({
                   </option>
                 ))}
               </select>
+            )}
+          </div>
+        );
+      })}
+      {(shown.info.fills ?? []).map((f) => {
+        const style = fillStyle(shown.copy, f);
+        return (
+          <div key={f.key} className="chart-indicators-field">
+            <span>{f.label}</span>
+            <input
+              type="color"
+              aria-label={`${f.label} colour`}
+              value={style.color}
+              onChange={(e) => onChange({ styles: { [f.key]: { color: e.target.value } } })}
+            />
+            {f.negativeColor !== undefined && (
+              <input
+                type="color"
+                aria-label={`${f.label} colour where it is below`}
+                value={style.negativeColor}
+                onChange={(e) => onChange({ styles: { [f.key]: { negativeColor: e.target.value } } })}
+              />
             )}
           </div>
         );
