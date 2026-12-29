@@ -117,6 +117,102 @@ describe("placeOverlayEvents at every Bar Interval", () => {
   });
 });
 
+// #172: the open is 09:30 New York time whatever the season, so 14:30 UTC under EST (November to
+// March) and 13:30 UTC under EDT. A day's marker goes on its first regular-hours bar either way.
+
+/** A UTC offset's ISO suffix: EST or EDT. */
+const EST = "-05:00";
+const EDT = "-04:00";
+
+/**
+ * Bars every `step` seconds on each day, from New York's 09:30 open to the 16:00 close in New York
+ * time (`offset`); with `ext`, from 04:00 to 20:00, each Market Session's bars from its own open as
+ * the server builds them, so a session's last bar can be short.
+ */
+function sessionBars(days: readonly string[], offset: string, step: number, ext = false): number[] {
+  const sessions: Array<[string, string]> = ext
+    ? [["04:00", "09:30"], ["09:30", "16:00"], ["16:00", "20:00"]]
+    : [["09:30", "16:00"]];
+  return days.flatMap((day) =>
+    sessions.flatMap(([from, to]) => {
+      const out: number[] = [];
+      for (let t = at(`${day}T${from}:00${offset}`); t < at(`${day}T${to}:00${offset}`); t += step) out.push(t);
+      return out;
+    })
+  );
+}
+
+const SEASON_INTERVALS: Array<[string, number]> = [
+  ["1m", MINUTE],
+  ["5m", 5 * MINUTE],
+  ["15m", 15 * MINUTE],
+  ["30m", 30 * MINUTE],
+  ["1h", 60 * MINUTE],
+  ["4h", 240 * MINUTE],
+];
+
+describe("placeOverlayEvents on intraday bars through the year", () => {
+  const JANUARY = ["2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15", "2026-01-16"]; // EST
+  const JULY = ["2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"]; // EDT
+
+  describe.each([false, true])("with extended hours %s", (ext) => {
+    it.each(SEASON_INTERVALS)("marks a January day at its first regular-hours bar at %s", (_interval, step) => {
+      const times = sessionBars(JANUARY, EST, step, ext);
+      const now = at("2026-01-17T12:00:00Z");
+      expect(placed(times, [{ date: "2026-01-14", title: "Earnings", details: [] }], now)).toEqual([at("2026-01-14T14:30:00Z")]);
+    });
+
+    it.each(SEASON_INTERVALS)("marks a July day at its first regular-hours bar at %s", (_interval, step) => {
+      const times = sessionBars(JULY, EDT, step, ext);
+      const now = at("2026-07-11T12:00:00Z");
+      expect(placed(times, [{ date: "2026-07-08", title: "Earnings", details: [] }], now)).toEqual([at("2026-07-08T13:30:00Z")]);
+    });
+  });
+
+  // Daylight saving starts on Sunday 8 March 2026 and ends on Sunday 1 November 2026.
+  const AROUND_DST: Array<[string, string[], string, string[], string, string, string, string]> = [
+    // name, the week before, its offset, the week after, its offset, the Friday, the Sunday, the Monday
+    ["starts", ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"], EST, ["2026-03-09", "2026-03-10", "2026-03-11", "2026-03-12", "2026-03-13"], EDT, "2026-03-06", "2026-03-08", "2026-03-09"],
+    ["ends", ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"], EDT, ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"], EST, "2026-10-30", "2026-11-01", "2026-11-02"],
+  ];
+
+  describe.each(AROUND_DST)("the weekend daylight saving %s", (_name, before, beforeOffset, after, afterOffset, friday, sunday, monday) => {
+    it.each(SEASON_INTERVALS)("marks the Friday before and the Monday after at their opens at %s", (_interval, step) => {
+      const times = [...sessionBars(before, beforeOffset, step, true), ...sessionBars(after, afterOffset, step, true)];
+      const now = at(`${after[4]}T23:00:00Z`);
+      expect(placed(times, [{ date: friday, title: "A trade", details: [] }], now)).toEqual([at(`${friday}T09:30:00${beforeOffset}`)]);
+      expect(placed(times, [{ date: monday, title: "A trade", details: [] }], now)).toEqual([at(`${monday}T09:30:00${afterOffset}`)]);
+    });
+
+    it("marks the Sunday it changes on at the Friday's last bar", () => {
+      const times = [...sessionBars(before, beforeOffset, 5 * MINUTE), ...sessionBars(after, afterOffset, 5 * MINUTE)];
+      const now = at(`${after[4]}T23:00:00Z`);
+      expect(placed(times, [{ date: sunday, title: "A trade", details: [] }], now)).toEqual([at(`${friday}T15:55:00${beforeOffset}`)]);
+    });
+
+    it("marks the Monday after, still to come, at its open past the last bar", () => {
+      const times = sessionBars(before, beforeOffset, 5 * MINUTE, true);
+      const now = at(`${before[4]}T23:00:00Z`);
+      const open = at(`${monday}T09:30:00${afterOffset}`);
+      const byDay = placeOverlayEvents([{ info: EARNINGS, events: [{ date: monday, title: "Next earnings", details: [] }] }], times, now);
+      const byMoment = placeOverlayEvents([{ info: EARNINGS, events: [{ time: open, title: "Next earnings", details: [] }] }], times, now);
+      expect(byDay.map((g) => [g.ahead, g.logical])).toEqual(byMoment.map((g) => [g.ahead, g.logical]));
+      expect(byDay[0].ahead).toBe(true);
+    });
+  });
+
+  it("marks today, before the open, at the open past the premarket's last bar", () => {
+    // Friday 16 January 2026 at 08:00 EST: the premarket's bars are loaded, the open's aren't yet.
+    const now = at("2026-01-16T08:00:00-05:00");
+    const times = sessionBars(JANUARY, EST, 5 * MINUTE, true).filter((t) => t <= now);
+    const open = at("2026-01-16T09:30:00-05:00");
+    const byDay = placeOverlayEvents([{ info: EARNINGS, events: [{ date: "2026-01-16", title: "Earnings", details: [] }] }], times, now);
+    const byMoment = placeOverlayEvents([{ info: EARNINGS, events: [{ time: open, title: "Earnings", details: [] }] }], times, now);
+    expect(byDay[0].ahead).toBe(true);
+    expect(byDay.map((g) => g.logical)).toEqual(byMoment.map((g) => g.logical));
+  });
+});
+
 describe("placeOverlayEvents' markers", () => {
   it("shares one marker among an overlay's events at one bar, each overlay on its own row", () => {
     const groups = placeOverlayEvents(

@@ -7,13 +7,15 @@
 // - Daily and longer bars are stamped at UTC midnight of their first trading day (chartTime.ts),
 //   so a day falls in the last bar starting on or before it: its own at 1D, its week's at 1W, its
 //   month's at 1M, and a weekend's at the Friday before at 1D.
-// - Intraday bars are real moments, so a day is the first bar of that New York trading day, or
-//   with none that day (a weekend, a holiday) the last bar before it; a moment is the bar it
-//   falls in.
+// - Intraday bars are real moments, so a day is the bar holding that New York day's 09:30 open,
+//   its first regular-hours bar with EXT on or off, or with none that day (a weekend, a holiday)
+//   the last bar before it; a moment is the bar it falls in. The open is 13:30 UTC under EDT and
+//   14:30 UTC under EST, read per day from the market calendar (#172).
 //
 // An event before the first loaded bar isn't marked. One after the last bar is marked on it,
 // unless it is still to come (an earnings date ahead), when it is marked past it at the bars'
 // usual spacing, as a Drawing's time past the last bar is (drawingGeometry.ts).
+import { EQUITY_SESSION_MINUTES, etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { hasIntradayBars } from "./chartTime";
 import type { ChartOverlayEvent, ChartOverlayInfo } from "./chartOverlaysApi";
 import { timeIndex } from "./drawingGeometry";
@@ -72,9 +74,17 @@ function dayStart(day: string): number {
   return Date.parse(`${day}T00:00:00Z`) / 1000;
 }
 
-/** About when New York's regular session opens on a day, in UTC epoch seconds: where a day still to
- * come is placed among intraday bars. */
-const OPEN_OFFSET = 13.5 * 3_600;
+/**
+ * When New York's regular session opens on a day (09:30 there), in UTC epoch seconds: 13:30 UTC
+ * under EDT, 14:30 UTC under EST, by the market calendar's New York clock. A weekend or a
+ * holiday has its 09:30 too; nothing opens then, but it orders the day among the bars.
+ */
+export function newYorkOpen(day: string): number {
+  const midnight = dayStart(day);
+  const edt = midnight + 13.5 * 3_600;
+  const clock = etClock(new Date(edt * 1000));
+  return clock.date === day && clock.minutes === EQUITY_SESSION_MINUTES.coreOpen ? edt : edt + 3_600;
+}
 
 /** The last index whose value is at or below `v` in an ascending list; -1 when none is. */
 function lastAtOrBelow<T>(list: readonly T[], v: T): number {
@@ -120,11 +130,19 @@ export function placeOverlayEvents(shown: readonly OverlayEvents[], times: reado
     const day = periodOf(eventDay);
     if (day < days[0]) return null;
     const j = lastAtOrBelow(days, day);
-    if (j === last && day > days[last]) {
-      return eventDay > today ? aheadAt(dayStart(eventDay) + (intraday ? OPEN_OFFSET : 0)) : { logical: last, ahead: false };
+    if (!intraday) {
+      if (j === last && day > days[last]) return eventDay > today ? aheadAt(dayStart(eventDay)) : { logical: last, ahead: false };
+      return { logical: j, ahead: false };
     }
-    if (!intraday || days[j] !== day) return { logical: j, ahead: false };
-    // The first intraday bar of the day.
+    const open = newYorkOpen(eventDay);
+    // A day not yet open (today before 09:30, a day still to come) goes past the last bar, at its open.
+    if (open > times[last] && eventDay >= today && open > now) return aheadAt(open);
+    if (j === last && day > days[last]) return { logical: last, ahead: false };
+    if (days[j] !== day) return { logical: j, ahead: false };
+    // The bar holding the open: the first regular-hours bar, after any premarket ones.
+    const k = lastAtOrBelow(times, open);
+    if (k >= 0 && days[k] === day) return { logical: k, ahead: false };
+    // The day's bars all start after the open: its first one.
     let first = j;
     while (first > 0 && days[first - 1] === day) first--;
     return { logical: first, ahead: false };
