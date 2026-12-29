@@ -27,3 +27,15 @@ So the line is drawn by where the value runs, not by how premium a feature looks
 - Chart Window no longer maps to one Bar Interval, and Bar Interval gains shorter and in-between spans (1m, 30m, 4h). The glossary entries change when that ticket lands.
 - A Price Alert's delivery channels (in the app, plus ntfy or Telegram the User sets up) run on the User's server. Delivery through our hosted service, for when the home server can't be reached from outside, may later be a paid Plugin.
 - The chart library is chosen in the tickets. The current one, lightweight-charts, has no built-in drawing tools.
+
+## Amendment: the chart stays on lightweight-charts, and Chart Window becomes a zoom preset
+
+This settles the two things above that were left to the tickets.
+
+- **The chart library stays lightweight-charts** (v5, Apache-2.0). Drawings, the volume profile and Chart Overlays are drawn as its series primitives. Warmup bars, the dimmed extended-hours bars, live ticks and chart time handling are already written against it, and its candles, crosshair and price scale already look like TradingView's. Switching to KLineCharts would bring built-in drawings but would mean rewriting all of that. TradingView's own Charting Library is ruled out: it is proprietary, licensed on application, and can't ship in an MIT repo.
+- **Bar Interval and Chart Window come apart, as in TradingView.** The Bar Intervals are 1m, 5m, 15m, 30m, 1h, 4h, 1D, 1W and 1M. 1m is a new stored series, kept 30 days. 30m is built from 5m, and 4h from 1h with bars aligned to the session open (09:30 and 13:30 in regular hours). A Chart Window button picks a sensible Bar Interval and zooms to its span. The interval picker changes the Bar Interval and keeps the view. Scrolling or zooming left past the loaded bars fetches older ones.
+- **The chart takes TradingView's layout but keeps El Dorado's look:** a top bar (symbol, interval, chart type, Indicators), a left Drawings toolbar and an OHLC legend, in DESIGN.md's palette and type. A chart widget can be maximized to fill the Workspace and remembers its state per widget in the Workspace.
+- **Multi-chart layouts are chart widgets in the Workspace,** linked by colour group (symbol, interval, crosshair, time scroll), with presets that tile 2, 4 or 6. There is no separate layout system.
+- **Renko, Kagi, point and figure and line break are left out**, because they need bars built from price moves, which the Price Bar store doesn't hold. Bar replay only plays back, with no simulated trading. User scripting of Indicators (TradingView's Pine) is out.
+
+The build order above is tracked as one parent issue with a ticket per step. Each ticket updates the CONTEXT.md entries it changes when it lands.
