@@ -8,6 +8,7 @@ import {
   lookbackSpecs,
   outputStyle,
   paramsOf,
+  paramsProblem,
   shownIndicators,
   valuesByCopy,
   aheadTimes,
@@ -34,7 +35,7 @@ const macd: IndicatorInfo = {
   shortName: "MACD",
   placement: "pane",
   parameters: [
-    { key: "fast", label: "Fast", type: "integer", default: 12 },
+    { key: "fast", label: "Fast", type: "integer", default: 12, lessThan: "slow" },
     { key: "slow", label: "Slow", type: "integer", default: 26 },
     { key: "signal", label: "Signal", type: "integer", default: 9 },
   ],
@@ -45,6 +46,16 @@ const macd: IndicatorInfo = {
 };
 const copy = (id: string, indicator: string, params: Record<string, number> = {}, styles = {}): ChartIndicator => ({ id, indicator, params, styles });
 const copies = [copy("a", "sma", { length: 50 }), copy("b", "example:momentum"), copy("c", "macd", { fast: 5 })];
+
+describe("paramsProblem (#174)", () => {
+  it("names the rule a parameter breaks by not being less than the one its lessThan names", () => {
+    expect(paramsProblem(macd, { fast: 12, slow: 26, signal: 9 })).toBeNull();
+    expect(paramsProblem(macd, { fast: 25, slow: 26, signal: 9 })).toBeNull();
+    expect(paramsProblem(macd, { fast: 26, slow: 26, signal: 9 })).toBe("Fast must be less than Slow");
+    expect(paramsProblem(macd, { fast: 40, slow: 26, signal: 9 })).toBe("Fast must be less than Slow");
+    expect(paramsProblem(sma, { length: 20 })).toBeNull();
+  });
+});
 
 describe("shownIndicators", () => {
   it("keeps the copies whose Indicator is listed, in order, until the list has come", () => {

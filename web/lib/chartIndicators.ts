@@ -34,6 +34,16 @@ export function paramsOf({ copy, info }: ShownIndicator): Record<string, number>
   return Object.fromEntries(info.parameters.map((p) => [p.key, copy.params[p.key] ?? p.default]));
 }
 
+/** Why an Indicator can't be calculated with `params`, each within its own bounds: the first
+ * parameter not less than the one its `lessThan` names (#174), as the server words it; else null. */
+export function paramsProblem(info: IndicatorInfo, params: Readonly<Record<string, number>>): string | null {
+  for (const p of info.parameters) {
+    const other = p.lessThan === undefined ? undefined : info.parameters.find((o) => o.key === p.lessThan);
+    if (other && !(params[p.key] < params[other.key])) return `${p.label} must be less than ${other.label}`;
+  }
+  return null;
+}
+
 /** What to ask the server for, one per shown copy, in order. */
 export function indicatorSpecs(shown: readonly ShownIndicator[]): IndicatorSpec[] {
   return shown.map((s) => ({ indicator: s.info.key, params: paramsOf(s) }));

@@ -100,7 +100,7 @@ const CORE_INFOS = [
     shortName: "MACD",
     placement: "pane",
     parameters: [
-      { key: "fast", label: "Fast length", type: "integer", default: 12 },
+      { key: "fast", label: "Fast length", type: "integer", default: 12, lessThan: "slow" },
       { key: "slow", label: "Slow length", type: "integer", default: 26 },
       { key: "signal", label: "Signal length", type: "integer", default: 9 },
     ],
@@ -568,6 +568,44 @@ describe("ChartWidget Indicators", () => {
       ])
     );
     await waitFor(() => expect(lineColors().slice(-3).map((o) => o.color)).toEqual(["#ffd966", "#4fc3f7", "#ba68c8"]));
+  });
+
+  it("won't save a MACD whose fast length isn't shorter than its slow one, saying why next to the fields (#174)", async () => {
+    show({ window: "6M", indicators: [{ id: "m", indicator: "macd", params: {}, styles: {} }] });
+    await loaded();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit MACD 12 26 9" }));
+    const fast = within(dialog).getByRole("spinbutton", { name: "Fast length" });
+    const slow = within(dialog).getByRole("spinbutton", { name: "Slow length" });
+    const paramsSaved = () => (saved() as { indicators: Array<{ params: Record<string, number> }> }).indicators[0].params;
+    const problem = () => within(dialog).queryByText("Fast length must be less than Slow length");
+
+    for (const value of ["26", "40"]) {
+      fireEvent.change(fast, { target: { value } });
+      expect(fast.getAttribute("aria-invalid")).toBe("true");
+      expect(problem()).not.toBeNull();
+      expect(paramsSaved().fast).toBeUndefined();
+    }
+    fireEvent.change(fast, { target: { value: "20" } });
+    expect(problem()).toBeNull();
+    expect(paramsSaved()).toEqual({ fast: 20 });
+
+    // The slow length can't go to or below the fast one either.
+    fireEvent.change(slow, { target: { value: "20" } });
+    expect(slow.getAttribute("aria-invalid")).toBe("true");
+    expect(problem()).not.toBeNull();
+    expect(paramsSaved()).toEqual({ fast: 20 });
+    fireEvent.change(slow, { target: { value: "21" } });
+    expect(problem()).toBeNull();
+    expect(paramsSaved()).toEqual({ fast: 20, slow: 21 });
+
+    // A refused fast length is saved once a longer slow one mends it.
+    fireEvent.change(fast, { target: { value: "30" } });
+    expect(paramsSaved()).toEqual({ fast: 20, slow: 21 });
+    fireEvent.change(slow, { target: { value: "50" } });
+    expect(problem()).toBeNull();
+    expect(fast.getAttribute("aria-invalid")).toBe("false");
+    expect(paramsSaved()).toEqual({ fast: 30, slow: 50 });
   });
 
   it("restyles a copy's line from the dialog", async () => {

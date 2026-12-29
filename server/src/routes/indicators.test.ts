@@ -212,9 +212,11 @@ describe("POST /api/indicators/calculate", () => {
           { indicator: "sma", params: { length: 0 } },
           { indicator: "sma", params: { length: 2.5 } },
           { indicator: "rsi" },
+          { indicator: "macd", params: { fast: 30, slow: 26 } },
         ],
       });
-      const [off, nan, throws, tooShort, notWhole, rsi] = body.results;
+      const [off, nan, throws, tooShort, notWhole, rsi, macd] = body.results;
+      expect(macd).toEqual({ error: "Fast length must be less than Slow length" });
       expect(off).toEqual({ error: 'There\'s no Indicator "example:momentum", or its Plugin is switched off.' });
       expect(nan.error).toMatch(/neither a finite number nor null/);
       expect(throws.error).toBe("its calculation failed: no data");
@@ -271,6 +273,10 @@ describe("GET /api/indicators/:key/values", () => {
     try {
       expect((await call("/nope/values?symbol=AAPL")).status).toBe(404);
       expect((await call(`/sma/values?symbol=AAPL&params=${encodeURIComponent('{"length":0}')}`)).status).toBe(400);
+      // #174: a MACD whose fast length isn't shorter than its slow one, saying why.
+      const macd = await call(`/macd/values?symbol=AAPL&params=${encodeURIComponent('{"fast":26,"slow":26}')}`);
+      expect(macd.status).toBe(400);
+      expect(macd.body).toEqual({ error: "Fast length must be less than Slow length" });
       expect((await call("/sma/values?symbol=AAPL&params=nope")).status).toBe(400);
       expect((await call("/sma/values?symbol=AAPL&range=6M&interval=1m")).status).toBe(400);
       expect((await call("/sma/values")).status).toBe(400);

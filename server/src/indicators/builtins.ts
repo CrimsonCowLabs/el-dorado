@@ -131,7 +131,8 @@ export const CORE_INDICATORS: readonly IndicatorDefinition[] = [
     description: "A fast EMA less a slow one, its signal line, and the histogram of the two's difference.",
     placement: "pane",
     parameters: [
-      { key: "fast", label: "Fast length", type: "integer", default: 12, min: 1, max: MAX_LENGTH },
+      // A fast EMA no shorter than the slow one makes a meaningless line (#174).
+      { key: "fast", label: "Fast length", type: "integer", default: 12, min: 1, max: MAX_LENGTH, lessThan: "slow" },
       { key: "slow", label: "Slow length", type: "integer", default: 26, min: 1, max: MAX_LENGTH },
       { key: "signal", label: "Signal length", type: "integer", default: 9, min: 1, max: MAX_LENGTH },
     ],

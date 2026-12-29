@@ -35,7 +35,7 @@ const finite = (v: unknown): v is number => typeof v === "number" && Number.isFi
 
 function checkParameter(raw: unknown, seen: Set<string>): IndicatorParameter {
   if (!isObject(raw)) throw new Error("each parameter must be an object");
-  const { key, label, type, default: def, min, max, step } = raw;
+  const { key, label, type, default: def, min, max, step, lessThan } = raw;
   if (typeof key !== "string" || !KEY.test(key)) throw new Error(`a parameter's key must be lower-case letters, digits and underscores, starting with a letter (got ${JSON.stringify(key)})`);
   if (seen.has(key)) throw new Error(`the parameter "${key}" is declared twice`);
   seen.add(key);
@@ -62,7 +62,18 @@ function checkParameter(raw: unknown, seen: Set<string>): IndicatorParameter {
     ...(finite(min) && { min }),
     ...(finite(max) && { max }),
     ...(finite(step) && { step }),
+    ...(lessThan !== undefined && { lessThan: lessThan as string }),
   };
+}
+
+/** Each parameter's `lessThan` (#174) names another of the parameters, and its default keeps to it. */
+function checkLessThan(parameters: readonly IndicatorParameter[]): void {
+  for (const p of parameters) {
+    if (p.lessThan === undefined) continue;
+    const other = parameters.find((o) => o.key === p.lessThan && o.key !== p.key);
+    if (typeof p.lessThan !== "string" || !other) throw new Error(`the parameter "${p.key}"'s lessThan must be the key of another of its parameters`);
+    if (!(p.default < other.default)) throw new Error(`the parameter "${p.key}"'s default must be less than "${other.key}"'s`);
+  }
 }
 
 function checkOutput(raw: unknown, seen: Set<string>): IndicatorOutput {
@@ -142,6 +153,7 @@ export function defineIndicator(given: IndicatorDefinition): IndicatorDefinition
   try {
     const keys = new Set<string>();
     checkedParameters = parameters.map((p) => checkParameter(p, keys));
+    checkLessThan(checkedParameters);
     const outputKeys = new Set<string>();
     checkedOutputs = outputs.map((o) => checkOutput(o, outputKeys));
     // A fill's key shares the outputs' namespace: the chart keeps the User's colours by key.
@@ -226,7 +238,8 @@ export class IndicatorParamsError extends Error {}
 
 /**
  * The parameters to calculate with: each one given, a finite number (whole for an `integer`)
- * within its bounds, else its default when left out. A value that isn't one throws, saying so.
+ * within its bounds, else its default when left out, and less than any parameter its `lessThan`
+ * names (#174). A value that isn't one throws, saying so.
  * Keys the definition doesn't declare are ignored.
  */
 export function resolveParams(definition: IndicatorDefinition, given: unknown): Record<string, number> {
@@ -246,6 +259,10 @@ export function resolveParams(definition: IndicatorDefinition, given: unknown): 
       throw new IndicatorParamsError(`${p.label} must be ${range}`);
     }
     params[p.key] = value;
+  }
+  for (const p of definition.parameters) {
+    const other = p.lessThan === undefined ? undefined : definition.parameters.find((o) => o.key === p.lessThan);
+    if (other && !(params[p.key] < params[other.key])) throw new IndicatorParamsError(`${p.label} must be less than ${other.label}`);
   }
   return params;
 }

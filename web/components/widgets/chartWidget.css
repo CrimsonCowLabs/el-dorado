@@ -284,6 +284,9 @@
 .chart-widget .chart-indicators-number.invalid {
   border-color: var(--cw-red);
 }
+.chart-widget .chart-indicators-problem {
+  color: var(--cw-red);
+}
 
 .chart-widget .chart-search-results {
   min-width: 22em;

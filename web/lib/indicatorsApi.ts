@@ -15,6 +15,9 @@ export type IndicatorParameterInfo = {
   min?: number;
   max?: number;
   step?: number;
+  /** The key of another parameter this one must be less than, as MACD's fast length is its slow
+   * one's (#174). */
+  lessThan?: string;
 };
 
 export type IndicatorOutputInfo = {

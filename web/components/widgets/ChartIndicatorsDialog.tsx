@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fillStyle, indicatorLabel, outputStyle, paramsOf, type ShownIndicator } from "../../lib/chartIndicators";
+import { fillStyle, indicatorLabel, outputStyle, paramsOf, paramsProblem, type ShownIndicator } from "../../lib/chartIndicators";
 import { INDICATOR_WIDTHS, MAX_CHART_INDICATORS, type ChartIndicator, type IndicatorChange, type IndicatorWidth } from "../../lib/chartState";
 import type { IndicatorInfo, IndicatorParameterInfo } from "../../lib/indicatorsApi";
 
@@ -182,7 +182,13 @@ function CopyEditor({
   return (
     <div className="chart-indicators-editor" role="group" aria-label={`${label} settings`}>
       {shown.info.parameters.map((p) => (
-        <ParamInput key={p.key} param={p} value={params[p.key]} onCommit={(v) => onChange({ params: { [p.key]: v } })} />
+        <ParamInput
+          key={p.key}
+          param={p}
+          value={params[p.key]}
+          problemWith={(v) => paramsProblem(shown.info, { ...params, [p.key]: v })}
+          onCommit={(v) => onChange({ params: { [p.key]: v } })}
+        />
       ))}
       {shown.info.outputs.map((o) => {
         const style = outputStyle(shown.copy, o);
@@ -252,29 +258,58 @@ function validParam(p: IndicatorParameterInfo, value: number): boolean {
   return (p.min === undefined || value >= p.min) && (p.max === undefined || value <= p.max);
 }
 
-/** A parameter's field: what is typed is kept as typed, and saved once it is a value it can take. */
-function ParamInput({ param, value, onCommit }: { param: IndicatorParameterInfo; value: number; onCommit: (v: number) => void }) {
+/**
+ * A parameter's field: what is typed is kept as typed, and saved once it is a value it can take,
+ * within its bounds and with the copy's other parameters (`problemWith`, #174). While it breaks a
+ * rule with them, the rule is shown under the field; and once another parameter's change mends it,
+ * it is saved, so a field never shows a good value that isn't the copy's.
+ */
+function ParamInput({
+  param,
+  value,
+  problemWith,
+  onCommit,
+}: {
+  param: IndicatorParameterInfo;
+  value: number;
+  problemWith: (v: number) => string | null;
+  onCommit: (v: number) => void;
+}) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   const parsed = Number(draft);
-  const valid = draft.trim() !== "" && validParam(param, parsed);
+  const inBounds = draft.trim() !== "" && validParam(param, parsed);
+  const problem = inBounds ? problemWith(parsed) : null;
+  const valid = inBounds && problem === null;
+  const hadProblem = useRef(false);
+  useEffect(() => {
+    if (hadProblem.current && valid && parsed !== value) onCommit(parsed);
+    hadProblem.current = problem !== null;
+  });
   return (
-    <label className="chart-indicators-field">
-      <span>{param.label}</span>
-      <input
-        type="number"
-        className={`chart-indicators-number ${valid ? "" : "invalid"}`}
-        aria-invalid={!valid}
-        min={param.min}
-        max={param.max}
-        step={param.step ?? (param.type === "integer" ? 1 : 0.1)}
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value.trim() !== "" && validParam(param, v) && v !== value) onCommit(v);
-        }}
-      />
-    </label>
+    <>
+      <label className="chart-indicators-field">
+        <span>{param.label}</span>
+        <input
+          type="number"
+          className={`chart-indicators-number ${valid ? "" : "invalid"}`}
+          aria-invalid={!valid}
+          min={param.min}
+          max={param.max}
+          step={param.step ?? (param.type === "integer" ? 1 : 0.1)}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const v = Number(e.target.value);
+            if (e.target.value.trim() !== "" && validParam(param, v) && v !== value && problemWith(v) === null) onCommit(v);
+          }}
+        />
+      </label>
+      {problem && (
+        <div className="chart-indicators-problem" role="alert">
+          {problem}
+        </div>
+      )}
+    </>
   );
 }

@@ -622,6 +622,10 @@ export interface IndicatorParameter {
   max?: number;
   /** How far the dialog's arrows move it; left out, 1 for an `integer` and 0.1 for a `number`. */
   step?: number;
+  /** The key of another of the Indicator's parameters this one must be less than, as MACD's fast
+   * length is its slow one's (#174). The dialog won't save, and the core won't calculate with, a
+   * value equal to or above it. The default must keep to it. */
+  lessThan?: string;
 }
 
 /**

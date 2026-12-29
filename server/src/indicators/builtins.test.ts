@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { IndicatorBar } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { CORE_INDICATORS, registerCoreIndicators } from "./builtins.js";
-import { calculateIndicator, createIndicatorRegistry, defaultParams, lookbackOf, MAX_LOOKBACK_BARS } from "./registry.js";
+import { calculateIndicator, createIndicatorRegistry, defaultParams, lookbackOf, MAX_LOOKBACK_BARS, resolveParams } from "./registry.js";
 
 // #162: the eight fixed toggles before #162 move onto registered Indicators. legacyValues.fixture.json holds
 // what the chart's own code (web/lib/chartIndicators.ts's windowIndicators, before #162) computed
@@ -97,6 +97,16 @@ describe("the core's Indicators", () => {
     const wide = (await calculateIndicator(definition("bb"), bars, { length: 20, mult: 3 })).upper;
     const narrow = (await calculateIndicator(definition("bb"), bars, { length: 20, mult: 1 })).upper;
     expect(wide[30]!).toBeGreaterThan(narrow[30]!);
+  });
+
+  it("refuse a MACD whose fast length isn't shorter than its slow one, and take every other (#174)", () => {
+    const macd = definition("macd");
+    expect(resolveParams(macd, {})).toEqual({ fast: 12, slow: 26, signal: 9 });
+    expect(resolveParams(macd, { fast: 25, slow: 26 })).toEqual({ fast: 25, slow: 26, signal: 9 });
+    expect(resolveParams(macd, { fast: 1, slow: 1000, signal: 50 })).toEqual({ fast: 1, slow: 1000, signal: 50 });
+    expect(() => resolveParams(macd, { fast: 26, slow: 26 })).toThrow("Fast length must be less than Slow length");
+    expect(() => resolveParams(macd, { fast: 40 })).toThrow("Fast length must be less than Slow length");
+    expect(() => resolveParams(macd, { slow: 5 })).toThrow("Fast length must be less than Slow length");
   });
 
   it("look back as far as their longest length needs, up to the 200 warmup bars the chart is served", () => {

@@ -302,6 +302,10 @@ describe("alerts on an Indicator (#171)", () => {
     expect(await refused({ kind: "indicator", of: { indicator: "nope", params: {}, output: "x" }, against: "level" })).toMatch(/no Indicator "nope"/);
     expect(await refused({ kind: "indicator", of: "price", against: { indicator: "sma", params: {}, output: "ema" } })).toMatch(/no output "ema"/);
     expect(await refused({ kind: "indicator", of: "price", against: sma(0) })).toMatch(/Length must be/);
+    // #174: MACD's fast length must be shorter than its slow one.
+    const macd = (fast: number, slow: number) => ({ indicator: "macd", params: { fast, slow }, output: "macd" });
+    expect(await refused({ kind: "indicator", of: macd(26, 26), against: "level" })).toBe("MACD: Fast length must be less than Slow length.");
+    expect(await refused({ kind: "indicator", of: macd(30, 26), against: "level" })).toBe("MACD: Fast length must be less than Slow length.");
     expect(await refused({ kind: "indicator", of: "price", against: "level" })).toMatch(/at least one of its lines/);
     expect(await refused({ kind: "indicator", of: "price" })).toMatch(/other line/);
     expect(store.list(ANN)).toEqual([]);

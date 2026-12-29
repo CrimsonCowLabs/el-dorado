@@ -116,6 +116,40 @@ describe("resolveParams", () => {
   });
 });
 
+describe("a parameter that must be less than another (#174)", () => {
+  const fastSlow: IndicatorDefinition = {
+    ...base,
+    parameters: [
+      { key: "fast", label: "Fast length", type: "integer", default: 12, min: 1, max: 100, lessThan: "slow" },
+      { key: "slow", label: "Slow length", type: "integer", default: 26, min: 1, max: 100 },
+    ],
+    lookback: (p) => p.slow,
+  };
+
+  it("keeps lessThan on a good definition", () => {
+    expect(defineIndicator(fastSlow).parameters[0].lessThan).toBe("slow");
+  });
+
+  it.each([
+    [[{ ...fastSlow.parameters[0], lessThan: "medium" }, fastSlow.parameters[1]], /the parameter "fast"'s lessThan must be the key of another of its parameters/],
+    [[{ ...fastSlow.parameters[0], lessThan: "fast" }, fastSlow.parameters[1]], /the parameter "fast"'s lessThan must be the key of another of its parameters/],
+    [[{ ...fastSlow.parameters[0], lessThan: 26 }, fastSlow.parameters[1]], /the parameter "fast"'s lessThan must be the key of another of its parameters/],
+    [[{ ...fastSlow.parameters[0], default: 26 }, fastSlow.parameters[1]], /the parameter "fast"'s default must be less than "slow"'s/],
+  ])("refuses %o", (parameters, message) => {
+    expect(() => defineIndicator({ ...fastSlow, parameters } as IndicatorDefinition)).toThrow(message);
+  });
+
+  it("refuses values that break it, a default included, naming the rule", () => {
+    const checked = defineIndicator(fastSlow);
+    expect(resolveParams(checked, { fast: 5, slow: 6 })).toEqual({ fast: 5, slow: 6 });
+    expect(resolveParams(checked, {})).toEqual({ fast: 12, slow: 26 });
+    expect(() => resolveParams(checked, { fast: 26, slow: 26 })).toThrow("Fast length must be less than Slow length");
+    expect(() => resolveParams(checked, { fast: 30, slow: 26 })).toThrow("Fast length must be less than Slow length");
+    expect(() => resolveParams(checked, { fast: 30 })).toThrow("Fast length must be less than Slow length");
+    expect(() => resolveParams(checked, { slow: 12 })).toThrow("Fast length must be less than Slow length");
+  });
+});
+
 describe("calculateIndicator", () => {
   it("takes an async calculation, and refuses an answer that isn't one finite value or null per bar for every output", async () => {
     const asyncOne = { ...base, calculate: async () => ({ value: [null, 2, 3] }) };
