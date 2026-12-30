@@ -617,6 +617,27 @@ describe("bounded Indicator calculations (#173)", () => {
     await waitFor(() => expect(calculations.at(-1)!.bars.at(-1)![4]).toBe(169), slow);
   }, 30_000);
 
+  it("draws values ahead of the last bar only past the bars shown, while a step's calculation is still to come", async () => {
+    show({ indicators: [{ id: "ahead-1", indicator: "ahead", params: {}, styles: {} }] });
+    await loaded();
+    await replayFrom(5);
+    const lead = () => line("#4fc3f7").data;
+    // The replayed bars' own values: two past the last bar shown.
+    await waitFor(() => expect(lead().at(-1)?.time).toBe(aapl[7].time), slow);
+    // The next calculation is held, so the step draws the last one's values a bar behind.
+    let release = () => {};
+    server.calculating = new Promise<void>((r) => (release = r));
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    await waitFor(() => expect(shownBars()).toBe(7));
+    // Each time once, in order, as lightweight-charts asserts: the bar stepped onto was a time
+    // ahead in the last calculation, so it is drawn as a bar with that value, not twice.
+    const times = lead().map((d) => Number(d.time));
+    expect(times).toEqual([...aapl.slice(0, 7).map((c) => c.time), aapl[7].time]);
+    expect(lead().find((d) => d.time === aapl[6].time)?.value).toBe(aapl[5].close);
+    await act(async () => release());
+    await waitFor(() => expect(lead().at(-1)?.time).toBe(aapl[8].time), slow);
+  }, 30_000);
+
   it("at 10x replay sends a calculation for some steps, not each, and draws only full calculations' values up to the replay point", async () => {
     show({ indicators: copies });
     await loaded();

@@ -233,7 +233,13 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
     }
     const lines = new Map<string, ISeriesApi<SeriesType>>();
     // The times a copy draws at: the drawn bars', then any past the last bar (#163).
-    const timesOf = (drawn: Candle[], v: { ahead: number[] }) => [...drawn.map((c) => c.time), ...v.ahead];
+    // The times past the last bar only: values calculated a bar or more behind (a replay step or a
+    // new live bar before its calculation is answered) have times ahead that are drawn bars now,
+    // whose values are still drawn at them, and lightweight-charts takes each time once.
+    const timesOf = (drawn: Candle[], v: { ahead: number[] }) => {
+      const last = drawn.at(-1)?.time ?? Number.NEGATIVE_INFINITY;
+      return [...drawn.map((c) => c.time), ...v.ahead.filter((t) => t > last)];
+    };
     for (const output of info.outputs) {
       const style = outputStyle(copy, output);
       const valuesOf = (values: ReadonlyMap<string, CopyValues>) => {
