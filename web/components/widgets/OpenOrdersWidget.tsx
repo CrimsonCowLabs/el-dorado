@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, apiGet, apiPost, fmt } from "../../lib/api";
 import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import {
@@ -45,7 +45,7 @@ import OrderAnswer, { ApprovalHint, PreviewNotes } from "./OrderAnswer";
 import { PreviewWarnings, previewOutdated } from "./OrderTicketWidget";
 import TradingSwitchLink from "./TradingSwitchLink";
 
-type OrderResult = { environment: string; order: AnsweredOrder };
+export type OrderResult = { environment: string; order: AnsweredOrder };
 
 /**
  * The replace form's fields: the quantity of a single-Leg order, the prices its type needs, and a
@@ -98,41 +98,50 @@ export function ReplaceFields({
 }
 
 /**
- * Open orders (ADR-0011, eodgooch/OpenTerminal#200): one Linked Portfolio's working orders as its Broker reports
- * them, including ones placed outside El Dorado, refetched every few seconds. REPLACE shows
- * an Order Preview of the changed order before sending it; CANCEL asks first. Both go through
- * the core's order path with the user as the cause, which checks the Trading Switch and the
- * Broker again and writes their Audit Log Entries; this widget only disables them up front.
+ * The replace view of one working order (eodgooch/OpenTerminal#200): its fields, PREVIEW, which
+ * asks the Broker for an Order Preview of the replacement, and SEND REPLACEMENT, which sends
+ * exactly the replacement previewed, with its warnings acknowledged, through the core's replace
+ * route; nothing else here sends. The Open Orders widget shows it under its list, and a chart
+ * (#216) over itself when an order line is dragged, filled in at the new price (`initial`) and
+ * previewed at once (`previewAtOnce`). `gone`: the order is no longer working (it filled or was
+ * cancelled since), so it can't be replaced. `onReplaced` hears of a replacement sent.
  */
-export default function OpenOrdersWidget() {
+export function ReplaceOrderForm({
+  target,
+  order,
+  limits,
+  blocked,
+  gone,
+  goneNotice = "This order is no longer working, so it can't be replaced.",
+  initial,
+  previewAtOnce = false,
+  onClose,
+  onReplaced,
+}: {
+  target: Portfolio & { link: NonNullable<Portfolio["link"]> };
+  order: OpenOrder;
+  limits: BrokerLimits | undefined;
+  /** The Trading Switch is off or the Broker unavailable. */
+  blocked: boolean;
+  gone: boolean;
+  goneNotice?: string;
+  initial?: ReplaceForm;
+  previewAtOnce?: boolean;
+  onClose: () => void;
+  onReplaced: (result: OrderResult) => void;
+}) {
   const qc = useQueryClient();
-  const [portfolioId, setPortfolioId] = useState<number | null>(null);
-  const [replacing, setReplacing] = useState<{ order: OpenOrder; form: ReplaceForm } | null>(null);
+  const { timeInForce } = offeredChoices(limits);
+  const [form, setForm] = useState<ReplaceForm>(() => initial ?? replaceFormFor(order, timeInForce));
   const [previewed, setPreviewed] = useState<PreviewedOrder<ReplacementOrder> | null>(null);
-  const [answer, setAnswer] = useState<{ verb: string; result: OrderResult } | null>(null);
   const [now, setNow] = useState(() => new Date());
 
-  const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
-  const { data: settings } = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => apiGet<SettingsResponse>("/api/settings") });
-  const { data: brokers = [] } = useQuery({
-    queryKey: ["brokers"],
-    queryFn: () => apiGet<Array<BrokerSummary & { limits?: BrokerLimits }>>("/api/brokers"),
-  });
-  const linked = orderablePortfolios(portfolios, brokers);
-  const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
-  // A replacement's time-in-force is one the Broker declared, and REPLACE is offered only for an
-  // order in sessions it declared; the core refuses any other.
-  const limits = brokers.find((b) => b.id === target?.link.brokerId)?.limits;
-  const { timeInForce, sessions: declaredSessions } = offeredChoices(limits);
-  const { data: open, error: listError } = useQuery(openOrdersQuery(target?.id, !!target?.link.brokerAvailable));
-  const tradingOff = tradingSwitchOff(settings?.settings);
-  const blocked = tradingOff || !target?.link.brokerAvailable;
-
   // The Broker's limits may arrive after REPLACE was clicked: the form keeps to what it declared.
-  const replaceForm = replacing ? { ...replacing.form, timeInForce: declaredTimeInForce(replacing.form.timeInForce, timeInForce) } : null;
-  const built = replacing && replaceForm ? buildReplacement(replacing.order, replaceForm) : null;
-  const replacement = built && "order" in built ? built.order : null;
-  const sendable = !!target && canPlace(replacement, previewed, target.id, now);
+  const replaceForm = { ...form, timeInForce: declaredTimeInForce(form.timeInForce, timeInForce) };
+  const built = buildReplacement(order, replaceForm);
+  const replacement = "order" in built ? built.order : null;
+  const sendable = canPlace(replacement, previewed, target.id, now);
+  const production = target.link.environment === "production";
 
   // Re-rendered every second while a preview is showing, so SEND turns off when it goes stale.
   useEffect(() => {
@@ -141,11 +150,7 @@ export default function OpenOrdersWidget() {
     return () => clearInterval(timer);
   }, [previewed]);
 
-  const refresh = (id: number) => {
-    for (const key of ["open-orders", "positions", "balances", "transactions"]) void qc.invalidateQueries({ queryKey: [key, id] });
-  };
   const orderPath = (id: number, orderId: string) => `/api/portfolios/${id}/orders/${encodeURIComponent(orderId)}`;
-
   const preview = useMutation({
     mutationFn: ({ id, orderId, order }: { id: number; orderId: string; order: ReplacementOrder }) =>
       apiPost<OrderPreviewResponse>(`${orderPath(id, orderId)}/replace/preview`, { order }).then((response) => ({ id, order, response })),
@@ -169,10 +174,8 @@ export default function OpenOrdersWidget() {
       acknowledgedWarnings?: string[];
     }) => apiPost<OrderResult>(`${orderPath(id, orderId)}/replace`, { clientOrderId, order, acknowledgedWarnings }),
     onSuccess: (result, { id }) => {
-      setAnswer({ verb: "Replaced by", result });
-      setReplacing(null);
-      setPreviewed(null);
-      refresh(id);
+      refreshOrders(qc, id);
+      onReplaced(result);
     },
     // Only a failed send (502) may have reached the Broker; it can be sent again under the same Client Order ID.
     // A refusal for warnings not acknowledged (#26) shows the server's warnings, to be read and ticked again.
@@ -182,24 +185,134 @@ export default function OpenOrdersWidget() {
       if (warnings) setPreviewed((p) => (p ? withRefusedWarnings(p, warnings) : p));
     },
   });
+
+  const requestPreview = () => {
+    if (replacement && !blocked && !gone) preview.mutate({ id: target.id, orderId: order.id, order: replacement });
+  };
+  // A chart's drag asks for its preview as it opens (only a preview: nothing is sent), once.
+  const previewedAtOnce = useRef(false);
+  useEffect(() => {
+    if (!previewAtOnce || previewedAtOnce.current) return;
+    previewedAtOnce.current = true;
+    requestPreview();
+    // Once, as the form opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const edit = (patch: Partial<ReplaceForm>) => {
+    setForm((f) => ({ ...f, ...patch }));
+    replace.reset();
+  };
+
+  return (
+    <form
+      className="flex flex-col gap-1 border-t border-[var(--border)] pt-1"
+      data-testid="replace-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        requestPreview();
+      }}
+    >
+      <div>
+        Replace {order.id}: <span className="dim">{describeOpenOrder(order)}</span>
+      </div>
+      {gone && <div className="down" data-testid="replace-gone">{goneNotice}</div>}
+      <ReplaceFields order={order} form={replaceForm} timeInForce={timeInForce} onChange={edit} />
+      <div className="flex gap-1 items-center">
+        <button className="term-btn" type="submit" disabled={!replacement || blocked || gone || preview.isPending}>
+          PREVIEW
+        </button>
+        <button
+          className="term-btn"
+          type="button"
+          data-testid="send-replacement"
+          disabled={!sendable || blocked || gone || replace.isPending}
+          onClick={() => {
+            if (replacement && previewed && sendable && !gone) {
+              replace.mutate({
+                id: target.id,
+                orderId: order.id,
+                order: replacement,
+                clientOrderId: previewed.response.clientOrderId,
+                ...acknowledgementOf(previewed),
+              });
+            }
+          }}
+        >
+          SEND REPLACEMENT{production ? " (REAL MONEY)" : ""}
+        </button>
+        <button className="term-btn" type="button" onClick={onClose}>
+          CLOSE
+        </button>
+        {"error" in built && <span className="dim">{built.error}</span>}
+      </div>
+      {previewed && previewed.portfolioId === target.id && (
+        <div data-testid="replace-preview">
+          <div>
+            Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
+          </div>
+          <PreviewNotes notes={previewed.response.preview.notes} />
+          <PreviewWarnings
+            previewed={previewed}
+            onAcknowledge={(acknowledged) => {
+              setPreviewed((p) => (p ? { ...p, acknowledged } : p));
+              replace.reset();
+            }}
+          />
+          {previewOutdated(replacement, previewed, target.id, now) && (
+            <div className="dim">The replacement changed or its preview went stale: preview it again to send it.</div>
+          )}
+        </div>
+      )}
+      {preview.error && <div className="down">{(preview.error as Error).message}</div>}
+      {replace.error && <div className="down">{(replace.error as Error).message}</div>}
+    </form>
+  );
+}
+
+/** A Linked Portfolio's orders, Positions, balances and Transactions, read again after an order changed. */
+function refreshOrders(qc: ReturnType<typeof useQueryClient>, id: number) {
+  for (const key of ["open-orders", "positions", "balances", "transactions"]) void qc.invalidateQueries({ queryKey: [key, id] });
+}
+
+/**
+ * Open orders (ADR-0011, eodgooch/OpenTerminal#200): one Linked Portfolio's working orders as its Broker reports
+ * them, including ones placed outside El Dorado, refetched every few seconds. REPLACE shows
+ * an Order Preview of the changed order before sending it (ReplaceOrderForm); CANCEL asks first. Both go through
+ * the core's order path with the user as the cause, which checks the Trading Switch and the
+ * Broker again and writes their Audit Log Entries; this widget only disables them up front.
+ */
+export default function OpenOrdersWidget() {
+  const qc = useQueryClient();
+  const [portfolioId, setPortfolioId] = useState<number | null>(null);
+  const [replacing, setReplacing] = useState<{ order: OpenOrder; key: number } | null>(null);
+  const [answer, setAnswer] = useState<{ verb: string; result: OrderResult } | null>(null);
+
+  const { data: portfolios = [] } = useQuery({ queryKey: ["portfolios"], queryFn: () => apiGet<Portfolio[]>("/api/portfolios") });
+  const { data: settings } = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => apiGet<SettingsResponse>("/api/settings") });
+  const { data: brokers = [] } = useQuery({
+    queryKey: ["brokers"],
+    queryFn: () => apiGet<Array<BrokerSummary & { limits?: BrokerLimits }>>("/api/brokers"),
+  });
+  const linked = orderablePortfolios(portfolios, brokers);
+  const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
+  // REPLACE is offered only for an order in sessions its Broker declared; the core refuses any other.
+  const limits = brokers.find((b) => b.id === target?.link.brokerId)?.limits;
+  const { sessions: declaredSessions } = offeredChoices(limits);
+  const { data: open, error: listError } = useQuery(openOrdersQuery(target?.id, !!target?.link.brokerAvailable));
+  const tradingOff = tradingSwitchOff(settings?.settings);
+  const blocked = tradingOff || !target?.link.brokerAvailable;
+
   const cancel = useMutation({
-    mutationFn: ({ id, orderId }: { id: number; orderId: string }) => apiPost<OrderResult>(`${orderPath(id, orderId)}/cancel`, {}),
+    mutationFn: ({ id, orderId }: { id: number; orderId: string }) =>
+      apiPost<OrderResult>(`/api/portfolios/${id}/orders/${encodeURIComponent(orderId)}/cancel`, {}),
     onSuccess: (result, { id }) => {
       setAnswer({ verb: "Order", result });
-      refresh(id);
+      refreshOrders(qc, id);
     },
   });
 
-  const startReplace = (order: OpenOrder | null) => {
-    setReplacing(order ? { order, form: replaceFormFor(order, timeInForce) } : null);
-    setPreviewed(null);
-    preview.reset();
-    replace.reset();
-  };
-  const edit = (patch: Partial<ReplaceForm>) => {
-    setReplacing((r) => (r ? { ...r, form: { ...r.form, ...patch } } : r));
-    replace.reset();
-  };
+  const startReplace = (order: OpenOrder | null) => setReplacing(order ? { order, key: Date.now() } : null);
 
   if (linked.length === 0 || !target) {
     return (
@@ -295,68 +408,19 @@ export default function OpenOrdersWidget() {
       )}
 
       {replacing && (
-        <form
-          className="flex flex-col gap-1 border-t border-[var(--border)] pt-1"
-          data-testid="replace-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (replacement) preview.mutate({ id: target.id, orderId: replacing.order.id, order: replacement });
+        <ReplaceOrderForm
+          key={`${target.id}:${replacing.key}`}
+          target={target}
+          order={replacing.order}
+          limits={limits}
+          blocked={blocked}
+          gone={replacingGone}
+          onClose={() => startReplace(null)}
+          onReplaced={(result) => {
+            setAnswer({ verb: "Replaced by", result });
+            setReplacing(null);
           }}
-        >
-          <div>
-            Replace {replacing.order.id}: <span className="dim">{describeOpenOrder(replacing.order)}</span>
-          </div>
-          {replacingGone && <div className="down">This order is no longer working, so it can&apos;t be replaced.</div>}
-          <ReplaceFields order={replacing.order} form={replaceForm!} timeInForce={timeInForce} onChange={edit} />
-          <div className="flex gap-1 items-center">
-            <button className="term-btn" type="submit" disabled={!replacement || blocked || replacingGone || preview.isPending}>
-              PREVIEW
-            </button>
-            <button
-              className="term-btn"
-              type="button"
-              data-testid="send-replacement"
-              disabled={!sendable || blocked || replacingGone || replace.isPending}
-              onClick={() => {
-                if (replacement && previewed && sendable && !replacingGone) {
-                  replace.mutate({
-                    id: target.id,
-                    orderId: replacing.order.id,
-                    order: replacement,
-                    clientOrderId: previewed.response.clientOrderId,
-                    ...acknowledgementOf(previewed),
-                  });
-                }
-              }}
-            >
-              SEND REPLACEMENT{production ? " (REAL MONEY)" : ""}
-            </button>
-            <button className="term-btn" type="button" onClick={() => startReplace(null)}>
-              CLOSE
-            </button>
-            {built && "error" in built && <span className="dim">{built.error}</span>}
-          </div>
-          {previewed && previewed.portfolioId === target.id && (
-            <div data-testid="replace-preview">
-              <div>
-                Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}
-              </div>
-              <PreviewNotes notes={previewed.response.preview.notes} />
-              <PreviewWarnings
-                previewed={previewed}
-                onAcknowledge={(acknowledged) => {
-                  setPreviewed((p) => (p ? { ...p, acknowledged } : p));
-                  replace.reset();
-                }}
-              />
-              {previewOutdated(replacement, previewed, target.id, now) && (
-                <div className="dim">The replacement changed or its preview went stale: preview it again to send it.</div>
-              )}
-            </div>
-          )}
-          {preview.error && <div className="down">{(preview.error as Error).message}</div>}
-          {replace.error && <div className="down">{(replace.error as Error).message}</div>}
-        </form>
+        />
       )}
 
       {cancel.error && <div className="down">{(cancel.error as Error).message}</div>}

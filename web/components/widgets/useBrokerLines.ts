@@ -22,6 +22,8 @@ export type BrokerLinesResult = {
   lines: BrokerLine[];
   /** Why a Linked Portfolio's orders or Positions couldn't be read, if one couldn't. */
   error: string | null;
+  /** A Linked Portfolio's working orders as last read (none yet: undefined), for dragging an order line (#216). */
+  ordersOf: (portfolioId: number) => readonly OpenOrder[] | undefined;
 };
 
 /**
@@ -70,5 +72,9 @@ export function useBrokerLines(symbol: string, offered: boolean, on: boolean): B
   const text = JSON.stringify(built);
   const lines = useMemo(() => JSON.parse(text) as BrokerLine[], [text]);
   const failed = drawing ? [...orders, ...positions].find((q) => q.error) : undefined;
-  return { linked: linked.length > 0, lines, error: failed?.error ? (failed.error as Error).message : null };
+  const ordersOf = (portfolioId: number) => {
+    const i = linked.findIndex((p) => p.id === portfolioId);
+    return i < 0 ? undefined : orderLists[i];
+  };
+  return { linked: linked.length > 0, lines, error: failed?.error ? (failed.error as Error).message : null, ordersOf };
 }

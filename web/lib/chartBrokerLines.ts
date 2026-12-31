@@ -7,11 +7,15 @@
 // Each Linked Portfolio's lines are its own, never combined with another's: an order line is one
 // working order, and a position line is one Portfolio's Position at its own average price, each
 // labelled with its Portfolio's name. A line's `key` is stable across refetches (the Portfolio and
-// the Broker's order id), for placing and dragging orders from the chart later (#215, #216).
+// the Broker's order id), for placing and dragging orders from the chart (#215, #216).
+//
+// An order line can be dragged to a new price (#216): the drag only moves the line; the
+// replacement it describes is sent only from the Open Orders widget's own replace view
+// (ReplaceOrderForm), after its Order Preview.
 import type { BrokerOrderStatus } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { fmt } from "./api";
 import { DOWN, UP } from "./chartTypes";
-import type { OpenOrder } from "./openOrders";
+import type { OpenOrder, ReplaceForm } from "./openOrders";
 
 /** What a position line reads of a Position, as GET /api/portfolios/:id/positions lists it. */
 export type ChartPosition = {
@@ -148,4 +152,48 @@ export function goneOrders(before: readonly Pick<OpenOrder, "id">[] | undefined,
   if (!before || !after) return [];
   const now = new Set(after.map((o) => o.id));
   return before.filter((o) => !now.has(o.id)).map((o) => o.id);
+}
+
+/** How near an order line (in px) a press grabs it, by mouse or pen and by touch; and how far it must travel to be a drag. */
+export const LINE_GRAB = { mouse: 5, touch: 12, dragPx: 4 } as const;
+
+/**
+ * The order line under the pointer's height `y`, the nearest within `tolerance` px, or null.
+ * Only an order line: a position line is a Position, which no drag changes.
+ */
+export function orderLineAt(lines: readonly BrokerLine[], y: number, toY: (price: number) => number | null, tolerance: number): BrokerLine | null {
+  let best: { line: BrokerLine; off: number } | null = null;
+  for (const line of lines) {
+    if (line.kind !== "order") continue;
+    const at = toY(line.price);
+    if (at === null) continue;
+    const off = Math.abs(at - y);
+    if (off <= tolerance && (!best || off < best.off)) best = { line, off };
+  }
+  return best?.line ?? null;
+}
+
+/** An order line dragged to `price`, until its replacement is sent or the drag is given up. */
+export function movedLine(line: BrokerLine, price: number): BrokerLine {
+  return { ...line, price, title: `${line.title} · from ${fmt(line.price)}` };
+}
+
+/** Without the float noise of a sum (120.5 - 1.75). */
+const tidy = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * The replace form for `order` with its line dragged to `price`, the rest as `form` has it. The
+ * line is the price drawn (orderLinePrice): a limit's limit, a stop's stop, and a stop-limit's
+ * stop, whose limit moves by as much, so the gap between trigger and limit stays as it was. Null
+ * when a price would come out 0 or less.
+ */
+export function draggedForm(order: OpenOrder, form: ReplaceForm, price: number): ReplaceForm | null {
+  if (!(price > 0)) return null;
+  if (order.type === "limit") return { ...form, limitPrice: String(price) };
+  if (order.type === "stop") return { ...form, stopPrice: String(price) };
+  if (order.type === "stop_limit" && order.stopPrice != null && order.limitPrice != null) {
+    const limit = tidy(order.limitPrice + (price - order.stopPrice));
+    return limit > 0 ? { ...form, stopPrice: String(price), limitPrice: String(limit) } : null;
+  }
+  return null;
 }

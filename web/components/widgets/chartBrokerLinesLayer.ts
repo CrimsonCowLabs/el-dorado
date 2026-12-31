@@ -3,8 +3,8 @@
 // price pane at its price in its side's colour (buy up, sell down), each open Position a solid line
 // at its average price coloured by its unrealized P&L, each with its title in a tag at the pane's
 // right edge and its price on the price axis. The chart's own scale places them, so they follow
-// every pan and zoom. It only draws: each line keeps its stable key (web/lib/chartBrokerLines.ts)
-// for placing and dragging orders from the chart later (#215, #216).
+// every pan and zoom. It only draws: an order line being dragged (#216, useOrderLineDrag.ts) is
+// handed to it at its new price, keeping its stable key (web/lib/chartBrokerLines.ts).
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesType, Time } from "lightweight-charts";
 import type { BrokerLine } from "../../lib/chartBrokerLines";
 
@@ -60,7 +60,7 @@ export class BrokerLinesLayer implements ISeriesPrimitive<Time> {
     this.requestUpdate?.();
   }
 
-  /** What is drawn now, for the chart widget's tests (and the order interactions to come). */
+  /** What is drawn now, for the chart widget's tests. */
   lines(): readonly BrokerLine[] {
     return this.shown;
   }

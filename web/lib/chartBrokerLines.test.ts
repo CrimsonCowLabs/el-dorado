@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { brokerLines, goneOrders, NEUTRAL, orderLinePrice, orderLines, positionLine, type ChartPosition } from "./chartBrokerLines";
+import { brokerLines, draggedForm, goneOrders, movedLine, NEUTRAL, orderLineAt, orderLinePrice, orderLines, positionLine, type ChartPosition } from "./chartBrokerLines";
 import { DOWN, UP } from "./chartTypes";
-import type { OpenOrder } from "./openOrders";
+import { replaceFormFor, type OpenOrder } from "./openOrders";
 
 // #214: a chart's lines for the User's working orders and open Position in its symbol, from every
 // Linked Portfolio.
@@ -128,5 +128,62 @@ describe("goneOrders", () => {
   it("names the orders that left the list since the last fetch", () => {
     expect(goneOrders([{ id: "a" }, { id: "b" }], [{ id: "b" }])).toEqual(["a"]);
     expect(goneOrders(undefined, [{ id: "b" }])).toEqual([]);
+  });
+});
+
+// #216: dragging an order line to a new price, for a replacement previewed from there.
+describe("orderLineAt", () => {
+  const lines = brokerLines(
+    "AAPL",
+    [{ portfolio: PAPER, orders: [order({ id: "a", limitPrice: 100 }), order({ id: "b", limitPrice: 103 })], positions: [position({ avgCost: 101 })] }],
+    null
+  );
+  // Price p is at y = 400 - 2p.
+  const toY = (p: number) => 400 - 2 * p;
+
+  it("finds the order line nearest the pointer within the tolerance", () => {
+    expect(orderLineAt(lines, 201, toY, 5)?.key).toBe("order:3:a");
+    expect(orderLineAt(lines, 195, toY, 5)?.key).toBe("order:3:b");
+  });
+
+  it("never a position line, nor a line beyond the tolerance", () => {
+    expect(orderLineAt(lines, 198, toY, 1)).toBeNull();
+    expect(orderLineAt(lines, 250, toY, 5)).toBeNull();
+  });
+
+  it("skips a line off the scale", () => {
+    expect(orderLineAt(lines, 200, () => null, 5)).toBeNull();
+  });
+});
+
+describe("movedLine", () => {
+  it("is the line at the new price, saying where it was", () => {
+    const [line] = orderLines("AAPL", PAPER, [order({ limitPrice: 100 })]);
+    expect(movedLine(line, 98.5)).toEqual({ ...line, price: 98.5, title: "BUY 10 LMT · Paper · from 100.00" });
+  });
+});
+
+describe("draggedForm", () => {
+  const form = (o: OpenOrder) => replaceFormFor(o, ["day", "gtc"]);
+
+  it("moves a limit order's limit, keeping its quantity and time-in-force", () => {
+    const o = order({ limitPrice: 100, timeInForce: "gtc" });
+    expect(draggedForm(o, form(o), 98.5)).toEqual({ ...form(o), limitPrice: "98.5" });
+  });
+
+  it("moves a stop order's stop", () => {
+    const o = order({ type: "stop", limitPrice: null, stopPrice: 120 });
+    expect(draggedForm(o, form(o), 118)).toEqual({ ...form(o), stopPrice: "118" });
+  });
+
+  it("moves a stop-limit's stop, and its limit by as much, so the gap between them stays", () => {
+    const o = order({ type: "stop_limit", stopPrice: 120, limitPrice: 120.5 });
+    expect(draggedForm(o, form(o), 118.25)).toEqual({ ...form(o), stopPrice: "118.25", limitPrice: "118.75" });
+  });
+
+  it("is null where a price would come out 0 or less", () => {
+    const o = order({ type: "stop_limit", stopPrice: 2, limitPrice: 1 });
+    expect(draggedForm(o, form(o), 1)).toBeNull();
+    expect(draggedForm(order(), form(order()), 0)).toBeNull();
   });
 });

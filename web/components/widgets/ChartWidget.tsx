@@ -139,7 +139,12 @@ import { ProfileLayer } from "./chartProfileLayer";
 import { TpoLayer } from "./chartTpoLayer";
 import { BrokerLinesLayer } from "./chartBrokerLinesLayer";
 import { useBrokerLines } from "./useBrokerLines";
-import { ChartOrderItems, ChartOrderTicket } from "./ChartOrderTicket";
+import { ChartOrderItems, ChartOrderReplace, ChartOrderTicket, ChartReplaceAnswer, lineGoneNotice, useLineReplaceGuard } from "./ChartOrderTicket";
+import { useOrderLineDrag } from "./useOrderLineDrag";
+import { draggedForm, movedLine, type BrokerLine } from "../../lib/chartBrokerLines";
+import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
+import { offeredChoices } from "../../lib/orderTicket";
+import type { OrderResult } from "./OpenOrdersWidget";
 import { chartTicketForm, chartTradable } from "../../lib/chartOrders";
 import type { OrderTicketForm } from "../../lib/orderTicket";
 import ChartSymbolSearch from "./ChartSymbolSearch";
@@ -959,6 +964,73 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [replay.mode]);
   const brokerLinesLayerRef = useRef<BrokerLinesLayer | null>(null);
 
+  // ---- dragging an order line to a new price (#216) ----
+  // The drag only moves the line; letting go opens the Open Orders widget's own replace view over
+  // the chart at the new price, previewed at once, and only its SEND REPLACEMENT sends. Closing it
+  // puts the line back. Offered where Chart Orders are, with the lines on show and no Drawing tool picked.
+  const [lineReplace, setLineReplace] = useState<{
+    line: BrokerLine;
+    order: OpenOrder;
+    price: number;
+    x: number;
+    y: number;
+    key: number;
+    answer?: OrderResult;
+  } | null>(null);
+  const [lineNotice, setLineNotice] = useState<string | null>(null);
+  const linesDraggable = ordersOffered && state.brokerLines && drawn.length > 0 && !drawings.tool;
+  const guard = useLineReplaceGuard(brokerLinesResult.ordersOf, ordersOffered && state.brokerLines && brokerLinesResult.linked);
+  const lineDrag = useOrderLineDrag({
+    containerRef,
+    chartRef,
+    series: priceSeries,
+    lines: brokerLinesResult.lines,
+    enabled: linesDraggable,
+    refuse: guard.refuse,
+    onRefused: setLineNotice,
+    onDrop: (line, price, at) => {
+      // The order as it is now, which the replacement keeps but for the price dragged.
+      const order = line.orderId === null ? undefined : brokerLinesResult.ordersOf(line.portfolioId)?.find((o) => o.id === line.orderId);
+      const target = guard.target(line.portfolioId);
+      if (!order || !brokerLinesResult.lines.some((l) => l.key === line.key) || !target) {
+        setLineNotice(lineGoneNotice(line));
+        return;
+      }
+      if (price === line.price) return;
+      const limits = guard.limitsOf(target.link.brokerId);
+      if (!draggedForm(order, replaceFormFor(order, offeredChoices(limits).timeInForce), price)) {
+        setLineNotice("An order can't be moved to that price: it would come out 0 or less.");
+        return;
+      }
+      setLineNotice(null);
+      setOrderTicket(null);
+      setAlertMenu(null);
+      setLineReplace({ line, order, price, x: at.x, y: at.y, key: Date.now() });
+    },
+  });
+  // The order filled or was cancelled under the drag: it is given up, and the chart says so.
+  const { drag: dragged, cancel: cancelDrag } = lineDrag;
+  useEffect(() => {
+    if (dragged && !brokerLinesResult.lines.some((l) => l.key === dragged.line.key)) {
+      cancelDrag();
+      setLineNotice(lineGoneNotice(dragged.line));
+    }
+  }, [dragged, brokerLinesResult.lines, cancelDrag]);
+  // Another symbol, a replay, or the lines switched off: the replace view goes, sending nothing.
+  useEffect(() => {
+    if (!linesDraggable && !lineReplace?.answer) setLineReplace(null);
+  }, [linesDraggable, lineReplace?.answer]);
+  useEffect(() => {
+    setLineReplace(null);
+    setLineNotice(null);
+  }, [symbol]);
+  // What the layer draws: a dragged line at its new price, while it is dragged and while its replace view is open.
+  const moved = dragged ?? (lineReplace && !lineReplace.answer ? lineReplace : null);
+  const linesShown = useMemo(
+    () => (moved ? brokerLinesResult.lines.map((l) => (l.key === moved.line.key ? movedLine(l, moved.price) : l)) : brokerLinesResult.lines),
+    [moved, brokerLinesResult.lines]
+  );
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -1373,7 +1445,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     );
   }, [tpoShown, profiles, priceSeries, drawn, hasBars]);
   // The order and position lines, on the price series after it is (re)built; none, off it.
-  const shownBrokerLines = brokerLinesResult.lines;
+  const shownBrokerLines = linesShown;
   useEffect(() => {
     const layer = brokerLinesLayerRef.current;
     if (!layer || !priceSeries) return;
@@ -1997,6 +2069,40 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           )}
           {orderTicket && ordersOffered && (
             <ChartOrderTicket key={orderTicket.key} x={orderTicket.x} y={orderTicket.y} form={orderTicket.form} onClose={() => setOrderTicket(null)} />
+          )}
+          {lineReplace && !lineReplace.answer && (() => {
+            const target = guard.target(lineReplace.line.portfolioId);
+            if (!target) return null;
+            const limits = guard.limitsOf(target.link.brokerId);
+            const form = draggedForm(lineReplace.order, replaceFormFor(lineReplace.order, offeredChoices(limits).timeInForce), lineReplace.price);
+            if (!form) return null;
+            const orders = brokerLinesResult.ordersOf(target.id);
+            return (
+              <ChartOrderReplace
+                key={lineReplace.key}
+                x={lineReplace.x}
+                y={lineReplace.y}
+                target={target}
+                order={lineReplace.order}
+                limits={limits}
+                blocked={guard.blocked(target)}
+                gone={!!orders && !orders.some((o) => o.id === lineReplace.order.id)}
+                form={form}
+                onClose={() => setLineReplace(null)}
+                onReplaced={(answer) => setLineReplace((r) => (r ? { ...r, answer } : r))}
+              />
+            );
+          })()}
+          {lineReplace?.answer && (
+            <ChartReplaceAnswer key={lineReplace.key} x={lineReplace.x} y={lineReplace.y} result={lineReplace.answer} onClose={() => setLineReplace(null)} />
+          )}
+          {lineNotice && (
+            <div className="chart-line-notice" role="status">
+              <span>{lineNotice}</span>
+              <button type="button" className="chart-order-ticket-close" aria-label="Dismiss" onClick={() => setLineNotice(null)}>
+                ✕
+              </button>
+            </div>
           )}
           {legend && legendBar && (
             <div className="chart-legend">

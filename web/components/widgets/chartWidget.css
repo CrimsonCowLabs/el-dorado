@@ -852,3 +852,22 @@
   border: 0;
   cursor: pointer;
 }
+
+/* Why an order line's drag was given up or refused (#216), over the top of the chart until dismissed. */
+.chart-widget .chart-line-notice {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: calc(100% - 8px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 11px;
+  color: var(--cw-amber);
+  background: var(--cw-face);
+  border: 1px solid var(--cw-steel-lo);
+}
