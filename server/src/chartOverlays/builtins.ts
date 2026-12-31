@@ -228,7 +228,7 @@ export const GAMMA_EXPOSURE_DAYS = 45;
 export const GAMMA_EXPOSURE_MAX_EXPIRIES = 12;
 /** How many of those chains are asked for at once. */
 const GAMMA_CHAIN_CONCURRENCY = 4;
-const GAMMA_PARTS = ["call-wall", "put-wall", "gamma-flip"];
+const GAMMA_PARTS: string[] = OPTIONS_LEVELS_PARTS.filter((p) => p.id !== "max-pain" && p.id !== "implied-move").map((p) => p.id);
 
 const price = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** Dollars per 1% move, short: $1.2B, $350M, $12K. */
@@ -335,7 +335,7 @@ async function gammaLevels(
  * implied move (the at-the-money straddle's mid) as a band about the last close. An expiry that
  * has passed is dropped, so the nearest is answered rather than another source's stale chain. With
  * them, whatever the expiry picked, the call wall, put wall and zero-gamma flip of the gamma
- * exposure over the expiries within 45 days (gammaLevels). A level that can't be worked out from
+ * exposure over the expiries within GAMMA_EXPOSURE_DAYS (gammaLevels). A level that can't be worked out from
  * the chain is left out, with a note saying why. The levels are delayed if any chain used was.
  */
 export async function optionsLevels(sources: CoreOverlaySources, symbol: string, choice?: string, now = Date.now()): Promise<ChartOverlayLevels> {
@@ -356,7 +356,12 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
   }
   const move = impliedMove(chain);
   if (!move) notes.push({ part: "implied-move", text: `Implied move unavailable: no ${served} strike has a bid and an ask on both its call and its put.` });
-  const gamma = await gammaLevels(sources, symbol, chain, today, now);
+  // Gamma exposure failing (a source that throws) leaves out its parts, not max pain and the implied move.
+  const gamma = await gammaLevels(sources, symbol, chain, today, now).catch((err: unknown) => ({
+    lines: [],
+    notes: gammaNote(`Gamma exposure unavailable: ${err instanceof Error ? err.message : String(err)}`),
+    delayed: false,
+  }));
   notes.push(...gamma.notes);
   return {
     ...fromChain,
@@ -398,7 +403,7 @@ export function registerCoreChartOverlays(registry: ChartOverlayRegistry, source
     {
       id: "options-levels",
       name: "Options Levels",
-      description: "Max pain and the implied move for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within 45 days, from the symbol's option chains.",
+      description: `Max pain and the implied move for one expiry, and the gamma exposure's call wall, put wall and zero-gamma flip over the expiries within ${GAMMA_EXPOSURE_DAYS} days, from the symbol's option chains.`,
       label: "OL",
       color: OPTIONS_LEVELS_COLOR,
       parts: OPTIONS_LEVELS_PARTS,

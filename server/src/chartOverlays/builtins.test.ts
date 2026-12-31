@@ -290,6 +290,16 @@ describe("Options Levels (#192)", () => {
     ]);
   });
 
+  it("still draws max pain and the implied move when the gamma exposure fails", async () => {
+    const riskFreeRate = async () => {
+      throw new Error("no rate");
+    };
+    const levels = await optionsLevels(sources({ optionChain: byExpiry(), riskFreeRate }), "AAPL", undefined, NOW);
+    expect(levels.lines.map((l) => l.part)).toEqual(["max-pain"]);
+    expect(levels.bands).toHaveLength(1);
+    expect(levels.notes).toEqual([{ part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure unavailable: no rate" }]);
+  });
+
   it("is delayed when any chain it sums is", async () => {
     const optionChain = vi.fn(async (_symbol: string, expiry?: string) =>
       chain({ selectedDate: expiry ?? "2027-01-08", source: "plugin:tastytrade", delayed: expiry === "2027-01-15" })

@@ -912,8 +912,8 @@ export interface ChartOverlayLevels {
   delayed?: boolean;
   /**
    * Plain-text notes, such as why a part has nothing to draw ("Max pain unavailable: no open
-   * interest"), each naming the part it is about, shown only while that part is on, or none for one
-   * about the whole Overlay. At most 10, of 200 characters each.
+   * interest"), each naming the part it is about, or the parts (#193), shown only while it, or one
+   * of them, is on, or none for one about the whole Overlay. At most 10, of 200 characters each.
    */
   notes?: readonly ChartOverlayNote[];
 }

@@ -36,8 +36,7 @@ export type ChartOverlayLevels = {
   /** Where they came from, as an option chain names its source (`plugin:<id>`, `nasdaq`, `yahoo`), and whether it lags. */
   source?: string;
   delayed?: boolean;
-  /** Notes, such as why a part has nothing to draw: each shown while its part is on, or always with none. */
-  /** A note shows while its part is on, or any of its parts (#193); one naming none always shows. */
+  /** Notes, such as why a part has nothing to draw: each shown while its part, or any of its parts (#193), is on, or always with none. */
   notes: Array<{ part?: string | string[]; text: string }>;
 };
 

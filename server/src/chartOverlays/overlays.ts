@@ -4,11 +4,10 @@
 // show the same data cache it, under the same keys, so a chart and a widget share one fetch.
 import { cached } from "../cache.js";
 import { db } from "../db.js";
-import * as fred from "../providers/fred.js";
 import * as nasdaq from "../providers/nasdaq.js";
 import * as secedgar from "../providers/secedgar.js";
 import * as tradingview from "../providers/tradingview.js";
-import { buildCongressTradesQuery, DEFAULT_RISK_FREE_RATE, getOptionChain, toCongressTradeDto, type CongressTradeRow } from "../routes/market.js";
+import { buildCongressTradesQuery, getOptionChain, riskFreeRateOrDefault, toCongressTradeDto, type CongressTradeRow } from "../routes/market.js";
 import { registerCoreChartOverlays, type CoreOverlaySources } from "./builtins.js";
 import { createChartOverlayRegistry } from "./registry.js";
 
@@ -28,7 +27,7 @@ export const liveOverlaySources: CoreOverlaySources = {
   // The Options widget's chain (GET /api/options/:symbol), through the Market Data Source order (#189).
   optionChain: (symbol, expiry) => getOptionChain(symbol, expiry),
   // FRED's 3-month T-bill rate, as the chain's delta uses it, or the same fallback when FRED is down.
-  riskFreeRate: async () => (await fred.riskFreeRate().catch(() => null)) ?? DEFAULT_RISK_FREE_RATE,
+  riskFreeRate: riskFreeRateOrDefault,
 };
 
 export const chartOverlayRegistry = createChartOverlayRegistry();

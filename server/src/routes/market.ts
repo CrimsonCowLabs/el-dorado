@@ -511,7 +511,12 @@ marketRouter.get("/econ-calendar", async (req, res) => {
 // unavailable (riskFreeRate() returns null) -- a reasonable recent 3-month
 // T-bill level, so option delta can still be computed rather than failing
 // the whole chain request.
-export const DEFAULT_RISK_FREE_RATE = 0.04;
+const DEFAULT_RISK_FREE_RATE = 0.04;
+
+/** FRED's risk-free rate, or DEFAULT_RISK_FREE_RATE when FRED is down: what option greeks are worked out at. */
+export async function riskFreeRateOrDefault(): Promise<number> {
+  return (await fred.riskFreeRate().catch(() => null)) ?? DEFAULT_RISK_FREE_RATE;
+}
 
 // Exported so the AI assistant's get_option_chain Tool Call (llm/marketTools.ts) can
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol
@@ -537,15 +542,15 @@ export async function getOptionChain(
 ): Promise<SourcedOptionChain> {
   const pluginSources = bulk ? [] : marketDataSourceRegistry.optionChainSources();
   if (pluginSources.length > 0) {
-    const [chain, fetchedRate] = await Promise.all([
+    const [chain, riskFreeRate] = await Promise.all([
       optionChainFromSources(pluginSources, expiry === undefined ? { symbol } : { symbol, expiry }),
-      fred.riskFreeRate().catch(() => null),
+      riskFreeRateOrDefault(),
     ]);
-    if (chain) return annotateChainWithDelta(chain, fetchedRate ?? DEFAULT_RISK_FREE_RATE);
+    if (chain) return annotateChainWithDelta(chain, riskFreeRate);
   }
   // Keyed `option-chain-sets:` since #189, when the set began naming its source: a set cached
   // under the earlier `option-chains:` key names none.
-  const [set, fetchedRate] = await Promise.all([
+  const [set, riskFreeRate] = await Promise.all([
     cached(`option-chain-sets:${symbol}`, 60_000, () =>
       withFallback<FallbackOptionChainSet>([
         ["nasdaq", async () => ({ ...(await nasdaq.optionChainSet(symbol)), source: "nasdaq" })],
@@ -571,9 +576,8 @@ export async function getOptionChain(
         ],
       ])
     ),
-    fred.riskFreeRate().catch(() => null),
+    riskFreeRateOrDefault(),
   ]);
-  const riskFreeRate = fetchedRate ?? DEFAULT_RISK_FREE_RATE;
   return annotateChainWithDelta({ ...nasdaq.selectExpiry(set, expiry), source: set.source, delayed: true }, riskFreeRate);
 }
 
