@@ -32,6 +32,7 @@ const MENU = [
   { type: "pending-orders", label: "PENDING ORDERS", key: undefined },
   { type: "price-alerts", label: "PRICE ALERTS", key: undefined },
   { type: "technical-screener", label: "TECH SCREENER", key: undefined },
+  { type: "backtest", label: "BACKTEST", key: undefined },
 ];
 
 const TITLES: Record<string, string> = {
@@ -49,9 +50,10 @@ const TITLES: Record<string, string> = {
   "pending-orders": "Pending Orders",
   "price-alerts": "Price Alerts",
   "technical-screener": "Technical Screener",
+  backtest: "Backtest",
 };
 
-const SYMBOL_AWARE = ["quote", "chart", "news", "options", "insider", "congress-trades"];
+const SYMBOL_AWARE = ["quote", "chart", "news", "options", "insider", "congress-trades", "backtest"];
 
 const SIZES: Record<string, { w: number; h: number }> = {
   quote: { w: 5, h: 6 },
@@ -79,6 +81,7 @@ const SIZES: Record<string, { w: number; h: number }> = {
   "pending-orders": { w: 7, h: 10 },
   "price-alerts": { w: 6, h: 8 },
   "technical-screener": { w: 7, h: 10 },
+  backtest: { w: 8, h: 14 },
 };
 
 describe("built-in widgets", () => {

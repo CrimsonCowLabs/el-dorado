@@ -130,18 +130,10 @@ import { ProfileLayer } from "./chartProfileLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
+import { CANVAS } from "../../lib/chartCanvas";
 
 const ts = (t: number) => t as UTCTimestamp;
 
-// DESIGN.md's palette for the chart's own canvas: the well behind it, row rules for the grid,
-// rules for its borders, muted text for its scales, Public Sans with tabular figures.
-const CANVAS = {
-  background: "#0c0d0f",
-  grid: "#15171a",
-  rule: "#2c3035",
-  text: "#a4a9b0",
-  font: '"Public Sans", system-ui, sans-serif',
-};
 
 /** The price series' own price format (lightweight-charts' default), put back when the last
  * compared symbol goes (#168). */

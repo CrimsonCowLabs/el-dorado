@@ -32,6 +32,7 @@ import OpenOrdersWidget from "./widgets/OpenOrdersWidget";
 import PendingOrdersWidget from "./widgets/PendingOrdersWidget";
 import PriceAlertsWidget from "./widgets/PriceAlertsWidget";
 import TechnicalScreenerWidget from "./widgets/TechnicalScreenerWidget";
+import BacktestWidget from "./widgets/BacktestWidget";
 
 registerWidget({ type: "chart", title: "Chart", menuLabel: "CHART", shortcut: "1", component: ChartWidget, symbolAware: true, defaultSize: { w: 7, h: 12 } });
 registerWidget({ type: "quote", title: "Quote", menuLabel: "QUOTE", shortcut: "2", component: QuoteWidget, symbolAware: true, defaultSize: { w: 5, h: 6 } });
@@ -66,3 +67,6 @@ registerWidget({ type: "price-alerts", title: "Price Alerts", menuLabel: "PRICE 
 // The Technical Screener (#202): a condition list in the Price Alerts' model, run on demand over a
 // Watchlist or the S&P 500 on 1D Price Bars. Not the Screener above, TradingView's market scan.
 registerWidget({ type: "technical-screener", title: "Technical Screener", menuLabel: "TECH SCREENER", component: TechnicalScreenerWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
+// The Backtest (#204): entry and exit rules in the same condition model, run over the symbol's
+// stored 1D Price Bars, reporting its trades, summary figures and equity curve.
+registerWidget({ type: "backtest", title: "Backtest", menuLabel: "BACKTEST", component: BacktestWidget, symbolAware: true, defaultSize: { w: 8, h: 14 } });

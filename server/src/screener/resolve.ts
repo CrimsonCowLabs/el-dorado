@@ -37,7 +37,7 @@ export interface ScreenRefusal {
   error: string;
 }
 
-export const isScreenRefusal = (v: ResolvedScreen | ScreenRefusal): v is ScreenRefusal => "error" in v;
+export const isScreenRefusal = <T extends object>(v: T | ScreenRefusal): v is ScreenRefusal => "error" in v;
 
 /** The universe and conditions a User's screen runs on now, or why it can't. */
 export function resolveScreen(deps: ResolveScreenDeps, userId: number, screen: ScreenInput): ResolvedScreen | ScreenRefusal {
@@ -49,25 +49,39 @@ export function resolveScreen(deps: ResolveScreenDeps, userId: number, screen: S
     name = list.name;
     symbols = list.symbols;
   }
+  const conditions = resolveConditions(deps.indicators, screen.conditions);
+  if (isScreenRefusal(conditions)) return conditions;
+  return { name, symbols, conditions };
+}
+
+/** A condition list ready to run now, each condition's Indicator resolved, or why it can't run:
+ * a screen's, and a Backtest's rules (#204). */
+export function resolveConditions(indicators: IndicatorRegistry, list: readonly Condition[]): Condition[] | ScreenRefusal {
   const conditions: Condition[] = [];
-  for (const [i, condition] of screen.conditions.entries()) {
+  for (const [i, condition] of list.entries()) {
     if (!isIndicatorTarget(condition.target)) {
       conditions.push(condition);
       continue;
     }
-    const resolved = resolveIndicatorCondition(deps.indicators, { ...condition, target: condition.target });
-    if ("error" in resolved) return { status: 400, error: conditionProblemOf(resolved.error, i, screen.conditions.length) };
-    const { paused } = indicatorConditionInfo(deps.indicators, condition.target);
-    if (paused) return { status: 409, error: conditionProblemOf(`It can't run now: ${paused.replace(/^paused: /, "")}.`, i, screen.conditions.length) };
+    const resolved = resolveIndicatorCondition(indicators, { ...condition, target: condition.target });
+    if ("error" in resolved) return { status: 400, error: conditionProblemOf(resolved.error, i, list.length) };
+    const { paused } = indicatorConditionInfo(indicators, condition.target);
+    if (paused) return { status: 409, error: conditionProblemOf(`It can't run now: ${paused.replace(/^paused: /, "")}.`, i, list.length) };
     conditions.push(resolved.condition);
   }
-  return { name, symbols, conditions };
+  return conditions;
 }
+
+/** A condition list as the API answers it: each condition on an Indicator with its lines' names. */
+export type ConditionView = Condition & { indicator?: ReturnType<typeof indicatorConditionInfo> };
+
+export const conditionViews = (indicators: IndicatorRegistry, conditions: readonly Condition[]): ConditionView[] =>
+  conditions.map((c) => (isIndicatorTarget(c.target) ? { ...c, indicator: indicatorConditionInfo(indicators, c.target) } : c));
 
 /** A run's answer, as the API gives it and a saved screen keeps it. */
 export interface ScreenAnswer {
   universe: ScreenInput["universe"] & { name: string; symbols: number };
-  conditions: Array<Condition & { indicator?: ReturnType<typeof indicatorConditionInfo> }>;
+  conditions: ConditionView[];
   interval: typeof SCREEN_INTERVAL;
   ranAt: string;
   timedOut: boolean;
@@ -90,7 +104,7 @@ export function screenAnswer(
   return {
     universe: { ...screen.universe, name: resolved.name, symbols: resolved.symbols.length },
     // A condition on an Indicator is answered with its lines' names.
-    conditions: resolved.conditions.map((c) => (isIndicatorTarget(c.target) ? { ...c, indicator: indicatorConditionInfo(indicators, c.target) } : c)),
+    conditions: conditionViews(indicators, resolved.conditions),
     interval: SCREEN_INTERVAL,
     ranAt: new Date(run.ranAt).toISOString(),
     timedOut: run.timedOut,
