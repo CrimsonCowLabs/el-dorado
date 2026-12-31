@@ -21,7 +21,10 @@ const tastytrade = plugin({
         { value: "production", label: "Production (real money)" },
       ],
     },
-    { key: "sandbox_client_secret", label: "Sandbox client secret", type: "secret", perUser: true },
+    ...["production", "sandbox"].flatMap((env) => [
+      { key: `${env}_client_secret`, label: `${env[0].toUpperCase()}${env.slice(1)} client secret`, type: "secret", perUser: true },
+      { key: `${env}_refresh_token`, label: `${env[0].toUpperCase()}${env.slice(1)} refresh token`, type: "secret", perUser: true },
+    ]),
   ],
 });
 const paper = plugin({ id: "paper-broker", trades: true });
@@ -83,7 +86,7 @@ describe("App Help", () => {
       "anything about passkeys",
       "anything about passwords",
       "anything about sessions",
-      "anything about API tokens",
+      "anything about API Tokens",
       "anything about Users",
       "anything about Admin roles",
     ]);
@@ -111,16 +114,19 @@ describe("App Help", () => {
       "If tastytrade isn't offered or lists no account, open [Settings › tastytrade](/settings/brokers/tastytrade), fill in its Settings and press **Save** (**Check** tests them).",
       "Open the [Workspace](/) and find a **Portfolio** widget; if there is none, press **PORTFOLIO** under **Add widget**.",
       "Press **LINK ACCOUNT**.",
-      "Pick tastytrade and the account, check its Account Type, and press **LINK**.",
+      "Pick tastytrade and the account, check its **Type**, and press **LINK**.",
     ]);
     // With no Broker named, the steps say "the Broker".
-    expect(help({ topic: "link-account", admin: false }).steps.at(-1)).toBe("Pick the Broker and the account, check its Account Type, and press **LINK**.");
+    expect(help({ topic: "link-account", admin: false }).steps.at(-1)).toBe("Pick the Broker and the account, check its **Type**, and press **LINK**.");
   });
 
   it("names a Broker's Order Environment and its options as the Plugin declared them", () => {
     // tastytrade is the only installed Broker with one, so it needn't be named.
     const h = help({ topic: "order-environment-production", admin: false });
-    expect(h.steps[1]).toBe("Set **Order Environment** to **Production (real money)**, and fill in its production credentials.");
+    expect(h.steps.slice(1, 3)).toEqual([
+      "Set **Order Environment** to **Production (real money)**.",
+      "Fill in **Production client secret** and **Production refresh token** if they aren't set.",
+    ]);
     expect(h.link).toBe("/settings/brokers/tastytrade");
     // Only a Broker that has one.
     expect(appHelp({ topic: "order-environment-production", broker: "paper-broker", admin: true, plugins: PLUGINS })).toEqual({
@@ -176,6 +182,10 @@ describe("App Help", () => {
       expect(help({ item, admin: false }).link).toBe("/settings/alert-delivery");
     }
     expect(help({ item: "passkeys", admin: false }).steps[1]).toBe("Make the change there.");
+    // And names the flows for it, whose steps are its own.
+    expect(help({ item: "trading-switch", admin: false }).topics).toEqual(["trading-switch-on", "trading-switch-off"]);
+    expect(help({ item: "passkeys", admin: false }).topics).toEqual(["passkeys"]);
+    expect(help({ item: "alert-delivery", admin: false }).topics).toBeUndefined();
     expect(appHelp({ item: "nope", admin: false, plugins: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/^no such settings item; the items are: llm-provider,/) });
     expect(appHelp({ topic: "nope", admin: false, plugins: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/^no such topic/) });
   });

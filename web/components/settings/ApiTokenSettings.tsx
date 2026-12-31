@@ -216,7 +216,7 @@ function NewApiToken({ onMade }: { onMade: (name: string, value: string) => Prom
         </p>
       )}
       <button type="submit" className="so-btn so-btn-primary settings-align-start" disabled={busy}>
-        {busy ? "Waiting…" : "Make API Token"}
+        {busy ? "Waiting…" : APP_LABELS.MAKE_API_TOKEN}
       </button>
     </form>
   );

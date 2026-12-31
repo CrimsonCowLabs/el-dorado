@@ -98,7 +98,7 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
           </option>
         ))}
       </select>
-      <span className="dim">Type</span>
+      <span className="dim">{APP_LABELS.ACCOUNT_TYPE}</span>
       <AccountTypeSelect value={accountType} onChange={setChosenType} disabled={!picked} />
       {picked && chosenType === null && picked.accountTypeSource === "guess" && (
         <span className="dim" data-testid="account-type-guess">guessed from the account&apos;s name: confirm or change it</span>

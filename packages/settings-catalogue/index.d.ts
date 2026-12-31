@@ -68,6 +68,9 @@ export declare const SERVER_ITEMS: readonly SettingsItemId[];
 
 /** The item with this fixed slug, if there is one. */
 export declare function fixedSettingsItem(id: SettingsItemId): FixedSettingsItem | undefined;
+/** Whether `wanted`, lower-cased, names the item: its id, its link, its name, or a Broker's or
+ * Plugin's item by the Plugin's id alone. */
+export declare function settingsItemNamed(item: SettingsCatalogueItem, wanted: string): boolean;
 /** An item's URL: /settings/<item>, a Plugin's id encoded. */
 export declare function settingsItemHref(id: SettingsItemId): string;
 /** Which group an item is in. */

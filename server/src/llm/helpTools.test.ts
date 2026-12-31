@@ -77,7 +77,8 @@ describe("get_app_help", () => {
         link: "/settings/brokers/tastytrade",
         steps: [
           "Open [Settings › tastytrade](/settings/brokers/tastytrade).",
-          "Set **Order Environment** to **Production (real money)**, and fill in its production credentials.",
+          "Set **Order Environment** to **Production (real money)**.",
+          "Fill in **Production client secret** and **Production refresh token** if they aren't set.",
           "Press **Save**, then **Check**.",
           "Link a production account with **LINK ACCOUNT** in a **Portfolio** widget on the [Workspace](/).",
         ],

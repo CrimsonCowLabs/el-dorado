@@ -102,6 +102,16 @@ export function fixedSettingsItem(id) {
   return FIXED_SETTINGS_ITEMS.find((i) => i.id === id);
 }
 
+/**
+ * Whether `wanted` (lower-cased) names the item: its id, its link (with or without its leading
+ * slash), its name, or for a Broker's or a Plugin's item the Plugin's id alone.
+ * @param {import("./index.js").SettingsCatalogueItem} item @param {string} wanted
+ */
+export function settingsItemNamed(item, wanted) {
+  const pluginId = [BROKER_PREFIX, PLUGIN_PREFIX].reduce((id, prefix) => (id.startsWith(prefix) ? id.slice(prefix.length) : id), item.id);
+  return [item.id, item.href, item.href.replace(/^\/+/, ""), item.name, pluginId].some((n) => n.toLowerCase() === wanted);
+}
+
 /** @param {string} id */
 export function settingsItemHref(id) {
   for (const prefix of [BROKER_PREFIX, PLUGIN_PREFIX]) {

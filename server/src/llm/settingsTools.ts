@@ -17,7 +17,7 @@
 // The values are read with the readers the Settings API serves the board from (config.ts's
 // resolveSetting, plugins/settings.ts's resolveDeclaredPluginSetting, the kept checks), never
 // resolved a second way.
-import { SETTINGS_GROUPS, type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import { SETTINGS_GROUPS, settingsItemNamed, type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import type { CurrentUser } from "../auth.js";
 import {
   getSetting,
@@ -116,13 +116,6 @@ const SECRET_MARK = "[secret]";
 /** A secret shorter than this isn't blanked out of a check's words: it would blank ordinary text. */
 const MIN_BLANKED_SECRET = 4;
 
-/** Whether `wanted` (lower-cased) names the item: its id, its link, its name, or for a Broker's or
- * a Plugin's item the Plugin's id alone. */
-function names(item: SettingsCatalogueItem, wanted: string): boolean {
-  const pluginId = item.id.replace(/^(brokers|plugins)\//, "");
-  return [item.id, item.href, item.href.replace(/^\/+/, ""), item.name, pluginId].some((n) => n.toLowerCase() === wanted);
-}
-
 /** The items `user` sees, read, or only those `item` names (see names). */
 export function readSettings(user: CurrentUser, plugins: readonly LoadedPlugin[], item?: string): GetSettingsResult {
   const items = settingsItemsFor(user, plugins);
@@ -130,7 +123,7 @@ export function readSettings(user: CurrentUser, plugins: readonly LoadedPlugin[]
   const secrets = new Set<string>();
   const read = items.map((i) => readItem(user, plugins, i, secrets));
   const wanted = item?.trim().toLowerCase();
-  const chosen = wanted ? read.filter((_, n) => names(items[n], wanted)) : read;
+  const chosen = wanted ? read.filter((_, n) => settingsItemNamed(items[n], wanted)) : read;
   // Naming only the ids the User sees, and not what was asked, a Server item is refused to a
   // non-Admin just as one that doesn't exist is.
   if (chosen.length === 0) return { ok: false, error: `no such settings item; the items are: ${items.map((i) => i.id).join(", ")}` };

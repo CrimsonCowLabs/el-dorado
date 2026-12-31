@@ -11,6 +11,7 @@ export declare const APP_LABELS: Readonly<{
   PORTFOLIO_MENU: string;
   LINK_ACCOUNT: string;
   LINK: string;
+  ACCOUNT_TYPE: string;
   BROKER_UNAVAILABLE: string;
   IMPORT_A_STATEMENT: string;
   IMPORT: string;
@@ -26,7 +27,11 @@ export declare const APP_LABELS: Readonly<{
   ADD_A_PASSKEY: string;
   CHANGE_PASSWORD: string;
   SIGN_OUT_OTHER_SESSIONS: string;
+  MAKE_API_TOKEN: string;
   REVOKE: string;
+  MAKE_AN_INVITE_LINK: string;
+  RESET_PASSWORD: string;
+  DELETE_USER: string;
   MAKE_ADMIN: string;
   REMOVE_ADMIN: string;
 }>;
@@ -65,6 +70,8 @@ export interface HelpTopic {
   refused?: string;
   /** The topic is about one Broker: any, one that trades, or one with an Order Environment. */
   broker?: "any" | "trades" | "order-environment";
+  /** Its own steps say what to do while the Broker's Plugin is off, so none is added to switch it on. */
+  pluginOffStep?: boolean;
   /** The steps make sense without naming the Broker. */
   brokerOptional?: boolean;
   /** Where the link goes. */
@@ -75,9 +82,14 @@ export interface HelpTopic {
 
 /** The topics, in the order the tool lists them. */
 export declare const HELP_TOPICS: readonly HelpTopic[];
+/** The topics' ids, in order. */
+export declare const HELP_TOPIC_IDS: readonly string[];
+/** The paths of the app's pages the steps link to. */
+export declare const APP_PATHS: Readonly<{ WORKSPACE: "/"; ACCOUNTS: "/accounts" }>;
 export declare function helpTopic(id: string): HelpTopic | undefined;
 
-/** Each change ADR-0030 refuses, with the topic whose steps the User follows instead. */
+/** Each change ADR-0030 refuses, with the topic whose steps the User follows instead. The server's
+ * own check of a SET_SETTING against the refused list is #222's. */
 export declare const REFUSED_CHANGES: ReadonlyArray<{ readonly change: string; readonly topic: string }>;
 
 export interface AppHelpRequest {
@@ -104,6 +116,8 @@ export interface AppHelp {
   /** Only an Admin can make this change, and why. */
   adminOnly?: string;
   note?: string;
+  /** For a settings item: the topics with steps for a change to it, to ask for instead. */
+  topics?: string[];
 }
 
 export type AppHelpResult = { ok: true; help: AppHelp } | { ok: false; error: string };

@@ -14,7 +14,7 @@
 // - one of the app's pages (the Workspace, Accounts), by its TopBar tab.
 // A non-Admin never gets steps on a Server item: they are told an Admin has to make the change.
 
-import { BROKER_PREFIX, PLUGIN_PREFIX, fixedSettingsItem, isBrokerPlugin, pluginBoardName, settingsCatalogue, settingsItemHref } from "./index.js";
+import { BROKER_PREFIX, PLUGIN_PREFIX, fixedSettingsItem, settingsItemNamed, isBrokerPlugin, pluginBoardName, settingsCatalogue, settingsItemHref } from "./index.js";
 
 /**
  * Labels the app shows, which the steps name. Each is rendered from here by the component that
@@ -32,6 +32,7 @@ export const APP_LABELS = Object.freeze({
   // The Portfolio widget (PortfolioWidget.tsx, LinkAccountForm.tsx).
   LINK_ACCOUNT: "LINK ACCOUNT",
   LINK: "LINK",
+  ACCOUNT_TYPE: "Type",
   BROKER_UNAVAILABLE: "BROKER UNAVAILABLE",
   // The Accounts page (StatementImport.tsx, AccountsList.tsx, PositionsImportPanel.tsx).
   IMPORT_A_STATEMENT: "Import a statement",
@@ -49,10 +50,17 @@ export const APP_LABELS = Object.freeze({
   ADD_A_PASSKEY: "Add a passkey",
   CHANGE_PASSWORD: "Change password",
   SIGN_OUT_OTHER_SESSIONS: "Sign out other sessions",
+  MAKE_API_TOKEN: "Make API Token",
   REVOKE: "Revoke",
+  MAKE_AN_INVITE_LINK: "Make an invite link",
+  RESET_PASSWORD: "Reset password",
+  DELETE_USER: "Delete",
   MAKE_ADMIN: "Make Admin",
   REMOVE_ADMIN: "Remove Admin",
 });
+
+/** The paths of the app's pages the steps link to, which the web app's pages are at (web/lib/appPages.ts). */
+export const APP_PATHS = Object.freeze({ WORKSPACE: "/", ACCOUNTS: "/accounts" });
 
 /** The key of a Broker's Order Environment Plugin Setting (tastytrade's), and its two values. */
 const ORDER_ENVIRONMENT = "order_environment";
@@ -91,7 +99,7 @@ export const HELP_TOPICS = Object.freeze(
         { when: "broker-settings", parts: ["If ", BROKER_NAME, " isn't offered or lists no account, open ", BROKER_ITEM, ", fill in its Settings and press ", L("SAVE"), " (", L("CHECK"), " tests them)."] },
         { parts: ["Open the ", P("workspace"), " and find a ", L("PORTFOLIO_WIDGET"), " widget; if there is none, press ", L("PORTFOLIO_MENU"), " under ", L("ADD_WIDGET"), "."] },
         { parts: ["Press ", L("LINK_ACCOUNT"), "."] },
-        { parts: ["Pick ", BROKER_NAME, " and the account, check its Account Type, and press ", L("LINK"), "."] },
+        { parts: ["Pick ", BROKER_NAME, " and the account, check its ", L("ACCOUNT_TYPE"), ", and press ", L("LINK"), "."] },
       ],
       note: ["This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado."],
     },
@@ -123,6 +131,8 @@ export const HELP_TOPICS = Object.freeze(
       id: "broker-unavailable",
       title: "A Linked Portfolio says BROKER UNAVAILABLE",
       broker: "any",
+      // Its own steps say what to do while the Plugin is off.
+      pluginOffStep: true,
       link: BROKER_ITEM,
       steps: [
         {
@@ -160,7 +170,8 @@ export const HELP_TOPICS = Object.freeze(
       link: BROKER_ITEM,
       steps: [
         open(BROKER_ITEM),
-        { parts: ["Set ", { pluginSetting: ORDER_ENVIRONMENT }, " to ", { pluginOption: [ORDER_ENVIRONMENT, "production"] }, ", and fill in its production credentials."] },
+        { parts: ["Set ", { pluginSetting: ORDER_ENVIRONMENT }, " to ", { pluginOption: [ORDER_ENVIRONMENT, "production"] }, "."] },
+        { parts: ["Fill in ", { pluginSetting: "production_client_secret" }, " and ", { pluginSetting: "production_refresh_token" }, " if they aren't set."] },
         { parts: ["Press ", L("SAVE"), ", then ", L("CHECK"), "."] },
         { parts: ["Link a production account with ", L("LINK_ACCOUNT"), " in a ", L("PORTFOLIO_WIDGET"), " widget on the ", P("workspace"), "."] },
       ],
@@ -174,6 +185,7 @@ export const HELP_TOPICS = Object.freeze(
       steps: [
         open(BROKER_ITEM),
         { parts: ["Set ", { pluginSetting: ORDER_ENVIRONMENT }, " to ", { pluginOption: [ORDER_ENVIRONMENT, "sandbox"] }, "."] },
+        { parts: ["Fill in ", { pluginSetting: "sandbox_client_secret" }, " and ", { pluginSetting: "sandbox_refresh_token" }, " if they aren't set."] },
         SAVE_STEP,
       ],
       note: ["A Linked Portfolio stays in the environment it was linked in."],
@@ -218,16 +230,19 @@ export const HELP_TOPICS = Object.freeze(
     {
       id: "api-tokens",
       title: "Make or revoke an API Token",
-      refused: "anything about API tokens",
+      refused: "anything about API Tokens",
       link: I("api-tokens"),
-      steps: [open(I("api-tokens")), { parts: ["Make a token there, or press ", L("REVOKE"), " by one."] }],
+      steps: [open(I("api-tokens")), { parts: ["Press ", L("MAKE_API_TOKEN"), " to make one, or ", L("REVOKE"), " by one and confirm it."] }],
     },
     {
       id: "users",
       title: "Invite, reset or delete a User",
       refused: "anything about Users",
       link: I("users"),
-      steps: [{ admin: true, parts: ["Open ", I("users"), ", and make the change by the User."] }],
+      steps: [
+        { admin: true, parts: ["Open ", I("users"), "."] },
+        { admin: true, parts: ["Press ", L("MAKE_AN_INVITE_LINK"), " to invite one (while Sign-up is by invite), or ", L("RESET_PASSWORD"), " or ", L("DELETE_USER"), " by the User."] },
+      ],
     },
     {
       id: "admin-role",
@@ -238,6 +253,9 @@ export const HELP_TOPICS = Object.freeze(
     },
   ]).map((t) => Object.freeze(t))
 );
+
+/** The topics' ids, in order. */
+export const HELP_TOPIC_IDS = Object.freeze(HELP_TOPICS.map((t) => t.id));
 
 /** The topic with this id, if there is one. */
 /** @param {string} id */
@@ -284,7 +302,7 @@ export function appHelp({ topic: topicId, item, broker, admin, plugins }) {
   const allItems = settingsCatalogue({ admin: true, plugins });
   if (item !== undefined && item.trim() !== "") return itemHelp(item.trim().toLowerCase(), allItems, admin === true);
   const topic = topicId === undefined ? undefined : helpTopic(topicId);
-  if (!topic) return { ok: false, error: `no such topic; the topics are: ${HELP_TOPICS.map((t) => t.id).join(", ")}` };
+  if (!topic) return { ok: false, error: `no such topic; the topics are: ${HELP_TOPIC_IDS.join(", ")}` };
 
   /** @type {import("./index.js").CataloguePlugin | undefined} */
   let plugin;
@@ -317,7 +335,7 @@ export function appHelp({ topic: topicId, item, broker, admin, plugins }) {
     steps.push(render(step.parts, ctx));
   }
   // A Broker item exists only while its Plugin is on: until then, it is switched on first.
-  if (plugin && !pluginOn && topic.id !== "broker-unavailable") {
+  if (plugin && !pluginOn && !topic.pluginOffStep) {
     if (isAdmin) steps.unshift(render(["Switch its Plugin on: open ", BROKER_PLUGIN_ITEM, ", tick ", L("PLUGIN_ON"), " and press ", L("SAVE"), "."], ctx));
     else adminOnly = true;
   }
@@ -338,12 +356,13 @@ export function appHelp({ topic: topicId, item, broker, admin, plugins }) {
   return { ok: true, help };
 }
 
+/** A settings item named in bold, not linked, for a User who can't open it. @param {{ name: string }} item */
+const itemNamed = (item) => `**${APP_LABELS.SETTINGS} › ${item.name}**`;
+
 /** Steps for one settings item, by its id, link or name, or a Plugin's id alone. */
 /** @param {string} wanted @param {import("./index.js").SettingsCatalogueItem[]} allItems @param {boolean} admin @returns {import("./help.js").AppHelpResult} */
 function itemHelp(wanted, allItems, admin) {
-  const found = allItems.find((i) =>
-    [i.id, i.href, i.href.replace(/^\/+/, ""), i.name, i.id.replace(/^(brokers|plugins)\//, "")].some((n) => n.toLowerCase() === wanted)
-  );
+  const found = allItems.find((i) => settingsItemNamed(i, wanted));
   const visible = allItems.filter((i) => admin || i.group === "personal");
   if (!found) return { ok: false, error: `no such settings item; the items are: ${visible.map((i) => i.id).join(", ")}` };
   /** @type {import("./help.js").AppHelp} */
@@ -353,6 +372,9 @@ function itemHelp(wanted, allItems, admin) {
     return { ok: true, help };
   }
   help.link = found.href;
+  // A flow for this item has its own steps: the Trading Switch's, a passkey's, a Broker's Trade Grant.
+  const topics = HELP_TOPICS.filter((t) => ("item" in t.link && t.link.item === found.id) || (found.id.startsWith(BROKER_PREFIX) && t.broker && "broker" in t.link)).map((t) => t.id);
+  if (topics.length > 0) help.topics = topics;
   help.steps = [
     `Open ${itemLink(found)}.`,
     found.settings.length > 0 ? `Make the change there, and press **${APP_LABELS.SAVE}**.` : "Make the change there.",
@@ -395,8 +417,8 @@ function linkOf(ref, ctx) {
 }
 
 const PAGES = Object.freeze({
-  workspace: Object.freeze({ label: APP_LABELS.WORKSPACE, href: "/" }),
-  accounts: Object.freeze({ label: APP_LABELS.ACCOUNTS, href: "/accounts" }),
+  workspace: Object.freeze({ label: APP_LABELS.WORKSPACE, href: APP_PATHS.WORKSPACE }),
+  accounts: Object.freeze({ label: APP_LABELS.ACCOUNTS, href: APP_PATHS.ACCOUNTS }),
 });
 
 /** One step's words, its references filled in. @param {readonly HelpPart[]} parts @param {Ctx} ctx */
@@ -412,12 +434,12 @@ function render(parts, ctx) {
       if ("page" in part) return `[${PAGES[part.page].label}](${PAGES[part.page].href})`;
       if ("item" in part) {
         const item = itemOf(ctx, part.item);
-        return item.group === "server" && !ctx.admin ? `**${APP_LABELS.SETTINGS} › ${item.name}**` : itemLink(item);
+        return item.group === "server" && !ctx.admin ? itemNamed(item) : itemLink(item);
       }
       if ("broker" in part) {
         const ref = brokerRef(ctx, part.broker);
         if (typeof ref === "string") return ref;
-        return ref.id.startsWith(PLUGIN_PREFIX) && !ctx.admin ? `**${APP_LABELS.SETTINGS} › ${ref.name}**` : itemLink(ref);
+        return ref.id.startsWith(PLUGIN_PREFIX) && !ctx.admin ? itemNamed(ref) : itemLink(ref);
       }
       if ("pluginSetting" in part) return `**${pluginSettingOf(ctx, part.pluginSetting).label}**`;
       const [key, value] = part.pluginOption;

@@ -106,7 +106,7 @@ type Run = (change: () => Promise<unknown>, done: string) => Promise<boolean>;
  * makes one, which is shown once to copy and send, and sees each one's state, revoking one not
  * yet used. With Open (#71), the warning that every User shares the server's market-data quotas,
  * and the maximum number of Users, saved with a steel Save beside it. Its one amber button is
- * Invite's "Make an invite link".
+ * Invite's Make an invite link button.
  */
 export function SignUpPanel() {
   const { data, error, isLoading } = useUsers();
@@ -192,7 +192,7 @@ function SignUpSettings({ mode, maxUsers }: { mode: SignUpMode; maxUsers?: MaxUs
       {mode === "invite" && (
         <>
           <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={() => void makeInvite()}>
-            Make an invite link
+            {APP_LABELS.MAKE_AN_INVITE_LINK}
           </button>
           {link && (
             <div className="settings-field" role="status">
@@ -377,11 +377,11 @@ function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolean; run:
             </button>
           )}
           <button type="button" className={small} disabled={busy} aria-expanded={open === "reset"} onClick={() => toggle("reset")}>
-            Reset password
+            {APP_LABELS.RESET_PASSWORD}
           </button>
           {!isYou && (
             <button type="button" className={small} disabled={busy} aria-expanded={open === "delete"} onClick={() => toggle("delete")}>
-              Delete
+              {APP_LABELS.DELETE_USER}
             </button>
           )}
         </span>

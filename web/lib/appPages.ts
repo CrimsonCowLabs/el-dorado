@@ -2,12 +2,12 @@
 // one TopBar tab each, then a tab per Plugin page (ADR-0027, #146), and which one a URL belongs
 // to, kept free of React like settingsPage.ts.
 
-import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
+import { APP_LABELS, APP_PATHS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { pluginPageHref, pluginPageOf, pluginPageTabId, type PluginPageEntry } from "./pluginPages";
 import { SETTINGS_PATH, settingsHref } from "./settingsPage";
 
-export const WORKSPACE_PATH = "/";
-export const ACCOUNTS_PATH = "/accounts";
+export const WORKSPACE_PATH = APP_PATHS.WORKSPACE;
+export const ACCOUNTS_PATH = APP_PATHS.ACCOUNTS;
 
 export type AppPageId = "workspace" | "accounts" | "settings";
 
