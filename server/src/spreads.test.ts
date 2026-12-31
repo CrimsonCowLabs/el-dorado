@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateSpread, MAX_SPREAD_SYMBOLS, parseChartSymbol, SpreadError, spreadBars, spreadOf, type Spread } from "./spreads.js";
+import { evaluateSpread, isSpreadExpression, MAX_SPREAD_SYMBOLS, parseChartSymbol, SpreadError, spreadAllHours, spreadBars, spreadOf, type Spread } from "./spreads.js";
 
 const spread = (raw: string): Spread => {
   const s = parseChartSymbol(raw).spread;
@@ -137,5 +137,20 @@ describe("spreadBars", () => {
     ]);
     expect(spreadBars(spread("A / B"), bars).map((b) => b.time)).toEqual([2]);
     expect(spreadBars(spread("A / C"), bars)).toEqual([]);
+  });
+});
+
+describe("Spreads as a key (#211)", () => {
+  it("tells a Spread's normalized expression from one written another way and from a ticker", () => {
+    for (const s of ["AAPL / SPY", "2 * AAPL - GOOG", "-1 * AAPL", "BRK-B - SPY"]) expect(isSpreadExpression(s), s).toBe(true);
+    for (const s of ["AAPL", "BRK-B", "AAPL/SPY", "aapl / spy", "AAPL  / SPY", "(AAPL)", "AAPL /", 42, null]) expect(isSpreadExpression(s), String(s)).toBe(false);
+  });
+
+  it("watches a Spread at all hours only when every symbol in it is", () => {
+    const crypto = (s: string) => s === "BTC" || s === "ETH";
+    expect(spreadAllHours("BTC / ETH", crypto)).toBe(true);
+    expect(spreadAllHours("BTC / AAPL", crypto)).toBe(false);
+    expect(spreadAllHours("BTC", crypto)).toBe(true);
+    expect(spreadAllHours("AAPL", crypto)).toBe(false);
   });
 });

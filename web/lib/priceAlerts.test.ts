@@ -341,6 +341,14 @@ describe("an alert of several conditions (#200)", () => {
     const bad = { ...input, conditions: [input.conditions[0], { condition: "less-than" as const, price: Number.NaN }] };
     expect(alertDraftProblem(bad, false)).toBe("Condition 2: Enter a price above 0.");
   });
+
+  it("takes a price of 0 or less on a Spread (#211), whose value may be, but never on a ticker", () => {
+    const at = (symbol: string, price: number) => ({ ...newAlertInput(symbol, price, "1D") });
+    expect(alertDraftProblem(at("AAPL - MSFT", -150), false)).toBeNull();
+    expect(alertDraftProblem(at("AAPL - MSFT", 0), false)).toBeNull();
+    expect(alertDraftProblem(at("AAPL - MSFT", Number.NaN), false)).toBe("Enter a price.");
+    expect(alertDraftProblem(at("AAPL", -150), false)).toBe("Enter a price above 0.");
+  });
 });
 
 describe("a line read from another line (#209)", () => {

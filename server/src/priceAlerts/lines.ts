@@ -8,6 +8,7 @@
 // does), a ray only on from its first point through its second. A horizontal line is its price at
 // every time, a horizontal ray from its point on. Other tools have no one price at a time.
 import type { Drawing } from "../drawings.js";
+import { isSpreadExpression } from "../spreads.js";
 
 /** The tools an alert can be on: each has one price at each time it reaches. */
 export const ALERT_LINE_TOOLS = ["trend", "ray", "extended", "hline", "hray"] as const;
@@ -74,12 +75,14 @@ function rounded(price: number): number {
 /**
  * The price an alert on the line keeps as its own (`price`): the line's level at `at` (epoch ms),
  * rounded as the chart rounds a price, or where the line has none there (a ray not yet started)
- * or none above 0, its highest point's. Null when even that isn't above 0.
+ * or none above 0, its highest point's. Null when even that isn't above 0. On a Spread (#211),
+ * whose value may be 0 or less, any level is one: the line's at `at`, else its highest point's.
  */
-export function lineAlertPrice(drawing: Pick<Drawing, "tool" | "points">, atMs: number): number | null {
+export function lineAlertPrice(drawing: Pick<Drawing, "tool" | "points"> & Partial<Pick<Drawing, "symbol">>, atMs: number): number | null {
+  const signed = isSpreadExpression(drawing.symbol);
   const level = lineLevelAt(drawing, atMs);
-  const price = level !== null && level > 0 ? level : Math.max(...drawing.points.map((p) => p.price));
-  if (!Number.isFinite(price) || price <= 0) return null;
+  const price = level !== null && (signed || level > 0) ? level : Math.max(...drawing.points.map((p) => p.price));
+  if (!Number.isFinite(price) || (!signed && price <= 0)) return null;
   const kept = rounded(price);
-  return kept > 0 ? kept : null;
+  return signed || kept > 0 ? kept : null;
 }

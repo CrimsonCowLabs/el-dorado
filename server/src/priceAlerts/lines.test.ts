@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Drawing } from "../drawings.js";
-import { canCarryAlert, lineKey, lineLevelAt, lineName } from "./lines.js";
+import { canCarryAlert, lineAlertPrice, lineKey, lineLevelAt, lineName } from "./lines.js";
 
 // Price Alerts on line Drawings (#166): a line's level at an instant, as the checks read it.
 // Points are Unix seconds; the instant is epoch milliseconds, as a quote's time is.
@@ -117,5 +117,20 @@ describe("the line tools", () => {
     const restyled: Drawing = { ...h, style: { ...h.style, color: "#ffb020" }, locked: true };
     expect(lineKey(restyled)).toBe(lineKey(h));
     expect(lineKey({ ...h, points: [{ time: T0, price: 151 }] })).not.toBe(lineKey(h));
+  });
+});
+
+describe("lineAlertPrice", () => {
+  const hline = (price: number, symbol?: string) => ({ tool: "hline", points: [{ time: 0, price }], ...(symbol && { symbol }) });
+
+  it("keeps a ticker's line's level above 0, and none at or below it", () => {
+    expect(lineAlertPrice(hline(200.456, "AAPL"), 0)).toBe(200.46);
+    expect(lineAlertPrice(hline(-5, "AAPL"), 0)).toBeNull();
+    expect(lineAlertPrice(hline(0), 0)).toBeNull();
+  });
+
+  it("keeps a Spread's line's level of 0 or less (#211), as its value may be", () => {
+    expect(lineAlertPrice(hline(-160.256, "AAPL - MSFT"), 0)).toBe(-160.26);
+    expect(lineAlertPrice(hline(0, "AAPL - MSFT"), 0)).toBe(0);
   });
 });

@@ -74,9 +74,7 @@ const NONE: ReadonlySet<string> = new Set();
 export function useChartDrawings(
   symbol: string,
   containerRef: RefObject<HTMLDivElement | null>,
-  alertsOnDrawing: AlertsOnDrawing = NO_ALERTS,
-  /** False where the symbol has no Drawings (a Spread, #210): none is read from the server. */
-  on = true
+  alertsOnDrawing: AlertsOnDrawing = NO_ALERTS
 ): ChartDrawings {
   const drawings = useDrawings(symbol);
   const store = useDrawingsStore;
@@ -104,7 +102,6 @@ export function useChartDrawings(
 
   // ---- the symbol's Drawings, from the server ----
   useEffect(() => {
-    if (!on) return;
     const refresh = () => {
       void store.getState().load(symbol).catch(() => {});
       void store.getState().flush();
@@ -121,7 +118,7 @@ export function useChartDrawings(
       document.removeEventListener("visibilitychange", onVisible);
       clearInterval(timer);
     };
-  }, [symbol, store, on]);
+  }, [symbol, store]);
 
   // Another symbol: nothing of the last one stays selected or half placed.
   useEffect(() => {

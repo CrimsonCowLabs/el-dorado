@@ -771,7 +771,7 @@ describe("ChartWidget Spread Charts", () => {
     fireEvent.keyDown(screen.getByLabelText("Symbol"), { key: "Enter" });
   };
 
-  it("charts an expression as its normalized Spread, with no Drawings, Price Alerts or Chart Overlays", async () => {
+  it("charts an expression as its normalized Spread, with its Drawings and Price Alerts kept under it (#211) and no Chart Overlays", async () => {
     show();
     await loaded();
     expect(screen.getByRole("toolbar", { name: "Drawings" })).toBeTruthy();
@@ -780,11 +780,15 @@ describe("ChartWidget Spread Charts", () => {
     await waitFor(() => expect(useTerminal.getState().activeSymbol).toBe("AAPL / SPY"));
     expect(fetchMock.mock.calls.map(([u]) => u as string)).toContain("/api/spread?expression=AAPL%2FSPY");
     await waitFor(() => expect(historyCalls()).toContain("/api/history/AAPL%20%2F%20SPY?range=6M&warmup=200"));
-    expect(screen.queryByRole("toolbar", { name: "Drawings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Alert/ })).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "Drawings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Alert/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Overlays/ })).toBeNull();
-    // Its Drawings and alerts aren't asked for.
-    expect(fetchMock.mock.calls.map(([u]) => u as string).filter((u) => u.includes("AAPL%20%2F%20SPY") && !u.startsWith("/api/history"))).toEqual([]);
+    // Its Drawings and alerts are asked for under its normalized expression.
+    await waitFor(() => {
+      const asked = fetchMock.mock.calls.map(([u]) => u as string);
+      expect(asked).toContain("/api/drawings?symbol=AAPL%20%2F%20SPY");
+      expect(asked).toContain("/api/alerts?symbol=AAPL%20%2F%20SPY");
+    });
   });
 
   it("picks a ticker the server says isn't a Spread, and says why an expression can't be read", async () => {

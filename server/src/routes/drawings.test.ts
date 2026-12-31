@@ -378,3 +378,23 @@ describe("a Drawing with Price Alerts made into another tool (#182)", () => {
     expect((await call("PUT", `/api/drawings/${trend.id}`, ann, { drawing: { ...trend, tool: "rect" } })).status).toBe(200);
   });
 });
+
+// #211: a Spread's Drawings are kept under its normalized expression, as a symbol's are.
+describe("Drawings on a Spread (#211)", () => {
+  it("keeps one on a Spread's normalized expression and lists it on every chart of it", async () => {
+    const onSpread = { ...hline, id: "d-spread", symbol: "AAPL / SPY", points: [{ time: 1_765_375_200, price: 0.42 }] };
+    expect((await call("PUT", `/api/drawings/${onSpread.id}`, ann, { drawing: onSpread })).status).toBe(200);
+    const res = await call("GET", `/api/drawings?symbol=${encodeURIComponent("AAPL / SPY")}`, ann);
+    expect(res.body).toEqual({ drawings: [onSpread] });
+    expect((await call("GET", "/api/drawings?symbol=AAPL", ann)).body.drawings).toEqual([]);
+  });
+
+  it("refuses an expression not as the server normalizes it, keeping nothing", async () => {
+    for (const symbol of ["AAPL/SPY", "aapl / spy", "(AAPL) / SPY", "AAPL / (SPY)"]) {
+      const res = await call("PUT", "/api/drawings/d-bad", ann, { drawing: { ...hline, id: "d-bad", symbol } });
+      expect(res.status, symbol).toBe(400);
+      expect((await call("GET", `/api/drawings?symbol=${encodeURIComponent(symbol)}`, ann)).status, symbol).toBe(400);
+    }
+    expect(store.get(ANN, "d-bad")).toBeNull();
+  });
+});

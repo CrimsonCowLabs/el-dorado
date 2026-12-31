@@ -39,6 +39,7 @@ import { resolvedParamsProblem } from "./chartIndicators";
 import type { BarInterval } from "./chartState";
 import type { IndicatorInfo } from "./indicatorsApi";
 import { TOOLS, type Drawing, type DrawingTool } from "./drawings";
+import { isSpreadSymbol } from "./symbol";
 
 export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
 export type AlertCondition = (typeof ALERT_CONDITIONS)[number];
@@ -473,13 +474,15 @@ export function expiryProblem(expiresOn: string | undefined, saved?: string, now
   return null;
 }
 
-/** Why one condition of an alert being edited can't be saved yet, or null. */
-export function conditionDraftProblem(condition: AlertConditionInput): string | null {
+/** Why one condition of an alert being edited can't be saved yet, or null. On a Spread (#211,
+ * `signed`), whose value may be 0 or less, its price may be too. */
+export function conditionDraftProblem(condition: AlertConditionInput, signed = false): string | null {
   if (condition.target?.kind === "indicator") {
     const problem = indicatorTargetProblem(condition.target);
     if (problem) return problem;
     if (condition.target.against === "level" && !Number.isFinite(condition.price)) return "Enter a level.";
-  } else if (!condition.target && (!Number.isFinite(condition.price) || condition.price <= 0)) return "Enter a price above 0.";
+  } else if (!condition.target && signed && !Number.isFinite(condition.price)) return "Enter a price.";
+  else if (!condition.target && !signed && (!Number.isFinite(condition.price) || condition.price <= 0)) return "Enter a price above 0.";
   return null;
 }
 
@@ -489,7 +492,7 @@ export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean, sav
   if (draft.conditions.length === 0) return "Add a condition.";
   if (draft.conditions.length > ALERT_CONDITIONS_MAX) return TOO_MANY_CONDITIONS;
   for (const [i, condition] of draft.conditions.entries()) {
-    const problem = conditionDraftProblem(condition);
+    const problem = conditionDraftProblem(condition, draft.symbol !== undefined && isSpreadSymbol(draft.symbol));
     if (problem) return conditionProblemOf(problem, i, draft.conditions.length);
   }
   if (!allHours && draft.sessions.length === 0) return "Pick at least one Market Session.";

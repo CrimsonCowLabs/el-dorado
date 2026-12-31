@@ -92,7 +92,8 @@ export function withLiveTick(
 ): IndicatorBar[] {
   const last = bars.at(-1);
   if (!last || !quote || !ticksLive(interval)) return [...bars];
-  if (!Number.isFinite(quote.price) || quote.price <= 0) return [...bars];
+  // A Spread's price (#211) may be 0 or less, as its bars' may.
+  if (!Number.isFinite(quote.price) || (quote.parts === undefined && quote.price <= 0)) return [...bars];
   if (marketSession(new Date(now)).equity !== "core" || marketSession(new Date(last.time * 1000)).equity !== "core") return [...bars];
   if (barKeyOfBar(interval, last.time, allHours) !== barKey(interval, quote.time ?? now, allHours)) return [...bars];
   const ticked = { ...last, close: quote.price, high: Math.max(last.high, quote.price), low: Math.min(last.low, quote.price) };

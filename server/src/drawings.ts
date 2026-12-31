@@ -10,6 +10,7 @@
 // a text's words and size): Price Alerts on line Drawings (#166) read them here at every check,
 // with no browser open.
 import type Database from "better-sqlite3";
+import { isSpreadExpression } from "./spreads.js";
 import { USER_ID_COLUMN_DDL } from "./users.js";
 
 /** Every tool and how many points it takes: the line tools (#160), then the rest (#161). */
@@ -81,15 +82,17 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** Whether a value is a symbol a Drawing can be kept on. */
-export const isDrawingSymbol = (v: unknown): v is string => typeof v === "string" && SYMBOL_RE.test(v);
+/** Whether a value is a symbol a Drawing can be kept on: a ticker, or a Spread's normalized
+ * expression (#211, `AAPL / SPY`), so it shows on every chart of that expression. An expression
+ * not as the server normalizes it is refused, never kept under a key no chart reads. */
+export const isDrawingSymbol = (v: unknown): v is string => (typeof v === "string" && SYMBOL_RE.test(v)) || isSpreadExpression(v);
 
 /** Why a value isn't a Drawing, or null when it is one. */
 export function drawingProblem(value: unknown): string | null {
   if (!isObject(value)) return "A Drawing is an object.";
   const { id, symbol, tool, points, style, locked, hidden } = value;
   if (typeof id !== "string" || !ID_RE.test(id)) return "A Drawing's id is 1 to 64 letters, digits, - or _.";
-  if (!isDrawingSymbol(symbol)) return "A Drawing's symbol is an upper-case symbol.";
+  if (!isDrawingSymbol(symbol)) return "A Drawing's symbol is an upper-case symbol, or a Spread's expression as the server normalizes it (AAPL / SPY).";
   if (typeof tool !== "string" || !Object.hasOwn(DRAWING_TOOL_POINTS, tool)) {
     return `A Drawing's tool is one of ${Object.keys(DRAWING_TOOL_POINTS).join(", ")}.`;
   }

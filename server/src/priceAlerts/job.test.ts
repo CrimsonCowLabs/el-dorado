@@ -456,3 +456,107 @@ describe("a Watchlist alert (#201)", () => {
     expect(fired[0].message).toMatch(/^UP is above its SMA 5 at .* On Watchlist Tech\.$/);
   });
 });
+
+// #211: an alert on a Spread is checked against its value worked out from each symbol's live
+// quote, asked with the other alerts' quotes, and its message says which of them was delayed.
+describe("checkPriceAlerts on a Spread (#211)", () => {
+  const spread: OneConditionAlert = { ...input, symbol: "AAPL / SPY", condition: "greater-than", price: 0.44 };
+  const quote = (price: number, source = "nasdaq", time: number | null = null): JobQuote => ({ price, source, time });
+
+  it("asks for each symbol's quote, with the other alerts', and fires on the Spread's value", async () => {
+    store.create(ANN, listed(spread));
+    store.create(ANN, listed({ ...input, symbol: "SPY", condition: "greater-than", price: 1000 }));
+    prices = { AAPL: quote(250), SPY: quote(600) };
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(asked).toEqual([["AAPL", "SPY"]]);
+    prices.AAPL = quote(270);
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice).toMatchObject({ symbol: "AAPL / SPY", price: 0.45, source: "spread", delayed: false });
+    expect(notice.message).toBe("AAPL / SPY is above 0.44: 0.45 from AAPL 270.00 on Nasdaq, real-time; SPY 600.00 on Nasdaq, real-time.");
+  });
+
+  it("says which symbols' quotes were delayed, and that the Spread's was", async () => {
+    store.create(ANN, listed(spread));
+    prices = { AAPL: quote(270, "nasdaq", CORE / 1000), SPY: quote(600, "stooq") };
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice.delayed).toBe(true);
+    expect(notice.message).toBe("AAPL / SPY is above 0.44: 0.45 from AAPL 270.00 on Nasdaq, real-time; SPY 600.00 on Stooq, delayed.");
+  });
+
+  it("isn't checked until every symbol has a quote, nor on a division by zero", async () => {
+    store.create(ANN, listed(spread));
+    prices = { AAPL: quote(270) };
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    prices.SPY = quote(0);
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+  });
+
+  it("takes a level of 0 or less, as a Spread's value may be", async () => {
+    store.create(ANN, listed({ ...spread, symbol: "AAPL - MSFT", condition: "less-than", price: -150 }));
+    prices = { AAPL: quote(250), MSFT: quote(420) };
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice.message).toBe("AAPL - MSFT is below -150.00: -170.00 from AAPL 250.00 on Nasdaq, real-time; MSFT 420.00 on Nasdaq, real-time.");
+  });
+
+  it("keeps a stock's Market Sessions when it has a stock in it, and all hours when it is all crypto", async () => {
+    store.create(ANN, listed({ ...spread, symbol: "BTC / AAPL", price: 1 }));
+    store.create(ANN, listed({ ...spread, symbol: "BTC / ETH", price: 1 }));
+    const allHours = (s: string) => s === "BTC" || s === "ETH";
+    now = LATE;
+    prices = { BTC: quote(90000, "binance"), ETH: quote(3000, "binance"), AAPL: quote(250) };
+    const fired = await checkPriceAlerts({ ...deps(), allHours });
+    expect(asked).toEqual([["BTC", "ETH"]]);
+    expect(fired.map((n) => n.symbol)).toEqual(["BTC / ETH"]);
+  });
+
+  it("checks a line Drawing on the Spread where it is now, and POSTs its expression as the ticker", async () => {
+    const webhook = { url: "http://n8n.lan/hook", body: "" };
+    drawings.put(ANN, {
+      id: "d-spread",
+      symbol: "AAPL - MSFT",
+      tool: "hline",
+      points: [{ time: CORE / 1000, price: -160 }],
+      style: { color: "#4fc3f7", width: 2, dash: "solid" },
+      locked: false,
+      hidden: false,
+    });
+    store.create(ANN, listed({ ...spread, symbol: "AAPL - MSFT", condition: "crossing-up", price: -160, target: { kind: "drawing", drawingId: "d-spread" }, webhook }));
+    prices = { AAPL: quote(250), MSFT: quote(420) };
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    prices.AAPL = quote(265, "nasdaq", (CORE - 20 * 60_000) / 1000);
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice.message).toBe(
+      "AAPL - MSFT crossed up through its horizontal line at -160.00: -155.00 from AAPL 265.00 on Nasdaq, delayed; MSFT 420.00 on Nasdaq, real-time."
+    );
+    await Promise.all(settling);
+    expect(hooks[0].payload).toMatchObject({ symbol: "AAPL - MSFT", price: -155, source: "AAPL Nasdaq, MSFT Nasdaq", delayed: true });
+  });
+
+  it("reads an Indicator condition on the Spread's own bars", async () => {
+    const days = Array.from({ length: 30 }, (_, i) => Date.parse("2026-12-29T00:00:00Z") / 1000 - (29 - i) * 86_400);
+    const registry = createIndicatorRegistry();
+    registerCoreIndicators(registry);
+    const read: string[] = [];
+    const indicators = {
+      registry,
+      readHistory: async (symbol: string) => {
+        read.push(symbol);
+        const candles = days.map((time, i) => ({ time, open: -10 + i, high: -10 + i, low: -10 + i, close: -10 + i, volume: 0 }));
+        return { candles, asOf: now, stale: false, windowStart: days[10] };
+      },
+    };
+    store.create(
+      ANN,
+      listed({
+        ...spread,
+        symbol: "AAPL - MSFT",
+        price: 0,
+        target: { kind: "indicator", of: "price", against: { indicator: "sma", params: { length: 5 }, output: "sma" } },
+      })
+    );
+    prices = { AAPL: quote(250), MSFT: quote(230) };
+    const [notice] = await checkPriceAlerts({ ...deps(), indicators });
+    expect(read).toEqual(["AAPL - MSFT"]);
+    expect(notice.message).toMatch(/^AAPL - MSFT is above its SMA 5 at .*: 20\.00 from AAPL 250\.00 on Nasdaq, real-time; MSFT 230\.00 on Nasdaq, real-time\.$/);
+  });
+});

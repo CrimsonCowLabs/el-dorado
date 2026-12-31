@@ -32,6 +32,11 @@
 // each as an alert of its own would be, with its own memory, and fires for each symbol where its
 // conditions come to hold; a round checks at most WATCHLIST_SYMBOLS_PER_ROUND of them, going round
 // a longer list (watchlistAlerts.ts). Their quotes are asked with every other alert's, once.
+//
+// An alert on a Spread (#211) asks for each of its symbols' quotes with the rest, and is checked
+// against the expression worked out from them (alerts.ts's spreadAlertQuote), only once every one
+// has a price. It is watched at all hours only when every symbol is; otherwise by its sessions,
+// as a stock's is.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
 import {
@@ -41,7 +46,8 @@ import {
   isAlertExpired,
   isIndicatorTarget,
   quoteTimeMs,
-  sourceLabel,
+  fireSourceLabel,
+  spreadAlertQuote,
   type AlertFire,
   type AlertLine,
   type AlertQuote,
@@ -61,6 +67,7 @@ import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
 import { symbolAlertState, watchlistStateAfter, watchlistSymbolsToCheck } from "./watchlistAlerts.js";
+import { evaluateSpread, spreadAllHours, spreadOf } from "../spreads.js";
 import type { AlertWebhook, WebhookPayload, sendWebhook as sendWebhookFn } from "./webhook.js";
 
 /** How often the alerts are checked. A quote is cached for about a second, so every alert on a
@@ -108,10 +115,21 @@ function mayFireNow(sessions: readonly AlertSession[], now: number, allHours: bo
 type OnSymbol = CheckedAlert & { alert: CheckedAlert["alert"] & { symbol: string } };
 const onSymbol = (checked: CheckedAlert, symbol: string, state: AlertState): OnSymbol => ({ ...checked, alert: { ...checked.alert, symbol }, state });
 
-function alertQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
+function tickerQuoteOf(quote: JobQuote | undefined): AlertQuote | null {
   if (!quote || typeof quote.price !== "number" || !Number.isFinite(quote.price)) return null;
   return { price: quote.price, source: quote.source, time: quoteTimeMs(quote.time) };
 }
+
+/** The quote an alert on `symbol` is checked against: a ticker's own, or a Spread's (#211)
+ * worked out from each of its symbols' quotes, asked with the rest. */
+function alertQuoteOf(symbol: string, quotes: ReadonlyMap<string, JobQuote>): AlertQuote | null {
+  const spread = spreadOf(symbol);
+  if (!spread) return tickerQuoteOf(quotes.get(symbol));
+  return spreadAlertQuote(spread.symbols, (s) => tickerQuoteOf(quotes.get(s)), (valueOf) => evaluateSpread(spread, valueOf));
+}
+
+/** The tickers to ask quotes for to check an alert on `symbol`: a Spread's (#211) are its symbols. */
+const quotedSymbols = (symbol: string): string[] => spreadOf(symbol)?.symbols ?? [symbol];
 
 /** The line a condition is on, as this check reads it: undefined for one on the alert's own
  * price, null when its Drawing is gone or isn't a line on the alert's symbol. */
@@ -159,13 +177,14 @@ async function deliverWebhook(deps: PriceAlertJobDeps, checked: OnSymbol, notice
   const { alert, userId } = checked;
   if (!alert.webhook) return;
   try {
-    const allHours = deps.allHours(alert.symbol);
+    const allHours = spreadAllHours(alert.symbol, deps.allHours);
     const payload: WebhookPayload = {
       alertId: alert.id,
+      // A Spread's (#211) is its normalized expression, as {{ticker}} is.
       symbol: alert.symbol,
       message: notice.message,
       price: fire.price,
-      source: sourceLabel(fire.source),
+      source: fireSourceLabel(fire),
       delayed: fire.delayed,
       interval: alert.interval,
       barTime: fire.barTime !== undefined ? fire.barTime * 1000 : barStartAt(alert.interval, fire.at, allHours),
@@ -237,7 +256,7 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
     const { alert } = checked;
     if (isAlertExpired(alert, now)) continue;
     if (alert.watchlistId === undefined) {
-      if (alert.symbol !== undefined && mayFireNow(alert.sessions, now, deps.allHours(alert.symbol))) due.push(checked as OnSymbol);
+      if (alert.symbol !== undefined && mayFireNow(alert.sessions, now, spreadAllHours(alert.symbol, deps.allHours))) due.push(checked as OnSymbol);
       continue;
     }
     // Its Watchlist as it is now: one just deleted takes its alerts with it.
@@ -246,7 +265,7 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
     const symbols = watchlistSymbolsToCheck(list.symbols, checked.state, (symbol) => mayFireNow(alert.sessions, now, deps.allHours(symbol)));
     lists.push({ checked, name: list.name, listed: list.symbols, symbols });
   }
-  const asked = [...new Set([...due.map((c) => c.alert.symbol), ...lists.flatMap((l) => l.symbols)])];
+  const asked = [...new Set([...due.flatMap((c) => quotedSymbols(c.alert.symbol)), ...lists.flatMap((l) => l.symbols)])];
   if (asked.length === 0) return [];
   const quotes = await deps.quotes(asked);
   const fired: Array<{ userId: number; notice: AlertNotice }> = [];
@@ -260,8 +279,8 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
   for (const checked of due) {
     const { alert } = checked;
     if (isAlertExpired(alert, checkedAt)) continue;
-    const quote = alertQuoteOf(quotes.get(alert.symbol));
-    const allHours = deps.allHours(alert.symbol);
+    const quote = alertQuoteOf(alert.symbol, quotes);
+    const allHours = spreadAllHours(alert.symbol, deps.allHours);
     const readings = await readingsOf(deps, checked, seriesOf, quote, checkedAt, allHours);
     if (!readings) continue;
     const result = checkAlert(alert, quote, checked.state, checkedAt, allHours, readings);
@@ -281,7 +300,7 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
       const on = onSymbol(checked, symbol, symbolAlertState(checked.state, symbol));
       const keep = (state: AlertState, done = false) =>
         memory.set(symbol, { lastFiredBar: state.lastFiredBar, conditions: state.conditions, checkedAt, ...(done && { done }) });
-      const quote = alertQuoteOf(quotes.get(symbol));
+      const quote = tickerQuoteOf(quotes.get(symbol));
       const allHours = deps.allHours(symbol);
       const readings = await readingsOf(deps, on, seriesOf, quote, checkedAt, allHours);
       const result = readings ? checkAlert(on.alert, quote, on.state, checkedAt, allHours, readings) : null;

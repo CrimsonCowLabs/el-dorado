@@ -12,6 +12,9 @@
 //                                        Alerts (#166) go with it, or with ?alerts=keep become
 //                                        alerts on the price where the line is now
 //
+// A Drawing's symbol may be a Spread's normalized expression (#211), as `?symbol=` may; one
+// written any other way is refused (400), never normalized on write.
+//
 // A PUT whose drawing isn't the shape (drawings.ts) or whose id isn't the path's answers 400,
 // and one more than DRAWINGS_PER_SYMBOL on a symbol 409; neither changes what is stored.
 import { Router, type Express } from "express";

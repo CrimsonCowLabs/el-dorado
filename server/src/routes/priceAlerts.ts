@@ -64,7 +64,7 @@ import {
   alertInputProblem,
   barStartAt,
   conditionProblemOf,
-  isAlertSymbol,
+  isAlertSymbolOrSpread,
   isIndicatorTarget,
   type PriceAlertInput,
 } from "../priceAlerts/alerts.js";
@@ -153,7 +153,7 @@ async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "loo
   const webhook = { url: sent.url, body: sent.body ?? "" };
   const problem = webhookProblem(webhook);
   if (problem) return { error: problem };
-  const symbol = isAlertSymbol(sent.symbol) ? sent.symbol : "AAPL";
+  const symbol = isAlertSymbolOrSpread(sent.symbol) ? sent.symbol : "AAPL";
   const price = typeof sent.price === "number" && Number.isFinite(sent.price) ? sent.price : 100;
   const interval = isBarInterval(sent.interval) ? sent.interval : "1D";
   const result = await sendWebhook(

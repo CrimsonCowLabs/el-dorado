@@ -347,7 +347,8 @@ function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly Sho
 export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const symbol = useWidgetSymbol(widget);
   // A Spread (#210): an expression of symbols charted as one, its bars worked out on the server.
-  // It has no Drawings, Price Alerts or Chart Overlays here (#211 keeps Drawings and alerts on one).
+  // Its Drawings and Price Alerts are kept under its normalized expression, as a symbol's are
+  // (#211); it has no Chart Overlays, whose events are a company's, not an expression's.
   const spread = isSpreadSymbol(symbol);
   const setWidgetState = useTerminal((s) => s.setWidgetState);
   const pickWidgetSymbol = useTerminal((s) => s.pickWidgetSymbol);
@@ -402,9 +403,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const lastMergedCandleRef = useRef<Candle | null>(null);
   // The symbol's Price Alerts (#165): the active ones are lines on the price pane, and those on a
   // line Drawing (#166) mark it.
-  const { data: symbolAlerts } = useSymbolAlerts(symbol, !spread);
+  const { data: symbolAlerts } = useSymbolAlerts(symbol);
   // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
-  const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id), !spread);
+  const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id));
   const { mount: mountDrawings, show: showDrawings, setAlerted } = drawings;
   const drawingsSaveError = useDrawingsStore((s) => s.saveError);
   const drawingAlertError = useDrawingsStore((s) => s.alertError);
@@ -1542,7 +1543,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     if (at.x < 0 || at.y < 0 || at.x > chart.timeScale().width() || at.y > height) return null;
     const y = at.y;
     const price = priceSeries.coordinateToPrice(y);
-    return price === null || !Number.isFinite(price) || price <= 0 ? null : roundAlertPrice(price);
+    // A Spread's value (#211) may be 0 or less, so its alert's price may be too.
+    return price === null || !Number.isFinite(price) || (!spread && price <= 0) ? null : roundAlertPrice(price);
   };
   // A Price Alert is set at the real price, in replay too.
   const lastClose = liveDrawn.at(-1)?.close ?? null;
@@ -1557,7 +1559,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       return;
     }
     // Drawings' keys first: Alt+T, Alt+H, Delete, Escape, Ctrl+Z and Ctrl+Shift+Z (#160).
-    if (!spread && drawings.onKey(e)) return;
+    if (drawings.onKey(e)) return;
     // Escape then leaves a replay, or the picking of its start bar, as Exit replay does (#178). An
     // open menu took the key before it got here; restoring a maximized chart waits for the next one.
     // On the replay bar's speed select too, unlike the keys above, as it is the replay's own.
@@ -1568,7 +1570,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     }
     // Alt+A (#165): a new Price Alert on the selected line Drawing (#166), else at the pointer's
     // price, else at the last close.
-    if (!spread && e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA" && !(e.target as HTMLElement).closest("input, select, textarea")) {
       e.preventDefault();
       const selected = drawings.selected;
       if (drawings.deleting) return;
@@ -1715,21 +1717,19 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           onAdd={(info) => save(addIndicator(state, info))}
           onChange={(id, change) => save(updateIndicator(state, id, change))}
           onRemove={(id) => save(removeIndicator(state, id))}
-          onAlert={spread ? undefined : (copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
+          onAlert={(copyId, onPrice) => setAlertRequest({ indicator: { copyId, onPrice }, nonce: Date.now() })}
           onApplyTemplate={(next) => save({ ...stateRef.current, ...next })}
         />
-        {!spread && (
-          <ChartAlertsMenu
-            symbol={symbol}
-            interval={state.interval}
-            lastPrice={lastClose}
-            alerts={symbolAlerts?.alerts}
-            allHours={symbolAlerts?.allHours ?? false}
-            request={alertRequest}
-            indicatorLines={indicatorLines}
-            ext={showExtended}
-          />
-        )}
+        <ChartAlertsMenu
+          symbol={symbol}
+          interval={state.interval}
+          lastPrice={lastClose}
+          alerts={symbolAlerts?.alerts}
+          allHours={symbolAlerts?.allHours ?? false}
+          request={alertRequest}
+          indicatorLines={indicatorLines}
+          ext={showExtended}
+        />
         {!spread && (
           <ChartOverlaysMenu
             on={state.overlays}
@@ -1837,7 +1837,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         </div>
       )}
       <div className="chart-body flex flex-1 min-h-0">
-        {!spread && <ChartDrawingsToolbar drawings={drawings} />}
+        <ChartDrawingsToolbar drawings={drawings} />
         <div
           className="relative flex-1 min-h-0 min-w-0"
           onPointerMove={(e) => {
@@ -1849,7 +1849,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
           }}
           onContextMenu={(e) => {
             // A right-click on a Drawing is the Drawing's (useChartDrawings); one on a price offers an alert there.
-            if (e.defaultPrevented || spread) return;
+            if (e.defaultPrevented) return;
             const box = containerRef.current?.getBoundingClientRect();
             if (!box) return;
             const price = priceAt({ x: e.clientX - box.left, y: e.clientY - box.top });

@@ -44,6 +44,7 @@ import { startPriceAlertChecks } from "./priceAlerts/job.js";
 import { deliver, userChannels } from "./priceAlerts/delivery.js";
 import { sendWebhook } from "./priceAlerts/webhook.js";
 import { CRYPTO_SYMBOLS } from "./providers/binance.js";
+import { spreadAllHours } from "./spreads.js";
 import { getQuotesBySymbol } from "./routes/market.js";
 import { openUserStore } from "./userStore.js";
 import { openPasskeys, relyingPartyFor } from "./passkeys.js";
@@ -280,7 +281,8 @@ mountWatchlistRoutes(app, watchlistStore, {
     return priceAlertStore.watchlistDeleted(userId, id);
   },
 });
-const watchedAllHours = (symbol: string) => CRYPTO_SYMBOLS.has(symbol);
+// A Spread (#211) is watched at all hours only when every symbol in it is crypto.
+const watchedAllHours = (symbol: string) => spreadAllHours(symbol, (ticker) => CRYPTO_SYMBOLS.has(ticker));
 mountPriceAlertRoutes(app, {
   store: priceAlertStore,
   allHours: watchedAllHours,

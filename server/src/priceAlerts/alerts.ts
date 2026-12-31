@@ -25,8 +25,13 @@
 // (AlertState's `symbols`), and fires for each symbol where the conditions come to hold, naming
 // it. Its conditions are on the price and on Indicators, never a line Drawing, which is on one
 // symbol. watchlistAlerts.ts says which of its symbols a round checks.
+//
+// An alert's symbol may be a Spread's normalized expression (#211): its quote is worked out from
+// each symbol's (spreadAlertQuote), its level may be 0 or less, and its message names each
+// symbol's price and whether it was delayed.
 import { MAX_CHAIN_LENGTH } from "../indicators/chain.js";
 import { isDrawingId } from "../drawings.js";
+import { isSpreadExpression } from "../spreads.js";
 import { checkConditionList, conditionMet, seriesConditionAt, type Condition, type ConditionCheck } from "./conditions.js";
 import type { IndicatorAlertNames, IndicatorAlertSeries } from "./indicatorAlerts.js";
 import { webhookOf, webhookProblem, type AlertWebhook } from "./webhook.js";
@@ -163,17 +168,39 @@ export const NO_ALERT_STATE: AlertState = { lastFiredBar: null, conditions: [] }
 /** One quote the checker reads: its price, its Market Data Source and when the price was made. */
 export interface AlertQuote {
   price: number;
-  /** The quote's `source`: a built-in provider's name or `plugin:<id>`. */
+  /** The quote's `source`: a built-in provider's name or `plugin:<id>`; a Spread's is "spread". */
   source: string;
   /** When the price was made, in epoch milliseconds, or null when the source doesn't say. */
   time: number | null;
+  /** On a Spread (#211): the quote of each symbol its price is worked out from, in the order the
+   * expression names them, each as a ticker's quote is read. */
+  parts?: AlertQuotePart[];
 }
 
-/** What fired: the price, where it came from and whether it was real-time. */
+/** One symbol's quote a Spread's price is worked out from (#211). */
+export interface AlertQuotePart {
+  symbol: string;
+  price: number;
+  source: string;
+  time: number | null;
+}
+
+/** A Spread's quote part as what fired keeps it: whether that symbol's price was delayed. */
+export interface AlertFirePart {
+  symbol: string;
+  price: number;
+  source: string;
+  delayed: boolean;
+}
+
+/** What fired: the price, where it came from and whether it was real-time. On a Spread (#211)
+ * its source is "spread", it is delayed when any symbol's price was, and `parts` says which. */
 export interface AlertFire {
   price: number;
   source: string;
   delayed: boolean;
+  /** On a Spread (#211): each symbol's price, its source and whether it was delayed. */
+  parts?: AlertFirePart[];
   /** When it fired, epoch milliseconds. */
   at: number;
   /** On a line: its level then, and its name ("trend line", or an Indicator's "SMA 50"). */
@@ -214,8 +241,12 @@ const isWatchlistId = (v: unknown): v is number => typeof v === "number" && Numb
 // The web app's symbols (web/lib/symbol.ts), as a Drawing's: AAPL, BRK-B, ^GSPC, EURUSD=X, M&M.NS.
 const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 
-/** Whether a value is a symbol an alert can watch. */
+/** Whether a value is a ticker an alert can watch (a Backtest's symbol is one too). */
 export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" && SYMBOL_RE.test(v);
+
+/** Whether a value is a symbol an alert can watch: a ticker, or a Spread's normalized expression
+ * (#211, `AAPL / SPY`), checked against its value worked out from each symbol's live quote. */
+export const isAlertSymbolOrSpread = (v: unknown): v is string => isAlertSymbol(v) || isSpreadExpression(v);
 
 /** What is wrong with one of an alert's `count` conditions, naming which (the `index`th) when it has several. */
 export const conditionProblemOf = (problem: string, index: number, count: number): string => (count > 1 ? `Condition ${index + 1}: ${problem}` : problem);
@@ -239,6 +270,9 @@ export function conditionProblem(value: unknown, symbol: string | null): string 
       if (problem) return problem;
       if (target.against === "level" && (typeof price !== "number" || !Number.isFinite(price))) return "A Price Alert's level is a number.";
     }
+  } else if (symbol !== null && isSpreadExpression(symbol)) {
+    // A Spread's value (#211) may be 0 or less (AAPL - MSFT), so its level may be too.
+    if (typeof price !== "number" || !Number.isFinite(price)) return "A Price Alert's price is a number.";
   } else if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
     return "A Price Alert's price is a number above 0.";
   }
@@ -252,7 +286,9 @@ export function alertInputProblem(value: unknown): string | null {
   const onWatchlist = watchlistId !== undefined && watchlistId !== null;
   if (onWatchlist && symbol !== undefined && symbol !== null) return "A Price Alert names a symbol or a Watchlist, not both.";
   if (onWatchlist && !isWatchlistId(watchlistId)) return "A Watchlist alert names one of your Watchlists by its id.";
-  if (!onWatchlist && !isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
+  if (!onWatchlist && !isAlertSymbolOrSpread(symbol)) {
+    return "A Price Alert's symbol is an upper-case symbol, or a Spread's expression as the server normalizes it (AAPL / SPY).";
+  }
   if (!Array.isArray(conditions) || conditions.length === 0) return "A Price Alert watches a list of conditions, at least one.";
   if (conditions.length > ALERT_CONDITIONS_MAX) return `A Price Alert joins at most ${ALERT_CONDITIONS_MAX} conditions.`;
   for (const [i, condition] of conditions.entries()) {
@@ -398,6 +434,8 @@ export function quoteTimeMs(time: number | null | undefined): number | null {
  * REAL_TIME_WITHIN_MS before the check. A price whose source doesn't say when it was made, from
  * a source that doesn't delay, is real-time. */
 export function isDelayed(quote: AlertQuote, now: number): boolean {
+  // A Spread's (#211) is delayed when any of its symbols' prices is.
+  if (quote.parts) return quote.parts.some((part) => isDelayed(part, now));
   if (DELAYED_SOURCES.has(quote.source)) return true;
   return quote.time !== null && now - quote.time > REAL_TIME_WITHIN_MS;
 }
@@ -418,6 +456,36 @@ const BUILT_IN_SOURCE_NAMES: Record<string, string> = {
 export function sourceLabel(source: string): string {
   if (source.startsWith("plugin:")) return source.slice("plugin:".length);
   return BUILT_IN_SOURCE_NAMES[source] ?? source;
+}
+
+/** Where a fire's price came from, as a webhook names it: its source's name, or on a Spread
+ * (#211) each symbol's ("AAPL Nasdaq, SPY Yahoo"). */
+export function fireSourceLabel(fire: Pick<AlertFire, "source" | "parts">): string {
+  if (fire.parts) return fire.parts.map((p) => `${p.symbol} ${sourceLabel(p.source)}`).join(", ");
+  return sourceLabel(fire.source);
+}
+
+/**
+ * A Spread's quote (#211) from its symbols' quotes, as the checker reads one: its price the
+ * expression worked out over theirs (`price`, spreads.ts's evaluateSpread), and null unless every
+ * symbol has a price and it can be worked out (no division by zero). Its time is the oldest its
+ * symbols' quotes say, so its bar and Market Session are those of the oldest price in it.
+ */
+export function spreadAlertQuote(
+  symbols: readonly string[],
+  quoteOf: (symbol: string) => AlertQuote | null,
+  price: (valueOf: (symbol: string) => number | null) => number | null
+): AlertQuote | null {
+  const parts: AlertQuotePart[] = [];
+  for (const symbol of symbols) {
+    const quote = quoteOf(symbol);
+    if (!quote) return null;
+    parts.push({ symbol, price: quote.price, source: quote.source, time: quote.time });
+  }
+  const value = price((symbol) => parts.find((p) => p.symbol === symbol)?.price ?? null);
+  if (value === null || !Number.isFinite(value)) return null;
+  const times = parts.map((p) => p.time).filter((t): t is number => t !== null);
+  return { price: value, source: "spread", time: times.length > 0 ? Math.min(...times) : null, parts };
 }
 
 /** An alert's Bar Interval, read (checked when the alert was made). */
@@ -604,7 +672,8 @@ export function checkAlert(
   // Indicator fired on (every one is read on the alert's Bar Interval, so they share it).
   const barTime = list.details.find((d) => d.barTime !== undefined)?.barTime;
   const said = list.details.length === 1 ? list.details[0] : { ...(barTime !== undefined && { barTime }), conditions: list.details };
-  const fire: AlertFire = { price: quote.price, source: quote.source, delayed: isDelayed(quote, now), at: now, ...said };
+  const parts = quote.parts?.map((p): AlertFirePart => ({ symbol: p.symbol, price: p.price, source: p.source, delayed: isDelayed(p, now) }));
+  const fire: AlertFire = { price: quote.price, source: quote.source, delayed: isDelayed(quote, now), at: now, ...(parts && { parts }), ...said };
   return { kind: "fire", state: { lastFiredBar: firedBar, conditions: list.states }, fire };
 }
 
@@ -634,7 +703,7 @@ export function alertMessage(
   fire: AlertFire,
   watchlistName?: string
 ): string {
-  const from = `${formatAlertPrice(fire.price)} from ${sourceLabel(fire.source)}, ${fire.delayed ? "delayed" : "real-time"}`;
+  const from = `${formatAlertPrice(fire.price)} from ${fireSources(fire)}`;
   // A Watchlist alert's (#201) names the list the symbol is on, before the User's note.
   const note = (watchlistName === undefined ? "" : ` On Watchlist ${watchlistName}.`) + (alert.note ? ` ${alert.note}` : "");
   // On an Indicator (#171): the bar it fired on, and the crossing line's value there.
@@ -651,6 +720,16 @@ export function alertMessage(
     return `${alert.symbol}'s ${fire.subject} ${CONDITION_WORDS[condition]} ${against}: ${value}price ${from}.${note}`;
   }
   return `${alert.symbol} ${CONDITION_WORDS[condition]} ${against}${bar}: ${from}.${note}`;
+}
+
+/** Where a fire's price came from, as its message says: "Nasdaq, real-time"; on a Spread (#211)
+ * each symbol's price, its source and whether it was delayed: "AAPL 250.00 on Nasdaq, real-time;
+ * SPY 600.00 on Yahoo, delayed". */
+function fireSources(fire: AlertFire): string {
+  const timing = (delayed: boolean) => (delayed ? "delayed" : "real-time");
+  if (!fire.parts) return `${sourceLabel(fire.source)}, ${timing(fire.delayed)}`;
+  const parts = fire.parts.map((p) => `${p.symbol} ${formatAlertPrice(p.price)} on ${sourceLabel(p.source)}, ${timing(p.delayed)}`);
+  return parts.join("; ");
 }
 
 /** What a condition is compared with, as a message says it: its level, or a line's name and level then. */

@@ -331,3 +331,23 @@ export function spreadQuote(spread: Spread, quotes: ReadonlyMap<string, Quote>):
 export function spreadErrorBody(err: SpreadError): { error: string; code: string } {
   return { error: err.message, code: err.code };
 }
+
+/**
+ * Whether a value is a Spread's normalized expression (#211), the key its Drawings and Price
+ * Alerts are kept under as a symbol's are: an expression as the server writes it, so one sent
+ * any other way (spaced differently, lower-case) is refused rather than kept under a key no
+ * chart reads.
+ */
+export function isSpreadExpression(v: unknown): v is string {
+  return typeof v === "string" && spreadOf(v)?.expression === v;
+}
+
+/**
+ * Whether `symbol` is watched at all hours, as `allHours` says of a ticker (crypto). A Spread
+ * (#211) is only when every symbol it names is: one with a stock in it keeps the stock's
+ * Market Sessions.
+ */
+export function spreadAllHours(symbol: string, allHours: (ticker: string) => boolean): boolean {
+  const spread = spreadOf(symbol);
+  return spread ? spread.symbols.every(allHours) : allHours(symbol);
+}

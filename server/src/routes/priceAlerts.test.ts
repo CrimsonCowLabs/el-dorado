@@ -565,3 +565,40 @@ describe("Watchlist alerts (#201)", () => {
     expect((await call("GET", "/api/alerts", ann)).body.alerts[0]).toMatchObject({ watchlistId: 999, watchlist: null });
   });
 });
+
+// #211: an alert's symbol may be a Spread's normalized expression, whose value (and so its level)
+// may be 0 or less.
+describe("alerts on a Spread (#211)", () => {
+  it("makes one on a Spread's normalized expression, at a level of 0 or less, and lists it there", async () => {
+    const made = await call("POST", "/api/alerts", ann, { alert: on({ price: -12.5 }, { symbol: "AAPL - MSFT" }) });
+    expect(made.status).toBe(201);
+    expect(made.body.alert).toMatchObject({ symbol: "AAPL - MSFT", conditions: [{ condition: "crossing-up", price: -12.5 }] });
+    expect((await call("GET", `/api/alerts?symbol=${encodeURIComponent("AAPL - MSFT")}`, ann)).body.alerts).toHaveLength(1);
+  });
+
+  it("refuses an expression not as the server normalizes it, and a ticker's level of 0 or less", async () => {
+    for (const symbol of ["AAPL/SPY", "aapl / spy", "AAPL  /  SPY", "(AAPL - MSFT)"]) {
+      expect((await call("POST", "/api/alerts", ann, { alert: on({}, { symbol }) })).status, symbol).toBe(400);
+    }
+    expect((await call("POST", "/api/alerts", ann, { alert: on({ price: -1 }) })).status).toBe(400);
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("makes one on the Spread's line where its level is below 0", async () => {
+    const T = NOW / 1000;
+    drawings.put(ANN, {
+      id: "d-spread",
+      symbol: "AAPL - MSFT",
+      tool: "hline",
+      points: [{ time: T - 3600, price: -160.256 }],
+      style: { color: "#4fc3f7", width: 2, dash: "solid" },
+      locked: false,
+      hidden: false,
+    });
+    const made = await call("POST", "/api/alerts", ann, {
+      alert: { ...alert, symbol: "AAPL - MSFT", conditions: [{ condition: "crossing-up", target: { kind: "drawing", drawingId: "d-spread" } }] },
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.alert.conditions[0]).toMatchObject({ price: -160.26, line: { tool: "hline", level: -160.256 } });
+  });
+});

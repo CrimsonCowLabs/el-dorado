@@ -99,7 +99,7 @@ export interface PriceAlertStore {
   onDrawing(userId: number, drawingId: string): PriceAlert[];
   /** The Drawing has been deleted: its alerts go too, or with `keep` become alerts on the price
    * where the line is at `at` (epoch ms), starting their watch afresh. Answers how many of each. */
-  drawingDeleted(userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number): { deleted: number; kept: number };
+  drawingDeleted(userId: number, drawing: Pick<Drawing, "id" | "tool" | "points"> & Partial<Pick<Drawing, "symbol">>, keep: boolean, at: number): { deleted: number; kept: number };
   /** The Watchlist has been deleted (#201): the User's alerts on it go too. Answers how many. */
   watchlistDeleted(userId: number, watchlistId: number): number;
   /** Every User's active alerts, but those past their expiry (#198). */
@@ -360,7 +360,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       return del.run(userId, id).changes > 0;
     },
     onDrawing,
-    drawingDeleted: db.transaction((userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number) => {
+    drawingDeleted: db.transaction((userId: number, drawing: Pick<Drawing, "id" | "tool" | "points"> & Partial<Pick<Drawing, "symbol">>, keep: boolean, at: number) => {
       const price = keep ? lineAlertPrice(drawing, at) : null;
       let deleted = 0;
       let kept = 0;
