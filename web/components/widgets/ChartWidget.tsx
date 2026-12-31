@@ -105,6 +105,7 @@ import {
   type ReplaySpeed,
 } from "../../lib/chartReplay";
 import { chartTimeOptions, hasIntradayBars } from "../../lib/chartTime";
+import { chartCsv, chartCsvFileName } from "../../lib/chartCsv";
 import { entryBeforeBars, placeTrades, tradeMarker, tradeRange, useBacktestChart } from "../../lib/backtestChart";
 import { CANVAS } from "../../lib/chartCanvas";
 import { CHART_TYPE_LABEL, CHART_TYPES, DOWN, HIGH_LOW, heikinAshi, LINE_COLOR, nextHeikinAshi, priceSeriesData, UP } from "../../lib/chartTypes";
@@ -1611,6 +1612,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const preset = activePreset(state);
   // What the bars really are, which isn't always the picked interval (VIX, crypto's 6M).
   const servedLabel = useMemo(() => servedIntervalLabel(drawn.map((c) => c.time)), [drawn]);
+
+  // The top bar's CSV (#206): every drawn bar, scrolled back to or not, the live one as the quote
+  // has moved it, the real bars whatever the Chart Type, with the Indicators' values drawn.
+  const downloadCsv = () => {
+    const rows = calculationBars([], drawn, liveBar && liveBar.drawn === drawn ? liveBar.bar : null);
+    if (rows.length === 0) return;
+    const blob = new Blob([chartCsv(rows, copies, indicatorValues)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = chartCsvFileName(symbol, servedLabel ?? state.interval, new Date());
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
   return (
     <div className="chart-widget flex flex-col h-full" tabIndex={0} onKeyDown={onChartKey} aria-label={`${symbol} chart`}>
       <div className="chart-bar">
@@ -1739,6 +1756,16 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             EXT
           </button>
         )}
+        <button
+          type="button"
+          className="chart-btn"
+          aria-label="Download CSV"
+          title="Download every loaded bar, with each Indicator's values, as CSV"
+          disabled={drawn.length === 0}
+          onClick={downloadCsv}
+        >
+          CSV
+        </button>
         <span className="chart-status">
           {drawingsSaveError && (
             <span className="amber" title={drawingsSaveError}>

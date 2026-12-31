@@ -326,6 +326,36 @@ describe("Heikin Ashi", () => {
     expect(calculations.at(-1)!.bars.map((row) => row[4])).toEqual(aapl.map((c) => c.close));
   });
 
+  it("downloads the real bars and the Indicators' values as CSV from the top bar (#206)", async () => {
+    const blobs: Blob[] = [];
+    const created = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => (blobs.push(b as Blob), "blob:csv"));
+    const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const names: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    show({ chartType: "heikinAshi", indicators: [{ id: "sma-1", indicator: "sma", params: {}, styles: {} }] });
+    await loaded();
+    await waitFor(() => expect(calculations.length).toBeGreaterThan(0));
+    // Downloaded once the values are in: the mock's SMA is each bar's close.
+    let lines: string[] = [];
+    await waitFor(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+      lines = (await blobs.at(-1)!.text()).split("\r\n");
+      expect(lines[aapl.length]).toMatch(new RegExp(`,${aapl[49].close}$`));
+    });
+    expect(lines[0]).toBe("time,open,high,low,close,volume,SMA 20: SMA");
+    expect(lines).toHaveLength(aapl.length + 2);
+    const last = lines[aapl.length].split(",");
+    const bar = aapl[49];
+    expect(last.slice(1)).toEqual([bar.open, bar.high, bar.low, bar.close, bar.volume, bar.close].map(String));
+    expect(last[0]).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00-0[45]:00$/);
+    expect(names.at(-1)).toMatch(/^AAPL_1D_\d{4}-\d{2}-\d{2}\.csv$/);
+    click.mockRestore();
+    created.mockRestore();
+    revoked.mockRestore();
+  });
+
   it("draws the live bar as Heikin Ashi from the bar before, and the real price on the scale", async () => {
     const view = show({ chartType: "heikinAshi", window: "1D", interval: "5m" });
     await loaded();

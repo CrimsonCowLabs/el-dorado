@@ -383,7 +383,8 @@
   color: var(--cw-flap-text);
   background: var(--cw-flap-top);
 }
-.chart-widget .chart-symbol:disabled {
+.chart-widget .chart-symbol:disabled,
+.chart-widget .chart-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
