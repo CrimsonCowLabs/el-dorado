@@ -6,11 +6,10 @@ import { apiGet } from "../../lib/api";
 import type { BrokerLine } from "../../lib/chartBrokerLines";
 import { chartOrderChoices, chartOrderLabel, type ChartOrderChoice } from "../../lib/chartOrders";
 import type { BrokerSummary, Portfolio, PortfolioLink } from "../../lib/linkedPortfolio";
-import { replaceBlocked, replaceBlockedBySessions, type OpenOrder, type ReplaceForm } from "../../lib/openOrders";
+import { replaceRefusal, type OpenOrder, type ReplaceForm } from "../../lib/openOrders";
 import {
   environmentLabel,
   NO_LINKED_PORTFOLIO_NOTICE,
-  offeredChoices,
   orderablePortfolios,
   tradingSwitchOff,
   viewOnlyNotice,
@@ -197,8 +196,7 @@ export function useLineReplaceGuard(ordersOf: (portfolioId: number) => readonly 
     if (!portfolio.link.brokerAvailable) return "BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this order can't be changed.";
     const order = ordersOf(line.portfolioId)?.find((o) => o.id === line.orderId);
     if (!order) return lineGoneNotice(line);
-    const limits = limitsOf(portfolio.link.brokerId);
-    return replaceBlocked(order, limits) ?? replaceBlockedBySessions(order, offeredChoices(limits).sessions);
+    return replaceRefusal(order, limitsOf(portfolio.link.brokerId));
   };
   return { target, limitsOf, blocked: (p: { link: { brokerAvailable: boolean } }) => tradingSwitchOff(settings?.settings) || !p.link.brokerAvailable, refuse };
 }

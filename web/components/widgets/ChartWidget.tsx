@@ -142,7 +142,7 @@ import { useBrokerLines } from "./useBrokerLines";
 import { ChartOrderItems, ChartOrderReplace, ChartOrderTicket, ChartReplaceAnswer, lineGoneNotice, useLineReplaceGuard } from "./ChartOrderTicket";
 import { useOrderLineDrag } from "./useOrderLineDrag";
 import { draggedForm, movedLine, type BrokerLine } from "../../lib/chartBrokerLines";
-import { replaceFormFor, type OpenOrder } from "../../lib/openOrders";
+import { replaceFormFor, type OpenOrder, type ReplaceForm } from "../../lib/openOrders";
 import { offeredChoices } from "../../lib/orderTicket";
 import type { OrderResult } from "./OpenOrdersWidget";
 import { chartTicketForm, chartTradable } from "../../lib/chartOrders";
@@ -972,6 +972,8 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     line: BrokerLine;
     order: OpenOrder;
     price: number;
+    /** The replace form at the new price. */
+    form: ReplaceForm;
     x: number;
     y: number;
     key: number;
@@ -997,15 +999,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         return;
       }
       if (price === line.price) return;
-      const limits = guard.limitsOf(target.link.brokerId);
-      if (!draggedForm(order, replaceFormFor(order, offeredChoices(limits).timeInForce), price)) {
+      const form = draggedForm(order, replaceFormFor(order, offeredChoices(guard.limitsOf(target.link.brokerId)).timeInForce), price);
+      if (!form) {
         setLineNotice("An order can't be moved to that price: it would come out 0 or less.");
         return;
       }
       setLineNotice(null);
       setOrderTicket(null);
       setAlertMenu(null);
-      setLineReplace({ line, order, price, x: at.x, y: at.y, key: Date.now() });
+      setLineReplace({ line, order, price, form, x: at.x, y: at.y, key: Date.now() });
     },
   });
   // The order filled or was cancelled under the drag: it is given up, and the chart says so.
@@ -2074,8 +2076,6 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             const target = guard.target(lineReplace.line.portfolioId);
             if (!target) return null;
             const limits = guard.limitsOf(target.link.brokerId);
-            const form = draggedForm(lineReplace.order, replaceFormFor(lineReplace.order, offeredChoices(limits).timeInForce), lineReplace.price);
-            if (!form) return null;
             const orders = brokerLinesResult.ordersOf(target.id);
             return (
               <ChartOrderReplace
@@ -2087,7 +2087,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
                 limits={limits}
                 blocked={guard.blocked(target)}
                 gone={!!orders && !orders.some((o) => o.id === lineReplace.order.id)}
-                form={form}
+                form={lineReplace.form}
                 onClose={() => setLineReplace(null)}
                 onReplaced={(answer) => setLineReplace((r) => (r ? { ...r, answer } : r))}
               />

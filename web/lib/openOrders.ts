@@ -16,6 +16,7 @@ import {
   sessionsLabel,
   TIME_IN_FORCE_LABELS,
   type TimeInForce,
+  offeredChoices,
 } from "./orderTicket";
 
 /** How often the open orders are fetched again while the widget is on screen. */
@@ -89,6 +90,11 @@ export function replaceBlockedBySessions(order: Pick<BrokerOrder, "sessions">, d
 export function replaceBlocked(order: Pick<BrokerOrder, "status">, limits: BrokerLimits | undefined): string | null {
   if (limits?.replace === false) return "This Broker can't replace an order: cancel it, then place a new one.";
   return order.status === "awaiting_approval" ? "This order waits for your approval: cancel it, then place a new one." : null;
+}
+
+/** Why REPLACE isn't offered for `order` at a Broker with `limits`, for any reason above, or null when it is. */
+export function replaceRefusal(order: Pick<BrokerOrder, "status" | "sessions">, limits: BrokerLimits | undefined): string | null {
+  return replaceBlocked(order, limits) ?? replaceBlockedBySessions(order, offeredChoices(limits).sessions);
 }
 
 /** Who placed an order, for its row in the list. */

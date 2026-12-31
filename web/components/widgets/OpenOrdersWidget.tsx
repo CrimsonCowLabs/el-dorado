@@ -11,9 +11,8 @@ import {
   describeOpenOrder,
   openOrdersQuery,
   placedByLabel,
-  replaceBlocked,
-  replaceBlockedBySessions,
   replaceFormFor,
+  replaceRefusal,
   type OpenOrder,
   type ReplaceForm,
   type ReplacementOrder,
@@ -150,7 +149,6 @@ export function ReplaceOrderForm({
     return () => clearInterval(timer);
   }, [previewed]);
 
-  const orderPath = (id: number, orderId: string) => `/api/portfolios/${id}/orders/${encodeURIComponent(orderId)}`;
   const preview = useMutation({
     mutationFn: ({ id, orderId, order }: { id: number; orderId: string; order: ReplacementOrder }) =>
       apiPost<OrderPreviewResponse>(`${orderPath(id, orderId)}/replace/preview`, { order }).then((response) => ({ id, order, response })),
@@ -270,6 +268,9 @@ export function ReplaceOrderForm({
   );
 }
 
+/** A working order's routes: `…/replace/preview`, `…/replace` and `…/cancel`. */
+const orderPath = (id: number, orderId: string) => `/api/portfolios/${id}/orders/${encodeURIComponent(orderId)}`;
+
 /** A Linked Portfolio's orders, Positions, balances and Transactions, read again after an order changed. */
 function refreshOrders(qc: ReturnType<typeof useQueryClient>, id: number) {
   for (const key of ["open-orders", "positions", "balances", "transactions"]) void qc.invalidateQueries({ queryKey: [key, id] });
@@ -296,16 +297,15 @@ export default function OpenOrdersWidget() {
   });
   const linked = orderablePortfolios(portfolios, brokers);
   const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
-  // REPLACE is offered only for an order in sessions its Broker declared; the core refuses any other.
+  // REPLACE is offered only where the core would take the replacement (replaceRefusal).
   const limits = brokers.find((b) => b.id === target?.link.brokerId)?.limits;
-  const { sessions: declaredSessions } = offeredChoices(limits);
   const { data: open, error: listError } = useQuery(openOrdersQuery(target?.id, !!target?.link.brokerAvailable));
   const tradingOff = tradingSwitchOff(settings?.settings);
   const blocked = tradingOff || !target?.link.brokerAvailable;
 
   const cancel = useMutation({
     mutationFn: ({ id, orderId }: { id: number; orderId: string }) =>
-      apiPost<OrderResult>(`/api/portfolios/${id}/orders/${encodeURIComponent(orderId)}/cancel`, {}),
+      apiPost<OrderResult>(`${orderPath(id, orderId)}/cancel`, {}),
     onSuccess: (result, { id }) => {
       setAnswer({ verb: "Order", result });
       refreshOrders(qc, id);
@@ -371,7 +371,7 @@ export default function OpenOrdersWidget() {
           </thead>
           <tbody>
             {orders.map((o) => {
-              const notReplaceable = replaceBlocked(o, limits) ?? replaceBlockedBySessions(o, declaredSessions);
+              const notReplaceable = replaceRefusal(o, limits);
               return (
                 <tr key={o.id} data-testid="open-order">
                   <td title={`${o.id} · submitted ${o.submittedAt}`}>{describeOpenOrder(o)}</td>
