@@ -19,6 +19,7 @@ const RENDERED_BY: Record<AppLabelId, string[]> = {
   LINK: ["../components/widgets/LinkAccountForm.tsx"],
   ACCOUNT_TYPE: ["../components/widgets/LinkAccountForm.tsx"],
   BROKER_UNAVAILABLE: ["../components/widgets/PortfolioWidget.tsx"],
+  ACCOUNTS_LINK_ACCOUNT: ["../components/accounts/AccountsList.tsx", "../components/accounts/LinkAccountPanel.tsx"],
   IMPORT_A_STATEMENT: ["../components/accounts/StatementImport.tsx"],
   IMPORT: ["../components/accounts/StatementImport.tsx"],
   IMPORT_POSITIONS_CSV: ["../components/accounts/AccountsList.tsx", "../components/accounts/PositionsImportPanel.tsx"],

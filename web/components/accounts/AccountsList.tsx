@@ -9,6 +9,7 @@ import type { BrokerSummary, Portfolio } from "../../lib/linkedPortfolio";
 import { selectedChange, selectedMarks, selectedSeries, type ChartSelection, type ValuationHistory, type ValuationRange } from "../../lib/valuationHistory";
 import BoardError from "./BoardError";
 import HoldingsTable from "./HoldingsTable";
+import LinkAccountPanel from "./LinkAccountPanel";
 import NewPortfolioPanel from "./NewPortfolioPanel";
 import { usePanelSwitch } from "./panelSwitch";
 import PortfolioTable from "./PortfolioTable";
@@ -40,6 +41,10 @@ const VALUES_REFRESH_MS = 60_000;
  * positions file makes each of its accounts' manual Portfolios match it (ADR-0024). The chart marks
  * the day a Portfolio's first import landed, where its series starts.
  *
+ * Between them, Link account (#227) opens the Portfolio widget's own Link form in its panel under
+ * the table, the empty page's too: the account it links is a new Linked Portfolio, listed with
+ * the rest at once.
+ *
  * Under the Portfolio table, Holdings (#104): every Position across the Portfolios the chosen tile
  * shows (every one on Balance, and while a Portfolio is charted), merged and priced by the server
  * as the values are and refreshed with them, so its total is the tile's value.
@@ -56,6 +61,7 @@ export default function AccountsList() {
   const [selection, setSelection] = useState<ChartSelection>({ kind: "total" });
   const panels = usePanelSwitch();
   const newButtonRef = useRef<HTMLButtonElement>(null);
+  const linkButtonRef = useRef<HTMLButtonElement>(null);
   const importButtonRef = useRef<HTMLButtonElement>(null);
   const { report } = panels;
   const reportNew = useCallback((edits: boolean) => report("new", edits), [report]);
@@ -177,6 +183,15 @@ export default function AccountsList() {
             </button>
           )}
           <button
+            ref={linkButtonRef}
+            type="button"
+            className="so-btn accounts-new-btn"
+            aria-expanded={panels.open === "link"}
+            onClick={() => panels.go(panels.open === "link" ? null : "link")}
+          >
+            {APP_LABELS.ACCOUNTS_LINK_ACCOUNT}
+          </button>
+          <button
             ref={importButtonRef}
             type="button"
             className="so-btn accounts-new-btn"
@@ -187,6 +202,18 @@ export default function AccountsList() {
           </button>
         </div>
       )}
+      {panels.open === "link" && (
+        <LinkAccountPanel
+          autoFocus
+          onClose={() => {
+            if (panels.go(null)) linkButtonRef.current?.focus();
+          }}
+          onLinked={() => {
+            qc.invalidateQueries({ queryKey: ["broker-accounts"] });
+            refresh();
+          }}
+        />
+      )}
       {panels.open === "import" && (
         <PositionsImportPanel
           onClose={() => {
@@ -195,7 +222,7 @@ export default function AccountsList() {
           onChanged={refresh}
         />
       )}
-      {((empty && panels.open !== "import") || panels.open === "new") && (
+      {((empty && panels.open === null) || panels.open === "new") && (
         <NewPortfolioPanel
           autoFocus={!empty}
           onClose={

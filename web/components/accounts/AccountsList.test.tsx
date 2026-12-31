@@ -554,6 +554,104 @@ describe("AccountsList", () => {
     });
   });
 
+  describe("Link account (#227)", () => {
+    const accounts = [
+      { id: "PAPER-IRA", name: "Paper IRA", environment: "sandbox", accountType: "traditional_ira", accountTypeSource: "broker", linkedPortfolioId: 2 },
+      { id: "PAPER-MARGIN", name: "Paper margin", environment: "sandbox", accountType: "taxable", accountTypeSource: "broker", linkedPortfolioId: null },
+    ];
+    const margin = { id: 5, name: "Paper margin", accountType: "taxable", link: { ...link, accountId: "PAPER-MARGIN", accountName: "Paper margin" }, cashBalance: null, cashUpdatedAt: null };
+    /** The stubbed API, with the paper broker's accounts, and POST /api/portfolios/linked adding `margin`, worth `worth`. */
+    function stubLinking(worth: number, before: Value[]) {
+      const get = vi.mocked(apiGet).getMockImplementation()!;
+      vi.mocked(apiGet).mockImplementation(async (path: string) => (path === "/api/brokers/paper-broker/accounts" ? accounts : get(path)));
+      vi.mocked(apiPost).mockImplementation(async (path) => {
+        if (path !== "/api/portfolios/linked") return {};
+        portfolios = [...portfolios, margin];
+        values = snapshot([...before, value(5, worth, 0)], { ...GROUPS, taxable: [...GROUPS.taxable, 5] });
+        accounts[1] = { ...accounts[1], linkedPortfolioId: 5 };
+        return margin;
+      });
+      onTestFinished(() => {
+        accounts[1] = { ...accounts[1], linkedPortfolioId: null };
+      });
+    }
+
+    it("opens the Portfolio widget's Link form in its panel under the table, one panel at a time", async () => {
+      const get = vi.mocked(apiGet).getMockImplementation()!;
+      vi.mocked(apiGet).mockImplementation(async (path: string) => (path === "/api/brokers/paper-broker/accounts" ? accounts : get(path)));
+      renderList();
+      const open = await screen.findByRole("button", { name: "Link account" });
+      expect(screen.queryByTestId("link-account-panel")).toBeNull();
+      fireEvent.click(open);
+      const panel = screen.getByTestId("link-account-panel");
+      expect(open.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "Link account" }));
+      expect(within(panel).getByTestId("link-account")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "New Portfolio" }));
+      await waitFor(() => expect(screen.queryByTestId("link-account-panel")).toBeNull());
+      expect(screen.getByTestId("new-portfolio")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Import positions CSV" }));
+      fireEvent.click(screen.getByRole("button", { name: "Link account" }));
+      await waitFor(() => expect(screen.queryByTestId("positions-import")).toBeNull());
+
+      fireEvent.keyDown(screen.getByRole("heading", { name: "Link account" }), { key: "Escape" });
+      expect(screen.queryByTestId("link-account-panel")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Link account" }));
+    });
+
+    it("links an account through POST /api/portfolios/linked, listing the new Linked Portfolio in the table, tiles and balance at once", async () => {
+      const before = [value(1, 2000, 500, "2026-12-01T15:00:00.000Z"), value(2, 710, 1000, "2026-12-14T15:00:00.000Z"), value(3, 0, -250), value(4, 0, 0)];
+      stubLinking(1000, before);
+      renderList();
+      await waitFor(() => expect(tileValue("total")).toBe("$3,960.00"));
+      fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
+      const panel = screen.getByTestId("link-account-panel");
+      // The account already linked can't be picked; the other one is.
+      const link = await within(panel).findByRole("button", { name: "LINK" });
+      await waitFor(() => expect((link as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(link);
+      await waitFor(() =>
+        expect(apiPost).toHaveBeenCalledWith("/api/portfolios/linked", { brokerId: "paper-broker", accountId: "PAPER-MARGIN", accountType: "taxable" })
+      );
+      expect((await within(panel).findByRole("status")).textContent).toBe("✓ Linked Paper margin.");
+      await waitFor(() => expect(rowOf("Paper margin")).toBeTruthy());
+      await waitFor(() => expect(tileValue("total")).toBe("$4,960.00"));
+      expect(tileValue("taxable")).toBe("$3,500.00");
+      // The panel stays open, and every account at the Broker is now linked.
+      expect(await within(panel).findByText("Every account at this Broker is already linked.")).toBeTruthy();
+    });
+
+    it("says so when no Broker is switched on", async () => {
+      const get = vi.mocked(apiGet).getMockImplementation()!;
+      vi.mocked(apiGet).mockImplementation(async (path: string) => (path === "/api/brokers" ? [{ id: "paper-broker", name: "Paper broker", enabled: false }] : get(path)));
+      renderList();
+      fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
+      const panel = screen.getByTestId("link-account-panel");
+      expect((await within(panel).findByTestId("link-account")).textContent).toBe(
+        "No Broker is switched on. Switch on a Broker Plugin (such as the paper broker) in Settings."
+      );
+    });
+
+    it("is offered on the empty page beside New Portfolio's panel, and lists the first Portfolio it links", async () => {
+      portfolios = [];
+      values = snapshot([], { taxable: [], retirement: [], other: [] });
+      stubLinking(1000, []);
+      renderList();
+      await screen.findByTestId("accounts-empty");
+      expect(screen.getByTestId("new-portfolio")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Link account" }));
+      expect(screen.queryByTestId("new-portfolio")).toBeNull();
+      const panel = screen.getByTestId("link-account-panel");
+      const link = await within(panel).findByRole("button", { name: "LINK" });
+      await waitFor(() => expect((link as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(link);
+      await screen.findByRole("table", { name: "Portfolios" });
+      expect(screen.queryByTestId("accounts-empty")).toBeNull();
+      expect(within(screen.getByTestId("link-account-panel")).getByRole("status").textContent).toBe("✓ Linked Paper margin.");
+    });
+  });
+
   describe("Import positions CSV (#103)", () => {
     it("opens its panel beside New Portfolio's button, one panel at a time", async () => {
       renderList();

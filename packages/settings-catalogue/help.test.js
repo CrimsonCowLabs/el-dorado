@@ -113,15 +113,17 @@ describe("App Help", () => {
     });
   });
 
-  it("links an account with LINK ACCOUNT, setting up the Broker first", () => {
+  it("links an account with Link account on Accounts or LINK ACCOUNT in the Portfolio widget, setting up the Broker first (#227)", () => {
     const h = help({ topic: "link-account", broker: "tastytrade", admin: false });
-    expect(h.link).toBe("/");
+    expect(h.link).toBe("/accounts");
     expect(h.steps).toEqual([
       "If tastytrade isn't offered or lists no account, open [Settings › tastytrade](/settings/brokers/tastytrade), fill in its Settings and press **Save** (**Check** tests them).",
-      "Open the [Workspace](/) and find a **Portfolio** widget; if there is none, press **PORTFOLIO** under **Add widget**.",
-      "Press **LINK ACCOUNT**.",
+      "Open [Accounts](/accounts) and press **Link account**, or press **LINK ACCOUNT** in a **Portfolio** widget on the [Workspace](/).",
       "Pick tastytrade and the account, check its **Type**, and press **LINK**.",
     ]);
+    expect(h.note).toBe(
+      "This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado. With no **Portfolio** widget on the [Workspace](/), **PORTFOLIO** under **Add widget** adds one."
+    );
     // With no Broker named, the steps say "the Broker".
     expect(help({ topic: "link-account", admin: false }).steps.at(-1)).toBe("Pick the Broker and the account, check its **Type**, and press **LINK**.");
   });

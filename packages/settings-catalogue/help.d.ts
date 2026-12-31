@@ -13,6 +13,7 @@ export declare const APP_LABELS: Readonly<{
   LINK: string;
   ACCOUNT_TYPE: string;
   BROKER_UNAVAILABLE: string;
+  ACCOUNTS_LINK_ACCOUNT: string;
   IMPORT_A_STATEMENT: string;
   IMPORT: string;
   IMPORT_POSITIONS_CSV: string;

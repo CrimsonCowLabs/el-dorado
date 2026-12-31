@@ -37,7 +37,9 @@ export const APP_LABELS = Object.freeze({
   LINK: "LINK",
   ACCOUNT_TYPE: "Type",
   BROKER_UNAVAILABLE: "BROKER UNAVAILABLE",
-  // The Accounts page (StatementImport.tsx, AccountsList.tsx, PositionsImportPanel.tsx).
+  // The Accounts page (StatementImport.tsx, AccountsList.tsx, LinkAccountPanel.tsx, PositionsImportPanel.tsx).
+  // The Accounts page's own Link account, not the Portfolio widget's LINK ACCOUNT (#227).
+  ACCOUNTS_LINK_ACCOUNT: "Link account",
   IMPORT_A_STATEMENT: "Import a statement",
   IMPORT: "IMPORT",
   IMPORT_POSITIONS_CSV: "Import positions CSV",
@@ -100,14 +102,23 @@ export const HELP_TOPICS = Object.freeze(
       title: "Link a Broker account",
       broker: "any",
       brokerOptional: true,
-      link: P("workspace"),
+      link: P("accounts"),
       steps: [
         { when: "broker-settings", parts: ["If ", BROKER_NAME, " isn't offered or lists no account, open ", BROKER_ITEM, ", fill in its Settings and press ", L("SAVE"), " (", L("CHECK"), " tests them)."] },
-        { parts: ["Open the ", P("workspace"), " and find a ", L("PORTFOLIO_WIDGET"), " widget; if there is none, press ", L("PORTFOLIO_MENU"), " under ", L("ADD_WIDGET"), "."] },
-        { parts: ["Press ", L("LINK_ACCOUNT"), "."] },
+        { parts: ["Open ", P("accounts"), " and press ", L("ACCOUNTS_LINK_ACCOUNT"), ", or press ", L("LINK_ACCOUNT"), " in a ", L("PORTFOLIO_WIDGET"), " widget on the ", P("workspace"), "."] },
         { parts: ["Pick ", BROKER_NAME, " and the account, check its ", L("ACCOUNT_TYPE"), ", and press ", L("LINK"), "."] },
       ],
-      note: ["This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado."],
+      note: [
+        "This makes a new Linked Portfolio for the account; a manual Portfolio isn't linked in place. Its orders can then be proposed and placed in El Dorado. With no ",
+        L("PORTFOLIO_WIDGET"),
+        " widget on the ",
+        P("workspace"),
+        ", ",
+        L("PORTFOLIO_MENU"),
+        " under ",
+        L("ADD_WIDGET"),
+        " adds one.",
+      ],
     },
     {
       id: "import-statement",
