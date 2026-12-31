@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import AiSetUpNotice from "./widgets/AiSetUpNotice";
 import { apiGet, type Quote } from "../lib/api";
@@ -8,6 +9,7 @@ import type { AccountsBalance } from "../lib/accountBalances";
 import type { Portfolio } from "../lib/linkedPortfolio";
 import { aiAvailabilityQuery } from "../lib/aiAvailability";
 import type { ImageAttachment } from "../lib/chatMessageParts";
+import { chatTextParts } from "../lib/chatLinks";
 import { buildPositionsContext, type PositionSnapshot } from "../lib/positionsContext";
 import { buildPortfoliosContext } from "../lib/portfoliosContext";
 import { fetchWatchlists, WATCHLISTS_QUERY_KEY, WATCHLISTS_STALE_MS } from "../lib/watchlists";
@@ -150,6 +152,23 @@ export function useSendChatTurn(): (turn: { text: string; image: ImageAttachment
   };
 }
 
+/** An AI reply, its links to settings items (#220) clickable in the app. */
+export function ReplyText({ text }: { text: string }) {
+  return (
+    <>
+      {chatTextParts(text).map((part, i) =>
+        "href" in part ? (
+          <Link key={i} href={part.href} className="underline hover:text-[var(--text)]">
+            {part.label}
+          </Link>
+        ) : (
+          part.text
+        )
+      )}
+    </>
+  );
+}
+
 export default function AiChat({ intro, placeholder }: { intro: ReactNode; placeholder: string }) {
   // Whether the User's AI can answer (#69), for the set-up link while it can't.
   const { data: ai } = useQuery(aiAvailabilityQuery);
@@ -211,7 +230,7 @@ export default function AiChat({ intro, placeholder }: { intro: ReactNode; place
                 className="inline-block h-16 w-auto rounded border border-[var(--border)] align-bottom mr-1"
               />
             )}
-            <span className="whitespace-pre-wrap">{m.content}</span>
+            <span className="whitespace-pre-wrap">{m.role === "assistant" ? <ReplyText text={m.content} /> : m.content}</span>
             {m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0 && (
               <details className="dim text-xs mt-1">
                 <summary className="cursor-pointer">looked up {m.toolCalls.length} thing{m.toolCalls.length === 1 ? "" : "s"}</summary>

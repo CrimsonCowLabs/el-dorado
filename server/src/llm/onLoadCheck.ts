@@ -118,6 +118,20 @@ async function checkOne(userId: number, role: Role, provider: string | undefined
   }
 }
 
+/**
+ * `userId`'s last on-load answer for their LLM Provider or Fallback Provider, without checking
+ * (the AI assistant's get_settings, #220): what was kept, however old, while it is still for what
+ * a check would send now; else "not checked yet". `none` when there is nothing to check.
+ */
+export function lastLlmOnLoadCheck(userId: number, role: Role): LlmOnLoadCheck {
+  const provider = getSetting(role === "provider" ? "LLM_PROVIDER" : "FALLBACK_LLM_PROVIDER", userId);
+  if (!provider || !CONNECTION_CHECKS[provider]) return { state: "none" };
+  if (NOT_CHECKED_ON_LOAD.includes(provider)) return { state: "not-checked" };
+  const kept = answers.get(keyOf(userId, role));
+  if (!kept || kept.inputs !== inputsOf(savedValues(userId, provider, role))) return { state: "not-checked" };
+  return kept.check;
+}
+
 /** Checks `userId`'s LLM Provider and Fallback Provider, or answers from what was kept. Never
  * throws for a provider that can't be reached: that is a failed answer. */
 export async function llmOnLoadChecks(userId: number, { now = Date.now() }: { now?: number } = {}): Promise<LlmOnLoadChecks> {

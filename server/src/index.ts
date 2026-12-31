@@ -65,6 +65,7 @@ import { setPriceBarStore } from "./priceHistory.js";
 import { loadConfiguredServerPlugins } from "./plugins/startup.js";
 import { mountPluginRoutes } from "./plugins/mount.js";
 import { mountPluginSettingsRoutes } from "./routes/pluginSettings.js";
+import { setInstalledPlugins } from "./settingsCatalogue.js";
 import { brokerRegistry } from "./plugins/brokers.js";
 import { startFillImports } from "./linkedPortfolioFills.js";
 import { startDailyValuations } from "./dailyValuationJob.js";
@@ -319,6 +320,8 @@ app.use("/api/images", requireApiKey, imagesRouter);
 const plugins = await loadConfiguredServerPlugins();
 mountPluginRoutes(app, plugins.router);
 mountPluginSettingsRoutes(app, plugins.loaded);
+// The AI assistant's get_settings reads the same Plugins' items (#220).
+setInstalledPlugins(plugins.loaded);
 
 // Unauthenticated, like /api/status: which commit is running (eodgooch/OpenTerminal#164), so a container that
 // was restarted but not rebuilt shows up as a stale SHA.

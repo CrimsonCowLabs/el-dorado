@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { apiPost } from "../lib/api";
 import { useAiChat } from "../store/aiChat";
-import { useSendChatTurn } from "./AiChat";
+import { ReplyText, useSendChatTurn } from "./AiChat";
 
 // A chat turn can change the ledger at once (a Recorded Fill, ADR-0023), so the Portfolio widget's
 // data is stale after every turn, not only the Pending Actions.
@@ -33,5 +33,19 @@ describe("useSendChatTurn", () => {
     await act(() => result.current({ text: "Update my portfolio from this", image: null }));
 
     for (const key of keys) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+  });
+});
+
+describe("an AI reply", () => {
+  it("links each settings item it names, in the app, and nothing else", () => {
+    const { container } = render(
+      <ReplyText text="Trading is on. See [Trading Switch](/settings/trading-switch), /settings/brokers/tastytrade or [this](https://evil.example)." />
+    );
+    const links = [...container.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(links).toEqual([
+      ["Trading Switch", "/settings/trading-switch"],
+      ["/settings/brokers/tastytrade", "/settings/brokers/tastytrade"],
+    ]);
+    expect(container.textContent).toBe("Trading is on. See Trading Switch, /settings/brokers/tastytrade or [this](https://evil.example).");
   });
 });

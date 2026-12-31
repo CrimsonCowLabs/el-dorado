@@ -35,3 +35,16 @@ export function cataloguePlugin(plugin: LoadedPlugin): CataloguePlugin {
 export function settingsItemsFor(user: CurrentUser, plugins: readonly LoadedPlugin[]): SettingsCatalogueItem[] {
   return settingsCatalogue({ admin: user.role === "admin", plugins: plugins.map(cataloguePlugin) });
 }
+
+/** The Plugins the server loaded, for what reads the catalogue outside a route (the AI
+ * assistant's get_settings, #220); none until index.ts has loaded them. */
+let installed: readonly LoadedPlugin[] = [];
+
+/** Sets the loaded Plugins, once index.ts has loaded them (and in tests). */
+export function setInstalledPlugins(plugins: readonly LoadedPlugin[]): void {
+  installed = plugins;
+}
+
+export function installedPlugins(): readonly LoadedPlugin[] {
+  return installed;
+}

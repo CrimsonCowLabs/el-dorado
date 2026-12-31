@@ -250,3 +250,82 @@ describe("another User's Portfolios, to Bea's AI's tools (#62)", () => {
     expect(((await asAnn("GET", "/api/audit-log?event_type=pending_action")).body as unknown[]).length).toBe(0);
   });
 });
+
+describe("the settings, to each User's AI's get_settings (#220)", () => {
+  // Real-looking secrets of Ann's: none of them, nor any part of one, may reach a tool result,
+  // a prompt or an Audit Log Entry (ADR-0030).
+  const FINNHUB = "c9fin8hub7key6Qw5Er4Ty3Ui";
+  const GROQ = "gsk_T5yU8iO2pA4sD6fG9hJ1kL3";
+  const BROKER_PASSWORD = "Tasty-Pa55word-Q9z!x7Lm";
+  const SECRETS = [FINNHUB, GROQ, BROKER_PASSWORD];
+  let catalogue: typeof import("../settingsCatalogue.js");
+  let config: typeof import("../config.js");
+
+  beforeAll(async () => {
+    config = await import("../config.js");
+    catalogue = await import("../settingsCatalogue.js");
+    const { definePluginSetting } = await import("../plugins/settings.js");
+    config.setSettingsStore(config.openSettingsStore(db));
+    catalogue.setInstalledPlugins([
+      {
+        name: "@crimsoncowlabs/el-dorado-plugin-tastytrade",
+        id: "tastytrade",
+        description: "",
+        enabledByDefault: true,
+        trades: true,
+        settings: [
+          definePluginSetting({ key: "username", label: "Username", type: "text", perUser: true }),
+          definePluginSetting({ key: "password", label: "Password", type: "secret", perUser: true }),
+        ],
+      },
+    ]);
+    config.setStoredSetting("FINNHUB_API_KEY", FINNHUB);
+    config.setStoredSetting("GROQ_API_KEY", GROQ, ANN);
+    config.setStoredUserPluginSetting(ANN, "tastytrade", "password", BROKER_PASSWORD);
+  });
+
+  afterAll(() => {
+    catalogue.setInstalledPlugins([]);
+    config.setSettingsStore(null);
+  });
+
+  /** One chat turn in which the AI reads every settings item, and what it was sent and logged. */
+  async function readsSettings(as: typeof asAnn, userId: number) {
+    providerRequests.length = 0;
+    replies.push(
+      { stop_reason: "tool_use", content: [{ type: "tool_use", id: "call_s", name: "get_settings", input: {} }] },
+      { stop_reason: "end_turn", content: [{ type: "text", text: "Trading is on: [Trading Switch](/settings/trading-switch)" }] }
+    );
+    const chat = await as("POST", "/api/ai/chat", { messages: [{ role: "user", content: "Is trading on?" }] });
+    expect(chat.status).toBe(200);
+    const call = db
+      .prepare("SELECT detail FROM audit_log WHERE user_id = ? AND event_type = 'tool_call' ORDER BY id DESC LIMIT 1")
+      .get(userId) as { detail: string };
+    const result = JSON.parse(call.detail).result as { ok: true; items: Array<{ id: string; group: string; link: string }> };
+    const log = JSON.stringify(db.prepare("SELECT summary, detail FROM audit_log WHERE user_id = ?").all(userId));
+    return { result, prompts: JSON.stringify(providerRequests), log };
+  }
+
+  it("give an Admin every item with its link, and no secret's value in the result, the prompt or the Audit Log", async () => {
+    const { result, prompts, log } = await readsSettings(asAnn, ANN);
+    expect(result.items.map((i) => i.id)).toEqual(expect.arrayContaining(["trading-switch", "brokers/tastytrade", "finnhub", "plugins/tastytrade"]));
+    expect(result.items.find((i) => i.id === "trading-switch")?.link).toBe("/settings/trading-switch");
+    expect(prompts).toContain("/settings/finnhub");
+    for (const text of [JSON.stringify(result), prompts, log]) {
+      for (const secret of SECRETS) {
+        for (let i = 0; i + 6 <= secret.length; i++) expect(text).not.toContain(secret.slice(i, i + 6));
+      }
+    }
+  });
+
+  it("never give a User who isn't an Admin a Server item, in the result or the prompt", async () => {
+    const { result, prompts, log } = await readsSettings(asBea, bea);
+    expect(result.items.length).toBeGreaterThan(0);
+    expect(result.items.every((i) => i.group === "Personal")).toBe(true);
+    for (const text of [prompts, log]) {
+      expect(text).not.toMatch(/\/settings\/(finnhub|license-key|sign-up|users|shared-ai|bargo|plugins\/)/);
+    }
+    expect(await beaCalls("get_settings", { item: "finnhub" })).toEqual(await beaCalls("get_settings", { item: "nothing-like-it" }));
+    for (const secret of SECRETS) expect(prompts + log).not.toContain(secret);
+  });
+});
