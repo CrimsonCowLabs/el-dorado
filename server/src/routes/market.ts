@@ -37,7 +37,7 @@ import {
   windowAt,
   type PriceHistoryService,
 } from "../priceHistory.js";
-import { parseChartSymbol, spreadOf, spreadQuote, SpreadError, type Spread } from "../spreads.js";
+import { parseChartSymbol, spreadErrorBody, spreadOf, spreadQuote, SpreadError, type Spread } from "../spreads.js";
 import {
   marketDataSourceRegistry,
   optionChainFromSources,
@@ -152,19 +152,27 @@ export async function getQuotesBySymbol(
 ): Promise<Map<string, yahoo.Quote>> {
   // A Spread (#210) is quoted from its symbols' quotes, fetched with the rest, and only when
   // every one of them has a price (spreads.ts's spreadQuote()).
+  // A lone symbol in brackets, `(AAPL)`, is quoted as that symbol, as its bars are.
   const spreads = new Map<string, Spread>();
+  const bracketed = new Map<string, string>();
   for (const sym of symbols) {
-    const spread = spreadOf(sym);
-    if (spread) spreads.set(sym, spread);
+    let read: ReturnType<typeof parseChartSymbol> | null = null;
+    try {
+      read = parseChartSymbol(sym);
+    } catch {
+      // Not an expression it can read: asked for as it is, as before #210.
+    }
+    if (read?.spread) spreads.set(sym, read.spread);
+    else if (read && read.symbol !== sym.trim().toUpperCase()) bracketed.set(sym, read.symbol);
   }
-  if (spreads.size === 0) return tickerQuotesBySymbol(symbols, options);
-  const tickers = new Set(symbols.filter((s) => !spreads.has(s)));
+  if (spreads.size === 0 && bracketed.size === 0) return tickerQuotesBySymbol(symbols, options);
+  const tickers = new Set(symbols.filter((s) => !spreads.has(s)).map((s) => bracketed.get(s) ?? s));
   for (const spread of spreads.values()) for (const s of spread.symbols) tickers.add(s);
   const quotes = await tickerQuotesBySymbol([...tickers], options);
   const out = new Map<string, yahoo.Quote>();
   for (const sym of symbols) {
     const spread = spreads.get(sym);
-    const q = spread ? spreadQuote(spread, quotes) : quotes.get(sym);
+    const q = spread ? spreadQuote(spread, quotes) : quotes.get(bracketed.get(sym) ?? sym);
     if (q) out.set(sym, q);
   }
   return out;
@@ -399,7 +407,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     try {
       res.json(await priceHistory.getBarsBefore(symbol, rangeKey, Number(beforeRaw), Number(barsRaw), sessions));
     } catch (err) {
-      if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
+      if (err instanceof SpreadError) return res.status(400).json(spreadErrorBody(err));
       fail(req, res, err);
     }
     return;
@@ -425,7 +433,7 @@ marketRouter.get("/history/:symbol", async (req, res) => {
     if (warmup > 0 && windowStart !== undefined) res.set(HISTORY_WINDOW_START_HEADER, String(windowStart));
     res.json(data);
   } catch (err) {
-    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
+    if (err instanceof SpreadError) return res.status(400).json(spreadErrorBody(err));
     if (err instanceof NoIntervalBarsError) {
       return res.status(404).json({
         error: `None of ${symbol}'s sources serves ${err.interval} Price Bars.`,
@@ -449,7 +457,7 @@ marketRouter.get("/spread", (req, res) => {
     const { symbol, spread } = parseChartSymbol(raw);
     res.json({ symbol, spread: spread && { expression: spread.expression, symbols: spread.symbols } });
   } catch (err) {
-    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
+    if (err instanceof SpreadError) return res.status(400).json(spreadErrorBody(err));
     throw err;
   }
 });
@@ -493,7 +501,7 @@ marketRouter.get("/daily-history/:symbol", async (req, res) => {
     res.set(HISTORY_STALE_HEADER, String(stale));
     res.json(candles);
   } catch (err) {
-    if (err instanceof SpreadError) return res.status(400).json({ error: err.message, code: err.code });
+    if (err instanceof SpreadError) return res.status(400).json(spreadErrorBody(err));
     if (err instanceof NoPriceDataError) {
       return res.status(404).json({ error: `No price data for ${symbol}.`, code: NO_PRICE_DATA_CODE });
     }

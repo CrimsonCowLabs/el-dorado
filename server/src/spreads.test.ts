@@ -20,6 +20,11 @@ describe("parseChartSymbol", () => {
     expect(parseChartSymbol("BTC-USD")).toEqual({ symbol: "BTC-USD", spread: null });
     expect(normalized("BRK-B-SPY")).toBe("BRK-B - SPY");
     expect(normalized("BRK-B / BRK-A")).toBe("BRK-B / BRK-A");
+    // Any other letter is a symbol subtracted, and a spaced minus always subtracts.
+    expect(normalized("GM-F")).toBe("GM - F");
+    expect(normalized("AAPL-T")).toBe("AAPL - T");
+    expect(normalized("A+(B-C)")).toBe("A + (B - C)");
+    expect(normalized("BRK - B")).toBe("BRK - B");
   });
 
   it("reads a bracketed symbol as the symbol", () => {
@@ -73,6 +78,12 @@ describe("parseChartSymbol", () => {
     const six = ["A", "B", "C", "D", "E", "F"].slice(0, MAX_SPREAD_SYMBOLS + 1).join(" + ");
     expect(() => parseChartSymbol(six)).toThrow(/at most 5 symbols/);
     expect(() => parseChartSymbol(`${"A + ".repeat(30)}A`)).toThrow(/at most 100 characters/);
+    // The cap is on the expression as normalized, so its key always reads again.
+    const tight = `${"A+".repeat(39)}A`;
+    expect(tight.length).toBeLessThan(100);
+    expect(() => parseChartSymbol(tight)).toThrow(/at most 100 characters/);
+    const fits = `${"A+".repeat(20)}A`;
+    expect(parseChartSymbol(parseChartSymbol(fits).symbol).symbol).toBe(parseChartSymbol(fits).symbol);
     expect(() => parseChartSymbol("A + ABCDEFGHIJKLMNOPQRSTU")).toThrow(SpreadError);
   });
 });

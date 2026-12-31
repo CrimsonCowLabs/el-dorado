@@ -12,14 +12,16 @@
 //
 // A symbol is a run of the characters a ticker has (A-Z, 0-9, `.`, `^`, `=`, `&`), so `BRK.B`,
 // `^VIX`, `0700.HK` and `EURUSD=X` are symbols. `-` is subtraction, except straight after a
-// symbol before a single letter or `USD` that ends it (`BRK-B`, `BTC-USD`), which is part of
-// it. `/` is always division: crypto is written as the chart names it (`BTC`, or Yahoo's
+// symbol, unspaced, before `A`, `B` or `USD` that ends it (`BRK-B`, `BTC-USD`), which is part
+// of it. `/` is always division: crypto is written as the chart names it (`BTC`, or Yahoo's
 // `BTC-USD`), so `BTC/ETH` is Bitcoin in Ether.
 
 import type { Candle, Quote } from "./providers/yahoo.js";
 
-/** The longest expression read, in characters. */
+/** The longest normalized expression, in characters. */
 export const MAX_SPREAD_LENGTH = 100;
+/** The longest text read as one, before it is normalized. */
+const MAX_INPUT_LENGTH = 200;
 /** The most distinct symbols one expression names. */
 export const MAX_SPREAD_SYMBOLS = 5;
 
@@ -28,8 +30,10 @@ const SYMBOL_CHAR = /[A-Z0-9.^=&]/;
 /** A ticker, as the Watchlist, Drawings and Price Alerts check one. */
 const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 const NUMBER_RE = /^(\d+(\.\d*)?|\.\d+)$/;
-/** What, after a symbol and `-`, is the rest of that symbol: a share class or a dollar pair. */
-const HYPHEN_SUFFIX = /^-(?:[A-Z]|USD)(?![A-Z0-9.^=&])/;
+/** What, straight after a symbol, is the rest of it: a share class (A or B) or a dollar pair.
+ * Any other letter after `-` is a symbol subtracted (GM-F is GM minus Ford), as is anything
+ * after a spaced `-` (BRK - B). */
+const HYPHEN_SUFFIX = /^-(?:[AB]|USD)(?![A-Z0-9.^=&])/;
 
 /** An expression that can't be read; its message says why, for the User. */
 export class SpreadError extends Error {
@@ -189,14 +193,14 @@ function mayBeExpression(raw: string): boolean {
 /**
  * A chart's symbol as typed: a plain symbol (`AAPL`, `BRK-B`, `(AAPL)`), or a Spread with its
  * normalized expression as `symbol`. Text with no operator, bracket or space is a symbol as it
- * was before #210, upper-cased. Throws SpreadError for an expression that can't be read: too
- * long, a character it can't hold, out of place, naming no symbol or more than
+ * was before #210, upper-cased. Throws SpreadError for an expression that can't be read: over
+ * MAX_SPREAD_LENGTH characters once normalized, a character it can't hold, out of place, naming no symbol or more than
  * MAX_SPREAD_SYMBOLS.
  */
 export function parseChartSymbol(raw: string): { symbol: string; spread: Spread | null } {
   const input = raw.trim().toUpperCase();
   if (!mayBeExpression(input)) return { symbol: input, spread: null };
-  if (input.length > MAX_SPREAD_LENGTH) throw new SpreadError(`An expression is at most ${MAX_SPREAD_LENGTH} characters.`);
+  if (input.length > MAX_INPUT_LENGTH) throw new SpreadError(`An expression is at most ${MAX_SPREAD_LENGTH} characters.`);
   const tokens = tokenize(input);
   if (tokens.length === 0) throw new SpreadError("Type a symbol or an expression.");
   const parsed = parseTokens(tokens);
@@ -205,6 +209,8 @@ export function parseChartSymbol(raw: string): { symbol: string; spread: Spread 
   if (symbols.length === 0) throw new SpreadError("An expression names at least one symbol.");
   if (symbols.length > MAX_SPREAD_SYMBOLS) throw new SpreadError(`An expression names at most ${MAX_SPREAD_SYMBOLS} symbols.`);
   const expression = print(parsed);
+  // Checked as normalized, so the key it is kept under reads again whatever spacing was typed.
+  if (expression.length > MAX_SPREAD_LENGTH) throw new SpreadError(`An expression is at most ${MAX_SPREAD_LENGTH} characters, written as ${expression}.`);
   // The tree is the normalized text's own, so the key alone says how it is worked out.
   const tree = parseTokens(tokenize(expression));
   return { symbol: expression, spread: { expression, symbols, tree } };
@@ -255,10 +261,9 @@ export function evaluateSpread(spread: Spread | SpreadNode, valueOf: (symbol: st
 export function spreadBars(spread: Spread, bars: ReadonlyMap<string, readonly Candle[]>): Candle[] {
   const bySymbol = spread.symbols.map((s) => new Map((bars.get(s) ?? []).map((b) => [b.time, b])));
   if (bySymbol.length === 0) return [];
-  const [first, ...rest] = bySymbol;
   const out: Candle[] = [];
-  for (const time of [...first.keys()].sort((a, b) => a - b)) {
-    const at = spread.symbols.map((_, i) => (i === 0 ? first : rest[i - 1]).get(time));
+  for (const time of [...bySymbol[0].keys()].sort((a, b) => a - b)) {
+    const at = bySymbol.map((m) => m.get(time));
     if (at.some((b) => b === undefined)) continue;
     const field = (f: "open" | "high" | "low" | "close") =>
       evaluateSpread(spread, (s) => at[spread.symbols.indexOf(s)]![f]);
@@ -320,4 +325,9 @@ export function spreadQuote(spread: Spread, quotes: ReadonlyMap<string, Quote>):
     time: times.length === parts.length ? Math.min(...times) : null,
     source: "spread",
   };
+}
+
+/** The 400 a route answers for an expression it can't read. */
+export function spreadErrorBody(err: SpreadError): { error: string; code: string } {
+  return { error: err.message, code: err.code };
 }

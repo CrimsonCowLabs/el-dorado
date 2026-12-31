@@ -2347,5 +2347,8 @@ describe("Spread Charts (#210)", () => {
     const body = (res.json as any).mock.calls[0][0];
     expect(Object.keys(body).sort()).toEqual(["SPRQA", "SPRQA / SPRQB"]);
     expect(body["SPRQA / SPRQB"]).toMatchObject({ symbol: "SPRQA / SPRQB", price: 3, previousClose: 3.5, change: -0.5, source: "spread" });
+    const bracketed = fakeRes();
+    await handler({ query: { symbols: "(SPRQA)", keyed: "1" } } as unknown as Request, bracketed, () => {});
+    expect((bracketed.json as any).mock.calls[0][0]["(SPRQA)"]).toMatchObject({ symbol: "SPRQA", price: 30 });
   });
 });

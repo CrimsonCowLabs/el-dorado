@@ -22,7 +22,7 @@ import { requireApiKey } from "../auth.js";
 import { priceHistory, windowAt } from "../priceHistory.js";
 import { calculateForSymbol, IndicatorUnavailableError, type ReadHistory } from "../indicators/forSymbol.js";
 import { anchorIndex, IndicatorParamsError, type IndicatorRegistry, type RegisteredIndicator } from "../indicators/registry.js";
-import { SpreadError } from "../spreads.js";
+import { SpreadError, spreadErrorBody } from "../spreads.js";
 import { chainCalculator, chainLookback, chainShapeProblem, type IndicatorChainSpec, type IndicatorSourceSpec } from "../indicators/chain.js";
 
 /** The most bars one calculation takes: a chart scrolled back a long way holds a few thousand. */
@@ -154,7 +154,7 @@ export function indicatorsRouter(registry: IndicatorRegistry, readHistory: ReadH
     } catch (err) {
       if (err instanceof IndicatorUnavailableError) return res.status(404).json({ error: err.message });
       if (err instanceof IndicatorParamsError) return res.status(400).json({ error: err.message });
-      if (err instanceof SpreadError) return res.status(400).json({ error: err.message });
+      if (err instanceof SpreadError) return res.status(400).json(spreadErrorBody(err));
       console.error("[indicators]", req.path, message(err));
       res.status(502).json({ error: message(err) });
     }

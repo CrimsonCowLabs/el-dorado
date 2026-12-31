@@ -2389,10 +2389,8 @@ export const priceHistory: PriceHistoryService = withSpreads(
 /** The price-history service bulk features read (#202, the Screener): the same stored Price Bars
  * and built-in providers as `priceHistory`, but never a plugin's Price Bar source, as no bulk
  * feature asks one (ADR-0011): a screen of 500 symbols mustn't crowd a Broker's feed. What a
- * plugin's source stored for the chart is read from the store like any other bar. It takes a
- * Spread's expression (#210) as `priceHistory` does. */
-export const bulkPriceHistory: PriceHistoryService = withSpreads(
-  createPriceHistoryService(liveSources, {
-    store: () => liveStore,
-  })
-);
+ * plugin's source stored for the chart is read from the store like any other bar. It reads
+ * tickers only: a Spread (#210) is a chart's. */
+export const bulkPriceHistory: PriceHistoryService = createPriceHistoryService(liveSources, {
+  store: () => liveStore,
+});

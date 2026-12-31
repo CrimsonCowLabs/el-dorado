@@ -5,7 +5,6 @@
 // else is passed through as it was.
 
 import type { HistoryResult, PriceHistoryService } from "./priceHistory.js";
-import type { Candle } from "./providers/yahoo.js";
 import { parseChartSymbol, spreadBars, type Spread } from "./spreads.js";
 
 /** The Spread `symbol` is, or else the plain symbol to read: `symbol` itself, or the one it
@@ -16,8 +15,8 @@ function read(symbol: string): { spread: Spread; plain?: undefined } | { spread?
   return { plain: parsed.symbol === symbol.trim().toUpperCase() ? symbol : parsed.symbol };
 }
 
-async function eachSymbol<T>(spread: Spread, read: (symbol: string) => Promise<T>): Promise<Map<string, T>> {
-  const results = await Promise.all(spread.symbols.map(read));
+async function eachSymbol<T>(spread: Spread, readOne: (symbol: string) => Promise<T>): Promise<Map<string, T>> {
+  const results = await Promise.all(spread.symbols.map(readOne));
   return new Map(spread.symbols.map((s, i) => [s, results[i]]));
 }
 
@@ -53,7 +52,6 @@ export function combineSpreadHistory(spread: Spread, results: Map<string, Histor
 
 /** `service`, taking a Spread's expression (#210) wherever it takes a symbol. */
 export function withSpreads(service: PriceHistoryService): PriceHistoryService {
-  const bars = (spread: Spread, candles: Map<string, Candle[]>) => spreadBars(spread, candles);
   async function getHistoryWithFreshness(...[symbol, window, sessions, warmup]: Parameters<PriceHistoryService["getHistoryWithFreshness"]>) {
     const { spread, plain } = read(symbol);
     if (!spread) return service.getHistoryWithFreshness(plain, window, sessions, warmup);
@@ -67,7 +65,7 @@ export function withSpreads(service: PriceHistoryService): PriceHistoryService {
     async getDailyHistory(symbol, from) {
       const { spread, plain } = read(symbol);
       if (!spread) return service.getDailyHistory(plain, from);
-      return bars(spread, await eachSymbol(spread, (s) => service.getDailyHistory(s, from)));
+      return spreadBars(spread, await eachSymbol(spread, (s) => service.getDailyHistory(s, from)));
     },
     async getFullDailyHistory(symbol, from) {
       const { spread, plain } = read(symbol);
@@ -77,7 +75,7 @@ export function withSpreads(service: PriceHistoryService): PriceHistoryService {
     async getBarsBefore(symbol, window, before, count, sessions) {
       const { spread, plain } = read(symbol);
       if (!spread) return service.getBarsBefore(plain, window, before, count, sessions);
-      return bars(spread, await eachSymbol(spread, (s) => service.getBarsBefore(s, window, before, count, sessions)));
+      return spreadBars(spread, await eachSymbol(spread, (s) => service.getBarsBefore(s, window, before, count, sessions)));
     },
   };
 }
