@@ -14,10 +14,14 @@ import { barSession, DIM_DOWN, DIM_UP, priceBarData } from "./extendedHours";
  * real bars. The OHLC legend shows the Heikin Ashi bar under the crosshair (what is drawn there),
  * and the price scale's last-price label stays the real last close.
  *
+ * Volume candles draw the real bars as candles whose width follows each one's volume against the
+ * bars in view (volumeCandleWidths()); only the width is the volume's, so everything that keeps to
+ * the real bars keeps to them as on candles.
+ *
  * Renko, Kagi, point and figure and line break are left out (ADR-0028's amendment): they need bars
  * built from price moves, which the Price Bar store doesn't hold.
  */
-export const CHART_TYPES = ["candles", "hollow", "heikinAshi", "bars", "line", "step", "area", "baseline", "highLow", "columns"] as const;
+export const CHART_TYPES = ["candles", "hollow", "heikinAshi", "bars", "line", "step", "area", "baseline", "highLow", "columns", "volumeCandles"] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
 
 export const CHART_TYPE_LABEL: Record<ChartType, string> = {
@@ -31,6 +35,7 @@ export const CHART_TYPE_LABEL: Record<ChartType, string> = {
   baseline: "Baseline",
   highLow: "High-low",
   columns: "Columns",
+  volumeCandles: "Volume candles",
 };
 
 /** The chart's up and down colours, and a hollow candle's empty body. */
@@ -57,7 +62,7 @@ export function heikinAshi(bars: readonly Candle[]): Candle[] {
 }
 
 /** One datum of the price series, whichever type it is: OHLC (candles, bars, Heikin Ashi), a value
- * (line, step line, area, baseline), or the custom series' fields (high-low, columns). */
+ * (line, step line, area, baseline), or the custom series' fields (high-low, columns, volume candles). */
 export type PriceSeriesDatum = {
   time: UTCTimestamp;
   open?: number;
@@ -65,6 +70,7 @@ export type PriceSeriesDatum = {
   low?: number;
   close?: number;
   value?: number;
+  volume?: number;
   color?: string;
   borderColor?: string;
   wickColor?: string;
@@ -102,6 +108,12 @@ export function priceSeriesData(type: ChartType, drawn: readonly Candle[], dimEx
         const ink = upOnTheBar(c, i) ? (ext ? DIM_UP : UP) : ext ? DIM_DOWN : DOWN;
         return { ...ohlc(c), color: c.close > c.open ? HOLLOW : ink, borderColor: ink, wickColor: ink };
       });
+    case "volumeCandles":
+      // Each bar's colours are its own: a custom series has no up and down colours.
+      return drawn.map((c) => {
+        const ink = c.close >= c.open ? (isExtended(dimExtended, c) ? DIM_UP : UP) : isExtended(dimExtended, c) ? DIM_DOWN : DOWN;
+        return { ...ohlc(c), volume: c.volume, color: ink, borderColor: ink, wickColor: ink };
+      });
     case "highLow":
       return drawn.map((c) => ({
         time: ts(c.time),
@@ -124,4 +136,32 @@ function candleColours(datum: PriceSeriesDatum, up: boolean, dim: boolean): Pric
   if (!dim) return datum;
   const color = up ? DIM_UP : DIM_DOWN;
   return { ...datum, color, borderColor: color, wickColor: color };
+}
+
+/**
+ * A volume candle's width as shares of the bar spacing (#212). lightweight-charts keeps bars evenly
+ * spaced, so this isn't a true equivolume chart: each candle stays centred on its bar's place and
+ * only its width follows its volume, never more than `maxShare` of the spacing so neighbours never
+ * touch, and never less than `minShare` (or a pixel) so a bar of little volume is still seen. A bar
+ * with no volume is drawn at `standardShare`, about a plain candle's width.
+ */
+export const VOLUME_CANDLE = { minShare: 0.15, standardShare: 0.6, maxShare: 0.9 } as const;
+
+const hasVolume = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/**
+ * The widths, in pixels, of volume candles of `volumes` (the bars in view, so the widths are worked
+ * out again as the view scrolls or zooms) at `barSpacing` pixels apart: in proportion to the most
+ * volume among them, which is drawn at `maxShare` of the spacing. A bar with no volume (0, as a
+ * Spread's, or none given or not a number) is drawn at the standard width, so a chart with no volume
+ * at all is drawn as plain candles; it doesn't count towards the most volume in view.
+ */
+export function volumeCandleWidths(volumes: readonly (number | undefined)[], barSpacing: number): number[] {
+  const most = volumes.reduce<number>((m, v) => (hasVolume(v) && v > m ? v : m), 0);
+  const max = barSpacing * VOLUME_CANDLE.maxShare;
+  const min = barSpacing * VOLUME_CANDLE.minShare;
+  return volumes.map((v) => {
+    const width = hasVolume(v) ? Math.max(min, (max * v) / most) : barSpacing * VOLUME_CANDLE.standardShare;
+    return Math.max(1, width);
+  });
 }

@@ -8,7 +8,7 @@ import { CHART_TYPES, heikinAshi, nextHeikinAshi, priceSeriesData, type ChartTyp
 import type { PriceAlert } from "../../lib/priceAlerts";
 import { visibleBars, volumeProfile } from "../../lib/volumeProfile";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
-import { ColumnsSeries, HighLowSeries } from "./chartCustomSeries";
+import { ColumnsSeries, HighLowSeries, VolumeCandlesSeries } from "./chartCustomSeries";
 import { DrawingsLayer } from "./chartDrawingsLayer";
 import { OverlayLayer } from "./chartOverlayLayer";
 import { ProfileLayer } from "./chartProfileLayer";
@@ -215,12 +215,13 @@ describe("the chart types", () => {
     baseline: (s) => s.type === BaselineSeries,
     highLow: (s) => s.type instanceof HighLowSeries,
     columns: (s) => s.type instanceof ColumnsSeries,
+    volumeCandles: (s) => s.type instanceof VolumeCandlesSeries,
   };
 
   it("offers every type in the top bar", () => {
     show({});
     const options = [...(screen.getByLabelText("Chart type") as HTMLSelectElement).options].map((o) => o.textContent);
-    expect(options).toEqual(["Candles", "Hollow candles", "Heikin Ashi", "Bars", "Line", "Step line", "Area", "Baseline", "High-low", "Columns"]);
+    expect(options).toEqual(["Candles", "Hollow candles", "Heikin Ashi", "Bars", "Line", "Step line", "Area", "Baseline", "High-low", "Columns", "Volume candles"]);
   });
 
   for (const type of CHART_TYPES) {
@@ -284,7 +285,7 @@ describe("the chart types", () => {
     await waitFor(() => expect(priceSeries().lines.some((l) => !l.removed && l.options.price === 120)).toBe(true));
     scrollTo(10, 40);
 
-    for (const type of ["highLow", "heikinAshi", "columns"] as const) {
+    for (const type of ["highLow", "heikinAshi", "columns", "volumeCandles"] as const) {
       const before = priceSeries();
       pickType(type);
       await waitFor(() => expect(priceSeries()).not.toBe(before));

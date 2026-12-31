@@ -127,7 +127,7 @@ import { useSymbolAlerts } from "../alerts/usePriceAlerts";
 import ChartAlertsMenu, { ChartPriceMenu, type AlertRequest } from "./ChartAlertsMenu";
 import ChartDrawingMenu from "./ChartDrawingMenu";
 import ChartDrawingsToolbar from "./ChartDrawingsToolbar";
-import { ColumnsSeries, HighLowSeries } from "./chartCustomSeries";
+import { ColumnsSeries, HighLowSeries, VolumeCandlesSeries } from "./chartCustomSeries";
 import { FillLayer } from "./chartFillLayer";
 import ChartIndicatorsDialog from "./ChartIndicatorsDialog";
 import { LevelsLayer } from "./chartLevelsLayer";
@@ -200,6 +200,8 @@ const PRICE_SERIES: Record<ChartType, (chart: IChartApi) => ISeriesApi<SeriesTyp
     }),
   highLow: (chart) => chart.addCustomSeries(new HighLowSeries(), { color: HIGH_LOW }),
   columns: (chart) => chart.addCustomSeries(new ColumnsSeries(), { color: LINE_COLOR }),
+  // Each candle's colours are its own (chartTypes.ts), and its width its volume's (#212).
+  volumeCandles: (chart) => chart.addCustomSeries(new VolumeCandlesSeries(), { color: UP }),
 };
 
 function buildSeries(chart: IChartApi, chartType: ChartType, shown: readonly ShownIndicator[], key: string): SeriesSet {

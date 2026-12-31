@@ -290,6 +290,16 @@ describe("bar replay", () => {
     expect(priceSeries().data.at(-1)!.time).toBe(aapl[32].time);
   });
 
+  it("replays volume candles (#212) as any chart type, each with the real bar's volume", async () => {
+    show({ chartType: "volumeCandles" });
+    await loaded();
+    await replayFrom(30);
+    expect(priceSeries().data.map((d) => d.volume)).toEqual(aapl.slice(0, 31).map((c) => c.volume));
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    await waitFor(() => expect(shownBars()).toBe(32));
+    expect(priceSeries().data.at(-1)).toMatchObject({ time: aapl[31].time, close: aapl[31].close, volume: aapl[31].volume });
+  });
+
   it("replays a chart at a typed Bar Interval as any other (#207)", async () => {
     show({ window: "1M", interval: "2h" });
     await loaded();

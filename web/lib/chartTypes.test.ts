@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "./api";
-import { CHART_TYPES, heikinAshi, nextHeikinAshi, priceSeriesData, UP, DOWN, HOLLOW } from "./chartTypes";
+import { CHART_TYPES, heikinAshi, nextHeikinAshi, priceSeriesData, UP, DOWN, HOLLOW, VOLUME_CANDLE, volumeCandleWidths } from "./chartTypes";
 
 const DAY = 86_400;
 const START = 1_700_006_400; // a UTC midnight, a regular-hours (core) bar's time for daily bars
@@ -100,5 +100,52 @@ describe("each chart type's price series data", () => {
       expect(ink(data[0]), type).toMatch(/0\.35\)$/);
       expect(ink(data[1]), type).not.toMatch(/0\.35\)$/);
     }
+  });
+});
+
+describe("volume candles", () => {
+  it("draws each bar's own OHLC with its volume, coloured by its close against its open", () => {
+    const bars = [bar(0, 10, 12, 9, 11), { ...bar(1, 11, 12, 8, 9), volume: 0 }];
+    expect(priceSeriesData("volumeCandles", bars, false)).toEqual([
+      { time: bars[0].time, open: 10, high: 12, low: 9, close: 11, volume: 1000, color: UP, borderColor: UP, wickColor: UP },
+      { time: bars[1].time, open: 11, high: 12, low: 8, close: 9, volume: 0, color: DOWN, borderColor: DOWN, wickColor: DOWN },
+    ]);
+  });
+});
+
+describe("volumeCandleWidths", () => {
+  const SPACING = 20;
+  const max = SPACING * VOLUME_CANDLE.maxShare;
+  const min = SPACING * VOLUME_CANDLE.minShare;
+  const standard = SPACING * VOLUME_CANDLE.standardShare;
+
+  it("makes the bar with the most volume in view the widest, the rest in proportion to it", () => {
+    expect(volumeCandleWidths([400, 200, 1000, 500], SPACING)).toEqual([0.4 * max, 0.2 * max, max, 0.5 * max]);
+  });
+
+  it("never draws a bar wider than the bar spacing, so neighbours never overlap", () => {
+    for (const w of volumeCandleWidths([1, 5, 9], SPACING)) expect(w).toBeLessThanOrEqual(SPACING);
+    expect(VOLUME_CANDLE.maxShare).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps a bar with very little volume visible at a minimum width", () => {
+    expect(volumeCandleWidths([1, 1_000_000], SPACING)).toEqual([min, max]);
+    // However tightly zoomed out, a bar is at least a pixel wide.
+    expect(volumeCandleWidths([1, 1_000_000], 0.5)[0]).toBe(1);
+  });
+
+  it("draws a bar with no volume at the standard candle width, as a chart of none (a Spread) is drawn throughout", () => {
+    expect(volumeCandleWidths([0, 500, Number.NaN, undefined, -3], SPACING)).toEqual([standard, max, standard, standard, standard]);
+    expect(volumeCandleWidths([0, 0, 0], SPACING)).toEqual([standard, standard, standard]);
+  });
+
+  it("is relative to the bars given (those in view), so the same bar widens when a bigger one scrolls out", () => {
+    const [first] = volumeCandleWidths([100, 1000], SPACING);
+    const [alone] = volumeCandleWidths([100, 200], SPACING);
+    expect(alone).toBeGreaterThan(first);
+  });
+
+  it("gives nothing for no bars", () => {
+    expect(volumeCandleWidths([], SPACING)).toEqual([]);
   });
 });
