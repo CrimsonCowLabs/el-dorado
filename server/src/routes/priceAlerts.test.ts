@@ -219,6 +219,28 @@ describe("a delivery channel's test", () => {
   });
 });
 
+describe("an alert's expiry (#198)", () => {
+  it("keeps an alert's expiry, answers it expired past it, and resumes it with a new one", async () => {
+    const made = await call("POST", "/api/alerts", ann, { alert: { ...alert, expiresOn: "2099-01-15" } });
+    expect(made.status).toBe(201);
+    expect(made.body.alert).toMatchObject({ expiresOn: "2099-01-15", status: "active" });
+    const { id } = made.body.alert;
+    const past = await call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, expiresOn: "2020-01-15" } });
+    expect(past.body.alert.status).toBe("expired");
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].status).toBe("expired");
+    const resumed = await call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, expiresOn: "2099-02-01" } });
+    expect(resumed.body.alert).toMatchObject({ expiresOn: "2099-02-01", status: "active" });
+    const none = await call("PUT", `/api/alerts/${id}`, ann, { alert });
+    expect(none.body.alert.expiresOn).toBeUndefined();
+  });
+
+  it("refuses an expiry that isn't a date, and an expired status, which is never set", async () => {
+    expect((await call("POST", "/api/alerts", ann, { alert: { ...alert, expiresOn: "next friday" } })).status).toBe(400);
+    expect((await call("POST", "/api/alerts", ann, { alert: { ...alert, status: "expired" } })).status).toBe(400);
+    expect(store.list(ANN)).toEqual([]);
+  });
+});
+
 describe("an alert's webhook (#197)", () => {
   const webhook = { url: "http://homeassistant.lan:8123/api/webhook/abc", body: '{"t":"{{ticker}}","p":{{close}}}' };
 

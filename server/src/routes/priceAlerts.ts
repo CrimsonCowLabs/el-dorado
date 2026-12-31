@@ -18,6 +18,13 @@
 // Its test sends a sample, as a fire would with the values given (AAPL at 100 on 1D by default),
 // tried once; like a channel's, it answers 200 once the body is valid.
 //
+// An alert may have an expiry (#198, `expiresOn`, a New York date "2027-01-15"): it is checked
+// through that day, New York time, and from midnight after it is answered `status: "expired"`
+// (an active or paused one; a triggered one stays triggered). Expired is never stored, so it is
+// never sent: a PUT of it as active with a new expiry, or none, resumes one. A past expiry is taken as it is, so
+// an alert can be made again as it was (undoing a Drawing's delete); asking for a date in the
+// future is the app's to do.
+//
 // An alert on a line Drawing (#166) names it in `target`; the Drawing must be one of the User's
 // lines on the alert's symbol (400 otherwise), and the alert's `price` is set to the line's level
 // now. Each such alert is answered with `line`: the Drawing's tool and its level now, or null

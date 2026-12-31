@@ -4,7 +4,8 @@
 // last check saw, and says whether the alert fires. The store (store.ts) keeps alerts in
 // terminal.db, the job (job.ts) feeds the checker live quotes through the Market Data Source
 // order, and delivery.ts sends what fires to the User's ntfy and Telegram, webhook.ts to the
-// alert's own webhook (#197).
+// alert's own webhook (#197). An alert may expire (#198): past its New York date it is shown
+// expired and not checked, decided at each read (alertShownStatus), never stored.
 //
 // Alerts on line Drawings (#166) and on Indicators (#171) build on the same conditions, firing
 // modes and delivery: only what the price is compared with changes. An alert's `target` says
@@ -12,7 +13,7 @@
 // is the line's where it is then (lines.ts).
 import { isDrawingId } from "../drawings.js";
 import { webhookOf, webhookProblem, type AlertWebhook } from "./webhook.js";
-import { marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
+import { etClock, marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 /** What the price is compared with the alert's level by. */
 export const ALERT_CONDITIONS = ["crossing", "crossing-up", "crossing-down", "greater-than", "less-than"] as const;
@@ -34,6 +35,11 @@ export type AlertSession = (typeof ALERT_SESSIONS)[number];
 /** An active alert is checked; a paused one waits; a triggered one fired `once` and is done. */
 export const ALERT_STATUSES = ["active", "paused", "triggered"] as const;
 export type AlertStatus = (typeof ALERT_STATUSES)[number];
+
+/** How an alert shows (#198): its status, or `expired` once an active or paused one is past its
+ * expiry. Expired is never stored: it is decided on each read from the expiry and the time
+ * (alertShownStatus), so it needs no job to set it and is never a round late. */
+export type AlertShownStatus = AlertStatus | "expired";
 
 /** The longest note a User can add to an alert's message. */
 export const ALERT_NOTE_MAX_LENGTH = 200;
@@ -81,6 +87,10 @@ export interface PriceAlertInput {
   /** Where the server POSTs the alert's message when it fires (#197), besides the User's
    * channels. Kept apart from what the alert watches. */
   webhook?: AlertWebhook;
+  /** The last day the alert is checked on (#198), a New York date ("2027-01-15"): from midnight
+   * New York time after it, the alert is expired. None by default. Kept apart from what it
+   * watches. */
+  expiresOn?: string;
 }
 
 /** What the checker remembers between checks. */
@@ -151,7 +161,7 @@ export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" 
 /** Why a value isn't an alert's input, or null when it is one. */
 export function alertInputProblem(value: unknown): string | null {
   if (!isObject(value)) return "A Price Alert is an object.";
-  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = value;
+  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook, expiresOn } = value;
   if (!isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
   if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
   if (target !== undefined) {
@@ -173,8 +183,37 @@ export function alertInputProblem(value: unknown): string | null {
   if (sessions.length === 0) return "A Price Alert watches at least one Market Session.";
   if (typeof note !== "string" || note.length > ALERT_NOTE_MAX_LENGTH) return `A Price Alert's note is up to ${ALERT_NOTE_MAX_LENGTH} characters.`;
   if (!oneOf(ALERT_STATUSES, status)) return `A Price Alert's status is one of ${ALERT_STATUSES.join(", ")}.`;
+  if (expiresOn !== undefined && expiresOn !== null && !isAlertDate(expiresOn)) return "A Price Alert's expiry is a date, YYYY-MM-DD.";
   if (webhook !== undefined && webhook !== null) return webhookProblem(webhook);
   return null;
+}
+
+// ---- expiry (#198) ----
+
+/** Whether a value is a calendar date as an alert's expiry is written: "2027-01-15". */
+export function isAlertDate(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const at = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === v;
+}
+
+/** The New York date at `now` (epoch ms), as an expiry is compared with. */
+export const alertDateAt = (now: number): string => etClock(new Date(now)).date;
+
+/**
+ * Whether an alert is past its expiry at `now` (epoch ms): its expiry is a New York date, and the
+ * alert is checked through the whole of that day, New York time, whatever the User's own zone,
+ * as the Market Sessions it watches are; from midnight New York time after it, it is expired. One
+ * with no expiry never is.
+ */
+export function isAlertExpired(alert: Pick<PriceAlertInput, "expiresOn">, now: number): boolean {
+  return typeof alert.expiresOn === "string" && alertDateAt(now) > alert.expiresOn;
+}
+
+/** How an alert shows at `now`: an active or paused one past its expiry is `expired`; a
+ * triggered one has fired and is done, so it stays triggered. */
+export function alertShownStatus(alert: Pick<PriceAlertInput, "status" | "expiresOn">, now: number): AlertShownStatus {
+  return alert.status !== "triggered" && isAlertExpired(alert, now) ? "expired" : alert.status;
 }
 
 const INDICATOR_KEY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
@@ -219,7 +258,7 @@ const sortedLineRef = (line: IndicatorLineRef): IndicatorLineRef => ({
 
 /** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
 export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = value;
+  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook, expiresOn } = value;
   const kept: PriceAlertInput = {
     symbol,
     condition,
@@ -239,6 +278,7 @@ export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
     };
   }
   if (webhook) kept.webhook = webhookOf(webhook);
+  if (expiresOn) kept.expiresOn = expiresOn;
   return kept;
 }
 

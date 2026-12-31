@@ -12,13 +12,13 @@ type Tab = "active" | "triggered" | "fired";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "active", label: "Active" },
-  { id: "triggered", label: "Paused & triggered" },
+  { id: "triggered", label: "Paused, triggered & expired" },
   { id: "fired", label: "Fired" },
 ];
 
 /**
  * The Price Alerts widget (#165): every one of the User's alerts, on every symbol. Active ones
- * (also lines on their charts) apart from paused and triggered ones, each to edit, pause or
+ * (also lines on their charts) apart from paused, triggered and expired (#198) ones, each to edit, pause or
  * resume, and delete; and what fired, newest first, with each message and how its delivery
  * channels took it. New alerts are made on a chart: its Alert button, a right-click on a price,
  * or Alt+A. Where alerts are sent besides the app is Settings › Alert delivery.
@@ -84,7 +84,7 @@ export default function PriceAlertsWidget() {
                 ? "Loading…"
                 : tab === "active"
                   ? "No active Price Alerts. Add one on a chart: its Alert button, a right-click on a price, or Alt+A."
-                  : "None paused or triggered."
+                  : "None paused, triggered or expired."
             }
             onEdit={(alert) => {
               save.reset();

@@ -99,7 +99,7 @@ describe("PriceAlertsWidget", () => {
     show();
     const active = await screen.findByRole("list");
     expect(within(active).getAllByRole("listitem").map((li) => li.textContent)).toEqual([expect.stringContaining("AAPLCrossing 200.00 · once · core")]);
-    fireEvent.click(screen.getByRole("tab", { name: "Paused & triggered" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Paused, triggered & expired" }));
     const others = await screen.findByRole("list");
     expect(within(others).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       expect.stringMatching(/^TriggeredBTCCrossing 200.00 · once · all hours/),
@@ -114,9 +114,52 @@ describe("PriceAlertsWidget", () => {
     fireEvent.change(screen.getByLabelText("Price"), { target: { value: "210.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
     await waitFor(() => expect(puts[0]).toEqual({ url: "/api/alerts/a-1", body: { alert: expect.objectContaining({ price: 210.5, status: "active" }) } }));
-    fireEvent.click(screen.getByRole("tab", { name: "Paused & triggered" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Paused, triggered & expired" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Resume AAPL/ }));
     await waitFor(() => expect(puts[1]).toEqual({ url: "/api/alerts/a-2", body: { alert: expect.objectContaining({ status: "active" }) } }));
+  });
+
+  it("shows an expired alert as Expired, and resumes it only with a new date from today on (#198)", async () => {
+    alerts = [alert("a-1", { status: "expired", expiresOn: "2020-01-15" })];
+    show();
+    await screen.findByText(/No active Price Alerts/);
+    fireEvent.click(screen.getByRole("tab", { name: "Paused, triggered & expired" }));
+    const item = (await screen.findAllByRole("listitem"))[0];
+    expect(item.textContent).toMatch(/^ExpiredAAPLCrossing 200.00 · once · core · until 15 Jan 2020/);
+    fireEvent.click(within(item).getByRole("button", { name: /^Resume AAPL/ }));
+    expect(puts).toEqual([]);
+    const date = within(item).getByLabelText(/^New expiry for AAPL/);
+    const resume = within(item).getByRole("button", { name: "Resume" });
+    expect(resume).toHaveProperty("disabled", true);
+    fireEvent.change(date, { target: { value: "2020-02-01" } });
+    expect(resume).toHaveProperty("disabled", true);
+    fireEvent.change(date, { target: { value: "2099-02-01" } });
+    fireEvent.click(resume);
+    await waitFor(() =>
+      expect(puts[0]).toEqual({ url: "/api/alerts/a-1", body: { alert: expect.objectContaining({ status: "active", expiresOn: "2099-02-01" }) } })
+    );
+  });
+
+  it("gives an alert an expiry in its form, from today on, or none (#198)", async () => {
+    alerts = [alert("a-1"), alert("a-2", { symbol: "MSFT", status: "expired", expiresOn: "2020-01-15" })];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit AAPL/ }));
+    expect((screen.getByLabelText("Expiry") as HTMLInputElement).value).toBe("");
+    expect(screen.getByLabelText("Expiry").getAttribute("min")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2020-01-01" } });
+    expect(screen.getByRole("button", { name: "Save alert" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("alert").textContent).toMatch(/from today on/);
+    fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "2099-01-15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(puts[0]).toEqual({ url: "/api/alerts/a-1", body: { alert: expect.objectContaining({ expiresOn: "2099-01-15" }) } }));
+    // An expired one can be edited and keep its date, staying expired.
+    fireEvent.click(screen.getByRole("tab", { name: "Paused, triggered & expired" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit MSFT/ }));
+    // The browser's own check mustn't refuse the date it was saved with.
+    expect(screen.getByLabelText("Expiry").hasAttribute("min")).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText(/Added to the message/), { target: { value: "later" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(puts[1]).toEqual({ url: "/api/alerts/a-2", body: { alert: expect.objectContaining({ note: "later", expiresOn: "2020-01-15" }) } }));
   });
 
   it("gives an alert a webhook, tests it with a sample and saves it (#197)", async () => {

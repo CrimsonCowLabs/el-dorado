@@ -17,6 +17,7 @@ import {
   WEBHOOK_PLACEHOLDERS,
   WEBHOOK_URL_MAX_LENGTH,
   alertDraftProblem,
+  alertToday,
   describeLine,
   indicatorLineOptions,
   indicatorParamsProblem,
@@ -53,6 +54,10 @@ import IndicatorLineFields from "./IndicatorLineFields";
  * Any alert can name a webhook (#197): a URL the server POSTs to when it fires, and the body it
  * sends, TradingView's placeholders filled, or El Dorado's own JSON when left empty. Its Test
  * sends a sample of this alert, saved or not.
+ *
+ * Any alert can have an expiry (#198): the last New York day it is checked on, none by default.
+ * A new one is from today on; the one it was saved with may stay, so an expired alert can be
+ * edited and stay expired, or be given a new date and resumed.
  */
 export default function PriceAlertForm({
   initial,
@@ -115,7 +120,7 @@ export default function PriceAlertForm({
   // Why it waits is about the lines it was saved on.
   const linesAsSaved =
     !!onIndicator && !!savedTarget && sameSide(onIndicator.of, savedTarget.of) && sameSide(onIndicator.against, savedTarget.against);
-  const problem = alertDraftProblem(withPrice, allHours) ?? (onIndicator && infos ? indicatorParamsProblem(onIndicator, infos) : null);
+  const problem = alertDraftProblem(withPrice, allHours, initial.expiresOn) ?? (onIndicator && infos ? indicatorParamsProblem(onIndicator, infos) : null);
   const webhook = draft.webhook ?? { url: "", body: "" };
   const setWebhook = (change: Partial<typeof webhook>) => set({ webhook: { ...webhook, ...change } });
   const webhookTest = useMutation({
@@ -303,6 +308,28 @@ export default function PriceAlertForm({
           onChange={(e) => set({ note: e.target.value })}
         />
       </label>
+      <div className="flex items-center gap-2">
+        <label className="flex items-center gap-2">
+          <span className="w-20 dim">Expires</span>
+          <input
+            type="date"
+            aria-label="Expiry"
+            // The date it was saved with may stay though it has passed, so the browser's own check
+            // mustn't refuse it.
+            min={initial.expiresOn && initial.expiresOn < alertToday() ? undefined : alertToday()}
+            value={draft.expiresOn ?? ""}
+            onChange={(e) => set({ expiresOn: e.target.value || undefined })}
+          />
+        </label>
+        {draft.expiresOn ? (
+          <button type="button" className="term-btn" onClick={() => set({ expiresOn: undefined })}>
+            No expiry
+          </button>
+        ) : (
+          <span className="dim">Never (optional)</span>
+        )}
+      </div>
+      {draft.expiresOn && <p className="dim">Checked through the end of that day, New York time.</p>}
       <fieldset className="flex flex-col gap-1">
         <legend className="dim mb-1">Webhook (optional)</legend>
         <label className="flex items-center gap-2">

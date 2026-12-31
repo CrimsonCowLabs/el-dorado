@@ -4,6 +4,8 @@ import {
   alertInputOf,
   alertInputProblem,
   alertMessage,
+  alertShownStatus,
+  isAlertExpired,
   barKey,
   barKeyOfBar,
   checkAlert,
@@ -331,5 +333,36 @@ describe("alerts on an Indicator (#171)", () => {
     expect(barKeyOfBar("1M", Date.parse("2026-12-01T00:00:00Z") / 1000, false)).toBe(barKey("1M", Date.parse("2026-12-31T15:00:00Z"), false));
     const fiveMinutes = Date.parse("2026-12-29T15:05:00Z") / 1000;
     expect(barKeyOfBar("5m", fiveMinutes, false)).toBe(barKey("5m", (fiveMinutes + 200) * 1000, false));
+  });
+});
+
+describe("an alert's expiry (#198)", () => {
+  // 2027-01-15 is a Friday; January is EST, UTC-5, so its New York midnight is 05:00 UTC on the 16th.
+  const expiring = { ...alert, expiresOn: "2027-01-15" };
+
+  it("is checked through the whole of its New York day, and expired from midnight New York time", () => {
+    expect(isAlertExpired(expiring, at("2027-01-15T15:00:00Z"))).toBe(false);
+    // 23:59 New York time on the 15th, though it is the 16th in UTC.
+    expect(isAlertExpired(expiring, at("2027-01-16T04:59:00Z"))).toBe(false);
+    expect(isAlertExpired(expiring, at("2027-01-16T05:00:00Z"))).toBe(true);
+    expect(isAlertExpired(alert, at("2099-01-01T00:00:00Z"))).toBe(false);
+  });
+
+  it("shows an active or paused alert past it as expired, and a triggered one as triggered", () => {
+    const after = at("2027-01-16T05:00:00Z");
+    expect(alertShownStatus(expiring, at("2027-01-15T15:00:00Z"))).toBe("active");
+    expect(alertShownStatus(expiring, after)).toBe("expired");
+    expect(alertShownStatus({ ...expiring, status: "paused" }, after)).toBe("expired");
+    expect(alertShownStatus({ ...expiring, status: "triggered" }, after)).toBe("triggered");
+  });
+
+  it("is a calendar date or none, and is kept apart from what the alert watches", () => {
+    expect(alertInputProblem(expiring)).toBeNull();
+    expect(alertInputProblem({ ...alert, expiresOn: null })).toBeNull();
+    for (const bad of ["2027-02-30", "15/01/2027", "2027-01-15T00:00:00Z", 20270115, ""]) {
+      expect(alertInputProblem({ ...alert, expiresOn: bad })).toMatch(/expiry/);
+    }
+    expect(alertInputOf(expiring).expiresOn).toBe("2027-01-15");
+    expect("expiresOn" in alertInputOf(alert)).toBe(false);
   });
 });

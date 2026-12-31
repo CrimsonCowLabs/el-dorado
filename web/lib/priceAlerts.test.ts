@@ -18,13 +18,15 @@ import {
   indicatorLineOptions,
   indicatorParamsProblem,
   lineOptionKey,
+  expiryProblem,
+  isPastExpiry,
   type PriceAlert,
 } from "./priceAlerts";
 import type { IndicatorInfo } from "./indicatorsApi";
 import { newDrawing } from "./drawings";
 
 // Price Alerts (#165) on the web app's side: how one reads, starts and is checked before it's sent.
-const alert: PriceAlert = {
+const alert = {
   ...newAlertInput("AAPL", 200, "5m"),
   id: "a-1",
   createdAt: "2026-12-29T15:00:00.000Z",
@@ -32,7 +34,7 @@ const alert: PriceAlert = {
   triggeredAt: null,
   lastFiredAt: null,
   allHours: false,
-};
+} satisfies PriceAlert;
 
 describe("a new alert", () => {
   it("crosses the price picked, once, in core, at the chart's Bar Interval", () => {
@@ -246,5 +248,34 @@ describe("an edited alert's lines (#180)", () => {
     expect(indicatorParamsProblem({ kind: "indicator", of: "price", against }, [sma, macd])).toBe("MACD: Fast length must be less than Slow length.");
     // One on an Indicator that isn't listed now is the server's to check.
     expect(indicatorParamsProblem({ kind: "indicator", of: { indicator: "example:momentum", params: { length: -1 }, output: "value" }, against: "level" }, [sma])).toBeNull();
+  });
+});
+
+describe("an alert's expiry (#198)", () => {
+  // 2027-01-15 ends at 05:00 UTC on the 16th, midnight in New York (EST).
+  const friday = new Date("2027-01-15T15:00:00Z");
+
+  it("is past from midnight New York time after its day", () => {
+    expect(isPastExpiry("2027-01-15", new Date("2027-01-16T04:59:00Z"))).toBe(false);
+    expect(isPastExpiry("2027-01-15", new Date("2027-01-16T05:00:00Z"))).toBe(true);
+    expect(isPastExpiry(undefined, friday)).toBe(false);
+  });
+
+  it("is none or a date from today on, though the one it was saved with may stay", () => {
+    expect(expiryProblem(undefined, undefined, friday)).toBeNull();
+    expect(expiryProblem("2027-01-15", undefined, friday)).toBeNull();
+    expect(expiryProblem("2027-01-14", undefined, friday)).toMatch(/from today on/);
+    expect(expiryProblem("2027-01-14", "2027-01-14", friday)).toBeNull();
+    expect(alertDraftProblem({ ...alert, expiresOn: "2027-01-14" }, false, undefined, friday)).toMatch(/from today on/);
+  });
+
+  it("is sent with the alert, an expired one as active with its date, and an empty one as none", () => {
+    expect(inputOf({ ...alert, status: "expired", expiresOn: "2020-01-15" })).toMatchObject({ status: "active", expiresOn: "2020-01-15" });
+    expect("expiresOn" in sentInput({ ...alert, expiresOn: "" }, false)).toBe(false);
+    expect(describeAlert({ ...alert, expiresOn: "2027-01-15" })).toBe("Crossing 200.00 · once · core · until 15 Jan 2027");
+  });
+
+  it("draws no line for an expired alert", () => {
+    expect(chartAlertLines([{ ...alert, status: "expired", expiresOn: "2020-01-15" }])).toEqual([]);
   });
 });

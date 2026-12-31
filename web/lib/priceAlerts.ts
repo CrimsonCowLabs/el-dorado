@@ -15,7 +15,12 @@
 //
 // An alert can name a webhook (#197): the server POSTs its message body there when it fires, with
 // TradingView's placeholders filled, or El Dorado's own JSON when the body is left empty.
+//
+// An alert can expire (#198): on a New York date (`expiresOn`), the last day it is checked; from
+// midnight New York time after it the server answers it `expired`. Resume in its list asks for a
+// new date from today on; its edit form can also give it none.
 
+import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
 import { resolvedParamsProblem } from "./chartIndicators";
 import type { BarInterval } from "./chartState";
@@ -48,7 +53,11 @@ export const ALERT_SESSION_LABELS: Record<AlertSession, string> = {
   late: "Late 16:00–20:00",
 };
 
+/** The statuses the User sets. */
 export type AlertStatus = "active" | "paused" | "triggered";
+/** How the server shows an alert: its status, or `expired` once an active or paused one is past
+ * its expiry (#198), which is never sent back. */
+export type AlertShownStatus = AlertStatus | "expired";
 
 export const ALERT_NOTE_MAX_LENGTH = 200;
 
@@ -77,7 +86,21 @@ export type PriceAlertInput = {
   status: AlertStatus;
   /** Where the server POSTs the alert when it fires (#197), apart from what it watches. */
   webhook?: AlertWebhook;
+  /** The last New York day it is checked on (#198), "2027-01-15", or none. */
+  expiresOn?: string;
 };
+
+/** Today's date in New York, as an expiry is compared with (#198). */
+export const alertToday = (now: Date = new Date()): string => etClock(now).date;
+
+/** Whether an expiry is past: the New York day after it has begun. */
+export const isPastExpiry = (expiresOn: string | undefined, now: Date = new Date()): boolean =>
+  !!expiresOn && alertToday(now) > expiresOn;
+
+/** An expiry as the lists show it: "15 Jan 2027". */
+export function formatExpiry(expiresOn: string): string {
+  return new Date(`${expiresOn}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
 
 /** An alert's webhook: its URL, and the body ("" for El Dorado's own JSON). */
 export type AlertWebhook = { url: string; body: string };
@@ -103,7 +126,8 @@ export function webhookUrlProblem(url: string): string | null {
   }
 }
 
-export type PriceAlert = PriceAlertInput & {
+export type PriceAlert = Omit<PriceAlertInput, "status"> & {
+  status: AlertShownStatus;
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -272,8 +296,15 @@ export function describeLine(line: PriceAlert["line"]): string {
 }
 
 /** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core", or on a line
- * "Crossing up Trend line, now 110.50 · once · core". */
+ * "Crossing up Trend line, now 110.50 · once · core"; with an expiry (#198), "· until 15 Jan 2027". */
 export function describeAlert(
+  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line" | "indicator" | "expiresOn">
+): string {
+  const until = alert.expiresOn ? ` · until ${formatExpiry(alert.expiresOn)}` : "";
+  return describeWatch(alert) + until;
+}
+
+function describeWatch(
   alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line" | "indicator">
 ): string {
   const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
@@ -290,14 +321,39 @@ export function describeAlert(
   return `${ALERT_CONDITION_LABELS[alert.condition]} ${level} · ${firing} · ${sessions}`;
 }
 
-/** The input of an existing alert, for PUT. */
+/** The input of an existing alert, for PUT. An expired one (#198) is sent as active with its
+ * expiry, which keeps it expired: expired is the server's to say, never set. */
 export function inputOf(alert: PriceAlert): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = alert;
-  return { symbol, condition, price, firing, interval, sessions, note, status, ...(target ? { target } : {}), ...(webhook ? { webhook } : {}) };
+  const { symbol, condition, price, firing, interval, sessions, note, target, webhook, expiresOn } = alert;
+  const status = alert.status === "expired" ? "active" : alert.status;
+  return {
+    symbol,
+    condition,
+    price,
+    firing,
+    interval,
+    sessions,
+    note,
+    status,
+    ...(target ? { target } : {}),
+    ...(webhook ? { webhook } : {}),
+    ...(expiresOn ? { expiresOn } : {}),
+  };
 }
 
-/** Why an alert being edited can't be saved yet, or null. */
-export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean): string | null {
+/** Why an expiry can't be saved (#198), or null: none, or a date from today on in New York. The
+ * one an alert was saved with (`saved`) may stay, though it has passed, so an expired alert can be
+ * edited and stay expired. */
+export function expiryProblem(expiresOn: string | undefined, saved?: string, now: Date = new Date()): string | null {
+  if (!expiresOn || expiresOn === saved) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) return "Enter the expiry as a date.";
+  if (expiresOn < alertToday(now)) return "Pick an expiry from today on (New York time), or none.";
+  return null;
+}
+
+/** Why an alert being edited can't be saved yet, or null. `savedExpiry` is the expiry it was
+ * saved with, which may stay though it has passed. */
+export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean, savedExpiry?: string, now: Date = new Date()): string | null {
   if (draft.target?.kind === "indicator") {
     const problem = indicatorTargetProblem(draft.target);
     if (problem) return problem;
@@ -310,20 +366,26 @@ export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean): st
     if (problem) return problem;
   }
   if (draft.webhook && draft.webhook.body.length > WEBHOOK_BODY_MAX_LENGTH) return `Keep the webhook message to ${WEBHOOK_BODY_MAX_LENGTH} characters.`;
-  return null;
+  return expiryProblem(draft.expiresOn, savedExpiry, now);
 }
 
 /** An alert's draft as it is sent: crypto, watched at all hours, keeps its sessions as they were. */
 export function sentInput(draft: PriceAlertInput, allHours: boolean): PriceAlertInput {
   const sessions = allHours && draft.sessions.length === 0 ? ["core" as const] : draft.sessions;
-  const { webhook, ...rest } = draft;
-  // A webhook with no URL is none.
+  const { webhook, expiresOn, ...rest } = draft;
+  // A webhook with no URL is none, as is an empty expiry.
   const url = webhook?.url.trim() ?? "";
-  return { ...rest, sessions, note: draft.note.trim(), ...(webhook && url ? { webhook: { url, body: webhook.body } } : {}) };
+  return {
+    ...rest,
+    sessions,
+    note: draft.note.trim(),
+    ...(webhook && url ? { webhook: { url, body: webhook.body } } : {}),
+    ...(expiresOn ? { expiresOn } : {}),
+  };
 }
 
-/** The active alerts drawn on the chart of a symbol as price lines: active ones only, not paused
- * or triggered, and not those on a Drawing, which is marked instead (activeLineAlerts). */
+/** The active alerts drawn on the chart of a symbol as price lines: active ones only, not paused,
+ * triggered or expired, and not those on a Drawing, which is marked instead (activeLineAlerts). */
 export function chartAlertLines(alerts: readonly PriceAlert[] | undefined): PriceAlert[] {
   return (alerts ?? []).filter((a) => a.status === "active" && !a.target);
 }

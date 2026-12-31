@@ -12,6 +12,7 @@ import {
   markNoticesSeen,
   PRICE_ALERTS_QUERY_KEY,
   updateAlert,
+  type AlertStatus,
   type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
@@ -53,8 +54,10 @@ export function useAlertActions() {
     onSuccess: refresh,
   });
   const remove = useMutation({ mutationFn: (id: string) => deleteAlert(id), onSuccess: refresh });
+  // Pausing, or resuming: one past its expiry (#198) is resumed with a new one.
   const setStatus = useMutation({
-    mutationFn: ({ alert, status }: { alert: PriceAlert; status: PriceAlert["status"] }) => updateAlert(alert.id, { ...inputOf(alert), status }),
+    mutationFn: ({ alert, status, expiresOn }: { alert: PriceAlert; status: AlertStatus; expiresOn?: string }) =>
+      updateAlert(alert.id, { ...inputOf(alert), status, ...(expiresOn ? { expiresOn } : {}) }),
     onSuccess: refresh,
   });
   const markSeen = useMutation({

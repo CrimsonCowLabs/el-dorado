@@ -12,11 +12,23 @@
 // then (drawingDeleted), so none is left on a Drawing no one can see; and a Drawing with alerts
 // isn't moved to another symbol (#181) or made anything but a line (#182) (onDrawing,
 // routes/drawings.ts).
+//
+// An alert past its expiry (#198) is answered `expired` and left out of the active ones, decided
+// at each read by the store's clock: what is stored is the status the User set.
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { USER_ID_COLUMN_DDL } from "../users.js";
 import type { Drawing } from "../drawings.js";
-import { alertInputOf, NO_ALERT_STATE, type AlertFire, type AlertState, type PriceAlertInput } from "./alerts.js";
+import {
+  alertInputOf,
+  alertShownStatus,
+  isAlertExpired,
+  NO_ALERT_STATE,
+  type AlertFire,
+  type AlertShownStatus,
+  type AlertState,
+  type PriceAlertInput,
+} from "./alerts.js";
 import { lineAlertPrice } from "./lines.js";
 
 /** The most alerts a User keeps, active or not. */
@@ -24,7 +36,9 @@ export const ALERTS_PER_USER = 500;
 /** The most notices a User's list holds; older ones go as new ones come. */
 export const NOTICES_KEPT = 200;
 
-export interface PriceAlert extends PriceAlertInput {
+export interface PriceAlert extends Omit<PriceAlertInput, "status"> {
+  /** Its status, or `expired` past its expiry (#198). */
+  status: AlertShownStatus;
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -72,7 +86,7 @@ export interface PriceAlertStore {
   /** The Drawing has been deleted: its alerts go too, or with `keep` become alerts on the price
    * where the line is at `at` (epoch ms), starting their watch afresh. Answers how many of each. */
   drawingDeleted(userId: number, drawing: Pick<Drawing, "id" | "tool" | "points">, keep: boolean, at: number): { deleted: number; kept: number };
-  /** Every User's active alerts. */
+  /** Every User's active alerts, but those past their expiry (#198). */
   active(): CheckedAlert[];
   /** Keeps what a check of `revision` saw. Nothing changes when the alert has since been edited
    * or deleted, or isn't active. */
@@ -150,12 +164,18 @@ type NoticeRow = {
   deliveries: string;
 };
 
-function alertOf(row: AlertRow): PriceAlert {
-  const input = JSON.parse(row.data) as PriceAlertInput;
+/** An alert's input as stored, with the status the User set. */
+function storedOf(row: AlertRow): PriceAlertInput {
+  return { ...(JSON.parse(row.data) as PriceAlertInput), status: row.status as PriceAlertInput["status"] };
+}
+
+/** An alert as it shows at `now`: past its expiry, `expired`. */
+function alertOf(row: AlertRow, now: number): PriceAlert {
+  const input = storedOf(row);
   return {
     id: row.id,
     ...input,
-    status: row.status as PriceAlert["status"],
+    status: alertShownStatus(input, now),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     triggeredAt: row.triggered_at,
@@ -224,9 +244,10 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
   const seenUpTo = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND id <= ? AND seen = 0");
   const seenAll = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND seen = 0");
 
+  const shown = (row: AlertRow) => alertOf(row, now());
   const get = (userId: number, id: string) => {
     const row = getOne.get(userId, id) as AlertRow | undefined;
-    return row ? alertOf(row) : null;
+    return row ? shown(row) : null;
   };
   const dataOf = (input: PriceAlertInput) => {
     const { status: _status, ...rest } = alertInputOf(input);
@@ -238,12 +259,13 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
     const changed = replace.run(kept.symbol, kept.status, dataOf(kept), JSON.stringify(NO_ALERT_STATE), iso(), kept.status, userId, id).changes;
     return changed > 0 ? get(userId, id) : null;
   };
-  const onDrawing = (userId: number, drawingId: string) => (listDrawing.all(userId, drawingId) as AlertRow[]).map(alertOf);
+  const rowsOnDrawing = (userId: number, drawingId: string) => listDrawing.all(userId, drawingId) as AlertRow[];
+  const onDrawing = (userId: number, drawingId: string) => rowsOnDrawing(userId, drawingId).map(shown);
 
   return {
     list(userId, symbol) {
       const rows = (symbol === undefined ? listAll.all(userId) : listSymbol.all(userId, symbol)) as AlertRow[];
-      return rows.map(alertOf);
+      return rows.map(shown);
     },
     get,
     create: db.transaction((userId: number, input: PriceAlertInput) => {
@@ -263,26 +285,30 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
       const price = keep ? lineAlertPrice(drawing, at) : null;
       let deleted = 0;
       let kept = 0;
-      for (const alert of onDrawing(userId, drawing.id)) {
+      for (const row of rowsOnDrawing(userId, drawing.id)) {
         if (!keep) {
-          del.run(userId, alert.id);
+          del.run(userId, row.id);
           deleted++;
           continue;
         }
-        const { target: _target, ...onPrice } = alert;
+        // As stored, so an expired one (#198) keeps the status its User set.
+        const { target: _target, ...onPrice } = storedOf(row);
         // Where the line is now, or (a line with no price above 0) the price it was saved at.
-        update(userId, alert.id, { ...onPrice, price: price ?? alert.price });
+        update(userId, row.id, { ...onPrice, price: price ?? onPrice.price });
         kept++;
       }
       return { deleted, kept };
     }),
     active() {
-      return (activeAll.all() as AlertRow[]).map((row) => ({
-        userId: row.user_id,
-        alert: alertOf(row),
-        state: JSON.parse(row.state) as AlertState,
-        revision: row.revision,
-      }));
+      const at = now();
+      return (activeAll.all() as AlertRow[])
+        .filter((row) => !isAlertExpired(storedOf(row), at))
+        .map((row) => ({
+          userId: row.user_id,
+          alert: alertOf(row, at),
+          state: JSON.parse(row.state) as AlertState,
+          revision: row.revision,
+        }));
     },
     recordWatch({ userId, alert, revision }, state) {
       watch.run(JSON.stringify(state), userId, alert.id, revision);

@@ -171,6 +171,16 @@ describe("ChartWidget Price Alerts (#165)", () => {
     expect(screen.getByRole("button", { name: "Alert 1" })).toBeTruthy();
   });
 
+  it("draws no line for an expired alert, and lists it Expired (#198)", async () => {
+    alerts = [alertAt(120), alertAt(130, { status: "expired", expiresOn: "2020-01-15" })];
+    await show();
+    await waitFor(() => expect(shownLines()).toEqual([120]));
+    fireEvent.click(screen.getByRole("button", { name: "Alert 1" }));
+    const list = await screen.findByRole("dialog", { name: "AAPL Price Alerts" });
+    await waitFor(() => expect(within(list).getByText("Expired")).toBeTruthy());
+    expect(within(list).getByText(/until 15 Jan 2020/)).toBeTruthy();
+  });
+
   it("makes an alert from the Alert button at the last close, at the chart's Bar Interval", async () => {
     await show();
     const interval = within(screen.getByRole("group", { name: "Bar Interval" })).getByRole("button", { pressed: true }).textContent;

@@ -274,3 +274,34 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
     expect(await tick(210)).toEqual([]);
   });
 });
+
+describe("an alert's expiry (#198)", () => {
+  it("never checks an alert past its expiry, by the job's own clock", async () => {
+    // The store answers by the same clock as the job here.
+    store = openPriceAlertStore(db, () => now);
+    store.create(ANN, { ...input, expiresOn: "2026-12-29" });
+    await tick(190, CORE);
+    // 2026-12-30 10:00 ET: past it, so neither asked for nor fired.
+    asked = [];
+    expect(await tick(210, CORE + 24 * 3600_000)).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it("never fires one that expires while the round waits for its quotes", async () => {
+    store = openPriceAlertStore(db, () => now);
+    store.create(ANN, { ...input, sessions: ["overnight"], expiresOn: "2026-12-29" });
+    // 23:59:50 New York time on the 29th, in the overnight session: due, and watched.
+    await tick(190, Date.parse("2026-12-30T04:59:50Z"));
+    // The next round starts then too, but its quotes come after midnight New York time.
+    let reads = 0;
+    const midnight = Date.parse("2026-12-30T05:00:10Z");
+    prices.AAPL = { price: 210, source: "nasdaq", time: null };
+    expect(await checkPriceAlerts({ ...deps(), now: () => (reads++ === 0 ? now : midnight) })).toEqual([]);
+    // Without the expiry, that round fires.
+    store.update(ANN, store.list(ANN)[0].id, { ...input, sessions: ["overnight"] });
+    await tick(190, now);
+    reads = 0;
+    prices.AAPL = { price: 210, source: "nasdaq", time: null };
+    expect(await checkPriceAlerts({ ...deps(), now: () => (reads++ === 0 ? now : midnight) })).toHaveLength(1);
+  });
+});

@@ -20,12 +20,16 @@
 // An alert with a webhook (#197) is POSTed to it as well, apart from the User's channels: its
 // tries (webhook.ts) run past the round, so a receiver that is down never holds up the checks or
 // the other channels, and how it went is recorded on the notice when they are done.
+//
+// An alert past its expiry (#198) isn't checked: by the job's own clock, at the round's start and
+// again once the quotes are in, so a round that runs over midnight New York time never fires one.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
 import {
   alertMessage,
   barStartAt,
   checkAlert,
+  isAlertExpired,
   isIndicatorTarget,
   quoteTimeMs,
   sourceLabel,
@@ -159,7 +163,7 @@ function logOnce(deps: PriceAlertJobDeps, alertId: string, line: string): void {
 /** Checks every active alert once. Resolves once every fire is recorded and sent. */
 export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNotice[]> {
   const now = (deps.now ?? Date.now)();
-  const due = deps.store.active().filter((c) => mayFireNow(c, now, deps.allHours(c.alert.symbol)));
+  const due = deps.store.active().filter((c) => !isAlertExpired(c.alert, now) && mayFireNow(c, now, deps.allHours(c.alert.symbol)));
   if (due.length === 0) return [];
   const quotes = await deps.quotes([...new Set(due.map((c) => c.alert.symbol))]);
   const fired: Array<{ userId: number; notice: AlertNotice }> = [];
@@ -168,6 +172,7 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
   const seriesOf = indicatorAlertCalculator(deps.indicators);
   for (const checked of due) {
     const { alert } = checked;
+    if (isAlertExpired(alert, checkedAt)) continue;
     const quote = alertQuoteOf(quotes.get(alert.symbol));
     const allHours = deps.allHours(alert.symbol);
     let result: AlertCheck;

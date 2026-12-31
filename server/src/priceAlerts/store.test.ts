@@ -127,6 +127,25 @@ describe("the Price Alert store", () => {
   });
 });
 
+describe("an alert's expiry (#198)", () => {
+  it("answers an alert past its expiry as expired and leaves it out of the active ones, keeping what the User set", () => {
+    let now = Date.parse("2027-01-15T20:00:00Z");
+    const store = openPriceAlertStore(new Database(":memory:"), () => now);
+    const made = store.create(ANN, { ...input, expiresOn: "2027-01-15" })!;
+    const paused = store.create(ANN, { ...input, status: "paused", expiresOn: "2027-01-15" })!;
+    expect(made.status).toBe("active");
+    expect(store.active().map((c) => c.alert.id)).toEqual([made.id]);
+    now = Date.parse("2027-01-16T05:00:00Z"); // midnight New York time
+    expect(store.list(ANN).map((a) => a.status)).toEqual(["expired", "expired"]);
+    expect(store.get(ANN, made.id)!.status).toBe("expired");
+    expect(store.active()).toEqual([]);
+    // Resumed with a new date, it is active and checked again.
+    store.update(ANN, made.id, { ...input, expiresOn: "2027-01-22" });
+    expect(store.active().map((c) => c.alert.id)).toEqual([made.id]);
+    expect(store.get(ANN, paused.id)!.status).toBe("expired");
+  });
+});
+
 describe("alerts on a line Drawing (#166)", () => {
   const T0 = Date.parse("2026-12-29T14:00:00Z") / 1000;
   const trend = { id: "d-line", tool: "trend", points: [{ time: T0, price: 100 }, { time: T0 + 3600, price: 110 }] };
