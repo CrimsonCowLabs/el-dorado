@@ -169,9 +169,9 @@ const listOf = (v: unknown, what: string, max: number): unknown[] => {
 };
 
 /**
- * One Chart Overlay's levels for a symbol, its answer checked: each line, band and histogram of a part the
- * Overlay declared, at a finite price (a band's half-width positive), with a title. Anything else
- * throws, saying what was wrong, as does a throw.
+ * One Chart Overlay's levels for a symbol, its answer checked: each line, band and histogram of a
+ * part the Overlay declared, at a finite price (a band's half-width positive, a histogram's values
+ * zero or more or null), with a title. Anything else throws, saying what was wrong, as does a throw.
  */
 export async function overlayLevels(definition: ChartOverlayDefinition, request: ChartOverlayLevelsRequest): Promise<CheckedOverlayLevels> {
   if (!definition.levels) throw new Error("it marks events, not levels");
@@ -221,6 +221,7 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
       }
       return { name: cut(s.name), color: s.color.toLowerCase() };
     });
+    if (new Set(series.map((s) => s.name)).size !== series.length) throw new Error("a histogram's series must each have their own name");
     const prices = new Set<number>();
     const rows = listOf(raw.rows, "rows", MAX_OVERLAY_HISTOGRAM_ROWS).map((r) => {
       if (!isObject(r) || typeof r.price !== "number" || !Number.isFinite(r.price) || !Array.isArray(r.values)) {

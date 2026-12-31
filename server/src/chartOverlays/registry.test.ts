@@ -224,6 +224,7 @@ describe("a levels Chart Overlay", () => {
     [histogram({ series: [] }), /1 to 4 series/],
     [histogram({ series: Array.from({ length: 5 }, () => ({ name: "S", color: "#ffb020" })) }), /1 to 4 series/],
     [histogram({ series: [{ name: "Calls", color: "amber" }] }), /series must each be \{ name, color \}/],
+    [histogram({ series: [{ name: "Calls", color: "#ffb020" }, { name: "Calls", color: "#9da3ab" }], rows: [] }), /each have their own name/],
     [histogram({ rows: [{ price: Number.NaN, values: [1] }] }), /rows must each be \{ price, values \}/],
     [histogram({ rows: [{ price: 1, values: [1, 2] }] }), /a value per series/],
     [histogram({ rows: [{ price: 1, values: [-1] }] }), /zero or more, or null/],

@@ -229,6 +229,7 @@ describe("Options Levels (#192)", () => {
     const rows = levels.histograms?.[0].rows ?? [];
     expect(rows).toHaveLength(1000);
     expect([rows[0].price, rows[999].price]).toEqual([201, 1200]);
+    expect(levels.notes).toContainEqual({ part: "open-interest", text: "Open interest shows the 1000 strikes nearest the price, of the 1200 the 2027-01-08 chain lists." });
   });
 
   it("asks for the expiry picked, and for the nearest once it has passed", async () => {

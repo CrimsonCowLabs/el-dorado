@@ -1,8 +1,9 @@
 /**
  * What a levels Chart Overlay (#192), such as the Options Levels, draws on a chart: its lines at
  * their prices, its bands about the last close the chart shows, and its histograms out from the
- * right edge (#194), such as open interest by strike, of the parts switched on, in the Overlay's
- * colour unless a level names its own. chartLevelsLayer.ts draws them.
+ * right edge (#194), such as open interest by strike, of the parts switched on. A line or band is
+ * in the Overlay's colour unless it names its own; a histogram's series each name theirs.
+ * chartLevelsLayer.ts draws them.
  */
 import type { ChartOverlayInfo, ChartOverlayLevels } from "./chartOverlaysApi";
 

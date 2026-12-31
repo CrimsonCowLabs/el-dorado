@@ -34,8 +34,8 @@ export class LevelsLayer implements ISeriesPrimitive<Time> {
   private readonly views: readonly IPrimitivePaneView[];
 
   constructor() {
-    const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target), drawBackground: (target) => this.drawBands(target) };
-    // The bands under the bars, the lines and titles over them, under the Drawings and crosshair.
+    const renderer: IPrimitivePaneRenderer = { draw: (target) => this.draw(target), drawBackground: (target) => this.drawUnderBars(target) };
+    // The histograms and bands under the bars, the lines and titles over them, under the Drawings and crosshair.
     this.views = [{ renderer: () => renderer, zOrder: () => "normal" }];
   }
 
@@ -89,7 +89,7 @@ export class LevelsLayer implements ISeriesPrimitive<Time> {
     }));
   }
 
-  private drawBands(target: CanvasRenderingTarget2D): void {
+  private drawUnderBars(target: CanvasRenderingTarget2D): void {
     const series = this.series;
     if (!series || (this.levels.bands.length === 0 && this.levels.histograms.length === 0)) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {

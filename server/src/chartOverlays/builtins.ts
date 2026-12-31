@@ -370,7 +370,10 @@ export async function optionsLevels(sources: CoreOverlaySources, symbol: string,
   }
   const openInterest = openInterestByStrike(chain);
   if (openInterest.strikes.length === 0) notes.push({ part: "open-interest", text: `Open interest unavailable: the ${served} chain gives none.` });
-  else if (openInterest.unknown > 0) {
+  else if (openInterest.strikes.length > MAX_OVERLAY_HISTOGRAM_ROWS) {
+    notes.push({ part: "open-interest", text: `Open interest shows the ${MAX_OVERLAY_HISTOGRAM_ROWS} strikes nearest the price, of the ${openInterest.strikes.length} the ${served} chain lists.` });
+  }
+  if (openInterest.unknown > 0 && openInterest.strikes.length > 0) {
     const one = openInterest.unknown === 1;
     notes.push({ part: "open-interest", text: `Open interest isn't known for ${plural(openInterest.unknown, "contract", "contracts")} of the ${served} chain; ${one ? "it has" : "they have"} no bar.` });
   }
