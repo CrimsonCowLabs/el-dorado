@@ -59,6 +59,7 @@ describe("readChartState", () => {
       overlaySettings: { "options-levels": { choice: "2027-01-15", off: ["implied-move"] } },
       compare: ["SPY", "BTC-USD"],
       volumeProfile: { on: true, rows: 40 },
+      tpo: true,
       backtestTrades: false,
     };
 
@@ -334,6 +335,13 @@ describe("a chart's chart type and volume profile (#169)", () => {
     expect(readChartState({ volumeProfile: { on: true, rows: 5000 } }).volumeProfile.rows).toBe(MAX_PROFILE_ROWS);
     expect(readChartState({ volumeProfile: { on: true, rows: 30.6 } }).volumeProfile.rows).toBe(31);
     expect(readChartState({ volumeProfile: { on: "yes", rows: "many" } }).volumeProfile).toEqual({ on: false, rows: 24 });
+  });
+
+  it("shows no TPO by default, or on a chart saved before #213, and keeps it switched on", () => {
+    expect(DEFAULT_CHART_STATE.tpo).toBe(false);
+    expect(readChartState({ window: "1Y" }).tpo).toBe(false);
+    expect(readChartState({ tpo: true }).tpo).toBe(true);
+    expect(readChartState({ tpo: "yes" }).tpo).toBe(false);
   });
 
   it("marks a Backtest's trades by default, or on a chart saved before #205, and keeps them switched off", () => {

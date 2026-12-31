@@ -147,6 +147,8 @@ export type ChartState = {
   compare: string[];
   /** The visible-range volume profile (#169): shown or not, and how many price rows it has. */
   volumeProfile: VolumeProfileSettings;
+  /** Whether the chart shows the TPO (#213): each day's market profile of regular hours. */
+  tpo: boolean;
   /**
    * Whether the chart marks a Backtest's trades (#205) when the Backtest widget has run its
    * symbol: on to start with, switched off here for this chart alone.
@@ -181,6 +183,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   overlaySettings: {},
   compare: [],
   volumeProfile: { on: false, rows: DEFAULT_PROFILE_ROWS },
+  tpo: false,
   backtestTrades: true,
 };
 
@@ -409,6 +412,7 @@ export function readChartState(raw: unknown): ChartState {
     overlaySettings: readOverlaySettings(raw.overlaySettings),
     compare: readCompare(raw.compare),
     volumeProfile: readVolumeProfile(raw.volumeProfile),
+    tpo: typeof raw.tpo === "boolean" ? raw.tpo : d.tpo,
     backtestTrades: typeof raw.backtestTrades === "boolean" ? raw.backtestTrades : d.backtestTrades,
   };
 }

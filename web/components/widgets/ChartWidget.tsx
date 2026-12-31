@@ -121,6 +121,7 @@ import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTic
 import { isSpreadSymbol } from "../../lib/symbol";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { visibleBars, volumeProfile } from "../../lib/volumeProfile";
+import { TPO_WARMUP_BARS, tpoPlacements, tpoProfiles } from "../../lib/tpo";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import { activeLineAlerts, alertsOnDrawing, canCarryAlert, chartAlertLines, PRICE_ALERTS_QUERY_KEY, roundAlertPrice } from "../../lib/priceAlerts";
 import { useSymbolAlerts } from "../alerts/usePriceAlerts";
@@ -135,6 +136,7 @@ import { OverlayLayer } from "./chartOverlayLayer";
 import { TradesLayer } from "./chartTradesLayer";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import { ProfileLayer } from "./chartProfileLayer";
+import { TpoLayer } from "./chartTpoLayer";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
@@ -405,7 +407,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const lastMergedCandleRef = useRef<Candle | null>(null);
   // The symbol's Price Alerts (#165): the active ones are lines on the price pane, and those on a
   // line Drawing (#166) mark it.
-  const { data: symbolAlerts } = useSymbolAlerts(symbol);
+  const { data: symbolAlerts, isPending: alertsPending } = useSymbolAlerts(symbol);
   // The symbol's Drawings (#160), drawn over the price pane, the same on every chart of it.
   const drawings = useChartDrawings(symbol, containerRef, (id) => alertsOnDrawing(symbolAlerts?.alerts, id));
   const { mount: mountDrawings, show: showDrawings, setAlerted } = drawings;
@@ -910,6 +912,29 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     layer.setProfile(volumeProfile(visibleBars(bars, chart.timeScale().getVisibleLogicalRange()), rows));
   };
 
+  // ---- the TPO (#213): each day's market profile of regular hours ----
+  // Built from the stored 30-minute bars of regular hours, whatever the chart's own Bar Interval:
+  // the 5D window's, with enough before them for TPO_DAYS days. Not for a Spread, which has no
+  // bars of its own to trade, nor crypto, which has no regular hours (the symbol's alerts say
+  // whether it trades at all hours, so it waits for them).
+  const tpoOffered = !spread && symbolAlerts?.allHours !== true;
+  const tpoShown = state.tpo && tpoOffered && !alertsPending;
+  const tpoQuery = useQuery({
+    queryKey: ["tpo-bars", symbol],
+    queryFn: async () => {
+      const served = await fetchHistory(symbol, "5D", "core", TPO_WARMUP_BARS, "30m");
+      return [...(served.warmup ?? []), ...served.candles];
+    },
+    enabled: tpoShown,
+    staleTime: 30_000,
+    refetchInterval: tpoShown ? 60_000 : false,
+  });
+  const tpoBars = tpoShown && Array.isArray(tpoQuery.data) ? tpoQuery.data : null;
+  const tpoError = tpoShown && tpoQuery.error ? (tpoQuery.error as Error).message : null;
+  const replayUntil = replay.mode === "replaying" ? replay.until : undefined;
+  const profiles = useMemo(() => (tpoBars ? tpoProfiles(tpoBars, { until: replayUntil }) : []), [tpoBars, replayUntil]);
+  const tpoLayerRef = useRef<TpoLayer | null>(null);
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -940,6 +965,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     levelsLayerRef.current = new LevelsLayer(chart);
     tradesLayerRef.current = new TradesLayer(chart);
     profileLayerRef.current = new ProfileLayer();
+    tpoLayerRef.current = new TpoLayer(chart);
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
     let pointerOver = false;
@@ -1057,6 +1083,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       levelsLayerRef.current = null;
       tradesLayerRef.current = null;
       profileLayerRef.current = null;
+      tpoLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -1302,6 +1329,23 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // The volume profile, drawn again after the series above are (re)built, over new bars and with new settings.
   useEffect(() => drawProfileRef.current(), [state.volumeProfile.on, state.volumeProfile.rows, priceSeries, drawn, hasBars]);
+  // The TPO's days, placed among the drawn bars, after the series above are (re)built.
+  useEffect(() => {
+    const layer = tpoLayerRef.current;
+    if (!layer || !priceSeries) return;
+    if (!tpoShown) {
+      layer.setPlacements([]);
+      layer.detach();
+      return;
+    }
+    layer.attachTo(priceSeries);
+    layer.setPlacements(
+      tpoPlacements(
+        profiles,
+        drawn.map((c) => c.time)
+      )
+    );
+  }, [tpoShown, profiles, priceSeries, drawn, hasBars]);
 
   // The Chart Overlays' markers, set after the series above are (re)built.
   useEffect(() => {
@@ -1710,6 +1754,18 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
         </button>
         {state.volumeProfile.on && (
           <ProfileRowsInput rows={state.volumeProfile.rows} onChange={(rows) => save({ ...stateRef.current, volumeProfile: { ...stateRef.current.volumeProfile, rows } })} />
+        )}
+        {tpoOffered && (
+          <button
+            type="button"
+            className={`chart-btn ${state.tpo ? "active" : ""}`}
+            aria-pressed={state.tpo}
+            aria-label="TPO"
+            title={tpoError ? `TPO: ${tpoError}` : "TPO (market profile): each day's half hours of regular hours by price, lettered A, B, C..., with the point of control and the 70% value area"}
+            onClick={() => save({ ...stateRef.current, tpo: !stateRef.current.tpo })}
+          >
+            TPO
+          </button>
         )}
         <ChartIndicatorsDialog
           copies={state.indicators}

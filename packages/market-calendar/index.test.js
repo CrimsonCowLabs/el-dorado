@@ -5,6 +5,8 @@ import {
   EQUITY_SESSION_MINUTES,
   HOLIDAYS,
   OPTION_CLASSES_AS_OF,
+  TPO_BRACKET_MINUTES,
+  coreBrackets,
   coreHours,
   etClock,
   etMinutesSinceMidnight,
@@ -373,6 +375,30 @@ describe("nextSessionChange", () => {
       expect(equity).not.toBe(marketSession(now).equity);
       now = at;
     }
+  });
+});
+
+describe("coreBrackets", () => {
+  const fmt = (/** @type {ReturnType<typeof coreBrackets>} */ brackets) =>
+    brackets?.map(({ open, close }) => `${formatEtMinutes(open)}-${formatEtMinutes(close)}`);
+
+  it("cuts an ordinary day's regular hours into thirteen half hours from the open", () => {
+    expect(TPO_BRACKET_MINUTES).toBe(30);
+    const brackets = fmt(coreBrackets("2026-12-15"));
+    expect(brackets).toHaveLength(13);
+    expect(brackets?.[0]).toBe("09:30-10:00");
+    expect(brackets?.[12]).toBe("15:30-16:00");
+  });
+
+  it("ends at an early close", () => {
+    const brackets = fmt(coreBrackets("2026-12-24"));
+    expect(brackets).toHaveLength(7);
+    expect(brackets?.[6]).toBe("12:30-13:00");
+  });
+
+  it("is null on a weekend or a holiday", () => {
+    expect(coreBrackets("2026-12-19")).toBeNull();
+    expect(coreBrackets("2026-12-25")).toBeNull();
   });
 });
 

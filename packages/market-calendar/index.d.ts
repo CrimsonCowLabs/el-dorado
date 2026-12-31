@@ -61,6 +61,15 @@ export interface TradingDaySession {
  */
 export declare function tradingDaySessions(date: string): TradingDaySession[] | null;
 
+/** How long a TPO's bracket of regular hours is (#213), in minutes: a half hour. */
+export declare const TPO_BRACKET_MINUTES: number;
+/**
+ * The TPO brackets of trading day `date` (#213): its core session cut into TPO_BRACKET_MINUTES
+ * from the open, in minutes since ET midnight, the last ending at the close (an early close's on
+ * a half day); null when `date` is not a trading day.
+ */
+export declare function coreBrackets(date: string): { open: number; close: number }[] | null;
+
 /** The next instant after `now` at which the equity session changes, and the session it changes to. */
 export declare function nextSessionChange(now: Date): { at: Date; equity: EquitySession };
 

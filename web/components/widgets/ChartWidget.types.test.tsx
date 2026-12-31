@@ -12,6 +12,8 @@ import { ColumnsSeries, HighLowSeries, VolumeCandlesSeries } from "./chartCustom
 import { DrawingsLayer } from "./chartDrawingsLayer";
 import { OverlayLayer } from "./chartOverlayLayer";
 import { ProfileLayer } from "./chartProfileLayer";
+import { TpoLayer } from "./chartTpoLayer";
+import { tpoPlacements, tpoProfiles } from "../../lib/tpo";
 import ChartWidget from "./ChartWidget";
 
 // #169: the chart types and the visible-range volume profile. lightweight-charts is a fake that
@@ -138,12 +140,21 @@ const SMA_INFO = {
 };
 type Calculation = { bars: number[][] };
 const calculations: Calculation[] = [];
-const server = { alerts: [] as PriceAlert[] };
+const server = { alerts: [] as PriceAlert[], allHours: false };
+/** AAPL's 30-minute bars of regular hours (#213) on the last two daily bars' days, 2024-01-02 and
+ * 2024-01-03 (EST: 09:30 is 14:30 UTC), three half hours each. */
+const halfHours: Candle[] = ["2024-01-02", "2024-01-03"].flatMap((date, d) =>
+  [0, 1, 2].map((k) => {
+    const low = 140 + d * 3 + k;
+    return { time: Date.parse(`${date}T14:30:00Z`) / 1000 + k * 1800, open: low, high: low + 2, low, close: low + 1, volume: 100 };
+  })
+);
+const tpoUrls: string[] = [];
 
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/drawings")) return new Response(JSON.stringify({ drawings: [] }));
-  if (url.startsWith("/api/alerts")) return new Response(JSON.stringify({ alerts: server.alerts, allHours: false }));
+  if (url.startsWith("/api/alerts")) return new Response(JSON.stringify({ alerts: server.alerts, allHours: server.allHours }));
   if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO] }));
   if (url === "/api/chart-overlays") return new Response(JSON.stringify({ overlays: [] }));
   if (url === "/api/indicators/lookback") return new Response(JSON.stringify({ bars: 0 }));
@@ -154,6 +165,10 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   }
   const u = new URL(url, "http://x");
   if (u.searchParams.has("before")) return new Response("[]");
+  if (u.searchParams.get("interval") === "30m") {
+    tpoUrls.push(url);
+    return new Response(JSON.stringify(halfHours), { headers: { "x-window-start": String(halfHours[0].time) } });
+  }
   const bars = u.pathname.endsWith("/SPY") ? spy : aapl;
   return new Response(JSON.stringify(bars), { headers: { "x-window-start": String(bars[0].time) } });
 });
@@ -163,6 +178,7 @@ const alive = () => fake.state.series.filter((s) => !s.removed);
 const priceSeries = () => alive()[0];
 const savedState = () => useTerminal.getState().widgets[0]?.state ?? {};
 const profileLayer = () => priceSeries().primitives.find((p): p is ProfileLayer => p instanceof ProfileLayer);
+const tpoLayer = () => priceSeries().primitives.find((p): p is TpoLayer => p instanceof TpoLayer);
 const legendText = () => document.querySelector(".chart-legend-row")?.textContent ?? "";
 
 let client: QueryClient;
@@ -195,6 +211,8 @@ beforeEach(() => {
   fake.state.series.length = 0;
   calculations.length = 0;
   server.alerts = [];
+  server.allHours = false;
+  tpoUrls.length = 0;
   live.price = undefined;
 });
 afterEach(() => {
@@ -439,5 +457,41 @@ describe("the visible-range volume profile", () => {
     await loaded();
     scrollTo(5, 25);
     await waitFor(() => expect(profileLayer()?.profile()).toEqual(volumeProfile(aapl.slice(5, 26), 10)));
+  });
+});
+
+describe("the TPO", () => {
+  it("is turned on from the top bar and saved, each day's profile placed at its daily bar, and off again", async () => {
+    show({});
+    await loaded();
+    expect(tpoLayer()).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "TPO" }));
+    expect(savedState().tpo).toBe(true);
+    // The stored 30-minute bars of regular hours, whatever the chart's own interval.
+    await waitFor(() => expect(tpoLayer()?.placements()).toHaveLength(2));
+    expect(tpoUrls[0]).toBe("/api/history/AAPL?range=5D&interval=30m&warmup=78");
+    expect(tpoLayer()!.placements()).toEqual(
+      tpoPlacements(
+        tpoProfiles(halfHours),
+        aapl.map((c) => c.time)
+      )
+    );
+    expect(tpoLayer()!.placements().map((p) => [p.profile.date, p.from])).toEqual([
+      ["2024-01-02", 47.5],
+      ["2024-01-03", 48.5],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "TPO" }));
+    expect(savedState().tpo).toBe(false);
+    await waitFor(() => expect(tpoLayer()).toBeUndefined());
+  });
+
+  it("isn't offered for crypto, which has no regular hours", async () => {
+    server.allHours = true;
+    show({ tpo: true });
+    await loaded();
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/alerts"))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "TPO" })).toBeNull());
+    expect(tpoLayer()).toBeUndefined();
   });
 });

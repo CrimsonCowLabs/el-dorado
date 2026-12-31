@@ -225,6 +225,27 @@ export function tradingDaySessions(date) {
   return sessions;
 }
 
+/** How long a TPO's bracket of regular hours is (#213): a half hour, each lettered in turn. */
+export const TPO_BRACKET_MINUTES = 30;
+
+/**
+ * The TPO brackets of trading day `date` (#213): its core session cut into TPO_BRACKET_MINUTES
+ * from the open, in minutes since ET midnight, the last one ending at the close (an early close's
+ * on a half day, so that day has fewer); null when `date` is not a trading day.
+ * @param {string} date
+ * @returns {{ open: number, close: number }[] | null}
+ */
+export function coreBrackets(date) {
+  const core = tradingDaySessions(date)?.find((s) => s.equity === "core");
+  if (!core) return null;
+  /** @type {{ open: number, close: number }[]} */
+  const brackets = [];
+  for (let open = core.open; open < core.close; open += TPO_BRACKET_MINUTES) {
+    brackets.push({ open, close: Math.min(core.close, open + TPO_BRACKET_MINUTES) });
+  }
+  return brackets;
+}
+
 /** Every equity session boundary falls on an ET half hour, and ET is a whole number of hours off UTC. */
 const HALF_HOUR_MS = 30 * 60_000;
 /** Longer than any run of closed days (a weekend beside a holiday), so the search always ends. */
