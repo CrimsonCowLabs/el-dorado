@@ -66,7 +66,7 @@ describe("a chain", () => {
     expect(new Set(fake.log.toolCalls.map((c) => c.name))).toEqual(new Set(["get_option_chains", "get_option_instruments", "get_option_quotes", "get_equity_quotes"]));
   });
 
-  it("has each greek and the open interest where Robinhood gives them, and leaves out each one it doesn't", async () => {
+  it("has each greek and the open interest where Robinhood gives them, and each greek it doesn't as null, never guessed", async () => {
     const contracts = contractsOf(1);
     const some = { delta: "0.4800", gamma: null, theta: "-0.2000", vega: null, implied_volatility: null, open_interest: 75, volume: 3 };
     const { getSoon } = await setup({ contracts, optionQuotes: quotesOf(contracts, some) });

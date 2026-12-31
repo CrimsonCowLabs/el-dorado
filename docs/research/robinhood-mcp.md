@@ -191,9 +191,8 @@ The core makes 15m, weekly and monthly bars from these, and asks for no other in
 
 `optionChains.js`, with the first Admin's sign-in and at the same pace, after the quotes and Price Bars: while those wait, one call in four is for a chain. An expiration is read with `get_option_chains`, then `get_option_instruments` by `chain_id` and expiration, then `get_option_quotes`. The stock's own price comes from the Plugin's quotes (`get_equity_quotes`). No other tool is used.
 
-- **Delayed.** `get_option_quotes` calls its quotes real-time, but that is **unconfirmed** (#135), as for the stock quotes, so every chain says it is delayed (`delayed: true`, #191). Once a live check in regular hours shows the quotes are real-time, drop it with `QUOTE_FRESHNESS`.
-- **Open interest and volume** are passed on as Robinhood gives them, 0 included; a quote without them leaves them missing.
-
+- **Delayed.** `get_option_quotes` calls its quotes real-time, but that is **unconfirmed** (#135), as for the stock quotes, so every chain says it is delayed (`delayed: true`, #191). Once a live check in regular hours shows the quotes are real-time, drop it together with `QUOTE_FRESHNESS`.
+- **Open interest and volume** are passed on as Robinhood gives them, 0 included. The schema requires both in a quote; a contract Robinhood has no quote for has neither, nor any price or greek.
 - **How long a chain takes.** One of up to 100 contracts needs three calls and can come in time the first time. One of 450 needs about eleven, some 15 seconds, and the core waits 5. So the first request for it fails, the next source answers, the reading goes on, and the widget's next poll, 20 seconds later, gets it. That first failure counts in the provider health stats.
 - **Never in part.** An answer has every contract. Expirations and contracts are kept for the ET day and read again each hour behind the answers. A request reads the quotes afresh, nearest the money first; what isn't read in time is read just after, and is up to 2 minutes old in the answer. If any is older, the request fails. A chain nobody has asked for in a minute is no longer read.
 - **`get_option_quotes`** is asked for 100 contracts at a time. Its real limit is **unconfirmed**: contracts of a call it turns down, or that it leaves out, are asked for again 20 at a time.
