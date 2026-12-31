@@ -1,7 +1,7 @@
-// SET_SETTING (#222, PRD #218): a Pending Action that changes one of the User's own Settings, which
-// the AI assistant proposes and the User confirms, perhaps edited, or rejects, like every other AI
-// write (ADR-0002). It is no Portfolio's, so it is held with the User's other Pending Actions but
-// with no portfolio_id. Nothing changes until it is confirmed, and each step is an Audit Log Entry.
+// SET_SETTING (#222, PRD #218): a Pending Action that changes one of the User's own Settings, or for
+// an Admin one of the server's (#223), which the AI assistant proposes and the User confirms,
+// perhaps edited, or rejects, like every other AI write (ADR-0002). It is no Portfolio's, so it is
+// held with the User's other Pending Actions but with no portfolio_id. Nothing changes until it is confirmed, and each step is an Audit Log Entry.
 //
 // The safety core is ADR-0030 (docs/adr/0030-the-ai-assistant-may-make-trading-safer-but-never-more-powerful-and-never-sees-a-secret.md),
 // enforced here on the server and not only in the prompt: checkSetSetting runs when a SET_SETTING
@@ -13,7 +13,12 @@
 //   (off, the sandbox, revoking) is allowed. A refusal comes with App Help's steps for the User;
 // - a secret, which can't be a target, and a Setting that says where a secret is sent;
 // - a Setting set by env, naming its env var, since the app can't change it;
-// - a Server item: a non-Admin is told an Admin has to make the change (Admins' proposals are #223);
+// - a Server item for a non-Admin, who is told an Admin has to make the change. An Admin's role is
+//   read from the users table at propose and again at confirm, so one demoted in between can't
+//   confirm. For an Admin, a Server Setting the catalogue marks `proposable` (Shared AI, each data
+//   kind's Market data order) may be proposed, and is saved as the server's, every User's, as the
+//   board's Server items are; any other (Sign-up, a Plugin's own server Settings) is refused, and
+//   switching a Plugin on or off waits for #225;
 // - the LLM Provider, its models and the Fallback Provider, until #224 checks the new one works;
 // - a Broker's own Plugin Setting the catalogue gives no safe direction for, since the core can't
 //   tell what it does: only its Order Environment, back to the sandbox.
@@ -36,7 +41,14 @@ import type { CurrentUser } from "./auth.js";
 import { db } from "./db.js";
 import { readSettings } from "./llm/settingsTools.js";
 import type { LoadedPlugin } from "./plugins/loader.js";
-import { parsePluginSettingChanges, savePluginSettingChanges } from "./routes/pluginSettings.js";
+import type { MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
+import { marketDataSourceRegistry } from "./plugins/marketDataSources.js";
+import {
+  parseMarketDataOrderChanges,
+  parsePluginSettingChanges,
+  saveMarketDataOrderChanges,
+  savePluginSettingChanges,
+} from "./routes/pluginSettings.js";
 import { parseSettingChanges, saveSettingChanges } from "./routes/settings.js";
 import { cataloguePlugin } from "./settingsCatalogue.js";
 
@@ -56,6 +68,8 @@ export type SetSettingPayload = {
   to: string;
   /** The values it may be confirmed with, when only some may (ADR-0030's safer direction). */
   choices?: string[];
+  /** A Server Setting (#223): the server's, every User's, not the Admin's own. */
+  server?: true;
 };
 
 export type SetSettingRefused = {
@@ -89,6 +103,8 @@ function settingName(setting: CatalogueSetting): string {
       return "enabled";
     case "trade-grant":
       return "tradeGrant";
+    case "market-data-order":
+      return setting.dataKind;
   }
 }
 
@@ -102,10 +118,20 @@ function settingLabel(setting: CatalogueSetting): string {
       return "Switched on";
     case "trade-grant":
       return "Trade Grant";
+    case "market-data-order":
+      return setting.label;
   }
 }
 
-const pluginIdOf = (item: SettingsCatalogueItem) => item.settings.find((s) => s.kind !== "core")?.pluginId;
+const pluginIdOf = (item: SettingsCatalogueItem) => item.settings.find((s) => "pluginId" in s)?.pluginId;
+
+/** A Market data order as proposed: Plugin ids, first choice first, comma-separated; none for the
+ * plugins config order. */
+const marketDataOrderIds = (value: string) =>
+  value
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
 
 /**
  * Whether `user` may have a SET_SETTING of `request`, and if so its payload and how to save it.
@@ -139,12 +165,10 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   // An item about signing in, whatever is asked of it.
   const signIn = refusedChange(item, undefined, undefined);
   if (signIn) return refuse(signIn);
-  if (item.group === "server") {
-    if (!admin) {
-      const forUser = `${item.name} is the server's: only an Admin can change it.`;
-      return { ok: false, adminOnly: true, error: `${forUser} Tell the User to ask an Admin.`, forUser, help: itemHelp() };
-    }
-    return { ok: false, error: `A change to a Server Setting can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `A Server Setting can't be changed from a proposal yet. ${yourself}`, help: itemHelp() };
+  const server = item.group === "server";
+  if (server && !admin) {
+    const forUser = `${item.name} is the server's: only an Admin can change it.`;
+    return { ok: false, adminOnly: true, error: `${forUser} Tell the User to ask an Admin.`, forUser, help: itemHelp() };
   }
 
   const names = item.settings.map(settingName);
@@ -171,11 +195,20 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   if (setting.kind === "core" && AWAITING_LLM_CHECK.has(setting.name)) {
     return { ok: false, error: `Switching the LLM Provider or its models can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `The LLM Provider can't be changed from a proposal yet. ${yourself}`, help: itemHelp() };
   }
+  if (setting.kind === "plugin-enabled") {
+    return { ok: false, error: `Switching a Plugin on or off can't be proposed yet: give the steps for ${item.name} instead.`, forUser: `A Plugin can't be switched on or off from a proposal yet. ${yourself}`, help: itemHelp() };
+  }
   if (setting.kind === "plugin" && !setting.refused) {
     return { ok: false, error: `${label} is ${item.name}'s own Setting, which you can't propose a change to: give the steps for ${item.name} instead.`, forUser: `${label} can't be changed from a proposal. ${yourself}`, help: itemHelp() };
   }
 
-  const to = request.value.trim();
+  // A Server Setting only where the catalogue says an Admin's assistant may propose it (#223).
+  if (server && !("proposable" in setting && setting.proposable)) {
+    return { ok: false, error: `${label} of ${item.name} isn't a Server Setting you may propose a change to: give the steps for ${item.name} instead.`, forUser: `${label} can't be changed from a proposal. ${yourself}`, help: itemHelp() };
+  }
+
+  const asked = request.value.trim();
+  const to = setting.kind === "market-data-order" ? marketDataOrderIds(asked).join(", ") : asked;
   if (setting.kind === "trade-grant" && to !== TRADE_GRANT_GIVEN && to !== TRADE_GRANT_NOT_GIVEN) {
     return { ok: false, error: `A Trade Grant is "${TRADE_GRANT_GIVEN}" or "${TRADE_GRANT_NOT_GIVEN}".` };
   }
@@ -185,12 +218,17 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
   // The value now, as get_settings reads it; one set by env can't be changed in the app.
   const read = readSettings(user, plugins, item.id);
   const current = read.ok ? read.items[0]?.settings.find((s) => s.name === name) : undefined;
-  if (!current) return { ok: false, error: `${label} of ${item.name} can't be read right now.` };
+  if (!current) {
+    if (setting.kind === "market-data-order") return { ok: false, error: `No installed Plugin serves ${label}, so ${item.name} has no order for it.` };
+    return { ok: false, error: `${label} of ${item.name} can't be read right now.` };
+  }
   if (current.envVar) {
     return { ok: false, error: `${label} is set by the env var ${current.envVar}, so it can't be changed in the app; whoever runs the server changes it there.` };
   }
   const from = "value" in current ? current.value : null;
-  if (to === (from ?? "")) return { ok: false, unchanged: true, error: `${label} of ${item.name} is already ${JSON.stringify(to)}.` };
+  // Back to the plugins config order when it is what applies already changes nothing either.
+  const unchanged = to === (from ?? "") || (setting.kind === "market-data-order" && to === "" && current.isDefault === true);
+  if (unchanged) return { ok: false, unchanged: true, error: `${label} of ${item.name} is already ${JSON.stringify(to)}.` };
 
   // Checked, and later saved, as the Settings board saves it.
   const actor = { id: user.id, admin };
@@ -199,6 +237,14 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
     const parsed = parseSettingChanges({ [setting.name]: to }, actor);
     if ("error" in parsed) return { ok: false, error: parsed.error };
     save = () => saveSettingChanges(parsed.changes, user.id);
+  } else if (setting.kind === "market-data-order") {
+    const ids = marketDataOrderIds(to);
+    const parsed = parseMarketDataOrderChanges(marketDataSourceRegistry, { [setting.dataKind as MarketDataKind]: ids.length > 0 ? ids : null });
+    if ("error" in parsed) return { ok: false, error: parsed.error };
+    // Every Plugin that serves the kind, so the order proposed is the order that applies.
+    const left = (from ?? "").split(", ").filter((id) => id !== "" && !ids.includes(id));
+    if (ids.length > 0 && left.length > 0) return { ok: false, error: `Name every Plugin that serves ${label}, first choice first: ${left.join(", ")} ${left.length === 1 ? "is" : "are"} left out.` };
+    save = () => saveMarketDataOrderChanges(parsed.orders);
   } else {
     const fields = setting.kind === "trade-grant" ? { tradeGrant: to === TRADE_GRANT_GIVEN } : { [name]: to };
     const parsed = parsePluginSettingChanges(plugins, { [setting.pluginId]: fields }, actor);
@@ -208,6 +254,7 @@ export function checkSetSetting(user: CurrentUser, plugins: readonly LoadedPlugi
 
   const payload: SetSettingPayload = { item: item.id, itemName: item.name, link: item.href, setting: name, label, from, to };
   if ("refused" in setting && setting.refused) payload.choices = [...setting.refused.onlyTo];
+  if (server) payload.server = true;
   return { ok: true, payload, save };
 }
 
@@ -222,6 +269,26 @@ export type SettingPendingActionRow = {
   resolved_at: string | null;
 };
 
+/** How each of a SET_SETTING's Audit Log Entries says whose Setting it is (#223): a Server item's,
+ * which is every User's, or the User's own. `step` is the summary, "SET_SETTING" in it named. */
+function audited(payload: Partial<Pick<SetSettingPayload, "server">>, step: string, pendingActionId: number) {
+  const what = payload.server ? "SET_SETTING of a Server item" : "SET_SETTING";
+  return {
+    summary: `${step.replace("SET_SETTING", what)} (pending action #${pendingActionId})`,
+    scope: payload.server ? ("server" as const) : ("own" as const),
+  };
+}
+
+/**
+ * `user` with their role as the users table has it now, as get_settings reads it: a role changed
+ * since they signed in, or since a SET_SETTING was proposed, is the one checked. Null for a User
+ * who is gone.
+ */
+function withRoleNow(user: CurrentUser): CurrentUser | null {
+  const row = db.prepare("SELECT role FROM users WHERE id = ?").get(user.id) as { role: CurrentUser["role"] } | undefined;
+  return row ? { ...user, role: row.role } : null;
+}
+
 /** Proposes a SET_SETTING for `user`: checked, then held as a Pending Action, with nothing changed. */
 export function proposeSetSetting(
   user: CurrentUser,
@@ -234,11 +301,12 @@ export function proposeSetSetting(
     .prepare("INSERT INTO pending_actions (portfolio_id, user_id, operation, transaction_id, payload) VALUES (NULL, ?, 'SET_SETTING', NULL, ?)")
     .run(user.id, JSON.stringify(check.payload));
   const pendingActionId = Number(info.lastInsertRowid);
+  const audit = audited(check.payload, "proposed SET_SETTING", pendingActionId);
   writeAuditLog({
     userId: user.id,
     eventType: "pending_action",
-    summary: `proposed SET_SETTING (pending action #${pendingActionId})`,
-    detail: { action: "proposed", operation: "SET_SETTING", pendingActionId, transactionId: null, payload: check.payload },
+    summary: audit.summary,
+    detail: { action: "proposed", operation: "SET_SETTING", pendingActionId, transactionId: null, payload: check.payload, scope: audit.scope },
   });
   return { ok: true, pendingActionId, proposal: check.payload };
 }
@@ -274,11 +342,14 @@ export type SettingActionResult = { status: number; body: unknown };
  * typed into the edit box. One whose Setting already has the value (the User changed it
  * themselves) is confirmed with nothing to save.
  */
-export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlugin[], id: string, value: unknown): SettingActionResult {
+export function confirmSetSetting(signedIn: CurrentUser, plugins: readonly LoadedPlugin[], id: string, value: unknown): SettingActionResult {
+  const user = withRoleNow(signedIn);
+  if (!user) return { status: 404, body: { error: "pending action not found" } };
   const pa = pendingSettingAction(user.id, id);
   if (!pa) return { status: 404, body: { error: "pending action not found" } };
   if (typeof value !== "string") return { status: 400, body: { error: "value (a string) is required" } };
   const proposed = JSON.parse(pa.payload) as SetSettingPayload;
+  const audit = (step: string) => audited(proposed, step, pa.id);
   const check = checkSetSetting(user, plugins, { item: proposed.item, setting: proposed.setting, value });
   if (!check.ok && check.unchanged) {
     const after = { item: proposed.item, setting: proposed.setting, from: value.trim(), to: value.trim() };
@@ -286,8 +357,8 @@ export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlu
     writeAuditLog({
       userId: user.id,
       eventType: "pending_action",
-      summary: `confirmed SET_SETTING, already set (pending action #${pa.id})`,
-      detail: { action: "confirmed", operation: "SET_SETTING", pendingActionId: pa.id, before: proposed, after, unchanged: true },
+      summary: audit("confirmed SET_SETTING, already set").summary,
+      detail: { action: "confirmed", operation: "SET_SETTING", pendingActionId: pa.id, before: proposed, after, unchanged: true, scope: audit("confirmed SET_SETTING").scope },
     });
     return { status: 200, body: after };
   }
@@ -295,8 +366,8 @@ export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlu
     writeAuditLog({
       userId: user.id,
       eventType: "error",
-      summary: `confirm SET_SETTING refused (pending action #${pa.id})`,
-      detail: { pendingActionId: pa.id, operation: "SET_SETTING", reason: check.error },
+      summary: audit("confirm SET_SETTING refused").summary,
+      detail: { pendingActionId: pa.id, operation: "SET_SETTING", reason: check.error, scope: audit("confirm SET_SETTING refused").scope },
     });
     return { status: 409, body: { error: check.forUser ?? check.error, ...(check.help ? { help: check.help } : {}) } };
   }
@@ -308,8 +379,8 @@ export function confirmSetSetting(user: CurrentUser, plugins: readonly LoadedPlu
   writeAuditLog({
     userId: user.id,
     eventType: "pending_action",
-    summary: `confirmed SET_SETTING (pending action #${pa.id})`,
-    detail: { action: "confirmed", operation: "SET_SETTING", pendingActionId: pa.id, before: proposed, after },
+    summary: audit("confirmed SET_SETTING").summary,
+    detail: { action: "confirmed", operation: "SET_SETTING", pendingActionId: pa.id, before: proposed, after, scope: audit("confirmed SET_SETTING").scope },
   });
   return { status: 200, body: after };
 }
@@ -319,11 +390,13 @@ export function rejectSetSetting(user: CurrentUser, id: string): SettingActionRe
   const pa = pendingSettingAction(user.id, id);
   if (!pa) return { status: 404, body: { error: "pending action not found" } };
   resolve(pa.id, "rejected");
+  const before = JSON.parse(pa.payload) as SetSettingPayload;
+  const audit = audited(before, "rejected SET_SETTING", pa.id);
   writeAuditLog({
     userId: user.id,
     eventType: "pending_action",
-    summary: `rejected SET_SETTING (pending action #${pa.id})`,
-    detail: { action: "rejected", operation: "SET_SETTING", pendingActionId: pa.id, before: JSON.parse(pa.payload), after: null },
+    summary: audit.summary,
+    detail: { action: "rejected", operation: "SET_SETTING", pendingActionId: pa.id, before, after: null, scope: audit.scope },
   });
   return { status: 200, body: { ok: true } };
 }

@@ -362,15 +362,20 @@ function marketDataKindViews(plugins: readonly LoadedPlugin[], registry: MarketD
   });
 }
 
-/** Validates a market-data-sources PUT body into the orders to save (null clears one), or an error. */
-function parseOrders(
+/** A data kind's Market Data Source order to save, or null to go back to the plugins config order. */
+export type MarketDataOrderChange = [MarketDataKind, string[] | null];
+
+/** Validates a market-data-sources PUT body into the orders to save (null clears one), or an
+ * error. The Market data order's PUT and a confirmed SET_SETTING Pending Action (#223) both save
+ * through it and saveMarketDataOrderChanges, so they validate alike. */
+export function parseMarketDataOrderChanges(
   registry: MarketDataSourceRegistry,
   body: unknown
-): { orders: Array<[MarketDataKind, string[] | null]> } | { error: string } {
+): { orders: MarketDataOrderChange[] } | { error: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { error: 'Expected an object of data kinds to lists of Plugin ids, like { "quotes": ["a", "b"] }.' };
   }
-  const orders: Array<[MarketDataKind, string[] | null]> = [];
+  const orders: MarketDataOrderChange[] = [];
   for (const [kind, ids] of Object.entries(body)) {
     if (!(MARKET_DATA_KINDS as readonly string[]).includes(kind)) {
       return { error: `${kind} isn't a data kind (they are: ${MARKET_DATA_KINDS.join(", ")}).` };
@@ -393,6 +398,11 @@ function parseOrders(
     orders.push([k, ids as string[]]);
   }
   return { orders };
+}
+
+/** Saves orders parseMarketDataOrderChanges accepted. They are the server's: only an Admin's. */
+export function saveMarketDataOrderChanges(orders: readonly MarketDataOrderChange[]): void {
+  for (const [kind, ids] of orders) setMarketDataSourceOrder(kind, ids);
 }
 
 /** Gives or revokes the User's Trade Grant to a Plugin, auditing it when that changes it. */
@@ -448,9 +458,9 @@ function pluginSettingsRouter(plugins: readonly LoadedPlugin[], registry: Market
     res.json(kinds());
   });
   router.put("/market-data-sources", requireAdmin, (req, res) => {
-    const parsed = parseOrders(registry, req.body);
+    const parsed = parseMarketDataOrderChanges(registry, req.body);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-    for (const [kind, ids] of parsed.orders) setMarketDataSourceOrder(kind, ids);
+    saveMarketDataOrderChanges(parsed.orders);
     res.json(kinds());
   });
   router.get("/", (req, res) => {

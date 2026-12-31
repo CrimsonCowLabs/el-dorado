@@ -1,6 +1,7 @@
 // The AI assistant's propose_setting_change (#222, PRD #218): a SET_SETTING Pending Action for one
-// of the User's own Settings, which they confirm, perhaps edited, or reject in Pending Actions, as
-// with every other AI write (ADR-0002). Nothing changes until then. What it may not propose, ADR-0030
+// of the User's own Settings, or for an Admin one of the server's (#223), which they confirm,
+// perhaps edited, or reject in Pending Actions, as with every other AI write (ADR-0002). Nothing
+// changes until then. What it may not propose, ADR-0030
 // refuses on the server (server/src/setSetting.ts), with App Help's steps for the User instead.
 import { db } from "../db.js";
 import type { CurrentUser } from "../auth.js";
@@ -21,14 +22,17 @@ export const PROPOSE_SETTING_CHANGE_TOOL: ToolDef = {
     "Trade Grant, and anything about passkeys, passwords, sessions, API Tokens, Users or Admin roles are refused, " +
     "and so is any secret (an API key, a credential, where one is sent): when the result is refused, give the User " +
     "the steps it returns, numbered and as they come, so they make the change themselves. A Server item is an " +
-    "Admin's to change; a value set by env can't be changed in the app.",
+    "Admin's to change: for an Admin you may propose Shared AI (SHARED_AI \"true\" or \"false\") and the Market " +
+    "data order (setting quotes, priceBars or optionChains; value every Plugin id that serves it, first choice first, comma-separated, " +
+    "or \"\" for the plugins config order), which change it for every User on the server; for anyone else, tell " +
+    "them an Admin has to make the change. A value set by env can't be changed in the app: name its env var.",
   parameters: {
     type: "object",
     properties: {
       item: { type: "string", description: 'The settings item: its id ("trading-switch", "brokers/tastytrade"), link or name.' },
       setting: {
         type: "string",
-        description: 'The Setting of the item, as get_settings names it ("TRADING_ENABLED", "order_environment", "tradeGrant"). Optional when the item holds one.',
+        description: 'The Setting of the item, as get_settings names it ("TRADING_ENABLED", "order_environment", "tradeGrant", "quotes"). Optional when the item holds one.',
       },
       value: { type: "string", description: "The new value, as get_settings shows values." },
     },

@@ -123,7 +123,7 @@ function CashProposalCard({ pa, pid }: { pa: PendingAction; pid: number }) {
   );
 }
 
-/** A SET_SETTING Pending Action (#222): one of the User's own Settings, no Portfolio's. */
+/** A SET_SETTING Pending Action (#222): one of the User's own Settings, or for an Admin one of the server's (#223); no Portfolio's. */
 export type SettingPendingAction = {
   id: number;
   operation: "SET_SETTING";
@@ -143,10 +143,16 @@ type SettingPayload = {
   to: string;
   /** The only values it may be confirmed with, when the safer direction is all the assistant may propose (ADR-0030). */
   choices?: string[];
+  /** A Server Setting (#223): the server's, so confirming it changes it for every User. */
+  server?: true;
 };
 
+/** What a Server Setting's card says of whose it is (#223). */
+export const SERVER_SETTING_NOTE = "Server: changes it for every User";
+
 /**
- * A SET_SETTING Pending Action (#222): an AI-proposed change to one of the User's own Settings,
+ * A SET_SETTING Pending Action (#222): an AI-proposed change to one of the User's own Settings, or
+ * for an Admin one of the server's (#223), said so on the card,
  * showing the item, the old value and the new one, confirmed as it stands or as changed here, or
  * rejected. Nothing changes until it is confirmed, and the server checks it again then (ADR-0030).
  */
@@ -177,6 +183,7 @@ export function SettingProposalCard({ pa }: { pa: SettingPendingAction }) {
         <a className="underline" href={p.link}>
           {p.itemName}
         </a>
+        {p.server && <span className="amber">{SERVER_SETTING_NOTE}</span>}
         <span className="dim">proposed {new Date(pa.created_at).toLocaleString()}</span>
       </div>
       <div className="flex gap-1 items-center text-[12px]">

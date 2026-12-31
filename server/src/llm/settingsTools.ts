@@ -23,6 +23,7 @@ import {
   TRADE_GRANT_GIVEN,
   TRADE_GRANT_NOT_GIVEN,
   type CatalogueSetting, type SettingsCatalogueItem } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import type { MarketDataKind } from "@crimsoncowlabs/el-dorado-plugin-api";
 import type { CurrentUser } from "../auth.js";
 import {
   getSetting,
@@ -36,6 +37,7 @@ import {
 } from "../config.js";
 import { db } from "../db.js";
 import { hostedApiStatus } from "../plugins/hostedApiClient.js";
+import { marketDataSourceRegistry } from "../plugins/marketDataSources.js";
 import { pluginConnectionStatus, type PluginConnectionStatus } from "../plugins/connectionChecks.js";
 import type { LoadedPlugin } from "../plugins/loader.js";
 import { hasPerUserSettings, missingRequiredPluginSettings, resolveDeclaredPluginSetting } from "../plugins/settings.js";
@@ -184,7 +186,7 @@ function readItem(user: CurrentUser, plugins: readonly LoadedPlugin[], item: Set
     if (check.state !== "none") result.check = checkRead(check);
   }
 
-  const pluginId = item.settings.find((s) => s.kind !== "core")?.pluginId;
+  const pluginId = item.settings.find((s) => "pluginId" in s)?.pluginId;
   const plugin = pluginId === undefined ? undefined : pluginOf(pluginId);
   if (plugin) {
     // A Plugin with per-user Settings is connected with each User's own (#65): its check is theirs,
@@ -255,6 +257,22 @@ function readSetting(
       return [
         { name: "tradeGrant", label: "Trade Grant", source: "Own", value: getTradeGrant(userId, setting.pluginId) ? TRADE_GRANT_GIVEN : TRADE_GRANT_NOT_GIVEN },
       ];
+    case "market-data-order": {
+      // The order the registry asks the kind's sources in, as the Market data order's panel lists
+      // them: the server's, stored only (no env var), the plugins config order when none is saved.
+      // A kind no installed Plugin serves isn't on the panel, so it isn't read.
+      const { order, sources } = marketDataSourceRegistry.sources(setting.dataKind as MarketDataKind);
+      if (sources.length === 0) return [];
+      return [
+        {
+          name: setting.dataKind,
+          label: setting.label,
+          source: "Server",
+          ...(order === "default" ? { isDefault: true as const } : {}),
+          value: sources.map((s) => s.pluginId).join(", "),
+        },
+      ];
+    }
   }
 }
 

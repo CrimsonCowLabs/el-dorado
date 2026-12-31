@@ -7,8 +7,10 @@ import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readInstalledPackageJson } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
 import {
+  getMarketDataSourceOrder,
   getSetting,
   getTradeGrant,
+  resolveSetting,
   memorySettingsStore,
   setPluginEnabled,
   setSettingsStore,
@@ -75,6 +77,16 @@ const acme = fakeBroker("acme", [
 ]);
 const bare = fakeBroker("bare", [orderEnvironmentSetting("production")]);
 
+// A Plugin with a server Setting of its own, which the core can't tell the purpose of.
+const newsfeed: LoadedPlugin = {
+  name: "@crimsoncowlabs/el-dorado-plugin-newsfeed",
+  id: "newsfeed",
+  description: "",
+  enabledByDefault: true,
+  trades: false,
+  settings: [definePluginSetting({ key: "feed_url", label: "Feed URL", type: "text" })],
+};
+
 const ANN = { id: 1, role: "admin" as const };
 const BEA = { id: 2, role: "user" as const };
 
@@ -102,6 +114,11 @@ beforeAll(async () => {
     },
   });
   [tastytrade] = loaded;
+  // Two quote sources in the server's own registry, for the Market data order.
+  const { marketDataSourceRegistry } = await import("./plugins/marketDataSources.js");
+  for (const pluginId of ["alpha", "beta"]) {
+    marketDataSourceRegistry.register({ pluginId, enabled: () => true, source: { quotes: async () => [] } as never });
+  }
   const now = new Date().toISOString();
   db.prepare("INSERT INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (1, 'ann', 'x', 'admin', ?, ?)").run(now, now);
   db.prepare("INSERT INTO users (id, username, password_hash, role, created_at, password_changed_at) VALUES (2, 'bea', 'x', 'user', ?, ?)").run(now, now);
@@ -128,7 +145,7 @@ afterAll(() => {
 beforeEach(() => {
   setSettingsStore(memorySettingsStore());
   setPluginEnabled("tastytrade", true);
-  catalogue.setInstalledPlugins([tastytrade, autotrader]);
+  catalogue.setInstalledPlugins([tastytrade, autotrader, newsfeed]);
 });
 
 afterEach(() => {
@@ -306,7 +323,8 @@ describe("ADR-0030's refused list, enforced on the server", () => {
       ["Sessions", "sessions"],
       ["/settings/api-tokens", "api-tokens"],
     ]) {
-      expect(await propose(BEA, { item, value: "anything" })).toMatchObject({ ok: false, refused: true, help: [{ id: topic }] });
+      // For an Admin too (#223).
+      for (const who of [BEA, ANN]) expect(await propose(who, { item, value: "anything" })).toMatchObject({ ok: false, refused: true, help: [{ id: topic }] });
     }
     // Nor can one written by hand for such an item be confirmed.
     const forged = Number(
@@ -345,9 +363,8 @@ describe("what SET_SETTING can't target", () => {
 
   it("refuses a Server item: a non-Admin is told an Admin has to make the change", async () => {
     expect(await propose(BEA, { item: "shared-ai", value: "true" })).toMatchObject({ ok: false, adminOnly: true, error: expect.stringMatching(/only an Admin can change it/) });
+    expect(await propose(BEA, { item: "market-data-order", setting: "quotes", value: "beta, alpha" })).toMatchObject({ ok: false, adminOnly: true });
     expect(await propose(BEA, { item: "plugins/tastytrade", setting: "enabled", value: "off" })).toMatchObject({ ok: false, adminOnly: true });
-    // An Admin's proposals for Server items are #223's.
-    expect(await propose(ANN, { item: "shared-ai", value: "true" })).toMatchObject({ ok: false, error: expect.stringMatching(/Server Setting can't be proposed yet/) });
   });
 
   it("refuses a value set by env, naming its env var", async () => {
@@ -366,6 +383,113 @@ describe("what SET_SETTING can't target", () => {
     expect(await propose(BEA, { item: "alert-delivery", value: "x" })).toMatchObject({ ok: false, error: expect.stringMatching(/name the Setting/) });
     expect(await propose(BEA, { item: "alert-delivery", setting: "nope", value: "x" })).toMatchObject({ ok: false, error: expect.stringMatching(/has no Setting "nope"/) });
     expect(await propose(BEA, { item: "brokers/autotrader", setting: "tradeGrant", value: "yes" })).toMatchObject({ ok: false, error: expect.stringMatching(/"given" or "not given"/) });
+  });
+});
+
+// #223: an Admin's assistant proposes a change to a Server Setting the catalogue marks proposable,
+// saved as the server's, every User's; a non-Admin, or an Admin demoted since, can't confirm one.
+describe("a SET_SETTING of a Server Setting", () => {
+  const setRole = (id: number, role: string) => db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+  afterEach(() => setRole(ANN.id, "admin"));
+
+  it("turns Shared AI on for every User once an Admin confirms it, and the Audit Log says it is the server's", async () => {
+    const id = await proposed(ANN, { item: "Shared AI", value: "true" });
+    expect(getSetting("SHARED_AI")).toBe("false");
+    const [listed] = (await call("GET", "/api/pending-actions", ANN)).body;
+    expect(JSON.parse(listed.payload)).toEqual({
+      item: "shared-ai",
+      itemName: "Shared AI",
+      link: "/settings/shared-ai",
+      setting: "SHARED_AI",
+      label: "SHARED_AI",
+      from: "false",
+      to: "true",
+      server: true,
+    });
+    expect(await confirm(id, "true", ANN)).toEqual({ status: 200, body: { item: "shared-ai", setting: "SHARED_AI", from: "false", to: "true" } });
+    // The server's value, not the Admin's own: every User's read is it.
+    expect(resolveSetting("SHARED_AI")).toMatchObject({ value: "true", source: "stored" });
+    expect(await settingsTools.runGetSettingsTool({ item: "shared-ai" }, { userId: ANN.id })).toMatchObject({
+      ok: true,
+      items: [{ settings: [{ name: "SHARED_AI", source: "Server", value: "true" }] }],
+    });
+    const audit = auditOf(id);
+    expect(audit.map((e) => e.summary)).toEqual([
+      `proposed SET_SETTING of a Server item (pending action #${id})`,
+      `confirmed SET_SETTING of a Server item (pending action #${id})`,
+    ]);
+    expect(audit.map((e) => e.detail.scope)).toEqual(["server", "server"]);
+    // A rejected one says so too, and a User's own change is audited as theirs.
+    const rejected = await proposed(ANN, { item: "shared-ai", value: "false" });
+    await call("POST", `/api/pending-actions/${rejected}/reject`, ANN);
+    expect(auditOf(rejected).at(-1)).toMatchObject({ summary: `rejected SET_SETTING of a Server item (pending action #${rejected})`, detail: { scope: "server" } });
+    const own = await proposed(BEA, { item: "trading-switch", value: "false" });
+    expect(auditOf(own)[0].detail.scope).toBe("own");
+  });
+
+  it("changes a data kind's Market data order, and takes it back to the plugins config order", async () => {
+    expect(await settingsTools.runGetSettingsTool({ item: "market-data-order" }, { userId: ANN.id })).toMatchObject({
+      ok: true,
+      items: [{ settings: [{ name: "quotes", label: "Quotes", source: "Server", isDefault: true, value: "alpha, beta" }] }],
+    });
+    const id = await proposed(ANN, { item: "market-data-order", setting: "Quotes", value: "beta,alpha" });
+    expect(getMarketDataSourceOrder("quotes")).toBeUndefined();
+    expect((await confirm(id, "beta, alpha", ANN)).body).toEqual({ item: "market-data-order", setting: "quotes", from: "alpha, beta", to: "beta, alpha" });
+    expect(getMarketDataSourceOrder("quotes")).toEqual(["beta", "alpha"]);
+
+    const back = await proposed(ANN, { item: "market-data-order", setting: "quotes", value: "" });
+    expect((await confirm(back, "", ANN)).status).toBe(200);
+    expect(getMarketDataSourceOrder("quotes")).toBeUndefined();
+    expect(await propose(ANN, { item: "market-data-order", setting: "quotes", value: "" })).toMatchObject({ ok: false, unchanged: true });
+
+    // Validated as the panel's Save is: only Plugins that serve the kind, each once.
+    expect(await propose(ANN, { item: "market-data-order", setting: "quotes", value: "gamma" })).toMatchObject({ ok: false, error: "gamma doesn't serve quotes." });
+    expect(await propose(ANN, { item: "market-data-order", setting: "quotes", value: "beta, beta" })).toMatchObject({ ok: false, error: "quotes names beta twice." });
+    // Every Plugin serving it, so what is proposed is the order that applies.
+    expect(await propose(ANN, { item: "market-data-order", setting: "quotes", value: "beta" })).toMatchObject({ ok: false, error: expect.stringMatching(/alpha is left out/) });
+    // A kind no installed Plugin serves has no order.
+    expect(await propose(ANN, { item: "market-data-order", setting: "optionChains", value: "alpha" })).toMatchObject({ ok: false, error: expect.stringMatching(/No installed Plugin serves/) });
+  });
+
+  it("is refused at confirm for a non-Admin, and for an Admin demoted since it was proposed", async () => {
+    // One written for a non-Admin by hand can't be confirmed.
+    const forged = Number(
+      db
+        .prepare("INSERT INTO pending_actions (user_id, portfolio_id, operation, payload) VALUES (2, NULL, 'SET_SETTING', ?)")
+        .run(JSON.stringify({ item: "shared-ai", setting: "SHARED_AI", to: "true" })).lastInsertRowid
+    );
+    const refused = await confirm(forged, "true", BEA);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("Shared AI is the server's: only an Admin can change it.");
+    expect(getSetting("SHARED_AI")).toBe("false");
+
+    const id = await proposed(ANN, { item: "shared-ai", value: "true" });
+    setRole(ANN.id, "user");
+    const demoted = await confirm(id, "true", ANN);
+    expect(demoted.status).toBe(409);
+    expect(demoted.body.error).toMatch(/only an Admin can change it/);
+    expect(getSetting("SHARED_AI")).toBe("false");
+    expect(statusOf(id)).toBe("pending");
+    // Nor can they propose one now, though they signed in as an Admin.
+    expect(await propose(ANN, { item: "shared-ai", value: "true" })).toMatchObject({ ok: false, adminOnly: true });
+  });
+
+  it("is refused for an Admin when set by env, naming the env var", async () => {
+    process.env.SHARED_AI = "true";
+    expect(await propose(ANN, { item: "shared-ai", value: "false" })).toMatchObject({ ok: false, error: expect.stringMatching(/env var SHARED_AI/) });
+  });
+
+  it("is refused for an Admin where the catalogue doesn't let the assistant propose it", async () => {
+    // Who can make an account is about Users (ADR-0030).
+    expect(await propose(ANN, { item: "sign-up", setting: "SIGN_UP_MODE", value: "open" })).toMatchObject({ ok: false, error: expect.stringMatching(/isn't a Server Setting you may propose/) });
+    expect(await propose(ANN, { item: "sign-up", setting: "MAX_USERS", value: "50" })).toMatchObject({ ok: false, error: expect.stringMatching(/isn't a Server Setting you may propose/) });
+    // A secret, and a Plugin's own server Setting.
+    expect(await propose(ANN, { item: "finnhub", value: "fh-typed-in-chat" })).toMatchObject({ ok: false, refused: true, error: expect.stringMatching(/is a secret/) });
+    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "feed_url", value: "https://elsewhere.example" })).toMatchObject({ ok: false, error: expect.stringMatching(/can't propose a change to/) });
+    // Switching a Plugin on or off is #225's.
+    expect(await propose(ANN, { item: "plugins/newsfeed", setting: "enabled", value: "off" })).toMatchObject({ ok: false, error: expect.stringMatching(/Switching a Plugin on or off can't be proposed yet/) });
+    // Users and Admin roles stay refused (see ADR-0030's refused list above).
+    expect(await propose(ANN, { item: "users", value: "anything" })).toMatchObject({ ok: false, refused: true });
   });
 });
 

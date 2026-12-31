@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import PendingActionsWidget, { PendingActionCard, SettingProposalCard, type PendingAction, type SettingPendingAction } from "./PendingActionsWidget";
+import PendingActionsWidget, { PendingActionCard, SERVER_SETTING_NOTE, SettingProposalCard, type PendingAction, type SettingPendingAction } from "./PendingActionsWidget";
 
 // What a Pending Action's card shows and sends to the confirm route, server-rendered with
 // renderToStaticMarkup like PendingOrdersWidget.test.tsx. Each card's first mutation is its
@@ -154,6 +154,12 @@ describe("SettingProposalCard", () => {
     } finally {
       mutationError = null;
     }
+  });
+
+  it("says a Server Setting's change is every User's (#223), and a User's own isn't", () => {
+    const sharedAi = { item: "shared-ai", itemName: "Shared AI", link: "/settings/shared-ai", setting: "SHARED_AI", label: "SHARED_AI", from: "false", to: "true", server: true };
+    expect(renderToStaticMarkup(<SettingProposalCard pa={settingAction(sharedAi)} />)).toContain(SERVER_SETTING_NOTE);
+    expect(renderToStaticMarkup(<SettingProposalCard pa={settingAction(tradingOff)} />)).not.toContain(SERVER_SETTING_NOTE);
   });
 
   it("can be edited when its Setting takes any value", () => {

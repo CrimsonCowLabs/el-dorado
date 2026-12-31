@@ -23,6 +23,22 @@
 // the bot's alerts go to) is treated as the
 // secret is, since changing it would send the secret somewhere else. A new trading or sign-in
 // Setting must be given its refusal here when it is added (ADR-0030).
+//
+// A Server item's Settings are the server's, every User's, so only an Admin's assistant proposes a
+// change to one (#223), and only to a Setting marked `proposable` here; any other is refused, so a
+// new Server Setting stays refused until it is classified. Each Server item, classified
+// conservatively:
+// - Finnhub key, License Key, Bargo key: a secret, never a target.
+// - Market data order: proposable, each data kind's order of Market Data Sources. It only picks
+//   which installed Plugin answers first; it trades nothing and touches no sign-in.
+// - Sign-up (SIGN_UP_MODE, MAX_USERS): not proposable. Who can make an account is about Users,
+//   which ADR-0030 refuses.
+// - Users: about Users and Admin roles (refusedTopics), refused whatever the change.
+// - Shared AI: proposable. It lends the server's LLM Provider to Users without their own; it trades
+//   nothing, touches no sign-in, and no secret is sent anywhere new.
+// - A Plugin's item (`plugins/<id>`): its own server Settings are not proposable, since the core
+//   can't tell what a Plugin's Setting does (a URL may say where its secret is sent); switching it
+//   on or off is #225's.
 
 export const SETTINGS_PATH = "/settings";
 
@@ -49,11 +65,21 @@ const refused = (topic, onlyTo) => Object.freeze({ topic, onlyTo: Object.freeze(
 
 /**
  * @param {string} name @param {boolean} [secret]
- * @param {{ sendsSecret?: true, refused?: { topic: string, onlyTo: readonly string[] } }} [more]
+ * @param {{ sendsSecret?: true, proposable?: true, refused?: { topic: string, onlyTo: readonly string[] } }} [more]
  */
 const core = (name, secret = false, more = {}) => Object.freeze({ kind: "core", name, secret, ...more });
 /** A URL a secret is sent to. @param {string} name */
 const sendsSecret = (name) => core(name, false, { sendsSecret: true });
+/** A Server Setting an Admin's assistant may propose a change to (#223). @param {string} name */
+const proposable = (name) => core(name, false, { proposable: true });
+
+/** The data kinds the Market data order is kept for, with the names its panel shows: the Plugin
+ * API's MARKET_DATA_KINDS (the server's tests check they match). */
+export const MARKET_DATA_ORDER_KINDS = Object.freeze([
+  Object.freeze({ dataKind: "quotes", label: "Quotes" }),
+  Object.freeze({ dataKind: "priceBars", label: "Price Bars" }),
+  Object.freeze({ dataKind: "optionChains", label: "Option chains" }),
+]);
 
 /**
  * The items with a fixed slug, each group's in board order. Broker items go after the Trading
@@ -105,11 +131,18 @@ export const FIXED_SETTINGS_ITEMS = Object.freeze(
     { id: "sessions", name: "Sessions", group: "personal", settings: [], refusedTopics: ["sessions"] },
     { id: "api-tokens", name: "API Tokens", group: "personal", settings: [], refusedTopics: ["api-tokens"] },
     { id: "finnhub", name: "Finnhub key", group: "server", settings: [core("FINNHUB_API_KEY", true)] },
-    { id: "market-data-order", name: "Market data order", group: "server", settings: [] },
+    {
+      id: "market-data-order",
+      name: "Market data order",
+      group: "server",
+      settings: MARKET_DATA_ORDER_KINDS.map(({ dataKind, label }) =>
+        Object.freeze({ kind: "market-data-order", dataKind, label, secret: false, proposable: true })
+      ),
+    },
     { id: "license-key", name: "License Key", group: "server", settings: [core("ELDORADO_LICENSE_KEY", true)] },
     { id: "sign-up", name: "Sign-up", group: "server", settings: [core("SIGN_UP_MODE"), core("MAX_USERS")] },
     { id: "users", name: "Users", group: "server", settings: [], refusedTopics: ["users", "admin-role"] },
-    { id: "shared-ai", name: "Shared AI", group: "server", settings: [core("SHARED_AI")] },
+    { id: "shared-ai", name: "Shared AI", group: "server", settings: [proposable("SHARED_AI")] },
     { id: "bargo", name: "Bargo key", group: "server", settings: [core("BARGO_API_KEY", true)] },
   ].map((item) =>
     Object.freeze({

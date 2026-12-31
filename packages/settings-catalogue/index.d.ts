@@ -18,12 +18,17 @@ export type SettingsItemId = string;
  * - `plugin`: one of a Plugin's own Settings, by its declared key; secret when declared `secret`.
  * - `plugin-enabled`: whether the Plugin is switched on.
  * - `trade-grant`: the User's Trade Grant to a Plugin that trades.
+ * - `market-data-order`: one data kind's order of Market Data Sources (Plugin ids, first choice first).
+ *
+ * `proposable` marks a Server item's Setting an Admin's assistant may propose a change to (#223);
+ * every other Server Setting is refused it (see index.js's header for each item's reason).
  */
 export type CatalogueSetting =
-  | { kind: "core"; name: string; secret: boolean; sendsSecret?: true; refused?: SettingRefusal }
+  | { kind: "core"; name: string; secret: boolean; sendsSecret?: true; proposable?: true; refused?: SettingRefusal }
   | { kind: "plugin"; pluginId: string; key: string; label: string; secret: boolean; perUser: boolean; refused?: SettingRefusal }
   | { kind: "plugin-enabled"; pluginId: string; secret: false }
-  | { kind: "trade-grant"; pluginId: string; secret: false; refused: SettingRefusal };
+  | { kind: "trade-grant"; pluginId: string; secret: false; refused: SettingRefusal }
+  | { kind: "market-data-order"; dataKind: string; label: string; secret: false; proposable: true };
 
 /**
  * The direction of a change to a Setting the AI assistant may not propose (ADR-0030): it may set
@@ -89,6 +94,8 @@ export declare const PLUGIN_PREFIX: "plugins/";
 /** The key of a Broker's Order Environment Plugin Setting, and the value the assistant may set it to. */
 export declare const ORDER_ENVIRONMENT: "order_environment";
 export declare const ORDER_ENVIRONMENT_SANDBOX: "sandbox";
+/** The data kinds the Market data order is kept for, with the names its panel shows. */
+export declare const MARKET_DATA_ORDER_KINDS: ReadonlyArray<{ readonly dataKind: string; readonly label: string }>;
 /** A Trade Grant's two values, as the AI assistant reads and proposes it. */
 export declare const TRADE_GRANT_GIVEN: "given";
 export declare const TRADE_GRANT_NOT_GIVEN: "not given";

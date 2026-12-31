@@ -98,7 +98,7 @@ describe("the fixed items", () => {
 
   it("hold each core Setting once, marking the keys and tokens secret", () => {
     const settings = FIXED_SETTINGS_ITEMS.flatMap((i) => i.settings);
-    const names = settings.map((s) => (s.kind === "core" ? s.name : ""));
+    const names = settings.flatMap((s) => (s.kind === "core" ? [s.name] : []));
     expect(new Set(names).size).toBe(names.length);
     const secret = settings.filter((s) => s.secret).map((s) => (s.kind === "core" ? s.name : ""));
     expect(secret.sort()).toEqual(
@@ -113,6 +113,19 @@ describe("the fixed items", () => {
         "TELEGRAM_BOT_TOKEN",
       ].sort()
     );
+  });
+
+  it("let an Admin's assistant propose only Shared AI and the Market data order of the Server items (#223)", () => {
+    const proposable = FIXED_SETTINGS_ITEMS.filter((i) => i.group === "server").flatMap((i) =>
+      i.settings.filter((s) => "proposable" in s && s.proposable).map((s) => `${i.id}:${s.kind === "core" ? s.name : s.kind === "market-data-order" ? s.dataKind : s.kind}`)
+    );
+    expect(proposable).toEqual(["market-data-order:quotes", "market-data-order:priceBars", "market-data-order:optionChains", "shared-ai:SHARED_AI"]);
+    // Never a secret, nor a Personal item's Setting (a Personal item is the User's own already).
+    const all = FIXED_SETTINGS_ITEMS.flatMap((i) => i.settings.map((s) => ({ i, s })));
+    for (const { i, s } of all) if ("proposable" in s && s.proposable) expect(i.group === "server" && !s.secret, i.id).toBe(true);
+    // A Plugin's server item proposes nothing.
+    const items = settingsCatalogue({ admin: true, plugins: [tastytrade] });
+    expect(items.find((i) => i.id === "plugins/tastytrade")?.settings.some((s) => "proposable" in s)).toBe(false);
   });
 
   it("names the board's two groups Personal and Server", () => {

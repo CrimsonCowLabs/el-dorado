@@ -1,4 +1,5 @@
-import { FIXED_SETTINGS_ITEMS } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import { FIXED_SETTINGS_ITEMS, MARKET_DATA_ORDER_KINDS } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import { MARKET_DATA_KINDS } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { memorySettingsStore, SETTINGS, setPluginEnabled, setSettingsStore, type SettingDefinition } from "./config.js";
 import type { LoadedPlugin } from "./plugins/loader.js";
@@ -105,5 +106,11 @@ describe("the catalogue's core Settings", () => {
   it("puts each User's own Settings in Personal items and the server's in Server items", () => {
     const definitions: Record<string, SettingDefinition> = SETTINGS;
     for (const h of held) expect(h.item.group, h.name).toBe(definitions[h.name].perUser ? "personal" : "server");
+  });
+});
+
+describe("the Market data order's Settings", () => {
+  it("are the Plugin API's data kinds", () => {
+    expect(MARKET_DATA_ORDER_KINDS.map((k) => k.dataKind)).toEqual([...MARKET_DATA_KINDS]);
   });
 });
