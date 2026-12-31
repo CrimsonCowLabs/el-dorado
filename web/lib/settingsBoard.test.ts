@@ -1,7 +1,9 @@
+import { FIXED_SETTINGS_ITEMS, settingsCatalogue } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import { describe, expect, it } from "vitest";
-import type { PluginView } from "./pluginSettings";
+import { cataloguePlugin, type PluginView } from "./pluginSettings";
 import type { SettingView } from "./settingsForm";
 import {
+  BOARD_FIXED_ITEMS,
   filterSettingsBoard,
   PERSONAL_ITEMS,
   SERVER_ITEMS,
@@ -792,5 +794,37 @@ describe("settingsBoard: set by environment", () => {
     expect(shown(row({ settings }, "llm-provider"))).toEqual({ value: "Anthropic", source: "own", lamp: "lit" });
     const signUp = [plain("SIGN_UP_MODE", "open", "env"), plain("MAX_USERS", null, "default")];
     expect(row({ settings: signUp }, "sign-up")).toMatchObject({ source: "server", lamp: "lit" });
+  });
+});
+
+// #219: the board's items, names, groups and URLs are the settings catalogue's, which the server
+// reads too, so an item the board shows and the catalogue doesn't have would be one the AI
+// assistant can't describe or link to.
+describe("settingsBoard: the settings catalogue", () => {
+  const plugins = [
+    brokerPlugin("tasty"),
+    plugin("grant-only", { tradeGrant: true }),
+    brokerPlugin("off", { enabled: false }),
+    plugin("news"),
+  ];
+
+  for (const admin of [true, false]) {
+    it(`shows ${admin ? "an Admin" : "a User who isn't an Admin"} exactly the catalogue's items, named, grouped and linked as it has them`, () => {
+      const rows = settingsBoard({ admin, plugins }).flatMap((g) => g.rows);
+      const catalogue = settingsCatalogue({ admin, plugins: plugins.map(cataloguePlugin) });
+      expect(rows.map((r) => ({ id: r.id, name: r.label, group: r.group, href: r.href }))).toEqual(
+        catalogue.map((i) => ({ id: i.id, name: i.name, group: i.group, href: i.href }))
+      );
+    });
+  }
+
+  it("knows how to draw every fixed item in the catalogue, and no other", () => {
+    expect([...BOARD_FIXED_ITEMS].sort()).toEqual(FIXED_SETTINGS_ITEMS.map((i) => i.id).sort());
+  });
+
+  it("opens every item in the catalogue at its own URL", () => {
+    for (const item of settingsCatalogue({ admin: true, plugins: plugins.map(cataloguePlugin) })) {
+      expect(settingsItemOf(item.href), item.id).toEqual({ id: item.id });
+    }
   });
 });

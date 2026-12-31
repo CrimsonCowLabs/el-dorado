@@ -15,6 +15,7 @@
     "@anthropic-ai/sdk": "^0.115.0",
     "@crimsoncowlabs/el-dorado-market-calendar": "file:../packages/market-calendar",
     "@crimsoncowlabs/el-dorado-plugin-api": "file:../packages/plugin-api",
+    "@crimsoncowlabs/el-dorado-settings-catalogue": "file:../packages/settings-catalogue",
     "@simplewebauthn/server": "^14.2.0",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",

@@ -681,6 +681,7 @@ secrets:
 ├── eldorado.extra.json # Extra npm plugins for the Docker images (empty by default; see Plugins in Docker)
 ├── packages/plugin-api/     # @crimsoncowlabs/el-dorado-plugin-api: Plugin API version + types
 ├── packages/market-calendar/ # @crimsoncowlabs/el-dorado-market-calendar: Market Sessions and options windows
+├── packages/settings-catalogue/ # @crimsoncowlabs/el-dorado-settings-catalogue: the Settings board's items, for the board and the server
 ├── plugins/example/         # Example plugin, the reference for plugin authors (not in the Docker image)
 ├── plugins/paper-broker/    # Paper broker plugin: the reference Broker (not enabled by default)
 ├── plugins/tastytrade/      # tastytrade plugin: quotes, Price Bars and option chains over DXLink, and a Broker for your accounts (not enabled by default)

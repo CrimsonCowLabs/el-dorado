@@ -6,7 +6,20 @@
 //
 // Rows fall in the same two groups as the sections did (ADR-0021, #64): Personal, every User's
 // own, and Server, which only an Admin sees.
+//
+// Which items there are, in which order and group, their names and URLs, are the settings
+// catalogue's (#219, packages/settings-catalogue), which the server reads too, so the AI
+// assistant can describe and link to the same items. This module adds what each row shows.
 
+import {
+  BROKER_PREFIX,
+  fixedSettingsItem,
+  PLUGIN_PREFIX,
+  settingsCatalogue,
+  settingsItemHref,
+  type SettingsCatalogueItem,
+  type SettingsItemId,
+} from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import type { AiAvailability } from "./aiAvailability";
 import { isExpired, type ApiToken } from "./apiTokens";
 import type { ConnectionTestResult } from "./connectionTest";
@@ -14,8 +27,7 @@ import { llmFailureText, NOT_CHECKED_ON_LOAD, type LlmOnLoadChecks } from "./llm
 import { describeMarketDataKind, type MarketDataKindView } from "./marketDataSourceOrder";
 import type { PasskeySummary } from "./passkeys";
 import {
-  brokersPagePlugins,
-  isBrokerPlugin,
+  cataloguePlugin,
   personalPluginSettings,
   serverPluginSettings,
   type PluginSettingView,
@@ -32,20 +44,20 @@ import {
   type SettingView,
 } from "./settingsForm";
 import { SETTINGS_GROUPS, SETTINGS_PATH, type SettingsGroupId } from "./settingsPage";
-import { SIGN_UP_MODES, type UsersList } from "./users";
 
-/**
- * An item's id is its path under /settings: a fixed slug (`llm-provider`, `passkeys`, …),
- * `brokers/<plugin id>` for a Broker Plugin's personal row, or `plugins/<plugin id>` for a
- * Plugin's server row. The Plugin id is raw here and encoded in its URL.
- */
-export type SettingsItemId = string;
+export {
+  BROKER_PREFIX,
+  PERSONAL_ITEMS,
+  pluginBoardName,
+  SERVER_ITEMS,
+  settingsItemGroup,
+  settingsItemHref,
+  type SettingsItemId,
+} from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import { SIGN_UP_MODES, type UsersList } from "./users";
 
 /** The item /settings itself opens: the first Personal row, which every User sees. */
 export const FIRST_SETTINGS_ITEM: SettingsItemId = "llm-provider";
-
-export const BROKER_PREFIX = "brokers/";
-const PLUGIN_PREFIX = "plugins/";
 
 /** Today's section URLs (#51), each sent to its first item. `plugins` depends on what is
  * installed (see settingsItemOf); `users` is also the Users item's own URL, so it isn't here. */
@@ -63,46 +75,14 @@ const PLUGINS_PAGE_ITEMS: Record<string, SettingsItemId> = {
   "market-data": "market-data-order",
 };
 
-/** The items with a fixed slug, each group's in board order. Broker Plugins go after the Trading
- * Switch, and Plugins after the Market data order (see settingsBoard). */
-export const PERSONAL_ITEMS: readonly SettingsItemId[] = [
-  "llm-provider",
-  "llm-advanced",
-  "trading-switch",
-  "alert-delivery",
-  "passkeys",
-  "password",
-  "sessions",
-  "api-tokens",
-];
-export const SERVER_ITEMS: readonly SettingsItemId[] = [
-  "finnhub",
-  "market-data-order",
-  "license-key",
-  "sign-up",
-  "users",
-  "shared-ai",
-  "bargo",
-];
+/** The name of an item with a fixed slug, as the catalogue has it. */
+const nameOf = (id: SettingsItemId): string => fixedSettingsItem(id)?.name ?? id;
 
 /** The Alert delivery row's name (#165), which the Price Alerts widget's link to it says too. */
-export const ALERT_DELIVERY_LABEL = "Alert delivery";
+export const ALERT_DELIVERY_LABEL = nameOf("alert-delivery");
 
 /** The Trading Switch row's name, which the order widgets' links to it say too (#94). */
-export const TRADING_SWITCH_LABEL = "Trading Switch";
-
-/** An item's URL. */
-export function settingsItemHref(id: SettingsItemId): string {
-  for (const prefix of [BROKER_PREFIX, PLUGIN_PREFIX]) {
-    if (id.startsWith(prefix)) return `${SETTINGS_PATH}/${prefix}${encodeURIComponent(id.slice(prefix.length))}`;
-  }
-  return `${SETTINGS_PATH}/${id}`;
-}
-
-/** Which group an item is in. */
-export function settingsItemGroup(id: SettingsItemId): SettingsGroupId {
-  return id.startsWith(PLUGIN_PREFIX) || SERVER_ITEMS.includes(id) ? "server" : "personal";
-}
+export const TRADING_SWITCH_LABEL = nameOf("trading-switch");
 
 /**
  * The item a path opens, and where to send the browser when the path isn't that item's own URL
@@ -129,7 +109,7 @@ export function settingsItemOf(
   }
   if (first === "plugins") return redirectTo(itemIds.find((id) => id.startsWith(PLUGIN_PREFIX)) ?? "license-key");
   if (SECTION_FIRST_ITEMS[first]) return redirectTo(SECTION_FIRST_ITEMS[first]);
-  if (PERSONAL_ITEMS.includes(first) || SERVER_ITEMS.includes(first)) return { id: first };
+  if (fixedSettingsItem(first)) return { id: first };
   return undefined;
 }
 
@@ -236,71 +216,102 @@ type RowState = {
   settingLabels?: string[];
 };
 
-/** The board: Personal rows for every User, then Server rows for an Admin, each in order. */
+/** What every row is drawn from, worked out once for the board. */
+type RowContext = {
+  input: SettingsBoardInput;
+  find: Find;
+  loaded: boolean;
+  failed: ReadonlySet<SettingsBoardFeed>;
+  /** A row fed by an answer that couldn't load shows only that (#91), whatever was there before. */
+  from: (source: SettingsBoardFeed, state: RowState) => RowState;
+};
+
+/** What each item with a fixed slug shows, by id, given its name from the catalogue. */
+const FIXED_ROWS: Record<string, (ctx: RowContext, label: string) => RowState> = {
+  "llm-provider": ({ input, find, loaded, failed, from }, label) => from("settings", llmProviderRow(label, input, find, loaded, failed)),
+  "llm-advanced": ({ input, find, loaded, from }, label) => from("settings", llmAdvancedRow(label, input, find, loaded)),
+  "trading-switch": ({ find, loaded, from }, label) => from("settings", switchRow(label, find("TRADING_ENABLED"), loaded)),
+  "alert-delivery": ({ find, loaded, from }, label) => from("settings", alertDeliveryRow(label, find, loaded)),
+  passkeys: ({ input, from }, label) => from("passkeys", countRow(label, input.passkeys ?? undefined, "passkey")),
+  password: (_, label) => ({ label, value: "set", on: true }),
+  sessions: (_, label) => ({ label, value: "signed in", on: true, settingLabels: ["Sign out other sessions"] }),
+  "api-tokens": ({ input, from }, label) =>
+    from("apiTokens", countRow(label, input.apiTokens?.filter((t) => !isExpired(t, input.now)), "token")),
+  finnhub: ({ find, loaded, from }, label) => from("settings", keyRow(label, find("FINNHUB_API_KEY"), loaded)),
+  "market-data-order": ({ input, from }, label) => from("marketData", marketDataRow(label, input.marketData)),
+  "license-key": ({ find, loaded, from }, label) => from("settings", licenseKeyRow(label, find(LICENSE_KEY_SETTING), loaded)),
+  "sign-up": ({ input, find, failed }, label) => signUpRow(label, find("SIGN_UP_MODE"), find("MAX_USERS"), input.users, failed),
+  users: ({ input, from }, label) => from("users", countRow(label, input.users?.users, "User")),
+  "shared-ai": ({ find, loaded, from }, label) => from("settings", switchRow(label, find("SHARED_AI"), loaded)),
+  bargo: ({ find, loaded, from }, label) => from("settings", keyRow(label, find("BARGO_API_KEY"), loaded)),
+};
+
+/** The fixed items the board knows how to draw; each of the catalogue's must be one. */
+export const BOARD_FIXED_ITEMS: readonly SettingsItemId[] = Object.keys(FIXED_ROWS);
+
+/**
+ * The board: the items the settings catalogue gives the User (Personal rows for every User, then
+ * Server rows for an Admin), each in order, with its name and URL from the catalogue.
+ */
 export function settingsBoard(input: SettingsBoardInput): SettingsBoardGroup[] {
   const settings = input.settings ?? [];
   const plugins = input.plugins ?? [];
   const find = (name: string) => settings.find((s) => s.name === name);
-  const loaded = input.settings !== undefined;
   const failed = new Set<SettingsBoardFeed>(input.failed ?? []);
   if (input.passkeys === null) failed.add("passkeys");
-  // A row fed by an answer that couldn't load shows only that (#91), whatever was there before.
-  const from = (source: SettingsBoardFeed, state: RowState): RowState => (failed.has(source) ? unknownRow(state) : state);
-  const fromSettings = (state: RowState) => from("settings", state);
+  const ctx: RowContext = {
+    input,
+    find,
+    loaded: input.settings !== undefined,
+    failed,
+    from: (source, state) => (failed.has(source) ? unknownRow(state) : state),
+  };
+  const pluginOf = new Map(plugins.map((p) => [p.id, p]));
+  const items = settingsCatalogue({ admin: input.admin, plugins: plugins.map(cataloguePlugin) });
 
-  const personal: Array<[SettingsItemId, RowState]> = [
-    ["llm-provider", fromSettings(llmProviderRow(input, find, loaded, failed))],
-    ["llm-advanced", fromSettings(llmAdvancedRow(input, find, loaded))],
-    ["trading-switch", fromSettings(switchRow(TRADING_SWITCH_LABEL, find("TRADING_ENABLED"), loaded))],
-    ...brokersPagePlugins(plugins).map((p): [SettingsItemId, RowState] => [`${BROKER_PREFIX}${p.id}`, from("plugins", brokerRow(p))]),
-    ["alert-delivery", fromSettings(alertDeliveryRow(find, loaded))],
-    ["passkeys", from("passkeys", countRow("Passkeys", input.passkeys ?? undefined, "passkey"))],
-    ["password", { label: "Password", value: "set", on: true }],
-    ["sessions", { label: "Sessions", value: "signed in", on: true, settingLabels: ["Sign out other sessions"] }],
-    ["api-tokens", from("apiTokens", countRow("API Tokens", input.apiTokens?.filter((t) => !isExpired(t, input.now)), "token"))],
-  ];
-  const server: Array<[SettingsItemId, RowState]> = [
-    ["finnhub", fromSettings(keyRow("Finnhub key", find("FINNHUB_API_KEY"), loaded))],
-    ["market-data-order", from("marketData", marketDataRow(input.marketData))],
-    ...plugins.map((p): [SettingsItemId, RowState] => [`${PLUGIN_PREFIX}${p.id}`, from("plugins", pluginRow(p))]),
-    ["license-key", fromSettings(licenseKeyRow(find(LICENSE_KEY_SETTING), loaded))],
-    ["sign-up", signUpRow(find("SIGN_UP_MODE"), find("MAX_USERS"), input.users, failed)],
-    ["users", from("users", countRow("Users", input.users?.users, "User"))],
-    ["shared-ai", fromSettings(switchRow("Shared AI", find("SHARED_AI"), loaded))],
-    ["bargo", fromSettings(keyRow("Bargo key", find("BARGO_API_KEY"), loaded))],
-  ];
+  /** What an item's row shows: a Broker's or a Plugin's from its Plugin, else its fixed row's. */
+  const stateOf = (item: SettingsCatalogueItem): RowState => {
+    for (const [prefix, row] of [
+      [PLUGIN_PREFIX, pluginRow],
+      [BROKER_PREFIX, brokerRow],
+    ] as const) {
+      const plugin = item.id.startsWith(prefix) ? pluginOf.get(item.id.slice(prefix.length)) : undefined;
+      if (plugin) return ctx.from("plugins", row(item.name, plugin));
+    }
+    return FIXED_ROWS[item.id]?.(ctx, item.name) ?? { label: item.name, value: "", on: false };
+  };
 
   const checking = new Set(input.checking ?? []);
   const saving = new Set(input.saving ?? []);
-  const toRow =
-    (group: SettingsGroupId) =>
-    ([id, state]: [SettingsItemId, RowState]): SettingsBoardRow => {
-      // Set by environment only when nothing in it can be changed here, so the source column and
-      // the lamp always agree: a row with one env Setting and others to edit is still the User's.
-      const sources = state.sources ?? [];
-      const locked = sources.length > 0 && sources.every((s) => !s.editable);
-      let lamp: SettingsLamp = state.on ? "lit" : "unlit";
-      if (locked) lamp = "locked";
-      if (state.failing) lamp = "failing";
-      if (state.unknown) lamp = "unknown";
-      if (checking.has(id) || state.checking) lamp = "checking";
-      if (saving.has(id)) lamp = "saving";
-      const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
-      return {
-        id,
-        group,
-        label: state.label,
-        value: state.value,
-        source,
-        lamp,
-        href: settingsItemHref(id),
-        settingLabels: state.settingLabels ?? [],
-      };
+  const toRow = (item: SettingsCatalogueItem): SettingsBoardRow => {
+    const { id, group } = item;
+    const state = stateOf(item);
+    // Set by environment only when nothing in it can be changed here, so the source column and
+    // the lamp always agree: a row with one env Setting and others to edit is still the User's.
+    const sources = state.sources ?? [];
+    const locked = sources.length > 0 && sources.every((s) => !s.editable);
+    let lamp: SettingsLamp = state.on ? "lit" : "unlit";
+    if (locked) lamp = "locked";
+    if (state.failing) lamp = "failing";
+    if (state.unknown) lamp = "unknown";
+    if (checking.has(id) || state.checking) lamp = "checking";
+    if (saving.has(id)) lamp = "saving";
+    const source: SettingsRowSource = locked ? "env" : group === "server" || state.showAsServer ? "server" : "own";
+    return {
+      id,
+      group,
+      label: item.name,
+      value: state.value,
+      source,
+      lamp,
+      href: item.href,
+      settingLabels: state.settingLabels ?? [],
     };
+  };
 
   return SETTINGS_GROUPS.filter((g) => g.id === "personal" || input.admin === true).map((g) => ({
     ...g,
-    rows: (g.id === "personal" ? personal : server).map(toRow(g.id)),
+    rows: items.filter((item) => item.group === g.id).map(toRow),
   }));
 }
 
@@ -347,13 +358,14 @@ const LLM_PROVIDER_LABELS = [
 ];
 
 function llmProviderRow(
+  label: string,
   input: SettingsBoardInput,
   find: Find,
   loaded: boolean,
   failed: ReadonlySet<SettingsBoardFeed>
 ): RowState {
   // The first Admin's own LLM Provider is the server's (#92), as the panel says: its Source too.
-  const base = { label: "LLM Provider", settingLabels: LLM_PROVIDER_LABELS, showAsServer: input.ai?.ownIsServers === true };
+  const base = { label, settingLabels: LLM_PROVIDER_LABELS, showAsServer: input.ai?.ownIsServers === true };
   if (!loaded) return { ...base, value: "", on: false };
   const providerSetting = find("LLM_PROVIDER");
   // The server always reports LLM_PROVIDER, with its default; see chosenProvider.
@@ -399,8 +411,8 @@ function llmProviderRow(
   return { ...working, failing: expired, checking: !!input.llmOnLoadChecking };
 }
 
-function llmAdvancedRow(input: SettingsBoardInput, find: Find, loaded: boolean): RowState {
-  const base = { label: "LLM Provider advanced", settingLabels: AI_ADVANCED_FIELDS.map(fieldLabel) };
+function llmAdvancedRow(label: string, input: SettingsBoardInput, find: Find, loaded: boolean): RowState {
+  const base = { label, settingLabels: AI_ADVANCED_FIELDS.map(fieldLabel) };
   if (!loaded) return { ...base, value: "", on: false };
   const present = AI_ADVANCED_FIELDS.flatMap((name) => find(name) ?? []);
   const set = present.filter(isSet);
@@ -421,8 +433,8 @@ function llmAdvancedRow(input: SettingsBoardInput, find: Find, loaded: boolean):
 
 /** A Price Alert's delivery channels (#165): which of ntfy and Telegram are set up. Telegram needs
  * both its bot token and its chat. */
-function alertDeliveryRow(find: Find, loaded: boolean): RowState {
-  const base = { label: ALERT_DELIVERY_LABEL, settingLabels: [...ALERT_DELIVERY_FIELDS.map(fieldLabel), "ntfy", "Telegram", "Price Alerts"] };
+function alertDeliveryRow(label: string, find: Find, loaded: boolean): RowState {
+  const base = { label, settingLabels: [...ALERT_DELIVERY_FIELDS.map(fieldLabel), "ntfy", "Telegram", "Price Alerts"] };
   if (!loaded) return { ...base, value: "", on: false };
   const present = ALERT_DELIVERY_FIELDS.flatMap((name) => find(name) ?? []);
   const channels = [
@@ -451,8 +463,8 @@ function keyRow(label: string, setting: SettingView | undefined, loaded: boolean
 /** The account-wide License Key (ADR-0010): set or not. A missing or refused key shows only on
  * the paid Plugins it unlocks, whose hosted API answers `missing-key` or `not-included` and
  * whose rows go red (pluginRow); this row never does (ADR-0008, ADR-0015, #86). */
-function licenseKeyRow(setting: SettingView | undefined, loaded: boolean): RowState {
-  return keyRow("License Key", setting, loaded);
+function licenseKeyRow(label: string, setting: SettingView | undefined, loaded: boolean): RowState {
+  return keyRow(label, setting, loaded);
 }
 
 /** A list the User or Admin keeps, counted: lit with any, unlit with none, blank until it loads. */
@@ -462,26 +474,17 @@ function countRow(label: string, items: unknown[] | undefined, noun: string): Ro
   return { label, value: n === 0 ? "none" : `${n} ${noun}${n === 1 ? "" : "s"}`, on: n > 0 };
 }
 
-/**
- * A Plugin's name on the board: its npm package name (`@crimsoncowlabs/el-dorado-plugin-tastytrade`)
- * without the scope and the `el-dorado-plugin-` prefix every Plugin's carries, which would cut
- * every row short to the same few letters (#87). Any other name is kept as it is.
- */
-export function pluginBoardName(packageName: string): string {
-  const short = packageName.replace(/^@[^/]+\//, "").replace(/^el-dorado-plugin-/, "");
-  return short || packageName;
-}
-
-/** A Plugin's row: named shortly, and found by a filter by its package name too. */
-const pluginRowNames = (plugin: PluginView, settingLabels: string[]) => ({
-  label: pluginBoardName(plugin.name),
+/** A Plugin's row, by the name the catalogue gives it (pluginBoardName's, short), and found by a
+ * filter by its package name too. */
+const pluginRowNames = (label: string, plugin: PluginView, settingLabels: string[]) => ({
+  label,
   settingLabels: [plugin.name, ...settingLabels],
 });
 
 const pluginSettingSet = (s: PluginSettingView) => (s.type === "secret" ? s.set : s.type === "boolean" ? true : !!s.value);
 
 /** A Broker Plugin's personal row: the User's own credentials, connection and Trade Grant (#65). */
-function brokerRow(plugin: PluginView): RowState {
+function brokerRow(label: string, plugin: PluginView): RowState {
   const personal = personalPluginSettings(plugin);
   const settingLabels = [...personal.map((s) => s.label), ...(plugin.tradeGrant !== undefined ? ["Trade Grant"] : [])];
   // A Trade Grant has no env var: a Broker with one always has something to change here.
@@ -489,7 +492,7 @@ function brokerRow(plugin: PluginView): RowState {
     ...personal.map(editableOf),
     ...(plugin.tradeGrant !== undefined ? [{ editable: true }] : []),
   ];
-  const base = { ...pluginRowNames(plugin, settingLabels), sources };
+  const base = { ...pluginRowNames(label, plugin, settingLabels), sources };
   if (personal.some((s) => s.required && s.missing)) return { ...base, value: "not set", on: false };
   switch (plugin.connection?.state) {
     case "ok":
@@ -505,18 +508,17 @@ function brokerRow(plugin: PluginView): RowState {
 }
 
 /** A Plugin's server row: its switch, its server Settings and its status dot (pluginsPage.ts). */
-function pluginRow(plugin: PluginView): RowState {
+function pluginRow(label: string, plugin: PluginView): RowState {
   const serverSettings = serverPluginSettings(plugin);
   const dot = pluginStatusDot(plugin);
-  const names = pluginRowNames(
-    plugin,
-    serverSettings.map((s) => s.label)
-  );
   return {
-    ...names,
-    // A Broker Plugin's Broker row keeps the short name; this one says it is the Plugin (#92), on
-    // or off, so no two rows share a name.
-    label: isBrokerPlugin(plugin) ? `${names.label} Plugin` : names.label,
+    // A Broker Plugin's says it is the Plugin (#92), on or off, so no two rows share a name: the
+    // catalogue names it so.
+    ...pluginRowNames(
+      label,
+      plugin,
+      serverSettings.map((s) => s.label)
+    ),
     value: dot === "nothing-to-check" ? "on" : describePluginStatusDot(dot),
     on: dot !== "off" && dot !== "needs-setup",
     failing: dot === "failed",
@@ -524,8 +526,7 @@ function pluginRow(plugin: PluginView): RowState {
   };
 }
 
-function marketDataRow(kinds: MarketDataKindView[] | undefined): RowState {
-  const label = "Market data order";
+function marketDataRow(label: string, kinds: MarketDataKindView[] | undefined): RowState {
   if (!kinds) return { label, value: "", on: false };
   const settingLabels = [
     ...kinds.map((k) => describeMarketDataKind(k.kind)),
@@ -537,12 +538,12 @@ function marketDataRow(kinds: MarketDataKindView[] | undefined): RowState {
 
 /** Sign-up mode: lit while people can sign up (Invite or Open), unlit while Closed. */
 function signUpRow(
+  label: string,
   mode: SettingView | undefined,
   maxUsers: SettingView | undefined,
   users: UsersList | undefined,
   failed: ReadonlySet<SettingsBoardFeed>
 ): RowState {
-  const label = "Sign-up";
   const settingLabels = ["Sign-up mode", "Maximum Users", "Invite links"];
   // The mode comes with the Settings and with the Users: either answer will do.
   const id = (!failed.has("settings") && mode && !mode.secret && mode.value) || (!failed.has("users") && users?.signUpMode);

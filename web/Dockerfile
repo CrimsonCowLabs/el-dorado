@@ -42,9 +42,11 @@ FROM node:22-slim AS build
 WORKDIR /app
 # web/package.json's file:../packages/plugin-api resolves to /packages/plugin-api from /app
 # (ADR-0008, eodgooch/OpenTerminal#145), and its postinstall runs the plugin entry generator in scripts/. Likewise
-# file:../packages/market-calendar (ADR-0012, eodgooch/OpenTerminal#208).
+# file:../packages/market-calendar (ADR-0012, eodgooch/OpenTerminal#208) and
+# file:../packages/settings-catalogue (#219).
 COPY packages/plugin-api /packages/plugin-api
 COPY packages/market-calendar /packages/market-calendar
+COPY packages/settings-catalogue /packages/settings-catalogue
 COPY web/package.json ./
 COPY web/scripts ./scripts
 RUN npm install

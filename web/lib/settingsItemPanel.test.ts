@@ -1,3 +1,4 @@
+import { FIXED_SETTINGS_ITEMS } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import { describe, expect, it } from "vitest";
 import { channelTestValues, draftAfterSave, panelStatus, savesDraft, settingsItemSettings, settingsItemUpdate } from "./settingsItemPanel";
 import type { SettingView } from "./settingsForm";
@@ -161,5 +162,22 @@ describe("channelTestValues (#165)", () => {
   it("puts a channel's test answer in the status line, over the hint", () => {
     expect(panelStatus({ saveError: null, saved: false, test: null, channelTest: { ok: true, message: "Sent." } })).toEqual({ kind: "ok", text: "Sent." });
     expect(panelStatus({ saveError: null, saved: false, test: null, channelTest: { ok: false, message: "No." } })).toEqual({ kind: "warning", text: "No." });
+  });
+});
+
+// #219: a panel shows only Settings its item holds in the settings catalogue, so what the
+// catalogue says an item holds (and which are secret) is what its panel saves.
+describe("settingsItemSettings and the settings catalogue", () => {
+  it("shows on each item's panel only Settings the catalogue puts in that item", () => {
+    const every = FIXED_SETTINGS_ITEMS.flatMap((i) => i.settings.flatMap((s) => (s.kind === "core" ? [s] : [])));
+    const all = every.map((s) => (s.secret ? secret(s.name, true) : plain(s.name, "x")));
+    for (const item of FIXED_SETTINGS_ITEMS) {
+      if (!savesDraft(item.id)) continue;
+      const held = item.settings.flatMap((s) => (s.kind === "core" ? [s.name] : []));
+      for (const provider of ["anthropic", "ollama-cloud", "ollama", "groq", "openai-codex", "none"]) {
+        const shownNames = settingsItemSettings(item.id, all, { LLM_PROVIDER: provider }).map((s) => s.name);
+        expect(shownNames.filter((n) => !held.includes(n)), `${item.id} with ${provider}`).toEqual([]);
+      }
+    }
   });
 });

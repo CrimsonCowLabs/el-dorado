@@ -77,6 +77,7 @@ import {
 
 } from "@crimsoncowlabs/el-dorado-plugin-api";
 import { planPlugins, type PluginConfigEntry } from "@crimsoncowlabs/el-dorado-plugin-api/loader";
+import { pluginBoardName } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import { currentUser } from "../auth.js";
 import { movePluginSettingToFirstAdmin, pluginSettingEnvVar, resolvePluginEnabled } from "../config.js";
 import { FIRST_ADMIN_ID } from "../users.js";
@@ -147,13 +148,12 @@ export interface LoadedPlugin {
 }
 
 /**
- * A Plugin's name as the Plugins page shows it (web/lib/settingsBoard.ts's pluginBoardName): its
- * npm package name without the scope and the `el-dorado-plugin-` prefix every Plugin's carries
- * ("tastytrade" of `@crimsoncowlabs/el-dorado-plugin-tastytrade`). Any other name is kept as it is.
+ * A Plugin's name as the Plugins page shows it (the settings catalogue's pluginBoardName, #219):
+ * its npm package name without the scope and the `el-dorado-plugin-` prefix every Plugin's
+ * carries ("tastytrade" of `@crimsoncowlabs/el-dorado-plugin-tastytrade`). Any other name is kept as it is.
  */
 export function pluginDisplayName(packageName: string): string {
-  const short = packageName.replace(/^@[^/]+\//, "").replace(/^el-dorado-plugin-/, "");
-  return short || packageName;
+  return pluginBoardName(packageName);
 }
 
 /** A plugin's declared `statusPath` and the base URL of the hosted-API client it was declared on. */

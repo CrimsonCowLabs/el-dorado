@@ -1,0 +1,22 @@
+{
+  "name": "@crimsoncowlabs/el-dorado-settings-catalogue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The one catalogue of Settings board items (#219), read by the Settings board and the server: each item's id, name, group (Personal or Server), URL, the Settings it holds and which of them are secret. Broker and Plugin items come from the installed Plugins.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

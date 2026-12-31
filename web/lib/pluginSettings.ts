@@ -4,6 +4,7 @@
 // Settings (Plugin API 1.1.0, eodgooch/OpenTerminal#177) are drawn from what the server declares, never from the
 // Plugin's own UI, and saved beside its `enabled` in the same PUT.
 
+import { isBrokerPlugin as catalogueIsBroker, type CataloguePlugin } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 import type { SettingFieldMeta, SettingSource, SettingView } from "./settingsForm";
 
 /** Where the Plugins page reads and switches the installed Plugins. */
@@ -290,9 +291,21 @@ export function brokersPagePlugins(plugins: PluginView[]): PluginView[] {
 }
 
 /** Whether a Plugin has something for each User to give it: per-user Settings or a Trade Grant.
- * Such a Plugin is a Broker Plugin, with a Broker row while it is on. */
+ * Such a Plugin is a Broker Plugin, with a Broker row while it is on (the settings catalogue's). */
 export function isBrokerPlugin(plugin: PluginView): boolean {
-  return plugin.tradeGrant !== undefined || personalPluginSettings(plugin).length > 0;
+  return catalogueIsBroker(cataloguePlugin(plugin));
+}
+
+/** A Plugin as the settings catalogue (#219) reads it: it trades when the server reports a Trade
+ * Grant for it. */
+export function cataloguePlugin(plugin: PluginView): CataloguePlugin {
+  return {
+    id: plugin.id,
+    name: plugin.name,
+    enabled: plugin.enabled,
+    trades: plugin.tradeGrant !== undefined,
+    settings: plugin.settings.map((s) => ({ key: s.key, label: s.label, type: s.type, perUser: s.perUser === true })),
+  };
 }
 
 /** What a Broker Plugin's panel finds for its id (#93); see brokerPanelLookup. */

@@ -7,16 +7,11 @@
 
 import { PLUGINS_PAGE_PATH } from "./pluginsPage";
 
-export const SETTINGS_PATH = "/settings";
+// The path and the two groups are the settings catalogue's (#219), which the server reads too.
+export { SETTINGS_GROUPS, SETTINGS_PATH, type SettingsGroupId } from "@crimsoncowlabs/el-dorado-settings-catalogue";
+import { SETTINGS_PATH } from "@crimsoncowlabs/el-dorado-settings-catalogue";
 
 export type SettingsSectionId = "ai" | "profile" | "brokers" | "market-data" | "plugins" | "users" | "advanced";
-
-export type SettingsGroupId = "personal" | "server";
-
-export const SETTINGS_GROUPS: Array<{ id: SettingsGroupId; label: string }> = [
-  { id: "personal", label: "Personal" },
-  { id: "server", label: "Server" },
-];
 
 /** The Settings page, or one of today's sections, which opens its first item (settingsItemOf). */
 export function settingsHref(section?: SettingsSectionId): string {

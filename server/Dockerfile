@@ -46,6 +46,8 @@ COPY server/package.json server/
 COPY packages/plugin-api packages/plugin-api
 # The market calendar package (ADR-0012, eodgooch/OpenTerminal#208), another file: dependency.
 COPY packages/market-calendar packages/market-calendar
+# The settings catalogue (#219), another file: dependency, shared with the web.
+COPY packages/settings-catalogue packages/settings-catalogue
 RUN npm install --workspace server --include-workspace-root=false || npm install --prefix server
 COPY server/tsconfig.json server/
 COPY server/src server/src
@@ -54,10 +56,11 @@ RUN npm run build --prefix server
 FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production
-# server/package.json's file:../packages/plugin-api and file:../packages/market-calendar resolve
-# to /packages/... from /app.
+# server/package.json's file:../packages/plugin-api, file:../packages/market-calendar and
+# file:../packages/settings-catalogue resolve to /packages/... from /app.
 COPY packages/plugin-api /packages/plugin-api
 COPY packages/market-calendar /packages/market-calendar
+COPY packages/settings-catalogue /packages/settings-catalogue
 COPY server/package.json ./
 RUN npm install --omit=dev
 COPY --from=build /app/server/dist ./dist
