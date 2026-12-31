@@ -51,12 +51,26 @@ async function setup({ contracts = contractsOf(3), chains = [chain([JAN])], opti
 const strikes = (rows) => rows.map((r) => r.strike);
 
 describe("a chain", () => {
-  it("has the expirations, and each contract's prices, volume, open interest and greeks by strike", async () => {
+  // Delayed, since whether Robinhood's quotes are real-time isn't confirmed (#135).
+  it("has the expirations, and each contract's prices, volume, open interest and greeks by strike, delayed", async () => {
     const { getSoon } = await setup({ chains: [chain([JAN, DEC])] });
     const answer = await getSoon({ expiry: JAN });
     const row = { bid: 4.1, ask: 4.3, volume: 340, openInterest: 1200, delta: 0.5012, gamma: 0.0301, theta: -0.41, vega: 0.15, impliedVolatility: 0.182 };
     const rows = [599, 600, 601].map((strike) => ({ strike, ...row }));
-    expect(answer).toEqual({ symbol: "SPY", underlyingPrice: 600.5, expirationDates: [DEC, JAN], expiration: JAN, calls: rows, puts: rows });
+    expect(answer).toEqual({ symbol: "SPY", underlyingPrice: 600.5, expirationDates: [DEC, JAN], expiration: JAN, calls: rows, puts: rows, delayed: true });
+  });
+
+  it("is read with the official MCP server's option chain and quote tools only", async () => {
+    const { getSoon, fake } = await setup({ chains: [chain([JAN, DEC])] });
+    await getSoon({ expiry: JAN });
+    expect(new Set(fake.log.toolCalls.map((c) => c.name))).toEqual(new Set(["get_option_chains", "get_option_instruments", "get_option_quotes", "get_equity_quotes"]));
+  });
+
+  it("has each greek and the open interest where Robinhood gives them, and leaves out each one it doesn't", async () => {
+    const contracts = contractsOf(1);
+    const some = { delta: "0.4800", gamma: null, theta: "-0.2000", vega: null, implied_volatility: null, open_interest: 75, volume: 3 };
+    const { getSoon } = await setup({ contracts, optionQuotes: quotesOf(contracts, some) });
+    expect((await getSoon()).calls[0]).toEqual({ strike: 600, bid: 4.1, ask: 4.3, volume: 3, openInterest: 75, delta: 0.48, gamma: null, theta: -0.2, vega: null, impliedVolatility: null });
   });
 
   it("answers the first request when it is small and the stock's price is known", async () => {

@@ -187,14 +187,17 @@ The core makes 15m, weekly and monthly bars from these, and asks for no other in
 - **Left to the next source** for a minute: a symbol in `not_found`, or one the tool turned down.
 - **Unconfirmed** (#135): that `15second`, `minute` and `30minute` bars cover the same hours in `24_5` as the `5minute` ones the spike asked for, that short bars add up to the long ones, volume included, and how far a `day` bar's close is from the official one, which its schema says it isn't.
 
-## The Plugin's option chains (#129)
+## The Plugin's option chains (#129, #191)
 
-`optionChains.js`, with the first Admin's sign-in and at the same pace, after the quotes and Price Bars: while those wait, one call in four is for a chain. An expiration is read with `get_option_chains`, then `get_option_instruments` by `chain_id` and expiration, then `get_option_quotes`. The stock's own price comes from the Plugin's quotes.
+`optionChains.js`, with the first Admin's sign-in and at the same pace, after the quotes and Price Bars: while those wait, one call in four is for a chain. An expiration is read with `get_option_chains`, then `get_option_instruments` by `chain_id` and expiration, then `get_option_quotes`. The stock's own price comes from the Plugin's quotes (`get_equity_quotes`). No other tool is used.
+
+- **Delayed.** `get_option_quotes` calls its quotes real-time, but that is **unconfirmed** (#135), as for the stock quotes, so every chain says it is delayed (`delayed: true`, #191). Once a live check in regular hours shows the quotes are real-time, drop it with `QUOTE_FRESHNESS`.
+- **Open interest and volume** are passed on as Robinhood gives them, 0 included; a quote without them leaves them missing.
 
 - **How long a chain takes.** One of up to 100 contracts needs three calls and can come in time the first time. One of 450 needs about eleven, some 15 seconds, and the core waits 5. So the first request for it fails, the next source answers, the reading goes on, and the widget's next poll, 20 seconds later, gets it. That first failure counts in the provider health stats.
 - **Never in part.** An answer has every contract. Expirations and contracts are kept for the ET day and read again each hour behind the answers. A request reads the quotes afresh, nearest the money first; what isn't read in time is read just after, and is up to 2 minutes old in the answer. If any is older, the request fails. A chain nobody has asked for in a minute is no longer read.
 - **`get_option_quotes`** is asked for 100 contracts at a time. Its real limit is **unconfirmed**: contracts of a call it turns down, or that it leaves out, are asked for again 20 at a time.
-- **Greeks.** `delta`, `gamma`, `theta`, `vega` and `implied_volatility` are passed on in Robinhood's units, which are the contract's. `rho` has no place there. **No live call has shown a greek with a value** (#135): the mapping follows the schema. Null is passed on as missing, and the core then works out a missing delta itself, as for the built-in sources.
+- **Greeks.** `delta`, `gamma`, `theta`, `vega` and `implied_volatility` are passed on in Robinhood's units, which are the contract's. `rho` has no place there. **No live call has shown a greek with a value** (#135): the mapping follows the schema. Each null one is passed on as missing, never estimated by the Plugin; the core then works out a missing delta itself, as for the built-in sources.
 - **Bid and ask.** The `guide` says to drop a zero. A zero bid with an ask is kept, since nobody bidding is a fact; with no ask either, the book is closed and both are missing.
 - **No last price.** Robinhood gives a mark between bid and ask, not a last trade, so the Last column is empty, as with tastytrade's chains. The core prices option Positions by the last trade, so one whose chain Robinhood serves has no live price there; a Linked Portfolio's then shows its Broker's mark.
 - **Expirations.** One that is over is left out, today's as soon as its options stop trading.

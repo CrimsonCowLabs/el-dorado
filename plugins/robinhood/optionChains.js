@@ -14,6 +14,10 @@
 //   is such an answer the request fails, so the core asks the next source, and the one after it finds
 //   the chain read. A part of a chain is never an answer.
 //
+// It uses only the official MCP server's option chain and quote tools (ADR-0026), the stock's price
+// from get_equity_quotes through the Plugin's quotes. A chain says it is delayed (#191): whether
+// Robinhood's quotes are real-time isn't confirmed (#135).
+//
 // Only the standard chain of a US stock or ETF is served. One adjusted after a corporate action
 // delivers something else than 100 shares, so its prices would be wrong beside the others, and an
 // index's chain needs the index's value, from a tool whose answer isn't known yet.
@@ -353,7 +357,9 @@ export function createOptionChainSource({ calls, quotes, now = Date.now }) {
     const price = state.prices.get(symbol)?.price;
     if (price === undefined) throw new RobinhoodError("failed", "Robinhood has no price for these options' stock.");
     const side = (/** @type {"call" | "put"} */ type) => contracts.flatMap((c) => (c.type === type ? [{ strike: c.strike, ...c.quote }] : []));
-    return { underlyingPrice: price, expirationDates: chosen.dates, expiration: chosen.date, calls: side("call"), puts: side("put") };
+    // get_option_quotes calls its quotes real-time, but that isn't confirmed (#135, QUOTE_FRESHNESS in
+    // quotes.js), so the chain says it is delayed until a live check shows otherwise.
+    return { underlyingPrice: price, expirationDates: chosen.dates, expiration: chosen.date, calls: side("call"), puts: side("put"), delayed: true };
   }
 
   return {
