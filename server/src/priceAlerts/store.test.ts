@@ -3,16 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { alertInputOfBody, type PriceAlertBody } from "./alerts.js";
+import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
 import { ALERTS_PER_USER, NOTICES_KEPT, openPriceAlertStore } from "./store.js";
 
 // Where Price Alerts are kept (#165): each User's own, in terminal.db, through a restart.
 const ANN = 1;
 const BEA = 2;
-// Written as the API takes an alert, its one condition on the alert itself; kept as a condition
-// list of that one (#199).
-const listed = alertInputOfBody;
-const input: PriceAlertBody = {
+// An alert of one condition, written with its fields on the alert itself; kept as a condition
+// list of that one (alerts.testSupport.ts).
+const input: OneConditionAlert = {
   symbol: "AAPL",
   condition: "crossing",
   price: 200,
@@ -152,7 +151,7 @@ describe("an alert's expiry (#198)", () => {
 describe("alerts on a line Drawing (#166)", () => {
   const T0 = Date.parse("2026-12-29T14:00:00Z") / 1000;
   const trend = { id: "d-line", tool: "trend", points: [{ time: T0, price: 100 }, { time: T0 + 3600, price: 110 }] };
-  const onLine: PriceAlertBody = { ...input, price: 105, target: { kind: "drawing", drawingId: "d-line" } };
+  const onLine: OneConditionAlert = { ...input, price: 105, target: { kind: "drawing", drawingId: "d-line" } };
 
   it("names the Drawing, and lists a User's alerts on it", () => {
     const db = new Database(":memory:");
@@ -183,6 +182,20 @@ describe("alerts on a line Drawing (#166)", () => {
     expect(after).toMatchObject({ conditions: [{ price: 120, condition: "crossing" }], status: "active" });
     expect(after.conditions[0].target).toBeUndefined();
     expect(store.active().find((c) => c.alert.id === kept.id)!.state).toEqual({ lastFiredBar: null, conditions: [] });
+    db.close();
+  });
+
+  it("goes with only its line's condition, of several (#200): the whole alert is deleted, or that one condition is kept on the price", () => {
+    const db = new Database(":memory:");
+    const store = openPriceAlertStore(db);
+    const several = { ...listed(input), conditions: [{ condition: "greater-than" as const, price: 90 }, listed(onLine).conditions[0]] };
+    store.create(ANN, several);
+    expect(store.onDrawing(ANN, "d-line")).toHaveLength(1);
+    expect(store.drawingDeleted(ANN, trend, false, T0 * 1000)).toEqual({ deleted: 1, kept: 0 });
+    expect(store.list(ANN)).toEqual([]);
+    const kept = store.create(ANN, several)!;
+    expect(store.drawingDeleted(ANN, trend, true, (T0 + 7200) * 1000)).toEqual({ deleted: 0, kept: 1 });
+    expect(store.get(ANN, kept.id)!.conditions).toEqual([{ condition: "greater-than", price: 90 }, { condition: "crossing", price: 120 }]);
     db.close();
   });
 });

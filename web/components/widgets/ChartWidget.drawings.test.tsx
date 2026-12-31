@@ -64,14 +64,14 @@ const yOf = (price: number) => 400 - 2 * price;
 
 let server: Map<string, Drawing>;
 /** The server's Price Alerts (#166): a deleted Drawing's go with it, or are kept on the price. */
-let alerts: Array<Record<string, unknown> & { id: string; target?: { drawingId: string } }>;
+let alerts: Array<Record<string, unknown> & { id: string; conditions: Array<Record<string, unknown> & { target?: { drawingId: string } }> }>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   if (url.startsWith("/api/search")) return new Response("[]");
   if (url.startsWith("/api/alerts")) {
     if (method === "GET") return new Response(JSON.stringify({ alerts, allHours: false }));
     const { alert } = JSON.parse(String(init?.body));
-    const made = { ...alert, id: `a-${alerts.length + 1}`, allHours: false, line: { tool: "trend", level: 110 } };
+    const made = { ...alert, id: `a-${alerts.length + 1}`, allHours: false, conditions: alert.conditions.map((c: object) => ({ ...c, line: { tool: "trend", level: 110 } })) };
     alerts.push(made);
     return new Response(JSON.stringify({ alert: made }), { status: 201 });
   }
@@ -89,7 +89,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     }
     server.delete(id);
     const keep = u.searchParams.get("alerts") === "keep";
-    alerts = alerts.flatMap((a) => (a.target?.drawingId !== id ? [a] : keep ? [{ ...a, target: undefined }] : []));
+    alerts = alerts.flatMap((a) => (a.conditions[0].target?.drawingId !== id ? [a] : keep ? [{ ...a, conditions: [{ ...a.conditions[0], target: undefined }] }] : []));
     return new Response(null, { status: 204 });
   }
   return new Response(JSON.stringify(bars), { headers: { "x-window-start": String(bars[0].time) } });
@@ -591,7 +591,7 @@ describe("Price Alerts on line Drawings (#166)", () => {
     expect(within(form).getByLabelText("Line").textContent).toMatch(/^Trend line/);
     fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
     const [id] = [...server.keys()];
-    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ target: { kind: "drawing", drawingId: id }, condition: "crossing" })]));
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ conditions: [expect.objectContaining({ target: { kind: "drawing", drawingId: id }, condition: "crossing" })] })]));
     // Counted on the top bar's Alert button and the line's own.
     await waitFor(() => expect(chartOf().getAllByRole("button", { name: "Alert 1" })).toHaveLength(2));
     // A click elsewhere closes the alerts menu, as a press on the chart does.
@@ -605,7 +605,7 @@ describe("Price Alerts on line Drawings (#166)", () => {
     fireEvent.click(within(chartOf().getByRole("toolbar", { name: "Trend line menu" })).getByRole("button", { name: /^Alert/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Create alert" }));
     await waitFor(() => expect(posts()).toHaveLength(2));
-    expect(posts()[1].target).toEqual({ kind: "drawing", drawingId: id });
+    expect(posts()[1].conditions[0].target).toEqual({ kind: "drawing", drawingId: id });
   });
 
   it("offers no alert on a Drawing that isn't a line", async () => {
@@ -631,7 +631,7 @@ describe("Price Alerts on line Drawings (#166)", () => {
     key("z", "KeyZ", { ctrlKey: true });
     await saved();
     expect(server.has(id)).toBe(true);
-    await waitFor(() => expect(alerts).toEqual([expect.objectContaining({ target: { kind: "drawing", drawingId: id } })]));
+    await waitFor(() => expect(alerts).toEqual([expect.objectContaining({ conditions: [expect.objectContaining({ target: { kind: "drawing", drawingId: id } })] })]));
   });
 
   it("keeps the alert on the price when asked to, and Escape deletes nothing", async () => {
@@ -645,6 +645,6 @@ describe("Price Alerts on line Drawings (#166)", () => {
     fireEvent.click(within(chartOf().getByRole("alertdialog")).getByRole("button", { name: "Keep it on the price" }));
     await saved();
     expect(deletes()).toEqual([`/api/drawings/${id}?alerts=keep`]);
-    expect(alerts).toEqual([expect.objectContaining({ target: undefined })]);
+    expect(alerts).toEqual([expect.objectContaining({ conditions: [expect.objectContaining({ target: undefined })] })]);
   });
 });

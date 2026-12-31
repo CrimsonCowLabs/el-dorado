@@ -19,6 +19,12 @@
 // An alert can expire (#198): on a New York date (`expiresOn`), the last day it is checked; from
 // midnight New York time after it the server answers it `expired`. Resume in its list asks for a
 // new date from today on; its edit form can also give it none.
+//
+// What an alert watches is a list of conditions (#199, #200): up to ALERT_CONDITIONS_MAX, joined
+// with AND, each a comparison, its level and what it is on (the price, a line Drawing or an
+// Indicator's lines), all on the alert's symbol and read on its one Bar Interval. A crossing counts
+// for the rest of the bar it happens in, a level while it holds; it fires when the last of them
+// comes to hold.
 
 import { etClock } from "@crimsoncowlabs/el-dorado-market-calendar";
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
@@ -72,13 +78,33 @@ export type AlertTarget =
   | { kind: "indicator"; of: IndicatorLineRef | "price"; against: IndicatorLineRef | "level" };
 export type IndicatorTarget = Extract<AlertTarget, { kind: "indicator" }>;
 
+/** The most conditions an alert joins with AND (#200), as the server takes it. */
+export const ALERT_CONDITIONS_MAX = 5;
+
+/** One condition an alert watches (#199). */
+export type AlertConditionInput = {
+  condition: AlertCondition;
+  /** The price level; on a line, where the line was when the alert was last saved (the server's);
+   * on an Indicator, the level its line crosses, else 0. */
+  price: number;
+  target?: AlertTarget;
+};
+
+/** A condition as the server answers it: on a line, the line now; on an Indicator, its lines' names. */
+export type AlertConditionView = AlertConditionInput & {
+  /** On a line: its tool and its level now, or null when the Drawing is gone. */
+  line?: { tool: DrawingTool; level: number | null } | null;
+  /** On an Indicator (#171): its lines' names (`of` null for the price, `against` null for the
+   * level) and, while it waits on a switched-off Plugin, why ("paused: the example Plugin is
+   * switched off"), else null. */
+  indicator?: IndicatorAlertInfo;
+};
+
 /** What the User sets on an alert, as POST and PUT /api/alerts take it. */
 export type PriceAlertInput = {
   symbol: string;
-  condition: AlertCondition;
-  /** The price level; on a line, where the line was when the alert was last saved (the server's). */
-  price: number;
-  target?: AlertTarget;
+  /** What it watches: one to ALERT_CONDITIONS_MAX conditions, all of which must hold (#200). */
+  conditions: AlertConditionInput[];
   firing: AlertFiring;
   interval: BarInterval;
   sessions: AlertSession[];
@@ -126,7 +152,8 @@ export function webhookUrlProblem(url: string): string | null {
   }
 }
 
-export type PriceAlert = Omit<PriceAlertInput, "status"> & {
+export type PriceAlert = Omit<PriceAlertInput, "status" | "conditions"> & {
+  conditions: AlertConditionView[];
   status: AlertShownStatus;
   id: string;
   createdAt: string;
@@ -135,12 +162,6 @@ export type PriceAlert = Omit<PriceAlertInput, "status"> & {
   lastFiredAt: string | null;
   /** Whether the symbol is watched at all hours (crypto), whatever its sessions say. */
   allHours: boolean;
-  /** On a line: its tool and its level now, or null when the Drawing is gone. */
-  line?: { tool: DrawingTool; level: number | null } | null;
-  /** On an Indicator (#171): its lines' names (`of` null for the price, `against` null for the
-   * level) and, while it waits on a switched-off Plugin, why ("paused: the example Plugin is
-   * switched off"), else null. */
-  indicator?: IndicatorAlertInfo;
 };
 
 export type IndicatorAlertInfo = { of: string | null; against: string | null; paused: string | null };
@@ -166,8 +187,27 @@ export const ALERTS_REFRESH_MS = 30_000;
 
 /** A new alert's defaults: crossing the price, once, in `core`. */
 export function newAlertInput(symbol: string, price: number, interval: BarInterval): PriceAlertInput {
-  return { symbol, condition: "crossing", price: roundAlertPrice(price), firing: "once", interval, sessions: ["core"], note: "", status: "active" };
+  return { symbol, conditions: [newPriceCondition(price)], firing: "once", interval, sessions: ["core"], note: "", status: "active" };
 }
+
+/** A new condition on the price: crossing it. */
+export const newPriceCondition = (price: number, condition: AlertCondition = "crossing"): AlertConditionInput => ({ condition, price: roundAlertPrice(price) });
+
+const TOO_MANY_CONDITIONS = `An alert joins at most ${ALERT_CONDITIONS_MAX} conditions.`;
+
+/** Why another condition can't be added, or null. */
+export const addConditionProblem = (conditions: readonly unknown[]): string | null => (conditions.length >= ALERT_CONDITIONS_MAX ? TOO_MANY_CONDITIONS : null);
+
+/** What is wrong with one of an alert's `count` conditions, naming which (the `index`th) when it has several. */
+export const conditionProblemOf = (problem: string, index: number, count: number): string => (count > 1 ? `Condition ${index + 1}: ${problem}` : problem);
+
+/** Whether an alert is read on bars of its Bar Interval: one on an Indicator, or of several
+ * conditions, where a crossing counts for its bar (#200). */
+export const readsOnBars = (conditions: readonly Pick<AlertConditionInput, "target">[]): boolean =>
+  conditions.length > 1 || conditions.some(isIndicatorCondition);
+
+/** Whether a condition is on an Indicator. */
+export const isIndicatorCondition = (c: Pick<AlertConditionInput, "target">): c is AlertConditionInput & { target: IndicatorTarget } => c.target?.kind === "indicator";
 
 /** The tools an alert can be on: each has one price at each time it reaches. */
 export const ALERT_LINE_TOOLS: readonly DrawingTool[] = ["trend", "ray", "extended", "hline", "hray"];
@@ -196,12 +236,16 @@ export function lineLevelAt(drawing: Pick<Drawing, "tool" | "points">, atSeconds
 /** A new alert on a line: crossing it, once, in `core`. Its price is the server's to set. */
 export function newLineAlertInput(drawing: Drawing, interval: BarInterval, nowSeconds: number = Date.now() / 1000): PriceAlertInput {
   const level = lineLevelAt(drawing, nowSeconds) ?? drawing.points[0].price;
-  return { ...newAlertInput(drawing.symbol, level, interval), target: { kind: "drawing", drawingId: drawing.id } };
+  return { ...newAlertInput(drawing.symbol, level, interval), conditions: [{ ...newPriceCondition(level), target: { kind: "drawing", drawingId: drawing.id } }] };
 }
 
-/** The alerts on one Drawing. */
+/** The Drawings an alert's conditions are on. */
+export const drawingIdsOf = (alert: Pick<PriceAlertInput, "conditions">): string[] =>
+  alert.conditions.flatMap((c) => (c.target?.kind === "drawing" ? [c.target.drawingId] : []));
+
+/** The alerts on one Drawing: any of whose conditions is on it. */
 export function alertsOnDrawing(alerts: readonly PriceAlert[] | undefined, drawingId: string): PriceAlert[] {
-  return (alerts ?? []).filter((a) => a.target?.kind === "drawing" && a.target.drawingId === drawingId);
+  return (alerts ?? []).filter((a) => drawingIdsOf(a).includes(drawingId));
 }
 
 /** One line of the chart's Indicators an alert can be on (#171): a copy's output, by `key`
@@ -214,9 +258,15 @@ export type IndicatorLineChoice = { key: string; copyId: string; ref: IndicatorL
  * chart's Bar Interval, in `core`, or with the chart's EXT on in every session, so the server
  * calculates it over the bars that chart shows. */
 export function newIndicatorAlertInput(symbol: string, line: IndicatorLineChoice, onPrice: boolean, interval: BarInterval, ext = false): PriceAlertInput {
+  return { ...newAlertInput(symbol, 0, interval), conditions: [newIndicatorCondition(line, onPrice)], ...(ext && { sessions: [...ALERT_SESSIONS] }) };
+}
+
+/** A new condition on one of the chart's Indicator lines: crossed by the price when it is drawn
+ * over the price, else crossing a level at its last value. */
+export function newIndicatorCondition(line: IndicatorLineChoice, onPrice: boolean): AlertConditionInput {
   const target: IndicatorTarget = onPrice ? { kind: "indicator", of: "price", against: line.ref } : { kind: "indicator", of: line.ref, against: "level" };
   const level = onPrice || line.last === null ? 0 : roundAlertPrice(line.last);
-  return { ...newAlertInput(symbol, 0, interval), price: level, target, ...(ext && { sessions: [...ALERT_SESSIONS] }) };
+  return { condition: "crossing", price: level, target };
 }
 
 /** Whether two sides of an Indicator alert are the same: the price, a level, or the same line. */
@@ -267,13 +317,19 @@ export function indicatorParamsProblem(target: IndicatorTarget, infos: readonly 
   return null;
 }
 
+/** What a condition on an Indicator is on, as it reads: "SMA 20 crossing up SMA 50". */
+export function describeIndicatorCondition(condition: Pick<AlertConditionView, "condition" | "price" | "target" | "indicator">): string {
+  const info = condition.indicator;
+  const target = condition.target?.kind === "indicator" ? condition.target : null;
+  const of = info?.of ?? (target && target.of !== "price" ? target.of.indicator : "Price");
+  const againstLine = target && target.against !== "level" ? target.against.indicator : null;
+  const against = info ? (info.against ?? formatAlertPrice(condition.price)) : (againstLine ?? formatAlertPrice(condition.price));
+  return `${of} ${ALERT_CONDITION_LABELS[condition.condition].toLowerCase()} ${against}`;
+}
+
 /** What an alert on an Indicator is on, as it reads: "SMA 20 crossing up SMA 50 (1D bars)". */
-export function describeIndicatorAlert(alert: Pick<PriceAlert, "condition" | "price" | "interval" | "target" | "indicator">): string {
-  const info = alert.indicator;
-  const of = info?.of ?? (alert.target?.kind === "indicator" && alert.target.of !== "price" ? alert.target.of.indicator : "Price");
-  const againstLine = alert.target?.kind === "indicator" && alert.target.against !== "level" ? alert.target.against.indicator : null;
-  const against = info ? (info.against ?? formatAlertPrice(alert.price)) : (againstLine ?? formatAlertPrice(alert.price));
-  return `${of} ${ALERT_CONDITION_LABELS[alert.condition].toLowerCase()} ${against} (${alert.interval} bars)`;
+export function describeIndicatorAlert(condition: Pick<AlertConditionView, "condition" | "price" | "target" | "indicator">, interval: BarInterval): string {
+  return `${describeIndicatorCondition(condition)} (${interval} bars)`;
 }
 
 /** A price picked on the chart, cut to the cents from a dollar up and to four significant figures below. */
@@ -289,53 +345,68 @@ export function formatAlertPrice(price: number): string {
 }
 
 /** What an alert on a line is on, as it reads: "Trend line, now 110.50", or that it's gone. */
-export function describeLine(line: PriceAlert["line"]): string {
+export function describeLine(line: AlertConditionView["line"]): string {
   if (!line) return "a Drawing that's gone";
   const name = TOOLS[line.tool]?.label ?? "Line";
   return line.level === null ? name : `${name}, now ${formatAlertPrice(line.level)}`;
 }
 
+/** One condition as it reads: "Crossing up 200.00", "Crossing up Trend line, now 110.50", "SMA 20
+ * crossing up SMA 50"; among others (`named`), one on the price names it: "Price greater than 180.00". */
+export function describeCondition(condition: AlertConditionView, named = false): string {
+  if (condition.target?.kind === "indicator") return describeIndicatorCondition(condition);
+  const level = condition.target ? describeLine(condition.line) : formatAlertPrice(condition.price);
+  const label = ALERT_CONDITION_LABELS[condition.condition];
+  return named ? `Price ${label.toLowerCase()} ${level}` : `${label} ${level}`;
+}
+
+type DescribedAlert = Pick<PriceAlert, "conditions" | "firing" | "interval" | "sessions" | "allHours" | "expiresOn">;
+
 /** How an alert reads in a list: "Crossing up 200.00 · once per bar (5m) · core", or on a line
- * "Crossing up Trend line, now 110.50 · once · core"; with an expiry (#198), "· until 15 Jan 2027". */
-export function describeAlert(
-  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line" | "indicator" | "expiresOn">
-): string {
+ * "Crossing up Trend line, now 110.50 · once · core"; several conditions (#200) joined with "and"
+ * ("Greater than 200.00 and RSI 14 less than 30.00 (1D bars) · once · core"); with an expiry
+ * (#198), "· until 15 Jan 2027". */
+export function describeAlert(alert: DescribedAlert): string {
   const until = alert.expiresOn ? ` · until ${formatExpiry(alert.expiresOn)}` : "";
   return describeWatch(alert) + until;
 }
 
-function describeWatch(
-  alert: Pick<PriceAlert, "condition" | "price" | "firing" | "interval" | "sessions" | "allHours" | "target" | "line" | "indicator">
-): string {
-  const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
+function describeWatch(alert: DescribedAlert): string {
   const sessions = alert.allHours
     ? "all hours"
     : alert.sessions.length === ALERT_SESSIONS.length
       ? "all sessions"
       : alert.sessions.join(", ");
-  if (alert.target?.kind === "indicator") {
+  const what = alert.conditions.map((c) => describeCondition(c, alert.conditions.length > 1)).join(" and ");
+  if (readsOnBars(alert.conditions)) {
     const once = alert.firing === "once" ? "once" : "once per bar";
-    return `${describeIndicatorAlert(alert)} · ${once} · ${sessions}`;
+    return `${what} (${alert.interval} bars) · ${once} · ${sessions}`;
   }
-  const level = alert.target ? describeLine(alert.line) : formatAlertPrice(alert.price);
-  return `${ALERT_CONDITION_LABELS[alert.condition]} ${level} · ${firing} · ${sessions}`;
+  const firing = alert.firing === "once" ? "once" : `once per bar (${alert.interval})`;
+  return `${what} · ${firing} · ${sessions}`;
 }
+
+/** Why one of an alert's Indicator conditions waits on a switched-off Plugin, or null. */
+export function alertWaiting(alert: Pick<PriceAlert, "conditions">): string | null {
+  return alert.conditions.find((c) => c.indicator?.paused)?.indicator?.paused ?? null;
+}
+
+/** A condition as it is sent: its own fields, not what the server answered about it. */
+export const conditionInputOf = ({ condition, price, target }: AlertConditionInput): AlertConditionInput => ({ condition, price, ...(target ? { target } : {}) });
 
 /** The input of an existing alert, for PUT. An expired one (#198) is sent as active with its
  * expiry, which keeps it expired: expired is the server's to say, never set. */
 export function inputOf(alert: PriceAlert): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, target, webhook, expiresOn } = alert;
+  const { symbol, conditions, firing, interval, sessions, note, webhook, expiresOn } = alert;
   const status = alert.status === "expired" ? "active" : alert.status;
   return {
     symbol,
-    condition,
-    price,
+    conditions: conditions.map(conditionInputOf),
     firing,
     interval,
     sessions,
     note,
     status,
-    ...(target ? { target } : {}),
     ...(webhook ? { webhook } : {}),
     ...(expiresOn ? { expiresOn } : {}),
   };
@@ -351,14 +422,25 @@ export function expiryProblem(expiresOn: string | undefined, saved?: string, now
   return null;
 }
 
+/** Why one condition of an alert being edited can't be saved yet, or null. */
+export function conditionDraftProblem(condition: AlertConditionInput): string | null {
+  if (condition.target?.kind === "indicator") {
+    const problem = indicatorTargetProblem(condition.target);
+    if (problem) return problem;
+    if (condition.target.against === "level" && !Number.isFinite(condition.price)) return "Enter a level.";
+  } else if (!condition.target && (!Number.isFinite(condition.price) || condition.price <= 0)) return "Enter a price above 0.";
+  return null;
+}
+
 /** Why an alert being edited can't be saved yet, or null. `savedExpiry` is the expiry it was
  * saved with, which may stay though it has passed. */
 export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean, savedExpiry?: string, now: Date = new Date()): string | null {
-  if (draft.target?.kind === "indicator") {
-    const problem = indicatorTargetProblem(draft.target);
-    if (problem) return problem;
-    if (draft.target.against === "level" && !Number.isFinite(draft.price)) return "Enter a level.";
-  } else if (!draft.target && (!Number.isFinite(draft.price) || draft.price <= 0)) return "Enter a price above 0.";
+  if (draft.conditions.length === 0) return "Add a condition.";
+  if (draft.conditions.length > ALERT_CONDITIONS_MAX) return TOO_MANY_CONDITIONS;
+  for (const [i, condition] of draft.conditions.entries()) {
+    const problem = conditionDraftProblem(condition);
+    if (problem) return conditionProblemOf(problem, i, draft.conditions.length);
+  }
   if (!allHours && draft.sessions.length === 0) return "Pick at least one Market Session.";
   if (draft.note.length > ALERT_NOTE_MAX_LENGTH) return `Keep the note to ${ALERT_NOTE_MAX_LENGTH} characters.`;
   if (draft.webhook && draft.webhook.url.trim() !== "") {
@@ -384,15 +466,21 @@ export function sentInput(draft: PriceAlertInput, allHours: boolean): PriceAlert
   };
 }
 
-/** The active alerts drawn on the chart of a symbol as price lines: active ones only, not paused,
- * triggered or expired, and not those on a Drawing, which is marked instead (activeLineAlerts). */
-export function chartAlertLines(alerts: readonly PriceAlert[] | undefined): PriceAlert[] {
-  return (alerts ?? []).filter((a) => a.status === "active" && !a.target);
+/** A line the chart draws for an active alert, at one of its conditions' price levels. */
+export type ChartAlertLine = { key: string; alertId: string; price: number };
+
+/** The lines drawn on the chart of a symbol for its active alerts: one at each condition on a
+ * price level (#200), of active ones only, not paused, triggered or expired; a condition on a
+ * Drawing marks the Drawing instead (activeLineAlerts), and one on an Indicator draws none. */
+export function chartAlertLines(alerts: readonly PriceAlert[] | undefined): ChartAlertLine[] {
+  return (alerts ?? []).flatMap((a) =>
+    a.status === "active" ? a.conditions.flatMap((c, i) => (c.target ? [] : [{ key: `${a.id}:${i}`, alertId: a.id, price: c.price }])) : []
+  );
 }
 
 /** The Drawings with an active alert on them, which the chart marks. */
 export function activeLineAlerts(alerts: readonly PriceAlert[] | undefined): Set<string> {
-  return new Set((alerts ?? []).flatMap((a) => (a.status === "active" && a.target?.kind === "drawing" ? [a.target.drawingId] : [])));
+  return new Set((alerts ?? []).flatMap((a) => (a.status === "active" ? drawingIdsOf(a) : [])));
 }
 
 const CHANNEL_NAMES: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram", webhook: "webhook" };

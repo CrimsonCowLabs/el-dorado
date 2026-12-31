@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DRAWINGS_PER_SYMBOL, openDrawingStore, type DrawingStore } from "../drawings.js";
-import { alertInputOfBody, type PriceAlertBody } from "../priceAlerts/alerts.js";
+import { listed, type OneConditionAlert } from "../priceAlerts/alerts.testSupport.js";
 import { openPriceAlertStore, type PriceAlertStore } from "../priceAlerts/store.js";
 
 // The Drawings HTTP API (#160), over real HTTP behind the real requireApiKey. Ann and Bea are two
@@ -18,9 +18,8 @@ const API_KEY = "drawings-test-key";
 const ORIGINAL_ENV = { ...process.env };
 const ANN = 1;
 const BEA = 2;
-// An alert written as the API takes it, its one condition on the alert itself; kept as a
-// condition list of that one (#199).
-const listed = alertInputOfBody;
+// An alert of one condition, written with its fields on the alert itself; kept as a condition
+// list of that one (alerts.testSupport.ts).
 let tmpDir: string;
 let mountDrawingRoutes: (typeof import("./drawings.js"))["mountDrawingRoutes"];
 let sqlite: Database.Database;
@@ -223,7 +222,7 @@ describe("each User's Drawings are their own (ADR-0021)", () => {
 });
 
 describe("a deleted Drawing's Price Alerts (#166)", () => {
-  const onTrend: PriceAlertBody = {
+  const onTrend: OneConditionAlert = {
     symbol: "AAPL",
     condition: "crossing",
     price: 195,
@@ -257,7 +256,7 @@ describe("a deleted Drawing's Price Alerts (#166)", () => {
 });
 
 describe("a Drawing with Price Alerts moved to another symbol (#181)", () => {
-  const onTrend: PriceAlertBody = {
+  const onTrend: OneConditionAlert = {
     symbol: "AAPL",
     condition: "crossing",
     price: 195,
@@ -309,7 +308,7 @@ describe("a Drawing with Price Alerts moved to another symbol (#181)", () => {
 });
 
 describe("a Drawing with Price Alerts made into another tool (#182)", () => {
-  const onTrend: PriceAlertBody = {
+  const onTrend: OneConditionAlert = {
     symbol: "AAPL",
     condition: "crossing",
     price: 195,

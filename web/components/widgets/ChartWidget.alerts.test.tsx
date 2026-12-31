@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useTerminal, type WidgetInstance } from "../../store/terminal";
-import type { PriceAlert } from "../../lib/priceAlerts";
+import type { AlertConditionView, PriceAlert } from "../../lib/priceAlerts";
 import ChartWidget from "./ChartWidget";
 
 // #165: Price Alerts on the chart widget, in happy-dom. The chart is a fake whose price series
@@ -109,11 +109,11 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   return new Response(JSON.stringify(bars), { headers: { "x-window-start": String(bars[0].time) } });
 });
 
-const alertAt = (price: number, over: Partial<PriceAlert> = {}): PriceAlert => ({
+/** An alert of one condition at `price`, that condition changed by `on`. */
+const alertAt = (price: number, over: Partial<PriceAlert> = {}, on: Partial<AlertConditionView> = {}): PriceAlert => ({
   id: `a-${price}`,
   symbol: "AAPL",
-  condition: "crossing",
-  price,
+  conditions: [{ condition: "crossing", price, ...on }],
   firing: "once",
   interval: "1h",
   sessions: ["core"],
@@ -192,7 +192,7 @@ describe("ChartWidget Price Alerts (#165)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
     await waitFor(() =>
       expect(posts()).toEqual([
-        { symbol: "AAPL", condition: "crossing-up", price: 105, firing: "once", interval, sessions: ["core"], note: "", status: "active" },
+        { symbol: "AAPL", conditions: [{ condition: "crossing-up", price: 105 }], firing: "once", interval, sessions: ["core"], note: "", status: "active" },
       ])
     );
     // Listed and drawn once it's made.
@@ -216,7 +216,7 @@ describe("ChartWidget Price Alerts (#165)", () => {
     fireEvent.change(within(form).getByLabelText("Bar Interval"), { target: { value: "5m" } });
     fireEvent.click(within(form).getByLabelText("Early 04:00–09:30"));
     fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
-    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ price: 100, firing: "once-per-bar", interval: "5m", sessions: ["early", "core"] })]));
+    await waitFor(() => expect(posts()).toEqual([expect.objectContaining({ conditions: [{ condition: "crossing", price: 100 }], firing: "once-per-bar", interval: "5m", sessions: ["early", "core"] })]));
   });
 
   it("offers no alert for a right-click off the price pane", async () => {
@@ -241,7 +241,7 @@ describe("ChartWidget Price Alerts (#165)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alert 1" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Pause AAPL Crossing 120.00/ }));
     await waitFor(() => expect(shownLines()).toEqual([]));
-    expect(sent.find((s) => s.method === "PUT")?.body).toEqual({ alert: expect.objectContaining({ status: "paused", price: 120 }) });
+    expect(sent.find((s) => s.method === "PUT")?.body).toEqual({ alert: expect.objectContaining({ status: "paused", conditions: [{ condition: "crossing", price: 120 }] }) });
     fireEvent.click(await screen.findByRole("button", { name: /^Delete AAPL/ }));
     await waitFor(() => expect(sent.some((s) => s.method === "DELETE" && s.url === "/api/alerts/a-120")).toBe(true));
   });
@@ -272,9 +272,13 @@ describe("ChartWidget Price Alerts on Indicators (#171)", () => {
       expect(posts()).toEqual([
         {
           symbol: "AAPL",
-          condition: "crossing-up",
-          price: 0,
-          target: { kind: "indicator", of: { indicator: "sma", params: { length: 20 }, output: "sma" }, against: { indicator: "sma", params: { length: 50 }, output: "sma" } },
+          conditions: [
+            {
+              condition: "crossing-up",
+              price: 0,
+              target: { kind: "indicator", of: { indicator: "sma", params: { length: 20 }, output: "sma" }, against: { indicator: "sma", params: { length: 50 }, output: "sma" } },
+            },
+          ],
           firing: "once",
           interval: "1D",
           sessions: ["core"],
@@ -296,7 +300,7 @@ describe("ChartWidget Price Alerts on Indicators (#171)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
     await waitFor(() =>
       expect(posts()).toEqual([
-        expect.objectContaining({ price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" } }),
+        expect.objectContaining({ conditions: [{ condition: "crossing", price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" } }] }),
       ])
     );
   });
@@ -314,7 +318,7 @@ describe("ChartWidget Price Alerts on Indicators (#171)", () => {
 
   it("edits the lines an alert watches from the chart's alerts menu (#180)", async () => {
     const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
-    alerts = [alertAt(0, { target: { kind: "indicator", of: sma(20), against: sma(50) }, indicator: { of: "SMA 20", against: "SMA 50", paused: null } })];
+    alerts = [alertAt(0, {}, { target: { kind: "indicator", of: sma(20), against: sma(50) }, indicator: { of: "SMA 20", against: "SMA 50", paused: null } })];
     await show();
     fireEvent.click(screen.getByRole("button", { name: /^Alert/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Edit AAPL/ }));
@@ -326,15 +330,49 @@ describe("ChartWidget Price Alerts on Indicators (#171)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save alert" }));
     await waitFor(() =>
       expect(sent.find((s) => s.method === "PUT")?.body).toEqual({
-        alert: expect.objectContaining({ price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 20 }, output: "rsi" }, against: "level" } }),
+        alert: expect.objectContaining({ conditions: [{ condition: "crossing", price: 70, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 20 }, output: "rsi" }, against: "level" } }] }),
       })
     );
+  });
+
+  it("makes one of several conditions (#200): the price and the chart's Indicator lines, adding and removing them", async () => {
+    await show(withIndicators);
+    fireEvent.click(screen.getByRole("button", { name: /^Alert/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "+ New alert" }));
+    const form = screen.getByRole("form", { name: "Create alert for AAPL" });
+    const group = (n: number) => within(within(form).getByRole("group", { name: `Condition ${n}` }));
+    fireEvent.change(within(form).getByLabelText("Condition"), { target: { value: "greater-than" } });
+    fireEvent.click(within(form).getByRole("button", { name: "+ Indicator condition" }));
+    // From the chart's own lines: the first, crossing a level at its last value.
+    expect((group(2).getByLabelText("Line") as HTMLSelectElement).value).toBe("c1:sma");
+    fireEvent.change(group(2).getByLabelText("Line"), { target: { value: "c3:rsi" } });
+    await waitFor(() => expect((group(2).getByLabelText("Level") as HTMLInputElement).value).toBe("55.25"));
+    fireEvent.change(group(2).getByLabelText("Condition"), { target: { value: "less-than" } });
+    fireEvent.change(group(2).getByLabelText("Level"), { target: { value: "30" } });
+    fireEvent.click(within(form).getByRole("button", { name: "+ Price condition" }));
+    fireEvent.change(group(3).getByLabelText("Price"), { target: { value: "90" } });
+    fireEvent.click(within(form).getByRole("button", { name: "+ Price condition" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Remove condition 4" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Create alert" }));
+    await waitFor(() =>
+      expect(posts()).toEqual([
+        expect.objectContaining({
+          conditions: [
+            { condition: "greater-than", price: 105 },
+            { condition: "less-than", price: 30, target: { kind: "indicator", of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" } },
+            { condition: "greater-than", price: 90 },
+          ],
+        }),
+      ])
+    );
+    // A line for each of its prices.
+    await waitFor(() => expect(shownLines()).toEqual([105, 90]));
   });
 
   it("lists an alert waiting on a switched-off Plugin as paused, saying why", async () => {
     const momentum = { indicator: "example:momentum", params: { length: 10 }, output: "value" };
     alerts = [
-      alertAt(0, {
+      alertAt(0, {}, {
         target: { kind: "indicator", of: momentum, against: "level" },
         indicator: { of: "Momentum 10", against: null, paused: "paused: the example Plugin is switched off" },
       }),

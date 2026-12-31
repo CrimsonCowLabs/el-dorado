@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { alertToday, describeAlert, expiryProblem, isPastExpiry, type PriceAlert } from "../../lib/priceAlerts";
+import { alertToday, alertWaiting, describeAlert, expiryProblem, isPastExpiry, type PriceAlert } from "../../lib/priceAlerts";
 import { useAlertActions } from "./usePriceAlerts";
 
 const STATUS_TEXT: Record<PriceAlert["status"], string> = { active: "Active", paused: "Paused", triggered: "Triggered", expired: "Expired" };
@@ -42,7 +42,7 @@ export default function PriceAlertList({
           const what = describeAlert(alert);
           const name = `${alert.symbol} ${what}`;
           // Waiting on a Plugin switched off: paused, though the User didn't pause it.
-          const waiting = alert.status === "active" ? (alert.indicator?.paused ?? null) : null;
+          const waiting = alert.status === "active" ? alertWaiting(alert) : null;
           const asking = resuming?.id === alert.id ? resuming : null;
           return (
             <li key={alert.id} className="flex items-center gap-2 px-2 py-1 border-b border-[var(--border)]">

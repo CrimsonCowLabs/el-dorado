@@ -53,16 +53,18 @@ indicators.register({
     calculate: ({ bars }) => ({ value: bars.map(() => 0) }),
   }),
 });
+const crossUp = { condition: "crossing-up", price: 200 };
 const alert = {
   symbol: "AAPL",
-  condition: "crossing-up",
-  price: 200,
+  conditions: [crossUp],
   firing: "once",
   interval: "1D",
   sessions: ["core"],
   note: "Breakout",
   status: "active",
 };
+/** The alert with its one condition changed (`change`), and its other fields (`rest`). */
+const on = (change: Record<string, unknown>, rest: Record<string, unknown> = {}) => ({ ...alert, ...rest, conditions: [{ ...crossUp, ...change }] });
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "eldorado-alerts-test-"));
@@ -143,7 +145,7 @@ describe("the Price Alerts API", () => {
   });
 
   it("refuses an alert that isn't one, and stores nothing", async () => {
-    const res = await call("POST", "/api/alerts", ann, { alert: { ...alert, condition: "touching" } });
+    const res = await call("POST", "/api/alerts", ann, { alert: on({ condition: "touching" }) });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/condition/);
     expect(store.list(ANN)).toEqual([]);
@@ -153,8 +155,8 @@ describe("the Price Alerts API", () => {
     const { id } = (await call("POST", "/api/alerts", ann, { alert })).body.alert;
     const paused = await call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, status: "paused" } });
     expect(paused.body.alert.status).toBe("paused");
-    const edited = await call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, price: 210, condition: "less-than" } });
-    expect(edited.body.alert).toMatchObject({ id, price: 210, condition: "less-than", status: "active" });
+    const edited = await call("PUT", `/api/alerts/${id}`, ann, { alert: on({ price: 210, condition: "less-than" }) });
+    expect(edited.body.alert).toMatchObject({ id, conditions: [{ price: 210, condition: "less-than" }], status: "active" });
     expect((await call("DELETE", `/api/alerts/${id}`, ann)).status).toBe(204);
     expect((await call("DELETE", `/api/alerts/${id}`, ann)).status).toBe(404);
   });
@@ -300,17 +302,16 @@ describe("alerts on a line Drawing (#166)", () => {
     locked: false,
     hidden: false,
   };
-  const { price: _price, ...noPrice } = alert;
-  const onTrend = { ...noPrice, target: { kind: "drawing", drawingId: "d-trend" } };
+  const onTrend = { ...alert, conditions: [{ condition: "crossing-up", target: { kind: "drawing", drawingId: "d-trend" } }] };
 
   it("makes one on the User's line, priced where the line is now, and answers the line's level", async () => {
     drawings.put(ANN, trend);
     const made = await call("POST", "/api/alerts", ann, { alert: onTrend });
     expect(made.status).toBe(201);
-    expect(made.body.alert).toMatchObject({ target: { kind: "drawing", drawingId: "d-trend" }, price: 110, line: { tool: "trend", level: 110 } });
+    expect(made.body.alert.conditions).toEqual([{ condition: "crossing-up", target: { kind: "drawing", drawingId: "d-trend" }, price: 110, line: { tool: "trend", level: 110 } }]);
     // Moved: the list answers where it is now.
     drawings.put(ANN, { ...trend, points: [{ time: T - 3600, price: 120 }, trend.points[1]] });
-    expect((await call("GET", "/api/alerts?symbol=AAPL", ann)).body.alerts[0].line).toEqual({ tool: "trend", level: 90 });
+    expect((await call("GET", "/api/alerts?symbol=AAPL", ann)).body.alerts[0].conditions[0].line).toEqual({ tool: "trend", level: 90 });
   });
 
   it("refuses one on a Drawing that isn't the User's line on the symbol", async () => {
@@ -329,22 +330,22 @@ describe("alerts on a line Drawing (#166)", () => {
     drawings.put(ANN, trend);
     await call("POST", "/api/alerts", ann, { alert: onTrend });
     drawings.put(ANN, { ...trend, symbol: "MSFT" });
-    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].conditions[0].line).toBeNull();
     drawings.remove(ANN, "d-trend");
-    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].line).toBeNull();
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].conditions[0].line).toBeNull();
   });
 });
 
 describe("alerts on an Indicator (#171)", () => {
   const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
-  const cross = { ...alert, condition: "crossing", target: { kind: "indicator", of: sma(20), against: sma(50) } };
+  const cross = on({ condition: "crossing", target: { kind: "indicator", of: sma(20), against: sma(50) } });
 
   it("makes one on two Indicators' lines, keeping their parameters resolved, and names the lines", async () => {
     const made = await call("POST", "/api/alerts", ann, {
-      alert: { ...cross, target: { kind: "indicator", of: { indicator: "sma", params: {}, output: "sma" }, against: sma(50) } },
+      alert: on({ condition: "crossing", target: { kind: "indicator", of: { indicator: "sma", params: {}, output: "sma" }, against: sma(50) } }),
     });
     expect(made.status).toBe(201);
-    expect(made.body.alert).toMatchObject({
+    expect(made.body.alert.conditions[0]).toMatchObject({
       price: 0,
       target: { kind: "indicator", of: sma(20), against: sma(50) },
       indicator: { of: "SMA 20", against: "SMA 50", paused: null },
@@ -353,16 +354,16 @@ describe("alerts on an Indicator (#171)", () => {
   });
 
   it("makes one on the price crossing a line, and one on a line crossing a level", async () => {
-    const onPrice = await call("POST", "/api/alerts", ann, { alert: { ...alert, target: { kind: "indicator", of: "price", against: sma(20) } } });
-    expect(onPrice.body.alert).toMatchObject({ price: 0, indicator: { of: null, against: "SMA 20", paused: null } });
+    const onPrice = await call("POST", "/api/alerts", ann, { alert: on({ target: { kind: "indicator", of: "price", against: sma(20) } }) });
+    expect(onPrice.body.alert.conditions[0]).toMatchObject({ price: 0, indicator: { of: null, against: "SMA 20", paused: null } });
     const rsi = { indicator: "rsi", params: { length: 14 }, output: "rsi" };
-    const onLevel = await call("POST", "/api/alerts", ann, { alert: { ...alert, price: 70, target: { kind: "indicator", of: rsi, against: "level" } } });
-    expect(onLevel.body.alert).toMatchObject({ price: 70, indicator: { of: "RSI 14", against: null, paused: null } });
+    const onLevel = await call("POST", "/api/alerts", ann, { alert: on({ price: 70, target: { kind: "indicator", of: rsi, against: "level" } }) });
+    expect(onLevel.body.alert.conditions[0]).toMatchObject({ price: 70, indicator: { of: "RSI 14", against: null, paused: null } });
   });
 
   it("refuses one on an Indicator there isn't, an output it hasn't, parameters it can't take, or the price against a level", async () => {
     const refused = async (target: unknown) => {
-      const res = await call("POST", "/api/alerts", ann, { alert: { ...alert, target } });
+      const res = await call("POST", "/api/alerts", ann, { alert: on({ target }) });
       expect(res.status).toBe(400);
       return res.body.error as string;
     };
@@ -381,15 +382,15 @@ describe("alerts on an Indicator (#171)", () => {
   it("edits the lines an alert watches, and their parameters, checked as a new alert's are (#180)", async () => {
     const made = await call("POST", "/api/alerts", ann, { alert: cross });
     const id = made.body.alert.id as string;
-    const put = (target: unknown, change: Record<string, unknown> = {}) => call("PUT", `/api/alerts/${id}`, ann, { alert: { ...alert, ...change, target } });
+    const put = (target: unknown, change: Record<string, unknown> = {}) => call("PUT", `/api/alerts/${id}`, ann, { alert: on({ ...change, target }) });
     // A line against a level now: an RSI with its length changed, through 70.
     const rsi = { indicator: "rsi", params: { length: 9 }, output: "rsi" };
     const onLevel = await put({ kind: "indicator", of: rsi, against: "level" }, { price: 70 });
     expect(onLevel.status).toBe(200);
-    expect(onLevel.body.alert).toMatchObject({ price: 70, target: { kind: "indicator", of: rsi, against: "level" }, indicator: { of: "RSI 9", against: null } });
+    expect(onLevel.body.alert.conditions[0]).toMatchObject({ price: 70, target: { kind: "indicator", of: rsi, against: "level" }, indicator: { of: "RSI 9", against: null } });
     // The price against a line, its parameters kept resolved; the level goes.
     const onPrice = await put({ kind: "indicator", of: "price", against: { indicator: "ema", params: {}, output: "ema" } }, { price: 70 });
-    expect(onPrice.body.alert).toMatchObject({ price: 0, target: { against: { indicator: "ema", params: { length: 20 }, output: "ema" } }, indicator: { of: null, against: "EMA 20" } });
+    expect(onPrice.body.alert.conditions[0]).toMatchObject({ price: 0, target: { against: { indicator: "ema", params: { length: 20 }, output: "ema" } }, indicator: { of: null, against: "EMA 20" } });
     // Refused as a new alert is, keeping the alert as it was.
     const refused = async (target: unknown) => {
       const res = await put(target);
@@ -409,7 +410,7 @@ describe("alerts on an Indicator (#171)", () => {
     const made = await call("POST", "/api/alerts", ann, { alert: { ...cross, firing: "once-per-bar" } });
     const [checked] = store.active();
     store.recordWatch(checked, { lastFiredBar: "2026-12-29", conditions: [{ lastPrice: 199 }] });
-    await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...cross, firing: "once-per-bar", target: { kind: "indicator", of: sma(5), against: sma(20) } } });
+    await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: on({ condition: "crossing", target: { kind: "indicator", of: sma(5), against: sma(20) } }, { firing: "once-per-bar" }) });
     const [after] = store.active();
     expect(after.state).toEqual({ lastFiredBar: null, conditions: [] });
     expect(after.revision).toBe(checked.revision + 1);
@@ -417,16 +418,88 @@ describe("alerts on an Indicator (#171)", () => {
 
   it("says an alert on a Plugin's Indicator is paused while the Plugin is switched off, keeps it, and lets it be edited", async () => {
     const momentum = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
-    const made = await call("POST", "/api/alerts", ann, { alert: { ...alert, price: 0, target: { kind: "indicator", of: momentum, against: "level" } } });
-    expect(made.body.alert.indicator).toEqual({ of: "Momentum 5", against: null, paused: null });
+    const made = await call("POST", "/api/alerts", ann, { alert: on({ price: 0, target: { kind: "indicator", of: momentum, against: "level" } }) });
+    expect(made.body.alert.conditions[0].indicator).toEqual({ of: "Momentum 5", against: null, paused: null });
     exampleOn = false;
     const listed = await call("GET", "/api/alerts?symbol=AAPL", ann);
     expect(listed.body.alerts).toEqual([
-      expect.objectContaining({ status: "active", indicator: { of: "Momentum 5", against: null, paused: "paused: the example Plugin is switched off" } }),
+      expect.objectContaining({ status: "active", conditions: [expect.objectContaining({ indicator: { of: "Momentum 5", against: null, paused: "paused: the example Plugin is switched off" } })] }),
     ]);
-    const edited = await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...alert, price: 0, status: "paused", target: { kind: "indicator", of: momentum, against: "level" } } });
+    const edited = await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: on({ price: 0, target: { kind: "indicator", of: momentum, against: "level" } }, { status: "paused" }) });
     expect(edited.status).toBe(200);
     exampleOn = true;
-    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].indicator.paused).toBeNull();
+    expect((await call("GET", "/api/alerts", ann)).body.alerts[0].conditions[0].indicator.paused).toBeNull();
+  });
+});
+
+describe("alerts of several conditions (#200)", () => {
+  const T = NOW / 1000;
+  const hline: Drawing = {
+    id: "d-hline",
+    symbol: "AAPL",
+    tool: "hline",
+    points: [{ time: T - 3600, price: 190 }],
+    style: { color: "#4fc3f7", width: 2, dash: "solid" },
+    locked: false,
+    hidden: false,
+  };
+  const sma200 = { indicator: "sma", params: {}, output: "sma" };
+  const rsi = { indicator: "rsi", params: { length: 14 }, output: "rsi" };
+  const several = {
+    ...alert,
+    conditions: [
+      { condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: sma200 } },
+      { condition: "less-than", price: 30, target: { kind: "indicator", of: rsi, against: "level" } },
+      { condition: "crossing-up", target: { kind: "drawing", drawingId: "d-hline" } },
+      { condition: "greater-than", price: 150, symbol: "AAPL" },
+    ],
+  };
+
+  it("makes one, resolving each condition, and answers each with its line or its Indicator's names", async () => {
+    drawings.put(ANN, hline);
+    const made = await call("POST", "/api/alerts", ann, { alert: several });
+    expect(made.status).toBe(201);
+    expect(made.body.alert.conditions).toEqual([
+      { condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: { ...sma200, params: { length: 20 } } }, indicator: { of: null, against: "SMA 20", paused: null } },
+      { condition: "less-than", price: 30, target: { kind: "indicator", of: rsi, against: "level" }, indicator: { of: "RSI 14", against: null, paused: null } },
+      { condition: "crossing-up", price: 190, target: { kind: "drawing", drawingId: "d-hline" }, line: { tool: "hline", level: 190 } },
+      // A condition's symbol is the alert's: it isn't kept.
+      { condition: "greater-than", price: 150 },
+    ]);
+    expect(store.list(ANN)[0].conditions).toHaveLength(4);
+  });
+
+  it("refuses more than five conditions, or one on another symbol, and stores nothing", async () => {
+    const six = { ...alert, conditions: Array.from({ length: 6 }, (_, i) => ({ condition: "greater-than", price: 100 + i })) };
+    const tooMany = await call("POST", "/api/alerts", ann, { alert: six });
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.error).toBe("A Price Alert joins at most 5 conditions.");
+    expect((await call("POST", "/api/alerts", ann, { alert: { ...six, conditions: six.conditions.slice(0, 5) } })).status).toBe(201);
+    store.remove(ANN, store.list(ANN)[0].id);
+
+    const otherSymbol = await call("POST", "/api/alerts", ann, { alert: { ...alert, conditions: [crossUp, { condition: "less-than", price: 400, symbol: "MSFT" }] } });
+    expect(otherSymbol.status).toBe(400);
+    expect(otherSymbol.body.error).toBe("Condition 2: A Price Alert's conditions are all on its symbol, AAPL.");
+    // A line on another symbol is refused as an alert's one line is.
+    drawings.put(ANN, { ...hline, symbol: "MSFT" });
+    const otherLine = await call("POST", "/api/alerts", ann, { alert: several });
+    expect(otherLine.status).toBe(400);
+    expect(otherLine.body.error).toMatch(/^Condition 3: There's no such line Drawing on AAPL/);
+    expect((await call("POST", "/api/alerts", ann, { alert: { ...alert, conditions: [] } })).status).toBe(400);
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("starts the alert watching afresh when it is edited", async () => {
+    const both = { ...alert, firing: "once-per-bar", conditions: [crossUp, { condition: "greater-than", price: 150 }] };
+    const made = await call("POST", "/api/alerts", ann, { alert: both });
+    const [checked] = store.active();
+    store.recordWatch(checked, { lastFiredBar: "1D:2026-12-29", conditions: [{ lastPrice: 201, crossedInBar: "1D:2026-12-29" }, { lastPrice: 201 }] });
+    expect(store.active()[0].state.conditions).toHaveLength(2);
+    // Removing a condition, as the form does.
+    const edited = await call("PUT", `/api/alerts/${made.body.alert.id}`, ann, { alert: { ...both, conditions: [crossUp] } });
+    expect(edited.body.alert.conditions).toEqual([crossUp]);
+    const [after] = store.active();
+    expect(after.state).toEqual({ lastFiredBar: null, conditions: [] });
+    expect(after.revision).toBe(checked.revision + 1);
   });
 });

@@ -6,6 +6,7 @@ import {
   ALERTS_REFRESH_MS,
   createAlert,
   deleteAlert,
+  drawingIdsOf,
   fetchAlerts,
   fetchNotices,
   inputOf,
@@ -48,7 +49,7 @@ export function useAlertActions() {
   const save = useMutation({
     mutationFn: async ({ id, input }: { id: string | null; input: PriceAlertInput }) => {
       // On a Drawing just placed (#166): the server takes the alert once it has the Drawing.
-      if (input.target?.kind === "drawing") await useDrawingsStore.getState().whenSaved(input.target.drawingId);
+      await Promise.all(drawingIdsOf(input).map((id) => useDrawingsStore.getState().whenSaved(id)));
       return id ? updateAlert(id, input) : createAlert(input);
     },
     onSuccess: refresh,

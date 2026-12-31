@@ -21,8 +21,9 @@
 // tries (webhook.ts) run past the round, so a receiver that is down never holds up the checks or
 // the other channels, and how it went is recorded on the notice when they are done.
 //
-// An alert's conditions (#199, one for now) are each read as above, and it is checked only when
-// every one can be: one whose Drawing is gone or whose Indicator waits holds the whole alert.
+// An alert's conditions (#199, up to five joined with AND, #200) are each read as above, every
+// Indicator on the alert's one Bar Interval, and it is checked only when every one can be: one
+// whose Drawing is gone or whose Indicator waits holds the whole alert.
 //
 // An alert past its expiry (#198) isn't checked: by the job's own clock, at the round's start and
 // again once the quotes are in, so a round that runs over midnight New York time never fires one.

@@ -14,7 +14,7 @@ import {
   type PriceAlert,
   type PriceAlertInput,
 } from "../../lib/priceAlerts";
-import PriceAlertForm from "../alerts/PriceAlertForm";
+import PriceAlertForm, { type ConditionViewInfo } from "../alerts/PriceAlertForm";
 import PriceAlertList from "../alerts/PriceAlertList";
 import { useAlertActions } from "../alerts/usePriceAlerts";
 
@@ -30,9 +30,9 @@ type Editing = {
   id: string | null;
   input: PriceAlertInput;
   key: number;
-  line?: PriceAlert["line"];
-  indicator?: PriceAlert["indicator"];
-  /** A new alert on an Indicator: the lines to pick from. */
+  /** What the server answered about each condition (on a line, the line now). */
+  views?: readonly ConditionViewInfo[];
+  /** A new alert: the chart's Indicator lines, which a condition on an Indicator is picked from. */
   lineChoices?: readonly IndicatorLineChoice[];
 };
 
@@ -74,7 +74,7 @@ export default function ChartAlertsMenu({
 
   const startNew = (on: number | Drawing | IndicatorAlertRequest) => {
     save.reset();
-    if (typeof on === "number") setEditing({ id: null, input: newAlertInput(symbol, on, interval), key: Date.now() });
+    if (typeof on === "number") setEditing({ id: null, input: newAlertInput(symbol, on, interval), key: Date.now(), lineChoices: indicatorLines });
     else if ("copyId" in on) {
       const line = indicatorLines.find((l) => l.copyId === on.copyId);
       if (!line) return;
@@ -82,7 +82,7 @@ export default function ChartAlertsMenu({
       setEditing({ id: null, input, key: Date.now(), lineChoices: indicatorLines });
     } else {
       const line = { tool: on.tool, level: lineLevelAt(on, Date.now() / 1000) };
-      setEditing({ id: null, input: newLineAlertInput(on, interval), key: Date.now(), line });
+      setEditing({ id: null, input: newLineAlertInput(on, interval), key: Date.now(), views: [{ line }], lineChoices: indicatorLines });
     }
     setOpen(true);
   };
@@ -133,8 +133,7 @@ export default function ChartAlertsMenu({
             <PriceAlertForm
               key={editing.key}
               initial={editing.input}
-              line={editing.line}
-              indicator={editing.indicator}
+              views={editing.views}
               lineChoices={editing.lineChoices}
               allHours={allHours}
               saving={save.isPending}
@@ -150,7 +149,7 @@ export default function ChartAlertsMenu({
                 empty={alerts ? `No Price Alerts on ${symbol} yet.` : "Loading…"}
                 onEdit={(alert) => {
                   save.reset();
-                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now(), line: alert.line, indicator: alert.indicator });
+                  setEditing({ id: alert.id, input: inputOf(alert), key: Date.now(), views: alert.conditions });
                 }}
               />
               <div className="p-2">

@@ -8,7 +8,8 @@ import type { ReadHistory } from "../indicators/forSymbol.js";
 import { createIndicatorRegistry, defineIndicator } from "../indicators/registry.js";
 import type { HistoryResult } from "../priceHistory.js";
 import { indicatorsRouter } from "../routes/indicators.js";
-import { alertInputOfBody, type AlertFire, type IndicatorLineRef, type PriceAlertBody } from "./alerts.js";
+import type { AlertFire, IndicatorLineRef } from "./alerts.js";
+import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
 import { alertHistorySessions, indicatorAlertCalculator, indicatorAlertPause, withLiveTick } from "./indicatorAlerts.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
@@ -78,10 +79,9 @@ const deps = (): PriceAlertJobDeps => ({
   log: () => {},
 });
 
-// Written as the API takes an alert, its one condition on the alert itself; kept as a condition
-// list of that one (#199).
-const listed = alertInputOfBody;
-const input = (target: PriceAlertBody["target"], change: Partial<PriceAlertBody> = {}): PriceAlertBody => ({
+// An alert of one condition, written with its fields on the alert itself; kept as a condition
+// list of that one (alerts.testSupport.ts).
+const input = (target: OneConditionAlert["target"], change: Partial<OneConditionAlert> = {}): OneConditionAlert => ({
   symbol: "AAPL",
   condition: "crossing-up",
   price: 0,
@@ -357,5 +357,47 @@ describe("the bars an alert reads", () => {
     const seriesOf = indicatorAlertCalculator({ registry, readHistory });
     await seriesOf({ symbol: "AAPL", interval: "1W", sessions: ["core"], target: { kind: "indicator", of: sma(20), against: { indicator: "ema", params: { length: 9 }, output: "ema" } } }, null, 0, false);
     expect(reads).toEqual([{ symbol: "AAPL", window: "5Y", sessions: "core", warmup: 200 }]);
+  });
+});
+
+describe("an alert of several conditions (#200)", () => {
+  // 29 days at 100, then 130 today: the price is above its SMA 5, and Momentum 5 crosses up through 20.
+  const days = tradingDays(30, "2026-12-29");
+  const momentum = { indicator: "example:momentum", params: { length: 5 }, output: "value" };
+  const several = (price: { condition: "greater-than" | "less-than"; price: number }) => ({
+    ...listed(input(undefined)),
+    conditions: [
+      { condition: "greater-than" as const, price: 0, target: { kind: "indicator" as const, of: "price" as const, against: sma(5) } },
+      { condition: "crossing-up" as const, price: 20, target: { kind: "indicator" as const, of: momentum, against: "level" as const } },
+      price,
+    ],
+  });
+  beforeEach(() => {
+    const closes = days.map((_, i) => (i < 29 ? 100 : 130));
+    history = { bars: days.map((time, i) => ({ time, open: closes[i], high: closes[i], low: closes[i], close: closes[i], volume: 0 })), windowStart: days[15] };
+    now = Date.parse("2026-12-29T15:00:00Z");
+    quote = { price: 130, source: "nasdaq", time: null };
+  });
+
+  it("fires only when every condition holds on the bar, its message naming each one", async () => {
+    store.create(ANN, several({ condition: "less-than", price: 120 }));
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    store.create(ANN, several({ condition: "greater-than", price: 120 }));
+    const [notice] = await checkPriceAlerts(deps());
+    expect(notice.message).toBe(
+      "AAPL: price is above its SMA 5 at 106.00 and Momentum 5 at 30.00 crossed up through 20.00 and price is above 120.00 on the 1D bar of 2026-12-29: price 130.00 from Nasdaq, real-time."
+    );
+    expect(fires[0]).toMatchObject({ price: 130, barTime: days[29], conditions: [{ line: "SMA 5", level: 106 }, { subject: "Momentum 5", value: 30 }, {}] });
+    // Every Indicator was read on the alert's one Bar Interval, from one history.
+    expect(new Set(reads.map((r) => r.window))).toEqual(new Set(["1Y"]));
+  });
+
+  it("waits, as a whole, while one condition's Plugin is switched off", async () => {
+    const alert = store.create(ANN, several({ condition: "greater-than", price: 120 }))!;
+    exampleOn = false;
+    expect(await checkPriceAlerts(deps())).toEqual([]);
+    expect(store.get(ANN, alert.id)!.status).toBe("active");
+    exampleOn = true;
+    expect(await checkPriceAlerts(deps())).toHaveLength(1);
   });
 });

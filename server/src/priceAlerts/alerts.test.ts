@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   barStartAt,
+  ALERT_CONDITIONS_MAX,
   alertInputOf as alertInputOfList,
-  alertInputOfBody,
-  alertInputProblem,
+  alertInputProblem as alertInputProblemOfList,
   alertMessage as alertMessageOfList,
   alertShownStatus,
   isAlertExpired,
   barKey,
   barKeyOfBar,
-  alertBodyOf,
   checkAlert as checkConditionList,
   isDelayed,
   NO_ALERT_STATE,
@@ -20,16 +19,24 @@ import {
   type AlertLine,
   type AlertQuote,
   type AlertState,
-  type PriceAlertBody,
 } from "./alerts.js";
+import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
 
-// These tests write an alert as the API takes it, its one condition on the alert itself, and
+// Most of these tests write an alert of one condition with its fields on the alert itself, and
 // check it as it is kept, a condition list of that one (#199).
-type PriceAlertInput = PriceAlertBody;
-const checkAlert = (a: PriceAlertBody, q: AlertQuote | null, state: AlertState, now: number, allHours: boolean, line?: AlertLine) =>
-  checkConditionList(alertInputOfBody(a), q, state, now, allHours, [{ kind: "price", line }]);
-const alertMessage = (a: PriceAlertBody, fire: AlertFire) => alertMessageOfList(alertInputOfBody(a), fire);
-const alertInputOf = (a: PriceAlertBody) => alertBodyOf(alertInputOfList(alertInputOfBody(a)));
+type PriceAlertInput = OneConditionAlert;
+const checkAlert = (a: OneConditionAlert, q: AlertQuote | null, state: AlertState, now: number, allHours: boolean, line?: AlertLine) =>
+  checkConditionList(listed(a), q, state, now, allHours, [{ kind: "price", line }]);
+const alertMessage = (a: OneConditionAlert, fire: AlertFire) => alertMessageOfList(listed(a), fire);
+const alertInputOf = (a: OneConditionAlert) => {
+  const { conditions, ...kept } = alertInputOfList(listed(a));
+  return { ...kept, ...conditions[0] };
+};
+/** The problem with an alert of one condition, written loosely (any field may be the wrong shape). */
+const alertInputProblem = (a: object) => {
+  const { condition, price, target, ...rest } = a as Record<string, unknown>;
+  return alertInputProblemOfList({ ...rest, conditions: [{ condition, price, ...(target !== undefined && { target }) }] });
+};
 
 // The checker (#165): an alert, a quote, the time and what the last check saw in, fire or not out.
 // December is EST, UTC-5: core 09:30-16:00 ET is 14:30-21:00 UTC.
@@ -49,7 +56,7 @@ const alert: PriceAlertInput = {
   note: "",
   status: "active",
 };
-const quote = (price: number, time: number | null = null, source = "nasdaq") => ({ price, source, time });
+const quote = (price: number, time: number | null = null, source = "nasdaq"): AlertQuote => ({ price, source, time });
 
 /** Runs the checker over prices in turn, `stepMs` apart from `start`, and returns which fired. */
 function run(a: PriceAlertInput, prices: number[], start = CORE, stepMs = 60_000, allHours = false) {
@@ -381,9 +388,9 @@ describe("an alert's expiry (#198)", () => {
 });
 
 describe("an alert's condition list (#199)", () => {
-  // Kept as a list, though the API still takes one condition: above 200 AND crossing up 210.
+  // Above 200 AND crossing up 210.
   const both = {
-    ...alertInputOfBody({ ...alert, condition: "greater-than" }),
+    ...listed({ ...alert, condition: "greater-than" }),
     conditions: [
       { condition: "greater-than" as const, price: 200 },
       { condition: "crossing-up" as const, price: 210 },
@@ -405,14 +412,15 @@ describe("an alert's condition list (#199)", () => {
 
   it("keeps each condition's own crossing memory", () => {
     const check = checkConditionList(both, quote(205), { lastFiredBar: null, conditions: [{ lastPrice: 150 }, { lastPrice: 190 }] }, CORE, false);
-    expect(check).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205 }] } });
+    // A crossing of several conditions also keeps the bar it last crossed in (#200): none here.
+    expect(check).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205, crossedInBar: null }] } });
     const onLine = {
       ...both,
       conditions: [{ condition: "greater-than" as const, price: 200 }, { condition: "crossing-up" as const, price: 0, target: { kind: "drawing" as const, drawingId: "d-1" } }],
     };
     const line = { levelAt: () => 210, key: "hline:a", name: "horizontal line" };
     const read = checkConditionList(onLine, quote(205), NO_ALERT_STATE, CORE, false, [{ kind: "price" }, { kind: "price", line }]);
-    expect(read).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205, lastLevel: 210, lineKey: "hline:a" }] } });
+    expect(read).toEqual({ kind: "watch", state: { lastFiredBar: null, conditions: [{ lastPrice: 205 }, { lastPrice: 205, lastLevel: 210, lineKey: "hline:a", crossedInBar: null }] } });
   });
 
   it("is skipped, remembering nothing, when one condition can't be read", () => {
@@ -423,12 +431,119 @@ describe("an alert's condition list (#199)", () => {
     expect(checkConditionList(onRay, quote(250), NO_ALERT_STATE, CORE, false, [{ kind: "price" }])).toEqual({ kind: "skip" });
   });
 
-  it("is moved to and from the API's one condition at the route", () => {
-    const onLine = { ...alert, condition: "crossing-up" as const, price: 105, target: { kind: "drawing" as const, drawingId: "d-1" } };
-    const kept = alertInputOfBody(onLine);
-    expect(kept.conditions).toEqual([{ condition: "crossing-up", price: 105, target: { kind: "drawing", drawingId: "d-1" } }]);
-    expect("condition" in kept || "price" in kept || "target" in kept).toBe(false);
-    expect(alertBodyOf(kept)).toEqual(onLine);
-    expect("target" in alertBodyOf(alertInputOfBody(alert))).toBe(false);
+});
+
+describe("multi-condition alerts (#200)", () => {
+  // The price crossing up 210 AND above 200, then the price above 200 AND crossing up 210, on 5m bars.
+  const perBar = { ...listed(alert), firing: "once-per-bar" as const, interval: "5m" as const };
+  const crossAndLevel = {
+    ...perBar,
+    conditions: [
+      { condition: "crossing-up" as const, price: 210 },
+      { condition: "greater-than" as const, price: 205 },
+    ],
+  };
+  // 15:00 UTC starts a 5m bar; 15:05 the next.
+  const BAR = at("2026-12-29T15:00:00Z");
+
+  /** Runs the checker over [price, at] pairs, as `run` does, and returns which fired. */
+  function runAt(a: Parameters<typeof checkConditionList>[0], checks: Array<[number, number]>) {
+    let state: AlertState = NO_ALERT_STATE;
+    return checks.map(([p, t]) => {
+      const check = checkConditionList(a, quote(p), state, t, false);
+      if (check.kind !== "skip") state = check.state;
+      return check.kind === "fire";
+    });
+  }
+
+  it("counts a crossing for the rest of the bar it happens in, so a level that comes to hold later in that bar fires it", () => {
+    // Up through 210 at 15:01 (the level 220 doesn't hold), then above 220 at 15:03: both in the 15:00 bar.
+    const later = { ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { condition: "greater-than" as const, price: 220 }] };
+    expect(runAt(later, [[209, BAR], [211, BAR + 60_000], [221, BAR + 180_000]])).toEqual([false, false, true]);
+  });
+
+  it("doesn't count a crossing in a later bar", () => {
+    const later = { ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { condition: "greater-than" as const, price: 220 }] };
+    // Up through 210 at 15:01; above 220 only at 15:06, in the next bar, with no new crossing.
+    expect(runAt(later, [[209, BAR], [211, BAR + 60_000], [221, BAR + 360_000]])).toEqual([false, false, false]);
+  });
+
+  it("counts a level only while it holds", () => {
+    // Above 205 at 15:00 (no cross yet), below it at 15:01, then up through 210 at 15:02: both hold only then.
+    expect(runAt(crossAndLevel, [[206, BAR], [204, BAR + 60_000], [211, BAR + 120_000]])).toEqual([false, false, true]);
+    const fallen = { ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { condition: "less-than" as const, price: 200 }] };
+    // Below 200 at 15:00, then crossing up 210 at 15:01: below 200 no longer holds when the cross happens.
+    expect(runAt(fallen, [[199, BAR], [209, BAR + 30_000], [211, BAR + 60_000]])).toEqual([false, false, false]);
+  });
+
+  it("fires once in the bar the last condition comes to hold, and again in a later bar only when they all hold there", () => {
+    expect(
+      runAt(crossAndLevel, [
+        [209, BAR],
+        [211, BAR + 60_000], // crosses up and is above 205: fires
+        [212, BAR + 120_000], // still in the bar: fired already
+        [213, BAR + 360_000], // the next bar: above 205, but no cross in it
+        [209, BAR + 400_000],
+        [211, BAR + 420_000], // crosses again in that bar: fires
+      ])
+    ).toEqual([false, true, false, false, false, true]);
+  });
+
+  it("starts a crossing's bar afresh when its line moves", () => {
+    const onLine = {
+      ...crossAndLevel,
+      conditions: [{ condition: "crossing-up" as const, price: 0, target: { kind: "drawing" as const, drawingId: "d-1" } }, { condition: "greater-than" as const, price: 220 }],
+    };
+    const line = { levelAt: () => 210, key: "hline:a", name: "horizontal line" };
+    const moved = { ...line, key: "hline:b" };
+    let check = checkConditionList(onLine, quote(209), NO_ALERT_STATE, BAR, false, [{ kind: "price", line }, { kind: "price" }]);
+    if (check.kind === "skip") throw new Error("skipped");
+    check = checkConditionList(onLine, quote(211), check.state, BAR + 60_000, false, [{ kind: "price", line }, { kind: "price" }]);
+    if (check.kind === "skip") throw new Error("skipped");
+    expect(check.state.conditions[0].crossedInBar).toBe(barKey("5m", BAR, false));
+    // Moved, the cross before the move no longer counts.
+    expect(checkConditionList(onLine, quote(221), check.state, BAR + 120_000, false, [{ kind: "price", line: moved }, { kind: "price" }]).kind).toBe("watch");
+  });
+
+  it("says what fired for every condition, and names every one in the message", () => {
+    const onIndicator = {
+      ...crossAndLevel,
+      interval: "1D" as const,
+      conditions: [
+        { condition: "greater-than" as const, price: 0, target: { kind: "indicator" as const, of: "price" as const, against: { indicator: "sma", params: { length: 200 }, output: "sma" } } },
+        { condition: "less-than" as const, price: 30, target: { kind: "indicator" as const, of: { indicator: "rsi", params: { length: 14 }, output: "rsi" }, against: "level" as const } },
+        { condition: "crossing-up" as const, price: 180 },
+      ],
+    };
+    const fire: AlertFire = {
+      price: 181.2,
+      source: "nasdaq",
+      delayed: false,
+      at: CORE,
+      barTime: Date.parse("2026-12-29T00:00:00Z") / 1000,
+      conditions: [{ level: 175, line: "SMA 200", value: 181.2, barTime: 0 }, { level: 30, subject: "RSI 14", value: 28.5, barTime: 0 }, {}],
+    };
+    expect(alertMessageOfList({ ...onIndicator, note: "Buy?" }, fire)).toBe(
+      "AAPL: price is above its SMA 200 at 175.00 and RSI 14 at 28.50 is below 30.00 and price crossed up through 180.00 on the 1D bar of 2026-12-29: price 181.20 from Nasdaq, real-time. Buy?"
+    );
+    const check = checkConditionList(crossAndLevel, quote(211), { lastFiredBar: null, conditions: [{ lastPrice: 209 }, { lastPrice: 209 }] }, BAR, false);
+    expect(check).toMatchObject({ kind: "fire", fire: { price: 211, conditions: [{}, {}] } });
+    if (check.kind === "fire") expect("barTime" in check.fire).toBe(false);
+  });
+
+  it(`takes up to ${ALERT_CONDITIONS_MAX} conditions on the alert's own symbol, and refuses more or another symbol's`, () => {
+    const five = { ...crossAndLevel, conditions: Array.from({ length: 5 }, (_, i) => ({ condition: "greater-than" as const, price: 100 + i })) };
+    expect(alertInputProblemOfList(five)).toBeNull();
+    expect(alertInputProblemOfList({ ...five, conditions: [...five.conditions, { condition: "less-than", price: 300 }] })).toMatch(/at most 5 conditions/);
+    expect(alertInputProblemOfList({ ...five, conditions: [] })).toMatch(/at least one/);
+    expect(alertInputProblemOfList({ ...five, conditions: undefined })).toMatch(/list of conditions/);
+    expect(alertInputProblemOfList({ ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { ...crossAndLevel.conditions[1], symbol: "AAPL" }] })).toBeNull();
+    expect(alertInputProblemOfList({ ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { ...crossAndLevel.conditions[1], symbol: "MSFT" }] })).toBe(
+      "Condition 2: A Price Alert's conditions are all on its symbol, AAPL."
+    );
+    expect(alertInputProblemOfList({ ...crossAndLevel, conditions: [crossAndLevel.conditions[0], { condition: "less-than", price: -1 }] })).toMatch(/^Condition 2: .*price/);
+    // A condition's own symbol is never kept: every one is on the alert's.
+    const kept = alertInputOfList({ ...crossAndLevel, conditions: [{ ...crossAndLevel.conditions[0], symbol: "AAPL" } as never, crossAndLevel.conditions[1]] });
+    expect(kept.conditions[0]).toEqual({ condition: "crossing-up", price: 210 });
   });
 });

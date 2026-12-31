@@ -266,8 +266,7 @@ describe("the chart types", () => {
       {
         id: "a1",
         symbol: "AAPL",
-        condition: "crossing",
-        price: 120,
+        conditions: [{ condition: "crossing", price: 120 }],
         firing: "once",
         interval: "1D",
         sessions: ["core"],

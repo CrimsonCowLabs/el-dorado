@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
-import { alertInputOfBody, type PriceAlertBody } from "./alerts.js";
+import { listed, type OneConditionAlert } from "./alerts.testSupport.js";
 import type { ChannelConfigs, DeliveryResult } from "./delivery.js";
 import type { AlertWebhook, WebhookPayload } from "./webhook.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
@@ -14,10 +14,9 @@ const ANN = 1;
 const BEA = 2;
 const CORE = Date.parse("2026-12-29T15:00:00Z"); // 10:00 ET
 const LATE = Date.parse("2026-12-29T22:00:00Z"); // 17:00 ET
-// Written as the API takes an alert, its one condition on the alert itself; kept as a condition
-// list of that one (#199).
-const listed = alertInputOfBody;
-const input: PriceAlertBody = {
+// An alert of one condition, written with its fields on the alert itself; kept as a condition
+// list of that one (alerts.testSupport.ts).
+const input: OneConditionAlert = {
   symbol: "AAPL",
   condition: "crossing",
   price: 200,
@@ -214,7 +213,7 @@ describe("checkPriceAlerts on line Drawings (#166)", () => {
     locked: false,
     hidden: false,
   });
-  const onLine: PriceAlertBody = { ...input, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-line" } };
+  const onLine: OneConditionAlert = { ...input, condition: "crossing-up", target: { kind: "drawing", drawingId: "d-line" } };
 
   it("fires when the price crosses a rising trend line where it is now, with no browser open", async () => {
     // From 100 an hour before CORE, rising 10 an hour: 110 at CORE, 110.5 three minutes on.

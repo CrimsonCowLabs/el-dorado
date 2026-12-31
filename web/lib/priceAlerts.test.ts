@@ -20,6 +20,10 @@ import {
   lineOptionKey,
   expiryProblem,
   isPastExpiry,
+  ALERT_CONDITIONS_MAX,
+  addConditionProblem,
+  alertWaiting,
+  type AlertConditionView,
   type PriceAlert,
 } from "./priceAlerts";
 import type { IndicatorInfo } from "./indicatorsApi";
@@ -35,13 +39,17 @@ const alert = {
   lastFiredAt: null,
   allHours: false,
 } satisfies PriceAlert;
+/** An alert with its one condition changed. */
+const one = <A extends { conditions: readonly AlertConditionView[] }>(a: A, change: Partial<AlertConditionView>): A => ({
+  ...a,
+  conditions: [{ ...a.conditions[0], ...change }],
+});
 
 describe("a new alert", () => {
   it("crosses the price picked, once, in core, at the chart's Bar Interval", () => {
     expect(newAlertInput("AAPL", 201.23456, "1h")).toEqual({
       symbol: "AAPL",
-      condition: "crossing",
-      price: 201.23,
+      conditions: [{ condition: "crossing", price: 201.23 }],
       firing: "once",
       interval: "1h",
       sessions: ["core"],
@@ -59,7 +67,7 @@ describe("a new alert", () => {
 describe("describeAlert", () => {
   it("reads as its condition, firing and Market Sessions", () => {
     expect(describeAlert(alert)).toBe("Crossing 200.00 · once · core");
-    expect(describeAlert({ ...alert, condition: "crossing-up", firing: "once-per-bar", sessions: ["early", "core"] })).toBe(
+    expect(describeAlert({ ...one(alert, { condition: "crossing-up" }), firing: "once-per-bar", sessions: ["early", "core"] })).toBe(
       "Crossing up 200.00 · once per bar (5m) · early, core"
     );
     expect(describeAlert({ ...alert, sessions: ["overnight", "early", "core", "late"] })).toMatch(/all sessions$/);
@@ -70,8 +78,8 @@ describe("describeAlert", () => {
 describe("an alert's draft", () => {
   it("needs a price above 0 and, for a stock, a Market Session", () => {
     expect(alertDraftProblem(alert, false)).toBeNull();
-    expect(alertDraftProblem({ ...alert, price: Number.NaN }, false)).toMatch(/price/);
-    expect(alertDraftProblem({ ...alert, price: 0 }, false)).toMatch(/price/);
+    expect(alertDraftProblem(one(alert, { price: Number.NaN }), false)).toMatch(/price/);
+    expect(alertDraftProblem(one(alert, { price: 0 }), false)).toMatch(/price/);
     expect(alertDraftProblem({ ...alert, sessions: [] }, false)).toMatch(/Market Session/);
     expect(alertDraftProblem({ ...alert, sessions: [] }, true)).toBeNull();
   });
@@ -95,7 +103,7 @@ describe("chartAlertLines", () => {
   it("draws only the active alerts", () => {
     const paused = { ...alert, id: "a-2", status: "paused" as const };
     const triggered = { ...alert, id: "a-3", status: "triggered" as const };
-    expect(chartAlertLines([alert, paused, triggered]).map((a) => a.id)).toEqual(["a-1"]);
+    expect(chartAlertLines([alert, paused, triggered])).toEqual([{ key: "a-1:0", alertId: "a-1", price: 200 }]);
     expect(chartAlertLines(undefined)).toEqual([]);
   });
 });
@@ -121,7 +129,7 @@ describe("an alert on a line Drawing (#166)", () => {
     { time: T0, price: 100 },
     { time: T0 + 3600, price: 110 },
   ]);
-  const onLine: PriceAlert = { ...alert, price: 120, target: { kind: "drawing", drawingId: trend.id }, line: { tool: "trend", level: 120.5 } };
+  const onLine: PriceAlert = one(alert, { price: 120, target: { kind: "drawing", drawingId: trend.id }, line: { tool: "trend", level: 120.5 } });
 
   it("reads the line where the server does: a trend line carried on, a ray one way only", () => {
     expect(lineLevelAt(trend, T0 + 7200)).toBeCloseTo(120);
@@ -140,30 +148,28 @@ describe("an alert on a line Drawing (#166)", () => {
   it("starts as crossing the line, named by its Drawing", () => {
     expect(newLineAlertInput(trend, "1h", T0 + 7200)).toMatchObject({
       symbol: "AAPL",
-      condition: "crossing",
-      price: 120,
+      conditions: [{ condition: "crossing", price: 120, target: { kind: "drawing", drawingId: trend.id } }],
       firing: "once",
       interval: "1h",
-      target: { kind: "drawing", drawingId: trend.id },
     });
   });
 
   it("reads as its line and where the line is now, or that its Drawing is gone", () => {
     expect(describeAlert(onLine)).toBe("Crossing Trend line, now 120.50 · once · core");
-    expect(describeAlert({ ...onLine, line: null })).toBe("Crossing a Drawing that's gone · once · core");
+    expect(describeAlert(one(onLine, { line: null }))).toBe("Crossing a Drawing that's gone · once · core");
   });
 
   it("isn't a price line on the chart: its Drawing is marked instead", () => {
-    const paused = { ...onLine, id: "a-2", status: "paused" as const, target: { kind: "drawing" as const, drawingId: "other" } };
-    expect(chartAlertLines([alert, onLine])).toEqual([alert]);
+    const paused = { ...one(onLine, { target: { kind: "drawing" as const, drawingId: "other" } }), id: "a-2", status: "paused" as const };
+    expect(chartAlertLines([alert, onLine]).map((l) => l.alertId)).toEqual([alert.id]);
     expect([...activeLineAlerts([alert, onLine, paused])]).toEqual([trend.id]);
     expect(alertsOnDrawing([alert, onLine, paused], trend.id)).toEqual([onLine]);
   });
 
   it("needs no price of its own, and keeps its Drawing when edited", () => {
-    expect(alertDraftProblem({ ...inputOf(onLine), price: Number.NaN }, false)).toBeNull();
-    expect(inputOf(onLine).target).toEqual({ kind: "drawing", drawingId: trend.id });
-    expect("target" in inputOf(alert)).toBe(false);
+    expect(alertDraftProblem(one(inputOf(onLine), { price: Number.NaN }), false)).toBeNull();
+    expect(inputOf(onLine).conditions).toEqual([{ condition: "crossing", price: 120, target: { kind: "drawing", drawingId: trend.id } }]);
+    expect("target" in inputOf(alert).conditions[0]).toBe(false);
   });
 });
 
@@ -171,17 +177,18 @@ describe("an alert on an Indicator (#171)", () => {
   const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
   const line = { key: "c1:sma", copyId: "c1", ref: sma(20), label: "SMA 20", last: 101.237 };
   const cross: PriceAlert = {
-    ...alert,
-    condition: "crossing-up",
-    price: 0,
+    ...one(alert, {
+      condition: "crossing-up",
+      price: 0,
+      target: { kind: "indicator", of: sma(20), against: sma(50) },
+      indicator: { of: "SMA 20", against: "SMA 50", paused: null },
+    }),
     interval: "1D",
-    target: { kind: "indicator", of: sma(20), against: sma(50) },
-    indicator: { of: "SMA 20", against: "SMA 50", paused: null },
   };
 
   it("starts as the price crossing a line over the price, or a pane line crossing a level at its last value", () => {
-    expect(newIndicatorAlertInput("AAPL", line, true, "1h")).toMatchObject({ price: 0, interval: "1h", target: { kind: "indicator", of: "price", against: sma(20) } });
-    expect(newIndicatorAlertInput("AAPL", line, false, "1h")).toMatchObject({ price: 101.24, target: { kind: "indicator", of: sma(20), against: "level" } });
+    expect(newIndicatorAlertInput("AAPL", line, true, "1h")).toMatchObject({ interval: "1h", conditions: [{ price: 0, target: { kind: "indicator", of: "price", against: sma(20) } }] });
+    expect(newIndicatorAlertInput("AAPL", line, false, "1h")).toMatchObject({ conditions: [{ price: 101.24, target: { kind: "indicator", of: sma(20), against: "level" } }] });
     // With the chart's EXT on, in every session, so it is calculated on the bars that chart shows.
     expect(newIndicatorAlertInput("AAPL", line, true, "5m", true).sessions).toEqual(["overnight", "early", "core", "late"]);
     expect(newIndicatorAlertInput("AAPL", line, true, "5m").sessions).toEqual(["core"]);
@@ -189,7 +196,7 @@ describe("an alert on an Indicator (#171)", () => {
 
   it("reads as its lines, its Bar Interval, firing and sessions", () => {
     expect(describeAlert(cross)).toBe("SMA 20 crossing up SMA 50 (1D bars) · once · core");
-    const onLevel = { ...cross, price: 70, target: { kind: "indicator" as const, of: sma(14), against: "level" as const }, indicator: { of: "RSI 14", against: null, paused: null } };
+    const onLevel = one(cross, { price: 70, target: { kind: "indicator" as const, of: sma(14), against: "level" as const }, indicator: { of: "RSI 14", against: null, paused: null } });
     expect(describeAlert({ ...onLevel, firing: "once-per-bar" })).toBe("RSI 14 crossing up 70.00 (1D bars) · once per bar · core");
   });
 
@@ -201,10 +208,10 @@ describe("an alert on an Indicator (#171)", () => {
 
   it("needs a line, two different ones, and a level that is a number", () => {
     expect(alertDraftProblem(inputOf(cross), false)).toBeNull();
-    expect(alertDraftProblem({ ...inputOf(cross), target: { kind: "indicator", of: sma(20), against: sma(20) } }, false)).toBe("Pick two different lines.");
-    expect(alertDraftProblem({ ...inputOf(cross), target: { kind: "indicator", of: "price", against: "level" } }, false)).toBe("Pick an Indicator's line for the alert.");
-    expect(alertDraftProblem({ ...inputOf(cross), price: Number.NaN, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBe("Enter a level.");
-    expect(alertDraftProblem({ ...inputOf(cross), price: -1.5, target: { kind: "indicator", of: sma(20), against: "level" } }, false)).toBeNull();
+    expect(alertDraftProblem(one(inputOf(cross), { target: { kind: "indicator", of: sma(20), against: sma(20) } }), false)).toBe("Pick two different lines.");
+    expect(alertDraftProblem(one(inputOf(cross), { target: { kind: "indicator", of: "price", against: "level" } }), false)).toBe("Pick an Indicator's line for the alert.");
+    expect(alertDraftProblem(one(inputOf(cross), { price: Number.NaN, target: { kind: "indicator", of: sma(20), against: "level" } }), false)).toBe("Enter a level.");
+    expect(alertDraftProblem(one(inputOf(cross), { price: -1.5, target: { kind: "indicator", of: sma(20), against: "level" } }), false)).toBeNull();
   });
 });
 
@@ -277,5 +284,60 @@ describe("an alert's expiry (#198)", () => {
 
   it("draws no line for an expired alert", () => {
     expect(chartAlertLines([{ ...alert, status: "expired", expiresOn: "2020-01-15" }])).toEqual([]);
+  });
+});
+
+describe("an alert of several conditions (#200)", () => {
+  const sma = (length: number) => ({ indicator: "sma", params: { length }, output: "sma" });
+  const rsi = { indicator: "rsi", params: { length: 14 }, output: "rsi" };
+  const T0 = 1_767_000_000;
+  const hline = newDrawing("AAPL", "hline", [{ time: T0, price: 150 }]);
+  const several: PriceAlert = {
+    ...alert,
+    interval: "1D",
+    conditions: [
+      { condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: sma(200) }, indicator: { of: null, against: "SMA 200", paused: null } },
+      { condition: "less-than", price: 30, target: { kind: "indicator", of: rsi, against: "level" }, indicator: { of: "RSI 14", against: null, paused: "paused: the example Plugin is switched off" } },
+      { condition: "greater-than", price: 180 },
+      { condition: "crossing-up", price: 150, target: { kind: "drawing", drawingId: hline.id }, line: { tool: "hline", level: 150 } },
+    ],
+  };
+
+  it("reads as every condition joined with and, on its Bar Interval's bars", () => {
+    expect(describeAlert(several)).toBe(
+      "Price greater than SMA 200 and RSI 14 less than 30.00 and Price greater than 180.00 and Price crossing up Horizontal line, now 150.00 (1D bars) · once · core"
+    );
+    const twoPrices = { ...alert, conditions: [alert.conditions[0], { condition: "less-than" as const, price: 250 }] };
+    expect(describeAlert({ ...twoPrices, firing: "once-per-bar" })).toBe("Price crossing 200.00 and Price less than 250.00 (5m bars) · once per bar · core");
+  });
+
+  it("draws a line for each of its prices, marks its Drawing, and says why one of its Indicators waits", () => {
+    expect(chartAlertLines([several])).toEqual([{ key: "a-1:2", alertId: "a-1", price: 180 }]);
+    expect([...activeLineAlerts([several])]).toEqual([hline.id]);
+    expect(alertsOnDrawing([several], hline.id)).toEqual([several]);
+    expect(alertWaiting(several)).toBe("paused: the example Plugin is switched off");
+    expect(alertWaiting(alert)).toBeNull();
+  });
+
+  it("is sent as its conditions' own fields", () => {
+    expect(inputOf(several).conditions).toEqual([
+      { condition: "greater-than", price: 0, target: { kind: "indicator", of: "price", against: sma(200) } },
+      { condition: "less-than", price: 30, target: { kind: "indicator", of: rsi, against: "level" } },
+      { condition: "greater-than", price: 180 },
+      { condition: "crossing-up", price: 150, target: { kind: "drawing", drawingId: hline.id } },
+    ]);
+  });
+
+  it(`takes up to ${ALERT_CONDITIONS_MAX} conditions, at least one, and says which one is wrong`, () => {
+    const input = inputOf(several);
+    expect(alertDraftProblem(input, false)).toBeNull();
+    expect(alertDraftProblem({ ...input, conditions: [...input.conditions, { condition: "less-than", price: 1 }] }, false)).toBeNull();
+    const six = { ...input, conditions: [...input.conditions, { condition: "less-than" as const, price: 1 }, { condition: "less-than" as const, price: 2 }] };
+    expect(alertDraftProblem(six, false)).toBe("An alert joins at most 5 conditions.");
+    expect(addConditionProblem(six.conditions.slice(0, 5))).toBe("An alert joins at most 5 conditions.");
+    expect(addConditionProblem(input.conditions)).toBeNull();
+    expect(alertDraftProblem({ ...input, conditions: [] }, false)).toBe("Add a condition.");
+    const bad = { ...input, conditions: [input.conditions[0], { condition: "less-than" as const, price: Number.NaN }] };
+    expect(alertDraftProblem(bad, false)).toBe("Condition 2: Enter a price above 0.");
   });
 });

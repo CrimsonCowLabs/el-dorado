@@ -25,20 +25,21 @@
 // an alert can be made again as it was (undoing a Drawing's delete); asking for a date in the
 // future is the app's to do.
 //
-// An alert on a line Drawing (#166) names it in `target`; the Drawing must be one of the User's
-// lines on the alert's symbol (400 otherwise), and the alert's `price` is set to the line's level
-// now. Each such alert is answered with `line`: the Drawing's tool and its level now, or null
-// when the Drawing is gone.
+// What an alert watches is its `conditions` (#199, #200): one to five, joined with AND, each
+// `{ condition, price, target? }`, all on the alert's symbol (a condition may say `symbol`, which
+// must be the alert's; 400 for more than five, or one on another symbol).
 //
-// An alert on an Indicator (#171) names its lines in `target` ({ kind: "indicator", of, against }):
-// each a registered Indicator's key, parameters and output (400 otherwise), its parameters kept
-// resolved, every one; `price` is the level for one `against` a level, else 0. Each such alert is
-// answered with `indicator`: its lines' names (`of` null for the price, `against` null for the
-// level) and, while it waits on a switched-off Plugin, why (`paused`), else null.
+// A condition on a line Drawing (#166) names it in `target`; the Drawing must be one of the
+// User's lines on the alert's symbol (400 otherwise), and the condition's `price` is set to the
+// line's level now. Each such condition is answered with `line`: the Drawing's tool and its level
+// now, or null when the Drawing is gone.
 //
-// An alert holds a condition list (#199), one for now; the API takes and answers that one
-// condition's fields (`condition`, `price`, `target`) on the alert itself, as it always has
-// (PriceAlertBody), translated here and nowhere else.
+// A condition on an Indicator (#171) names its lines in `target` ({ kind: "indicator", of,
+// against }): each a registered Indicator's key, parameters and output (400 otherwise), its
+// parameters kept resolved, every one; `price` is the level for one `against` a level, else 0.
+// Each such condition is answered with `indicator`: its lines' names (`of` null for the price,
+// `against` null for the level) and, while it waits on a switched-off Plugin, why (`paused`),
+// else null.
 //
 // An alert that isn't the shape (priceAlerts/alerts.ts) answers 400, and one more than
 // ALERTS_PER_USER 409; neither changes what is stored. A channel's test sends one message with
@@ -52,15 +53,14 @@ import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
 import {
   ALERT_BAR_INTERVALS,
-  alertInputOfBody,
   alertInputProblem,
   barStartAt,
-  alertBodyOf,
+  conditionProblemOf,
   isAlertSymbol,
   isIndicatorTarget,
-  type PriceAlertBody,
   type PriceAlertInput,
 } from "../priceAlerts/alerts.js";
+import type { Condition } from "../priceAlerts/conditions.js";
 import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
@@ -167,43 +167,53 @@ async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "loo
 
 function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, webhook: webhookDeps = {}, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
-  const view = (userId: number) => (kept: PriceAlert) => {
-    const alert = alertBodyOf(kept);
-    const shown = { ...alert, allHours: allHours(alert.symbol) };
-    if (!alert.target) return shown;
-    if (isIndicatorTarget(alert.target)) {
-      const names = indicatorAlertNames(indicators, alert.target);
-      const indicator = { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(indicators, alert.target) };
-      return { ...shown, indicator };
+  /** A condition as the API answers it: on a line, the line now; on an Indicator, its lines' names. */
+  const conditionView = (userId: number, symbol: string) => (condition: Condition) => {
+    const { target } = condition;
+    if (!target) return condition;
+    if (isIndicatorTarget(target)) {
+      const names = indicatorAlertNames(indicators, target);
+      return { ...condition, indicator: { of: names.subject ?? null, against: names.line ?? null, paused: indicatorAlertPause(indicators, target) } };
     }
-    const drawing = alertLineOf(drawingOf(userId, alert.target.drawingId), alert.symbol);
-    const line = drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null;
-    return { ...shown, line };
+    const drawing = alertLineOf(drawingOf(userId, target.drawingId), symbol);
+    return { ...condition, line: drawing ? { tool: drawing.tool, level: lineLevelAt(drawing, now()) } : null };
   };
-  const inputOf = (body: unknown, userId: number): { input: PriceAlertInput } | { error: string } => {
-    const parsed = checkedBodyOf(body, userId);
-    return "error" in parsed ? parsed : { input: alertInputOfBody(parsed.input) };
-  };
-  /** The body's alert, checked, its Drawing's level or Indicator's lines resolved, in the API's shape. */
-  const checkedBodyOf = (body: unknown, userId: number): { input: PriceAlertBody } | { error: string } => {
-    const alert: unknown = (body as { alert?: unknown } | undefined)?.alert;
-    const problem = alertInputProblem(alert);
-    if (problem) return { error: problem };
-    const input = alert as PriceAlertBody;
-    if (!input.target) return { input };
-    if (isIndicatorTarget(input.target)) {
-      const resolved = resolveIndicatorTarget(indicators, input.target);
+  const view = (userId: number) => (alert: PriceAlert) => ({
+    ...alert,
+    conditions: alert.conditions.map(conditionView(userId, alert.symbol)),
+    allHours: allHours(alert.symbol),
+  });
+  /** One condition of the body's alert, its Drawing's level or Indicator's lines resolved. */
+  const resolvedCondition = (condition: Condition, symbol: string, userId: number): { condition: Condition } | { error: string } => {
+    const { target } = condition;
+    if (!target) return { condition };
+    if (isIndicatorTarget(target)) {
+      const resolved = resolveIndicatorTarget(indicators, target);
       if ("error" in resolved) return { error: resolved.error };
-      return { input: { ...input, target: resolved.target, price: resolved.target.against === "level" ? input.price : 0 } };
+      return { condition: { ...condition, target: resolved.target, price: resolved.target.against === "level" ? condition.price : 0 } };
     }
-    // On a line: one of the User's on this symbol, and the alert's price is its level now.
-    const drawing = alertLineOf(drawingOf(userId, input.target.drawingId), input.symbol);
+    // On a line: one of the User's on this symbol, and the condition's price is its level now.
+    const drawing = alertLineOf(drawingOf(userId, target.drawingId), symbol);
     if (!drawing) {
-      return { error: `There's no such line Drawing on ${input.symbol}: an alert goes on a trend line, ray, extended line, horizontal line or horizontal ray.` };
+      return { error: `There's no such line Drawing on ${symbol}: an alert goes on a trend line, ray, extended line, horizontal line or horizontal ray.` };
     }
     const price = lineAlertPrice(drawing, now());
     if (price === null) return { error: "That line has no price above 0 for an alert." };
-    return { input: { ...input, price } };
+    return { condition: { ...condition, price } };
+  };
+  /** The body's alert, checked, each condition's Drawing level or Indicator lines resolved. */
+  const inputOf = (body: unknown, userId: number): { input: PriceAlertInput } | { error: string } => {
+    const alert: unknown = (body as { alert?: unknown } | undefined)?.alert;
+    const problem = alertInputProblem(alert);
+    if (problem) return { error: problem };
+    const input = alert as PriceAlertInput;
+    const conditions: Condition[] = [];
+    for (const [i, condition] of input.conditions.entries()) {
+      const resolved = resolvedCondition(condition, input.symbol, userId);
+      if ("error" in resolved) return { error: conditionProblemOf(resolved.error, i, input.conditions.length) };
+      conditions.push(resolved.condition);
+    }
+    return { input: { ...input, conditions } };
   };
 
   router.get("/", (req, res) => {

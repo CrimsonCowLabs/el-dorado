@@ -1227,7 +1227,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     }
   }, [compareSymbols, allCompared, aligned, priceSeries, drawn]);
 
-  // Each active Price Alert (#165) is a dashed amber line at its price, drawn again when the
+  // Each active Price Alert (#165) is a dashed amber line at each price it watches (#200), drawn again when the
   // series are rebuilt (which takes the old lines with them) or the alerts change.
   const alertLines = useMemo(() => chartAlertLines(symbolAlerts?.alerts), [symbolAlerts]);
   useEffect(() => {

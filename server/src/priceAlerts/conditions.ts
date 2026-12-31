@@ -2,8 +2,8 @@
 // of which must hold, a flat AND with no OR and no nesting. Each condition is one of the shapes a
 // Price Alert has always had: the price against a level, against a line Drawing (#166) or against
 // an Indicator's line, or an Indicator's line against a level or another line (#171). A Price
-// Alert holds a list of one for now; multi-condition alerts (#200), Watchlist alerts, the 1D
-// screener (#202) and the backtester (#204) build on the same list.
+// Alert holds up to five (#200); Watchlist alerts, the 1D screener (#202) and the backtester
+// (#204) build on the same list.
 //
 // This module is pure: a condition's shape, a comparison on a pair of values or on bar series,
 // and how a list's checks combine. What a condition is checked against (a live quote, a line
