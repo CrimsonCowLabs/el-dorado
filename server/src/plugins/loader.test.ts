@@ -867,6 +867,8 @@ describe("a Market Data Source", () => {
   afterEach(() => setSettingsStore(null));
 
   const quotes = async (symbols: readonly string[]) => symbols.map((symbol) => ({ symbol, price: 1 }));
+  /** Every source has option chains (Plugin API 2.12.0, #189); this one serves none. */
+  const optionChains = async () => null;
   const registering =
     (source: unknown): ServerPluginEntry =>
     (api) =>
@@ -874,8 +876,8 @@ describe("a Market Data Source", () => {
 
   it("is offered for quotes, in plugins config order, under the plugin's id", async () => {
     const { marketDataSources, log, load } = setup({
-      a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes }) }) },
-      b: { pkg: manifest("b"), entry: async () => ({ default: registering({ quotes }) }) },
+      a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes, optionChains }) }) },
+      b: { pkg: manifest("b"), entry: async () => ({ default: registering({ quotes, optionChains }) }) },
     });
     await load(["b", "a"]);
     expect(log).not.toHaveBeenCalled();
@@ -884,9 +886,8 @@ describe("a Market Data Source", () => {
 
   it("is offered for Price Bars and option chains by a source that names them, and only for those", async () => {
     const priceBars = async () => [{ time: 1, open: 1, high: 1, low: 1, close: 1 }];
-    const optionChains = async () => null;
     const { marketDataSources, log, load } = setup({
-      bars: { pkg: manifest("bars"), entry: async () => ({ default: registering({ priceBars }) }) },
+      bars: { pkg: manifest("bars"), entry: async () => ({ default: registering({ priceBars, optionChains }) }) },
       chains: { pkg: manifest("chains"), entry: async () => ({ default: registering({ optionChains }) }) },
       all: { pkg: manifest("all"), entry: async () => ({ default: registering({ quotes, priceBars, optionChains }) }) },
     });
@@ -894,14 +895,15 @@ describe("a Market Data Source", () => {
     expect(log).not.toHaveBeenCalled();
     expect(marketDataSources.quoteSources().map((s) => s.name)).toEqual(["plugin:all"]);
     expect(marketDataSources.priceBarSources().map((s) => s.name)).toEqual(["plugin:bars", "plugin:all"]);
-    expect(marketDataSources.optionChainSources().map((s) => s.name)).toEqual(["plugin:chains", "plugin:all"]);
+    // Every source has option chains (Plugin API 2.12.0, #189), so every one is offered for them.
+    expect(marketDataSources.optionChainSources().map((s) => s.name)).toEqual(["plugin:bars", "plugin:chains", "plugin:all"]);
   });
 
   it("carries the Market Sessions a Price Bar source declares, core when it declares none (Plugin API 1.3.0, eodgooch/OpenTerminal#215)", async () => {
     const priceBars = async () => [];
     const { marketDataSources, log, load } = setup({
-      ext: { pkg: manifest("ext"), entry: async () => ({ default: registering({ priceBars, priceBarSessions: "all" }) }) },
-      core: { pkg: manifest("core"), entry: async () => ({ default: registering({ priceBars }) }) },
+      ext: { pkg: manifest("ext"), entry: async () => ({ default: registering({ priceBars, priceBarSessions: "all", optionChains }) }) },
+      core: { pkg: manifest("core"), entry: async () => ({ default: registering({ priceBars, optionChains }) }) },
     });
     await load(["ext", "core"]);
     expect(log).not.toHaveBeenCalled();
@@ -914,7 +916,7 @@ describe("a Market Data Source", () => {
   it("drops out while its plugin is switched off, and comes back on, with no reload", async () => {
     const values = new Map<string, string>();
     setSettingsStore(memorySettingsStore(values));
-    const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes, priceBars: async () => [] }) }) } });
+    const { marketDataSources, load } = setup({ a: { pkg: manifest("a"), entry: async () => ({ default: registering({ quotes, priceBars: async () => [], optionChains }) }) } });
     await load(["a"]);
     setPluginEnabled("a", false);
     expect(marketDataSources.quoteSources()).toEqual([]);
@@ -929,12 +931,13 @@ describe("a Market Data Source", () => {
       /Market Data Source names "news", a kind this build of El Dorado doesn't route \(it routes: quotes, priceBars, optionChains\)/,
     ],
     [{ quotes, fundamentals: async () => [] }, /names "fundamentals", a kind this build of El Dorado doesn't route/],
-    [{}, /Market Data Source must serve at least one kind \(quotes, priceBars, optionChains\)/],
+    [{}, /Market Data Source has no "optionChains", which every source must have: one that serves no chains answers null/],
+    [{ quotes }, /Market Data Source has no "optionChains", which every source must have/],
     [{ optionChains: {} }, /Market Data Source's "optionChains" must be a function/],
-    [{ quotes: "yes" }, /Market Data Source's "quotes" must be a function/],
+    [{ quotes: "yes", optionChains }, /Market Data Source's "quotes" must be a function/],
     [null, /Market Data Source must be an object/],
     [
-      { priceBars: async () => [], priceBarSessions: "extended" },
+      { priceBars: async () => [], priceBarSessions: "extended", optionChains },
       /Market Data Source's "priceBarSessions" must be "core" or "all"/,
     ],
   ])("refuses %o with one log line, keeping the plugin's other registrations out", async (source, message) => {
@@ -958,10 +961,13 @@ describe("a Market Data Source", () => {
       async quotes(symbols: readonly string[]) {
         return symbols.map((symbol) => ({ symbol, price: this.price }));
       }
+      async optionChains() {
+        return null;
+      }
     }
     const { marketDataSources, log, load } = setup({
       cls: { pkg: manifest("cls"), entry: async () => ({ default: registering(new Feed()) }) },
-      undef: { pkg: manifest("undef"), entry: async () => ({ default: registering({ quotes, priceBars: undefined }) }) },
+      undef: { pkg: manifest("undef"), entry: async () => ({ default: registering({ quotes, priceBars: undefined, optionChains }) }) },
     });
     await load(["cls", "undef"]);
     expect(log).not.toHaveBeenCalled();
@@ -972,7 +978,7 @@ describe("a Market Data Source", () => {
 
   it("keeps a failed plugin's source out", async () => {
     const entry: ServerPluginEntry = (api) => {
-      api.registerMarketDataSource({ quotes });
+      api.registerMarketDataSource({ quotes, optionChains });
       throw new Error("then blew up");
     };
     const { marketDataSources, load } = setup({ half: { pkg: manifest("half"), entry: async () => ({ default: entry }) } });
@@ -982,8 +988,8 @@ describe("a Market Data Source", () => {
 
   it("fails a plugin that registers two, or registers one after its entry has finished", async () => {
     const twice: ServerPluginEntry = (api) => {
-      api.registerMarketDataSource({ quotes });
-      api.registerMarketDataSource({ quotes });
+      api.registerMarketDataSource({ quotes, optionChains });
+      api.registerMarketDataSource({ quotes, optionChains });
     };
     const first = setup({ twice: { pkg: manifest("twice"), entry: async () => ({ default: twice }) } });
     expect((await first.load(["twice"])).loaded).toEqual([]);
@@ -992,7 +998,7 @@ describe("a Market Data Source", () => {
     let given: Parameters<ServerPluginEntry>[0] | undefined;
     const late = setup({ late: { pkg: manifest("late"), entry: async () => ({ default: (api: Parameters<ServerPluginEntry>[0]) => void (given = api) }) } });
     await late.load(["late"]);
-    expect(() => given!.registerMarketDataSource({ quotes })).toThrow(/while the plugin loads/);
+    expect(() => given!.registerMarketDataSource({ quotes, optionChains })).toThrow(/while the plugin loads/);
     expect(late.marketDataSources.quoteSources()).toEqual([]);
   });
 });

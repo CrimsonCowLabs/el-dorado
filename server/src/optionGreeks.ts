@@ -273,7 +273,7 @@ function annotateRow<T extends NasdaqOptionRow & { impliedVolatility?: number | 
  * degenerate (missing strike/underlyingPrice, non-positive time-to-expiry,
  * no usable price to solve IV from) — never throws.
  */
-export function annotateChainWithDelta(chain: NasdaqChain, riskFreeRate: number, asOf: Date = new Date()): NasdaqChain {
+export function annotateChainWithDelta<C extends NasdaqChain>(chain: C, riskFreeRate: number, asOf: Date = new Date()): C {
   const years = yearsToExpiry(chain.selectedDate, asOf);
   return {
     ...chain,

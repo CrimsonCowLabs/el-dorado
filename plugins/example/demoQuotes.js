@@ -131,12 +131,16 @@ export function demoOptionChain(request, nowMs) {
     expiration,
     calls: strikes.map((k) => contract(k, "call")),
     puts: strikes.map((k) => contract(k, "put")),
+    // Made up at the moment it is asked for, so it doesn't lag: real-time (Plugin API 2.12.0, #189).
+    // Left out, the core would label it delayed.
+    delayed: false,
   };
 }
 
 /**
  * The source the example plugin registers: quotes, Price Bars and option chains, only ever for
- * DEMO_SYMBOL.
+ * DEMO_SYMBOL. Its chains answer null for every other symbol, so the next source in the Market
+ * Data Source order serves them; `optionChains` is required of every source (Plugin API 2.12.0, #189).
  *
  * @type {import("@crimsoncowlabs/el-dorado-plugin-api").MarketDataSource}
  */

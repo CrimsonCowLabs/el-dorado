@@ -2039,7 +2039,7 @@ describe("getQuotes with a plugin's Market Data Source", () => {
     marketDataSourceRegistry.register({
       pluginId,
       enabled: () => state.on,
-      source: { quotes: spy as never },
+      source: { quotes: spy as never, optionChains: async () => null },
     });
     return { spy, state };
   }

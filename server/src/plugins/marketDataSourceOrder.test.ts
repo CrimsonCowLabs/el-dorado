@@ -9,6 +9,8 @@ import { createMarketDataSourceRegistry, optionChainFromSources } from "./market
 
 const quotes: MarketDataSource["quotes"] = async () => [];
 const priceBars: MarketDataSource["priceBars"] = async () => [];
+/** Every source has option chains (Plugin API 2.12.0, #189); these serve none. */
+const optionChains: MarketDataSource["optionChains"] = async () => null;
 
 let values: Map<string, string>;
 
@@ -20,7 +22,7 @@ beforeEach(() => {
 afterEach(() => setSettingsStore(null));
 
 /** A registry with sources a, b and c registered in that (plugins config) order. */
-function registry(sources: Record<string, MarketDataSource> = { a: { quotes }, b: { quotes, priceBars }, c: { quotes, priceBars } }) {
+function registry(sources: Record<string, MarketDataSource> = { a: { quotes, optionChains }, b: { quotes, priceBars, optionChains }, c: { quotes, priceBars, optionChains } }) {
   const r = createMarketDataSourceRegistry();
   for (const [pluginId, source] of Object.entries(sources)) {
     r.register({ pluginId, enabled: () => values.get(`plugin.${pluginId}.enabled`) !== "false", source });
@@ -66,7 +68,7 @@ describe("the order of Market Data Sources", () => {
   });
 
   it("skips a Plugin that has since been removed, and puts a source it doesn't name after the named ones", () => {
-    const r = registry({ a: { quotes }, c: { quotes }, d: { quotes } });
+    const r = registry({ a: { quotes, optionChains }, c: { quotes, optionChains }, d: { quotes, optionChains } });
     setMarketDataSourceOrder("quotes", ["c", "b", "a"]);
     expect(names(r.quoteSources())).toEqual(["plugin:c", "plugin:a", "plugin:d"]);
   });

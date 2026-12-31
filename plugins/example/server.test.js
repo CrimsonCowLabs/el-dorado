@@ -212,8 +212,8 @@ describe("its demo Market Data Source", () => {
     const from = Math.floor(Date.now() / 1000) - 30 * 86_400;
     expect((await sources[0].priceBars?.({ symbol: DEMO_SYMBOL, interval: "1d", from }))?.length).toBeGreaterThan(15);
     expect(await sources[0].priceBars?.({ symbol: "AAPL", interval: "1d", from })).toEqual([]);
-    expect(await sources[0].optionChains?.({ symbol: DEMO_SYMBOL })).toMatchObject({ symbol: DEMO_SYMBOL });
-    expect(await sources[0].optionChains?.({ symbol: "AAPL" })).toBeNull();
+    expect(await sources[0].optionChains({ symbol: DEMO_SYMBOL })).toMatchObject({ symbol: DEMO_SYMBOL, delayed: false });
+    expect(await sources[0].optionChains({ symbol: "AAPL" })).toBeNull();
   });
 
   it("has daily bars on weekdays only, and intraday bars within the session, at their interval", () => {

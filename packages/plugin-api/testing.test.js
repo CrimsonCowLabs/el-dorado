@@ -22,7 +22,7 @@ describe("fakeServerPluginApi (#152)", () => {
     const { api } = fake;
     const router = () => {};
     const tool = { def: { name: "t", description: "", input_schema: { type: "object" } }, run: async () => ({}) };
-    const source = { quotes: async () => [] };
+    const source = { quotes: async () => [], optionChains: async () => null };
     const broker = /** @type {any} */ ({ name: "B" });
     const check = async () => ({ ok: /** @type {const} */ (true) });
     const steps = [{ text: "Do it." }];

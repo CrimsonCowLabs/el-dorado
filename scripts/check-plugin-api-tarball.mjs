@@ -101,6 +101,7 @@ const register: ServerPluginEntry = (api) => {
   api.registerRouter((_req, res) => res.json({ greeting: api.getSetting("greeting") }));
   api.registerMarketDataSource({
     quotes: async (symbols) => symbols.map((symbol) => ({ symbol, price: 1 })),
+    optionChains: async () => null,
   });
 };
 export default register;

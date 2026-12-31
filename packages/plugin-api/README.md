@@ -130,6 +130,21 @@ const register = (api) => {
 export default register;
 ```
 
+A server entry's Market Data Source, registered with `registerMarketDataSource`, must have `optionChains` (2.12.0): every source has it, alongside whichever of `quotes` and `priceBars` it serves. The core reads a symbol's chain for an expiry through the Market Data Source order like any other market data, so a Plugin's chain comes first and the free fallbacks, Nasdaq and Yahoo, serve it otherwise. A source that serves no chains, or not this symbol or expiry, answers null and the next is asked. The Options widget names the source a chain came from and whether it is delayed; a chain is labelled delayed, as Nasdaq's and Yahoo's are, unless it says `delayed: false`:
+
+```js
+const register = (api) => {
+  api.registerMarketDataSource({
+    quotes: async (symbols) => symbols.filter((s) => feed.has(s)).map((s) => ({ symbol: s, price: feed.last(s) })),
+    optionChains: async ({ symbol, expiry }) => {
+      const chain = feed.chain(symbol, expiry); // { symbol, underlyingPrice, expirationDates, expiration, calls, puts }
+      return chain ? { ...chain, delayed: false } : null; // null: the next source serves it
+    },
+  });
+};
+export default register;
+```
+
 Node imports a server entry as it is, so ship it as JavaScript. [Writing a plugin](https://github.com/CrimsonCowLabs/el-dorado#writing-a-plugin) covers everything an entry can register, and [`plugins/example`](https://github.com/CrimsonCowLabs/el-dorado/tree/main/plugins/example) is a working plugin.
 
 ## Test a server entry
@@ -184,7 +199,7 @@ The core checks only the major, so a plugin can meet a core with an older minor 
 | 2.9.0 | A Broker may declare no order types, and then takes no orders. An older core fails such a plugin. |
 | 2.10.0 | `reportConnectionStatus` can name whose connection it is. |
 | 2.11.0 | A Broker can say that an order waits for the user's approval, add notes to an Order Preview, and say that it can't replace orders. |
-| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server, drawn as lines, histograms or dots, with fills between two of its outputs, values past the last bar, and a parameter that must be less than another. `registerChartOverlay`: a server entry marks events on the chart at their time, with details on hover or tap. |
+| 2.12.0 | `registerPage`: a web entry adds a page, served at `/p/<plugin id>` with a TopBar tab and a Command Palette command. `dailyPriceBars`: a web entry reads a symbol's daily Price Bars for its whole history, or from a date. `dataDir`: a server entry gets its own data directory, `DATA_DIR/plugins/<plugin id>`. The `testing` entry point: a fake `ServerPluginApi` for a plugin's tests. A Market Data Source is asked for 1m Price Bars too. `registerIndicator`: a server entry adds a chart Indicator, which the core calculates on the server, drawn as lines, histograms or dots, with fills between two of its outputs, values past the last bar, and a parameter that must be less than another. `registerChartOverlay`: a server entry marks events on the chart at their time, with details on hover or tap. A Market Data Source must have `optionChains`, and a chain can say it is real-time (`delayed: false`). |
 
 The Plugin API entry in [CONTEXT.md](https://github.com/CrimsonCowLabs/el-dorado/blob/main/CONTEXT.md) has the same history with the issue behind each version, and the header of `index.d.ts` describes each addition in more detail.
 

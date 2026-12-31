@@ -128,6 +128,7 @@ describe("the example plugin's demo Price Bars and option chains", () => {
     }));
 
     const demo = await getOptionChain(DEMO_SYMBOL);
+    expect(demo).toMatchObject({ source: "plugin:example", delayed: false });
     expect(demo.calls.map((c) => c.strike)).toEqual([90, 95, 100, 105, 110]);
     expect(demo.calls[2]).toMatchObject({
       gamma: expect.any(Number),
@@ -137,7 +138,7 @@ describe("the example plugin's demo Price Bars and option chains", () => {
     });
     expect(chainSet).not.toHaveBeenCalled();
 
-    expect(await getOptionChain("EXREALCHAIN")).toMatchObject({ symbol: "EXREALCHAIN", underlyingPrice: 50 });
+    expect(await getOptionChain("EXREALCHAIN")).toMatchObject({ symbol: "EXREALCHAIN", underlyingPrice: 50, source: "nasdaq", delayed: true });
     expect(chainSet).toHaveBeenCalledWith("EXREALCHAIN");
   });
 

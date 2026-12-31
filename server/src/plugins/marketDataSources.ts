@@ -27,7 +27,7 @@ import type { Candle, Quote } from "../providers/yahoo.js";
 
 type QuoteFetcher = NonNullable<MarketDataSource["quotes"]>;
 type PriceBarFetcher = NonNullable<MarketDataSource["priceBars"]>;
-type OptionChainFetcher = NonNullable<MarketDataSource["optionChains"]>;
+type OptionChainFetcher = MarketDataSource["optionChains"];
 
 /** A plugin's source as the loader hands it over. */
 export interface RegisteredMarketDataSource {
@@ -148,9 +148,7 @@ export function createMarketDataSourceRegistry(): MarketDataSourceRegistry {
     },
     optionChainSources() {
       return serving("optionChains", getMarketDataSourceOrder("optionChains")).flatMap(({ pluginId, enabled, source }) =>
-        source.optionChains && enabled()
-          ? [{ name: marketDataSourceName(pluginId), optionChains: source.optionChains }]
-          : []
+        enabled() ? [{ name: marketDataSourceName(pluginId), optionChains: source.optionChains }] : []
       );
     },
     isFromSwitchedOffSource(quote) {
@@ -183,7 +181,10 @@ export function validateMarketDataSource(source: unknown): MarketDataSource {
   }
   // Routed kinds are read with `[]`, so a class instance's methods count too.
   const kinds = MARKET_DATA_KINDS.filter((kind) => fields[kind] !== undefined);
-  if (kinds.length === 0) throw new Error(`a Market Data Source must serve at least one kind (${routed})`);
+  // Plugin API 2.12.0 (#189, ADR-0029): every source has option chains, with no back-compat.
+  if (fields.optionChains === undefined) {
+    throw new Error(`its Market Data Source has no "optionChains", which every source must have: one that serves no chains answers null`);
+  }
   for (const kind of kinds) {
     if (typeof fields[kind] !== "function") throw new Error(`its Market Data Source's "${kind}" must be a function`);
   }
@@ -360,8 +361,16 @@ function toOptionRow(raw: unknown, type: "call" | "put", underlyingPrice: number
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** A plugin's chain as the core's, or null when it doesn't answer the request. */
-function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqChain | null {
+/**
+ * An option chain as the core serves it (#189): one expiration's rows, with the Market Data
+ * Source that served it (`plugin:<id>`, `nasdaq` or `yahoo`, as in the provider health stats)
+ * and whether its prices are delayed.
+ */
+export type SourcedOptionChain = NasdaqChain & { source: string; delayed: boolean };
+
+/** A plugin's chain as the core's, or null when it doesn't answer the request. It is delayed
+ * unless the plugin said it isn't (`delayed: false`). */
+function toChain(raw: unknown, request: MarketDataOptionChainRequest, source: string): SourcedOptionChain | null {
   if (typeof raw !== "object" || raw === null) return null;
   const c = raw as Record<string, unknown>;
   const expiration = c.expiration;
@@ -385,12 +394,15 @@ function toChain(raw: unknown, request: MarketDataOptionChainRequest): NasdaqCha
     selectedDate: expiration,
     calls,
     puts,
+    source,
+    delayed: c.delayed !== false,
   };
 }
 
 /**
  * Asks each option chain source in turn for one symbol's chain, and returns the first usable
- * answer, or null when none serves it (then the built-in sources do). Each call is timed and
+ * answer, labelled with the source's name and delayed unless the source said `delayed: false`
+ * (#189), or null when none serves it (then the built-in sources do). Each call is timed and
  * recorded in the provider health stats under the source's name. A source that throws or
  * times out, answers null, answers a different expiration than the one asked for, or a chain
  * with no contract that has a finite strike, is skipped. An answer is reused for
@@ -404,20 +416,21 @@ export async function optionChainFromSources(
   sources: readonly OptionChainSource[],
   request: MarketDataOptionChainRequest,
   { timeoutMs = MARKET_DATA_SOURCE_TIMEOUT_MS }: { timeoutMs?: number } = {}
-): Promise<NasdaqChain | null> {
+): Promise<SourcedOptionChain | null> {
   if (sources.length === 0) return null;
-  const key = `option-chain:${sources.map((s) => s.name).join(",")}:${request.symbol}:${request.expiry ?? ""}`;
-  const hit = cacheGet<NasdaqChain>(key);
+  // `sourced-option-chain:`, not the `option-chain:` of chains cached before #189, which name no source.
+  const key = `sourced-option-chain:${sources.map((s) => s.name).join(",")}:${request.symbol}:${request.expiry ?? ""}`;
+  const hit = cacheGet<SourcedOptionChain>(key);
   if (hit) return hit;
   for (const source of sources) {
-    let chain: NasdaqChain | null;
+    let chain: SourcedOptionChain | null;
     try {
       chain = await tracked(source.name, async () => {
         const answer: unknown = await withTimeout(
           Promise.resolve().then(() => source.optionChains({ ...request })),
           timeoutMs
         );
-        return toChain(answer, request);
+        return toChain(answer, request, source.name);
       });
     } catch {
       continue;

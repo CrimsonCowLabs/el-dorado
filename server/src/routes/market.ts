@@ -37,7 +37,12 @@ import {
   windowAt,
   type PriceHistoryService,
 } from "../priceHistory.js";
-import { marketDataSourceRegistry, optionChainFromSources, quotesFromSources } from "../plugins/marketDataSources.js";
+import {
+  marketDataSourceRegistry,
+  optionChainFromSources,
+  quotesFromSources,
+  type SourcedOptionChain,
+} from "../plugins/marketDataSources.js";
 
 // The today-bar and market-hours helpers moved to the price-history service
 // (issue eodgooch/OpenTerminal#157); re-exported so existing importers (scheduler.ts) keep working.
@@ -521,11 +526,15 @@ const DEFAULT_RISK_FREE_RATE = 0.04;
 // A switched-on plugin's Market Data Source is asked first (Plugin API 1.2.0, ADR-0011,
 // eodgooch/OpenTerminal#194), unless `bulk` is set: bulk features (the universe scan) stay on the built-in
 // sources. Its rows keep the greeks it gave; a missing delta is worked out like any other.
+//
+// The chain names the source that served it and whether it is delayed (#189, ADR-0029): a
+// plugin's `plugin:<id>`, delayed unless it said otherwise, else the free fallbacks in their
+// order, `nasdaq` then `yahoo`, both always delayed.
 export async function getOptionChain(
   symbol: string,
   expiry?: string,
   { bulk = false }: { bulk?: boolean } = {}
-): Promise<nasdaq.NasdaqChain> {
+): Promise<SourcedOptionChain> {
   const pluginSources = bulk ? [] : marketDataSourceRegistry.optionChainSources();
   if (pluginSources.length > 0) {
     const [chain, fetchedRate] = await Promise.all([
@@ -534,10 +543,12 @@ export async function getOptionChain(
     ]);
     if (chain) return annotateChainWithDelta(chain, fetchedRate ?? DEFAULT_RISK_FREE_RATE);
   }
+  // Keyed `option-chain-sets:` since #189, when the set began naming its source: a set cached
+  // under the earlier `option-chains:` key names none.
   const [set, fetchedRate] = await Promise.all([
-    cached(`option-chains:${symbol}`, 60_000, () =>
-      withFallback<nasdaq.OptionChainSet>([
-        ["nasdaq", () => nasdaq.optionChainSet(symbol)],
+    cached(`option-chain-sets:${symbol}`, 60_000, () =>
+      withFallback<FallbackOptionChainSet>([
+        ["nasdaq", async () => ({ ...(await nasdaq.optionChainSet(symbol)), source: "nasdaq" })],
         [
           "yahoo",
           async () => {
@@ -554,6 +565,7 @@ export async function getOptionChain(
               expirationDates: y.expirationDates.map(isoDate),
               defaultDate: front,
               chains: front ? { [front]: { calls: y.calls, puts: y.puts } } : {},
+              source: "yahoo",
             };
           },
         ],
@@ -562,8 +574,11 @@ export async function getOptionChain(
     fred.riskFreeRate().catch(() => null),
   ]);
   const riskFreeRate = fetchedRate ?? DEFAULT_RISK_FREE_RATE;
-  return annotateChainWithDelta(nasdaq.selectExpiry(set, expiry), riskFreeRate);
+  return annotateChainWithDelta({ ...nasdaq.selectExpiry(set, expiry), source: set.source, delayed: true }, riskFreeRate);
 }
+
+/** Every expiry's rows from one of the free fallbacks, and which one served them (#189). */
+type FallbackOptionChainSet = nasdaq.OptionChainSet & { source: "nasdaq" | "yahoo" };
 
 marketRouter.get("/options/:symbol", async (req, res) => {
   const symbol = req.params.symbol.toUpperCase();
@@ -707,7 +722,7 @@ export async function scanSymbolForCandidates(
   const nextEarningsDate = earnings[0]?.nextEarningsDate ?? null;
 
   return chains
-    .filter((c): c is nasdaq.NasdaqChain => c !== null)
+    .filter((c): c is SourcedOptionChain => c !== null)
     .flatMap((chain) => {
       const expiration = chain.selectedDate as string;
       // Exclude the whole expiration when a known, still-upcoming earnings date

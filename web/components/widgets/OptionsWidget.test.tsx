@@ -32,6 +32,8 @@ const chain = (calls: unknown[], puts: unknown[]) => ({
   selectedDate: "2027-01-15",
   calls,
   puts,
+  source: "nasdaq",
+  delayed: true,
 });
 const render = (data: unknown) => {
   useQueryMock.mockReturnValue({ data, error: null, isLoading: false });
@@ -68,6 +70,28 @@ describe("OptionsWidget", () => {
     expect(html).not.toContain("<th>Γ</th>");
     expect(html).toContain("<th>OI · IV</th>");
     expect(firstRowCells(html)).toContain("20 · 25%");
+  });
+});
+
+// #189: a chain is read through the Market Data Source order, and the widget names the source it
+// came from and whether it is delayed.
+describe("OptionsWidget source", () => {
+  /** The text of the widget's source label, tags stripped. */
+  const sourceText = (html: string) =>
+    html.split('data-testid="option-chain-source">')[1].split("</span></span>")[0].replace(/<[^>]+>|<!-- -->/g, "");
+
+  it("names a free fallback and says it is delayed", () => {
+    expect(sourceText(render({ ...chain([row()], [row()]), source: "nasdaq", delayed: true }))).toBe("from Nasdaq DELAYED");
+    expect(sourceText(render({ ...chain([row()], [row()]), source: "yahoo", delayed: true }))).toBe("from Yahoo DELAYED");
+  });
+
+  it("names a Plugin's source by its id, and says when it is real-time", () => {
+    expect(sourceText(render({ ...chain([row()], [row()]), source: "plugin:tastytrade", delayed: false }))).toBe(
+      "from tastytrade REAL-TIME"
+    );
+    expect(sourceText(render({ ...chain([row()], [row()]), source: "plugin:robinhood", delayed: true }))).toBe(
+      "from robinhood DELAYED"
+    );
   });
 });
 

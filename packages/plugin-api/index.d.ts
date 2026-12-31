@@ -145,6 +145,12 @@
 // events from a source other than Price Bars (earnings dates, insider or Congress trades) that
 // the chart marks at their time, with details on hover or tap. The core's own (earnings, insider
 // and Congress trades) are registered the same way. A required member, like `registerIndicator`.
+// 2.12.0 also makes a Market Data Source's `optionChains` a required member (#189, ADR-0029): every
+// source answers option chains, the core reads a symbol's chain for an expiry through the Market
+// Data Source order like any other market data, and Nasdaq and Yahoo are the free fallbacks after
+// the Plugins' sources. A source that serves none answers null, so the next is asked. A chain may
+// say it is real-time (`delayed: false`); left out, the core labels it delayed, as it does Nasdaq's
+// and Yahoo's. No older Plugin is detected or tolerated: the Plugin API has no users yet.
 //
 // A plugin is an npm package whose package.json declares
 //   "eldorado": { "id": "<lower-case-id>", "pluginApi": 2 }
@@ -510,7 +516,7 @@ export interface MarketDataBar {
   volume?: number | null;
 }
 
-/** What the core asks a Market Data Source's `optionChains` for (Plugin API 1.2.0). */
+/** What the core asks a Market Data Source's `optionChains` for (Plugin API 1.2.0; required from 2.12.0, #189). */
 export interface MarketDataOptionChainRequest {
   symbol: string;
   /** The expiration wanted (YYYY-MM-DD); without one, the source's nearest. */
@@ -551,14 +557,21 @@ export interface MarketDataOptionChain {
   expiration: string;
   calls: MarketDataOptionContract[];
   puts: MarketDataOptionContract[];
+  /**
+   * Optional (Plugin API 2.12.0, #189): whether the chain's prices lag the market. Only an
+   * answer of `false` is shown as real-time; left out, the core labels the chain delayed, as it
+   * does the free fallbacks' (Nasdaq and Yahoo), so a source never claims real-time by omission.
+   */
+  delayed?: boolean;
 }
 
 /**
  * A Market Data Source (Plugin API 1.2.0, ADR-0011): one function per data kind it serves,
  * keyed by that kind's name in `MARKET_DATA_KINDS`. While its plugin is switched on, the core
  * asks it first for those kinds, and the built-in sources (Yahoo, Nasdaq, Finnhub, ...) are the
- * fallback. Kinds it doesn't name never reach it. The contract is request-based: a source that
- * streams keeps the stream inside itself and answers from its latest values.
+ * fallback. Kinds it doesn't name never reach it, except option chains, which every source has
+ * (Plugin API 2.12.0, #189). The contract is request-based: a source that streams keeps the
+ * stream inside itself and answers from its latest values.
  */
 export interface MarketDataSource {
   /**
@@ -586,12 +599,15 @@ export interface MarketDataSource {
    */
   priceBarSessions?: MarketDataBarSessions;
   /**
-   * One expiration's option chain for one symbol. Resolve to null for a symbol (or
-   * expiration) it can't serve, or throw, or take longer than a few seconds, and the
-   * built-in sources are asked instead. Only single-symbol views ask: bulk features, such as
-   * the credit-spread universe scan, never do.
+   * One expiration's option chain for one symbol. Required (Plugin API 2.12.0, #189, ADR-0029):
+   * every source has it, and one that serves no chains answers null for every request. Resolve
+   * to null for a symbol (or expiration) it can't serve, or throw, or take longer than a few
+   * seconds, and the next source in the Market Data Source order is asked, then the free
+   * fallbacks, Nasdaq and Yahoo, whose chains are labelled delayed. The Options widget names the
+   * source a chain came from and whether it is delayed (see `MarketDataOptionChain.delayed`).
+   * Only single-symbol views ask: bulk features, such as the credit-spread universe scan, never do.
    */
-  optionChains?: (request: MarketDataOptionChainRequest) => Promise<MarketDataOptionChain | null>;
+  optionChains: (request: MarketDataOptionChainRequest) => Promise<MarketDataOptionChain | null>;
 }
 
 // ---------------------------------------------------------------------------------------

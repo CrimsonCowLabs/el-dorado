@@ -722,13 +722,15 @@ describe("/api/settings/plugins/market-data-sources", () => {
   const plugin = (id: string): LoadedPlugin => ({ name: `@acme/plugin-${id}`, id, description: "", enabledByDefault: true, settings: [], trades: false });
   const quotes = async () => [];
   const priceBars = async () => [];
+  /** Every source has option chains (Plugin API 2.12.0, #189); these serve none. */
+  const optionChains = async () => null;
 
-  /** Plugins a, b and c in plugins config order: all three serve quotes, b and c Price Bars; c is off. */
+  /** Plugins a, b and c in plugins config order: all three serve quotes and option chains, b and c Price Bars; c is off. */
   function appWithSources() {
     const registry = createMarketDataSourceRegistry();
-    registry.register({ pluginId: "a", enabled: () => true, source: { quotes } });
-    registry.register({ pluginId: "b", enabled: () => true, source: { quotes, priceBars } });
-    registry.register({ pluginId: "c", enabled: () => false, source: { quotes, priceBars } });
+    registry.register({ pluginId: "a", enabled: () => true, source: { quotes, optionChains } });
+    registry.register({ pluginId: "b", enabled: () => true, source: { quotes, priceBars, optionChains } });
+    registry.register({ pluginId: "c", enabled: () => false, source: { quotes, priceBars, optionChains } });
     app = express();
     mountPluginSettingsRoutes(app, [plugin("a"), plugin("b"), plugin("c")], registry);
     return registry;
@@ -749,6 +751,7 @@ describe("/api/settings/plugins/market-data-sources", () => {
         kinds: [
           { kind: "quotes", order: "default", sources: [source("a"), source("b"), source("c", false)] },
           { kind: "priceBars", order: "default", sources: [source("b"), source("c", false)] },
+          { kind: "optionChains", order: "default", sources: [source("a"), source("b"), source("c", false)] },
         ],
       },
     });
@@ -796,7 +799,7 @@ describe("/api/settings/plugins/market-data-sources", () => {
     const res = await call(ORDER_PATH, "PUT", body);
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(error);
-    expect((await call(ORDER_PATH)).body.kinds.map((k: { order: string }) => k.order)).toEqual(["default", "default"]);
+    expect((await call(ORDER_PATH)).body.kinds.map((k: { order: string }) => k.order)).toEqual(["default", "default", "default"]);
   });
 });
 
