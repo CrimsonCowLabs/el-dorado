@@ -111,9 +111,9 @@ export function PluginPageBody({
         <p className="dim">
           This page&apos;s Plugin, {pluginId}, is switched off.{" "}
           {admin ? (
-            <Link href={pluginsPageHref(pluginId)} className="amber">Switch it on on the Plugins page</Link>
+            <Link href={pluginsPageHref(pluginId)} className="amber">Switch it on in Settings</Link>
           ) : (
-            "An Admin can switch it on on the Plugins page."
+            "An Admin can switch it on in Settings."
           )}
         </p>
       </Notice>

@@ -42,7 +42,7 @@ export default function WidgetBody({ widget, disabledPlugins }: { widget: Widget
   if (availability === "disabled") {
     return (
       <div className="p-2 dim">
-        This add-on is disabled. Turn it on from the Plugins page and reload, or remove this panel with ✕.
+        This add-on is disabled. Switch its Plugin on in Settings and reload, or remove this panel with ✕.
       </div>
     );
   }

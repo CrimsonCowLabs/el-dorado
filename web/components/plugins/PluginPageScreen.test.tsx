@@ -80,10 +80,10 @@ describe("PluginPageBody", () => {
     show({ disabled: new Set(["example"]) });
     expect(screen.queryByText(/view:/)).toBeNull();
     expect(screen.getByText(/Plugin, example, is switched off/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Plugins page/ }).getAttribute("href")).toBe("/settings/plugins/example");
+    expect(screen.getByRole("link", { name: "Switch it on in Settings" }).getAttribute("href")).toBe("/settings/plugins/example");
     cleanup();
     show({ disabled: new Set(["example"]), admin: false });
-    expect(screen.getByText(/An Admin can switch it on/)).toBeTruthy();
+    expect(screen.getByText(/An Admin can switch it on in Settings\./)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   });
 

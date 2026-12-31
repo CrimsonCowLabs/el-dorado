@@ -22,7 +22,7 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: "workspace", label: "Workspace", hint: "The Workspace: your widgets, chart and watchlist", href: WORKSPACE_PATH },
   { id: "accounts", label: "Accounts", hint: "The Accounts page: what your Portfolios are worth", href: ACCOUNTS_PATH },
   { id: "settings", label: "Settings", hint: "The Settings page: LLM Provider, market data, passkeys and password", href: settingsHref() },
-  { id: "plugins", label: "Plugins", hint: "The Plugins page: switch, set up and check Plugins", href: pluginsPageHref() },
+  { id: "plugins", label: "Plugins", hint: "Each Plugin's item in Settings: switch, set up and check Plugins", href: pluginsPageHref() },
   { id: "tour", label: "Take the tour", hint: "A walk through the workspace" },
 ];
 
@@ -34,7 +34,7 @@ function pluginCommands(plugins: ReadonlyArray<{ id: string; name: string }>): P
   return plugins.map((p) => ({
     id: `plugin:${p.id}`,
     label: `Plugins: ${p.name}`,
-    hint: "Its item on the Plugins page",
+    hint: "Its Plugin item in Settings",
     href: pluginsPageHref(p.id),
   }));
 }
