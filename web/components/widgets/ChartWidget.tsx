@@ -59,7 +59,7 @@ import {
   pickedViewOf,
   presetRange,
   rangeOf,
-  servedIntervalLabel,
+  shownIntervalLabel,
   spanOf,
   viewOf,
   withoutRoomAhead,
@@ -1612,7 +1612,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   const preset = activePreset(state);
   // What the bars really are, which isn't always the picked interval (VIX, crypto's 6M).
-  const servedLabel = useMemo(() => servedIntervalLabel(drawn.map((c) => c.time)), [drawn]);
+  const shownLabel = useMemo(() => shownIntervalLabel(drawn.map((c) => c.time), state.interval), [drawn, state.interval]);
 
   // The top bar's CSV (#206): every drawn bar, scrolled back to or not, the live one as the quote
   // has moved it, the real bars whatever the Chart Type, with the Indicators' values drawn.
@@ -1623,7 +1623,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = chartCsvFileName(symbol, servedLabel ?? state.interval, new Date());
+    a.download = chartCsvFileName(symbol, shownLabel, new Date());
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1866,7 +1866,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             <div className="chart-legend">
               <div className="chart-legend-row">
                 <span className="chart-legend-symbol">{symbol}</span>
-                <span className="chart-legend-interval">{servedLabel ?? state.interval}</span>
+                <span className="chart-legend-interval">{shownLabel}</span>
                 {haBars && (
                   <span className="chart-legend-interval" title="Heikin Ashi values">
                     HA

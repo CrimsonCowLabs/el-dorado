@@ -131,9 +131,10 @@ async function klinesBefore(symbol: string, interval: string, count: number, bef
   let out: Candle[] = [];
   let end = before;
   while (out.length < count) {
-    const page = await klines(symbol, interval, Math.min(MAX_KLINES, count - out.length), end);
+    const asked = Math.min(MAX_KLINES, count - out.length);
+    const page = await klines(symbol, interval, asked, end);
     out = [...page, ...out];
-    if (page.length === 0 || page.length < Math.min(MAX_KLINES, count - out.length + page.length)) break;
+    if (page.length < asked) break;
     end = page[0].time;
   }
   return out;

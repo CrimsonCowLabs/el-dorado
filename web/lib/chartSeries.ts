@@ -1,5 +1,6 @@
 import type { Candle } from "./api";
-import type { ChartView } from "./chartState";
+import { isIntradayInterval } from "./barInterval";
+import { isCustomInterval, type ChartView } from "./chartState";
 import { MAX_WARMUP_BARS } from "./chartIndicators";
 
 /**
@@ -216,4 +217,17 @@ export function servedIntervalLabel(times: readonly number[]): string | null {
   const gap = gaps[Math.floor(gaps.length / 2)];
   if (gap >= 28 * 86_400 && gap <= 31 * 86_400) return "1M";
   return SERVED_INTERVALS.find(([seconds]) => seconds === gap)?.[1] ?? null;
+}
+
+/**
+ * The Bar Interval the legend and the CSV's file name give the drawn bars (#207): what their spacing
+ * says (servedIntervalLabel), else the chart's own. At a typed interval, the chart's own, since a
+ * typed one's spacing can pass for a built-in one's (a stock's 5D bars a week apart, 4W a month);
+ * unless it is intraday and the bars are daily or longer, as VIX's are on every window.
+ */
+export function shownIntervalLabel(times: readonly number[], interval: string): string {
+  const served = servedIntervalLabel(times);
+  if (!isCustomInterval(interval)) return served ?? interval;
+  const daily = served === "1D" || served === "1W" || served === "1M";
+  return daily && isIntradayInterval(interval) ? served : interval;
 }

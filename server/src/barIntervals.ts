@@ -154,7 +154,7 @@ function tradingDaysOf(year: number): string[] {
   return days;
 }
 
-/** Monday (YYYY-MM-DD) of the ISO week holding `date`. */
+/** Monday (UTC midnight) of the ISO week holding `date` (YYYY-MM-DD). */
 function mondayOf(date: string): Date {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));

@@ -290,6 +290,16 @@ describe("bar replay", () => {
     expect(priceSeries().data.at(-1)!.time).toBe(aapl[32].time);
   });
 
+  it("replays a chart at a typed Bar Interval as any other (#207)", async () => {
+    show({ window: "1M", interval: "2h" });
+    await loaded();
+    await replayFrom(30);
+    expect(priceSeries().data.at(-1)!.time).toBe(aapl[30].time);
+
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    await waitFor(() => expect(shownBars()).toBe(32));
+  });
+
   it("plays a bar at a time at the speed picked, pauses, and stops at the last bar", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

@@ -1,6 +1,7 @@
 import type { EquitySession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Candle } from "./api";
 import { isIntradayInterval } from "./barInterval";
+import { isCustomInterval } from "./chartState";
 import { barSession } from "./extendedHours";
 
 /**
@@ -25,7 +26,7 @@ export const LIVE_TICK_INTERVALS: ReadonlySet<string> = new Set(["1m", "30m", "4
 export function ticksLive(range: string, interval?: string): boolean {
   if (LIVE_TICK_RANGES.has(range)) return true;
   if (interval === undefined) return false;
-  return LIVE_TICK_INTERVALS.has(interval) || (interval !== "1h" && isIntradayInterval(interval));
+  return LIVE_TICK_INTERVALS.has(interval) || (isCustomInterval(interval) && isIntradayInterval(interval));
 }
 
 /**

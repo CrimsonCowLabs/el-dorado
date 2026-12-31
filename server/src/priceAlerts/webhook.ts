@@ -18,8 +18,8 @@
 //
 // `fetch`, the DNS lookup and the wait between tries are passed in, so tests make no network calls.
 import { lookup as dnsLookup } from "node:dns/promises";
-import { parseBarInterval, tradingViewInterval as tradingViewIntervalOf } from "../barIntervals.js";
 import { isIP } from "node:net";
+import { parseBarInterval, tradingViewInterval as tradingViewIntervalOf } from "../barIntervals.js";
 import type { DeliveryResult, Fetch } from "./delivery.js";
 
 /** What the User sets for an alert's webhook: where to POST, and the body ("" for El Dorado's JSON). */

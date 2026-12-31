@@ -10,6 +10,7 @@ import {
   presetRange,
   rangeOf,
   servedIntervalLabel,
+  shownIntervalLabel,
   viewOf,
   withoutRoomAhead,
   withRoomAhead,
@@ -168,5 +169,19 @@ describe("servedIntervalLabel", () => {
   it("knows nothing from one bar or an unknown spacing", () => {
     expect(servedIntervalLabel([1])).toBeNull();
     expect(servedIntervalLabel(spaced(1234))).toBeNull();
+  });
+});
+
+describe("shownIntervalLabel (#207)", () => {
+  const spacedBy = (step: number) => [0, 1, 2, 3].map((i) => 1_700_006_400 + i * step);
+  it("names a typed interval's bars by the chart's own, even when their spacing passes for a built-in's", () => {
+    expect(shownIntervalLabel(spacedBy(7 * 86_400), "5D")).toBe("5D");
+    expect(shownIntervalLabel(spacedBy(7_200), "2h")).toBe("2h");
+  });
+
+  it("names VIX's daily closes by their spacing on a typed intraday interval, and a built-in's as before", () => {
+    expect(shownIntervalLabel(spacedBy(86_400), "2h")).toBe("1D");
+    expect(shownIntervalLabel(spacedBy(86_400), "1h")).toBe("1D");
+    expect(shownIntervalLabel([1], "1h")).toBe("1h");
   });
 });
