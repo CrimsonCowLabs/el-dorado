@@ -148,7 +148,8 @@
 // 2.12.0 also lets a Chart Overlay draw price levels instead of marking events (`levels`, #192,
 // ADR-0029): lines at a price and bands about the last close, in parts the User switches on and
 // off, with one setting picked from a list the answer gives (the Options Levels' expiry), and the
-// source the levels came from and whether it is delayed.
+// source the levels came from and whether it is delayed. A note on the levels may name several
+// parts (#193), shown while any of them is on, as the Options Levels' gamma exposure notes do.
 // 2.12.0 also makes a Market Data Source's `optionChains` a required member (#189, ADR-0029): every
 // source answers option chains, the core reads a symbol's chain for an expiry through the Market
 // Data Source order like any other market data, and Nasdaq and Yahoo are the free fallbacks after
@@ -883,9 +884,13 @@ export interface ChartOverlayBand {
   color?: string;
 }
 
-/** A note on a Chart Overlay's levels: { part: "max-pain", text: "Max pain unavailable: no open interest." }. */
+/**
+ * A note on a Chart Overlay's levels: { part: "max-pain", text: "Max pain unavailable: no open interest." }.
+ * It shows while its part is on; one about several parts names them all (`part: ["call-wall", "put-wall"]`,
+ * #193) and shows once while any of them is on. One naming no part always shows.
+ */
 export interface ChartOverlayNote {
-  part?: string;
+  part?: string | readonly string[];
   text: string;
 }
 

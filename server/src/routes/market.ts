@@ -511,7 +511,7 @@ marketRouter.get("/econ-calendar", async (req, res) => {
 // unavailable (riskFreeRate() returns null) -- a reasonable recent 3-month
 // T-bill level, so option delta can still be computed rather than failing
 // the whole chain request.
-const DEFAULT_RISK_FREE_RATE = 0.04;
+export const DEFAULT_RISK_FREE_RATE = 0.04;
 
 // Exported so the AI assistant's get_option_chain Tool Call (llm/marketTools.ts) can
 // reuse this exact nasdaq/yahoo fallback (and its cache) for an on-demand symbol

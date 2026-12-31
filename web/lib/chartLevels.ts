@@ -19,7 +19,7 @@ export type OverlayDrawnLevels = DrawnLevels & { notes: string[] };
 export function drawnLevels(info: Pick<ChartOverlayInfo, "key" | "color">, levels: ChartOverlayLevels, off: readonly string[], lastClose: number | null): OverlayDrawnLevels {
   const on = (part: string) => !off.includes(part);
   return {
-    notes: levels.notes.filter((n) => n.part === undefined || on(n.part)).map((n) => n.text),
+    notes: levels.notes.filter((n) => n.part === undefined || (Array.isArray(n.part) ? n.part.some(on) : on(n.part))).map((n) => n.text),
     lines: levels.lines.filter((l) => on(l.part)).map((l) => ({ overlay: info.key, price: l.price, title: l.title, color: l.color ?? info.color })),
     bands:
       lastClose === null || !Number.isFinite(lastClose)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   blackScholesDelta,
+  blackScholesGamma,
   blackScholesPrice,
   solveImpliedVolatility,
   annotateChainWithDelta,
@@ -86,6 +87,20 @@ describe("blackScholesDelta", () => {
       optionType: "call",
     });
     expect(delta).toBeNull();
+  });
+});
+
+describe("blackScholesGamma (#193)", () => {
+  it("matches the hand-worked value, the same for a call and a put", () => {
+    // S = K = 100, T = 1, r = 0, σ = 0.2: d1 = 0.1, φ(0.1) = 0.3969525, Γ = φ(d1) / (S σ √T) = 0.0198476.
+    const inputs = { spot: 100, strike: 100, yearsToExpiry: 1, riskFreeRate: 0, volatility: 0.2 };
+    expect(blackScholesGamma({ ...inputs, optionType: "call" })).toBeCloseTo(0.0198476, 6);
+    expect(blackScholesGamma({ ...inputs, optionType: "put" })).toBeCloseTo(0.0198476, 6);
+  });
+
+  it("is null for degenerate inputs", () => {
+    expect(blackScholesGamma({ spot: 100, strike: 100, yearsToExpiry: 0, riskFreeRate: 0, volatility: 0.2, optionType: "call" })).toBeNull();
+    expect(blackScholesGamma({ spot: 100, strike: 100, yearsToExpiry: 1, riskFreeRate: 0, volatility: 0, optionType: "call" })).toBeNull();
   });
 });
 

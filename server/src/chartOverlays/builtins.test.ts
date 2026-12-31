@@ -10,6 +10,7 @@ const sources = (over: Partial<CoreOverlaySources> = {}): CoreOverlaySources => 
   insiderTrades: async () => [],
   congressTrades: async () => [],
   optionChain: async () => ({ underlyingPrice: null, expirationDates: [], selectedDate: null, calls: [], puts: [], source: "nasdaq", delayed: true }),
+  riskFreeRate: async () => 0.04,
   ...over,
 });
 
@@ -167,75 +168,155 @@ describe("Options Levels (#192)", () => {
     expirationDates: ["2027-01-08", "2027-01-15"],
     selectedDate: "2027-01-08",
     calls: [
-      { strike: 100, bid: 2.9, ask: 3.1, openInterest: 100 },
-      { strike: 105, bid: 1, ask: 1.2, openInterest: 300 },
+      { strike: 100, bid: 2.9, ask: 3.1, openInterest: 100, gamma: 0.05 },
+      { strike: 105, bid: 1, ask: 1.2, openInterest: 300, gamma: 0.03 },
     ],
     puts: [
-      { strike: 100, bid: 1.9, ask: 2.1, openInterest: 400 },
-      { strike: 105, bid: 4.8, ask: 5, openInterest: 50 },
+      { strike: 100, bid: 1.9, ask: 2.1, openInterest: 400, gamma: 0.05 },
+      { strike: 105, bid: 4.8, ask: 5, openInterest: 50, gamma: 0.03 },
     ],
     source: "nasdaq",
     delayed: true,
     ...over,
   });
-  const TODAY = "2027-01-04";
+  const NOW = Date.parse("2027-01-04T15:00:00Z");
+  // Each expiry's chain is the same, at the expiry asked for.
+  const byExpiry = (over: Partial<OptionChain> = {}) => vi.fn(async (_symbol: string, expiry?: string) => chain({ ...over, selectedDate: expiry ?? "2027-01-08" }));
 
-  it("draws max pain as a line and the implied move as a band, with the expiry and its source", async () => {
-    const optionChain = vi.fn(async () => chain());
+  it("draws max pain and the gamma levels as lines and the implied move as a band, with the expiry and its source", async () => {
+    const optionChain = byExpiry();
     // At 100 the 105 puts pay 50×5 = 250; at 105 the 100 calls pay 100×5 = 500.
-    expect(await optionsLevels(sources({ optionChain }), "AAPL", undefined, TODAY)).toEqual({
+    // Gamma exposure over both expiries, each gamma × OI × 100 × 101² × 1% = gamma × OI × 10,201, twice:
+    // calls 100 +102,010, 105 +183,618; puts 100 −408,040, 105 −30,603. Net 100 −306,030, 105 +153,015:
+    // the flip is at 100 + 5 × 306,030/459,045 = 103.33.
+    expect(await optionsLevels(sources({ optionChain }), "AAPL", undefined, NOW)).toEqual({
       source: "nasdaq",
       delayed: true,
       choices: ["2027-01-08", "2027-01-15"],
       choice: "2027-01-08",
-      lines: [{ part: "max-pain", price: 100, title: "Max pain 100", color: "#e040fb" }],
+      lines: [
+        { part: "max-pain", price: 100, title: "Max pain 100", color: "#e040fb" },
+        { part: "call-wall", price: 105, title: "Call wall 105 ($184K per 1%)", color: BUY_COLOR },
+        { part: "put-wall", price: 100, title: "Put wall 100 (−$408K per 1%)", color: SELL_COLOR },
+        { part: "gamma-flip", price: expect.closeTo(103.3333, 4), title: "Zero-gamma flip 103.33", color: "#ffd54f" },
+      ],
       bands: [{ part: "implied-move", halfWidth: 5, title: "Implied move ±5.00 (100 straddle)" }],
       notes: [],
     });
-    expect(optionChain).toHaveBeenCalledWith("AAPL", undefined);
+    expect(optionChain.mock.calls).toEqual([
+      ["AAPL", undefined],
+      ["AAPL", "2027-01-15"],
+    ]);
   });
 
   it("asks for the expiry picked, and for the nearest once it has passed", async () => {
-    const optionChain = vi.fn(async (_symbol: string, expiry?: string) => chain({ selectedDate: expiry ?? "2027-01-08" }));
-    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-15", TODAY)).choice).toBe("2027-01-15");
-    expect(optionChain).toHaveBeenLastCalledWith("AAPL", "2027-01-15");
-    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-01", TODAY)).choice).toBe("2027-01-08");
-    expect(optionChain).toHaveBeenLastCalledWith("AAPL", undefined);
-    await optionsLevels(sources({ optionChain }), "AAPL", "next friday", TODAY);
-    expect(optionChain).toHaveBeenLastCalledWith("AAPL", undefined);
+    const optionChain = byExpiry();
+    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-15", NOW)).choice).toBe("2027-01-15");
+    expect(optionChain).toHaveBeenNthCalledWith(1, "AAPL", "2027-01-15");
+    optionChain.mockClear();
+    expect((await optionsLevels(sources({ optionChain }), "AAPL", "2027-01-01", NOW)).choice).toBe("2027-01-08");
+    expect(optionChain).toHaveBeenNthCalledWith(1, "AAPL", undefined);
+    optionChain.mockClear();
+    await optionsLevels(sources({ optionChain }), "AAPL", "next friday", NOW);
+    expect(optionChain).toHaveBeenNthCalledWith(1, "AAPL", undefined);
   });
 
   it("says why a level is left out rather than guess it", async () => {
     const bare = (rows: OptionChain["calls"]) => rows.map((r) => ({ strike: r.strike, openInterest: null, bid: null, ask: r.ask }));
     const c = chain();
-    const levels = await optionsLevels(sources({ optionChain: async () => chain({ calls: bare(c.calls), puts: bare(c.puts) }) }), "AAPL", undefined, TODAY);
+    const levels = await optionsLevels(sources({ optionChain: byExpiry({ calls: bare(c.calls), puts: bare(c.puts) }) }), "AAPL", undefined, NOW);
     expect(levels.lines).toEqual([]);
     expect(levels.bands).toEqual([]);
     expect(levels.notes).toEqual([
       { part: "max-pain", text: "Max pain unavailable: the 2027-01-08 chain has no open interest." },
       { part: "implied-move", text: "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put." },
+      {
+        part: ["call-wall", "put-wall", "gamma-flip"],
+        text: "Gamma exposure unavailable: the chains within 45 days have no gamma, implied volatility or price to work one out from.",
+      },
     ]);
   });
 
-  it("says how many contracts' open interest max pain didn't know", async () => {
+  it("says how many contracts' open interest max pain and gamma exposure didn't know", async () => {
     const c = chain();
-    const some = chain({ calls: [{ ...c.calls[0], openInterest: null }, c.calls[1]] });
-    expect((await optionsLevels(sources({ optionChain: async () => some }), "AAPL", undefined, TODAY)).notes).toEqual([
+    const some = byExpiry({ calls: [{ ...c.calls[0], openInterest: null }, c.calls[1]] });
+    expect((await optionsLevels(sources({ optionChain: some }), "AAPL", undefined, NOW)).notes).toEqual([
       { part: "max-pain", text: "Max pain counts the 1 contract whose open interest isn't known as none open." },
+      { part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure counts 2 contracts whose open interest isn't known as none open." },
     ]);
+  });
+
+  it("works gamma out from the implied volatility, or the price, when the chain serves none", async () => {
+    const c = chain();
+    const noGamma = (rows: OptionChain["calls"], iv: number | null) => rows.map(({ gamma: _gamma, ...r }) => ({ ...r, impliedVolatility: iv }));
+    for (const iv of [0.3, null]) {
+      const levels = await optionsLevels(sources({ optionChain: byExpiry({ calls: noGamma(c.calls, iv), puts: noGamma(c.puts, iv) }) }), "AAPL", undefined, NOW);
+      expect(levels.lines.map((l) => l.part)).toEqual(["max-pain", "call-wall", "put-wall", "gamma-flip"]);
+      expect(levels.notes).toEqual([]);
+    }
+  });
+
+  it("says when the gamma exposure leaves contracts out, and when net exposure never changes sign", async () => {
+    const c = chain();
+    // The puts have no gamma, volatility or price, so only the calls add any: positive throughout.
+    const puts = c.puts.map((r) => ({ strike: r.strike, openInterest: r.openInterest }));
+    const levels = await optionsLevels(sources({ optionChain: byExpiry({ puts }) }), "AAPL", undefined, NOW);
+    expect(levels.lines.map((l) => l.part)).toEqual(["max-pain", "call-wall"]);
+    expect(levels.notes).toEqual([
+      { part: "implied-move", text: "Implied move unavailable: no 2027-01-08 strike has a bid and an ask on both its call and its put." },
+      { part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure leaves out 4 contracts with no gamma or volatility to work one out from." },
+      { part: "put-wall", text: "Put wall unavailable: no put has gamma exposure." },
+      { part: "gamma-flip", text: "Zero-gamma flip unavailable: net gamma exposure is positive at every strike." },
+    ]);
+  });
+
+  it("sums gamma over the expiries within 45 days only, the nearest 12, and says which it couldn't read", async () => {
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.parse("2027-01-05T00:00:00Z") + i * 86_400_000).toISOString().slice(0, 10));
+    const expirationDates = [...days, "2027-02-17", "2027-03-19"];
+    const optionChain = vi.fn(async (_symbol: string, expiry?: string) => {
+      if (expiry === "2027-01-06") throw new Error("timed out");
+      // Yahoo serves its front month whatever is asked for: that is no chain for 2027-01-07.
+      if (expiry === "2027-01-07") return chain({ expirationDates, selectedDate: "2027-01-05" });
+      return chain({ expirationDates, selectedDate: expiry ?? "2027-01-05", ...(expiry === "2027-01-08" && { source: "yahoo" }) });
+    });
+    const levels = await optionsLevels(sources({ optionChain }), "AAPL", undefined, NOW);
+    const asked = optionChain.mock.calls.map(([, e]) => e);
+    expect(asked).toEqual([undefined, ...days.slice(1, 12)]);
+    expect(levels.notes).toEqual([
+      {
+        part: ["call-wall", "put-wall", "gamma-flip"],
+        text: "Gamma exposure sums 10 expiries, to 2027-01-16; the nearest 12 of the 21 within 45 days; 2 expiries couldn't be read; some from yahoo.",
+      },
+    ]);
+  });
+
+  it("is delayed when any chain it sums is", async () => {
+    const optionChain = vi.fn(async (_symbol: string, expiry?: string) =>
+      chain({ selectedDate: expiry ?? "2027-01-08", source: "plugin:tastytrade", delayed: expiry === "2027-01-15" })
+    );
+    expect((await optionsLevels(sources({ optionChain }), "AAPL", undefined, NOW)).delayed).toBe(true);
+    expect((await optionsLevels(sources({ optionChain: byExpiry({ source: "plugin:tastytrade", delayed: false }) }), "AAPL", undefined, NOW)).delayed).toBe(false);
   });
 
   it("says so for a symbol with no options", async () => {
     const none = chain({ expirationDates: [], selectedDate: null, calls: [], puts: [] });
-    const levels = await optionsLevels(sources({ optionChain: async () => none }), "BRK.A", undefined, TODAY);
+    const levels = await optionsLevels(sources({ optionChain: async () => none }), "BRK.A", undefined, NOW);
     expect(levels).toMatchObject({ lines: [], bands: [], choices: [], notes: [{ text: "No options are listed for BRK.A." }] });
     expect(levels.choice).toBeUndefined();
   });
 
+  it("says so when no expiry is within 45 days", async () => {
+    const far = byExpiry({ expirationDates: ["2027-03-19"] });
+    const levels = await optionsLevels(sources({ optionChain: async (symbol, expiry) => far(symbol, expiry ?? "2027-03-19") }), "AAPL", undefined, NOW);
+    expect(levels.lines.map((l) => l.part)).toEqual(["max-pain"]);
+    expect(levels.notes).toEqual([{ part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure unavailable: AAPL has no expiry within 45 days." }]);
+  });
+
   it("passes the registry's check", async () => {
-    const { registry } = core(sources({ optionChain: async () => chain({ source: "plugin:tastytrade", delayed: false }) }));
+    const { registry } = core(sources({ optionChain: byExpiry({ source: "plugin:tastytrade", delayed: false }) }));
     const checked = await overlayLevels(registry.get("options-levels")!.definition, { symbol: "AAPL", choice: "2099-01-08" });
-    expect(checked).toMatchObject({ source: "plugin:tastytrade", delayed: false, lines: [{ part: "max-pain" }], bands: [{ part: "implied-move" }] });
+    expect(checked).toMatchObject({ source: "plugin:tastytrade", delayed: false, bands: [{ part: "implied-move" }] });
+    expect(checked.lines.map((l) => l.part)).toEqual(["max-pain", "call-wall", "put-wall", "gamma-flip"]);
   });
 });
 

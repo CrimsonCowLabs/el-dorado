@@ -26,6 +26,12 @@ describe("drawnLevels", () => {
     expect(drawnLevels(info, levels, ["implied-move"], 190).bands).toEqual([]);
   });
 
+  it("shows a note naming several parts while any of them is on (#193)", () => {
+    const gamma: ChartOverlayLevels = { ...levels, notes: [{ part: ["call-wall", "put-wall"], text: "Gamma exposure sums 3 expiries." }] };
+    expect(drawnLevels(info, gamma, ["call-wall"], 190).notes).toEqual(["Gamma exposure sums 3 expiries."]);
+    expect(drawnLevels(info, gamma, ["call-wall", "put-wall"], 190).notes).toEqual([]);
+  });
+
   it("draws no band with no last close to draw it about", () => {
     expect(drawnLevels(info, levels, [], null)).toMatchObject({ lines: [{ price: 185 }], bands: [] });
   });

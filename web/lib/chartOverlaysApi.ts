@@ -37,7 +37,8 @@ export type ChartOverlayLevels = {
   source?: string;
   delayed?: boolean;
   /** Notes, such as why a part has nothing to draw: each shown while its part is on, or always with none. */
-  notes: Array<{ part?: string; text: string }>;
+  /** A note shows while its part is on, or any of its parts (#193); one naming none always shows. */
+  notes: Array<{ part?: string | string[]; text: string }>;
 };
 
 /** One event, as the server checked it: exactly one of `date` (YYYY-MM-DD) and `time` (UTC epoch

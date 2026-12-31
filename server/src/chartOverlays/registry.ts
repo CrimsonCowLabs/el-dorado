@@ -153,7 +153,7 @@ export type CheckedOverlayLevels = {
   choice?: string;
   source?: string;
   delayed?: boolean;
-  notes: Array<{ part?: string; text: string }>;
+  notes: Array<{ part?: string | string[]; text: string }>;
 };
 
 const listOf = (v: unknown, what: string, max: number): unknown[] => {
@@ -210,9 +210,15 @@ export async function overlayLevels(definition: ChartOverlayDefinition, request:
   if (choice !== undefined && !text(choice)) throw new Error("its choice must be text");
   if (source !== undefined && !text(source)) throw new Error("its source must be text");
   if (delayed !== undefined && typeof delayed !== "boolean") throw new Error("its delayed must be true or false");
+  // A note may name several parts (#193), each once, and shows while any of them is on.
+  const notePart = (v: unknown) => {
+    if (!Array.isArray(v)) return partOf(v);
+    if (v.length === 0) throw new Error("a note's list of parts must name at least one");
+    return [...new Set(v.map(partOf))];
+  };
   const notes = listOf(answer.notes, "notes", MAX_OVERLAY_NOTES).map((n) => {
     if (!isObject(n) || !text(n.text)) throw new Error("its notes must each be { part?, text }");
-    return { ...(n.part !== undefined && { part: partOf(n.part) }), text: cut(n.text) };
+    return { ...(n.part !== undefined && { part: notePart(n.part) }), text: cut(n.text) };
   });
   return {
     lines,

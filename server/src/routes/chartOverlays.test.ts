@@ -69,6 +69,7 @@ function withCore() {
     insiderTrades,
     congressTrades: async () => [],
     optionChain,
+    riskFreeRate: async () => 0.04,
   });
   return { registry, insiderTrades, optionChain };
 }
@@ -102,6 +103,9 @@ describe("GET /api/chart-overlays", () => {
         parts: [
           { id: "max-pain", name: "Max pain" },
           { id: "implied-move", name: "Implied move" },
+          { id: "call-wall", name: "Call wall" },
+          { id: "put-wall", name: "Put wall" },
+          { id: "gamma-flip", name: "Zero-gamma flip" },
         ],
         choiceName: "Expiry",
       },
@@ -126,7 +130,8 @@ describe("GET /api/chart-overlays/:key/levels (#192)", () => {
       choice: "2099-01-16",
       source: "plugin:tastytrade",
       delayed: false,
-      notes: [],
+      // 2099's expiries are too far off for gamma exposure.
+      notes: [{ part: ["call-wall", "put-wall", "gamma-flip"], text: "Gamma exposure unavailable: AAPL has no expiry within 45 days." }],
     });
     expect(optionChain).toHaveBeenCalledWith("AAPL", undefined);
   });

@@ -1,4 +1,4 @@
-// Pure Black-Scholes delta + implied-volatility math, plus the single place
+// Pure Black-Scholes delta, gamma + implied-volatility math, plus the single place
 // that annotates an option chain with a `delta` field. No network/IO here —
 // everything is a deterministic function of its inputs, which is what makes
 // this unit-testable without mocking providers and safe to call on every
@@ -77,6 +77,17 @@ export function blackScholesDelta(p: BsInputs): number | null {
   if (!isValidBsInputs(p)) return null;
   const { d1 } = d1d2(p);
   return p.optionType === "call" ? normCdf(d1) : normCdf(d1) - 1;
+}
+
+/**
+ * Black-Scholes gamma, the change in delta per $1 move in the underlying, per share: the same for a
+ * call and a put. `null` for degenerate/invalid inputs. The Options Levels' gamma exposure (#193)
+ * uses it for a contract whose source served no gamma.
+ */
+export function blackScholesGamma(p: BsInputs): number | null {
+  if (!isValidBsInputs(p)) return null;
+  const { d1 } = d1d2(p);
+  return normPdf(d1) / (p.spot * p.volatility * Math.sqrt(p.yearsToExpiry));
 }
 
 /** Black-Scholes theoretical price. `null` for degenerate/invalid inputs. */
