@@ -12,6 +12,9 @@
 // bars of the alert's Bar Interval as the chart calculates them. One on a Plugin's Indicator
 // waits while the Plugin is switched off, and the server says so (`indicator.paused`). Edited,
 // its lines and their parameters can be changed to any registered Indicator's (#180).
+//
+// An alert can name a webhook (#197): the server POSTs its message body there when it fires, with
+// TradingView's placeholders filled, or El Dorado's own JSON when the body is left empty.
 
 import { ApiError, apiGet, apiPost, apiPut } from "./api";
 import { resolvedParamsProblem } from "./chartIndicators";
@@ -72,7 +75,33 @@ export type PriceAlertInput = {
   sessions: AlertSession[];
   note: string;
   status: AlertStatus;
+  /** Where the server POSTs the alert when it fires (#197), apart from what it watches. */
+  webhook?: AlertWebhook;
 };
+
+/** An alert's webhook: its URL, and the body ("" for El Dorado's own JSON). */
+export type AlertWebhook = { url: string; body: string };
+
+export const WEBHOOK_URL_MAX_LENGTH = 2000;
+export const WEBHOOK_BODY_MAX_LENGTH = 4000;
+/** The placeholders the server fills, by TradingView's names; any other is sent as written. */
+export const WEBHOOK_PLACEHOLDERS = ["{{ticker}}", "{{close}}", "{{time}}", "{{timenow}}", "{{interval}}"] as const;
+/** What El Dorado's own JSON, sent when the body is empty, looks like. */
+export const DEFAULT_WEBHOOK_BODY_SAMPLE =
+  '{"source":"el-dorado","alertId":"…","ticker":"AAPL","message":"AAPL crossed 200.00: …","close":200.12,"priceSource":"Nasdaq","delayed":false,"interval":"1D","time":"2026-12-30T00:00:00Z","timenow":"2026-12-30T15:01:02Z"}';
+
+/** Why a webhook URL can't be saved, or null: http(s) only, as the server takes it. */
+export function webhookUrlProblem(url: string): string | null {
+  if (url.length > WEBHOOK_URL_MAX_LENGTH) return `Keep the webhook URL to ${WEBHOOK_URL_MAX_LENGTH} characters.`;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "The webhook URL must start with http:// or https://.";
+    if (parsed.username || parsed.password) return "Put a passphrase in the webhook's path, query or message, not a user name and password.";
+    return null;
+  } catch {
+    return "The webhook URL must start with http:// or https://.";
+  }
+}
 
 export type PriceAlert = PriceAlertInput & {
   id: string;
@@ -263,8 +292,8 @@ export function describeAlert(
 
 /** The input of an existing alert, for PUT. */
 export function inputOf(alert: PriceAlert): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status, target } = alert;
-  return { symbol, condition, price, firing, interval, sessions, note, status, ...(target ? { target } : {}) };
+  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = alert;
+  return { symbol, condition, price, firing, interval, sessions, note, status, ...(target ? { target } : {}), ...(webhook ? { webhook } : {}) };
 }
 
 /** Why an alert being edited can't be saved yet, or null. */
@@ -276,13 +305,21 @@ export function alertDraftProblem(draft: PriceAlertInput, allHours: boolean): st
   } else if (!draft.target && (!Number.isFinite(draft.price) || draft.price <= 0)) return "Enter a price above 0.";
   if (!allHours && draft.sessions.length === 0) return "Pick at least one Market Session.";
   if (draft.note.length > ALERT_NOTE_MAX_LENGTH) return `Keep the note to ${ALERT_NOTE_MAX_LENGTH} characters.`;
+  if (draft.webhook && draft.webhook.url.trim() !== "") {
+    const problem = webhookUrlProblem(draft.webhook.url);
+    if (problem) return problem;
+  }
+  if (draft.webhook && draft.webhook.body.length > WEBHOOK_BODY_MAX_LENGTH) return `Keep the webhook message to ${WEBHOOK_BODY_MAX_LENGTH} characters.`;
   return null;
 }
 
 /** An alert's draft as it is sent: crypto, watched at all hours, keeps its sessions as they were. */
 export function sentInput(draft: PriceAlertInput, allHours: boolean): PriceAlertInput {
   const sessions = allHours && draft.sessions.length === 0 ? ["core" as const] : draft.sessions;
-  return { ...draft, sessions, note: draft.note.trim() };
+  const { webhook, ...rest } = draft;
+  // A webhook with no URL is none.
+  const url = webhook?.url.trim() ?? "";
+  return { ...rest, sessions, note: draft.note.trim(), ...(webhook && url ? { webhook: { url, body: webhook.body } } : {}) };
 }
 
 /** The active alerts drawn on the chart of a symbol as price lines: active ones only, not paused
@@ -296,7 +333,7 @@ export function activeLineAlerts(alerts: readonly PriceAlert[] | undefined): Set
   return new Set((alerts ?? []).flatMap((a) => (a.status === "active" && a.target?.kind === "drawing" ? [a.target.drawingId] : [])));
 }
 
-const CHANNEL_NAMES: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram" };
+const CHANNEL_NAMES: Record<string, string> = { ntfy: "ntfy", telegram: "Telegram", webhook: "webhook" };
 
 /** How a notice's channels took it: "Sent by ntfy · Telegram failed: chat not found", or "" when
  * it went to none. */
@@ -357,4 +394,12 @@ export type ChannelTestResult = { ok: boolean; message: string };
 /** Sends a test message to a channel, with any unsaved values: a name left out is the saved one. */
 export async function testAlertChannel(channel: "ntfy" | "telegram", values: Record<string, string | null>): Promise<ChannelTestResult> {
   return apiPost(`/api/alerts/channels/${channel}/test`, values);
+}
+
+/** Sends a sample to a webhook (#197), as a fire of this alert would, tried once. */
+export async function testAlertWebhook(
+  webhook: AlertWebhook,
+  sample: { symbol: string; price: number; interval: BarInterval }
+): Promise<ChannelTestResult> {
+  return apiPost("/api/alerts/webhook/test", { ...webhook, ...sample });
 }

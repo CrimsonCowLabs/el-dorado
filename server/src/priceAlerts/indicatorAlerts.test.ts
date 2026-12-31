@@ -70,6 +70,9 @@ const deps = (): PriceAlertJobDeps => ({
   deliver: async () => {
     throw new Error("nothing is delivered in these tests");
   },
+  sendWebhook: async () => {
+    throw new Error("no webhook is sent in these tests");
+  },
   indicators: { registry, readHistory },
   now: () => now,
   log: () => {},

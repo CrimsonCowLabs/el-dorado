@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  barStartAt,
   alertInputOf,
   alertInputProblem,
   alertMessage,
@@ -174,6 +175,17 @@ describe("barKey", () => {
   it("starts a week on Monday and a month on the 1st", () => {
     expect(barKey("1W", at("2026-12-31T15:00:00Z"), false)).toBe("1W:2026-12-28");
     expect(barKey("1M", at("2026-12-31T15:00:00Z"), false)).toBe("1M:2026-12");
+  });
+});
+
+describe("barStartAt", () => {
+  it("is where the bar a time falls in starts, as the chart times its bars", () => {
+    const at = Date.parse("2026-12-30T15:07:30Z"); // a Wednesday, 10:07 ET
+    expect(new Date(barStartAt("5m", at, false)).toISOString()).toBe("2026-12-30T15:05:00.000Z");
+    expect(new Date(barStartAt("1h", at, false)).toISOString()).toBe("2026-12-30T14:30:00.000Z");
+    expect(new Date(barStartAt("1D", at, false)).toISOString()).toBe("2026-12-30T00:00:00.000Z");
+    expect(new Date(barStartAt("1W", at, false)).toISOString()).toBe("2026-12-28T00:00:00.000Z");
+    expect(new Date(barStartAt("1M", at, false)).toISOString()).toBe("2026-12-01T00:00:00.000Z");
   });
 });
 

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDrawingStore, type Drawing, type DrawingStore } from "../drawings.js";
 import { createIndicatorRegistry } from "../indicators/registry.js";
 import type { PriceAlertInput } from "./alerts.js";
-import type { ChannelConfigs } from "./delivery.js";
+import type { ChannelConfigs, DeliveryResult } from "./delivery.js";
+import type { AlertWebhook, WebhookPayload } from "./webhook.js";
 import { checkPriceAlerts, type JobQuote, type PriceAlertJobDeps } from "./job.js";
 import { openPriceAlertStore, type PriceAlertStore } from "./store.js";
 
@@ -32,6 +33,9 @@ let now: number;
 let deliveries: Array<{ configs: ChannelConfigs; message: string }>;
 let channels: Record<number, ChannelConfigs>;
 let asked: string[][];
+let hooks: Array<{ webhook: AlertWebhook; payload: WebhookPayload }>;
+let hookAnswer: () => Promise<DeliveryResult>;
+let settling: Array<Promise<void>>;
 
 const deps = (): PriceAlertJobDeps => ({
   store,
@@ -46,6 +50,11 @@ const deps = (): PriceAlertJobDeps => ({
     deliveries.push({ configs, message: delivery.message });
     return { ...(configs.ntfy ? { ntfy: { ok: true as const } } : {}), ...(configs.telegram ? { telegram: { ok: false as const, error: "chat not found" } } : {}) };
   },
+  sendWebhook: (webhook, payload) => {
+    hooks.push({ webhook, payload });
+    return hookAnswer();
+  },
+  settle: (delivery) => settling.push(delivery),
   indicators: { registry: createIndicatorRegistry(), readHistory: () => Promise.reject(new Error("no bars in these tests")) },
   now: () => now,
   log: () => {},
@@ -65,6 +74,9 @@ beforeEach(() => {
   deliveries = [];
   channels = {};
   asked = [];
+  hooks = [];
+  hookAnswer = async () => ({ ok: true });
+  settling = [];
 });
 afterEach(() => db.close());
 
@@ -129,6 +141,48 @@ describe("checkPriceAlerts", () => {
     expect(deliveries).toEqual([{ configs: channels[ANN], message: "AAPL is above 200.00: 201.00 from Nasdaq, real-time." }]);
     expect(store.notices(ANN).notices[0].deliveries).toEqual({ ntfy: { ok: true }, telegram: { ok: false, error: "chat not found" } });
     expect(store.notices(BEA).notices[0].deliveries).toEqual({});
+  });
+
+  it("POSTs a fire to its alert's webhook (#197) and keeps how it went beside the channels'", async () => {
+    channels[ANN] = { ntfy: { url: "https://ntfy.example/ann" } };
+    const webhook = { url: "http://n8n.lan/hook", body: "" };
+    const alert = store.create(ANN, { ...input, condition: "greater-than", firing: "once-per-bar", interval: "5m", webhook })!;
+    store.create(BEA, { ...input, condition: "greater-than" });
+    await tick(201);
+    await Promise.all(settling);
+    expect(hooks).toEqual([
+      {
+        webhook,
+        payload: {
+          alertId: alert.id,
+          symbol: "AAPL",
+          message: "AAPL is above 200.00: 201.00 from Nasdaq, real-time.",
+          price: 201,
+          source: "Nasdaq",
+          delayed: false,
+          interval: "5m",
+          barTime: Date.parse("2026-12-29T15:00:00Z"),
+          firedAt: CORE + 15_000,
+        },
+      },
+    ]);
+    expect(store.notices(ANN).notices[0].deliveries).toEqual({ ntfy: { ok: true }, webhook: { ok: true } });
+    expect(store.notices(BEA).notices[0].deliveries).toEqual({});
+  });
+
+  it("records a failed webhook on the notice, and never holds up the round or the other channels", async () => {
+    channels[ANN] = { telegram: { botToken: "1:x", chatId: "42" } };
+    let fail!: (result: DeliveryResult) => void;
+    hookAnswer = () => new Promise((resolve) => (fail = resolve));
+    store.create(ANN, { ...input, condition: "greater-than", webhook: { url: "http://n8n.lan/hook", body: "" } });
+    expect(await tick(201)).toHaveLength(1);
+    expect(store.notices(ANN).notices[0].deliveries).toEqual({ telegram: { ok: false, error: "chat not found" } });
+    fail({ ok: false, error: "the webhook answered 500 (tried 3 times)" });
+    await Promise.all(settling);
+    expect(store.notices(ANN).notices[0].deliveries).toEqual({
+      telegram: { ok: false, error: "chat not found" },
+      webhook: { ok: false, error: "the webhook answered 500 (tried 3 times)" },
+    });
   });
 
   it("leaves an alert alone when the quote doesn't come", async () => {

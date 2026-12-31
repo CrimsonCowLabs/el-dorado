@@ -3,13 +3,15 @@
 // shape the API takes, and the checker, which takes an alert, a quote, the time and what the
 // last check saw, and says whether the alert fires. The store (store.ts) keeps alerts in
 // terminal.db, the job (job.ts) feeds the checker live quotes through the Market Data Source
-// order, and delivery.ts sends what fires to the User's ntfy and Telegram.
+// order, and delivery.ts sends what fires to the User's ntfy and Telegram, webhook.ts to the
+// alert's own webhook (#197).
 //
 // Alerts on line Drawings (#166) and on Indicators (#171) build on the same conditions, firing
 // modes and delivery: only what the price is compared with changes. An alert's `target` says
 // what that is: none for the alert's own price level, or a Drawing, whose level at each check
 // is the line's where it is then (lines.ts).
 import { isDrawingId } from "../drawings.js";
+import { webhookOf, webhookProblem, type AlertWebhook } from "./webhook.js";
 import { marketSession, tradingDayOf, tradingDaySessions, etMinutesSinceMidnight } from "@crimsoncowlabs/el-dorado-market-calendar";
 
 /** What the price is compared with the alert's level by. */
@@ -76,6 +78,9 @@ export interface PriceAlertInput {
   /** Words added to the alert's message, or "". */
   note: string;
   status: AlertStatus;
+  /** Where the server POSTs the alert's message when it fires (#197), besides the User's
+   * channels. Kept apart from what the alert watches. */
+  webhook?: AlertWebhook;
 }
 
 /** What the checker remembers between checks. */
@@ -146,7 +151,7 @@ export const isAlertSymbol = (v: unknown): v is string => typeof v === "string" 
 /** Why a value isn't an alert's input, or null when it is one. */
 export function alertInputProblem(value: unknown): string | null {
   if (!isObject(value)) return "A Price Alert is an object.";
-  const { symbol, condition, price, firing, interval, sessions, note, status, target } = value;
+  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = value;
   if (!isAlertSymbol(symbol)) return "A Price Alert's symbol is an upper-case symbol.";
   if (!oneOf(ALERT_CONDITIONS, condition)) return `A Price Alert's condition is one of ${ALERT_CONDITIONS.join(", ")}.`;
   if (target !== undefined) {
@@ -168,6 +173,7 @@ export function alertInputProblem(value: unknown): string | null {
   if (sessions.length === 0) return "A Price Alert watches at least one Market Session.";
   if (typeof note !== "string" || note.length > ALERT_NOTE_MAX_LENGTH) return `A Price Alert's note is up to ${ALERT_NOTE_MAX_LENGTH} characters.`;
   if (!oneOf(ALERT_STATUSES, status)) return `A Price Alert's status is one of ${ALERT_STATUSES.join(", ")}.`;
+  if (webhook !== undefined && webhook !== null) return webhookProblem(webhook);
   return null;
 }
 
@@ -213,7 +219,7 @@ const sortedLineRef = (line: IndicatorLineRef): IndicatorLineRef => ({
 
 /** Only an alert's own fields, in session order with no repeats, so nothing else sent along is kept. */
 export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
-  const { symbol, condition, price, firing, interval, sessions, note, status, target } = value;
+  const { symbol, condition, price, firing, interval, sessions, note, status, target, webhook } = value;
   const kept: PriceAlertInput = {
     symbol,
     condition,
@@ -232,6 +238,7 @@ export function alertInputOf(value: PriceAlertInput): PriceAlertInput {
       against: target.against === "level" ? "level" : sortedLineRef(target.against),
     };
   }
+  if (webhook) kept.webhook = webhookOf(webhook);
   return kept;
 }
 
@@ -311,6 +318,15 @@ export function barKey(interval: AlertBarInterval, at: number, allHours: boolean
   }
   const day = (!allHours && tradingDayOf(new Date(at))) || new Date(at).toISOString().slice(0, 10);
   return dayBarKey(interval, day);
+}
+
+/** Where the bar of `interval` that `at` (epoch ms) falls in starts, epoch ms, timed as the
+ * chart's bars are: an intraday bar at its start, a daily, weekly or monthly one at UTC midnight
+ * of its first day (barKey). */
+export function barStartAt(interval: AlertBarInterval, at: number, allHours: boolean): number {
+  const key = barKey(interval, at, allHours).slice(interval.length + 1);
+  if (MINUTE_STEPS[interval] !== undefined) return Number(key) * 1000;
+  return Date.parse(`${interval === "1M" ? `${key}-01` : key}T00:00:00Z`);
 }
 
 /** The key of a day's bar at 1D, 1W or 1M, the day an ISO date ("2026-12-29"). */

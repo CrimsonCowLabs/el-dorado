@@ -45,7 +45,8 @@ export interface AlertNotice {
   delayed: boolean;
   firedAt: string;
   seen: boolean;
-  /** How each delivery channel the User has set up took it; empty until delivery is done. */
+  /** How each delivery channel the User has set up took it, and the alert's webhook (#197,
+   * `webhook`); empty until delivery is done. */
   deliveries: Record<string, { ok: boolean; error?: string }>;
 }
 
@@ -79,7 +80,8 @@ export interface PriceAlertStore {
   /** Records a fire of `revision`: keeps its state, makes a `once` alert triggered and adds a
    * notice. Null, with nothing changed, when the alert has since been edited, deleted or paused. */
   recordFire(checked: CheckedAlert, state: AlertState, fire: AlertFire, message: string): AlertNotice | null;
-  /** Keeps how the channels took a notice. */
+  /** Keeps how the channels named took a notice, beside how any others did: the webhook's
+   * (#197) is recorded when its tries are done, apart from the User's channels. */
   recordDeliveries(userId: number, noticeId: number, deliveries: AlertNotice["deliveries"]): void;
   /** The User's latest notices, newest first, and how many they haven't seen. */
   notices(userId: number, limit?: number): { notices: AlertNotice[]; unseen: number };
@@ -216,7 +218,7 @@ export function openPriceAlertStore(db: Database.Database, now: () => number = D
     `DELETE FROM price_alert_notices WHERE user_id = ? AND id NOT IN
        (SELECT id FROM price_alert_notices WHERE user_id = ? ORDER BY id DESC LIMIT ${NOTICES_KEPT})`
   );
-  const setDeliveries = db.prepare("UPDATE price_alert_notices SET deliveries = ? WHERE user_id = ? AND id = ?");
+  const setDeliveries = db.prepare("UPDATE price_alert_notices SET deliveries = json_patch(deliveries, ?) WHERE user_id = ? AND id = ?");
   const latestNotices = db.prepare(`SELECT ${NOTICE_COLUMNS} FROM price_alert_notices WHERE user_id = ? ORDER BY id DESC LIMIT ?`);
   const unseenCount = db.prepare("SELECT COUNT(*) AS n FROM price_alert_notices WHERE user_id = ? AND seen = 0");
   const seenUpTo = db.prepare("UPDATE price_alert_notices SET seen = 1 WHERE user_id = ? AND id <= ? AND seen = 0");

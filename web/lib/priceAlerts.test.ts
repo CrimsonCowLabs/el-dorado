@@ -77,6 +77,16 @@ describe("an alert's draft", () => {
   it("is sent with a session for crypto, which is watched at all hours anyway, and its note trimmed", () => {
     expect(sentInput({ ...alert, sessions: [], note: " take profit " }, true)).toMatchObject({ sessions: ["core"], note: "take profit" });
   });
+
+  it("takes an http(s) webhook URL, and sends none when it is left empty (#197)", () => {
+    const hook = (url: string, body = "") => ({ ...alert, webhook: { url, body } });
+    expect(alertDraftProblem(hook("http://192.168.1.20:5678/webhook"), false)).toBeNull();
+    expect(alertDraftProblem(hook(""), false)).toBeNull();
+    expect(alertDraftProblem(hook("ftp://x.example/"), false)).toMatch(/http/);
+    expect(alertDraftProblem(hook("https://x.example/", "x".repeat(4001)), false)).toMatch(/4000/);
+    expect(sentInput(hook("  "), false).webhook).toBeUndefined();
+    expect(sentInput(hook(" https://x.example/h ", "{{ticker}}"), false).webhook).toEqual({ url: "https://x.example/h", body: "{{ticker}}" });
+  });
 });
 
 describe("chartAlertLines", () => {

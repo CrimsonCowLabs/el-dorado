@@ -100,6 +100,7 @@ beforeEach(() => {
     drawing: drawings.get,
     indicators,
     fetch: fakeFetch as unknown as Fetch,
+    webhook: { fetch: fakeFetch as unknown as Fetch, lookup: async (host) => (host === "metadata.example" ? ["169.254.169.254"] : ["192.168.1.20"]) },
     now: () => NOW,
   });
 });
@@ -215,6 +216,50 @@ describe("a delivery channel's test", () => {
   it("refuses a channel there isn't and a Setting that isn't the channel's", async () => {
     expect((await call("POST", "/api/alerts/channels/sms/test", ann, {})).status).toBe(404);
     expect((await call("POST", "/api/alerts/channels/ntfy/test", ann, { TELEGRAM_CHAT_ID: "42" })).status).toBe(400);
+  });
+});
+
+describe("an alert's webhook (#197)", () => {
+  const webhook = { url: "http://homeassistant.lan:8123/api/webhook/abc", body: '{"t":"{{ticker}}","p":{{close}}}' };
+
+  it("keeps an alert's webhook and answers it back", async () => {
+    const made = await call("POST", "/api/alerts", ann, { alert: { ...alert, webhook: { ...webhook, url: ` ${webhook.url} ` } } });
+    expect(made.status).toBe(201);
+    expect(made.body.alert.webhook).toEqual(webhook);
+    const { id } = made.body.alert;
+    const cleared = await call("PUT", `/api/alerts/${id}`, ann, { alert });
+    expect(cleared.body.alert.webhook).toBeUndefined();
+  });
+
+  it("refuses a webhook that isn't http(s), or goes to a link-local address", async () => {
+    for (const url of ["ftp://example.com/x", "file:///etc/passwd", "http://169.254.169.254/latest", "http://user:pw@example.com/"]) {
+      const res = await call("POST", "/api/alerts", ann, { alert: { ...alert, webhook: { url, body: "" } } });
+      expect(res.status).toBe(400);
+    }
+    expect(store.list(ANN)).toEqual([]);
+  });
+
+  it("sends a sample to the webhook with the placeholders filled, tried once", async () => {
+    const res = await call("POST", "/api/alerts/webhook/test", ann, { ...webhook, symbol: "MSFT", price: 412.5 });
+    expect(res.body).toEqual({ ok: true, message: "Sent a sample to your webhook." });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe(webhook.url);
+    expect(sent[0].init.body).toBe('{"t":"MSFT","p":412.5}');
+    expect((sent[0].init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+  });
+
+  it("says why a sample failed, trying it only once", async () => {
+    answer = () => new Response("down", { status: 503 });
+    const res = await call("POST", "/api/alerts/webhook/test", ann, webhook);
+    expect(res.body).toEqual({ ok: false, message: "Couldn't send it: the webhook answered 503." });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("never tests a host that resolves to a link-local address, and refuses a bad URL", async () => {
+    const res = await call("POST", "/api/alerts/webhook/test", ann, { url: "http://metadata.example/x", body: "" });
+    expect(res.body.ok).toBe(false);
+    expect(sent).toEqual([]);
+    expect((await call("POST", "/api/alerts/webhook/test", ann, { url: "gopher://x", body: "" })).status).toBe(400);
   });
 });
 

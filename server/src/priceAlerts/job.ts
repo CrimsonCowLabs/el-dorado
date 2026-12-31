@@ -16,9 +16,24 @@
 // the chart calculates them (indicatorAlerts.ts), each history and Indicator once a round however
 // many alerts read it. One on a switched-off Plugin's Indicator waits, and is checked again once
 // the Plugin is back on.
+//
+// An alert with a webhook (#197) is POSTed to it as well, apart from the User's channels: its
+// tries (webhook.ts) run past the round, so a receiver that is down never holds up the checks or
+// the other channels, and how it went is recorded on the notice when they are done.
 import { marketSession } from "@crimsoncowlabs/el-dorado-market-calendar";
 import type { Drawing } from "../drawings.js";
-import { alertMessage, checkAlert, isIndicatorTarget, quoteTimeMs, type AlertCheck, type AlertLine, type AlertQuote } from "./alerts.js";
+import {
+  alertMessage,
+  barStartAt,
+  checkAlert,
+  isIndicatorTarget,
+  quoteTimeMs,
+  sourceLabel,
+  type AlertCheck,
+  type AlertFire,
+  type AlertLine,
+  type AlertQuote,
+} from "./alerts.js";
 import {
   checkIndicatorAlert,
   indicatorAlertCalculator,
@@ -29,6 +44,7 @@ import {
 import { alertLineOf, lineKey, lineLevelAt, lineName } from "./lines.js";
 import type { ChannelConfigs, deliver as deliverFn } from "./delivery.js";
 import type { AlertNotice, CheckedAlert, PriceAlertStore } from "./store.js";
+import type { AlertWebhook, WebhookPayload, sendWebhook as sendWebhookFn } from "./webhook.js";
 
 /** How often the alerts are checked. A quote is cached for about a second, so every alert on a
  * symbol is checked against one fetch. */
@@ -52,6 +68,10 @@ export interface PriceAlertJobDeps {
   /** The channels a User has set up. */
   channels: (userId: number) => ChannelConfigs;
   deliver: (configs: ChannelConfigs, delivery: { title: string; message: string }) => ReturnType<typeof deliverFn>;
+  /** POSTs a fire to an alert's webhook (#197), trying again a few times. */
+  sendWebhook: (webhook: AlertWebhook, payload: WebhookPayload) => ReturnType<typeof sendWebhookFn>;
+  /** Given each webhook delivery as it starts, which may outlast the round; tests await them. */
+  settle?: (delivery: Promise<void>) => void;
   /** The Indicator registry and the bars its calculations read, for alerts on an Indicator (#171). */
   indicators: IndicatorAlertDeps;
   now?: () => number;
@@ -96,6 +116,33 @@ async function deliverNotice(deps: PriceAlertJobDeps, userId: number, notice: Al
     deps.store.recordDeliveries(userId, notice.id, deliveries);
   } catch (err) {
     log(`[alerts] Couldn't send User ${userId}'s ${notice.symbol} alert: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** POSTs a fire to its alert's webhook and keeps how it went on the notice. Never throws. */
+async function deliverWebhook(deps: PriceAlertJobDeps, checked: CheckedAlert, notice: AlertNotice, fire: AlertFire): Promise<void> {
+  const log = deps.log ?? console.error;
+  const { alert, userId } = checked;
+  if (!alert.webhook) return;
+  try {
+    const allHours = deps.allHours(alert.symbol);
+    const payload: WebhookPayload = {
+      alertId: alert.id,
+      symbol: alert.symbol,
+      message: notice.message,
+      price: fire.price,
+      source: sourceLabel(fire.source),
+      delayed: fire.delayed,
+      interval: alert.interval,
+      barTime: fire.barTime !== undefined ? fire.barTime * 1000 : barStartAt(alert.interval, fire.at, allHours),
+      firedAt: fire.at,
+    };
+    const result = await deps.sendWebhook(alert.webhook, payload);
+    // The URL may hold a passphrase, so it is never logged.
+    if (!result.ok) log(`[alerts] Couldn't send User ${userId}'s ${alert.symbol} alert by webhook: ${result.error}`);
+    deps.store.recordDeliveries(userId, notice.id, { webhook: result.ok ? { ok: true } : { ok: false, error: result.error } });
+  } catch (err) {
+    log(`[alerts] Couldn't send User ${userId}'s ${alert.symbol} alert by webhook: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -144,7 +191,12 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
     if (result.kind === "watch") deps.store.recordWatch(checked, result.state);
     if (result.kind !== "fire") continue;
     const notice = deps.store.recordFire(checked, result.state, result.fire, alertMessage(alert, result.fire));
-    if (notice) fired.push({ userId: checked.userId, notice });
+    if (!notice) continue;
+    fired.push({ userId: checked.userId, notice });
+    if (alert.webhook) {
+      const sent = deliverWebhook(deps, checked, notice, result.fire);
+      deps.settle?.(sent);
+    }
   }
   await Promise.all(fired.map(({ userId, notice }) => deliverNotice(deps, userId, notice)));
   return fired.map((f) => f.notice);

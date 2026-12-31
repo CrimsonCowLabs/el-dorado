@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { BAR_INTERVALS, type BarInterval } from "../../lib/chartState";
 import { fetchIndicators } from "../../lib/indicatorsApi";
 import {
@@ -12,6 +12,10 @@ import {
   ALERT_NOTE_MAX_LENGTH,
   ALERT_SESSION_LABELS,
   ALERT_SESSIONS,
+  DEFAULT_WEBHOOK_BODY_SAMPLE,
+  WEBHOOK_BODY_MAX_LENGTH,
+  WEBHOOK_PLACEHOLDERS,
+  WEBHOOK_URL_MAX_LENGTH,
   alertDraftProblem,
   describeLine,
   indicatorLineOptions,
@@ -19,6 +23,8 @@ import {
   sameLine,
   sameSide,
   sentInput,
+  testAlertWebhook,
+  webhookUrlProblem,
   type AlertCondition,
   type AlertFiring,
   type IndicatorAlertInfo,
@@ -43,6 +49,10 @@ import IndicatorLineFields from "./IndicatorLineFields";
  * registered Indicator's lines, with their parameters, checked as the server checks them; until
  * the Indicators are listed, they show as they were saved, named by the server (`indicator`),
  * which also says why one on a switched-off Plugin's Indicator waits.
+ *
+ * Any alert can name a webhook (#197): a URL the server POSTs to when it fires, and the body it
+ * sends, TradingView's placeholders filled, or El Dorado's own JSON when left empty. Its Test
+ * sends a sample of this alert, saved or not.
  */
 export default function PriceAlertForm({
   initial,
@@ -106,6 +116,16 @@ export default function PriceAlertForm({
   const linesAsSaved =
     !!onIndicator && !!savedTarget && sameSide(onIndicator.of, savedTarget.of) && sameSide(onIndicator.against, savedTarget.against);
   const problem = alertDraftProblem(withPrice, allHours) ?? (onIndicator && infos ? indicatorParamsProblem(onIndicator, infos) : null);
+  const webhook = draft.webhook ?? { url: "", body: "" };
+  const setWebhook = (change: Partial<typeof webhook>) => set({ webhook: { ...webhook, ...change } });
+  const webhookTest = useMutation({
+    mutationFn: () =>
+      testAlertWebhook(
+        { url: webhook.url.trim(), body: webhook.body },
+        { symbol: draft.symbol, price: Number.isFinite(withPrice.price) ? withPrice.price : 0, interval: draft.interval }
+      ),
+  });
+  const canTestWebhook = webhook.url.trim() !== "" && webhookUrlProblem(webhook.url) === null && !webhookTest.isPending;
   const toggleSession = (s: (typeof ALERT_SESSIONS)[number], on: boolean) =>
     set({ sessions: ALERT_SESSIONS.filter((x) => (x === s ? on : draft.sessions.includes(x))) });
 
@@ -283,6 +303,56 @@ export default function PriceAlertForm({
           onChange={(e) => set({ note: e.target.value })}
         />
       </label>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="dim mb-1">Webhook (optional)</legend>
+        <label className="flex items-center gap-2">
+          <span className="w-20 dim">URL</span>
+          <input
+            type="url"
+            className="flex-1 min-w-0"
+            aria-label="Webhook URL"
+            maxLength={WEBHOOK_URL_MAX_LENGTH}
+            placeholder="https://… POSTed to when it fires"
+            value={webhook.url}
+            onChange={(e) => {
+              webhookTest.reset();
+              setWebhook({ url: e.target.value });
+            }}
+          />
+        </label>
+        {webhook.url.trim() !== "" && (
+          <>
+            <label className="flex items-start gap-2">
+              <span className="w-20 dim">Message</span>
+              <textarea
+                className="flex-1 min-w-0 font-mono"
+                aria-label="Webhook message"
+                rows={3}
+                maxLength={WEBHOOK_BODY_MAX_LENGTH}
+                placeholder={`Empty sends El Dorado's JSON: ${DEFAULT_WEBHOOK_BODY_SAMPLE}`}
+                value={webhook.body}
+                onChange={(e) => setWebhook({ body: e.target.value })}
+              />
+            </label>
+            <p className="dim">TradingView&apos;s placeholders are filled: {WEBHOOK_PLACEHOLDERS.join(" ")}. Any other is sent as written.</p>
+            <div className="flex items-center gap-2">
+              <button type="button" className="term-btn" disabled={!canTestWebhook} onClick={() => webhookTest.mutate()}>
+                {webhookTest.isPending ? "Sending…" : "Test"}
+              </button>
+              {webhookTest.data && (
+                <span className={webhookTest.data.ok ? "up" : "down"} role="status">
+                  {webhookTest.data.message}
+                </span>
+              )}
+              {webhookTest.error && (
+                <span className="down" role="status">
+                  {webhookTest.error instanceof Error ? webhookTest.error.message : "Couldn't send it."}
+                </span>
+              )}
+            </div>
+          </>
+        )}
+      </fieldset>
       {(error || (problem && (priceText !== "" || onIndicator))) && (
         <p className="down" role="alert">
           {error ?? problem}

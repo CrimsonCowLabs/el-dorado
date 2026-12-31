@@ -12,6 +12,11 @@
 //   GET    /api/alerts/notices       -> { notices, unseen }: the latest that fired, newest first
 //   POST   /api/alerts/notices/seen  { upTo? } -> 204, marking them seen up to that id, or all
 //   POST   /api/alerts/channels/:channel/test  { <its Settings>? } -> { ok, message }
+//   POST   /api/alerts/webhook/test  { url, body, symbol?, price?, interval? } -> { ok, message }
+//
+// An alert may name a webhook (#197, `webhook: { url, body }`), which is POSTed to when it fires.
+// Its test sends a sample, as a fire would with the values given (AAPL at 100 on 1D by default),
+// tried once; like a channel's, it answers 200 once the body is valid.
 //
 // An alert on a line Drawing (#166) names it in `target`; the Drawing must be one of the User's
 // lines on the alert's symbol (400 otherwise), and the alert's `price` is set to the line's level
@@ -34,7 +39,7 @@ import { Router, type Express } from "express";
 import { currentUser, requireApiKey } from "../auth.js";
 import { resolveSetting, type SettingName } from "../config.js";
 import type { Drawing } from "../drawings.js";
-import { alertInputProblem, isIndicatorTarget, type PriceAlertInput } from "../priceAlerts/alerts.js";
+import { ALERT_BAR_INTERVALS, alertInputProblem, barStartAt, isAlertSymbol, isIndicatorTarget, type PriceAlertInput } from "../priceAlerts/alerts.js";
 import { indicatorAlertNames, indicatorAlertPause, resolveIndicatorTarget } from "../priceAlerts/indicatorAlerts.js";
 import type { IndicatorRegistry } from "../indicators/registry.js";
 import { alertLineOf, lineAlertPrice, lineLevelAt } from "../priceAlerts/lines.js";
@@ -49,6 +54,7 @@ import {
   type Fetch,
 } from "../priceAlerts/delivery.js";
 import { ALERTS_PER_USER, type PriceAlert, type PriceAlertStore } from "../priceAlerts/store.js";
+import { sendWebhook, webhookProblem, type AlertWebhook, type WebhookDeps } from "../priceAlerts/webhook.js";
 
 export interface PriceAlertRoutesDeps {
   store: PriceAlertStore;
@@ -60,6 +66,8 @@ export interface PriceAlertRoutesDeps {
   indicators: IndicatorRegistry;
   /** For a channel's test message; tests pass a fake. */
   fetch?: Fetch;
+  /** For a webhook's test (#197): its fetch and DNS lookup; tests pass fakes. */
+  webhook?: Pick<WebhookDeps, "fetch" | "lookup">;
   now?: () => number;
 }
 
@@ -108,7 +116,35 @@ async function testChannel(channel: AlertChannel, values: Partial<Record<Setting
   return result.ok ? { ok: true, message: "Sent a test message to your Telegram chat." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
 }
 
-function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, now = Date.now }: PriceAlertRoutesDeps) {
+/** A webhook's test: a sample fire with the body's values, or AAPL at 100 on 1D. */
+async function testWebhook(body: unknown, deps: Pick<WebhookDeps, "fetch" | "lookup">, now: number, allHours: (symbol: string) => boolean) {
+  const sent = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const webhook = { url: sent.url, body: sent.body ?? "" };
+  const problem = webhookProblem(webhook);
+  if (problem) return { error: problem };
+  const symbol = isAlertSymbol(sent.symbol) ? sent.symbol : "AAPL";
+  const price = typeof sent.price === "number" && Number.isFinite(sent.price) ? sent.price : 100;
+  const interval = (ALERT_BAR_INTERVALS as readonly unknown[]).includes(sent.interval) ? (sent.interval as (typeof ALERT_BAR_INTERVALS)[number]) : "1D";
+  const result = await sendWebhook(
+    webhook as AlertWebhook,
+    {
+      alertId: "test",
+      symbol,
+      message: `This is a test of ${symbol}'s alert webhook.`,
+      price,
+      source: "El Dorado",
+      delayed: false,
+      interval,
+      barTime: barStartAt(interval, now, allHours(symbol)),
+      firedAt: now,
+      test: true,
+    },
+    { ...deps, attempts: 1 }
+  );
+  return result.ok ? { ok: true, message: "Sent a sample to your webhook." } : { ok: false, message: `Couldn't send it: ${result.error}.` };
+}
+
+function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fetch: fetchFn = fetch, webhook: webhookDeps = {}, now = Date.now }: PriceAlertRoutesDeps) {
   const router = Router();
   const view = (userId: number) => (alert: PriceAlert) => {
     const shown = { ...alert, allHours: allHours(alert.symbol) };
@@ -181,6 +217,16 @@ function priceAlertsRouter({ store, allHours, drawing: drawingOf, indicators, fe
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
     try {
       res.json(await testChannel(channel as AlertChannel, parsed.values, fetchFn));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/webhook/test", async (req, res, next) => {
+    try {
+      const answer = await testWebhook(req.body, webhookDeps, now(), allHours);
+      if ("error" in answer) return res.status(400).json({ error: answer.error });
+      res.json(answer);
     } catch (err) {
       next(err);
     }

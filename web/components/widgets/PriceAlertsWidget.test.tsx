@@ -52,11 +52,16 @@ const MACD_INFO = {
 let alerts: PriceAlert[];
 let notices: AlertNotice[];
 let puts: Array<{ url: string; body: unknown }>;
+let webhookTests: unknown[];
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   if (url === "/api/alerts" && method === "GET") return new Response(JSON.stringify({ alerts }));
   if (url === "/api/indicators") return new Response(JSON.stringify({ indicators: [SMA_INFO, MACD_INFO] }));
   if (url === "/api/alerts/notices") return new Response(JSON.stringify({ notices, unseen: notices.filter((n) => !n.seen).length }));
+  if (url === "/api/alerts/webhook/test") {
+    webhookTests.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ ok: true, message: "Sent a sample to your webhook." }));
+  }
   if (method === "PUT") {
     const body = JSON.parse(String(init?.body));
     puts.push({ url, body });
@@ -81,6 +86,7 @@ beforeEach(() => {
   alerts = [];
   notices = [];
   puts = [];
+  webhookTests = [];
 });
 afterEach(() => {
   cleanup();
@@ -111,6 +117,28 @@ describe("PriceAlertsWidget", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Paused & triggered" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Resume AAPL/ }));
     await waitFor(() => expect(puts[1]).toEqual({ url: "/api/alerts/a-2", body: { alert: expect.objectContaining({ status: "active" }) } }));
+  });
+
+  it("gives an alert a webhook, tests it with a sample and saves it (#197)", async () => {
+    alerts = [alert("a-1")];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit AAPL/ }));
+    expect(screen.queryByLabelText("Webhook message")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Webhook URL"), { target: { value: "ftp://nope" } });
+    expect(screen.getByRole("button", { name: "Save alert" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Webhook URL"), { target: { value: " http://n8n.lan/hook " } });
+    expect((screen.getByLabelText("Webhook message") as HTMLTextAreaElement).placeholder).toMatch(/El Dorado's JSON/);
+    fireEvent.change(screen.getByLabelText("Webhook message"), { target: { value: '{"t":"{{ticker}}"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText("Sent a sample to your webhook.")).toBeTruthy();
+    expect(webhookTests).toEqual([{ url: "http://n8n.lan/hook", body: '{"t":"{{ticker}}"}', symbol: "AAPL", price: 200, interval: "1D" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Save alert" }));
+    await waitFor(() =>
+      expect(puts[0]).toEqual({
+        url: "/api/alerts/a-1",
+        body: { alert: expect.objectContaining({ webhook: { url: "http://n8n.lan/hook", body: '{"t":"{{ticker}}"}' } }) },
+      })
+    );
   });
 
   describe("an alert on an Indicator (#180)", () => {

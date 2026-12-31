@@ -35,6 +35,7 @@ import { mountPriceAlertRoutes } from "./routes/priceAlerts.js";
 import { openPriceAlertStore } from "./priceAlerts/store.js";
 import { startPriceAlertChecks } from "./priceAlerts/job.js";
 import { deliver, userChannels } from "./priceAlerts/delivery.js";
+import { sendWebhook } from "./priceAlerts/webhook.js";
 import { CRYPTO_SYMBOLS } from "./providers/binance.js";
 import { getQuotesBySymbol } from "./routes/market.js";
 import { openUserStore } from "./userStore.js";
@@ -344,7 +345,8 @@ startFillImports(brokerRegistry);
 
 // #165: checks every User's active Price Alerts against live quotes every few seconds, through the
 // Market Data Source order, so they fire with no browser open; each that fires is kept as a notice
-// for the app and sent by the User's ntfy and Telegram. See priceAlerts/job.ts.
+// for the app and sent by the User's ntfy and Telegram, and to the alert's webhook (#197). See
+// priceAlerts/job.ts.
 startPriceAlertChecks({
   store: priceAlertStore,
   drawing: drawingStore.get,
@@ -352,6 +354,8 @@ startPriceAlertChecks({
   allHours: watchedAllHours,
   channels: userChannels,
   deliver: (configs, delivery) => deliver(configs, delivery),
+  // #197: an alert's own webhook, tried a few times past the round.
+  sendWebhook: (webhook, payload) => sendWebhook(webhook, payload),
   // #171: alerts on an Indicator read the chart's bars and the same calculation.
   indicators: { registry: indicatorRegistry, readHistory: liveHistory },
 });
