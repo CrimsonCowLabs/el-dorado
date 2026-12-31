@@ -17,8 +17,9 @@ import { VALUE_AREA_SHARE } from "./volumeProfile";
  *
  * Prices are cut into rows of one height for every profile drawn (tpoRowHeight()), each row from a
  * whole multiple of it, so the days line up: a bracket puts its letter in every row from the one its
- * low is in to the one its high is in (a price on a row's edge is in the row above it). A day's rows
- * run from its lowest to its highest, a row no bracket reached left empty.
+ * low is in to the one its high is in (a low on a row's edge is in the row above it, a high on one in
+ * the row below, since the bracket didn't trade inside the row above). A day's rows run from its
+ * lowest to its highest, a row no bracket reached left empty.
  *
  * The **point of control** is the row with the most letters; should rows tie, the one whose middle
  * is nearest the middle of the day's range, the lower if that ties too. The **value area** is the
@@ -32,14 +33,18 @@ import { VALUE_AREA_SHARE } from "./volumeProfile";
 export const TPO_MAX_ROWS = 30;
 /** How many trading days get a profile: the latest that have regular-hours bars. */
 export const TPO_DAYS = 10;
+/** The Chart Window whose 30-minute bars the TPO is built from. */
+export const TPO_WINDOW = "5D";
+/** How many trading days TPO_WINDOW holds. */
+const WINDOW_DAYS = 5;
 /** The brackets of a full day of regular hours (13). */
 const FULL_DAY_BRACKETS = Math.ceil((EQUITY_SESSION_MINUTES.coreClose - EQUITY_SESSION_MINUTES.coreOpen) / TPO_BRACKET_MINUTES);
 /**
- * The chart fetches the TPO's bars as the 5D window's 30-minute bars of regular hours with this
+ * The chart fetches the TPO's bars as TPO_WINDOW's 30-minute bars of regular hours with this
  * many before them: a day more than TPO_DAYS needs, as full days hold the most bars, so the
  * earliest day fetched, which may be cut short, is never one shown.
  */
-export const TPO_WARMUP_BARS = FULL_DAY_BRACKETS * (TPO_DAYS - 5 + 1);
+export const TPO_WARMUP_BARS = FULL_DAY_BRACKETS * (TPO_DAYS - WINDOW_DAYS + 1);
 
 export type TpoRow = {
   low: number;
@@ -138,15 +143,21 @@ function rowOf(price: number, step: number): number {
   return Math.floor(price / step + 1e-9);
 }
 
+/** The highest row a bracket from `low` to `high` reached: a high on a row's edge stops below it,
+ * since the bracket didn't trade inside that row (unless its low is there too). */
+function topRowOf(low: number, high: number, step: number): number {
+  return Math.max(rowOf(low, step), Math.ceil(high / step - 1e-9) - 1);
+}
+
 function dayProfile(day: Day, step: number): TpoProfile {
   const brackets = [...day.traded.values()].sort((a, b) => a.index - b.index);
   const lowest = Math.min(...brackets.map((b) => b.low));
   const highest = Math.max(...brackets.map((b) => b.high));
   const first = rowOf(lowest, step);
-  const count = rowOf(highest, step) - first + 1;
+  const count = Math.max(...brackets.map((b) => topRowOf(b.low, b.high, step))) - first + 1;
   const rows: TpoRow[] = Array.from({ length: count }, (_, i) => ({ low: clean((first + i) * step), high: clean((first + i + 1) * step), letters: "" }));
   for (const b of brackets) {
-    for (let k = rowOf(b.low, step); k <= rowOf(b.high, step); k++) rows[k - first].letters += bracketLetter(b.index);
+    for (let k = rowOf(b.low, step); k <= topRowOf(b.low, b.high, step); k++) rows[k - first].letters += bracketLetter(b.index);
   }
   const total = rows.reduce((sum, r) => sum + r.letters.length, 0);
 
@@ -202,8 +213,10 @@ export type TpoPlacement = { profile: TpoProfile; from: number; column: number }
 
 /**
  * Where each profile goes among the drawn bars (`times`, ascending), as logical positions. At an
- * intraday interval, from the left edge of the first bar of the day's regular hours, each bracket
- * as many bars wide as its half hour holds (6 at 5m, half a bar at 1h); at 1D within the day's own
+ * intraday interval, from where the day's regular hours open, measured back from its first bar in
+ * them (a bar stamped after the open, as a source's on the clock hour, or a first bracket with no
+ * bar, sits that far in), each bracket as many bars wide as its half hour holds (6 at 5m, half a bar
+ * at 1h); at 1D within the day's own
  * bar, the day's brackets sharing it. A day without a bar drawn isn't placed, and at intervals
  * longer than a day, whose bars hold several days, none is.
  */
@@ -220,7 +233,7 @@ export function tpoPlacements(profiles: readonly TpoProfile[], times: readonly n
     const column = (TPO_BRACKET_MINUTES * 60) / gap;
     return profiles.flatMap((profile) => {
       const first = times.findIndex((t) => t >= profile.start && t < profile.end && newYorkDay(t) === profile.date);
-      return first === -1 ? [] : [{ profile, from: first - 0.5, column }];
+      return first === -1 ? [] : [{ profile, from: first - 0.5 - (times[first] - profile.start) / gap, column }];
     });
   }
   // Daily bars: a gap of more than a day and a half is weeks or months (or nD bars).

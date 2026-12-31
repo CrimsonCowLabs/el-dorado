@@ -1,11 +1,10 @@
 // The TPO (#213) as a series primitive on the chart's price series, as the Volume Profile is
 // (chartProfileLayer.ts): each day's profile at that day on the time axis, under the price bars,
-// from its first regular-hours bar, a column for each half hour. Each row's letters are packed
+// from where its regular hours open, a column for each half hour. Each row's letters are packed
 // from the left in bracket order, the value area's in amber and the others in steel, with the
 // point of control an amber line across the day's columns (a box round its row where the letters
-// are drawn). Zoomed out until a letter wouldn't be
-// read, each letter is a block instead, so a row is a bar as long as its letters; smaller still,
-// the day isn't drawn. tpo.ts works the profiles and their places out; the chart's own scales put
+// are drawn). Zoomed out until a letter wouldn't be read, each letter is a block instead, so a row
+// is a bar as long as its letters; smaller still, the day isn't drawn. tpo.ts works the profiles and their places out; the chart's own scales put
 // them on the pane, so they follow every pan and zoom. The chart widget moves the layer onto a
 // rebuilt price series (attachTo).
 import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, SeriesType, Time } from "lightweight-charts";

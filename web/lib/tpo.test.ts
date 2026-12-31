@@ -99,9 +99,9 @@ describe("the TPO", () => {
     expect(profile.valueArea).toEqual({ from: 0, to: 4 });
   });
 
-  it("puts a price on a row's edge in the row above", () => {
-    const [profile] = tpoProfiles([bar(et(DAY, "09:30"), 10, 11)], { rowHeight: 1 });
-    expect(profile.rows.map((r) => r.letters)).toEqual(["A", "A"]);
+  it("puts a low on a row's edge in the row above it, a high on one in the row below", () => {
+    const [profile] = tpoProfiles([bar(et(DAY, "09:30"), 10, 11), bar(et(DAY, "10:00"), 11, 11)], { rowHeight: 1 });
+    expect(profile.rows.map((r) => r.letters)).toEqual(["A", "B"]);
   });
 
   it("keeps the latest days, each day's rows of one height from the widest day's range", () => {
@@ -111,7 +111,8 @@ describe("the TPO", () => {
     expect(profiles.map((p) => p.date)).toEqual(["2026-12-15", "2026-12-16"]);
     // The widest range is 9: rows of 0.5 (9 / 30 is 0.3).
     expect(profiles.map((p) => p.rowHeight)).toEqual([0.5, 0.5]);
-    expect(profiles[1].rows).toHaveLength(19);
+    // 100 to 109: rows from 100 up to the one ending at 109.
+    expect(profiles[1].rows).toHaveLength(18);
   });
 
   it("leaves out, in replay, every bracket that hadn't ended by its moment", () => {
@@ -146,6 +147,15 @@ describe("where the TPO goes on the chart", () => {
     expect(tpoPlacements([profile], times)).toEqual([{ profile, from: 5.5, column: 6 }]);
     const hourly = [et("2026-12-14", "15:30"), et(DAY, "09:30"), et(DAY, "10:30"), et(DAY, "11:30")];
     expect(tpoPlacements([profile], hourly)).toEqual([{ profile, from: 0.5, column: 0.5 }]);
+  });
+
+  it("sits a day in from its first bar when that bar starts after the open", () => {
+    // 1h bars stamped on the clock hour: the first in regular hours is 10:00, half a bar after the open.
+    const onTheHour = [et("2026-12-14", "15:00"), et(DAY, "10:00"), et(DAY, "11:00"), et(DAY, "12:00")];
+    expect(tpoPlacements([profile], onTheHour)).toEqual([{ profile, from: 0, column: 0.5 }]);
+    // 5m bars with none at 09:30.
+    const late = Array.from({ length: 4 }, (_, i) => et(DAY, "09:35") + i * 300);
+    expect(tpoPlacements([profile], late)).toEqual([{ profile, from: -1.5, column: 6 }]);
   });
 
   it("shares a daily bar among the day's brackets", () => {

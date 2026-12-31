@@ -121,7 +121,7 @@ import { applyLiveTick, shouldApplyLiveTick, ticksLive } from "../../lib/liveTic
 import { isSpreadSymbol } from "../../lib/symbol";
 import { useLivePrice } from "../../lib/useLivePrice";
 import { visibleBars, volumeProfile } from "../../lib/volumeProfile";
-import { TPO_WARMUP_BARS, tpoPlacements, tpoProfiles } from "../../lib/tpo";
+import { TPO_WARMUP_BARS, TPO_WINDOW, tpoPlacements, tpoProfiles } from "../../lib/tpo";
 import { useTerminal, useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 import { activeLineAlerts, alertsOnDrawing, canCarryAlert, chartAlertLines, PRICE_ALERTS_QUERY_KEY, roundAlertPrice } from "../../lib/priceAlerts";
 import { useSymbolAlerts } from "../alerts/usePriceAlerts";
@@ -914,15 +914,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   // ---- the TPO (#213): each day's market profile of regular hours ----
   // Built from the stored 30-minute bars of regular hours, whatever the chart's own Bar Interval:
-  // the 5D window's, with enough before them for TPO_DAYS days. Not for a Spread, which has no
+  // TPO_WINDOW's, with enough before them for TPO_DAYS days. Not for a Spread, which has no
   // bars of its own to trade, nor crypto, which has no regular hours (the symbol's alerts say
   // whether it trades at all hours, so it waits for them).
-  const tpoOffered = !spread && symbolAlerts?.allHours !== true;
-  const tpoShown = state.tpo && tpoOffered && !alertsPending;
+  const tpoOffered = !spread && !alertsPending && symbolAlerts?.allHours !== true;
+  const tpoShown = state.tpo && tpoOffered;
   const tpoQuery = useQuery({
     queryKey: ["tpo-bars", symbol],
     queryFn: async () => {
-      const served = await fetchHistory(symbol, "5D", "core", TPO_WARMUP_BARS, "30m");
+      const served = await fetchHistory(symbol, TPO_WINDOW, "core", TPO_WARMUP_BARS, "30m");
       return [...(served.warmup ?? []), ...served.candles];
     },
     enabled: tpoShown,
