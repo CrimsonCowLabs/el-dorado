@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  unofferedType,
   addLeg,
   buildMultiLegOrder,
   buildOrder,
@@ -298,5 +299,21 @@ describe("order sessions", () => {
       "Outside core hours liquidity is thin, spreads are wider, and prices can move sharply on news. " +
         "Overnight, an order may be routed to an alternative trading system (ATS) with no price protection, and a fill before midnight ET is dated the next trading day."
     );
+  });
+});
+
+describe("unofferedType (#215)", () => {
+  const choices = offeredChoices({ maxLegs: 1, instrumentTypes: ["EQUITY"], orderTypes: ["market", "limit"], timeInForce: ["day"] });
+  it("is nothing for a type the Broker declared", () => {
+    expect(unofferedType({ instrumentType: "EQUITY", type: "limit" }, choices)).toBeNull();
+  });
+  it("names an order type the Broker didn't declare", () => {
+    expect(unofferedType({ instrumentType: "EQUITY", type: "stop" }, choices)).toEqual({ error: "This Broker takes no stop orders: pick another order type." });
+  });
+  it("names an instrument type the Broker didn't declare", () => {
+    expect(unofferedType({ instrumentType: "OPTION", type: "limit" }, choices)).toEqual({ error: "This Broker takes no option orders." });
+  });
+  it("is nothing when the Broker declared nothing we know", () => {
+    expect(unofferedType({ instrumentType: "EQUITY", type: "stop_limit" }, offeredChoices(undefined))).toBeNull();
   });
 });

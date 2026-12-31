@@ -818,3 +818,37 @@
   gap: 2px;
   margin-left: auto;
 }
+
+/* Orders from the chart (#215): the order ticket a right-click's order item opens, at the pointer,
+ * in the app's plain voice like the alerts menu. */
+.chart-widget .chart-order-ticket {
+  width: 30em;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--cw-text);
+}
+.chart-widget .chart-order-ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 8px;
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--cw-muted);
+  border-bottom: 1px solid var(--cw-steel-lo);
+}
+.chart-widget .chart-order-ticket-close {
+  color: var(--cw-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}

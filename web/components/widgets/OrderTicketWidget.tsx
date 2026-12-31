@@ -15,6 +15,7 @@ import {
   beyondCore,
   canPlace,
   CORE_ONLY,
+  unofferedType,
   effectiveSessions,
   EMPTY_MULTI_LEG_TICKET,
   EMPTY_TICKET,
@@ -269,9 +270,20 @@ export function SingleLegFields({
  * caller of the core's order path.
  */
 export default function OrderTicketWidget() {
+  return <OrderTicket />;
+}
+
+/**
+ * The order ticket's form, as the Order Ticket widget shows it and as a chart opens it filled in
+ * with an order at a price (#215): `initial` is its fields to start with. With `askPortfolio`, a
+ * User with more than one Linked Portfolio picks the one the order goes to before it can be
+ * previewed; none is picked for them. Either way the order is previewed and placed only from here,
+ * through the same routes.
+ */
+export function OrderTicket({ initial = EMPTY_TICKET, askPortfolio = false }: { initial?: OrderTicketForm; askPortfolio?: boolean }) {
   const qc = useQueryClient();
   const [portfolioId, setPortfolioId] = useState<number | null>(null);
-  const [form, setForm] = useState<OrderTicketForm>(EMPTY_TICKET);
+  const [form, setForm] = useState<OrderTicketForm>(initial);
   const [mode, setMode] = useState<"single" | "multi">("single");
   const [multiForm, setMultiForm] = useState<MultiLegForm>(EMPTY_MULTI_LEG_TICKET);
   const [previewed, setPreviewed] = useState<PreviewedOrder | null>(null);
@@ -286,14 +298,15 @@ export default function OrderTicketWidget() {
   const { data: settings } = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: () => apiGet<SettingsResponse>("/api/settings") });
 
   const linked = orderablePortfolios(portfolios, brokers);
-  const target = linked.find((p) => p.id === portfolioId) ?? linked[0];
+  // Asked to, the User picks among several; one alone is the one.
+  const target = linked.find((p) => p.id === portfolioId) ?? (askPortfolio && linked.length > 1 ? undefined : linked[0]);
   const broker = target ? brokers.find((b) => b.id === target.link.brokerId) : undefined;
   const choices = offeredChoices(broker?.limits);
   const maxLegs = maxLegsOf(broker?.limits);
   const multiOffered = multiLegOffered(broker?.limits);
   const multi = mode === "multi" && multiOffered;
   const singleForm = withDeclaredSessions(form, choices);
-  const built = multi ? buildMultiLegOrder(multiForm, maxLegs) : buildOrder(singleForm);
+  const built = multi ? buildMultiLegOrder(multiForm, maxLegs) : unofferedType(singleForm, choices) ?? buildOrder(singleForm);
   const order = "order" in built ? built.order : null;
   const tradingOff = tradingSwitchOff(settings?.settings);
   const placeable = !!target && canPlace(order, previewed, target.id, now);
@@ -320,7 +333,7 @@ export default function OrderTicketWidget() {
     onSuccess: (result, { id }) => {
       setPlaced(result);
       setPreviewed(null);
-      for (const key of ["positions", "balances", "transactions"]) void qc.invalidateQueries({ queryKey: [key, id] });
+      for (const key of ["positions", "balances", "transactions", "open-orders"]) void qc.invalidateQueries({ queryKey: [key, id] });
     },
     // A failed send may have reached the Broker: it can be sent again, with the same Client Order ID.
     // Only a failed send (502) may have reached it; a refusal never left the server. A refusal
@@ -341,7 +354,7 @@ export default function OrderTicketWidget() {
     place.reset();
   };
 
-  if (linked.length === 0 || !target) {
+  if (linked.length === 0) {
     return (
       <div className="p-2 dim" data-testid="order-ticket">
         {viewOnlyNotice(portfolios, brokers) ?? "Orders go to a Linked Portfolio. Link a Broker account in the Portfolio widget (LINK ACCOUNT) first."}
@@ -349,7 +362,7 @@ export default function OrderTicketWidget() {
     );
   }
 
-  const production = target.link.environment === "production";
+  const production = target?.link.environment === "production";
 
   return (
     <form
@@ -357,25 +370,37 @@ export default function OrderTicketWidget() {
       data-testid="order-ticket"
       onSubmit={(e) => {
         e.preventDefault();
-        if (order) preview.mutate({ id: target.id, order });
+        if (order && target) preview.mutate({ id: target.id, order });
       }}
     >
       <div className="flex gap-1 items-center flex-wrap">
         <span className="dim">Portfolio</span>
         <select
-          value={target.id}
+          aria-label="Portfolio"
+          value={target?.id ?? ""}
           onChange={(e) => {
             setPortfolioId(Number(e.target.value));
             setPreviewed(null);
           }}
         >
+          {!target && (
+            <option value="" disabled>
+              Pick a Linked Portfolio
+            </option>
+          )}
           {linked.map((p) => (
             <option key={p.id} value={p.id}>{p.name}</option>
           ))}
         </select>
-        <span className={production ? "down font-bold" : "up font-bold"} data-testid="order-environment">
-          {environmentLabel(target.link.environment)}
-        </span>
+        {target ? (
+          <span className={production ? "down font-bold" : "up font-bold"} data-testid="order-environment">
+            {environmentLabel(target.link.environment)}
+          </span>
+        ) : (
+          <span className="amber" data-testid="order-pick-portfolio">
+            Pick the Linked Portfolio this order goes to
+          </span>
+        )}
       </div>
 
       {tradingOff && (
@@ -383,7 +408,7 @@ export default function OrderTicketWidget() {
           The Trading Switch is off, so every order is blocked. Switch it on in <TradingSwitchLink />.
         </div>
       )}
-      {!target.link.brokerAvailable && (
+      {target && !target.link.brokerAvailable && (
         <div className="down">
           BROKER UNAVAILABLE: its Plugin is switched off on the Plugins page, so this Linked Portfolio takes no orders.{" "}
           <BrokerPluginLink pluginId={target.link.brokerId} />
@@ -417,7 +442,7 @@ export default function OrderTicketWidget() {
       )}
 
       <div className="flex gap-1 items-center">
-        <button className="term-btn" type="submit" disabled={!order || tradingOff || preview.isPending}>
+        <button className="term-btn" type="submit" disabled={!order || !target || tradingOff || preview.isPending}>
           PREVIEW
         </button>
         <button
@@ -426,7 +451,7 @@ export default function OrderTicketWidget() {
           data-testid="place-order"
           disabled={!placeable || tradingOff || place.isPending}
           onClick={() => {
-            if (order && previewed && placeable) {
+            if (order && previewed && target && placeable) {
               place.mutate({ id: target.id, order, clientOrderId: previewed.response.clientOrderId, ...acknowledgementOf(previewed) });
             }
           }}
@@ -436,7 +461,7 @@ export default function OrderTicketWidget() {
         {"error" in built && (multi ? multiForm.symbol : form.symbol) !== "" && <span className="dim">{built.error}</span>}
       </div>
 
-      {previewed && previewed.portfolioId === target.id && (
+      {previewed && target && previewed.portfolioId === target.id && (
         <div className="border-t border-[var(--border)] pt-1" data-testid="order-preview">
           <div>
             Buying power effect: {fmt(previewed.response.preview.buyingPowerEffect)} · Fees: {fmt(previewed.response.preview.fees)}

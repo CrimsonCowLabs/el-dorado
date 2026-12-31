@@ -345,3 +345,14 @@ export function sessionsWarning(set: readonly BrokerSession[] | undefined): stri
   if (!beyondCore(set)) return null;
   return set.includes("overnight") ? `${BEYOND_CORE_WARNING} ${OVERNIGHT_WARNING}` : BEYOND_CORE_WARNING;
 }
+
+/**
+ * Why the Broker can't take the ticket's order as it stands: an instrument type or an order type
+ * it didn't declare, as an order filled in elsewhere (a chart's stop, #215) may have. Null when it
+ * declared both; the server checks the Broker's limits again either way.
+ */
+export function unofferedType(form: Pick<OrderTicketForm, "instrumentType" | "type">, choices: ReturnType<typeof offeredChoices>): { error: string } | null {
+  if (!choices.instrumentTypes.includes(form.instrumentType)) return { error: `This Broker takes no ${form.instrumentType === "EQUITY" ? "equity" : "option"} orders.` };
+  if (!choices.orderTypes.includes(form.type)) return { error: `This Broker takes no ${ORDER_TYPE_LABELS[form.type].toLowerCase()} orders: pick another order type.` };
+  return null;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { BarInterval } from "../../lib/chartState";
 import type { Drawing } from "../../lib/drawings";
 import {
@@ -172,7 +172,8 @@ export default function ChartAlertsMenu({
 
 /**
  * The menu a right-click on a price opens (#165), at the pointer: Add alert at that price, which
- * opens the alerts menu with a new alert there. A click elsewhere or Escape closes it.
+ * opens the alerts menu with a new alert there, then `children`, the chart's other items at that
+ * price (its orders, #215). A click elsewhere or Escape closes it.
  */
 export function ChartPriceMenu({
   x,
@@ -181,6 +182,7 @@ export function ChartPriceMenu({
   symbol,
   onAdd,
   onClose,
+  children,
 }: {
   x: number;
   y: number;
@@ -188,6 +190,7 @@ export function ChartPriceMenu({
   symbol: string;
   onAdd: () => void;
   onClose: () => void;
+  children?: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -215,6 +218,7 @@ export function ChartPriceMenu({
       <button type="button" role="menuitem" className="chart-menu-item" onClick={onAdd}>
         Add alert on {symbol} at {formatAlertPrice(price)}
       </button>
+      {children}
     </div>
   );
 }

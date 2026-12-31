@@ -139,6 +139,9 @@ import { ProfileLayer } from "./chartProfileLayer";
 import { TpoLayer } from "./chartTpoLayer";
 import { BrokerLinesLayer } from "./chartBrokerLinesLayer";
 import { useBrokerLines } from "./useBrokerLines";
+import { ChartOrderItems, ChartOrderTicket } from "./ChartOrderTicket";
+import { chartTicketForm, chartTradable } from "../../lib/chartOrders";
+import type { OrderTicketForm } from "../../lib/orderTicket";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
@@ -425,6 +428,10 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const [alertRequest, setAlertRequest] = useState<AlertRequest | null>(null);
   // A right-click on a price, offering an alert there.
   const [alertMenu, setAlertMenu] = useState<{ x: number; y: number; price: number } | null>(null);
+  // The order ticket a right-click's order item opened (#215), filled in with that order.
+  const [orderTicket, setOrderTicket] = useState<{ x: number; y: number; form: OrderTicketForm; key: number } | null>(null);
+  // Another symbol: an order half made for the last one goes.
+  useEffect(() => setOrderTicket(null), [symbol]);
   // The price series the alert lines are drawn on, rebuilt with the series.
   const [priceSeries, setPriceSeries] = useState<ISeriesApi<SeriesType> | null>(null);
   // Where the pointer is over the chart, for Alt+A.
@@ -943,6 +950,9 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   // Linked Portfolio's Positions. Hidden during a Bar Replay, as they are now, not then.
   const brokerLinesOffered = !spread && !alertsPending && symbolAlerts?.allHours !== true;
   const brokerLinesResult = useBrokerLines(symbol, brokerLinesOffered, state.brokerLines && !replaying);
+  // Orders from the chart (#215): on an equity as the lines are, not an index, and not during a
+  // Bar Replay or the picking of its bar (its prices are then, not now).
+  const ordersOffered = brokerLinesOffered && chartTradable(symbol) && replay.mode === "off";
   const brokerLinesLayerRef = useRef<BrokerLinesLayer | null>(null);
 
   // ---- the chart itself: made once, its series and data updated in place ----
@@ -1967,7 +1977,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
                 setAlertMenu(null);
               }}
               onClose={() => setAlertMenu(null)}
-            />
+            >
+              {ordersOffered && (
+                <ChartOrderItems
+                  symbol={symbol}
+                  price={alertMenu.price}
+                  lastPrice={lastClose}
+                  onPick={(choice) => {
+                    setOrderTicket({ x: alertMenu.x, y: alertMenu.y, form: chartTicketForm(symbol, choice), key: Date.now() });
+                    setAlertMenu(null);
+                  }}
+                />
+              )}
+            </ChartPriceMenu>
+          )}
+          {orderTicket && ordersOffered && (
+            <ChartOrderTicket key={orderTicket.key} x={orderTicket.x} y={orderTicket.y} form={orderTicket.form} onClose={() => setOrderTicket(null)} />
           )}
           {legend && legendBar && (
             <div className="chart-legend">
