@@ -48,7 +48,7 @@ function answer(res: Response, result: Watchlist | WatchlistRefusal, status = 20
 /** A path's id as a number, or null when it isn't one. */
 const idOf = (raw: string) => (/^\d{1,15}$/.test(raw) ? Number(raw) : null);
 
-function watchlistsRouter(store: WatchlistStore, alerts?: Pick<PriceAlertStore, "watchlistDeleted">) {
+function watchlistsRouter(store: WatchlistStore, alerts: Pick<PriceAlertStore, "watchlistDeleted">) {
   const router = Router();
 
   router.get("/", (req, res) => {
@@ -82,7 +82,7 @@ function watchlistsRouter(store: WatchlistStore, alerts?: Pick<PriceAlertStore, 
     if (id === null) return answer(res, "missing");
     const result = store.remove(currentUser(req).id, id);
     if (result !== "removed") return answer(res, result);
-    alerts?.watchlistDeleted(currentUser(req).id, id);
+    alerts.watchlistDeleted(currentUser(req).id, id);
     res.status(204).end();
   });
 
@@ -91,6 +91,6 @@ function watchlistsRouter(store: WatchlistStore, alerts?: Pick<PriceAlertStore, 
 
 /** Mounts the Watchlists API at /api/watchlists behind the X-Api-Key check. It reads the API's
  * blanket express.json() body, so it is mounted after it; a Watchlist is well under its 100 KB. */
-export function mountWatchlistRoutes(app: Express, store: WatchlistStore, alerts?: Pick<PriceAlertStore, "watchlistDeleted">): void {
+export function mountWatchlistRoutes(app: Express, store: WatchlistStore, alerts: Pick<PriceAlertStore, "watchlistDeleted">): void {
   app.use("/api/watchlists", requireApiKey, watchlistsRouter(store, alerts));
 }

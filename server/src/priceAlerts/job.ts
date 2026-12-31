@@ -284,6 +284,11 @@ export async function checkPriceAlerts(deps: PriceAlertJobDeps): Promise<AlertNo
         fires.push({ symbol, fire: result.fire, message: alertMessage(on.alert, result.fire, list.name), on });
       }
     }
+    // A symbol off the list no longer has a failure to remember.
+    const listed = new Set(list.listed);
+    for (const key of loggedFailures.keys()) {
+      if (key.startsWith(`${checked.alert.id}|`) && !listed.has(key.slice(checked.alert.id.length + 1))) loggedFailures.delete(key);
+    }
     const notices = deps.store.recordWatchlistRound(checked, watchlistStateAfter(list.listed, checked.state, memory), fires);
     for (const notice of notices) {
       fired.push({ userId: checked.userId, notice });
