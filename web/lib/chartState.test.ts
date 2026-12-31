@@ -60,6 +60,7 @@ describe("readChartState", () => {
       compare: ["SPY", "BTC-USD"],
       volumeProfile: { on: true, rows: 40 },
       tpo: true,
+      brokerLines: false,
       backtestTrades: false,
     };
 
@@ -342,6 +343,13 @@ describe("a chart's chart type and volume profile (#169)", () => {
     expect(readChartState({ window: "1Y" }).tpo).toBe(false);
     expect(readChartState({ tpo: true }).tpo).toBe(true);
     expect(readChartState({ tpo: "yes" }).tpo).toBe(false);
+  });
+
+  it("draws the order and position lines by default, or on a chart saved before #214, and keeps them switched off", () => {
+    expect(DEFAULT_CHART_STATE.brokerLines).toBe(true);
+    expect(readChartState({ window: "1Y" }).brokerLines).toBe(true);
+    expect(readChartState({ brokerLines: false }).brokerLines).toBe(false);
+    expect(readChartState({ brokerLines: "no" }).brokerLines).toBe(true);
   });
 
   it("marks a Backtest's trades by default, or on a chart saved before #205, and keeps them switched off", () => {

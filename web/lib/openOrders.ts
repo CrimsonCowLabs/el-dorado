@@ -4,7 +4,7 @@
 // every safety check itself. A replacement keeps the order's Legs, type and Market Sessions; the
 // user changes its prices, its time-in-force and, for a single-Leg order, its quantity.
 import type { BrokerLimits, BrokerOrder, BrokerSession } from "@crimsoncowlabs/el-dorado-plugin-api";
-import { fmt } from "./api";
+import { apiGet, fmt } from "./api";
 import type { OrderEnvironment } from "./linkedPortfolio";
 import {
   beyondCore,
@@ -28,6 +28,19 @@ export type OrderCause = { kind: "user" } | { kind: "pending_order"; pendingOrde
 export type OpenOrder = BrokerOrder & { placedBy: OrderCause | null };
 
 export type OpenOrdersResponse = { environment: OrderEnvironment; orders: OpenOrder[] };
+
+/**
+ * The query of a Linked Portfolio's working orders, refetched every few seconds: the Open Orders
+ * widget and a chart's order lines (#214) both read it, so they share one cache and one fetch.
+ */
+export function openOrdersQuery(portfolioId: number | undefined, enabled: boolean) {
+  return {
+    queryKey: ["open-orders", portfolioId] as const,
+    queryFn: () => apiGet<OpenOrdersResponse>(`/api/portfolios/${portfolioId}/orders`),
+    enabled: enabled && portfolioId !== undefined,
+    refetchInterval: OPEN_ORDERS_REFRESH_MS,
+  };
+}
 
 /** A replacement for a working order, as the replace routes take it. */
 export type ReplacementOrder = Pick<BrokerOrder, "legs" | "type" | "timeInForce" | "sessions"> & {

@@ -12,6 +12,8 @@ import BrokerPluginLink from "./BrokerPluginLink";
 import {
   showsBrokerUnavailable,
   describeLink,
+  LINKED_REFRESH_MS,
+  positionsQuery,
   unlinkConfirmation,
   type BrokerSummary,
   type LinkedBalances,
@@ -20,10 +22,6 @@ import {
 import LinkAccountForm from "./LinkAccountForm";
 import TransactionsTable, { type Tx } from "./TransactionsTable";
 
-// How often a Linked Portfolio's Transactions and Positions are fetched again, so fills the
-// server imports from its Broker (live, or by polling; eodgooch/OpenTerminal#197) appear without a reload. The same
-// interval as this widget's other live data.
-const LINKED_REFRESH_MS = 30_000;
 
 // A Portfolio's `link` (ADR-0011, eodgooch/OpenTerminal#196) is set when it is a Linked Portfolio: its Positions and
 // balances come from its Broker, and its Transactions can't be added, edited or deleted here.
@@ -171,12 +169,7 @@ export default function PortfolioWidget() {
     refetchInterval: 30_000,
   });
 
-  const { data: positions = [] } = useQuery({
-    queryKey: ["positions", pid],
-    queryFn: () => apiGet<Position[]>(`/api/portfolios/${pid}/positions`),
-    enabled: !!pid,
-    refetchInterval: link ? LINKED_REFRESH_MS : false,
-  });
+  const { data: positions = [] } = useQuery(positionsQuery<Position>(pid, !!link));
 
   const { data: txs = [] } = useQuery({
     queryKey: ["transactions", pid],

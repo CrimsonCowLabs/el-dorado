@@ -150,6 +150,11 @@ export type ChartState = {
   /** Whether the chart shows the TPO (#213): each day's market profile of regular hours. */
   tpo: boolean;
   /**
+   * Whether the chart draws the User's working orders and open Positions in its symbol from their
+   * Linked Portfolios (#214): on to start with, switched off here for this chart alone.
+   */
+  brokerLines: boolean;
+  /**
    * Whether the chart marks a Backtest's trades (#205) when the Backtest widget has run its
    * symbol: on to start with, switched off here for this chart alone.
    */
@@ -184,6 +189,7 @@ export const DEFAULT_CHART_STATE: ChartState = {
   compare: [],
   volumeProfile: { on: false, rows: DEFAULT_PROFILE_ROWS },
   tpo: false,
+  brokerLines: true,
   backtestTrades: true,
 };
 
@@ -413,6 +419,7 @@ export function readChartState(raw: unknown): ChartState {
     compare: readCompare(raw.compare),
     volumeProfile: readVolumeProfile(raw.volumeProfile),
     tpo: typeof raw.tpo === "boolean" ? raw.tpo : d.tpo,
+    brokerLines: typeof raw.brokerLines === "boolean" ? raw.brokerLines : d.brokerLines,
     backtestTrades: typeof raw.backtestTrades === "boolean" ? raw.backtestTrades : d.backtestTrades,
   };
 }

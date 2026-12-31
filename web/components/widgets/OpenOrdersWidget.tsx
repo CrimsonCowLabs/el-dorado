@@ -9,13 +9,12 @@ import {
   declaredTimeInForce,
   cancelConfirmation,
   describeOpenOrder,
-  OPEN_ORDERS_REFRESH_MS,
+  openOrdersQuery,
   placedByLabel,
   replaceBlocked,
   replaceBlockedBySessions,
   replaceFormFor,
   type OpenOrder,
-  type OpenOrdersResponse,
   type ReplaceForm,
   type ReplacementOrder,
 } from "../../lib/openOrders";
@@ -125,12 +124,7 @@ export default function OpenOrdersWidget() {
   // order in sessions it declared; the core refuses any other.
   const limits = brokers.find((b) => b.id === target?.link.brokerId)?.limits;
   const { timeInForce, sessions: declaredSessions } = offeredChoices(limits);
-  const { data: open, error: listError } = useQuery({
-    queryKey: ["open-orders", target?.id],
-    queryFn: () => apiGet<OpenOrdersResponse>(`/api/portfolios/${target!.id}/orders`),
-    enabled: !!target?.link.brokerAvailable,
-    refetchInterval: OPEN_ORDERS_REFRESH_MS,
-  });
+  const { data: open, error: listError } = useQuery(openOrdersQuery(target?.id, !!target?.link.brokerAvailable));
   const tradingOff = tradingSwitchOff(settings?.settings);
   const blocked = tradingOff || !target?.link.brokerAvailable;
 

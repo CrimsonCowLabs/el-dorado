@@ -2,6 +2,27 @@
 // GET /api/brokers and GET /api/brokers/:id/accounts, and how a link is described.
 
 import type { AccountType } from "./accountTypes";
+import { apiGet } from "./api";
+
+/**
+ * How often a Linked Portfolio's Transactions and Positions are fetched again, so fills the
+ * server imports from its Broker (live, or by polling; eodgooch/OpenTerminal#197) appear without a reload.
+ */
+export const LINKED_REFRESH_MS = 30_000;
+
+/**
+ * The query of a Portfolio's Positions, refetched while it is Linked: the Portfolio widget and a
+ * chart's position lines (#214) both read it, so they share one cache and one fetch. `T` is the
+ * caller's view of a Position.
+ */
+export function positionsQuery<T>(portfolioId: number | undefined, linked: boolean) {
+  return {
+    queryKey: ["positions", portfolioId] as const,
+    queryFn: () => apiGet<T[]>(`/api/portfolios/${portfolioId}/positions`),
+    enabled: portfolioId !== undefined,
+    refetchInterval: linked ? LINKED_REFRESH_MS : (false as const),
+  };
+}
 
 export type OrderEnvironment = "sandbox" | "production";
 

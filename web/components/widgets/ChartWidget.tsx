@@ -137,6 +137,8 @@ import { TradesLayer } from "./chartTradesLayer";
 import ChartOverlaysMenu from "./ChartOverlaysMenu";
 import { ProfileLayer } from "./chartProfileLayer";
 import { TpoLayer } from "./chartTpoLayer";
+import { BrokerLinesLayer } from "./chartBrokerLinesLayer";
+import { useBrokerLines } from "./useBrokerLines";
 import ChartSymbolSearch from "./ChartSymbolSearch";
 import { useChartDrawings } from "./useChartDrawings";
 import { useComparedBars } from "./useComparedBars";
@@ -935,6 +937,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   const profiles = useMemo(() => (tpoBars ? tpoProfiles(tpoBars, { until: replayUntil }) : []), [tpoBars, replayUntil]);
   const tpoLayerRef = useRef<TpoLayer | null>(null);
 
+  // ---- the order and position lines (#214): the User's working orders and open Positions in the symbol ----
+  // From every Linked Portfolio, through the Open Orders and Portfolio widgets' own queries. Only
+  // on an equity: a Spread is no instrument an order or Position holds, and crypto isn't held in a
+  // Linked Portfolio's Positions. Hidden during a Bar Replay, as they are now, not then.
+  const brokerLinesOffered = !spread && !alertsPending && symbolAlerts?.allHours !== true;
+  const brokerLinesResult = useBrokerLines(symbol, brokerLinesOffered, state.brokerLines && !replaying);
+  const brokerLinesLayerRef = useRef<BrokerLinesLayer | null>(null);
+
   // ---- the chart itself: made once, its series and data updated in place ----
   const hasBars = drawn.length > 0;
   useEffect(() => {
@@ -966,6 +976,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     tradesLayerRef.current = new TradesLayer(chart);
     profileLayerRef.current = new ProfileLayer();
     tpoLayerRef.current = new TpoLayer(chart);
+    brokerLinesLayerRef.current = new BrokerLinesLayer();
 
     // The pointer is over this chart: its crosshair is the User's, for the group to follow.
     let pointerOver = false;
@@ -1084,6 +1095,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       tradesLayerRef.current = null;
       profileLayerRef.current = null;
       tpoLayerRef.current = null;
+      brokerLinesLayerRef.current = null;
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -1346,6 +1358,15 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
       )
     );
   }, [tpoShown, profiles, priceSeries, drawn, hasBars]);
+  // The order and position lines, on the price series after it is (re)built; none, off it.
+  const shownBrokerLines = brokerLinesResult.lines;
+  useEffect(() => {
+    const layer = brokerLinesLayerRef.current;
+    if (!layer || !priceSeries) return;
+    layer.setLines(shownBrokerLines);
+    if (shownBrokerLines.length === 0) layer.detach();
+    else layer.attachTo(priceSeries);
+  }, [shownBrokerLines, priceSeries, hasBars]);
 
   // The Chart Overlays' markers, set after the series above are (re)built.
   useEffect(() => {
@@ -1800,6 +1821,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             onTogglePart={(key, part) => save(toggleOverlayPart(state, key, part))}
             onChoose={(key, choice) => save(setOverlayChoice(state, key, choice))}
           />
+        )}
+        {brokerLinesOffered && brokerLinesResult.linked && (
+          <button
+            type="button"
+            className={`chart-btn ${state.brokerLines ? "active" : ""}`}
+            aria-pressed={state.brokerLines}
+            aria-label="Orders and positions"
+            title={
+              brokerLinesResult.error
+                ? `Orders and positions: ${brokerLinesResult.error}`
+                : `Your working orders and open positions in ${symbol} from your Linked Portfolios, as lines on this chart`
+            }
+            onClick={() => save({ ...stateRef.current, brokerLines: !stateRef.current.brokerLines })}
+          >
+            Orders
+          </button>
         )}
         {shownBacktest && (
           <button
