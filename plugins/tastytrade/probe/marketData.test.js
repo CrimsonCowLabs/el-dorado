@@ -70,6 +70,13 @@ async function playDxLink(sockets) {
     { eventSymbol: "SPY{=5m}", eventFlags: 8, time: Date.parse("2026-12-14T15:00:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 90000 },
     { eventSymbol: "SPY{=d}", eventFlags: 12, time: Date.parse("2026-12-14T05:00:00Z"), open: 598, high: 602, low: 597, close: 600, volume: 5e7 },
     { eventSymbol: "SPY{=d,tho=true}", eventFlags: 12, time: Date.parse("2026-12-14T05:00:00Z"), open: 599, high: 601, low: 598, close: 600, volume: 4e7 },
+    // 1h with a=s, echoed in dxFeed's spelling with the attributes reordered: on the half hour.
+    { eventSymbol: "SPY{=h,tho=true,a=s}", eventFlags: 4, time: Date.parse("2026-12-14T14:30:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 5e6 },
+    { eventSymbol: "SPY{=h,tho=true,a=s}", eventFlags: 0, time: Date.parse("2026-12-14T15:30:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 4e6 },
+    { eventSymbol: "SPY{=h,tho=true,a=s}", eventFlags: 8, time: Date.parse("2026-12-15T14:30:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 5e6 },
+    // 1h without a=s: on the clock hour.
+    { eventSymbol: "SPY{=h,tho=true}", eventFlags: 4, time: Date.parse("2026-12-14T14:00:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 2e6 },
+    { eventSymbol: "SPY{=h,tho=true}", eventFlags: 8, time: Date.parse("2026-12-14T15:00:00Z"), open: 600, high: 601, low: 599, close: 600.5, volume: 6e6 },
   ];
   socket.server({ type: "FEED_DATA", channel: 1, data: ["Candle", candles.flatMap((c) => compact("Candle", c))] });
   socket.server({ type: "FEED_DATA", channel: 1, data: ["TradeETH", compact("TradeETH", { eventSymbol: "SPY", price: 601.5, size: 10, time: 1 })] });
@@ -149,6 +156,21 @@ describe("market-data mode", () => {
     expect(result.candles["SPY{=5m}"].snapshot).toBe("complete");
     expect(result.candles["SPY{=1d}"].bars).toHaveLength(1);
     expect(result.candles["SPY{=1d,tho=true}"].bars[0].volume).toBe(4e7);
+  });
+
+  it("asks for the plugin's 1h bars beside 1h bars without a=s, and tallies the ET times they start at (#179)", async () => {
+    const { result, sub } = await run();
+    const sunday = Date.parse("2026-12-14T01:00:00Z");
+    expect(sub.add).toEqual(
+      expect.arrayContaining([
+        { type: "Candle", symbol: "SPY{=1h,a=s,tho=true}", fromTime: sunday },
+        { type: "Candle", symbol: "SPY{=1h,tho=true}", fromTime: sunday },
+      ])
+    );
+    expect(result.candles["SPY{=1h,a=s,tho=true}"]).toMatchObject({ snapshot: "complete", startTimes: { "09:30": 2, "10:30": 1 } });
+    expect(result.candles["SPY{=1h,tho=true}"]).toMatchObject({ snapshot: "complete", startTimes: { "09:00": 1, "10:00": 1 } });
+    expect(result.candles["SPY{=1h,a=s,tho=true}"].bars.map((b) => b.marketSession)).toEqual(["core", "core", "core"]);
+    expect(result.candles["SPY{=5m}"]).not.toHaveProperty("startTimes");
   });
 
   it("records the Trade and TradeETH events that arrive", async () => {

@@ -3,11 +3,14 @@
 // - two REST reads: GET /market-data/by-type?equity=SPY and GET /market-time/equities/sessions/current;
 // - DXLink Candles `SPY{=5m}` without `tho` from the most recent Sunday 20:00 ET, and `SPY{=1d}`
 //   beside `SPY{=1d,tho=true}`;
+// - the plugin's own 1h Candle, `SPY{=1h,a=s,tho=true}`, beside `SPY{=1h,tho=true}`, from the same
+//   Sunday, with a tally of the ET times their bars start at (#179): `a=s` should put them at
+//   09:30, 10:30, ... 15:30, which the core's 4h bars count on;
 // - DXLink `Trade` and `TradeETH` for SPY for about a minute.
 // It reuses the plugin's REST client (token handling included), quote token and DXLink stream.
 // Every request goes through `createMarketDataApi`'s client, whose fetch is guarded: production's
 // host, GETs only besides the token call, and never an orders path (guard.js).
-import { canonicalCandleSymbol } from "../candles.js";
+import { candleSymbol, canonicalCandleSymbol } from "../candles.js";
 import { createDxLinkStream, EVENT_FLAGS } from "../dxlink.js";
 import { fetchQuoteToken } from "../quoteToken.js";
 import { createTastytradeApi } from "../tastytradeApi.js";
@@ -21,13 +24,16 @@ const SYMBOL = "SPY";
 const DAILY_LOOKBACK_MS = 14 * 86_400_000;
 /**
  * The Candle subscriptions, each with how long before the most recent Sunday 20:00 ET its
- * history starts: 5m bars without `tho` from then, and 1d bars with and without `tho` from
- * two weeks before.
+ * history starts: 5m bars without `tho` from then, 1d bars with and without `tho` from two
+ * weeks before, and 1h bars from then, as the plugin asks for them (`a=s`) and without `a=s`.
+ * `startTimes` subscriptions are recorded with a tally of the ET times their bars start at.
  */
 const CANDLES = /** @type {const} */ ([
-  { symbol: `${SYMBOL}{=5m}`, lookbackMs: 0 },
-  { symbol: `${SYMBOL}{=1d}`, lookbackMs: DAILY_LOOKBACK_MS },
-  { symbol: `${SYMBOL}{=1d,tho=true}`, lookbackMs: DAILY_LOOKBACK_MS },
+  { symbol: `${SYMBOL}{=5m}`, lookbackMs: 0, startTimes: false },
+  { symbol: `${SYMBOL}{=1d}`, lookbackMs: DAILY_LOOKBACK_MS, startTimes: false },
+  { symbol: `${SYMBOL}{=1d,tho=true}`, lookbackMs: DAILY_LOOKBACK_MS, startTimes: false },
+  { symbol: candleSymbol(SYMBOL, "1h"), lookbackMs: 0, startTimes: true },
+  { symbol: `${SYMBOL}{=1h,tho=true}`, lookbackMs: 0, startTimes: true },
 ]);
 
 /** The fields asked for per event type: more than the plugin's, and TradeETH. */
@@ -128,8 +134,23 @@ function pickSession(data, name) {
 /**
  * One Candle subscription's collection: every event as it came, the bars it leaves, and how
  * its snapshot ended.
- * @typedef {{ fromTime: number; events: import("../dxlink.js").DxEvent[]; bars: Map<number, any>; snapshot: "complete" | "snipped" | "unfinished"; done: () => void }} CandleCollection
+ * @typedef {{ fromTime: number; startTimes: boolean; events: import("../dxlink.js").DxEvent[]; bars: Map<number, any>; snapshot: "complete" | "snipped" | "unfinished"; done: () => void }} CandleCollection
  */
+
+/**
+ * How many bars start at each ET time of day ("09:30"), in time-of-day order: where an
+ * interval's bars are aligned, read at a glance.
+ * @param {Array<{ et: string }>} bars
+ */
+export function startTimeTally(bars) {
+  /** @type {Record<string, number>} */
+  const tally = {};
+  for (const { et } of bars) {
+    const clock = et.slice(et.indexOf(" ") + 1);
+    tally[clock] = (tally[clock] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(tally).sort(([a], [b]) => a.localeCompare(b)));
+}
 
 /**
  * A Candle event as a bar: its time in UTC and ET, the calendar's Market Session then, whether
@@ -190,11 +211,11 @@ export async function runMarketData({
   const candles = new Map();
   /** @type {Array<Promise<void>>} */
   const snapshotsDone = [];
-  for (const { symbol, lookbackMs } of CANDLES) {
+  for (const { symbol, lookbackMs, startTimes } of CANDLES) {
     /** @type {() => void} */
     let done = () => {};
     snapshotsDone.push(new Promise((resolve) => (done = () => resolve(undefined))));
-    candles.set(canonicalCandleSymbol(symbol), { symbol, fromTime: sunday - lookbackMs, events: [], bars: new Map(), snapshot: "unfinished", done });
+    candles.set(canonicalCandleSymbol(symbol), { symbol, fromTime: sunday - lookbackMs, startTimes, events: [], bars: new Map(), snapshot: "unfinished", done });
   }
   /** @type {Record<string, import("../dxlink.js").DxEvent[]>} */
   const trades = { Trade: [], TradeETH: [] };
@@ -259,12 +280,14 @@ export async function runMarketData({
 
   /** @type {Record<string, unknown>} */
   const candleResults = {};
-  for (const { symbol, fromTime, events, bars, snapshot } of candles.values()) {
+  for (const { symbol, fromTime, startTimes, events, bars, snapshot } of candles.values()) {
+    const sorted = [...bars.values()].sort((a, b) => a.time - b.time);
     candleResults[symbol] = {
       fromTime,
       from: { utc: new Date(fromTime).toISOString(), et: etText(new Date(fromTime)) },
       snapshot,
-      bars: [...bars.values()].sort((a, b) => a.time - b.time),
+      ...(startTimes && { startTimes: startTimeTally(sorted) }),
+      bars: sorted,
       events,
     };
   }
