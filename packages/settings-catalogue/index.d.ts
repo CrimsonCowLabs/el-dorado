@@ -50,8 +50,8 @@ export interface CataloguePlugin {
   enabled: boolean;
   /** Whether it trades, so it takes a Trade Grant. */
   trades: boolean;
-  /** The Plugin Settings it declared, in order. */
-  settings: ReadonlyArray<{ key: string; label: string; type: string; perUser: boolean }>;
+  /** The Plugin Settings it declared, in order, a select with its options (which App Help names, #221). */
+  settings: ReadonlyArray<{ key: string; label: string; type: string; perUser: boolean; options?: ReadonlyArray<{ value: string; label: string }> }>;
 }
 
 export declare const SETTINGS_PATH: "/settings";

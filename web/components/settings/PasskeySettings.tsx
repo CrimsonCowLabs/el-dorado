@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { ResultLine, type ActionResult } from "./PanelFoot";
@@ -198,7 +199,7 @@ export function PasskeySettingsView({
         <div className="settings-field">
           <p className="settings-field-note">Sign in with this device&apos;s fingerprint, face or PIN. Add one per device.</p>
           <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={onRegister}>
-            {busy ? "Waiting…" : "Add a passkey"}
+            {busy ? "Waiting…" : APP_LABELS.ADD_A_PASSKEY}
           </button>
         </div>
       )}

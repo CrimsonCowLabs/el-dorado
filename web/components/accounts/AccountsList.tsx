@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet } from "../../lib/api";
@@ -182,7 +183,7 @@ export default function AccountsList() {
             aria-expanded={panels.open === "import"}
             onClick={() => panels.go(panels.open === "import" ? null : "import")}
           >
-            Import positions CSV
+            {APP_LABELS.IMPORT_POSITIONS_CSV}
           </button>
         </div>
       )}

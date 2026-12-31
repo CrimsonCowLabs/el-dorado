@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { ResultLine, type ActionResult } from "./PanelFoot";
 import { fetchPasskeyStatus, passkeyChoice, thisPage } from "../../lib/passkeys";
@@ -140,7 +141,7 @@ export function PasswordSettingsView({
       <p className="settings-field-note">Changing it signs out every other session. This one stays signed in.</p>
       <div className="settings-panel-actions">
         <button type="button" className="so-btn so-btn-primary" disabled={busy} onClick={onSubmit}>
-          {busy ? "Waiting…" : withPasskey ? "Confirm with passkey and change" : "Change password"}
+          {busy ? "Waiting…" : withPasskey ? "Confirm with passkey and change" : APP_LABELS.CHANGE_PASSWORD}
         </button>
         {canUsePasskey && (
           <button
@@ -187,7 +188,7 @@ export function SessionSettingsView({
     <>
       <p className="settings-field-note">Sign out every other browser and device. This one stays signed in.</p>
       <button type="button" className="so-btn so-btn-primary settings-align-start" disabled={busy} onClick={onSignOutOthers}>
-        {busy ? "Waiting…" : "Sign out other sessions"}
+        {busy ? "Waiting…" : APP_LABELS.SIGN_OUT_OTHER_SESSIONS}
       </button>
       <ResultLine result={result} />
     </>

@@ -2,6 +2,8 @@
 // and the Setup Wizard (eodgooch/OpenTerminal#174), share one definition of which fields show and what a save
 // sends. Mirrors the server's GET/PUT /api/settings (server/src/routes/settings.ts).
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
+
 export type SettingSource = "env" | "stored" | "default";
 
 interface SettingViewBase {
@@ -137,8 +139,8 @@ export const SETTING_FIELDS: Record<string, SettingFieldMeta> = {
   TRADING_ENABLED: {
     label: "Trading Switch",
     choices: [
-      { id: "true", label: "On: orders can be placed" },
-      { id: "false", label: "Off: every order is blocked" },
+      { id: "true", label: APP_LABELS.TRADING_SWITCH_ON },
+      { id: "false", label: APP_LABELS.TRADING_SWITCH_OFF },
     ],
     hint: "Off blocks every order to every Broker, from the order ticket or anywhere else. Market data and accounts still load.",
   },

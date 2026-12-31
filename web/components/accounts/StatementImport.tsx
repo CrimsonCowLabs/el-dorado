@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet } from "../../lib/api";
@@ -47,7 +48,7 @@ export default function StatementImport() {
 
   return (
     <details className="accounts-import" data-testid="statement-import">
-      <summary>Import a statement</summary>
+      <summary>{APP_LABELS.IMPORT_A_STATEMENT}</summary>
       {choices.length === 0 ? (
         <p className="so-note">A statement goes into a manual Portfolio; a Linked Portfolio&apos;s holdings and cash come from its Broker.</p>
       ) : (
@@ -90,7 +91,7 @@ export default function StatementImport() {
           </label>
           <p className="accounts-import-hint">The AI proposes each holding and the cash; confirm them in the Portfolio&apos;s Edit panel.</p>
           <button className="so-btn so-btn-primary" type="submit" disabled={!ready}>
-            IMPORT
+            {APP_LABELS.IMPORT}
           </button>
         </form>
       )}

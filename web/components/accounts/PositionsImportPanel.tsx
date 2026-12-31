@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { apiPost } from "../../lib/api";
@@ -113,11 +114,11 @@ export default function PositionsImportPanel({ onClose, onChanged }: { onClose: 
   const shown = preview.data;
   const busy = apply.isPending || preview.isFetching || JSON.stringify(sent) !== JSON.stringify(choices);
   return (
-    <AccountsPanel title="Import positions CSV" autoFocus onClose={onClose} data-testid="positions-import">
+    <AccountsPanel title={APP_LABELS.IMPORT_POSITIONS_CSV} autoFocus onClose={onClose} data-testid="positions-import">
       <PanelBody>
         <label className="so-field">
-          Positions file
-          <input type="file" aria-label="Positions file" accept=".csv,text/csv" onChange={(e) => void choose(e.target.files?.[0])} />
+          {APP_LABELS.POSITIONS_FILE}
+          <input type="file" aria-label={APP_LABELS.POSITIONS_FILE} accept=".csv,text/csv" onChange={(e) => void choose(e.target.files?.[0])} />
           <span className="accounts-panel-hint">
             Fidelity&apos;s Portfolio Positions CSV. Each account in it makes its manual Portfolio match the file, by adjusting Transactions dated the
             file&apos;s date. Your other Portfolios are left alone.
@@ -153,7 +154,7 @@ export default function PositionsImportPanel({ onClose, onChanged }: { onClose: 
               apply.mutate();
             }}
           >
-            {apply.isPending ? "Applying…" : "Apply"}
+            {apply.isPending ? "Applying…" : APP_LABELS.APPLY}
           </button>
           {applied
             .filter((a) => !a.undone)

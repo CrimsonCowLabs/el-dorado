@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { ResultLine, type ActionResult } from "./PanelFoot";
@@ -85,7 +86,7 @@ export default function ApiTokenSettings() {
                   disabled={busy}
                   onClick={() => setConfirmingRevoke(confirmingRevoke === t.id ? null : t.id)}
                 >
-                  Revoke
+                  {APP_LABELS.REVOKE}
                 </button>
               </span>
               <span className="settings-field-note">

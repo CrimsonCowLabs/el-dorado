@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost } from "../../lib/api";
@@ -103,7 +104,7 @@ export default function LinkAccountForm({ onLinked }: { onLinked: (portfolio: Po
         <span className="dim" data-testid="account-type-guess">guessed from the account&apos;s name: confirm or change it</span>
       )}
       <button className="term-btn" type="submit" disabled={!account || link.isPending}>
-        LINK
+        {APP_LABELS.LINK}
       </button>
       {accountsQuery.error && <span className="down">{(accountsQuery.error as Error).message}</span>}
       {!accountsQuery.isLoading && !accountsQuery.error && unlinked.length === 0 && (

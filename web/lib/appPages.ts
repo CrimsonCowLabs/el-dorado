@@ -2,6 +2,7 @@
 // one TopBar tab each, then a tab per Plugin page (ADR-0027, #146), and which one a URL belongs
 // to, kept free of React like settingsPage.ts.
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { pluginPageHref, pluginPageOf, pluginPageTabId, type PluginPageEntry } from "./pluginPages";
 import { SETTINGS_PATH, settingsHref } from "./settingsPage";
 
@@ -14,9 +15,9 @@ export type AppPage = { id: AppPageId; label: string; href: string };
 
 /** The TopBar's tabs, in order. */
 export const APP_PAGES: AppPage[] = [
-  { id: "workspace", label: "Workspace", href: WORKSPACE_PATH },
-  { id: "accounts", label: "Accounts", href: ACCOUNTS_PATH },
-  { id: "settings", label: "Settings", href: settingsHref() },
+  { id: "workspace", label: APP_LABELS.WORKSPACE, href: WORKSPACE_PATH },
+  { id: "accounts", label: APP_LABELS.ACCOUNTS, href: ACCOUNTS_PATH },
+  { id: "settings", label: APP_LABELS.SETTINGS, href: settingsHref() },
 ];
 
 /** A path without its trailing slashes, "/" staying "/". */

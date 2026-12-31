@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import PanelBody from "./PanelBody";
@@ -358,7 +359,7 @@ function UserRow({ user, isYou, run }: { user: UserAccount; isYou: boolean; run:
         </span>
         <span className="settings-row-actions">
           <button type="button" className={small} disabled={busy} onClick={() => void toggleAdmin()}>
-            {admin ? "Remove Admin" : "Make Admin"}
+            {admin ? APP_LABELS.REMOVE_ADMIN : APP_LABELS.MAKE_ADMIN}
           </button>
           {!isYou && (
             <button

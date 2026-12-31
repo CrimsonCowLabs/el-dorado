@@ -2,18 +2,24 @@
   "name": "@crimsoncowlabs/el-dorado-settings-catalogue",
   "version": "0.1.0",
   "private": true,
-  "description": "The one catalogue of Settings board items (#219), read by the Settings board and the server: each item's id, name, group (Personal or Server), URL, the Settings it holds and which of them are secret. Broker and Plugin items come from the installed Plugins.",
+  "description": "The one catalogue of Settings board items (#219), read by the Settings board and the server: each item's id, name, group (Personal or Server), URL, the Settings it holds and which of them are secret. Broker and Plugin items come from the installed Plugins. Its ./help module is the App Help catalogue (#221): numbered steps, in the app's own labels, for the items and the main flows.",
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./help": {
+      "types": "./help.d.ts",
+      "default": "./help.js"
     }
   },
   "files": [
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "help.js",
+    "help.d.ts"
   ],
   "scripts": {
     "test": "vitest run",

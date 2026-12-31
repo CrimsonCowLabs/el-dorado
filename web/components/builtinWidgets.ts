@@ -6,6 +6,7 @@
 // so a plugin widget is no different from these. Registration order is the add-widget menu
 // order: keep it, and never rename a `type`, since it's stored in persisted workspaces.
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { registerWidget } from "../lib/widgetRegistry";
 import QuoteWidget from "./widgets/QuoteWidget";
 import ChartWidget from "./widgets/ChartWidget";
@@ -41,7 +42,7 @@ registerWidget({ type: "screener", title: "Screener", menuLabel: "SCREENER", sho
 registerWidget({ type: "heatmap", title: "Heatmap", menuLabel: "HEATMAP", shortcut: "5", component: HeatmapWidget, symbolAware: false, defaultSize: { w: 7, h: 10 } });
 registerWidget({ type: "crypto", title: "Crypto", menuLabel: "CRYPTO", shortcut: "6", component: CryptoWidget, symbolAware: false, defaultSize: { w: 6, h: 9 } });
 registerWidget({ type: "options", title: "Option Chain", menuLabel: "OPTIONS", shortcut: "7", component: OptionsWidget, symbolAware: true, defaultSize: { w: 12, h: 9 } });
-registerWidget({ type: "portfolio", title: "Portfolio", menuLabel: "PORTFOLIO", shortcut: "8", component: PortfolioWidget, symbolAware: false, defaultSize: { w: 7, h: 8 } });
+registerWidget({ type: "portfolio", title: APP_LABELS.PORTFOLIO_WIDGET, menuLabel: APP_LABELS.PORTFOLIO_MENU, shortcut: "8", component: PortfolioWidget, symbolAware: false, defaultSize: { w: 7, h: 8 } });
 registerWidget({ type: "ai", title: "AI Assistant", menuLabel: "AI ASSIST", shortcut: "9", component: AiWidget, symbolAware: false, defaultSize: { w: 5, h: 10 } });
 registerWidget({ type: "pending-actions", title: "Pending Actions", menuLabel: "PENDING", component: PendingActionsWidget, symbolAware: false, defaultSize: { w: 6, h: 9 } });
 registerWidget({ type: "watchlist", title: "Watchlist", menuLabel: "WATCHLIST", component: WatchlistWidget, symbolAware: false, defaultSize: { w: 4, h: 7 } });

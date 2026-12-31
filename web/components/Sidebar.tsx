@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useTerminal } from "../store/terminal";
 import { gridRowsFor, TILE_PRESETS } from "../lib/chartTiling";
 import { listWidgets } from "../lib/widgetRegistry";
@@ -22,7 +23,7 @@ export default function Sidebar() {
   return (
     <nav data-tour="sidebar" className="w-32 bg-[var(--panel)] border-r border-[var(--border)] flex flex-col shrink-0">
       <div className="dim px-2 py-1 text-[10px] uppercase tracking-wider border-b border-[var(--border)]">
-        Add widget
+        {APP_LABELS.ADD_WIDGET}
       </div>
       {/* Registration order is the menu order (built-ins first, see builtinWidgets; then plugins).
           A switched-off Plugin's widgets aren't offered (ADR-0010, eodgooch/OpenTerminal#176). */}

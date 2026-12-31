@@ -31,10 +31,41 @@ describe("chatTextParts", () => {
       "see https://example.com/settings/x",
       "a/settings/trading-switch",
       "/settingsx",
+      "/accountsx",
+      "/accounts/x",
+      "and/or /",
+      "[home](/elsewhere)",
+      "** not bold",
       "no links here",
     ]) {
       expect(chatTextParts(text)).toEqual([{ text }]);
     }
     expect(chatTextParts("")).toEqual([]);
+  });
+
+  // App Help's steps (#221) link the Accounts page and the Workspace, and name labels in bold.
+  it("makes the Accounts page a link, and the Workspace a link only as a Markdown link", () => {
+    expect(chatTextParts("Open [Accounts](/accounts), or /accounts.")).toEqual([
+      { text: "Open " },
+      { href: "/accounts", label: "Accounts" },
+      { text: ", or " },
+      { href: "/accounts", label: "/accounts" },
+      { text: "." },
+    ]);
+    expect(chatTextParts("Open the [Workspace](/).")).toEqual([
+      { text: "Open the " },
+      { href: "/", label: "Workspace" },
+      { text: "." },
+    ]);
+  });
+
+  it("shows a bold label bold", () => {
+    expect(chatTextParts("1. Press **LINK ACCOUNT**, then **LINK**.")).toEqual([
+      { text: "1. Press " },
+      { strong: "LINK ACCOUNT" },
+      { text: ", then " },
+      { strong: "LINK" },
+      { text: "." },
+    ]);
   });
 });

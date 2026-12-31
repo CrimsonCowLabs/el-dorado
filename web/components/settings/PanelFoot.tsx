@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import type { ReactNode } from "react";
 import type { PanelStatus } from "../../lib/settingsItemPanel";
 
@@ -30,7 +31,7 @@ export default function PanelFoot({ status, dirty, saving, invalid = false, onDi
     <div className="so-panel-foot settings-panel-foot">
       <div className="settings-panel-actions">
         <button type="submit" className="so-btn so-btn-primary" disabled={!dirty || saving || invalid}>
-          {saving ? "Saving…" : "Save"}
+          {saving ? "Saving…" : APP_LABELS.SAVE}
         </button>
         <button type="button" className="so-btn" onClick={onDiscard} disabled={!dirty || saving}>
           Discard

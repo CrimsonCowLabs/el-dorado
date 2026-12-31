@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { usePanelActivity, usePanelBusy } from "./panelActivity";
@@ -142,7 +143,7 @@ export function BrokerPluginPanelView({
               disabled={granting}
               onChange={(e) => onTradeGrant(e.target.checked)}
             />
-            Trade Grant
+            {APP_LABELS.TRADE_GRANT}
           </label>
           <span className="settings-field-note">
             This plugin trades. With your Trade Grant it can place, replace and cancel orders in your Linked Portfolios,
@@ -176,7 +177,7 @@ export function BrokerPluginPanelView({
         actions={
           plugin.connection && (
             <button type="button" className="so-btn" disabled={checking} onClick={onCheck}>
-              {checking ? "Checking…" : "Check"}
+              {checking ? "Checking…" : APP_LABELS.CHECK}
             </button>
           )
         }

@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiGet, apiPost, apiDelete, fmt, pctClass } from "../../lib/api";
@@ -391,7 +392,7 @@ export default function PortfolioWidget() {
           TRANSACTIONS
         </button>
         <button className={`term-btn ${showLink ? "active" : ""}`} onClick={() => setShowLink(!showLink)}>
-          LINK ACCOUNT
+          {APP_LABELS.LINK_ACCOUNT}
         </button>
         <span className="ml-auto">
           MV <span className="amber">{fmt(totals.marketValue)}</span>{" "}
@@ -439,7 +440,7 @@ export default function PortfolioWidget() {
           {frozen && (
             // eodgooch/OpenTerminal#198: its Plugin is off or it can't be reached. Nothing is lost, and syncing resumes once it's back.
             <div className="w-full down" data-testid="broker-unavailable">
-              BROKER UNAVAILABLE{" "}
+              {APP_LABELS.BROKER_UNAVAILABLE}{" "}
               <span className="dim">
                 Frozen at the last sync
                 {balances?.syncedAt ? ` (${new Date(balances.syncedAt).toLocaleString()})` : ""}. No orders can be placed

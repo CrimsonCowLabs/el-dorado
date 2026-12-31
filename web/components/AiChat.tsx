@@ -161,6 +161,8 @@ export function ReplyText({ text }: { text: string }) {
           <Link key={i} href={part.href} className="underline hover:text-[var(--text)]">
             {part.label}
           </Link>
+        ) : "strong" in part ? (
+          <strong key={i}>{part.strong}</strong>
         ) : (
           part.text
         )

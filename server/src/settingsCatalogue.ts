@@ -26,7 +26,7 @@ export function cataloguePlugin(plugin: LoadedPlugin): CataloguePlugin {
     name: plugin.name,
     enabled: resolvePluginEnabled(plugin.id, plugin.enabledByDefault).enabled,
     trades: plugin.trades,
-    settings: plugin.settings.map((s) => ({ key: s.key, label: s.label, type: s.type, perUser: s.perUser })),
+    settings: plugin.settings.map((s) => ({ key: s.key, label: s.label, type: s.type, perUser: s.perUser, options: s.options })),
   };
 }
 

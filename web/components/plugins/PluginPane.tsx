@@ -1,5 +1,6 @@
 "use client";
 
+import { APP_LABELS } from "@crimsoncowlabs/el-dorado-settings-catalogue/help";
 import Link from "next/link";
 import SetupGuide from "./SetupGuide";
 import FieldHelp from "../settings/FieldHelp";
@@ -127,7 +128,7 @@ export default function PluginPane({
             disabled={!plugin.editable}
             onChange={(e) => onSwitch(e.target.checked)}
           />
-          On
+          {APP_LABELS.PLUGIN_ON}
         </label>
         {/* Where the switch's setting comes from, as each field shows its own */}
         <span className="settings-field-note">{describePluginSource(plugin)}</span>
@@ -224,7 +225,7 @@ export default function PluginPane({
 function CheckButton({ checking, onClick }: { checking: boolean; onClick: () => void }) {
   return (
     <button type="button" className="so-btn" disabled={checking} onClick={onClick}>
-      {checking ? "Checking…" : "Check"}
+      {checking ? "Checking…" : APP_LABELS.CHECK}
     </button>
   );
 }
