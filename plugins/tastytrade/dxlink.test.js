@@ -265,4 +265,16 @@ describe("the DXLink stream", () => {
     quotes.setSymbols([]);
     expect(ws.readyState).toBe(3);
   });
+
+  it("says whether its quote token is for the delayed feed, to every consumer", async () => {
+    const { WebSocket } = fakeWebSocketClass();
+    const quoteToken = async () => ({ token: "q", url: "wss://dxlink.test/delayed", level: "demo", delayed: true });
+    const feed = shareDxLinkStream((onEvent) => createDxLinkStream({ quoteToken, WebSocket, onEvent, log: () => {} }));
+    const options = feed.consumer(() => {});
+    expect(options.delayed()).toBeNull();
+    options.setSubscriptions([{ type: "Greeks", symbol: ".SPY250117C500" }]);
+    await settle();
+    expect(options.delayed()).toBe(true);
+    feed.close();
+  });
 });

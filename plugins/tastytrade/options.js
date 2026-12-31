@@ -5,12 +5,12 @@
 // source about 5 seconds, and caches the answer for a minute. The chain's structure (its
 // expirations, strikes and each contract's DXLink symbol) comes from tastytrade's nested
 // option-chain endpoint, GET /option-chains/{symbol}/nested, kept for `structureTtlMs`. Its
-// prices and greeks come from DXLink Quote and Greeks events on the plugin's one session, for
-// the `strikesPerChain` strikes nearest the underlying's price only (each strike a call and a
-// put, each contract two subscriptions), so a chain of hundreds of strikes doesn't become
-// hundreds of subscriptions. Only the streamed contracts are in the answer: the core caches it
+// prices, greeks and open interest come from DXLink Quote, Greeks and Summary events on the
+// plugin's one session, for the `strikesPerChain` strikes nearest the underlying's price only
+// (each strike a call and a put, each contract three subscriptions), so a chain of hundreds of
+// strikes doesn't become hundreds of subscriptions. Only the streamed contracts are in the answer: the core caches it
 // as the whole chain for a minute, and a row with no price can't even have its delta worked
-// out. A call answers once every streamed contract has its quote and greeks, or
+// out. A call answers once every streamed contract has its quote, greeks and summary, or
 // at `waitMs` with whatever has arrived, leaving out what hasn't; if nothing at all has, it
 // fails, so the core asks the built-in sources.
 //
@@ -18,6 +18,10 @@
 // `maxContracts` stream at once, and values from before a dropped session are never served.
 // Greeks are passed on as dxFeed computes them; `volatility` is the implied volatility, a
 // fraction (docs/research/tastytrade-api.md).
+//
+// A chain is real-time (`delayed: false`, #190) when the session's quote token is for
+// tastytrade's real-time feed, as a funded production account's is; with a delayed token, or
+// none yet, it says it is delayed, so it never claims real-time it can't back up.
 import { parseDecimal, toNumber } from "./decimal.js";
 import { toStreamerSymbol } from "./quotes.js";
 import { TastytradeError } from "./tastytradeApi.js";
@@ -28,7 +32,7 @@ const DEFAULT_WAIT_MS = 4_000;
 const UNDERLYING_WAIT_MS = 1_500;
 /** The strikes streamed per chain, nearest the money. */
 const DEFAULT_STRIKES_PER_CHAIN = 40;
-/** The most option contracts streamed at once (two subscriptions each). */
+/** The most option contracts streamed at once (three subscriptions each). */
 const DEFAULT_MAX_CONTRACTS = 1_000;
 const DEFAULT_IDLE_MS = 5 * 60_000;
 /** How long a chain's structure from REST is reused. */
@@ -41,7 +45,7 @@ const SWEEP_MS = 60_000;
 
 /**
  * The latest values streamed for one option contract.
- * @typedef {{ quote?: { bid: number | null; ask: number | null }; greeks?: { delta: number | null; gamma: number | null; theta: number | null; vega: number | null; impliedVolatility: number | null } }} Latest
+ * @typedef {{ quote?: { bid: number | null; ask: number | null }; greeks?: { delta: number | null; gamma: number | null; theta: number | null; vega: number | null; impliedVolatility: number | null }; summary?: { openInterest: number | null } }} Latest
  */
 
 /** @param {unknown} v */
@@ -103,7 +107,7 @@ function nearestStrikes(strikes, underlying, count) {
  * @returns {OptionContract}
  */
 function toContract(strike, latest) {
-  return { strike, ...(latest?.quote ?? {}), ...(latest?.greeks ?? {}) };
+  return { strike, ...(latest?.quote ?? {}), ...(latest?.summary ?? {}), ...(latest?.greeks ?? {}) };
 }
 
 /**
@@ -153,6 +157,9 @@ export function createOptionChainSource({
         vega: num(event.vega),
         impliedVolatility: num(event.volatility),
       };
+    } else if (event.type === "Summary") {
+      const openInterest = num(event.openInterest);
+      values.summary = { openInterest: openInterest !== null && openInterest >= 0 ? openInterest : null };
     } else {
       return;
     }
@@ -163,7 +170,11 @@ export function createOptionChainSource({
   const stream = createStream(onEvent);
 
   function subscribe() {
-    stream.setSubscriptions([...lastAsked.keys()].flatMap((symbol) => [{ type: "Quote", symbol }, { type: "Greeks", symbol }]));
+    stream.setSubscriptions([...lastAsked.keys()].flatMap((symbol) => [
+        { type: "Quote", symbol },
+        { type: "Greeks", symbol },
+        { type: "Summary", symbol },
+      ]));
   }
 
   function sweep() {
@@ -221,12 +232,12 @@ export function createOptionChainSource({
   }
 
   /**
-   * Resolves once every one of `symbols` has its quote and greeks, or at `deadline`.
+   * Resolves once every one of `symbols` has its quote, greeks and summary, or at `deadline`.
    * @param {string[]} symbols
    * @param {number} deadline
    */
   function waitForValues(symbols, deadline) {
-    const ready = () => symbols.every((s) => latest.get(s)?.quote && latest.get(s)?.greeks);
+    const ready = () => symbols.every((s) => latest.get(s)?.quote && latest.get(s)?.greeks && latest.get(s)?.summary);
     if (ready()) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
@@ -289,6 +300,7 @@ export function createOptionChainSource({
         expiration,
         calls: chosen.flatMap(({ strike, call }) => (call !== null && asked.has(call) ? [toContract(strike, latest.get(call))] : [])),
         puts: chosen.flatMap(({ strike, put }) => (put !== null && asked.has(put) ? [toContract(strike, latest.get(put))] : [])),
+        delayed: stream.delayed() !== false,
       };
     },
     close() {

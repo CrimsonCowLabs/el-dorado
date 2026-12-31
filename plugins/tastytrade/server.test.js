@@ -194,7 +194,7 @@ describe("the tastytrade plugin's Price Bars and option chains", () => {
     expect(ws.sentOf("FEED_SUBSCRIPTION").at(-1)).toMatchObject({ remove: [{ type: "Candle", symbol: "AAPL{=1d,tho=true}" }] });
   });
 
-  it("serves an option chain from the nested chain endpoint, with bid/ask and greeks from DXLink", async () => {
+  it("serves a real-time option chain from the nested chain endpoint, with bid/ask, open interest and greeks from DXLink", async () => {
     const { fetch, sockets, source } = plugin();
     const pending = source.optionChains({ symbol: "SPY" });
     await vi.advanceTimersByTimeAsync(0);
@@ -206,8 +206,10 @@ describe("the tastytrade plugin's Price Bars and option chains", () => {
     expect(ws.sentOf("FEED_SUBSCRIPTION").at(-1).add).toEqual([
       { type: "Quote", symbol: ".SPY250117C500" },
       { type: "Greeks", symbol: ".SPY250117C500" },
+      { type: "Summary", symbol: ".SPY250117C500" },
       { type: "Quote", symbol: ".SPY250117P500" },
       { type: "Greeks", symbol: ".SPY250117P500" },
+      { type: "Summary", symbol: ".SPY250117P500" },
     ]);
     ws.server({
       type: "FEED_DATA",
@@ -217,6 +219,9 @@ describe("the tastytrade plugin's Price Bars and option chains", () => {
         ["Quote", ".SPY250117C500", 5.1, 5.2, 10, 12, "Quote", ".SPY250117P500", 4.2, 4.3, 8, 9],
         "Greeks",
         ["Greeks", ".SPY250117C500", 0.15, 0.55, 0.02, -0.21, 0.33, "Greeks", ".SPY250117P500", 0.16, -0.45, 0.02, -0.19, 0.32],
+        // An option's Summary has no day prices worth showing here, only its open interest.
+        "Summary",
+        ["Summary", ".SPY250117C500", "NaN", "NaN", "NaN", 4.9, 12345, "Summary", ".SPY250117P500", "NaN", "NaN", "NaN", 4.1, 6789],
       ],
     });
     expect(await pending).toEqual({
@@ -224,8 +229,10 @@ describe("the tastytrade plugin's Price Bars and option chains", () => {
       underlyingPrice: 501,
       expirationDates: ["2025-01-17"],
       expiration: "2025-01-17",
-      calls: [{ strike: 500, bid: 5.1, ask: 5.2, delta: 0.55, gamma: 0.02, theta: -0.21, vega: 0.33, impliedVolatility: 0.15 }],
-      puts: [{ strike: 500, bid: 4.2, ask: 4.3, delta: -0.45, gamma: 0.02, theta: -0.19, vega: 0.32, impliedVolatility: 0.16 }],
+      calls: [{ strike: 500, bid: 5.1, ask: 5.2, openInterest: 12345, delta: 0.55, gamma: 0.02, theta: -0.21, vega: 0.33, impliedVolatility: 0.15 }],
+      puts: [{ strike: 500, bid: 4.2, ask: 4.3, openInterest: 6789, delta: -0.45, gamma: 0.02, theta: -0.19, vega: 0.32, impliedVolatility: 0.16 }],
+      // The production quote token is for the real-time feed.
+      delayed: false,
     });
     expect(fetch.calls.map((c) => new URL(c.url).pathname)).toContain("/option-chains/SPY/nested");
   });

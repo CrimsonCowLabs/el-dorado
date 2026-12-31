@@ -1,7 +1,7 @@
 // @ts-check
 // One DXLink session to tastytrade's quote feed (eodgooch/OpenTerminal#204, eodgooch/OpenTerminal#205), kept to exactly the
 // subscriptions its consumers currently want: the quote source's Quote/Trade/Summary, the
-// Price Bar source's Candles and the option chain source's Quote/Greeks, all on one FEED
+// Price Bar source's Candles and the option chain source's Quote/Greeks/Summary, all on one FEED
 // channel. The stream never decides what to subscribe to: it is told.
 //
 // Protocol (docs/research/tastytrade-api.md): open the `dxlink-url` from an API quote token;
@@ -30,7 +30,7 @@ const MAX_RETRY_MS = 60_000;
 export const EVENT_FIELDS = /** @type {const} */ ({
   Quote: ["eventType", "eventSymbol", "bidPrice", "askPrice", "bidSize", "askSize"],
   Trade: ["eventType", "eventSymbol", "price", "dayVolume", "time"],
-  Summary: ["eventType", "eventSymbol", "dayOpenPrice", "dayHighPrice", "dayLowPrice", "prevDayClosePrice"],
+  Summary: ["eventType", "eventSymbol", "dayOpenPrice", "dayHighPrice", "dayLowPrice", "prevDayClosePrice", "openInterest"],
   Candle: ["eventType", "eventSymbol", "eventFlags", "time", "open", "high", "low", "close", "volume"],
   Greeks: ["eventType", "eventSymbol", "volatility", "delta", "gamma", "theta", "vega"],
 });
@@ -86,6 +86,8 @@ export const EVENT_FLAGS = /** @type {const} */ ({ TX_PENDING: 0x01, REMOVE_EVEN
  *   group's, and closes when that is empty.
  * @property {() => StreamPhase} status
  * @property {() => unknown} lastError Why the last attempt to connect failed, if it did.
+ * @property {() => boolean | null} delayed Whether the quote token the session opened with is for
+ *   tastytrade's delayed feed; null before the stream has one.
  * @property {() => void} close Stops for good.
  */
 
@@ -416,6 +418,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
     setSubscriptions,
     status: () => phase,
     lastError: () => error,
+    delayed: () => (token ? token.value.delayed : null),
     close() {
       phase = "closed";
       teardown();
@@ -431,6 +434,7 @@ export function createDxLinkStream({ quoteToken, WebSocket, onEvent, log = () =>
  * @property {(subscriptions: Iterable<Subscription>) => void} setSubscriptions Everything this consumer wants, all of it.
  * @property {() => StreamPhase} status
  * @property {() => unknown} lastError
+ * @property {() => boolean | null} delayed Whether the session's feed is tastytrade's delayed one; null before it has a quote token.
  * @property {() => void} close Releases this consumer's subscriptions; the others' stay.
  */
 
@@ -461,6 +465,7 @@ export function shareDxLinkStream(create) {
         setSubscriptions: set,
         status: () => stream.status(),
         lastError: () => stream.lastError(),
+        delayed: () => stream.delayed(),
         close() {
           listeners.delete(onEvent);
           set([]);
